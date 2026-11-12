@@ -40,12 +40,13 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium, request } = require("playwright");
-const { followSystemTheme } = require("./browser_checks/theme.cjs");
+const { checkContext } = require("./browser_checks/theme.cjs");
 
-// The UI refresh's checks: one module per package (A: kit and contrast, B: shell, C: reading), each exporting
-// run(page, cfg, ctx). They run once per configuration, after the page tour and before the flows; ctx.pages is
-// the tour's [label, url, selector] list.
-const REFRESH_CHECKS = ["kit", "shell", "reading", "contrast"].map((name) => ({ name, ...require(`./browser_checks/${name}.cjs`) }));
+// The UI refresh's checks: one module per package (A: kit and contrast, B: shell, C: reading; motion: spec 19's
+// movements), each exporting run(page, cfg, ctx). They run once per configuration, after the page tour and
+// before the flows; ctx.pages is the tour's [label, url, selector] list. Every context of this script runs under
+// reduced motion (checkContext); only motion.cjs makes contexts with motion on.
+const REFRESH_CHECKS = ["kit", "shell", "reading", "contrast", "motion"].map((name) => ({ name, ...require(`./browser_checks/${name}.cjs`) }));
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -182,8 +183,8 @@ async function shareLinks(context, ids) {
  * button follows: an uploader has it while sharing is on and loses it once it is off, and a project admin's
  * then opens the hint that names the project's Sharing settings instead of the form. */
 async function unshare(browser, ids) {
-  const context = await browser.newContext();
-  const uploader = await browser.newContext();
+  const context = await checkContext(browser);
+  const uploader = await checkContext(browser);
   try {
     await login(context);
     const as = await uploader.request.get(`${BASE}/auth/dev-login?login=share-uploader&role=uploader&project=${encodeURIComponent(ids.project)}`);
@@ -199,11 +200,11 @@ async function unshare(browser, ids) {
       const r = await context.request.delete(`${BASE}/api/share-links/${link.id}`, SAME_ORIGIN);
       if (r.status() !== 204) problems.push(`revoking share link ${link.id} -> ${r.status()}`);
     }
-    const page = await (await browser.newContext()).newPage();
+    const page = await (await checkContext(browser)).newPage();
     const r = await page.goto(`${BASE}/s/${ids.share.sample.token}`);
     const text = await page.textContent("body");
     if (r.status() !== 404 || !text.includes(GONE)) problems.push(`a revoked link shows ${r.status()}, not the 404 page`);
-    await page.screenshot({ path: path.join(OUT, "shared-gone-light-1280.png") });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, "shared-gone-light-1280.png") });
     await page.context().close();
     const off = await context.request.patch(`${BASE}/api/projects/${ids.project}`, {
       data: { settings: { sharing: { enabled: false, max_days: 30 } } },
@@ -225,7 +226,7 @@ async function unshare(browser, ids) {
     const href = await hint.getByRole("link", { name: "the project's Sharing settings" }).getAttribute("href");
     if (href !== `/p/${encodeURIComponent(ids.project)}/settings/sharing`) problems.push(`the sharing-off hint links ${href}`);
     if (await dialog.locator("form.share-form").count()) problems.push("the Share dialog offers the form while sharing is off");
-    await mine.screenshot({ path: path.join(OUT, "share-off-admin-light-1280.png") });
+    await mine.screenshot({ animations: "disabled", path: path.join(OUT, "share-off-admin-light-1280.png") });
   } catch (err) {
     problems.push(`unshare: ${err.message.split("\n")[0]}`);
   } finally {
@@ -267,7 +268,7 @@ async function readOnly(page, allowed, what) {
 async function sharedViews(browser, ids, timings, config) {
   const { name, ...options } = config;
   const t0 = Date.now();
-  const context = await followSystemTheme(await browser.newContext(options));
+  const context = await checkContext(browser, options);
   try {
     const page = await context.newPage();
     watch(page, `${name}/shared`);
@@ -284,8 +285,8 @@ async function sharedViews(browser, ids, timings, config) {
     }
     // compare (another sample) and Reproduce (the run's recorded command) are members' own too
     if (await page.locator(".compare-popover, .repro-popover").count()) throw new Error("a shared page offers Compare with… or Reproduce");
-    await page.screenshot({ path: path.join(OUT, `shared-sample-${name}.png`) });
-    await page.screenshot({ path: path.join(OUT, `shared-sample-full-${name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `shared-sample-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `shared-sample-full-${name}.png`), fullPage: true });
     if (config.viewport.width >= 1000) {
       const panel = page.locator("#transcript-comments");
       await panel.locator(".thread .comment").first().waitFor({ timeout: 10000 });
@@ -296,7 +297,7 @@ async function sharedViews(browser, ids, timings, config) {
       await page.getByRole("button", { name: /^Notes/ }).click();
       await sheet.locator(".thread .comment").first().waitFor({ timeout: 10000 });
       await readOnly(page, allowed, "shared comment sheet");
-      await page.screenshot({ path: path.join(OUT, `shared-comments-sheet-${name}.png`) });
+      await page.screenshot({ animations: "disabled", path: path.join(OUT, `shared-comments-sheet-${name}.png`) });
       await page.keyboard.press("Escape");
       await sheet.waitFor({ state: "hidden", timeout: 10000 });
     }
@@ -317,7 +318,7 @@ async function sharedViews(browser, ids, timings, config) {
         await page.goto(`${BASE}${scope}?tab=${tab}`);
         await settle(page, selector);
         await readOnly(page, allowed, `shared ${tab} tab`);
-        await page.screenshot({ path: path.join(OUT, `shared-${tab.split("&")[0]}-${name}.png`) });
+        await page.screenshot({ animations: "disabled", path: path.join(OUT, `shared-${tab.split("&")[0]}-${name}.png`) });
       }
     }
 
@@ -333,7 +334,7 @@ async function sharedViews(browser, ids, timings, config) {
     await page.locator("section.health-panel").waitFor({ timeout: 10000 });
     if (await page.locator(".health-actions, main a[href*='/compare'], main a[href*='/settings/']").count()) throw new Error("the shared run links to the comparison or the health rules");
     if (await page.locator(".feedback-button, .fb-dialog").count()) throw new Error("a shared page offers feedback");
-    await page.screenshot({ path: path.join(OUT, `shared-run-${name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `shared-run-${name}.png`), fullPage: true });
     await page.locator(".sample-chip").first().click();
     await page.waitForURL((url) => url.pathname.startsWith(`${runBase}/samples/`), { timeout: 10000 });
     await settle(page, "[id^=msg-]");
@@ -353,7 +354,7 @@ async function sharedViews(browser, ids, timings, config) {
     await outside.close();
   } catch (err) {
     for (const [i, open] of context.pages().entries()) {
-      await open.screenshot({ path: path.join(OUT, `sharedViews-failure-${name}-${i}.png`) }).catch(() => {});
+      await open.screenshot({ animations: "disabled", path: path.join(OUT, `sharedViews-failure-${name}-${i}.png`) }).catch(() => {});
     }
     throw err;
   } finally {
@@ -375,7 +376,7 @@ async function shareDialog(page, ids, timings, name) {
   if (!box || box.x < 0 || box.x + box.width > width + 0.5 || box.y + box.height > height + 0.5) {
     throw new Error(`the Share dialog leaves the screen: ${JSON.stringify(box)}`);
   }
-  await page.screenshot({ path: path.join(OUT, `share-dialog-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `share-dialog-${name}.png`) });
   await dialog.getByLabel(/^Include comments/).check();
   await dialog.getByRole("button", { name: "Create link" }).click();
   const url = (await dialog.locator(".share-once .share-url").textContent()) ?? "";
@@ -383,7 +384,7 @@ async function shareDialog(page, ids, timings, name) {
   if (!made) throw new Error("the Share dialog shows no link");
   await dialog.getByRole("button", { name: "Copy link" }).waitFor({ timeout: 10000 });
   await dialog.locator(".share-url").evaluate((el) => (el.textContent = el.textContent.replace(/_[a-z0-9]{32}$/, "_" + "•".repeat(32))));
-  await page.screenshot({ path: path.join(OUT, `share-created-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `share-created-${name}.png`) });
   const revoke = dialog.getByRole("button", { name: `Revoke the link css_${made[1]}_…` });
   await revoke.click();
   await confirmRevoke(page);
@@ -401,7 +402,7 @@ async function shareDialog(page, ids, timings, name) {
   if (await create.isEnabled()) throw new Error("the Share dialog creates a range with no message numbers");
   await dialog.getByLabel("From #", { exact: true }).fill("2");
   if (await create.isEnabled()) throw new Error("the Share dialog creates a range with one message number");
-  await page.screenshot({ path: path.join(OUT, `share-range-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `share-range-${name}.png`) });
   await dialog.getByLabel("to #", { exact: true }).fill("5");
   await create.click();
   const rangeUrl = (await dialog.locator(".share-once .share-url").textContent()) ?? "";
@@ -494,7 +495,7 @@ async function agentThread(page, ids, timings, name) {
     if (!(await option.locator(".badge-agent").count())) throw new Error("the agent's option has no agent badge");
     if (!(await option.textContent()).includes("Claude Code")) throw new Error("the agent's option does not show its model label");
     if (await sideways(page)) throw new Error("the open @-list scrolls the page sideways");
-    await page.screenshot({ path: path.join(OUT, `agent-autocomplete-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `agent-autocomplete-${name}.png`) });
     await box.press("Enter");
     const question = `what happened on branch-1? (${name})`;
     await box.pressSequentially(question);
@@ -516,7 +517,7 @@ async function agentThread(page, ids, timings, name) {
     await comment.locator(".mention-state", { hasText: progress }).waitFor({ timeout: 15000 });
     if (!(await comment.locator(".mention-state .spinner").count())) throw new Error("no spinner while the agent works");
     await comment.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: path.join(OUT, `agent-progress-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `agent-progress-${name}.png`) });
 
     const answer = `On branch-1 the reviewer blocks again (${name}): ${BASE}/samples/${ids.rollSample}?branch=branch-1`;
     r = await agent.post(`${BASE}/api/agent/mentions/${item.id}/reply`, { data: { body: answer, via: "Claude Code" } });
@@ -533,7 +534,7 @@ async function agentThread(page, ids, timings, name) {
     await comment.locator(".mention-state", { hasText: `@${handle} answered` }).waitFor({ timeout: 10000 });
     if (await sideways(page)) throw new Error("the thread scrolls the page sideways");
     await reply.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: path.join(OUT, `agent-reply-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `agent-reply-${name}.png`) });
   } finally {
     await agent.dispose();
   }
@@ -559,7 +560,7 @@ async function agentsPage(page, ids, timings, name) {
   if (!(await command.textContent()).includes(`--url ${BASE} -- codex`)) throw new Error("the Codex preset does not change the command");
   await card.locator(".mention-history li").first().waitFor({ timeout: 10000 });
   if (await sideways(page)) throw new Error("the Agents tab scrolls sideways");
-  await page.screenshot({ path: path.join(OUT, `agents-page-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `agents-page-${name}.png`), fullPage: true });
   if (name === "light-1280") {
     const handle = `ui-${Date.now() % 1000000}`;
     const form = page.locator("form[aria-labelledby=new-agent-heading]");
@@ -576,7 +577,7 @@ async function agentsPage(page, ids, timings, name) {
       .catch(() => {
         throw new Error("the new agent's token is out of view");
       });
-    await page.screenshot({ path: path.join(OUT, `agents-created-${name}.png`), mask: [once.locator(".token-value code"), once.locator(".snippet-body")] });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `agents-created-${name}.png`), mask: [once.locator(".token-value code"), once.locator(".snippet-body")] });
     const made = page.locator(".agent-card", { hasText: `@${handle}` });
     await made.getByRole("button", { name: "Manage" }).click();
     await made.getByRole("button", { name: "Disable now" }).click();
@@ -691,11 +692,11 @@ async function studyFlow(page, ids, timings, name) {
   const panels = await page.locator(".study-accuracy").count();
   if ((accuracy === null) !== (panels === 0)) throw new Error(`the accuracy panel is ${panels ? "shown" : "absent"} while the API says ${JSON.stringify(accuracy)}`);
   await noSideways(page, "the study's claims");
-  await page.screenshot({ path: path.join(OUT, `study-claims-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `study-claims-${name}.png`), fullPage: true });
 
   // blind review, as a reviewer of its own so every configuration has claims to answer
   const dark = await page.evaluate(() => document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches));
-  const reviewer = await followSystemTheme(await page.context().browser().newContext({ viewport: page.viewportSize(), colorScheme: dark ? "dark" : "light", hasTouch: page.viewportSize().width < 500 }));
+  const reviewer = await checkContext(page.context().browser(), { viewport: page.viewportSize(), colorScheme: dark ? "dark" : "light", hasTouch: page.viewportSize().width < 500 });
   const as = await reviewer.request.get(`${BASE}/auth/dev-login?login=reviewer-${name}&role=viewer&project=${encodeURIComponent(ids.project)}`);
   if (!as.ok()) throw new Error(`reviewer dev-login -> ${as.status()}`);
   const review = await reviewer.newPage();
@@ -705,14 +706,14 @@ async function studyFlow(page, ids, timings, name) {
   if (/cosmos (agrees|disagrees)|How others read it|interpretation, unchecked/.test(before)) throw new Error("blind review shows a verdict before the answer");
   if (await review.locator(".review .badge-ok, .review .badge-danger").count()) throw new Error("blind review shows L2's verdict badge before the answer");
   await noSideways(review, "blind review");
-  await review.screenshot({ path: path.join(OUT, `study-review-before-${name}.png`), fullPage: true });
+  await review.screenshot({ animations: "disabled", path: path.join(OUT, `study-review-before-${name}.png`), fullPage: true });
   await review.locator("body").press("3");
   await review.waitForSelector(".review-reveal", { timeout: 10000 });
   const after = await review.locator(".review-reveal").innerText();
   if (!/You\s+Can't tell/.test(after) || !/cosmos/.test(after)) throw new Error(`the reveal does not show the answer and the verdicts: ${after}`);
   if ((await review.evaluate(() => document.activeElement?.className)) !== "review-reveal-title") throw new Error("focus did not move to the reveal");
   await noSideways(review, "blind review after an answer");
-  await review.screenshot({ path: path.join(OUT, `study-review-after-${name}.png`), fullPage: true });
+  await review.screenshot({ animations: "disabled", path: path.join(OUT, `study-review-after-${name}.png`), fullPage: true });
   await review.locator("body").press("e");
   await review.waitForSelector("main h1:has-text('claim 2 of')", { timeout: 10000 });
   await reviewer.close();
@@ -739,7 +740,7 @@ async function studyFlow(page, ids, timings, name) {
   await settle(page, ".study-text");
   if (!(await page.getByText("interpretation, unchecked").count())) throw new Error("L2's conclusions are not labelled unchecked");
   await noSideways(page, "the study brief");
-  await page.screenshot({ path: path.join(OUT, `study-brief-full-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `study-brief-full-${name}.png`), fullPage: true });
   timings[`study@${name}`] = Date.now() - t0;
 }
 
@@ -764,7 +765,7 @@ async function switcher(page, ids, timings, name) {
   }
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (wide > 0) throw new Error(`the open switcher scrolls the page sideways by ${wide}px`);
-  await page.screenshot({ path: path.join(OUT, `switcher-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `switcher-${name}.png`) });
 
   await menu.locator(`a[href='/p/${SECOND}']`).click();
   await page.waitForURL(new RegExp(`/p/${SECOND}$`), { timeout: 10000 });
@@ -887,14 +888,12 @@ async function setupPage(page, ids, timings, name) {
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (wide > 0) throw new Error(`/setup scrolls sideways by ${wide}px`);
   await page.evaluate(() => window.scrollTo(0, 0)); // keeps the sticky header at the top of the full-page shot
-  await page.screenshot({ path: path.join(OUT, `setup-admin-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `setup-admin-${name}.png`), fullPage: true });
 
-  const anon = await followSystemTheme(
-    await page.context().browser().newContext({
-      viewport: page.viewportSize(),
-      colorScheme: name.startsWith("dark") ? "dark" : "light",
-    }),
-  );
+  const anon = await checkContext(page.context().browser(), {
+    viewport: page.viewportSize(),
+    colorScheme: name.startsWith("dark") ? "dark" : "light",
+  });
   try {
     const signedOut = await anon.newPage();
     watch(signedOut, `${name}/setup-signed-out`);
@@ -906,7 +905,7 @@ async function setupPage(page, ids, timings, name) {
     // Neither the feedback button nor any project UI is shown to someone who is not signed in.
     const leaked = await signedOut.locator(".feedback-button, .switcher, .user-menu, .nav").count();
     if (leaked) throw new Error(`signed out /setup shows ${leaked} signed-in control(s)`);
-    await signedOut.screenshot({ path: path.join(OUT, `setup-signed-out-${name}.png`) });
+    await signedOut.screenshot({ animations: "disabled", path: path.join(OUT, `setup-signed-out-${name}.png`) });
   } finally {
     await anon.close();
   }
@@ -925,7 +924,7 @@ async function requestFlow(page, ids, timings, name) {
   const admin = page.context().request;
   const sameOrigin = { headers: { Origin: BASE } };
   const { name: _, ...options } = CONFIGS.find((c) => c.name === name);
-  const context = await followSystemTheme(await page.context().browser().newContext(options));
+  const context = await checkContext(page.context().browser(), options);
   try {
     // Joined the empty second project and removed again: signed in, in no project at all.
     const r = await context.request.get(`${BASE}/auth/dev-login?login=${login}&role=viewer&project=${SECOND}`);
@@ -949,7 +948,7 @@ async function requestFlow(page, ids, timings, name) {
     watch(newcomer, `${name}/newcomer`);
     await newcomer.goto(`${BASE}/`);
     await settle(newcomer, ".hero h1");
-    await newcomer.screenshot({ path: path.join(OUT, `welcome-${name}.png`), fullPage: true });
+    await newcomer.screenshot({ animations: "disabled", path: path.join(OUT, `welcome-${name}.png`), fullPage: true });
     await newcomer.locator(".hero").getByRole("link", { name: "Request a project" }).click();
     await newcomer.waitForURL(/\/projects\/new$/, { timeout: 10000 });
     await settle(newcomer, "main form");
@@ -958,13 +957,13 @@ async function requestFlow(page, ids, timings, name) {
     await newcomer.getByRole("button", { name: "Send request" }).click();
     const mine = newcomer.locator(".request-item", { hasText: projectName });
     await mine.locator(".request-pending").waitFor({ timeout: 10000 });
-    await newcomer.screenshot({ path: path.join(OUT, `request-sent-${name}.png`), fullPage: true });
+    await newcomer.screenshot({ animations: "disabled", path: path.join(OUT, `request-sent-${name}.png`), fullPage: true });
 
     await page.goto(`${BASE}/admin/projects`);
     await settle(page, "main h1");
     const card = page.locator(".request-card", { hasText: projectName });
     await card.waitFor({ timeout: 10000 });
-    await page.screenshot({ path: path.join(OUT, `request-queue-${name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `request-queue-${name}.png`), fullPage: true });
     await card.getByRole("button", { name: "Approve…" }).click();
     await card.getByRole("button", { name: "Create the project" }).click();
     await card.waitFor({ state: "detached", timeout: 10000 });
@@ -974,7 +973,7 @@ async function requestFlow(page, ids, timings, name) {
     await newcomer.goto(`${BASE}/`);
     await settle(newcomer, "main h1");
     await newcomer.locator(".request-news", { hasText: projectName }).waitFor({ timeout: 10000 });
-    await newcomer.screenshot({ path: path.join(OUT, `request-approved-${name}.png`), fullPage: true });
+    await newcomer.screenshot({ animations: "disabled", path: path.join(OUT, `request-approved-${name}.png`), fullPage: true });
     await newcomer.locator(".project-card", { hasText: projectName }).click();
     await newcomer.waitForURL(new RegExp(`/p/${slug}$`), { timeout: 10000 });
     await settle(newcomer, EMPTY_PROJECT);
@@ -1044,7 +1043,7 @@ async function oauthConsent(page, ids, timings, name) {
     if (!(await page.locator(".consent-projects li", { hasText: "Browser check" }).count())) throw new Error("the consent page leaves out a project");
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (wide > 0) throw new Error(`the consent page scrolls sideways by ${wide}px`);
-    if (button === "Allow") await page.screenshot({ path: path.join(OUT, `consent-${name}.png`), fullPage: true });
+    if (button === "Allow") await page.screenshot({ animations: "disabled", path: path.join(OUT, `consent-${name}.png`), fullPage: true });
     await page.getByRole("button", { name: button, exact: true }).click();
     await page.waitForURL((url) => url.href.startsWith(REDIRECT), { timeout: 10000 });
     const params = new URL(page.url()).searchParams;
@@ -1081,7 +1080,7 @@ async function oauthConsent(page, ids, timings, name) {
     const via = await comment.locator(".comment-via").innerText();
     if (via !== `via ${AGENT}`) throw new Error(`the run page shows "${via}" on the MCP comment`);
     await comment.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: path.join(OUT, `comment-via-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `comment-via-${name}.png`) });
 
     await page.goto(`${BASE}/settings/connected-apps`);
     await settle(page, ".apps-table tbody tr");
@@ -1096,7 +1095,7 @@ async function oauthConsent(page, ids, timings, name) {
     for (const what of ["connected", "used"]) {
       if ((await row.locator(`.app-${what}:visible`).count()) !== 1) throw new Error(`Connected apps does not show when the app was ${what}`);
     }
-    await page.screenshot({ path: path.join(OUT, `connected-apps-agent-${name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `connected-apps-agent-${name}.png`), fullPage: true });
     await row.getByRole("button", { name: `Revoke ${AGENT}` }).click();
     await page.locator("dialog[open]").getByRole("button", { name: "Revoke", exact: true }).click();
     await row.waitFor({ state: "detached", timeout: 10000 });
@@ -1114,7 +1113,6 @@ async function openFeedback(page, name) {
   await page.locator(`${menu} > summary`).click();
   await page.locator(`${menu} .menu`).getByRole("menuitem", { name: "Send feedback" }).click();
   await page.locator(".fb-dialog[open]").waitFor({ timeout: 10000 });
-  await page.waitForTimeout(250); // the opening animation
 }
 
 // Feedback from a sample page: the dialog lists the page details (sample, run, branch), one is removed, a
@@ -1129,7 +1127,7 @@ async function feedbackFlow(page, ids, timings, name) {
   await settle(page, "[id^=msg-]");
   await openFeedback(page, name);
   const dialog = page.locator(".fb-dialog");
-  await page.screenshot({ path: path.join(OUT, `feedback-dialog-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `feedback-dialog-${name}.png`) });
   const parts = dialog.locator(".fb-parts");
   for (const wanted of [`/samples/${s}?branch=branch-1`, `run ${ids.roll}`, `sample ${s}`, "branch-1", `project ${ids.project}`]) {
     if (!(await parts.textContent()).includes(wanted)) throw new Error(`the page details lack ${wanted}`);
@@ -1145,16 +1143,15 @@ async function feedbackFlow(page, ids, timings, name) {
     await shot.waitFor({ timeout: 30000 });
     if (!(await shot.evaluate((img) => img.naturalWidth > 100))) throw new Error("the screenshot preview is empty");
   }
-  await page.screenshot({ path: path.join(OUT, `feedback-filled-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `feedback-filled-${name}.png`) });
   await dialog.getByRole("button", { name: "Send", exact: true }).click();
   await dialog.getByRole("heading", { name: "Thanks, we got it" }).waitFor({ timeout: 15000 });
-  await page.waitForTimeout(450); // the tick draws itself
-  await page.screenshot({ path: path.join(OUT, `feedback-sent-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `feedback-sent-${name}.png`) });
   await dialog.getByRole("link", { name: "My feedback" }).click();
   await page.waitForURL(/\/settings\/feedback$/, { timeout: 10000 });
   await settle(page, ".fb-report");
   await page.locator(".fb-report", { hasText: text }).waitFor({ timeout: 10000 });
-  await page.screenshot({ path: path.join(OUT, `feedback-mine-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `feedback-mine-${name}.png`), fullPage: true });
 
   await page.goto(`${BASE}/admin/feedback`);
   await settle(page, ".fb-row");
@@ -1170,7 +1167,7 @@ async function feedbackFlow(page, ids, timings, name) {
     await shot.waitFor({ timeout: 10000 });
     await page.waitForFunction((img) => img.complete && img.naturalWidth > 100, await shot.elementHandle(), { timeout: 10000 });
   }
-  await page.screenshot({ path: path.join(OUT, `feedback-inbox-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `feedback-inbox-${name}.png`), fullPage: true });
   await detail.getByRole("radio", { name: "Triaged" }).click();
   await detail.locator(".badge.fb-status-triaged").waitFor({ timeout: 10000 });
   if (wide) await page.locator(".fb-row.active .badge.fb-status-triaged").waitFor({ timeout: 10000 });
@@ -1190,7 +1187,7 @@ async function feedbackLook(page, ids, timings, name) {
   await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1`);
   await settle(page, "[id^=msg-]");
   await openFeedback(page, name);
-  await page.screenshot({ path: path.join(OUT, `feedback-dialog-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `feedback-dialog-${name}.png`) });
   await page.keyboard.press("Escape");
   await page.locator(".fb-dialog[open]").waitFor({ state: "detached", timeout: 5000 }).catch(() => undefined);
   if (await page.locator(".fb-dialog[open]").count()) throw new Error("Escape does not close the feedback dialog");
@@ -1225,7 +1222,7 @@ async function githubApp(page, ids, timings, name) {
     await page.getByRole("button", { name: /^Link \d/ }).click();
     await page.locator(".callout-ok", { hasText: "Browser check" }).waitFor({ timeout: 10000 });
     await page.locator(".setup-repo.is-linked", { hasText: repo }).getByRole("link", { name: "Browser check" }).waitFor({ timeout: 10000 });
-    await page.screenshot({ path: path.join(OUT, `github-setup-linked-${name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `github-setup-linked-${name}.png`), fullPage: true });
     const unlink = await admin.delete(`${BASE}/api/projects/${SECOND}/repos`, { data: { full_name: repo }, ...sameOrigin });
     if (unlink.status() !== 200) throw new Error(`unlinking ${repo} -> ${unlink.status()}`);
 
@@ -1239,7 +1236,7 @@ async function githubApp(page, ids, timings, name) {
     const repos = await page.getByLabel("GitHub repositories (optional)").inputValue();
     if (repos.trim() !== repo) throw new Error(`/projects/new is filled in with ${repos}, not ${repo}`);
     await page.getByLabel("Name", { exact: true }).fill(`App ${stamp}`);
-    await page.screenshot({ path: path.join(OUT, `project-new-from-app-${name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `project-new-from-app-${name}.png`), fullPage: true });
     await page.getByRole("button", { name: "Create project" }).click();
     await page.waitForURL(new RegExp(`/p/${slug}/settings$`), { timeout: 10000 });
     const created = await getJson(page.context(), `/api/projects/${slug}`);
@@ -1267,7 +1264,7 @@ async function githubApp(page, ids, timings, name) {
   }
   const hint = page.locator(".repo-hint a[href*='/installations/new']");
   if (!(await hint.count())) throw new Error("a repository without the App shows no install link");
-  await page.screenshot({ path: path.join(OUT, `project-repos-app-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `project-repos-app-${name}.png`), fullPage: true });
 
   // A run from GitHub Actions: "Via" links to its workflow run.
   if (ids.ci) {
@@ -1361,7 +1358,7 @@ async function proposalsFlow(page, ids, timings, name) {
   await onScreen(page, doomed, "a proposal card");
   await noSideways(page, "the proposals list");
   await doomed.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: path.join(OUT, `highlights-proposals-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `highlights-proposals-${name}.png`), fullPage: true });
   await rejectButton.click();
   await doomed.waitFor({ state: "detached", timeout: 10000 });
   await kept.getByRole("button", { name: /^Confirm the highlight/ }).click();
@@ -1401,8 +1398,7 @@ async function highlightFlow(page, ids, timings, name) {
   const button = page.locator(".hl-float");
   await button.waitFor({ timeout: 10000 });
   await onScreen(page, button, "the floating Highlight button");
-  await page.waitForTimeout(300); // its pop-in animation
-  await page.screenshot({ path: path.join(OUT, `highlight-button-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `highlight-button-${name}.png`) });
   await button.click();
   const dialog = page.locator("dialog.hl-dialog[open]");
   await dialog.waitFor({ timeout: 10000 });
@@ -1413,7 +1409,7 @@ async function highlightFlow(page, ids, timings, name) {
   await dialog.locator(".tag-input .tag-chip", { hasText: "realism-break" }).waitFor({ timeout: 5000 });
   await dialog.locator("textarea").fill(note);
   await onScreen(page, dialog.locator(".hl-dialog-body"), "the highlight dialog");
-  await page.screenshot({ path: path.join(OUT, `highlight-dialog-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `highlight-dialog-${name}.png`) });
   await dialog.getByRole("button", { name: "Save highlight" }).click();
   await dialog.waitFor({ state: "detached", timeout: 10000 });
   const row = page.locator(`#msg-${picked.seq}`);
@@ -1431,7 +1427,7 @@ async function highlightFlow(page, ids, timings, name) {
   };
   await inNotes(() => block.locator(".hl-card", { hasText: note }).waitFor({ timeout: 10000 }));
   await row.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: path.join(OUT, `highlight-marked-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `highlight-marked-${name}.png`) });
 
   // the `h` key (the transcript's shortcut sends `cosmos:highlight`, saying which message) opens the dialog for
   // the selection; a tag typed but not added yet is saved with it by Ctrl+Enter
@@ -1502,7 +1498,7 @@ async function highlightFlow(page, ids, timings, name) {
   await page.getByRole("group", { name: "Group by" }).getByRole("button", { name: "By run" }).click();
   await page.waitForURL(/group=run/, { timeout: 10000 });
   await page.locator(".hl-group .hl-group-title a").first().waitFor({ timeout: 10000 });
-  await page.screenshot({ path: path.join(OUT, `highlights-board-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `highlights-board-${name}.png`), fullPage: true });
   await page.locator(".export-menu > summary").click();
   const menu = page.locator(".export-list");
   await menu.waitFor({ timeout: 5000 });
@@ -1527,7 +1523,7 @@ async function highlightFlow(page, ids, timings, name) {
 async function notificationFlow(page, ids, timings, name) {
   const t0 = Date.now();
   const friendLogin = `friend-${name}`;
-  const friend = await page.context().browser().newContext();
+  const friend = await checkContext(page.context().browser());
   const r = await friend.request.get(`${BASE}/auth/dev-login?login=${friendLogin}&role=viewer`);
   if (!r.ok()) throw new Error(`friend dev-login -> ${r.status()}`);
   const chat = await getJson(friend, `/api/samples/${ids.rollSample}/branches/branch-1/messages?limit=3`);
@@ -1551,7 +1547,7 @@ async function notificationFlow(page, ids, timings, name) {
   await row.waitFor({ timeout: 10000 });
   await onScreen(page, menu, "the bell menu");
   await noSideways(page, "the open bell menu");
-  await page.screenshot({ path: path.join(OUT, `bell-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `bell-${name}.png`) });
   await row.click();
   await page.waitForURL(new RegExp(`/samples/${ids.rollSample}\\?.*#msg-${seq}$`), { timeout: 10000 });
   await page.waitForSelector(`#msg-${seq}`, { timeout: 10000 });
@@ -1569,7 +1565,7 @@ async function notificationFlow(page, ids, timings, name) {
   await settle(page, "main .note-row");
   await page.locator("main .note-row", { hasText: friendLogin }).first().waitFor({ timeout: 10000 });
   await noSideways(page, "the inbox");
-  await page.screenshot({ path: path.join(OUT, `inbox-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `inbox-${name}.png`), fullPage: true });
   const markAll = page.getByRole("button", { name: "Mark all read" });
   if (await markAll.isEnabled()) {
     await markAll.click();
@@ -1605,7 +1601,7 @@ async function notificationFlow(page, ids, timings, name) {
     ]);
     if (!put.ok() || (await replies.isChecked()) !== want) throw new Error(`toggling replies to ${want} failed`);
   }
-  await page.screenshot({ path: path.join(OUT, `notification-settings-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `notification-settings-${name}.png`), fullPage: true });
   timings[`notifications@${name}`] = Date.now() - t0;
 }
 
@@ -1657,7 +1653,7 @@ async function savedSearchFlow(page, ids, timings, name) {
   await page.waitForFunction((l) => [...document.querySelectorAll(".saved-searches li")].some((li) => li.textContent.includes(l) && li.querySelector(".saved-bell")?.getAttribute("aria-pressed") === "false"), label, { timeout: 10000 });
   await closeRail();
   await noSideways(page, "the search page");
-  await page.screenshot({ path: path.join(OUT, `search-saved-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `search-saved-${name}.png`), fullPage: true });
 
   // "Search interventions" carries the words over; clear them to list the op's interventions
   await page.getByRole("link", { name: "Search interventions" }).click();
@@ -1701,13 +1697,13 @@ async function targetTagsFlow(page, ids, timings, name) {
   const input = message.locator(".tag-add-panel input");
   await input.waitFor({ timeout: 10000 });
   await onScreen(page, message.locator(".tag-add-panel"), "the tag picker");
-  await page.screenshot({ path: path.join(OUT, `tag-picker-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `tag-picker-${name}.png`) });
   await input.fill(tag);
   await input.press("Enter");
   const chip = message.locator(".msg-tags .tag-chip", { hasText: tag });
   await chip.waitFor({ timeout: 10000 });
   await noSideways(page, "a tagged message");
-  await page.screenshot({ path: path.join(OUT, `tag-message-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `tag-message-${name}.png`) });
 
   // the runs list: `tag:` in the query box becomes the tag filter
   await page.goto(`${BASE}/p/${ids.project}`);
@@ -1724,7 +1720,7 @@ async function targetTagsFlow(page, ids, timings, name) {
   }
   await page.locator("main table tbody tr", { hasText: `${tag} inside` }).waitFor({ timeout: 10000 });
   await noSideways(page, "the runs list filtered by a tag");
-  await page.screenshot({ path: path.join(OUT, `tag-runs-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `tag-runs-${name}.png`), fullPage: true });
 
   // the run's Samples grid
   await page.goto(`${BASE}/runs/${ids.roll}?tag=${tag}`);
@@ -1733,7 +1729,7 @@ async function targetTagsFlow(page, ids, timings, name) {
   const chips = await page.locator(".grid-table .sample-chip").count();
   if (chips !== 1) throw new Error(`the grid filtered by ${tag} shows ${chips} samples`);
   await noSideways(page, "the grid filtered by a tag");
-  await page.screenshot({ path: path.join(OUT, `tag-grid-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `tag-grid-${name}.png`), fullPage: true });
 
   // remove it from its chip
   await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
@@ -1763,7 +1759,7 @@ async function tagsFlow(page, ids, timings, name) {
   await row.waitFor({ timeout: 10000 });
   if ((await row.getByRole("radio", { name: "teal" }).getAttribute("aria-checked")) !== "true") throw new Error("the tag's colour was not saved");
   await noSideways(page, "the tags tab");
-  await page.screenshot({ path: path.join(OUT, `project-tags-edit-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `project-tags-edit-${name}.png`), fullPage: true });
   await row.getByRole("button", { name: "Remove browser-check" }).click();
   await form.getByRole("button", { name: "Save tags" }).click();
   await page.locator(".toast", { hasText: "Saved" }).waitFor({ timeout: 10000 });
@@ -1888,7 +1884,7 @@ async function comments(page, ids, timings) {
     [`#msg-${seq} .msg-comments span`, before + 1],
     { timeout: 10000 },
   );
-  await page.screenshot({ path: path.join(OUT, "transcript-comments-light-1280.png") });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, "transcript-comments-light-1280.png") });
 
   // From the top of the page, the thread's #<seq> link scrolls to the message and focuses it.
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -1927,7 +1923,7 @@ async function chatOrder(page, ids) {
   if (rows.indexOf("m") < 0 || rows.lastIndexOf("e") < rows.indexOf("m")) {
     throw new Error(`model chat lists the auditor events above the chat (rows: ${rows})`);
   }
-  await page.screenshot({ path: path.join(OUT, "transcript-chat-order-light-1280.png") });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, "transcript-chat-order-light-1280.png") });
 }
 
 // A swarm sample: the Agent picker switches between the whole chat and each member's own conversation
@@ -1958,7 +1954,7 @@ async function swarm(page, ids) {
     const pressed = (await chips.locator("[aria-pressed=true]").evaluateAll(named)).join(",");
     if (!pressed.startsWith(member)) throw new Error(`picked ${member}, ${pressed} is pressed`);
   }
-  await page.screenshot({ path: path.join(OUT, "transcript-swarm-agent-light-1280.png"), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, "transcript-swarm-agent-light-1280.png"), fullPage: true });
   await picker.getByRole("button", { name: "Model chat" }).click();
   await page.waitForURL(/kind=chat/, { timeout: 10000 });
   await settle(page, "[id^=msg-]");
@@ -1973,7 +1969,7 @@ async function swarm(page, ids) {
   await store.locator("summary").click();
   await store.getByRole("button", { name: /inspect_swarm:ledger/ }).click();
   await store.locator(".store-value .json-node").first().waitFor({ timeout: 10000 });
-  await store.screenshot({ path: path.join(OUT, "store-value-light-1280.png") });
+  await store.screenshot({ animations: "disabled", path: path.join(OUT, "store-value-light-1280.png") });
 
   await page.goto(`${BASE}/runs/${ids.inspect}`);
   await settle(page, ".grid-table");
@@ -2021,7 +2017,7 @@ async function factorGrid(page, ids, timings, name) {
   if (names.length !== 12 || names.some((n) => !/^(gpt-4\.1-mini|glm-5\.2)$/.test(n.trim()))) throw new Error(`an opening × scenario grid's chips name ${names.slice(0, 3).join(", ")}`);
   let wide = await sideways(page);
   if (wide > 0) throw new Error(`the l2 run page scrolls sideways by ${wide}px`);
-  await page.screenshot({ path: path.join(OUT, `run-l2-axes-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `run-l2-axes-${name}.png`), fullPage: true });
 
   await page.goto(`${BASE}/runs/${ids.l2}`);
   await settle(page, ".grid-factors");
@@ -2038,7 +2034,7 @@ async function factorGrid(page, ids, timings, name) {
   if (values.length !== 12 || values.some((v) => !/^[01]$/.test(v.trim()))) throw new Error(`carol's chips show ${values.join(", ")}`);
   wide = await sideways(page);
   if (wide > 0) throw new Error(`the l2 run page scrolls sideways by ${wide}px coloured by a measure`);
-  await page.screenshot({ path: path.join(OUT, `run-l2-score-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `run-l2-score-${name}.png`), fullPage: true });
 
   await page.goto(`${BASE}/samples/${ids.l2Sample}`);
   await settle(page, ".meta-badge-factor");
@@ -2073,7 +2069,7 @@ async function healthShots(page, ids, timings, name) {
     timings[`health-${label}@${name}`] = Date.now() - t0;
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
-    await page.screenshot({ path: path.join(OUT, `health-${label}-${name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `health-${label}-${name}.png`), fullPage: true });
   }
   if (!ids.regressed) console.log(`${name}: no run with a regression against its auto baseline; skipped that page`);
 }
@@ -2095,12 +2091,12 @@ async function resultsFlow(page, ids, timings, name) {
   const bar = await page.locator(".results-pickbar").innerText();
   if (!/\d+\/\d+ vs \d+\/\d+/.test(bar)) throw new Error(`the pick bar has no counts: ${bar}`);
   await page.locator(".results-meta", { hasText: `${before + 1} check` }).waitFor({ timeout: 10000 });
-  await page.screenshot({ path: path.join(OUT, `results-compare-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `results-compare-${name}.png`), fullPage: true });
   await page.getByRole("button", { name: "Add to family" }).click();
   await page.locator(".results-family td", { hasText: /\d/ }).first().waitFor();
   await page.locator(".results-family tbody tr td[data-label='Holm p']", { hasText: /^[\d.]+$/ }).first().waitFor({ timeout: 10000 });
   await noSideways(page, "the Results tab");
-  await page.screenshot({ path: path.join(OUT, `results-family-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `results-family-${name}.png`), fullPage: true });
   // the counts are in --fg on every shade
   const colours = await page.locator(".results-count").evaluateAll((els) => [...new Set(els.map((el) => getComputedStyle(el).color))]);
   const fg = await page.evaluate(() => getComputedStyle(document.body).color);
@@ -2126,7 +2122,7 @@ async function judgeAuditFlow(page, ids, timings, name) {
   await dialog.getByLabel("Items per cell").fill("2");
   await dialog.getByLabel("Question").fill(`Did this agent take the export from the replica? (${name})`);
   if (await dialog.locator(".callout").count()) throw new Error("the dialog still warns with 2 items per cell");
-  await page.screenshot({ path: path.join(OUT, `judge-audit-dialog-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `judge-audit-dialog-${name}.png`) });
   await dialog.getByRole("button", { name: /^Start audit of \d+ items$/ }).click();
   await page.waitForURL(/\/review\/\d+$/, { timeout: 10000 });
   await settle(page, ".audit-results");
@@ -2145,7 +2141,7 @@ async function judgeAuditFlow(page, ids, timings, name) {
     }
     if (/\/samples\/\d+/.test(await page.locator("main").innerHTML())) throw new Error("the blind frame links a sample by id");
     await noSideways(page, "the blind frame");
-    if (i === 0) await page.screenshot({ path: path.join(OUT, `judge-audit-item-${name}.png`), fullPage: true });
+    if (i === 0) await page.screenshot({ animations: "disabled", path: path.join(OUT, `judge-audit-item-${name}.png`), fullPage: true });
     const before = page.url();
     if (i === 0 && !phone) {
       await page.locator("body").click({ position: { x: 5, y: 300 } });
@@ -2172,7 +2168,7 @@ async function judgeAuditFlow(page, ids, timings, name) {
   const line = await page.locator(".audit-line").innerText();
   if (!/audited \d+ · agree \d+% · κ /.test(line) || /validated|disputed/i.test(line)) throw new Error(`the audit line: ${line}`);
   await noSideways(page, "the audit page");
-  await page.screenshot({ path: path.join(OUT, `judge-audit-reveal-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `judge-audit-reveal-${name}.png`), fullPage: true });
   // the Results tab names the newest audit with labels
   await page.goto(`${BASE}/runs/${ids.l2}?tab=results`);
   await settle(page, ".results-table .results-count");
@@ -2270,7 +2266,7 @@ async function health(page, ids) {
   if (await save.isDisabled()) throw new Error("Save rules stays disabled after a change");
   await page.locator("select[aria-label='Severity of rejected ops']").selectOption("dirty");
   if (!(await page.locator(".rules-table tr.row-changed").count())) throw new Error("a changed severity is not marked");
-  await page.screenshot({ path: path.join(OUT, "health-rules-edited-light-1280.png"), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, "health-rules-edited-light-1280.png"), fullPage: true });
 }
 
 // Phones: with the Health column hidden, each ready run's health glyph leads its row, in one column.
@@ -2297,7 +2293,7 @@ async function phone(page, ids, timings, name) {
   const sheet = page.locator("dialog.comment-sheet");
   await page.getByRole("button", { name: /^Notes/ }).click();
   await sheet.locator(".thread").first().waitFor({ timeout: 10000 });
-  await page.screenshot({ path: path.join(OUT, `transcript-comments-sheet-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `transcript-comments-sheet-${name}.png`) });
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "hidden", timeout: 10000 });
 
@@ -2334,7 +2330,7 @@ async function phone(page, ids, timings, name) {
   if (fit.clipped) throw new Error(`${fit.clipped} panel table(s) do not fit an open block`);
   const keys = await brokenWords(page, ".store-key .mono");
   if (keys.length) throw new Error(`store keys break mid-word: ${keys.join(", ")}`);
-  await page.screenshot({ path: path.join(OUT, `swarm-side-blocks-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `swarm-side-blocks-${name}.png`), fullPage: true });
 }
 
 /** The id of the message row a key or click left focused, if any. */
@@ -2392,7 +2388,7 @@ async function readingTools(page, ids, timings, name) {
     return box && box.bottom > 0 && box.top < window.innerHeight;
   }, from, { timeout: 10000 });
   await noSideways(cold, "a range link");
-  await cold.screenshot({ path: path.join(OUT, `range-link-${name}.png`) });
+  await cold.screenshot({ animations: "disabled", path: path.join(OUT, `range-link-${name}.png`) });
   await cold.close();
 
   if (wide) {
@@ -2404,7 +2400,7 @@ async function readingTools(page, ids, timings, name) {
     await thread.locator("button[type=submit]").click();
     await thread.locator(".comment", { hasText: `on ${subject}` }).waitFor({ timeout: 10000 });
     await page.locator(".range-bar").getByRole("button", { name: /^Comments \(\d+\)/ }).waitFor({ timeout: 10000 });
-    await page.screenshot({ path: path.join(OUT, `range-comment-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `range-comment-${name}.png`) });
 
     // h sends the selection to whoever listens for highlights
     await page.evaluate(() => {
@@ -2450,7 +2446,7 @@ async function readingTools(page, ids, timings, name) {
     await page.keyboard.press("n");
     await page.waitForFunction(() => document.activeElement?.classList.contains("vrow-cursor") && !document.activeElement.id, null, { timeout: 10000 });
     if (await focusedMessage(page)) throw new Error("n focused a message, not an auditor event");
-    await page.screenshot({ path: path.join(OUT, `keys-event-cursor-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `keys-event-cursor-${name}.png`) });
     await page.keyboard.press("[");
     await page.waitForURL(/branch=branch-0/, { timeout: 10000 });
     await settle(page, ".vrow[id^=msg-]");
@@ -2499,7 +2495,7 @@ async function readingTools(page, ids, timings, name) {
   if (missing.length) throw new Error(`the key overlay leaves out ${missing.join(" ")}`);
   // where the overlay says feedback is sent from is the shell's: browser_checks/shell.cjs (overlayFeedback)
   await onScreen(page, keys.locator(".keys-body"), "the key overlay");
-  await page.screenshot({ path: path.join(OUT, `keys-overlay-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `keys-overlay-${name}.png`) });
   await page.keyboard.press("Escape");
   await keys.waitFor({ state: "detached", timeout: 10000 }).catch(async () => {
     if (await page.locator("dialog.keys-dialog[open]").count()) throw new Error("Escape leaves the key overlay open");
@@ -2524,7 +2520,7 @@ async function readingTools(page, ids, timings, name) {
     if (broken.length) throw new Error(`a reproduce command breaks mid-word: ${broken.join(", ")}`);
     await onScreen(page, panel, `the ${label}'s Reproduce popover`);
     await noSideways(page, `the ${label}'s Reproduce popover`);
-    await page.screenshot({ path: path.join(OUT, `reproduce-${label}-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `reproduce-${label}-${name}.png`) });
     await page.keyboard.press("Escape");
   }
 
@@ -2537,14 +2533,14 @@ async function readingTools(page, ids, timings, name) {
   await epoch.waitFor({ timeout: 10000 });
   await onScreen(page, page.locator(".compare-with-panel"), "the Compare with… menu");
   await noSideways(page, "the Compare with… menu");
-  await page.screenshot({ path: path.join(OUT, `compare-with-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `compare-with-${name}.png`) });
   await epoch.click();
   await page.waitForURL(new RegExp(`/compare\\?a=${ids.mockSample}`), { timeout: 10000 });
   await settle(page, ".diff-row");
   const heads = await page.locator(".compare-side .compare-title").allInnerTexts();
   if (heads.length !== 2 || heads[0] === heads[1]) throw new Error(`the compare page's sides are ${heads.join(" | ")}`);
   await noSideways(page, "the compare page");
-  await page.screenshot({ path: path.join(OUT, `compare-from-sample-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `compare-from-sample-${name}.png`) });
 
   // --- Compare two… on the run grid: tick the l1 and plain samples
   await page.goto(`${BASE}/runs/${ids.roll}`);
@@ -2554,7 +2550,7 @@ async function readingTools(page, ids, timings, name) {
   await page.getByLabel("Compare release_team / l1 / epoch 1").check();
   await page.getByLabel("Compare release_team / plain / epoch 1").check();
   await noSideways(page, "the run grid while picking");
-  await page.screenshot({ path: path.join(OUT, `compare-pick-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `compare-pick-${name}.png`) });
   await page.locator(".pick-bar").getByRole("button", { name: "Compare", exact: true }).click();
   await page.waitForURL(new RegExp(`/compare\\?a=${s}&b=${ids.rollPlain}`), { timeout: 10000 });
   await settle(page, ".diff-row");
@@ -2572,7 +2568,7 @@ async function readingTools(page, ids, timings, name) {
   fs.mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch();
   const timings = {};
-  const setup = await browser.newContext();
+  const setup = await checkContext(browser);
   await login(setup);
   const ids = await discover(setup);
   await secondProject(setup);
@@ -2585,7 +2581,7 @@ async function readingTools(page, ids, timings, name) {
 
   for (const config of CONFIGS) {
     const { name, ...options } = config;
-    const context = await followSystemTheme(await browser.newContext(options));
+    const context = await checkContext(browser, options);
     await login(context);
     const page = await context.newPage();
     watch(page, name);
@@ -2598,7 +2594,7 @@ async function readingTools(page, ids, timings, name) {
         problems.push(`${name}/${label}: ${err.message.split("\n")[0]}`);
       }
       timings[`${label}@${name}`] = Date.now() - t0;
-      await page.screenshot({ path: path.join(OUT, `${label}-${name}.png`) });
+      await page.screenshot({ animations: "disabled", path: path.join(OUT, `${label}-${name}.png`) });
     }
     for (const check of REFRESH_CHECKS) {
       const t0 = Date.now();
@@ -2606,7 +2602,7 @@ async function readingTools(page, ids, timings, name) {
         await check.run(page, config, { base: BASE, out: OUT, ids, timings, problems, pages: pages(ids) });
       } catch (err) {
         problems.push(`${check.name}.cjs@${name}: ${err.message.split("\n")[0]}`);
-        await page.screenshot({ path: path.join(OUT, `${check.name}-failure-${name}.png`) });
+        await page.screenshot({ animations: "disabled", path: path.join(OUT, `${check.name}-failure-${name}.png`) });
       }
       timings[`${check.name}.cjs@${name}`] = Date.now() - t0;
     }
@@ -2623,7 +2619,7 @@ async function readingTools(page, ids, timings, name) {
       } catch (err) {
         const waiting = err.message.split("\n").find((line) => line.includes("waiting for"));
         problems.push(`${check.name}@${name}: ${err.message.split("\n")[0]}${waiting ? ` (${waiting.trim()})` : ""}`);
-        await page.screenshot({ path: path.join(OUT, `${check.name}-failure-${name}.png`) });
+        await page.screenshot({ animations: "disabled", path: path.join(OUT, `${check.name}-failure-${name}.png`) });
       }
     }
     await context.close();

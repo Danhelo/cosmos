@@ -41,7 +41,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { followSystemTheme } = require("./theme.cjs");
+const { checkContext } = require("./theme.cjs");
 
 /**
  * @param {import("playwright").Page} page signed in, on the configuration's viewport and colour scheme
@@ -78,7 +78,7 @@ async function run(page, cfg, ctx, only) {
       await check(page, cfg, ctx);
     } catch (err) {
       ctx.problems.push(`shell.cjs ${check.name}@${cfg.name}: ${err.message.split("\n")[0]}`);
-      await page.screenshot({ path: path.join(ctx.out, `shell-${check.name}-failure-${cfg.name}.png`) }).catch(() => undefined);
+      await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-${check.name}-failure-${cfg.name}.png`) }).catch(() => undefined);
     }
     ctx.timings[`shell.${check.name}@${cfg.name}`] = Date.now() - t0;
   }
@@ -168,7 +168,7 @@ async function menus(page, cfg, ctx) {
     await onScreen(page, box, what);
     const wide = await sideways(page);
     if (wide > 0) throw new Error(`${what} open scrolls the page sideways by ${wide}px`);
-    await page.screenshot({ path: path.join(ctx.out, `shell-${what.replace(/^the /, "").replace(/ /g, "-")}-${cfg.name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-${what.replace(/^the /, "").replace(/ /g, "-")}-${cfg.name}.png`) });
     if (what === "the avatar menu") {
       // one menu: the arrow keys go from its first item down to Sign out
       const lists = await page.locator(".user-menu [role=menu]").count();
@@ -211,7 +211,7 @@ async function helpMenu(page, cfg, ctx) {
     if (item === "Send feedback") {
       const radius = await opened.evaluate((el) => getComputedStyle(el).borderTopLeftRadius);
       if (radius !== "10px") throw new Error(`the feedback dialog's corner is ${radius}, not 10px`);
-      await page.screenshot({ path: path.join(ctx.out, `shell-help-feedback-${cfg.name}.png`) });
+      await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-help-feedback-${cfg.name}.png`) });
     }
     await page.keyboard.press("Escape");
     await page.waitForFunction((sel) => !document.querySelector(sel), dialog, { timeout: 5000 }).catch(() => undefined);
@@ -261,7 +261,7 @@ async function attention(page, cfg, ctx) {
   await page.locator(".bell-menu").waitFor({ timeout: 10000 });
   const row = await page.locator(".bell-menu .bell-attention").count();
   if (Boolean(row) !== waiting > 0) throw new Error(`the bell's "Needs attention" row is ${row ? "shown" : "missing"} with ${waiting} waiting`);
-  if (row) await page.screenshot({ path: path.join(ctx.out, `shell-bell-admin-${cfg.name}.png`) });
+  if (row) await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-bell-admin-${cfg.name}.png`) });
   await page.keyboard.press("Escape");
 }
 
@@ -430,10 +430,10 @@ async function phoneTopbar(page, cfg, ctx) {
   await open(page, ctx, p);
   await page.locator(".search-toggle").click();
   await page.waitForFunction(() => document.activeElement?.id === "global-search", null, { timeout: 5000 });
-  await page.screenshot({ path: path.join(ctx.out, `shell-search-${cfg.name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-search-${cfg.name}.png`) });
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.activeElement?.classList.contains("search-toggle"), null, { timeout: 5000 });
-  await page.screenshot({ path: path.join(ctx.out, `shell-strip-${cfg.name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-strip-${cfg.name}.png`) });
   // a phone or tablet with a keyboard: / opens it too
   await slashOpensSearch(page, ctx, `${p}/interventions`, `${cfg.viewport.width}px`);
 }
@@ -562,7 +562,7 @@ async function tabletTopbar(page, cfg, ctx) {
         if (found.height > 56) throw new Error(`${url} at ${width}px: the topbar is ${found.height}px tall`);
         if (found.wide > 0) throw new Error(`${url} at ${width}px scrolls sideways by ${found.wide}px`);
       }
-      await page.screenshot({ path: path.join(ctx.out, `shell-topbar-${width}-${cfg.name}.png`), clip: { x: 0, y: 0, width, height: 64 } });
+      await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-topbar-${width}-${cfg.name}.png`), clip: { x: 0, y: 0, width, height: 64 } });
       await slashOpensSearch(page, ctx, `${p}/settings/members`, `${width}px`);
     }
   } finally {
@@ -853,7 +853,7 @@ async function guidePages(page, cfg, ctx) {
       if (got !== want) throw new Error(`the MCP URL is ${got}, not ${want}`);
       if (!(await page.locator("main .connect-url button").filter({ hasText: "Copy" }).count())) throw new Error("the MCP URL has no Copy button");
     }
-    await page.screenshot({ path: path.join(ctx.out, `shell-guide${url === "/guide" ? "" : "-agents"}-${cfg.name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-guide${url === "/guide" ? "" : "-agents"}-${cfg.name}.png`), fullPage: true });
   }
 }
 
@@ -883,7 +883,7 @@ async function welcomeCallout(page, cfg, ctx) {
       const top = await topOf(page.locator("table.runs-table tbody tr"));
       if (top > 420) throw new Error(`with the welcome callout the first run's row starts at ${top}px`);
     }
-    await page.screenshot({ path: path.join(ctx.out, `shell-welcome-${cfg.name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-welcome-${cfg.name}.png`) });
     await callout.getByRole("button", { name: "Dismiss the welcome note" }).click();
     if (await callout.count()) throw new Error("Dismiss leaves the welcome callout");
     if (!(await focusedOn(page, "#main"))) throw new Error("after Dismiss focus is not on the main content");
@@ -956,7 +956,7 @@ async function main(argv) {
       { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
       { name: "dark-390", viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true },
     ]) {
-      const context = await followSystemTheme(await browser.newContext(options));
+      const context = await checkContext(browser, options);
       const page = await context.newPage();
       page.on("pageerror", (err) => problems.push(`${name}: page error: ${err.message}`));
       const found = [];
