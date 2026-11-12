@@ -1,6 +1,17 @@
-/* Runs list: the PR rail, the filter bar's health chips, the rows (health, run, PR, samples, ops, uploaded) and
-   the first-run checklist of a project without runs. */
+/* Runs list (docs/specs/18 2.3): the PR rail, the filter bar's health chips, the rows (the star strip, run, PR,
+   samples, ops, uploaded) and the first-run checklist of a project without runs. */
 @layer pages {
+/* the PR rail: 220px, no panel, a hairline on its right only */
+@media (width > 720px) {
+  .runs-page.page-split {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+}
+.runs-rail {
+  align-self: stretch;
+  padding-right: var(--s-12);
+  border-right: 1px solid var(--border);
+}
 /* the PR rail: the number, then its commits and last run on a second line */
 .pr-facet {
   display: flex;
@@ -28,7 +39,7 @@
   align-items: center;
   gap: var(--s-4);
 }
-.health-chip .health-icon {
+.health-chip .level-star {
   flex: none;
 }
 .health-chip .filter-chip-label {
@@ -66,21 +77,31 @@
   align-items: center;
   gap: var(--s-4) var(--s-8);
 }
+/* rows at least 48px on wide screens; the strip's column is 132px (Home's rows give it the same) */
+@media (width > 720px) {
+  .runs-table tbody td {
+    height: 48px;
+  }
+}
 .runs-table .cell-health {
-  width: 1%;
-  white-space: nowrap;
+  width: 132px;
+  box-sizing: border-box;
 }
-.run-health {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-8);
-  min-height: var(--lh-13);
+.runs-table td.cell-health {
+  padding-top: var(--s-12);
 }
-.run-health .health-counts {
-  font-size: var(--text-12);
-  font-variant-numeric: tabular-nums;
+/* the empty marks slot after the status takes no room until it holds a mark */
+.run-marks:empty {
+  display: none;
 }
-/* the health glyph's own slot shows on phones only, where the Health column is hidden */
+/* phones: the strip, with its count, under the name */
+.run-row-strip {
+  margin-top: var(--s-4);
+}
+.run-row-strip.show-sm {
+  display: none;
+}
+/* the level star's own slot shows on phones only, where the Health column is hidden */
 .run-row-lead {
   display: none;
 }
@@ -116,7 +137,7 @@
 @media (max-width: 720px) {
   .run-row-main {
     display: grid;
-    grid-template-columns: 16px minmax(0, 1fr);
+    grid-template-columns: var(--star-1) minmax(0, 1fr);
     column-gap: var(--s-8);
     align-items: start;
   }
@@ -125,6 +146,9 @@
     align-items: center;
     justify-content: center;
     min-height: var(--lh-14);
+  }
+  .run-row-strip.show-sm {
+    display: block;
   }
   .runs-table .cell-uploaded {
     max-width: none;
@@ -135,18 +159,34 @@
   }
 }
 
-/* a project without runs: how to upload the first one */
+/* a project without runs: the label "No runs yet" over its drawing, then how to upload the first one */
+.runs-empty-label {
+  align-items: flex-start;
+  padding: var(--s-16) 0;
+  text-align: left;
+}
+.runs-empty-label > .empty-state-icon {
+  margin: 0 0 var(--s-8);
+}
 .first-run {
   padding: var(--s-24);
 }
-.first-run-title {
-  margin: 0;
-  font-size: var(--text-16);
-  line-height: var(--lh-16);
-  font-weight: 600;
+/* a command that wraps keeps its copy button at the start of the line, under the code */
+.runs-empty .first-run .command {
+  justify-content: flex-start;
+}
+@media (max-width: 720px) {
+  .runs-empty .first-run {
+    padding: var(--s-16);
+  }
+  /* the install command's long URL breaks inside itself rather than run past the block */
+  .runs-empty .first-run .command .nowrap {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 .first-run-lead {
-  margin: var(--s-4) 0 var(--s-16);
+  margin: 0 0 var(--s-16);
 }
 .first-run-steps {
   margin: 0;
