@@ -3925,8 +3925,8 @@ and the reviewer accuracy panel.
   answer that completes every claim records the caller's reveal (`via: "answered"`). 404 for an unknown claim
   (also an `idx` beyond the column's range), 422 for another judgement.
 - **`GET /api/studies/{slug}/accuracy`** → `{q0: {k, n}, q1: {k, n}, median_ms}`, or `null` while the caller has
-  not seen the study (q₀ says how many claims L2 got wrong) and until a blind answer on a claim L2 got wrong. Only each person's first answer to a claim with a recount (`agrees` not null) counts,
-  and only when it was blind; per claim, the reviewers' plurality (none on a tie) is right when it says
+  not seen the study (q₀ says how many claims L2 got wrong) and until a blind answer on a claim L2 got wrong.
+  Only each person's first answer to a claim with a recount (`agrees` not null) counts, and only when it was blind; per claim, the reviewers' plurality (none on a tie) is right when it says
   `supported` and the recount holds, or `not_supported` and it does not. q0 counts claims L2 got wrong (`agrees`
   false), q1 those it got right; `median_ms` the median of those answers' times.
 - **`GET /api/me`** gains `review_blind`; **`PATCH /api/me`** `{review_blind}` (the only field; any other is 422)

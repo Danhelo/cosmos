@@ -3442,7 +3442,8 @@ def check_studies(
     smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, uploader: httpx.Client, first: str
 ) -> None:
     """The l2-audit fixture's three runs make one study (docs/SPEC.md "v2: L2 studies"). A fresh viewer meets
-    the veil first (spec 17 §4.1), then reveals the study and reads the rest as `viewer`."""
+    the veil first (spec 17 §4.1), then reveals the study and reads the rest in place of `viewer`, who may
+    have seen it on an earlier run of this script."""
     audit = FIXTURES / "l2-audit"
     names = {
         part: json.loads((audit / part / "manifest.json").read_text())["name"]
@@ -3723,16 +3724,20 @@ def check_claims(
         )
         leaks = review_leaks(queue)
         smoke.check(not leaks, "the review payload has no verdict, recount or run url", leaks[:5])
-        runs = next((c["evidence"] for c in queue["claims"] if c["evidence"]["shape"] == "runs"), None)
+        counted = next((c for c in queue["claims"] if c["evidence"]["shape"] == "runs"), None)
+        runs = counted["evidence"] if counted else None
         frame = f"{base}/review/samples"
         if runs and runs["sides"] and runs["sides"][0]["runs"]:
             first_run = runs["sides"][0]["runs"][0]
-            r = reviewer.get(f"{frame}/{first_run['sample']}", params={"claim": 3})
+            r = reviewer.get(f"{frame}/{first_run['sample']}", params={"claim": counted["idx"]})
             if smoke.status(r, 200, "GET /api/studies/{slug}/review/samples/{id}"):
+                value = r.json()["facts"]["value"] or {}
                 smoke.check(
-                    r.json()["sample"]["tags"] == [] and r.json()["facts"]["value"] is not None,
-                    "the frame sends the sample without tags and the claim's value",
-                    r.json().get("facts"),
+                    r.json()["sample"]["tags"] == []
+                    and (value.get("measure"), value.get("target")) == (runs["measure"], runs["target"])
+                    and value.get("hit") == first_run["hit"],
+                    "the frame sends the sample without tags and the claim's value, as its dot",
+                    [r.json().get("facts"), first_run],
                 )
             smoke.status(
                 reviewer.get(f"{frame}/{first_run['sample']}/branches/no-such-branch/messages"),
