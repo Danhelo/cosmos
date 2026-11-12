@@ -22,7 +22,7 @@ from test_auth import API, GH, mock_github, start_login
 from typer.testing import CliRunner
 
 import cosmos
-from cosmos import MIN_CLI_VERSION, __version__, cli, setup, site_secrets
+from cosmos import MIN_CLI_VERSION, __version__, cli, filetypes, setup, site_secrets
 from cosmos.api import app as app_module
 from cosmos.api import setup as setup_api
 from cosmos.auth import sign
@@ -661,8 +661,9 @@ def test_versions_in_health_me_and_api_headers(uploader_client: TestClient, clie
         "ok": True,
         "version": __version__,
         "min_cli": MIN_CLI_VERSION,
-        "uploads": [".eval", ".json", ".html"],
+        "uploads": list(filetypes.UPLOAD_SUFFIXES),
     }
+    assert {".png", ".jpg", ".jpeg", ".webp", ".md"} <= set(health["uploads"])  # images and Markdown
     me = uploader_client.get("/api/me")
     assert me.json()["version"] == __version__ and me.json()["min_cli"] == MIN_CLI_VERSION
     assert me.headers["x-cosmos-version"] == __version__

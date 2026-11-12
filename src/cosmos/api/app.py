@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from sqlalchemy.exc import DataError
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import Response
@@ -326,6 +327,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             loc = ".".join(str(p) for p in error.get("loc", ()) if p != "body")
             parts.append(f"{loc}: {error.get('msg')}" if loc else str(error.get("msg")))
         return JSONResponse({"detail": "; ".join(parts) or "invalid request"}, status_code=422)
+
+    @app.exception_handler(DataError)
+    async def nul_character(_: Request, exc: DataError) -> JSONResponse:
+        """A NUL in a query value or a body (a Postgres text or jsonb value cannot hold it) is the caller's
+        mistake: 400, not a server error. Any other data error stays one."""
+        if "NUL" not in str(exc.orig) and "\\u0000" not in str(exc.orig):
+            raise exc
+        return JSONResponse({"detail": "holds a NUL character"}, status_code=400)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict:

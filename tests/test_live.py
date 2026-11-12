@@ -413,6 +413,27 @@ def test_a_connection_that_lost_access_is_closed_at_its_heartbeat(monkeypatch: p
     assert got[2:] == [("closed", {"detail": "the session ended"})]
 
 
+def test_a_ninth_connection_of_a_member_closes_their_oldest():
+    pump = live_stream.Pump(sessionmaker())
+    mine = [live_stream.Connection(Access(user_id=1)) for _ in range(live_stream.CONNECTIONS_PER_USER)]
+    theirs = live_stream.Connection(Access(user_id=2))
+    for connection in (mine[0], theirs, *mine[1:]):
+        pump.add(connection)
+    assert pump.connections == {theirs, *mine}
+    ninth = live_stream.Connection(Access(user_id=1))
+    pump.add(ninth)
+    assert pump.connections == {theirs, *mine[1:], ninth}
+    assert mine[0].closing == "opened elsewhere" and mine[0].wake.is_set()
+    assert all(c.closing is None for c in (theirs, *mine[1:], ninth))
+
+
+def test_a_connection_opened_elsewhere_is_closed():
+    connection = live_stream.Connection(Access(user_id=1))
+    connection.close("opened elsewhere")
+    got = collect(connection)
+    assert got[2:] == [("closed", {"detail": "opened elsewhere"})]
+
+
 # --- GET /api/live through the app --------------------------------------------------------------
 
 
