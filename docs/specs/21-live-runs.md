@@ -196,6 +196,33 @@ channel posts come from the final store; orbit_audit's finished-branch event has
 what the events show and nothing else. `ParsedSample` gains `provisional: bool`; panels that need the end
 of the sample are omitted while it is true.
 
+As built (21-B), where this section left a choice open:
+
+- **One job per run.** `live_parse` is keyed by the run (`jobs.run_id`), not the live sample, so it needs no
+  migration: it parses each sample of the run that changed (events after `parsed_seq`, no row yet, or ended
+  since its last parse) and skips the rest. The debounce is the run's: a queued job takes new batches in
+  (locked until their request commits), and a new one is due `COSMOS_LIVE_PARSE_SECONDS` after the last one
+  started, so no sample is parsed more often and the tail always gets a parse. A sample announced `done` or
+  `error` and the run's `end` queue one too.
+- **Messages**: the task state (`sample_init` plus the `state` events) or the newest completed model call of the
+  default conversation (no agent, auditor or scorer span, no model role), whichever is newer. For a
+  multi-agent sample the task state is the only source of `sample.messages` (the agents' own conversations
+  come from their model calls, through the `agents` adapter).
+- **Events sent twice** (a pending model call, then its completion, under one uuid): the later replaces the
+  earlier in place.
+- **Store**: a `store` event holds one span's changes, so an outer span repeats an inner one's; each change is
+  applied as far as it goes (an `add` already there is skipped), never raised on.
+- **Scores, output, error, limit** are read from the events once the sample is announced `done` or `error`.
+- **Naming**: as the final parse names the log (`parse.sample_names`), taking the `<scenario>/<condition>/`
+  folders when the run's manifest lists `scenarios` (an ma-auto-evals run, whose results come with the
+  upload) or the scenario folder is the task's name.
+- **Dropped samples** keep `live_state` `running`: their stream ended, the sample did not.
+- **Warnings** go to the run's provisional `summary.warnings` (per live sample), which the final parse replaces.
+- **Health** is not computed for provisional samples; results read their rows; the study link waits for the
+  final parse.
+- **Anchors (§5.4)** are refused while `live_state` is set and the run is not `ready`, which covers message and
+  range threads, message tags and highlights. A run closed as partial opens them (its rows are not rebuilt).
+
 ### 5.2 The end of a run
 
 `end` sets `live.end_state`. The upload that follows adopts the run. The parse job runs `load_run` as

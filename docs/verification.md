@@ -906,12 +906,22 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   of the same measure and count rule; older audits are on their own pages only. The cell's "⋯" menu of the
   design is the pick bar's "Audit this cell…" / "Audit these cells…". The `1`, `2`, `3` and `e` keys of the blind
   frame reuse the sample page's tab and next-sample shortcuts, so the `?` overlay still names those.
-- Live runs (v2, spec 21, package 21-A only): the server side is built; the provisional parse (21-B), the
+- Live runs (v2, spec 21, packages 21-A and 21-B): the server side and the provisional parse are built; the
   Inspect plugin and `cosmos` CLI support (21-C) and the live pages (21-D) are not, so a live run shows as a
-  `running` run with no samples until its upload is parsed, and `announce` and `batch_stored` are empty seams.
+  `running` run whose samples fill in as their events are parsed, and `announce` is an empty seam.
   The per-key rate limit is per process (as the user limit is). Migration `0032_live_runs` revises `0023`
   while `0024`-`0031` are reserved for other branches; its `down_revision` must be re-pointed at merge.
   `smoke_stack.py`'s live checks have not been run against a stack yet.
+- Live runs, the provisional parse (v2, spec 21 §5.1, 21-B): checked on the fixture logs' events dumped as the
+  plugin will dump them (`tests/test_live_parse.py`), not yet on a stream recorded by the plugin (21-C's
+  `tests/fixtures/live`). A provisional sample lacks what needs the end of the sample or the run: the timelines
+  Inspect saves on a finished sample, its results row, factors, study link and health; its seat (and so
+  `off_seat`) is known only from the manifest's `seats` or a seat turn. A log named by its task and model (not
+  the ma-auto-evals layout) whose names `keep_evals_apart` changes at the final parse (two evals of one task
+  and model) gets a new sample row then, and threads on the provisional one no longer find their sample. An event stored
+  out of order below `parsed_seq` (a retried batch overtaken by a later one) waits for the next change of its
+  sample. One `live_parse` job parses every changed sample of its run in turn, so a run with many samples
+  streaming at once is parsed a sample at a time.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.

@@ -25,9 +25,11 @@ src/cosmos/
     adapters/             # orbit, orbit_audit, inspect_swarm, agents (see "v2: Inspect ingest and adapters")
     load.py               # writes parse output into Postgres for one run (idempotent per run)
     study.py              # PURE: an L2 study's manifest entry and the audit run's study/*.json (v2)
+    live.py               # PURE: a live sample's events as an EvalSample, parsed provisionally (v2, spec 21)
   studies.py              # L2 studies: runs join their study; the study page's data (v2)
   live_runs.py            # live runs: run keys, adoption, the stall and partial sweep (v2, spec 21)
   livewire.py             # a live event's wire form, shared by sender and server (stdlib only; spec 21 §2.1)
+  live_parse.py           # the worker's live_parse job: a live run's samples parsed provisionally (spec 21 §5.1)
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
   rescan.py               # `cosmos rescan`: stored runs scanned again with the current secret patterns (v2)
@@ -4145,8 +4147,9 @@ Any member who can open the run (a viewer too) creates audits, labels items and 
 The server side only: the store, the run key, the endpoints, adoption by the upload, the sweep and who sees a
 live run. The provisional parse (21-B), the Inspect plugin and CLI (21-C) and the pages (21-D) come later;
 until 21-D the app shows a live run as any run, with the `running` status. `cosmos.live_runs` holds the logic
-and two empty seams for those packages: `announce(db, kind, *, run, sample=None, data=None)` (the live stream
-of spec 15) and `batch_stored(db, live_sample)` (the provisional parse).
+and two seams for those packages: `announce(db, kind, *, run, sample=None, data=None)` (the live stream
+of spec 15, still empty) and `batch_stored(db, settings, live_sample)` (the provisional parse, filled by 21-B:
+see "v2: Live runs, the provisional parse").
 
 ### Database (`0032_live_runs`)
 
@@ -4260,3 +4263,101 @@ sample, a batch and the end, and checks the key's refusals. The web mock exports
 
 `0032_live_runs` runs on start; no reindex. The proxy in front of cosmos must pass request bodies of 4 MB to
 `/api/live-runs/*/events`. The new variables have defaults.
+
+## v2: Live runs, the provisional parse
+
+[Spec 21](specs/21-live-runs.md) §5.1, §5.2 and §5.4, work package 21-B: a live sample's rows appear while it
+runs, parsed from the events received so far, and the final upload replaces them on the same sample rows.
+
+### The job
+
+- Job kind `live_parse`, one per run (`jobs.run_id`; no migration): `cosmos.live_runs.queue_parse` queues it
+  when a batch of events is stored (`batch_stored`), when a sample with events is announced `done` or `error`,
+  and when the run ends (`POST …/end`). A `live_parse` job of the run that is still queued takes the change in:
+  it is locked (`FOR UPDATE`) until the request commits and the worker claims with `SKIP LOCKED`, so it cannot
+  start before the change is visible. Otherwise a new job is queued, due `COSMOS_LIVE_PARSE_SECONDS` after
+  the last `live_parse` job of the run started (at once when none did). So no sample is parsed more often than
+  that, and events that land while a parse runs are always followed by another parse: the tail is never left
+  unparsed.
+- The worker claims `live_parse` jobs with the parse and GitHub jobs (`cosmos.live_parse`). The job parses each
+  live sample of the run that changed: `last_seq > parsed_seq`, no provisional row yet (`sample_fk` null), or
+  announced `done`/`error` since its last parse. A sample with nothing new is not read (a parse reads the
+  whole sample again). When more arrived during the job, it queues the next one. A finished job deletes the
+  run's older finished `live_parse` jobs; the final parse (`forget_events`) deletes the rest.
+- A run whose final parse has started (`parsing`, `ready`, `failed`), or that was deleted, is left alone: the
+  provisional rows are loaded only while the run is `running`, `uploading` or `queued`, checked under the
+  run's row lock. A failed job is recorded on the job, never on the run.
+
+### One sample (`cosmos.ingest.live`, pure)
+
+1. The sample's `run_events` in `seq` order, each `livewire.unpack`ed and validated with Inspect's event type
+   (`inspect_ai.event.Event`). A line that is not JSON, an event that refers to a value its stream never held
+   (`Unresolved`) and one that does not validate are skipped, each with a warning naming the event's `seq` and
+   kind (and for a validation error the field and the reason, never the value). An event with the uuid of an
+   earlier one (Inspect sends a pending model call again when it completes) replaces it in place.
+2. An `EvalSample`: `events` as above; `id`, `input`, `target`, `choices` from the `sample_init` event (a
+   warning while there is none); `metadata` from its task state; `messages` from whichever is newer, the task
+   state (the `sample_init` state with each `state` event's changes applied) or the newest completed model
+   call of the default conversation (no `agent`, `orbit_audit…` or `scorer…` span around it, no model
+   `role`): its input plus its output; `store` from the `sample_init` state's store with each `store` event's
+   changes applied in order, each as far as it goes (an `add` already there is skipped: an outer span's store
+   event repeats an inner one's); `model_usage` summed over the completed model calls. Once the sample is
+   announced `done` or `error`: `scores` (each scorer's last final `score` event), `output` (the task
+   state's), `error` (the last `error` event) and `limit` (the last `sample_limit` event); before that they
+   are empty.
+3. The header is the log's `live_evals.header` (Inspect's `EvalSpec`); without one, or one that does not
+   validate, a warning and the smallest header that works: the live sample's `task` and the model of its
+   first model call (`unknown` for either when there is none).
+4. Scenario and condition: `cosmos.ingest.parse.sample_names(eval_path, header, results=…)`, the rule the
+   parse of the run folder uses, with `results` true when the run's manifest lists `scenarios` (as
+   ma-auto-evals' `experiments.run` writes it: its results JSON comes with the upload).
+5. `parse_sample(…, provisional=True)` with the adapters as they are. `ParsedSample.provisional` and
+   `SampleContext.provisional` are true. orbit_audit shows the posts of the branch that is still running from
+   the store (its `finished` record has not arrived); its `end_messages` stay empty until then. A sample
+   without branch records has `status` null (shown as running) and no `output` on its `branch-0` until it
+   ends. Per-agent values are indexed as at the final parse.
+
+Left out until the final parse, because they need the end of the sample or the whole run: the timelines
+Inspect saves on a finished sample (orbit_audit's `auditor`), the results row (and so the seat when neither
+the manifest's `seats` nor a seat turn names it), the run's factors and study link, and health. With every
+event of a sample, its provisional messages, branches, interventions and agents equal the final parse's
+(`tests/test_live_parse.py`).
+
+### Loading (`cosmos.ingest.load.load_sample`)
+
+Beside `load_run`, sharing its row builders: replaces that one sample's branches, messages, interventions and
+auditor turns, keeping its `samples` row of the same `(scenario, condition, epoch, sample_id)` (and deleting
+the row the sample had under other names, while it is still provisional). It sets `samples.live_state`
+(`running`, `done`, `error`; a `dropped` sample stays `running`), `live_samples.sample_fk` and `parsed_seq`
+(the highest `seq` read). The run's `summary` becomes provisional (`provisional: true`): its samples'
+scenarios, conditions, intervention counts and adapters so far, and each live sample's parse warnings (at most
+50 each); the final parse replaces it. Then `announce(db, "sample_live", run=…, sample=…, data={sample,
+live_state, message_seq, branches, interventions})`: ids and counts only.
+
+The final parse (`load_run`) keeps the same rows, so threads, tags and highlights on a provisional sample stay
+on it, and `forget_events` clears `live_state`.
+
+### Reading a live run
+
+- The run and sample routes show provisional samples with `live_state`; `GET …/messages?after=` serves the
+  messages added since. The search index is the message rows, so a provisional sample's messages are found
+  while it runs (and found again after each parse, under the same sample). Results read the provisional rows
+  (a sample's scores once it ends). Health is computed at the final parse only (a provisional sample's
+  `health` is empty, and so is the run's while it is live). A live run joins its study at the final parse.
+  A store value (`GET /api/samples/{id}/store`) is read from the uploaded log: 404 until it is there.
+- R15 holds for provisional samples as for their run: agent tokens, hosted agents, MCP callers and share links
+  get 404 for the sample, its messages, events and timelines, and no search hits, unless the project's
+  `live.visible_to_agents` is on (share links: never).
+- **Anchors** (spec 21 §5.4): `POST /api/comments` on a `message` or `range` target, `POST /api/tags` on a
+  `message` and `POST /api/highlights` (and the MCP tools that do the same) answer 409 ("… opens after the
+  sample ends; comment on the sample for now") while the sample's `live_state` is set and its run is not
+  `ready`. Threads on the run, the sample and a branch work from the first event. A run closed as partial
+  (`ready`) opens them: its rows are no longer rebuilt.
+
+### Cost
+
+A parse reads and parses the whole sample. Measured in the test suite (`test_a_parse_of_a_few_thousand_events`):
+2,401 events (600 model calls whose conversation grows to 1,200 messages of ~400 characters) are read from
+the database, parsed and loaded in about 1 s. A model call's input messages are validated once per message,
+not once per call. Each parse holds the run's row lock only while it loads.
+
