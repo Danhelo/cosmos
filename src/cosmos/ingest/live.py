@@ -4,7 +4,8 @@ far, as an Inspect `EvalSample`, parsed as a log's sample is (`parse_sample`, wi
 Pure, like the rest of `cosmos.ingest`: the worker (`cosmos.live_parse`) reads the stored lines and loads the
 result. Never raises on what a sender sent: an event that refers to a value its stream never held
 (`livewire.Unresolved`), a line that is not JSON and an event that does not validate as one of Inspect's own
-event types are each skipped with a warning.
+event types (or makes them raise: Inspect's `Sample` raises `TypeError` on a key it does not know) are each
+skipped with a warning.
 
 The sample is built from the events alone:
 
@@ -99,8 +100,8 @@ def read_events(lines: Iterable[Line], warn: Warn) -> list[Event]:
             continue
         try:
             event = _validate(data, messages)
-        except ValidationError as error:
-            warn(f"event {seq} ({name[:40]}): not an Inspect event ({_errors(error)}); skipped")
+        except Exception as error:  # noqa: BLE001 - Inspect's types raise more than ValidationError
+            warn(f"event {seq} ({name[:40]}): not an Inspect event ({_why(error)}); skipped")
             continue
         if event.uuid is not None and event.uuid in at:
             events[at[event.uuid]] = event
@@ -129,6 +130,12 @@ def _validate(data: dict[str, Any], messages: dict[int, Any]) -> Event:
         found.append(known)
     event.input = found
     return event
+
+
+def _why(error: Exception) -> str:
+    """Why a value does not validate: a `ValidationError`'s locations (`_errors`), any other error by its type
+    alone (its message may hold the sender's values)."""
+    return _errors(error) if isinstance(error, ValidationError) else type(error).__name__
 
 
 def _errors(error: ValidationError) -> str:
@@ -209,8 +216,8 @@ def _messages(value: Any, warn: Warn) -> list[Any]:
         return []
     try:
         return MESSAGES.validate_python(value)
-    except ValidationError as error:
-        warn(f"the task state's messages are not Inspect messages ({_errors(error)})")
+    except Exception as error:  # noqa: BLE001 - as in read_events
+        warn(f"the task state's messages are not Inspect messages ({_why(error)})")
         return []
 
 
@@ -228,8 +235,8 @@ def _ended(sample: EvalSample, events: list[Event], state: dict[str, Any], warn:
     if isinstance(state.get("output"), dict):
         try:
             sample.output = ModelOutput.model_validate(state["output"])
-        except ValidationError as error:
-            warn(f"the task state's output is not an Inspect model output ({_errors(error)})")
+        except Exception as error:  # noqa: BLE001 - as in read_events
+            warn(f"the task state's output is not an Inspect model output ({_why(error)})")
 
 
 # ------------------------------------------------------------------ JSON patches, as far as they go
@@ -313,8 +320,8 @@ def live_header(header: Any, task: str | None, events: list[Event], warn: Warn) 
     if isinstance(header, dict):
         try:
             return EvalLog(eval=EvalSpec.model_validate(header))
-        except ValidationError as error:
-            warn(f"the log's header is not an Inspect eval spec ({_errors(error)}); using the task name")
+        except Exception as error:  # noqa: BLE001 - as in read_events
+            warn(f"the log's header is not an Inspect eval spec ({_why(error)}); using the task name")
     else:
         warn("no header was sent for this log; using the task name")
     model = next((e.model for e in events if isinstance(e, ModelEvent) and e.model), None)

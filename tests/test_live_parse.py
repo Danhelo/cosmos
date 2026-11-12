@@ -296,12 +296,16 @@ def test_malformed_unknown_and_unresolved_events_become_warnings():
     unresolved["event"]["input"] = [{"$ref": "0" * 32}]
     bad_model = json.loads(json.dumps(model))
     bad_model["event"]["output"] = "not an output"
+    init = next(i for i in items if i["event"]["event"] == "sample_init")
+    bad_init = json.loads(json.dumps(init))
+    bad_init["event"]["sample"] = {"a": 1}  # Inspect's Sample raises TypeError, not a ValidationError
     extra = [
         (1001, b"{not json"),
         (1002, json.dumps({"sample": [], "seq": 1002, "event": "text"}).encode()),
         (1003, json.dumps({"event": {"event": "no_such_kind", "data": 1}}).encode()),
         (1004, json.dumps({**unresolved, "seq": 1004}).encode()),
         (1005, json.dumps({**bad_model, "seq": 1005}).encode()),
+        (1006, json.dumps({**bad_init, "seq": 1006}).encode()),
     ]
     warnings: list[str] = []
     parsed = parse_live_sample(
@@ -321,6 +325,7 @@ def test_malformed_unknown_and_unresolved_events_become_warnings():
     assert "event 1003 (no_such_kind): not an Inspect event" in said
     assert "event 1004 (model): input: no value 000" in said
     assert "event 1005 (model): not an Inspect event" in said and "not an output" not in said
+    assert "event 1006 (sample_init): not an Inspect event (TypeError); skipped" in said
     assert "no header was sent for this log" in said
     assert all(w.startswith(f"{log.eval_path}: sample {sample.id} epoch 1: ") for w in warnings)
     # the rest of the sample is all there, under a header made from the task and the first model call
