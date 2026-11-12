@@ -29,7 +29,7 @@ from sqlalchemy import ColumnElement, Select, delete, func, or_, select, true
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos import notifications
-from cosmos.api.shapes import get_branch, get_sample
+from cosmos.api.shapes import get_branch, get_sample, refuse_live_anchor
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.ingest.load import RehydrateError, rehydrate_sample
@@ -171,6 +171,7 @@ def create_highlight(
     """
     sample, run = get_sample(db, sample_id, caller)
     branch = get_branch(db, sample, branch_key, caller)
+    refuse_live_anchor(sample, run, "a highlight")
     seq_to = seq_from if seq_to is None else seq_to
     if not 0 <= seq_from <= seq_to <= MAX_SEQ:
         raise HTTPException(422, "seq_to must be at or after seq_from (both 0 or more)")

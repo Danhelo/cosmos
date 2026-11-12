@@ -23,6 +23,9 @@ GITHUB_EVENT = "github_event"
 """Handle the GitHub App webhook deliveries waiting (`cosmos.github_app.webhooks`)."""
 GITHUB_CHECK = "github_check"
 """Bring a CI run's check run and PR comment up to date (`cosmos.github_app.checks`)."""
+LIVE_PARSE = "live_parse"
+"""The provisional parse of the samples of a live run that changed (`cosmos.live_parse`), queued debounced by
+`cosmos.live_runs.queue_parse`."""
 MAX_ATTEMPTS = 3
 RETRY_AFTER = timedelta(seconds=30)
 """A retried job waits this long after its first attempt, ten times as long after each later one (`fail`)."""

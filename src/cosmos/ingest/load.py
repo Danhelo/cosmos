@@ -16,6 +16,8 @@ Loading also derives the run's factors from its L2 variants (`cosmos.ingest.fact
 each sample's `facets.factors`), and computes the run's health (`cosmos.health.refresh_run_health`) from the
 rows it wrote and the parse warnings, under the project's rules.
 
+`load_sample` replaces one sample's rows only: the provisional parse of a live sample (spec 21 §5.1).
+
 `rehydrate_sample` re-parses a compacted sample's `.eval` file and restores its message rows.
 """
 
@@ -336,29 +338,94 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
             db.expunge(sample)
             del existing[key]
     reused = [s.id for s in existing.values()]
-    if reused:
-        for model, column in (
-            (Message, Message.sample_fk),
-            (Intervention, Intervention.sample_fk),
-            (AuditorTurn, AuditorTurn.sample_fk),
-            (Branch, Branch.sample_id),
-        ):
-            db.execute(delete(model).where(column.in_(reused)))
+    _clear_children(db, reused)
 
     rows: list[tuple[Sample, ParsedSample]] = []
     for parsed_sample in samples:
-        row = existing.get(_key(parsed_sample))
-        if row is None:
-            scenario, condition, epoch, sample_id = _key(parsed_sample)
-            row = Sample(
-                run_id=run.id, scenario=scenario, condition=condition, epoch=epoch, sample_id=sample_id
-            )
-            db.add(row)
-        for name, value in _sample_fields(parsed_sample).items():
-            setattr(row, name, value)
-        rows.append((row, parsed_sample))
+        rows.append((_sample_row(db, run, existing.get(_key(parsed_sample)), parsed_sample), parsed_sample))
     db.flush()
 
+    counts = _write_children(db, rows, seats, warnings)
+    refresh_highlight_authors(db, reused)
+
+    warnings.extend(link_study(db, run, parsed.study))
+    run.summary = summarize(samples, warnings, parsed.findings, parsed.layout)
+    if parsed.study is not None:
+        run.summary["study"] = clean_json(parsed.study)
+    run.factors = clean_json(factors)
+    db.flush()
+    refresh_run_health(db, run, warnings)
+    return LoadResult(len(rows), *counts, warnings)
+
+
+def load_sample(
+    db: Session, run: Run, parsed: ParsedSample, *, live_state: str | None, previous: int | None = None
+) -> tuple[Sample, LoadResult]:
+    """Replace the rows of one sample of `run` with `parsed` and leave its other samples alone: the
+    provisional parse of a live sample (`cosmos.live_parse`, docs/specs/21-live-runs.md §5.1). The row of
+    the same (scenario, condition, epoch, sample_id) is kept, as `load_run` keeps it, so the comments, tags
+    and highlights on it survive this parse and the final one. `previous`: the row the sample had under
+    other names (its log's header arrived after its first parse), deleted when it is still provisional.
+
+    Sets `samples.live_state`. The run's summary, factors and health are left to the caller and to the final
+    parse (`load_run`). Does not commit; the caller holds the run's row lock."""
+    scenario, condition, epoch, sample_id = _key(parsed)
+    row = db.scalar(
+        select(Sample).where(
+            Sample.run_id == run.id,
+            Sample.scenario == scenario,
+            Sample.condition == condition,
+            Sample.epoch == epoch,
+            Sample.sample_id == sample_id,
+        )
+    )
+    if previous is not None and (row is None or row.id != previous):
+        db.execute(
+            delete(Sample).where(
+                Sample.id == previous, Sample.run_id == run.id, Sample.live_state.is_not(None)
+            ),
+            execution_options={"synchronize_session": False},
+        )
+    reused = [row.id] if row is not None else []
+    _clear_children(db, reused)
+    row = _sample_row(db, run, row, parsed)
+    row.live_state = live_state
+    db.flush()
+    warnings: list[str] = []
+    counts = _write_children(db, [(row, parsed)], scenario_seats([], [parsed], run.manifest), warnings)
+    refresh_highlight_authors(db, reused)
+    return row, LoadResult(1, *counts, warnings)
+
+
+def _clear_children(db: Session, sample_ids: list[int]) -> None:
+    """Delete the branches, messages, interventions and auditor turns of samples about to be written again."""
+    if not sample_ids:
+        return
+    for model, column in (
+        (Message, Message.sample_fk),
+        (Intervention, Intervention.sample_fk),
+        (AuditorTurn, AuditorTurn.sample_fk),
+        (Branch, Branch.sample_id),
+    ):
+        db.execute(delete(model).where(column.in_(sample_ids)))
+
+
+def _sample_row(db: Session, run: Run, row: Sample | None, parsed: ParsedSample) -> Sample:
+    """`row` (the sample's row kept from before, or a new one) with the parsed sample's fields set."""
+    if row is None:
+        scenario, condition, epoch, sample_id = _key(parsed)
+        row = Sample(run_id=run.id, scenario=scenario, condition=condition, epoch=epoch, sample_id=sample_id)
+        db.add(row)
+    for name, value in _sample_fields(parsed).items():
+        setattr(row, name, value)
+    return row
+
+
+def _write_children(
+    db: Session, rows: list[tuple[Sample, ParsedSample]], seats: dict[str, str], warnings: list[str]
+) -> tuple[int, int, int]:
+    """Insert the branches, messages, interventions and auditor turns of flushed sample rows, and set their
+    seats; returns the messages, interventions and turns written."""
     branches, messages, interventions, turns = [], [], [], []
     for row, parsed_sample in rows:
         seat = resolve_seat(parsed_sample, seats)
@@ -373,16 +440,7 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
     _bulk_insert(db, Message, messages)
     _bulk_insert(db, Intervention, interventions)
     _bulk_insert(db, AuditorTurn, turns)
-    refresh_highlight_authors(db, reused)
-
-    warnings.extend(link_study(db, run, parsed.study))
-    run.summary = summarize(samples, warnings, parsed.findings, parsed.layout)
-    if parsed.study is not None:
-        run.summary["study"] = clean_json(parsed.study)
-    run.factors = clean_json(factors)
-    db.flush()
-    refresh_run_health(db, run, warnings)
-    return LoadResult(len(rows), len(messages), len(interventions), len(turns), warnings)
+    return len(messages), len(interventions), len(turns)
 
 
 def refresh_highlight_authors(db: Session, sample_ids: list[int]) -> None:

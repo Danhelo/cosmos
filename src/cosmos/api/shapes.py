@@ -103,6 +103,20 @@ def get_sample(db: Session, sample_id: int, caller: Caller, *, whole: bool = Fal
     return row[0], row[1]
 
 
+LIVE_ANCHOR = "after the sample ends"
+
+
+def refuse_live_anchor(sample: Sample, run: Run, what: str) -> None:
+    """409 for an anchor on a message (a message or range thread, a message tag, a highlight) of a provisional
+    sample while its run is live: a provisional parse rebuilds its message rows, whose numbers may differ from
+    the final parse's (docs/specs/21-live-runs.md §5.4). Threads on the sample and the run work from the first
+    event."""
+    if sample.live_state is not None and run.status != "ready":
+        raise HTTPException(
+            409, f"{what} on a message of a live sample opens {LIVE_ANCHOR}; comment on the sample for now"
+        )
+
+
 def get_branch(db: Session, sample: Sample, key: str, caller: Caller) -> Branch:
     """A branch of a sample `get_sample` gave the caller (404 when it has none, or a share link does not
     reach it)."""

@@ -66,6 +66,7 @@ __all__ = [
     "parse_run_dir",
     "parse_sample",
     "read_sample_store",
+    "sample_names",
 ]
 
 DEFAULT_CONDITION = "default"
@@ -187,7 +188,7 @@ def _parse_log(
     task and model (``_grid_names``).
     """
     header, samples = _read_log(path)
-    by_path = results or (scenario is not None and scenario == header.eval.task)
+    by_path = _named_by_path(header, scenario, results=results)
     if not by_path:
         scenario, condition = _grid_names(header)
     parsed = []
@@ -267,6 +268,24 @@ def read_sample_store(path: str | Path, sample_id: str, epoch: int) -> dict[str,
     log = read_eval_log(str(path))
     found = next((s for s in log.samples or [] if str(s.id) == sample_id and s.epoch == epoch), None)
     return dict(found.store or {}) if found is not None else None
+
+
+def sample_names(eval_path: str, header: EvalLog, *, results: bool) -> tuple[str | None, str | None, bool]:
+    """``(scenario, condition, by_path)`` of the samples of the log at ``eval_path`` (its path under the run
+    folder, with ``/``), as a parse of the run folder names them: ``<scenario>/<condition>/`` folders when
+    ``_parse_log`` takes them (``results``: the run has ma-auto-evals results), else the grid names
+    (``_grid_names``), which `keep_evals_apart` may still change when another eval of the run shares them. The
+    provisional parse of a live sample (``cosmos.ingest.live``) names its sample this way."""
+    scenario, condition = _layout(Path(eval_path))
+    if _named_by_path(header, scenario, results=results):
+        return scenario, condition, True
+    scenario, condition = _grid_names(header)
+    return scenario, condition, False
+
+
+def _named_by_path(header: EvalLog, scenario: str | None, *, results: bool) -> bool:
+    """Whether a log's ``<scenario>/<condition>/`` folders name its samples (see `_parse_log`)."""
+    return results or (scenario is not None and scenario == header.eval.task)
 
 
 def _grid_names(log: EvalLog) -> tuple[str, str]:
@@ -437,10 +456,22 @@ def parse_sample(
     condition: str | None,
     eval_file: str,
     warnings: list[str],
+    *,
+    provisional: bool = False,
 ) -> ParsedSample:
-    """One sample: the generic Inspect view, then whatever the adapters recognise."""
+    """One sample: the generic Inspect view, then whatever the adapters recognise.
+
+    ``provisional``: the sample is a live one rebuilt from the events received so far
+    (``cosmos.ingest.live``), which may have no final store, scores or output yet; the adapters then show
+    what the events show (``SampleContext.provisional``)."""
     ctx = SampleContext(
-        log, sample, scenario or log.eval.task, condition or DEFAULT_CONDITION, eval_file, warnings
+        log,
+        sample,
+        scenario or log.eval.task,
+        condition or DEFAULT_CONDITION,
+        eval_file,
+        warnings,
+        provisional=provisional,
     )
     out = ParsedSample(
         scenario=ctx.scenario,
@@ -462,6 +493,7 @@ def parse_sample(
         facets=facets(log),
         limit=_limit(sample),
         store_keys=sorted(str(key) for key in sample.store or {}),
+        provisional=provisional,
     )
     out.adapters = [{"name": a.name, "version": a.version} for a in apply_adapters(ctx, out)]
     start = max((m.seq for m in out.chat_branch.messages), default=-1) + 1

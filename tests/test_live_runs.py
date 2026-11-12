@@ -398,7 +398,9 @@ def test_events_call_the_provisional_parse_seam(
     uploader_client: TestClient, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ):
     seen: list[str] = []
-    monkeypatch.setattr("cosmos.api.live_runs.batch_stored", lambda db, sample: seen.append(sample.sample_id))
+    monkeypatch.setattr(
+        "cosmos.api.live_runs.batch_stored", lambda db, settings, sample: seen.append(sample.sample_id)
+    )
     run = opened(uploader_client)
     send(client, run, [event(1), event(1, sample="s2")])
     send(client, run, [event(1)])  # all duplicates: nothing stored, no parse

@@ -208,6 +208,12 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `partial` with a health warning. Agents, MCP clients and share links do not see a live run until it is ready
   unless the project's `live.visible_to_agents` is on. Runs carry `live` and `partial`, samples `live_state`,
   and branch messages take `after=`. The scanner recognises run keys. Pages and the plugin come later.
+- **Live runs, the provisional parse** ([spec 21](docs/specs/21-live-runs.md) §5.1, package 21-B): the worker
+  parses a live sample from the events received so far (a `live_parse` job per run, at most one every
+  `COSMOS_LIVE_PARSE_SECONDS`, always followed by another when more arrived) and loads its rows with
+  `samples.live_state` set; the upload's final parse keeps the same sample rows, so threads, tags and
+  highlights on them stay. Events that cannot be read are skipped with a warning on the run. Message and range
+  threads, message tags and highlights on a live sample answer 409 until its run is ready.
 
 ### Changed
 
@@ -335,6 +341,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `COSMOS_LIVE_KEEP_DAYS`, `COSMOS_LIVE_PARSE_SECONDS` and `COSMOS_LIVE_RATE_PER_MINUTE`. The reverse proxy must
   accept 4 MB request bodies on `/api/live-runs/*/events`. Its `down_revision` is `0023` on this branch and is
   re-pointed when the `0024`-`0031` migrations merge first.
+- The provisional parse of live runs (21-B) needs no migration and no new variable: the worker reads
+  `COSMOS_LIVE_PARSE_SECONDS` (default 3), which `0032_live_runs`' deploy already added. No reindex.
 - `0021_tags` adds the `tags` and `annotation_imports` tables (tags and imported annotations). No reindex and
   no new variable.
 - `0023_highlight_rejections` adds `highlights.rejected_by`, `rejected_at` and `confirmed_at` (no backfill:

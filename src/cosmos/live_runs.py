@@ -11,8 +11,8 @@ The events a sender posts are stored as received, one row per `(sample, seq)`, a
 quota while they exist. The final parse of the run deletes them (`forget_events`). Members only: share links,
 agents and MCP clients do not see a live run until it is ready (`cosmos.projects.Caller.hides`).
 
-Two seams for later packages: `announce` (the live stream of spec 15) and `batch_stored` (the provisional
-parse of spec 21 §5.1). Until they are filled in, pages poll.
+One seam for a later package: `announce` (the live stream of spec 15); until it is filled in, pages poll.
+`batch_stored` queues the provisional parse of spec 21 §5.1 (`queue_parse`, run by `cosmos.live_parse`).
 """
 
 from __future__ import annotations
@@ -27,11 +27,12 @@ from fastapi import HTTPException
 from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.orm import Session
 
+from cosmos import jobs
 from cosmos.auth import TOKEN_ALPHABET, hash_token, utcnow
 from cosmos.config import Settings
 from cosmos.github_app.installations import ci_link, repo_ci
 from cosmos.health import refresh_run_health
-from cosmos.models import LiveEval, LiveSample, Project, Run, RunEvent, RunKey, Sample, User
+from cosmos.models import Job, LiveEval, LiveSample, Project, Run, RunEvent, RunKey, Sample, User
 from cosmos.projects import Caller, has_role, project_roles
 
 log = logging.getLogger(__name__)
@@ -63,11 +64,57 @@ def announce(
     Until then the pages poll."""
 
 
-def batch_stored(db: Session, live_sample: LiveSample) -> None:
-    """Called after a batch of `live_sample`'s events is stored (and before the request commits).
+def batch_stored(db: Session, settings: Settings, live_sample: LiveSample) -> None:
+    """Called after a batch of `live_sample`'s events is stored (and before the request commits): queues the
+    provisional parse of its run (`queue_parse`)."""
+    queue_parse(db, settings, live_sample.run_id)
 
-    Does nothing yet: the provisional parse (spec 21 §5.1, work package 21-B) queues its debounced
-    `live_parse` job here."""
+
+def parse_again(db: Session, live_sample_id: int, seq: Any) -> None:
+    """The live sample's next provisional parse reads it again from `seq` (an int, or a column such as
+    `LiveSample.last_seq`): its `parsed_seq` is lowered below `seq` when it is not already. For events stored
+    below what the last parse read (a retried batch that arrives late) and for a sample that ended (its last
+    parse reads its scores and output). Done in SQL, on the row as it is now, so that a parse committing
+    meanwhile cannot raise it back (`cosmos.live_parse.parse_one` holds the same row lock)."""
+    db.execute(
+        update(LiveSample)
+        .where(LiveSample.id == live_sample_id, LiveSample.parsed_seq >= seq)
+        .values(parsed_seq=seq - 1)
+        .execution_options(synchronize_session=False)
+    )
+
+
+def queue_parse(db: Session, settings: Settings, run_id: int, now: datetime | None = None) -> None:
+    """Queue the provisional parse of the run's samples that changed (spec 21 §5.1: a `live_parse` job), at
+    most one every LIVE_PARSE_SECONDS. Joins the caller's transaction.
+
+    A `live_parse` job of the run that is still queued takes this change in too: it is locked here until the
+    caller commits, and the worker claims with SKIP LOCKED, so it cannot start before the change is visible.
+    Otherwise a new job is queued, due LIVE_PARSE_SECONDS after the last one started (or at once), so a parse
+    that is running while events arrive is always followed by another: the tail is never left unparsed."""
+    queued = db.scalar(
+        select(Job.id)
+        .where(Job.kind == jobs.LIVE_PARSE, Job.run_id == run_id, Job.status == "queued")
+        .limit(1)
+        .with_for_update()
+    )
+    if queued is not None:
+        return
+    now = now or utcnow()
+    last = db.scalar(
+        select(func.max(Job.started_at)).where(Job.kind == jobs.LIVE_PARSE, Job.run_id == run_id)
+    )
+    due = last + timedelta(seconds=settings.live_parse_seconds) if last is not None else None
+    db.add(
+        Job(
+            kind=jobs.LIVE_PARSE,
+            run_id=run_id,
+            status="queued",
+            attempts=0,
+            run_after=due if due is not None and due > now else None,
+        )
+    )
+    db.flush()
 
 
 # --- run keys ---------------------------------------------------------------------------------
@@ -197,6 +244,7 @@ def forget_events(db: Session, run: Run) -> None:
     db.execute(delete(LiveSample).where(LiveSample.run_id == run.id))
     db.execute(delete(LiveEval).where(LiveEval.run_id == run.id))
     db.execute(update(Sample).where(Sample.run_id == run.id).values(live_state=None))
+    db.execute(delete(Job).where(Job.kind == jobs.LIVE_PARSE, Job.run_id == run.id, Job.status != "running"))
 
 
 # --- the worker's sweep -----------------------------------------------------------------------

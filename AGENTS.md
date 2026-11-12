@@ -21,8 +21,10 @@ src/cosmos/
   logfiles.py        recognise Inspect logs and read their eval spec (stdlib only; parser and CLI)
   live_runs.py       live runs: run keys, adoption by the upload, the stall and partial sweep (spec 21)
   livewire.py        a live event's wire form, packed by the sender and unpacked by the server (stdlib only)
+  live_parse.py      the worker's `live_parse` job: a live run's changed samples parsed and loaded provisionally
   ingest/parse.py    pure parser: .eval logs and results JSON -> dataclasses (no DB, no network)
   ingest/adapters/   one module per framework: orbit, orbit_audit, inspect_swarm, agents
+  ingest/live.py     pure: a live sample's events as an Inspect EvalSample, parsed provisionally (spec 21 §5.1)
   ingest/load.py     writes the parser's output into Postgres for one run
   ingest/study.py    pure: an L2 study's manifest entry and the audit run's study/*.json
   studies.py         L2 studies: runs join the study their manifest names; what the study page shows

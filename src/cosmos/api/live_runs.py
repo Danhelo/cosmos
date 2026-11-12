@@ -37,6 +37,8 @@ from cosmos.live_runs import (
     iso,
     lookup_run_key,
     opener_may_upload,
+    parse_again,
+    queue_parse,
     refresh_counts,
     set_live,
 )
@@ -259,8 +261,12 @@ def post_samples(
             _keep_header(db, run, path, item.eval)
         if sample.state == "dropped":
             continue
+        ended = item.state != "running" and sample.state != item.state
         sample.state = item.state
         sample.ended_at = None if item.state == "running" else (sample.ended_at or now)
+        if ended and sample.last_seq:
+            parse_again(db, sample.id, LiveSample.last_seq)  # its last parse reads its scores and output
+            queue_parse(db, settings, run.id)
     set_live(run, last_event_at=iso(now), stream="on")
     refresh_counts(db, run)
     announce(db, "run_live", run=run)
@@ -432,7 +438,9 @@ def store_events(db: Session, settings: Settings, key: RunKey, slug: str, body: 
         duplicate += len(rows) - len(inserted)
         sample.bytes += sum(len(rows[seq]) for seq in inserted)
         sample.last_seq = max(sample.last_seq, *inserted) if inserted else sample.last_seq
-        batch_stored(db, sample)
+        if inserted:
+            parse_again(db, sample.id, min(inserted))  # a late batch, below what was parsed, is parsed too
+        batch_stored(db, settings, sample)
     set_live(run, last_event_at=iso(utcnow()), stream="on")
     refresh_counts(db, run)
     db.commit()
@@ -477,6 +485,7 @@ def end_live_run(slug: str, body: LiveRunEnd, key: RunKeyDep, db: DbSession, set
         now = utcnow()
         set_live(run, end_state=body.state, ended_at=iso(now))
         expire_keys(db, run.id, now)
+        queue_parse(db, settings, run.id, now)  # whatever is still unparsed gets its provisional parse
         announce(db, "run_live", run=run)
         db.commit()
     return {"status": run.status}

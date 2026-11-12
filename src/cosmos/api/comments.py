@@ -24,7 +24,15 @@ from sqlalchemy.orm import Session, joinedload
 from cosmos import notifications
 from cosmos.agents import mentions
 from cosmos.api.deps import CallerDep, DbSession, SettingsDep
-from cosmos.api.shapes import SEQ, comment_json, get_branch, get_run, get_sample, parse_sample_id
+from cosmos.api.shapes import (
+    SEQ,
+    comment_json,
+    get_branch,
+    get_run,
+    get_sample,
+    parse_sample_id,
+    refuse_live_anchor,
+)
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.models import Agent, Comment, Project, Run
@@ -89,8 +97,11 @@ def comment_text(body: str) -> str:
     return text
 
 
-def resolve_target(db: Session, target_type: str, target_id: str, caller: Caller) -> tuple[str, Run]:
-    """Validate a comment target the caller can see; returns its normalised id and the run it belongs to."""
+def resolve_target(
+    db: Session, target_type: str, target_id: str, caller: Caller, *, anchoring: bool = False
+) -> tuple[str, Run]:
+    """Validate a comment target the caller can see; returns its normalised id and the run it belongs to.
+    `anchoring` (a new comment or tag): a message or range of a live sample is refused (`refuse_live_anchor`)."""
     if target_type == "run":
         run = get_run(db, target_id, caller)
         return run.slug, run
@@ -102,6 +113,8 @@ def resolve_target(db: Session, target_type: str, target_id: str, caller: Caller
     if target_type == "sample":
         return str(sample.id), run
     branch = get_branch(db, sample, parts[1], caller)
+    if anchoring and target_type in ("message", "range"):
+        refuse_live_anchor(sample, run, f"a {target_type} thread")
     if target_type == "branch":
         return f"{sample.id}:{branch.branch_key}", run
     if target_type == "range":
@@ -255,7 +268,7 @@ def add_comment(
     tells the person it answers itself), so the agents its reply mentions sit one deeper; None works it out.
     """
     text = comment_text(body)
-    normalised, run = resolve_target(db, target_type, target_id.strip(), caller)
+    normalised, run = resolve_target(db, target_type, target_id.strip(), caller, anchoring=True)
     if agent is not None:
         mentions.check_agent_comment(
             db, agent, run.project_id, target_type, normalised, reply=parent_id is not None
