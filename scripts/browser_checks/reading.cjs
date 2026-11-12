@@ -6,6 +6,7 @@
 "use strict";
 
 const path = require("node:path");
+const { followSystemTheme } = require("./theme.cjs");
 
 /** On phones the transcript's first message starts within this many pixels of the top of the page (plan 7.2:
  * the auditor's scaffolding before it folds onto the messages it wrote, so the message itself is measured). */
@@ -141,7 +142,7 @@ async function run(page, cfg, ctx) {
     // the shared page, as someone without an account sees it
     if (ids.share?.sample?.token) {
       const { name: _name, ...options } = cfg;
-      const context = await page.context().browser().newContext(options);
+      const context = await followSystemTheme(await page.context().browser().newContext(options));
       try {
         const shared = await context.newPage();
         await shared.goto(`${base}/s/${ids.share.sample.token}`);

@@ -30,6 +30,7 @@
 const path = require("node:path");
 const { audit, lines, selfTest } = require("./contrast.cjs");
 const { mockDist, serve } = require("./mock.cjs");
+const { followSystemTheme } = require("./theme.cjs");
 
 const READY = "main .devkit-icons li";
 
@@ -57,7 +58,7 @@ async function run(page, cfg, ctx) {
   const server = await serve(dist);
   const origin = `http://127.0.0.1:${server.address().port}`;
   const { name, ...options } = cfg;
-  const context = await page.context().browser().newContext(options);
+  const context = await followSystemTheme(await page.context().browser().newContext(options));
   try {
     await gallery(context, origin, cfg, ctx, problem);
   } finally {
@@ -473,7 +474,7 @@ async function main(argv) {
   try {
     for (const cfg of CONFIGS.filter((c) => names.includes(c.name))) {
       const { name, ...options } = cfg;
-      const context = await browser.newContext(options);
+      const context = await followSystemTheme(await browser.newContext(options));
       try {
         await gallery(context, origin, cfg, { out, problems }, (msg) => problems.push(`kit.cjs@${name}: ${msg}`));
       } catch (err) {

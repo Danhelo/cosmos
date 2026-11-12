@@ -40,6 +40,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium, request } = require("playwright");
+const { followSystemTheme } = require("./browser_checks/theme.cjs");
 
 // The UI refresh's checks: one module per package (A: kit and contrast, B: shell, C: reading), each exporting
 // run(page, cfg, ctx). They run once per configuration, after the page tour and before the flows; ctx.pages is
@@ -266,7 +267,7 @@ async function readOnly(page, allowed, what) {
 async function sharedViews(browser, ids, timings, config) {
   const { name, ...options } = config;
   const t0 = Date.now();
-  const context = await browser.newContext(options);
+  const context = await followSystemTheme(await browser.newContext(options));
   try {
     const page = await context.newPage();
     watch(page, `${name}/shared`);
@@ -694,7 +695,7 @@ async function studyFlow(page, ids, timings, name) {
 
   // blind review, as a reviewer of its own so every configuration has claims to answer
   const dark = await page.evaluate(() => document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches));
-  const reviewer = await page.context().browser().newContext({ viewport: page.viewportSize(), colorScheme: dark ? "dark" : "light", hasTouch: page.viewportSize().width < 500 });
+  const reviewer = await followSystemTheme(await page.context().browser().newContext({ viewport: page.viewportSize(), colorScheme: dark ? "dark" : "light", hasTouch: page.viewportSize().width < 500 }));
   const as = await reviewer.request.get(`${BASE}/auth/dev-login?login=reviewer-${name}&role=viewer&project=${encodeURIComponent(ids.project)}`);
   if (!as.ok()) throw new Error(`reviewer dev-login -> ${as.status()}`);
   const review = await reviewer.newPage();
@@ -888,10 +889,12 @@ async function setupPage(page, ids, timings, name) {
   await page.evaluate(() => window.scrollTo(0, 0)); // keeps the sticky header at the top of the full-page shot
   await page.screenshot({ path: path.join(OUT, `setup-admin-${name}.png`), fullPage: true });
 
-  const anon = await page.context().browser().newContext({
-    viewport: page.viewportSize(),
-    colorScheme: name.startsWith("dark") ? "dark" : "light",
-  });
+  const anon = await followSystemTheme(
+    await page.context().browser().newContext({
+      viewport: page.viewportSize(),
+      colorScheme: name.startsWith("dark") ? "dark" : "light",
+    }),
+  );
   try {
     const signedOut = await anon.newPage();
     watch(signedOut, `${name}/setup-signed-out`);
@@ -922,7 +925,7 @@ async function requestFlow(page, ids, timings, name) {
   const admin = page.context().request;
   const sameOrigin = { headers: { Origin: BASE } };
   const { name: _, ...options } = CONFIGS.find((c) => c.name === name);
-  const context = await page.context().browser().newContext(options);
+  const context = await followSystemTheme(await page.context().browser().newContext(options));
   try {
     // Joined the empty second project and removed again: signed in, in no project at all.
     const r = await context.request.get(`${BASE}/auth/dev-login?login=${login}&role=viewer&project=${SECOND}`);
@@ -2582,7 +2585,7 @@ async function readingTools(page, ids, timings, name) {
 
   for (const config of CONFIGS) {
     const { name, ...options } = config;
-    const context = await browser.newContext(options);
+    const context = await followSystemTheme(await browser.newContext(options));
     await login(context);
     const page = await context.newPage();
     watch(page, name);

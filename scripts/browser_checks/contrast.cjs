@@ -25,6 +25,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { REPO, mockDist, serve } = require("./mock.cjs");
+const { followSystemTheme } = require("./theme.cjs");
 
 const STYLES = path.join(REPO, "web", "src", "styles");
 
@@ -948,7 +949,7 @@ async function auditPages(page, cfg, pages, report) {
 /** The shared sample, signed out, in a context of the configuration's own. */
 async function auditShared(browser, cfg, url, report) {
   const { name, ...options } = cfg;
-  const context = await browser.newContext(options);
+  const context = await followSystemTheme(await browser.newContext(options));
   try {
     const page = await context.newPage();
     try {
@@ -1076,7 +1077,7 @@ async function main(argv) {
   try {
     for (const cfg of CONFIGS.filter((c) => names.includes(c.name))) {
       const { name, ...options } = cfg;
-      const context = await browser.newContext(options);
+      const context = await followSystemTheme(await browser.newContext(options));
       const page = await context.newPage();
       page.on("pageerror", (err) => console.log(`  ${name}: page error: ${err.message}`));
       const report = new Report(name, gated);

@@ -41,6 +41,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { followSystemTheme } = require("./theme.cjs");
 
 /**
  * @param {import("playwright").Page} page signed in, on the configuration's viewport and colour scheme
@@ -955,7 +956,7 @@ async function main(argv) {
       { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
       { name: "dark-390", viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true },
     ]) {
-      const context = await browser.newContext(options);
+      const context = await followSystemTheme(await browser.newContext(options));
       const page = await context.newPage();
       page.on("pageerror", (err) => problems.push(`${name}: page error: ${err.message}`));
       const found = [];

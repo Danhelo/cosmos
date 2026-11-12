@@ -14,6 +14,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require("playwright");
 const { REPO, mockDist } = require("./browser_checks/mock.cjs");
+const { followSystemTheme } = require("./browser_checks/theme.cjs");
 
 const ORIGIN = "https://cosmos.example.org";
 const OUT = path.join(REPO, "web", "public", "guide");
@@ -172,7 +173,7 @@ async function toWebp(encoder, png) {
   const encoder = await (await browser.newContext()).newPage();
   const problems = [];
   for (const theme of ["light", "dark"]) {
-    const context = await browser.newContext({ viewport: VIEWPORT, colorScheme: theme, deviceScaleFactor: 1, reducedMotion: "reduce" });
+    const context = await followSystemTheme(await browser.newContext({ viewport: VIEWPORT, colorScheme: theme, deviceScaleFactor: 1, reducedMotion: "reduce" }));
     await routeDist(context, dist);
     await context.addInitScript(() => {
       try {
