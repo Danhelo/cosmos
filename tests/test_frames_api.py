@@ -342,3 +342,64 @@ def test_nul_in_path(slug: str, viewer_client: TestClient, client: TestClient):
     assert viewer_client.get(f"/api/runs/{slug}/frame", params={"path": "report\x00.html"}).status_code == 404
     base = folder(mint(viewer_client, slug)["url"])
     assert client.get(f"{base}/report%00.html").status_code == 404
+
+
+def test_veiled_study_reports(
+    uploader_client: TestClient,
+    viewer_client: TestClient,
+    admin_client: TestClient,
+    client: TestClient,
+    upload_run,
+    engine,
+    settings: Settings,
+    db: Session,
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A report of a study's audit run, the current one or an earlier one, is veiled for a member who has
+    not seen the study: no frame URL is minted and the frames endpoint serves nothing (spec 16 §2.8, §4.2);
+    a share link's frame is never veiled."""
+    import conftest
+    from test_claims import load_study
+    from test_studies import copy_audit, parse_all
+
+    monkeypatch.setattr(conftest, "UPLOAD_SUFFIXES", (".eval", ".json", ".html", ".png"))
+    audit = copy_audit(tmp_path)
+    (audit / "report.html").write_bytes(REPORT)
+    (audit / "figures").mkdir()
+    (audit / "figures" / "a.png").write_bytes(PNG)
+    study = load_study(uploader_client, upload_run, engine, settings, tmp_path, audit=audit)
+    run = db.scalar(select(Run).where(Run.study_role == "audit"))
+    vera = db.scalar(select(User).where(User.login == "vera"))
+    veiled = {"detail": "shown after you see the study", "reason": "veiled"}
+
+    refused = viewer_client.get(f"/api/runs/{run.slug}/frame", params={"path": "report.html"})
+    assert refused.status_code == 409 and refused.json() == veiled
+    # a frame token of hers, made by hand, serves nothing veiled: the endpoint checks the veil itself
+    token, _ = frames.mint(settings.secret_key, run_id=run.id, project_id=run.project_id, user_id=vera.id)
+    for path in ("report.html", "figures/a.png"):
+        response = client.get(f"/api/frames/{token}/{path}")
+        assert response.status_code == 409 and response.json() == veiled, path
+
+    on = admin_client.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
+    assert on.status_code == 200
+    link = uploader_client.post(
+        "/api/share-links", json={"target_type": "run", "target_id": run.slug, "include_files": True}
+    )
+    assert link.status_code == 201, link.text
+    shared = mint(client, run.slug, prefix=f"/api/shared/{link.json()['token']}")
+    assert client.get(shared["url"]).content == REPORT
+
+    assert viewer_client.post(f"/api/studies/{study}/reveal").status_code == 200
+    assert client.get(f"/api/frames/{token}/report.html").content == REPORT
+    assert client.get(f"{folder(mint(viewer_client, run.slug)['url'])}/figures/a.png").content == PNG
+
+    # an earlier audit run of the study is veiled as the current one is
+    again = tmp_path / "again"
+    again.mkdir()
+    upload_run(uploader_client, copy_audit(again))
+    parse_all(engine, settings)
+    assert db.scalar(select(Run.slug).where(Run.study_role == "audit").order_by(Run.id.desc())) != run.slug
+    assert (
+        uploader_client.get(f"/api/runs/{run.slug}/frame", params={"path": "report.html"}).status_code == 409
+    )

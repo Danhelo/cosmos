@@ -514,6 +514,70 @@ def test_files_report_csp_follows_the_scripts_switch(world: World):
         patch({"sharing": {"enabled": False}, "reports": {"scripts": True}})
 
 
+VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
+
+
+def test_files_of_an_unseen_study_answer_409(
+    world: World, engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The Markdown, images and reports of a study's audit run answer spec 17's 409 to a member who has not
+    seen the study, its raw record stays open, and a share link reads them all (spec 16 §2.8, §4.2)."""
+    import conftest
+
+    monkeypatch.setattr(conftest, "UPLOAD_SUFFIXES", (".eval", ".json", ".html", ".png", ".md"))
+    l2 = FIXTURES / "l2-audit"
+    exp2 = upload(world.uli, l2 / "exp-2")
+    assert run_worker(world.settings, once=True) == 1
+    audit = tmp_path / "audit"
+    shutil.copytree(l2 / "audit", audit)
+    manifest = json.loads((audit / "manifest.json").read_text())
+    manifest["study"]["runs"] = {"exp-2": exp2}
+    (audit / "manifest.json").write_text(json.dumps(manifest))
+    (audit / "writeup.md").write_text("# Write-up\n")
+    (audit / "figures").mkdir()
+    (audit / "figures" / "a.png").write_bytes(images.png())
+    (audit / "report.html").write_text(REPORT)
+    slug = upload(world.uli, audit)
+    assert run_worker(world.settings, once=True) == 1
+    try:
+        files = {f["path"]: f for f in get(world.vera, f"/api/runs/{slug}")["files"]}
+        log = next(p for p, f in files.items() if f["kind"] == "eval")
+        for path in ("writeup.md", "figures/a.png", "report.html"):
+            response = world.vera.get(f"/api/runs/{slug}/files/{path}")
+            assert response.status_code == 409 and response.json() == VEILED, path
+            assert files[path]["veiled"] is True
+        for path in (log, "manifest.json", "study/brief.json"):
+            assert world.vera.get(f"/api/runs/{slug}/files/{path}").status_code == 200, path
+            assert files[path]["veiled"] is False
+        # the report's own run, outside any study: never veiled
+        assert world.vera.get(f"/api/runs/{world.report}/files/report.html").status_code == 200
+
+        world.ada.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
+        made = world.uli.post(
+            "/api/share-links", json={"target_type": "run", "target_id": slug, "include_files": True}
+        )
+        assert made.status_code == 201, made.text
+        shared = world.anon.get(f"/api/shared/{made.json()['token']}/runs/{slug}/files/report.html")
+        assert shared.status_code == 200 and shared.text == REPORT
+
+        study = get(world.vera, f"/api/runs/{slug}")["study"]["slug"]
+        assert world.vera.post(f"/api/studies/{study}/reveal").status_code == 200
+        for path in ("writeup.md", "figures/a.png", "report.html"):
+            assert world.vera.get(f"/api/runs/{slug}/files/{path}").status_code == 200, path
+        assert world.uli.get(f"/api/runs/{slug}/files/writeup.md").status_code == 409  # still unseen by uli
+    finally:
+        world.ada.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": False}}})
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM runs WHERE slug IN (:a, :b)"), {"a": slug, "b": exp2})
+            conn.execute(text("DELETE FROM studies"))
+
+
+def test_files_nul_in_path(world: World):
+    """A NUL names no file (a Postgres text value cannot hold it): 404, not a server error."""
+    assert world.vera.get(f"/api/runs/{world.report}/files/report%00.html").status_code == 404
+    assert world.vera.get(f"/api/runs/{world.report}%00/files/report.html").status_code == 404
+
+
 # --- samples --------------------------------------------------------------------------------
 
 

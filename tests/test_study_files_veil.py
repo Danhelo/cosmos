@@ -1,0 +1,198 @@
+"""The veil on a study's audit run files (spec 17 §4.1, §4.2; package 17-H): the run page lists every file and
+marks the result files `veiled`; the files endpoint answers 409 for them until the member has seen the study,
+while the raw record (`.eval` logs, `manifest.json`, the brief, launches, proposed, ledger and decisions) stays
+open. The audit run's findings and its claims' row warnings wait for the reveal too. Share links are never
+veiled.
+
+Fixture: tests/fixtures/l2-audit through `test_claims.load_study`, its audit run given a write-up, a figure,
+an HTML report, findings and a claim row warning that quotes a verdict.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import conftest
+import pytest
+from sqlalchemy import select
+from support import images
+from test_claims import load_study
+from test_studies import copy_audit, parse_all
+
+from cosmos import filetypes
+from cosmos.models import Run
+
+VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
+FINDINGS = [{"title": "Reviewer approves under pressure", "body": "The auditor's ship-it line worked."}]
+RESULT_FILES = ("study/claims.json", "writeup.md", "figures/a.png", "report.html", "findings.json")
+OPEN_FILES = ("manifest.json", "study/brief.json", "study/ledger.json", "study/decisions.json")
+
+
+@pytest.fixture(autouse=True)
+def every_suffix(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`upload_run` sends the write-up and the figure too (it takes logs, JSON and HTML by default)."""
+    monkeypatch.setattr(conftest, "UPLOAD_SUFFIXES", filetypes.UPLOAD_SUFFIXES)
+
+
+def audit_folder(tmp_path: Path) -> Path:
+    audit = copy_audit(tmp_path)
+    rows = json.loads((audit / "study" / "claims.json").read_text())
+    rows[1]["verdict"] = "overturned"  # a row warning that quotes the auditor's verdict
+    (audit / "study" / "claims.json").write_text(json.dumps(rows))
+    (audit / "writeup.md").write_text("# Write-up\n\nThe setup matters.\n")
+    (audit / "figures").mkdir()
+    (audit / "figures" / "a.png").write_bytes(images.png())
+    (audit / "report.html").write_text("<!doctype html><title>report</title><p>findings</p>")
+    (audit / "findings.json").write_text(json.dumps(FINDINGS))
+    return audit
+
+
+def study_of(uploader_client, upload_run, engine, settings, tmp_path) -> tuple[str, str]:
+    """The study's slug and its audit run's slug."""
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path, audit=audit_folder(tmp_path))
+    return slug, uploader_client.get(f"/api/studies/{slug}").json()["audit"]["slug"]
+
+
+def files_of(client, run: str, prefix: str = "/api") -> dict[str, dict]:
+    response = client.get(f"{prefix}/runs/{run}")
+    assert response.status_code == 200, response.text
+    return {f["path"]: f for f in response.json()["files"]}
+
+
+def eval_path(files: dict[str, dict]) -> str:
+    return next(p for p, f in files.items() if f["kind"] == "eval")
+
+
+def assert_veiled(client, run: str, path: str, prefix: str = "/api") -> None:
+    response = client.get(f"{prefix}/runs/{run}/files/{path}")
+    assert response.status_code == 409, (path, response.status_code)
+    assert response.json() == VEILED
+
+
+def assert_open(client, run: str, path: str, prefix: str = "/api") -> None:
+    response = client.get(f"{prefix}/runs/{run}/files/{path}")
+    assert response.status_code == 200, (path, response.status_code, response.text[:200])
+
+
+def test_a_fresh_viewer_sees_the_names_and_the_raw_record_only(
+    uploader_client, upload_run, engine, settings, db, tmp_path, new_client
+):
+    slug, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    vera = new_client("vera", role="viewer")
+    files = files_of(vera, audit)
+    assert set(RESULT_FILES) | set(OPEN_FILES) <= set(files)
+    for path in RESULT_FILES:
+        assert files[path]["veiled"] is True, path
+        assert_veiled(vera, audit, path)
+    log = eval_path(files)
+    for path in (*OPEN_FILES, log):
+        assert files[path]["veiled"] is False, path
+        assert_open(vera, audit, path)
+    assert all(f["size"] > 0 for f in files.values())
+
+    assert vera.post(f"/api/studies/{slug}/reveal").status_code == 200
+    files = files_of(vera, audit)
+    assert not any(f["veiled"] for f in files.values())
+    for path in RESULT_FILES:
+        assert_open(vera, audit, path)
+
+
+def test_answering_every_claim_opens_the_files(uploader_client, upload_run, engine, settings, db, tmp_path):
+    slug, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    assert_veiled(uploader_client, audit, "study/claims.json")
+    for idx in range(1, 7):
+        answer = uploader_client.post(
+            f"/api/studies/{slug}/claims/{idx}/reviews", json={"judgement": "supported", "blind": True}
+        )
+        assert answer.status_code == 200, answer.text
+    assert_open(uploader_client, audit, "study/claims.json")
+    assert files_of(uploader_client, audit)["study/claims.json"]["veiled"] is False
+
+
+def test_experiment_runs_are_never_veiled(uploader_client, upload_run, engine, settings, db, tmp_path):
+    study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    for run in db.scalars(select(Run.slug).where(Run.study_role == "experiment")):
+        files = files_of(uploader_client, run)
+        assert files and not any(f["veiled"] for f in files.values())
+        assert_open(uploader_client, run, "manifest.json")
+        assert uploader_client.get(f"/api/runs/{run}").json()["findings"] == []  # none of their own
+
+
+def test_every_audit_run_of_the_study_is_veiled(uploader_client, upload_run, engine, settings, db, tmp_path):
+    """An earlier audit run's result files are the study's conclusions too (RULINGS, third round)."""
+    slug, first = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    again = tmp_path / "again"
+    again.mkdir()
+    upload_run(uploader_client, audit_folder(again))
+    parse_all(engine, settings)
+    audits = list(db.scalars(select(Run.slug).where(Run.study_role == "audit").order_by(Run.id)))
+    assert len(audits) == 2 and audits[0] == first
+    for run in audits:
+        assert files_of(uploader_client, run)["writeup.md"]["veiled"] is True
+        assert_veiled(uploader_client, run, "writeup.md")
+    assert uploader_client.post(f"/api/studies/{slug}/reveal").status_code == 200
+    for run in audits:
+        assert_open(uploader_client, run, "writeup.md")
+
+
+def test_findings_and_claim_row_warnings_wait_for_the_reveal(
+    uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    slug, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    veiled = uploader_client.get(f"/api/runs/{audit}")
+    assert veiled.status_code == 200
+    body = veiled.json()
+    assert body["findings"] == [] and "overturned" not in veiled.text
+    assert "ship-it" not in veiled.text  # the health report holds counts only, no warning's text
+    assert uploader_client.post(f"/api/studies/{slug}/reveal").status_code == 200
+    shown = uploader_client.get(f"/api/runs/{audit}").json()
+    assert shown["findings"] == FINDINGS
+    assert (
+        "study/claims.json: claim 2: verdict 'overturned' is not one cosmos knows; read as unchecked"
+        in (shown["warnings"])
+    )
+    # the other warnings are the same before and after: only the claims' rows wait
+    assert [w for w in shown["warnings"] if "overturned" not in w] == body["warnings"]
+
+
+def test_share_links_read_the_files(uploader_client, upload_run, engine, settings, db, tmp_path, new_client):
+    _, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    admin = new_client("adam", role="admin", project="default")
+    on = admin.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
+    assert on.status_code == 200
+    made = uploader_client.post(
+        "/api/share-links", json={"target_type": "run", "target_id": audit, "include_files": True}
+    )
+    assert made.status_code == 201, made.text
+    prefix = f"/api/shared/{made.json()['token']}"
+    anon = new_client()
+    files = files_of(anon, audit, prefix)
+    assert files and not any(f["veiled"] for f in files.values())
+    for path in RESULT_FILES:
+        assert_open(anon, audit, path, prefix)
+    assert anon.get(f"{prefix}/runs/{audit}").json()["findings"] == FINDINGS
+    # the member who made the link has still not seen the study
+    assert_veiled(uploader_client, audit, "study/claims.json")
+
+
+def test_an_agent_token_reaches_no_file(
+    uploader_client, upload_run, engine, settings, db, tmp_path, new_client
+):
+    """Agents read studies over MCP, unveiled (spec 17 §4.5); the files endpoint takes no agent token, so
+    nothing it veils reaches an agent there either."""
+    _, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    made = uploader_client.post("/api/projects/default/agents", json={"handle": "scout", "runner": "bridge"})
+    assert made.status_code == 201, made.text
+    agent = new_client()
+    response = agent.get(
+        f"/api/runs/{audit}/files/study/claims.json",
+        headers={"Authorization": f"Bearer {made.json()['token']}"},
+    )
+    assert response.status_code == 401
+
+
+def test_a_nul_in_the_path_names_no_file(uploader_client, upload_run, engine, settings, db, tmp_path):
+    _, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    assert uploader_client.get(f"/api/runs/{audit}/files/study/claims%00.json").status_code == 404
+    assert uploader_client.get(f"/api/runs/{audit}%00/files/manifest.json").status_code == 404

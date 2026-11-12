@@ -6,8 +6,9 @@ reads no cookie and no `Authorization` header. On every request it checks the to
 the run and its project are live, that the minting user still opens the project or the share link still opens,
 and that the caller still reaches the file (`reports.access.reaches_report_file`); then it serves a `report`
 under the frame CSP, or an `image` of the same run (the report's own figures, resolved against the frame URL).
-Everything else is a 404. The project's `reports.scripts` is read on every request, and every request
-counts toward a rate limit (`_token_caller`).
+Everything else is a 404. A file of a study's audit run that the member has not seen answers spec 17's 409,
+both here and when minting (`reports.access.veiled_study`); a share link is never veiled. The project's
+`reports.scripts` is read on every request, and every request counts toward a rate limit (`_token_caller`).
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
@@ -31,7 +32,7 @@ from cosmos.config import Settings
 from cosmos.models import Blob, Run, RunFile, ShareLink, User
 from cosmos.projects import Caller, load_caller, project_settings
 from cosmos.reports import frames
-from cosmos.reports.access import reaches_report_file
+from cosmos.reports.access import VEILED, reaches_report_file, veiled_study
 from cosmos.sharing import open_row
 
 router = APIRouter(tags=["frames"])
@@ -66,9 +67,9 @@ EXPIRED_PAGE = page_style.page("Link expired", "<p>Open the page again from cosm
 
 def frame_url(
     db: Session, settings: Settings, caller: Caller, slug: str, path: str, link: ShareLink | None = None
-) -> dict:
+) -> dict | Response:
     """`{url, expires_at, scripts}` for a `report` file of the run that the caller reaches; 404 otherwise
-    (the same for a run the caller cannot open, so slugs do not leak)."""
+    (the same for a run the caller cannot open, so slugs do not leak); 409 while the file is veiled."""
     if "\x00" in slug or "\x00" in path:  # names no run or file, and a Postgres text value cannot hold it
         raise HTTPException(404, "report not found")
     row = db.execute(
@@ -80,6 +81,8 @@ def frame_url(
     if row is None or row[1] != "report" or not reaches_report_file(db, caller, row[0], "report"):
         raise HTTPException(404, "report not found")
     run = row[0]
+    if veiled_study(db, caller, run=run, path=path) is not None:
+        return JSONResponse(VEILED, status_code=409)
     token, frame = frames.mint(
         settings.secret_key,
         run_id=run.id,
@@ -95,15 +98,17 @@ def frame_url(
     }
 
 
-@router.get("/api/runs/{slug}/frame")
-def run_frame(slug: str, path: FramePath, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
+@router.get("/api/runs/{slug}/frame", response_model=None)
+def run_frame(
+    slug: str, path: FramePath, caller: CallerDep, db: DbSession, settings: SettingsDep
+) -> dict | Response:
     return frame_url(db, settings, caller, slug, path)
 
 
-@shared_router.get("/runs/{slug}/frame")
+@shared_router.get("/runs/{slug}/frame", response_model=None)
 def shared_run_frame(
     slug: str, path: FramePath, link: SharedLink, db: DbSession, settings: SettingsDep
-) -> dict:
+) -> dict | Response:
     """The same, for a link with `include_files` that reaches the file (`reaches_report_file`)."""
     return frame_url(db, settings, link.caller, slug, path, link.link)
 
@@ -178,6 +183,8 @@ def frame_file(
     ).first()
     if row is None or row[0] not in FRAME_KINDS or not reaches_report_file(db, caller, run, row[0]):
         raise HTTPException(404, NOT_FOUND)
+    if veiled_study(db, caller, run=run, path=path) is not None:
+        return JSONResponse(VEILED, status_code=409, headers=FRAME_HEADERS)
     kind, blob = row
     images = f"{request.url.scheme}://{request.url.netloc}/api/frames/{token}/"
     csp = FRAME_CSP if project_settings(run.project).reports.scripts else FRAME_CSP_STATIC
