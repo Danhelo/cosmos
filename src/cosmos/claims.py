@@ -604,7 +604,7 @@ def _cells(loaded: StudyContext, targets: list[str] | None, entry: dict[str, Any
     if targets is None:
         targets = _targets_of(loaded, variants)
     out = []
-    for target in targets:
+    for target in dict.fromkeys(targets):
         if isinstance(target, str):
             out.extend(_target_cells(loaded, basis, variants, target))
     return out

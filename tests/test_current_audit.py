@@ -156,6 +156,7 @@ def test_load_study_resolves_references_for_every_target(
     for target in targets:
         one = resolve_ref(ctx, {"call": 4}, [target])["resolved"]
         assert one["cells"] == [c for c in every["cells"] if c["target"] == target]
+        assert resolve_ref(ctx, {"call": 4}, [target, target])["resolved"]["cells"] == one["cells"]
     # a claim's citation is the same reference with the claim's target
     claim = db.scalar(select(Claim).where(Claim.idx == 1))
     assert (

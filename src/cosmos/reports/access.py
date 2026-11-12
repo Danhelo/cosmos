@@ -22,7 +22,9 @@ from cosmos.studies import current_audit
 REPORT_KINDS = ("markdown", "image", "report")
 """The run file kinds that are reports: on the shelf, in a report view or a frame."""
 MAX_PATH = 1024
-PAGE_ID = re.compile(r"[1-9][0-9]{0,17}")
+PAGE_ID = re.compile(r"[1-9][0-9]{0,9}")
+MAX_PAGE_ID = 2**31 - 1
+"""`pages.id` is a Postgres `integer`: a larger number in a key names no page (and must not reach the query)."""
 
 
 def reaches_report_file(db: Session, caller: Caller, run: Run, kind: str) -> bool:
@@ -69,10 +71,12 @@ def reaches_doc(db: Session, caller: Caller, doc_key: str) -> bool:
     stay readable."""
     kind, _, rest = doc_key.partition(":")
     if kind == "page":
-        page = db.get(Page, int(rest)) if PAGE_ID.fullmatch(rest) else None
+        page = db.get(Page, int(rest)) if PAGE_ID.fullmatch(rest) and int(rest) <= MAX_PAGE_ID else None
         return page is not None and reaches_page(db, caller, page)
     slug, sep, path = rest.partition(":")
     if kind not in ("study", "run") or not sep or not slug or not path or len(path) > MAX_PATH:
+        return False
+    if "\x00" in rest:  # names no file, and a Postgres text value cannot hold it
         return False
     found = _study_file(db, slug, path) if kind == "study" else _run_file(db, slug, path)
     return found is not None and reaches_report_file(db, caller, found.run, found.kind)
