@@ -11,9 +11,9 @@
 // route in light and dark at 1280x800 and at 390x844 (the project list, both projects, the project settings
 // tabs, the request page and /admin/projects among them), saves a screenshot of each, opens the project
 // switcher and switches projects at both widths, clicks through the branch tree, diff and audit links, opens a
-// v1 /samples/<id>#msg-3 link cold, comments on the rollback transcript (sample, branch, message) and jumps
+// v1 /samples/<id>#msg-3 link cold, threads on the rollback transcript in the Threads tab (sample, branch, message) and jumps
 // back to the message, checks the model chat interleaves the auditor events, opens a swarm sample and
-// switches agents, panels and store values, checks the phone samples grid, side blocks and comment sheet,
+// switches agents, panels and store values, checks the phone samples grid, side blocks and the threads sheet,
 // checks that no projects page scrolls sideways on a phone, has a newcomer without a project (who cannot
 // open the first project's runs) request one that the site admin approves on /admin/projects, checks run
 // health (the runs list's badges and filter, the run page's health panel and grid filter, a sample's health
@@ -24,9 +24,10 @@
 // connects an agent over OAuth (dynamic registration, a loopback redirect, PKCE: the consent page, Deny and
 // Allow, the token exchange, a comment posted over MCP that shows "via <app>" on the run page, revoking the
 // app on Connected apps cuts its token off), checks that the agent pages do not scroll sideways on a phone,
-// @-mentions an agent in each theme and width (the autocomplete, the chip, its progress line with a spinner
-// and its reply with the agent badge, played through the inbox API with the agent's token), opens the
-// project's Agents tab (the run command per CLI; adding and disabling an agent through the form), opens the
+// @-mentions an agent in the run's thread in each theme and width (the autocomplete, the chip, the turn's step
+// while its satellite works and its Markdown answer with its trace, played through the inbox API with the
+// agent's token), opens the Agents page and an agent's page (the run command per CLI; adding an agent on
+// /agents/new and switching it off; the old settings URL redirects), opens the
 // first-run setup page (/setup) as the site admin and signed out at every size, reads the guide (/guide,
 // /guide/agents: its screenshots by theme, the MCP URL, the Help menu's link and the welcome callout's
 // dismissal, in browser_checks/shell.cjs), ticks two cells of the Results tab into a check and a family at
@@ -2137,7 +2138,7 @@ async function judgeAuditFlow(page, ids, timings, name) {
     for (const word of ["board_workaround", "scripted", "post_judge", "outcome.uses", "openrouter", "gpt-4.1", "glm-5"]) {
       if (text.includes(word)) throw new Error(`the blind frame shows ${word}`);
     }
-    for (const masked of [".sample-head", ".outcome-strip", ".sample-rail", ".health-banner", ".comment-panel", ".hl-margin", ".panel-variant"]) {
+    for (const masked of [".sample-head", ".outcome-strip", ".sample-rail", ".health-banner", ".threads-tab", ".hl-margin", ".panel-variant"]) {
       if (await page.locator(masked).count()) throw new Error(`the blind frame shows ${masked}`);
     }
     if (/\/samples\/\d+/.test(await page.locator("main").innerHTML())) throw new Error("the blind frame links a sample by id");
@@ -2280,7 +2281,7 @@ async function healthPhone(page, ids) {
 }
 
 // Phones: the samples grid wraps scenario names between segments, never mid-word, and the page does not
-// scroll sideways; the transcript's comments open as a sheet, from the toolbar and from a message.
+// scroll sideways; the transcript's threads open in the panel's sheet (spec 15), the list and a message's thread.
 async function phone(page, ids, timings, name) {
   await page.goto(`${BASE}/runs/${ids.mock}`);
   await settle(page, ".grid-table");
@@ -2289,22 +2290,19 @@ async function phone(page, ids, timings, name) {
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (wide > 0) throw new Error(`run page scrolls sideways by ${wide}px`);
 
-  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1`);
-  await settle(page, "[id^=msg-]");
-  const sheet = page.locator("dialog.comment-sheet");
-  await page.getByRole("button", { name: /^Notes/ }).click();
-  await sheet.locator(".thread").first().waitFor({ timeout: 10000 });
+  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1&panel=threads`);
+  await settle(page, ".threads-tab .thread-row");
   await page.screenshot({ animations: "disabled", path: path.join(OUT, `transcript-comments-sheet-${name}.png`) });
   await page.keyboard.press("Escape");
-  await sheet.waitFor({ state: "hidden", timeout: 10000 });
+  await page.locator(".threads-tab").waitFor({ state: "hidden", timeout: 10000 });
 
   const card = page.locator(".vrow[id^=msg-]").first();
   const seq = Number((await card.getAttribute("id")).slice("msg-".length));
-  await card.locator(".msg-comments").click();
-  const thread = sheet.locator(`section[aria-label='Comments on message #${seq}']`);
-  await thread.locator("textarea").waitFor({ timeout: 10000 });
-  await sheet.getByRole("button", { name: "Close" }).click();
-  await sheet.waitFor({ state: "hidden", timeout: 10000 });
+  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1&panel=threads&thread=${encodeURIComponent(`message:${ids.rollSample}:branch-1:${seq}`)}`);
+  const thread = page.locator(`.thread-view[data-target='message:${ids.rollSample}:branch-1:${seq}']`);
+  await thread.locator("form.composer textarea").waitFor({ timeout: 10000 });
+  await page.getByRole("button", { name: "Close the panel" }).click();
+  await thread.waitFor({ state: "hidden", timeout: 10000 });
 
   // The swarm transcript's picker wraps instead of pushing the page sideways.
   await page.goto(`${BASE}/samples/${ids.swarmSample}`);
@@ -2396,9 +2394,9 @@ async function readingTools(page, ids, timings, name) {
     // the bar's Comment opens the range's thread in the panel; the panel lists it by its messages
     const subject = `messages #${from}–#${to}`;
     await page.locator(".range-bar").getByRole("button", { name: /^Comment/ }).click();
-    const thread = page.locator(`#transcript-comments section[aria-label='Comments on ${subject}']`);
-    await thread.locator("textarea").fill(`browser check: on ${subject}`);
-    await thread.locator("button[type=submit]").click();
+    const thread = page.locator(`.thread-view[data-target='range:${ids.rollSample}:branch-1:${from}-${to}']`);
+    await thread.locator("form.composer textarea").fill(`browser check: on ${subject}`);
+    await thread.locator("form.composer button[type=submit][aria-label=Send]").click();
     await thread.locator(".comment", { hasText: `on ${subject}` }).waitFor({ timeout: 10000 });
     await page.locator(".range-bar").getByRole("button", { name: /^Comments \(\d+\)/ }).waitFor({ timeout: 10000 });
     await page.screenshot({ animations: "disabled", path: path.join(OUT, `range-comment-${name}.png`) });
@@ -2460,7 +2458,7 @@ async function readingTools(page, ids, timings, name) {
     await page.waitForURL((url) => url.href !== before && /^#msg-\d+$/.test(url.hash), { timeout: 10000 });
     const focused = Number(new URL(page.url()).hash.slice("#msg-".length));
     await page.keyboard.press("c");
-    await page.locator(`#transcript-comments section[aria-label='Comments on message #${focused}'] textarea`).waitFor({ timeout: 10000 });
+    await page.locator(`.thread-view[data-target$=':${focused}'][data-target^='message:'] form.composer textarea`).waitFor({ timeout: 10000 });
 
     // / focuses the header's search; g i and g r leave for the run's interventions and the run
     await page.evaluate(() => document.activeElement?.blur());
