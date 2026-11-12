@@ -68,7 +68,8 @@ function RunsPanel({ slug, idx, evidence, citations }: { slug: string; idx: numb
 }
 
 /** One side's runs: the variant, its dots (one tab stop; arrows, Home and End move along the row) and its count,
- * which may break after its `·` so the dots keep their room. */
+ * whose pieces stand on lines of their own on wide screens, where the `·` between them is not shown (it stays in
+ * the text). */
 function DotRow({ slug, idx, side, second, measure, onFacts }: { slug: string; idx: number; side: RunsEvidence["sides"][number]; second: boolean; measure: string; onFacts: (text: string) => void }) {
   const [active, setActive] = useState(0);
   const dots = useRef<(HTMLAnchorElement | null)[]>([]);
@@ -114,7 +115,10 @@ function DotRow({ slug, idx, side, second, measure, onFacts }: { slug: string; i
           .map((part, i, parts) => (
             <Fragment key={i}>
               {i ? " " : null}
-              <span className="evidence-count-part">{i < parts.length - 1 ? `${part} ·` : part}</span>
+              <span className="evidence-count-part">
+                {part}
+                {i < parts.length - 1 ? <span className="evidence-count-sep"> ·</span> : null}
+              </span>
             </Fragment>
           ))}
       </span>

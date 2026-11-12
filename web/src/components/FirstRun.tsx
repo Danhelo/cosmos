@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { INSTALL_CLI } from "../lib/agents";
 import { GUIDE_PATH } from "../lib/guide";
@@ -9,10 +8,10 @@ import { Icon } from "./ui";
 
 /**
  * A project with no run yet: how to get the first one in (docs/specs/14 §2.8). It has no label of its own: each
- * page puts its own above it ("No runs yet") and names it with `labelledBy`. `children` follow inside the block
- * (Home's welcome note). The page holds almost no text, so the sky is open.
+ * page puts its own above it ("No runs yet") and names it with `labelledBy`. Its own line points to Getting started,
+ * so no welcome callout goes with it. The page holds almost no text, so the sky is open.
  */
-export function FirstRun({ project, canUpload, labelledBy, children }: { project: string; canUpload: boolean; labelledBy?: string; children?: ReactNode }) {
+export function FirstRun({ project, canUpload, labelledBy }: { project: string; canUpload: boolean; labelledBy?: string }) {
   useOpenSky();
   const origin = window.location.origin;
   return (
@@ -49,7 +48,6 @@ export function FirstRun({ project, canUpload, labelledBy, children }: { project
           To read runs from Claude, ChatGPT or Codex, <Link to="/settings/agents/connect">connect an app</Link>.
         </span>
       </p>
-      {children}
     </section>
   );
 }

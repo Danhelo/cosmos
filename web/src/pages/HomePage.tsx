@@ -107,9 +107,7 @@ function HomeOf({ project }: { project: string }) {
         aside={<PanelToggle />}
       />
       {empty ? (
-        <FirstRun project={project} canUpload={hasRole(roleIn(me, project), "uploader")}>
-          <WelcomeCallout />
-        </FirstRun>
+        <FirstRun project={project} canUpload={hasRole(roleIn(me, project), "uploader")} />
       ) : (
         <>
           {data.study ? <StudyCard study={data.study} /> : null}

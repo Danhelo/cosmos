@@ -453,7 +453,8 @@ becomes "It stays in your account menu." (also on phones, where the account item
 **Empty project** (no runs and no study): no header time; h1 "No runs yet"; then `FirstRun`
 (`components/FirstRun.tsx`, the content of `RunsPage.tsx:203-245` moved as it is: the upload command, the
 GitHub App path, the apps line; it has no label of its own, so each page puts its own above it, as spec 18's
-runs list does with "No runs yet") and `WelcomeCallout` inside its block. The panel stays available.
+runs list does with "No runs yet"). No `WelcomeCallout` goes with it: its own line already points to Getting
+started. The panel stays available.
 
 **Loading**: still placeholders (spec 19 M8) shaped like the header line, the card (three bars and a row of
 four) and five run rows. **Error**: the kit `Callout` tone danger "Home did not load." with the button "Try
@@ -589,7 +590,7 @@ in it: it is an app page that marks "Runs".
 | Old `/?pr=` redirect | `HomePage.tsx:155` | To `/p/{slug}/runs?pr=` |
 | Runs list at `/p/:project` with every filter | `App.tsx:111`, `pages/RunsPage.tsx` | `/p/:project/runs`; any runs filter key on `/p/:project` redirects there with the same query |
 | "No runs yet" first-run panel | `RunsPage.tsx:203-245` | `components/FirstRun.tsx`, on Home; 18-G switches RunsPage to it |
-| Welcome callout | `RunsPage.tsx:381`, `HomePage.tsx:177` | Home (end of page; inside FirstRun when empty) and the projects page; 18-G removes it from RunsPage |
+| Welcome callout | `RunsPage.tsx:381`, `HomePage.tsx:177` | Home (end of page; not with FirstRun when empty) and the projects page; 18-G removes it from RunsPage |
 | Studies, no list page | `App.tsx:130` | `/p/:project/studies` list page and the "Studies" place |
 | Study list API | `api/studies.py:76-88` | Same, plus `ended_at`, `ready_at`, `audit_status`, `claims_answered` (14-A); spec 17 then adds `question` and `seen` |
 | `ToCurrentProject` for interventions, search, highlights | `App.tsx:73-80`, `:135-137` | Also `/runs`, `/studies`, `/agents` |

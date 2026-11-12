@@ -312,6 +312,12 @@ included, shows the two glows only.
 **Change, in both dark blocks.**
 - The three stars at 45 % (`6% 38%`, `66% 33%`, `95% 24%`) go to 40 %, so no still star is brighter than a
   twinkling one at rest.
+- The stars keep to the side margins (RULINGS, fourth round): every one of the twelve sits at x at most 16 % or
+  at least 84 % and below the top 8 %, spread unevenly down both sides (no two on one side within 6 % of each
+  other in height, the twinkling four included). As placed they keep to 10 % and 90 %, so blind review's
+  856 px of content clears them at 1100 px too. Left: `6% 38%`, `9% 71%`, `2% 54%`, `4% 90%`, `8% 12%`, `5% 29%`;
+  right: `92% 84%`, `96% 33%`, `91% 58%`, `98% 46%`, `94% 76%`, `95% 24%`, each keeping its size and alpha.
+  `66% 33%` is now `96% 33%`. `styles.test.ts` checks the bound.
 - The top-right glow becomes starlight: `radial-gradient(ellipse 55% 45% at 92% 4%, rgb(199 214 255 / 6%),
   transparent 70%)`. Aurora teal means live (the brief reserves it for project agents and anything live); a
   permanent teal cloud beside a teal satellite would blur that. The boards' teal glow is overruled.
@@ -330,8 +336,8 @@ included, shows the two glows only.
   under `:root[data-sky="open"]`, `display: var(--show-dark)` (none in daylight, from the existing token).
 - `.sky-star`: `position: absolute; width: 2px; height: 2px; border-radius: 50%; background: var(--sky-star);
   opacity: .35`. No glow.
-- Positions (kept to the right half, away from the sidebar): 1 at `left: 71%; top: 6%`, 2 at `93%` / `38%`,
-  3 at `57%` / `88%`, 4 at `84%` / `71%`.
+- Positions (in the side margins, RULINGS fourth round): 1 at `left: 91%; top: 10%`, 2 at `97%` / `65%`,
+  3 at `3%` / `63%`, 4 at `8%` / `81%`.
 - Inside no-preference only, star N: `animation: twinkle calc(var(--period-sky) * K) var(--ease-in-out)
   calc(var(--period-sky) * P) infinite` with `--twinkle-low: .15; --twinkle-high: .6`, where K = 0.8, 1, 1.2,
   1.45 and P = −0.12, −0.48, −0.88, −0.29 (negative delays: out of phase from the first frame, no

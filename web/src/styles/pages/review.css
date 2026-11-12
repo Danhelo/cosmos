@@ -225,7 +225,8 @@
   border-style: dashed;
   border-color: var(--fg-muted);
 }
-/* its pieces wrap like the dots, so a second line sits on the dots' second line */
+/* its pieces on one line on a phone; on wider screens each on a line of its own, as the dots' lines are spaced, and
+   the · between them, at a line's end, is not shown (it stays in the text) */
 .evidence-count {
   display: flex;
   flex-wrap: wrap;
@@ -238,6 +239,20 @@
 }
 .evidence-count-part {
   white-space: nowrap;
+}
+@media (width > 720px) {
+  .evidence-count {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .evidence-count-sep {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 /* the hovered or focused dot's facts; one line tall when empty, so nothing moves */
 .evidence-facts {
