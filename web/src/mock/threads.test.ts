@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AskConversation, AskSummary, Comment, LiveRead, MentionRow, MentionState, MentionSteps, ProjectAgent, ShellData, ThreadPage, ThreadState } from "../api";
 import { mockRequest } from "./server";
 import { tick } from "./threads";
@@ -97,6 +97,12 @@ describe("mock agent turns (spec 15 §4.3)", () => {
     const { items } = await mockRequest<{ items: ProjectAgent[] }>("GET", "/api/projects/ma-auto-evals/agents");
     expect(new Set(items.map((a) => a.activity))).toEqual(new Set(["working", "ready", "away", "needs_key", "off"]));
     expect(items.find((a) => a.handle === "triage")!.last_answer).toMatchObject({ thread: { target_type: "run" } });
+    // one agent's page finds the same work as the list does (its highlight links read the origin)
+    vi.stubGlobal("window", { location: { origin: "http://mock" } });
+    const working = items.find((a) => a.activity === "working")!;
+    const one = await mockRequest<ProjectAgent>("GET", `/api/projects/ma-auto-evals/agents/${working.handle}`);
+    expect(one.activity).toBe("working");
+    vi.unstubAllGlobals();
     const shell = await mockRequest<ShellData>("GET", "/api/projects/ma-auto-evals/shell");
     expect(shell.agents.find((a) => a.handle === "scribe")?.activity).toBe("needs_key");
     const rows = await mockRequest<{ items: MentionRow[] }>("GET", "/api/projects/ma-auto-evals/mentions");

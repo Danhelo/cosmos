@@ -198,7 +198,6 @@ function RunPanel({ run, details }: { run: RunDetail; details: ReturnType<typeof
   return null;
 }
 
-/** The run's tags in Details › Run: removable chips, or `None`. */
 /** A share link's comments (spec 15's read-only list), under the tab panel at the reading width. */
 function SharedComments({ run }: { run: RunDetail }) {
   return (
@@ -208,6 +207,7 @@ function SharedComments({ run }: { run: RunDetail }) {
   );
 }
 
+/** The run's tags in Details › Run: removable chips, or `None`. */
 function DetailsTags({ run, tags }: { run: RunDetail; tags: Parameters<typeof TargetTags>[0]["tags"] | undefined }) {
   const vocabulary = useProjectTags(run.project);
   if (!tags?.length) return <span className="muted">None</span>;

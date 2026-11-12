@@ -1,8 +1,9 @@
 // The run page's aside (docs/specs/18 §2.1, "Aside"): the study door, Needs a look, the run's findings (spec 17's
 // Veil in their place on a study's audit run until seen), the reports it made (spec 16's shelf) and the newest
 // thread. On a share link, which has no side panel, it also holds the Details sections as closed disclosures
-// (the link's comments go under the tab panel, RunPage's `SharedComments`). Wide screens draw it beside the tab panel; narrow ones above the tab row, its sections
-// side by side when there is room; phones split it around the tab panel (`part`).
+// (the link's comments go under the tab panel, RunPage's `SharedComments`). Wide screens draw it beside the tab
+// panel; narrow ones above the tab row, its sections side by side when there is room; phones split it around the
+// tab panel (`part`).
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type Finding, type RunDetail, type StudySummary, type ThreadSummary } from "../../api";
