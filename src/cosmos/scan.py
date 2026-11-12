@@ -222,14 +222,20 @@ def scan_file(path: Path, *, max_unzipped: int | None = None) -> Hit | None:
     MetadataTooLarge when an image's metadata text expands to more than `cosmos.images` reads.
     """
     with path.open("rb") as fh:
-        if is_image(fh):
+        image = is_image(fh)
+        if image:
             label = scan_stream(fh) or next(iter(sorted(_metadata_labels(fh, first=True))), None)
-            return Hit(label) if label else None
+            if label:
+                return Hit(label)
+    # An image that also reads as a zip is still read as one (members decompressed, size bounded): a log
+    # that starts with an image signature is parsed as a log, so its members must be scanned.
     if zipfile.is_zipfile(path):
         try:
             return _scan_zip(path, max_unzipped)
         except (zipfile.BadZipFile, NotImplementedError, EOFError, OSError):
             pass  # not a readable zip after all (or an unknown codec): fall back to the raw bytes
+    if image:
+        return None  # its raw bytes are scanned above
     with path.open("rb") as fh:
         label = scan_stream(fh)
     return Hit(label) if label else None

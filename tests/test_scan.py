@@ -220,6 +220,19 @@ def test_an_image_is_scanned_as_an_image_even_when_it_reads_as_a_zip(tmp_path) -
     assert scan_file(path) == Hit("hf_")
 
 
+def test_a_log_that_starts_as_an_image_is_still_read_as_a_zip(tmp_path) -> None:
+    """A zip behind an image's signature is still a zip: its deflated members are scanned and bounded, so a
+    `.eval` that starts with a PNG cannot carry a key or a zip bomb past the scan."""
+    archive = _zip({"samples/1_epoch_1.json": json.dumps({"output": f"sk-ant-api03-{KEY}"})}).getvalue()
+    assert b"sk-ant-" not in archive
+    path = tmp_path / "a.eval"
+    path.write_bytes(images.png() + archive)
+    assert zipfile.is_zipfile(path)
+    assert scan_file(path) == Hit("sk-ant-", "samples/1_epoch_1.json")
+    with pytest.raises(scan.TooLarge):
+        scan_file(path, max_unzipped=10)
+
+
 def test_metadata_text_past_8_mb_is_too_large(tmp_path) -> None:
     nine = tuple(images.ztxt(b"k", b"a" * (1024 * 1024)) for _ in range(9))
     path = tmp_path / "a.png"
