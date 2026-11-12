@@ -27,7 +27,8 @@ function StepTarget({ step, onCitation }: { step: Step; onCitation?: (c: Citatio
  * What an agent read and did (docs/specs/15 §2.6 item 3): a disclosure with a counted label, collapsed by
  * default; open, one row per step (its mark, its label, the target as a chip, its time and tokens at the right)
  * and one line of times and totals. The list scrolls inside the panel. A step that arrived live (`arrived`)
- * rises in once (M14), never on first load.
+ * rises in once (M14), never on first load. Without `onToggle` (a share link, which cannot read the steps) the
+ * counted label stands alone.
  */
 export function Trace({
   facts,
@@ -42,7 +43,7 @@ export function Trace({
   facts: TraceFacts;
   working: boolean;
   open: boolean;
-  onToggle: () => void;
+  onToggle?: () => void;
   /** null while loading. */
   steps: Step[] | null;
   error?: string;
@@ -50,6 +51,12 @@ export function Trace({
   onCitation?: (c: Citation) => boolean;
 }) {
   const listId = useId();
+  if (!onToggle)
+    return (
+      <div className="trace">
+        <p className="trace-count num">{traceLabel({ ...facts, working })}</p>
+      </div>
+    );
   return (
     <div className="trace">
       <button type="button" className="trace-toggle" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={onToggle}>

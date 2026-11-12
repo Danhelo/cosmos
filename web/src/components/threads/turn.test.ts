@@ -1,0 +1,74 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Comment, MentionState } from "../../api";
+import { useStream } from "../../lib/liveStream";
+import { AgentTurn } from "./AgentTurn";
+
+vi.mock("../../lib/liveStream", () => ({ useStream: vi.fn() }));
+
+const T0 = "2026-01-01T14:02:11Z";
+const T41 = "2026-01-01T14:02:52Z";
+
+const state = (extra: Partial<MentionState> = {}): MentionState => ({
+  id: 7,
+  handle: "triage",
+  display_name: "Triage",
+  status: "answered",
+  progress: null,
+  progress_at: null,
+  note: null,
+  answer_id: 31,
+  created_at: T0,
+  steps: 6,
+  reads: { branches: 3, messages: 31 },
+  started_at: T0,
+  finished_at: T41,
+  can_stop: true,
+  can_again: true,
+  ...extra,
+});
+
+const answer = { id: 31, author: { kind: "agent", handle: "triage", display_name: "Triage", avatar_url: null, runner: "hosted", owner: "dan", model_label: "m" }, target_type: "run", target_id: "abc", run_slug: "abc", body: "Done.", created_at: T41, edited_at: null } as Comment;
+
+function turn(props: { state: MentionState; answer?: Comment; readOnly?: boolean }): string {
+  // the router's links and the satellite use layout effects, which a server render warns about and skips
+  const warn = console.error;
+  const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+    if (!String(args[0]).includes("useLayoutEffect does nothing on the server")) warn(...args);
+  });
+  try {
+    return renderToStaticMarkup(createElement(MemoryRouter, null, createElement(AgentTurn, { state: props.state, answer: props.answer, project: "ma-auto-evals", readOnly: props.readOnly, onChanged: () => undefined })));
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+describe("an agent's turn on a share link (§2.14)", () => {
+  afterEach(() => vi.mocked(useStream).mockClear());
+
+  // a share link has no session: the steps and the live stream are members' endpoints, and a 401 from either
+  // sends the viewer to the sign-in page
+  it("shows the trace's counted label with nothing to press", () => {
+    const html = turn({ state: state(), answer, readOnly: true });
+    expect(html).toContain("Read 31 messages and 3 branches in 6 steps · 41 s");
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("aria-expanded");
+  });
+
+  it("follows no stream while its mention is open", () => {
+    const html = turn({ state: state({ status: "working", answer_id: null, finished_at: null }), readOnly: true });
+    expect(html).toContain("6 steps so far");
+    expect(html).not.toContain("<button");
+    expect(vi.mocked(useStream).mock.calls.map((call) => call[0])).toEqual([null]);
+  });
+
+  it("a member's turn keeps the disclosure, Stop and its stream", () => {
+    const done = turn({ state: state(), answer });
+    expect(done).toMatch(/<button[^>]*class="trace-toggle"[^>]*aria-expanded="false"/);
+    const working = turn({ state: state({ status: "working", answer_id: null, finished_at: null }) });
+    expect(working).toContain(">Stop</button>");
+    expect(vi.mocked(useStream).mock.calls.map((call) => call[0])).toEqual([null, "mention:7"]);
+  });
+});

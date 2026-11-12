@@ -62,7 +62,8 @@ export interface TurnProps {
  * One mention of an agent, from the moment it is woken to its answer (docs/specs/15 §2.6): its head with the
  * satellite (the turn's one live indicator), the state line while there is no answer, the trace, the answer as
  * Markdown with a serif lead, and Stop, Ask again and Save as a highlight. While the mention is open it follows
- * the `mention:<id>` stream: steps and the status apply as they arrive.
+ * the `mention:<id>` stream: steps and the status apply as they arrive. On a share link (`readOnly`) it asks the
+ * server nothing: the steps and the stream are members' endpoints, so the trace is its counted label.
  */
 export function AgentTurn({ state: given, answer, project, readOnly = false, onChanged, onCitation, onHighlight }: TurnProps) {
   const me = useMe();
@@ -147,7 +148,7 @@ export function AgentTurn({ state: given, answer, project, readOnly = false, onC
     },
     [given.id, given.steps, loadSteps, steps],
   );
-  useStream(open ? `mention:${given.id}` : null, onSignal);
+  useStream(open && !readOnly ? `mention:${given.id}` : null, onSignal);
 
   const toggle = () => {
     if (!expanded && steps === null) loadSteps();
@@ -218,7 +219,7 @@ export function AgentTurn({ state: given, answer, project, readOnly = false, onC
           {line.muted ? <span className="mention-state-note"> {line.muted}</span> : null}
         </p>
       ) : null}
-      {stepCount > 0 ? <Trace facts={facts} working={open} open={expanded} onToggle={toggle} steps={steps} error={stepsError} arrived={arrived} onCitation={onCitation} /> : null}
+      {stepCount > 0 ? <Trace facts={facts} working={open} open={expanded} onToggle={readOnly ? undefined : toggle} steps={steps} error={stepsError} arrived={arrived} onCitation={onCitation} /> : null}
       {answer ? (
         <div className="comment comment-agent">
           <Fold lines={40}>
