@@ -59,11 +59,14 @@ def normalise_all(tags: Iterable[str]) -> list[str]:
     return list(seen)
 
 
-def resolve(db: Session, caller: Caller, target_type: str, target_id: str) -> tuple[str, Run]:
-    """The normalised id of a target the caller can see, and its run (404 otherwise; 400 for a bad id)."""
+def resolve(
+    db: Session, caller: Caller, target_type: str, target_id: str, *, anchoring: bool = False
+) -> tuple[str, Run]:
+    """The normalised id of a target the caller can see, and its run (404 otherwise; 400 for a bad id).
+    `anchoring` (a new tag): a message of a live sample is refused with a 409 (spec 21 §5.4)."""
     if target_type not in TARGET_TYPES:
         raise HTTPException(400, f"a tag goes on a {', '.join(TARGET_TYPES[:-1])} or {TARGET_TYPES[-1]}")
-    return resolve_target(db, target_type, target_id.strip(), caller)
+    return resolve_target(db, target_type, target_id.strip(), caller, anchoring=anchoring)
 
 
 # --- writing --------------------------------------------------------------------------------
@@ -87,7 +90,7 @@ def add_tags(
     if caller.user is None:
         raise HTTPException(403, "sign in to tag")
     names = normalise_all(tags)
-    normalised, run = resolve(db, caller, target_type, target_id)
+    normalised, run = resolve(db, caller, target_type, target_id, anchoring=True)
     author_id = None if agent is not None else caller.user.id
     agent_id = agent.id if agent is not None else None
     out: list[Tag] = []
