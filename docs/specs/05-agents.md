@@ -166,7 +166,7 @@ run-level comment as the system ("New run ready. @triage please check it.") whic
 
 ## Safety
 
-- Agents only read what their project allows and only write comments (and highlights). No tool can change runs,
+- Agents only read what their project allows and only write comments, highlights and their own pages. No tool can change runs,
   settings, members or tokens.
 - Every agent reply is secret-scanned before it is stored; a hit fails the mention with "reply refused: it
   looked like it contained a secret (pattern <name>)".
@@ -195,7 +195,7 @@ Nothing on the server. To try it: create `@triage` as a hosted agent with an Ope
 
 ## Out of scope
 
-Agents starting new eval runs, agents editing anything but comments and highlights, voice, agents across
+Agents starting new eval runs, agents editing anything but comments, highlights and their own pages, voice, agents across
 projects.
 
 ## Open questions

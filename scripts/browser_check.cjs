@@ -44,10 +44,11 @@ const { chromium, request } = require("playwright");
 const { checkContext } = require("./browser_checks/theme.cjs");
 
 // The UI refresh's checks: one module per package (A: kit and contrast, B: shell, C: reading; motion: spec 19's
-// movements), each exporting run(page, cfg, ctx). They run once per configuration, after the page tour and
-// before the flows; ctx.pages is the tour's [label, url, selector] list. Every context of this script runs under
-// reduced motion (checkContext); only motion.cjs makes contexts with motion on.
-const REFRESH_CHECKS = ["kit", "shell", "reading", "contrast", "motion"].map((name) => ({ name, ...require(`./browser_checks/${name}.cjs`) }));
+// movements; reports: spec 16's write-up, report views and pages), each exporting run(page, cfg, ctx). They run
+// once per configuration, after the page tour and before the flows; ctx.pages is the tour's [label, url, selector]
+// list. Every context of this script runs under reduced motion (checkContext); only motion.cjs makes contexts
+// with motion on.
+const REFRESH_CHECKS = ["kit", "shell", "reading", "contrast", "motion", "reports"].map((name) => ({ name, ...require(`./browser_checks/${name}.cjs`) }));
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -326,6 +327,16 @@ async function sharedViews(browser, ids, timings, config) {
     // The run link: the run page and its samples, the run's files, nothing else.
     const runBase = `/s/${ids.share.run.token}`;
     const runAllowed = [runBase, `${runBase}/runs/${ids.roll}`, ...ids.rollSamples.map((id) => `${runBase}/samples/${id}`), `/api/shared/${ids.share.run.token}/runs/${ids.roll}/files/`];
+    // spec 16: the run's reports, its pages, their frames and the study documents the link reaches
+    runAllowed.push(
+      `${runBase}/runs/${ids.roll}/reports/`,
+      `${runBase}/pages/`,
+      `/api/shared/${ids.share.run.token}/runs/${ids.roll}/reports`,
+      `/api/shared/${ids.share.run.token}/runs/${ids.roll}/frame`,
+      `/api/shared/${ids.share.run.token}/studies/`,
+      `/api/shared/${ids.share.run.token}/pages/`,
+      "/api/frames/",
+    );
     await page.goto(`${BASE}${runBase}`);
     await page.waitForURL((url) => url.pathname === `${runBase}/runs/${ids.roll}`, { timeout: 10000 });
     await settle(page, "main h1");

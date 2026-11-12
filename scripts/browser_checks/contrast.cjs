@@ -114,8 +114,15 @@ const PAGES = [
   // a judge audit (made by browser_check.cjs's judgeAuditFlow on a stack, which audits its own views)
   "judge-audit",
   "judge-audit-item",
+  // spec 16's write-up, report views and pages (browser_checks/reports.cjs audits its own views on a stack)
+  "writeup",
+  "report-image",
+  "report-frame",
+  "page",
+  "page-editor",
 ];
 const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer", "highlights-proposals", "highlights-not-right", "judge-audit", "judge-audit-item", "study-seen", "study-review-quote", "study-review-frame", "study-review-results", "study-review-many"]);
+for (const label of ["writeup", "report-image", "report-frame", "page", "page-editor"]) MOCK_ONLY.add(label);
 
 // Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
 // label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
@@ -255,6 +262,12 @@ const MOCK_PAGES = [
   ["home-newcomer", "/?mock_me=newcomer", "main .hero h1"],
   ["judge-audit", "/p/ma-auto-evals/review/1", ".audit-reveal tbody tr"],
   ["judge-audit-item", "/p/ma-auto-evals/review/1/6", "#audit-ask-question"],
+  // spec 16 (the viewer has seen the study: spec 17's veil is lifted by ?mock_seen=1)
+  ["writeup", "/studies/st4dy7ab?tab=writeup&mock_seen=1", ".writeup-row"],
+  ["report-image", "/runs/k7q2m4xa/reports/screenshots/grid.png", "main img"],
+  ["report-frame", "/runs/k7q2m4xa/reports/report.html", "iframe.report-frame"],
+  ["page", "/pages/32", "article.writeup"],
+  ["page-editor", "/pages/new?run=k7q2m4xa", ".page-editor"],
 ];
 const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 

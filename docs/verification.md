@@ -1222,6 +1222,15 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   characters searched per queue; quotes up to 4,000 characters in posts up to 100,000 and 100,000,000 characters
   per claims refresh) and the 404 and 400 answers to a NUL character, which only pytest exercises. A share link's
   `POST …/studies/{slug}/reveal` answers 405, not 404 (no route takes a POST there).
+- Reports (spec 16): the pixels of uploaded images are not scanned for secrets (their bytes and PNG metadata
+  text are); a key visible in a screenshot is uploaded. The CLI says so on every upload with images.
+- Reports (spec 16): a sandboxed report can still navigate its own frame to another site, and CSP has no
+  directive that stops it. What it could carry out is what it can read: its own content, its run's images and
+  its frame URL.
+- Reports (spec 16): a frame URL opens its report and that run's images for 8 hours to whoever holds it (the
+  owner's ruling: "Open in a new tab" keeps it), and only while its minting user still opens the project or its
+  share link still opens. Frame responses send `Referrer-Policy: no-referrer`, and access logs blank the token.
+- Reports (spec 16): MCP report tools are outside the veil, as spec 17's other MCP tools are.
 
 ## How to repeat
 
