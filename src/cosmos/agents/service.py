@@ -179,6 +179,8 @@ def avatar_problem(url: str | None) -> str | None:
 
 
 def find_agent(db: Session, project_id: int, handle: str) -> Agent | None:
+    if "\x00" in handle:  # names no agent, and a Postgres text value cannot hold it
+        return None
     return db.scalar(select(Agent).where(Agent.project_id == project_id, Agent.handle == handle.lower()))
 
 

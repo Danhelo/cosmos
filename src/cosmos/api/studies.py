@@ -44,6 +44,8 @@ Blind = Annotated[
 def get_study(db: Session, slug: str, caller: Caller) -> Study:
     """A study in a project the caller can open (404 otherwise, as for an unknown slug). A share link of a whole
     run reaches that run's study, read-only; a sample, branch or range link sees only its own target."""
+    if "\x00" in slug:  # names no study, and a Postgres text value cannot hold it
+        raise HTTPException(404, "study not found")
     study = db.scalar(select(Study).where(Study.slug == slug).options(joinedload(Study.project)))
     if study is None or study.project.deleted_at is not None:
         raise HTTPException(404, "study not found")

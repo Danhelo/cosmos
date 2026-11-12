@@ -159,6 +159,8 @@ def test_create_list_and_status(team: Team):
     assert refused.status_code == 403
     assert team.bob.get("/api/projects/default/agents").status_code == 404
     assert team.bob.get("/api/projects/default/agents/codex-uli").status_code == 404
+    # A NUL names no agent (a Postgres text value cannot hold it): 404, not a server error.
+    assert team.vera.get("/api/projects/default/agents/codex%00uli").status_code == 404
 
 
 @pytest.mark.parametrize(

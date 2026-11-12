@@ -578,6 +578,15 @@ def test_files_nul_in_path(world: World):
     assert world.vera.get(f"/api/runs/{world.report}%00/files/report.html").status_code == 404
 
 
+def test_nul_in_a_slug_or_branch_key(world: World):
+    """A NUL names no run, study or branch (a Postgres text value cannot hold it): 404, not a server error."""
+    assert world.vera.get(f"/api/runs/{world.rollback}%00").status_code == 404
+    assert world.vera.get(f"/api/runs/{world.rollback}%00/samples").status_code == 404
+    assert world.vera.get("/api/studies/st%00dy").status_code == 404
+    sample_id = l1_sample(world)["id"]
+    assert world.vera.get(f"/api/samples/{sample_id}/branches/branch-0%00/messages").status_code == 404
+
+
 # --- samples --------------------------------------------------------------------------------
 
 

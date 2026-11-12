@@ -70,6 +70,8 @@ def get_run(db: Session, slug: str, caller: Caller) -> Run:
 
     Soft-deleted runs are visible to the project's admins only.
     """
+    if "\x00" in slug:  # names no run, and a Postgres text value cannot hold it
+        raise HTTPException(404, "run not found")
     run = db.scalar(
         select(Run)
         .where(Run.slug == slug)
@@ -105,6 +107,8 @@ def get_sample(db: Session, sample_id: int, caller: Caller, *, whole: bool = Fal
 def get_branch(db: Session, sample: Sample, key: str, caller: Caller) -> Branch:
     """A branch of a sample `get_sample` gave the caller (404 when it has none, or a share link does not
     reach it)."""
+    if "\x00" in key:  # names no branch, and a Postgres text value cannot hold it
+        raise HTTPException(404, f"branch {key} not found")
     branch = db.scalar(select(Branch).where(Branch.sample_id == sample.id, Branch.branch_key == key))
     if branch is None or not caller.reaches_branch(sample, key):
         raise HTTPException(404, f"branch {key} not found")
