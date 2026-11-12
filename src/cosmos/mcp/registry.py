@@ -218,11 +218,16 @@ def fit(
     if next_cursor is not None:
         items = result.get(key, [])
         kept = len(items)
-        if size(result) > MAX_RESULT_CHARS and kept > 1:
+        if size({**result, "next_cursor": next_cursor(kept)}) > MAX_RESULT_CHARS and kept > 1:
             low, high = 1, kept
             while low < high:
                 middle = (low + high + 1) // 2
-                if size({**result, key: items[:middle]}) <= MAX_RESULT_CHARS:
+                # measured with its cursor, which is part of the result: without it a page that only just
+                # fits would be cut again below, and the entries cut would fall between two pages
+                if (
+                    size({**result, key: items[:middle], "next_cursor": next_cursor(middle)})
+                    <= MAX_RESULT_CHARS
+                ):
                     low = middle
                 else:
                     high = middle - 1
