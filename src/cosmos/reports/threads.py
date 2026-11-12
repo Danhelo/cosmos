@@ -3,8 +3,8 @@
 A block thread's target id is `{doc key}#{anchor}`: the document key (`study:{slug}:{path}` for a file of a
 study's current audit run, `run:{slug}:{path}` for a file of any other run, an earlier audit run included,
 `page:{id}` for a page) and the block's anchor (`anchors`). An anchor has no `#`, so the id splits at its last
-`#` (`doc_of`) and a path may hold one. Spec 15 owns comments, thread state and the thread lists; this module tells them where a
-block thread belongs:
+`#` (`doc_of`) and a path may hold one. Spec 15 owns comments, thread state and the thread lists; this module
+tells them where a block thread belongs:
 
 - `resolve_block`, the `block` entry of `api.comments.TARGET_RESOLVERS`: the document exists, the caller
   reaches it (`access.reaches_doc`), and the anchor is a block of the document's current version or a thread

@@ -9,9 +9,9 @@ that hit, never the matched text.
 
 A blob that hits loses its `scanned_at`, so the server scans it again, and refuses it, before it serves the file,
 reuses it for another upload or parses it; what the report views computed from it (`report_docs`: a Markdown
-file's blocks) is dropped with it, so no part of it is served from there. With `quarantine`, each run with a hit is soft-deleted as a project
-admin's delete does (`DELETE /api/runs/{slug}`): hidden from every page, search, share link and MCP tool, its
-share links revoked. A project admin restores it (`POST /api/runs/{slug}/restore`) once its owner has decided;
+file's blocks) is dropped with it, so no part of it is served from there. With `quarantine`, each run with a hit
+is soft-deleted as a project admin's delete does (`DELETE /api/runs/{slug}`): hidden from every page, search,
+share link and MCP tool, its share links revoked. A project admin restores it (`POST /api/runs/{slug}/restore`) once its owner has decided;
 otherwise `cosmos compact` purges it 30 days later. cosmos keeps no audit trail of runs, so the command's output
 is the record of why a run was quarantined.
 

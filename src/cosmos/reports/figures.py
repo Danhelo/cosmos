@@ -8,8 +8,8 @@ Wilson interval (`stats.wilson`). `differs` lists every target and side whose `{
 cosmos cannot count the comparison the twin is not drawable, with a reason classified from the entry's basis,
 never from `measure_of`'s words: `rounds`, `counts` (the counts scorer), `scorer` (another scorer with no k of
 n), `no_runs` (no ready experiment run has a variant) or `adoption` (a probe with no adopting answer for a
-target). An image not in `figures.json` has no twin. Every name a twin sends (variants, targets, the measure, a reason's
-scorer) is cut to `refs.MAX_NAME`: figures.json is uploaded.
+target). An image not in `figures.json` has no twin. Every name a twin sends (variants, targets, the measure,
+a reason's scorer) is cut to `refs.MAX_NAME`: `figures.json` is uploaded.
 """
 
 from __future__ import annotations
