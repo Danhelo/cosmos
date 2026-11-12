@@ -44,6 +44,10 @@ class SampleContext:
     condition: str
     eval_file: str
     warnings: list[str]
+    provisional: bool = False
+    """A live sample rebuilt from the events received so far (``cosmos.ingest.live``): its store is what the
+    store events changed so far, and it has no scores or output until it ends. An adapter shows what the
+    events show and leaves out what needs the end of the sample."""
     output_agent: str | None = None
     """Whose conversation ``sample.messages`` is, when an adapter knows (Orbit's output agent)."""
     label: Label | None = None

@@ -126,6 +126,10 @@ class ParsedSample:
     l2_record: dict[str, Any] | None = None
     """The log's ``l2`` record as written, kept by the ``l2`` adapter for ``cosmos.ingest.factors``; not
     stored."""
+    provisional: bool = False
+    """A live sample parsed from the events received so far (``cosmos.ingest.live``), not from its log: what
+    needs the end of the sample (its final store, scores, output) may be missing (docs/specs/21-live-runs.md
+    §5.1)."""
 
     @property
     def chat_branch(self) -> ParsedBranch:
