@@ -93,7 +93,7 @@ export function NeedsLook({ run, rulesHref, onWarnings = (tab: PanelTab, id: str
         ]
       : []),
   ];
-  const cut = phone && !more && rows.length > PHONE_ROWS ?PHONE_ROWS : rows.length;
+  const cut = phone && !more && rows.length > PHONE_ROWS ? PHONE_ROWS : rows.length;
   return (
     <section id="health" className="needs-look" aria-labelledby="needs-look-title">
       <div className="aside-head">

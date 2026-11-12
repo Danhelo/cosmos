@@ -12,7 +12,7 @@ import { ReportsShelf, useReportsShelf } from "../../components/reports/ReportsS
 import { Avatar, cx, Satellite, usePhone } from "../../components/ui";
 import { useAsync, useShare } from "../../hooks";
 import { turnSatellite } from "../../lib/agents";
-import { plural, timeAgo } from "../../lib/format";
+import { formatDate, plural, timeAgo } from "../../lib/format";
 import { toPlainText } from "../../lib/markdown";
 import { shelfHeading } from "../../lib/reports";
 import { pickThreadCard, studyDoor } from "../../lib/runAside";
@@ -140,7 +140,7 @@ function ThreadCard({ slug }: { slug: string }) {
       <span className="thread-card-by">
         {avatar}
         <span className="thread-card-name">{name}</span>
-        <span className="muted" title={thread.first.created_at}>
+        <span className="muted" title={formatDate(thread.first.created_at)}>
           · {timeAgo(thread.first.created_at)}
         </span>
       </span>

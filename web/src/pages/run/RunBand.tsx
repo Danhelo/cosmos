@@ -80,8 +80,9 @@ function runMeta(run: RunDetail): ReactNode[] {
  * whole cell; a level with no sample is plain and muted. */
 function Count({ n, label, tone, pressed, name, onPress, children }: { n: number; label: ReactNode; tone: string; pressed?: boolean; name?: string; onPress?: () => void; children?: ReactNode }) {
   const zero = n === 0 && tone !== "samples";
+  // samples is pressed while nothing is filtered; only a pressed level is drawn pressed (the filter)
   return (
-    <div className={cx("run-count-cell", `run-count-${tone}`, zero && "is-zero", pressed && "is-pressed")}>
+    <div className={cx("run-count-cell", `run-count-${tone}`, zero && "is-zero", pressed && tone !== "samples" && "is-pressed")}>
       <dt>{label}</dt>
       <dd className="mono num">
         {onPress && !zero ? (
@@ -190,7 +191,7 @@ export function RunBand({ run, project, overflow, pin, level, onLevel, audited, 
           </span>
           {run.study ? (
             <>
-              <ScopedLink to={`/studies/${encodeURIComponent(run.study.slug)}`} title={`Study ${run.study.name}`}>
+              <ScopedLink to={`/studies/${encodeURIComponent(run.study.slug)}`} title={`Study ${run.study.name}`} className="run-crumb-study">
                 {run.study.name}
               </ScopedLink>
               <span className="crumb-sep" aria-hidden="true">

@@ -492,64 +492,65 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
       {share ? null : <AddTagDialog project={run.project} targetType="run" targetId={run.slug} label="this run" open={opened === "tag"} onClose={() => setOpened(null)} />}
       {/* narrow: the aside's sections above the tab row; phones: Needs a look there, the rest after the panel */}
       {!wide && !share ? (phone ? aside("look") : aside("all", true)) : null}
+      {/* the tab row spans the page; the tab panel and the aside sit side by side under it (wide) */}
+      <div className="run-sticky">
+        <div className="grid-tab-row">
+          <Tabs items={tabs} value={tab} onChange={setTab} label="Run" panelId={panelId} className="run-tabs" />
+          {tab === "samples" && ready && run.samples.length > 0 && !picking ? (
+            <GridView
+              colours={colours}
+              colour={colour}
+              onColour={setColour}
+              measures={measures}
+              headline={headline}
+              measure={measure}
+              onMeasure={(next) => setParam("score", next)}
+              targets={targets}
+              target={target}
+              onTarget={(next) => setParam("target", next === targets[0] ? null : next)}
+              axes={factors.length ? axes : null}
+              axisOptions={axisOptions(run.layout, factors)}
+              onAxis={setAxis}
+              project={share ? null : run.project}
+              tag={tag}
+              onTag={(next) => setParam("tag", next)}
+              scored={scored}
+            />
+          ) : null}
+        </div>
+        {tab === "samples" && ready && run.samples.length ? (
+          <div className="grid-toolbar">
+            {picking ? (
+              <PickBar selected={picked.map((id) => run.samples.find((s) => s.id === id)).filter((s): s is SampleSummary => s !== undefined)} onCancel={stopPick} />
+            ) : (
+              <>
+                {narrowed ? (
+                  <FilterChip active onRemove={widen} removeLabel="Show every scenario and condition" className="grid-cell-chip" title={ids && !scenario && !condition ? "The samples of one cell of the Results tab" : "The samples of one scenario and condition"}>
+                    <span className="mono">{narrowLabel}</span>
+                  </FilterChip>
+                ) : null}
+                {tag ? (
+                  <FilterChip active onRemove={() => setParam("tag", null)} removeLabel={`Stop filtering by the tag ${tag}`} count={tagged.data ? samples.length : undefined} className="grid-tag-chip" title="Samples that carry this tag, or hold a branch or message that does">
+                    <span className="mono">tag:{tag}</span>
+                  </FilterChip>
+                ) : null}
+                {level ? (
+                  <FilterChip active onRemove={() => setLevel(null)} removeLabel={`Show every sample, not only the ${level} ones`} className="grid-level-chip">
+                    <LevelStar level={level} />
+                    {level}
+                  </FilterChip>
+                ) : null}
+                {narrowed || tag || level ? <span className="grid-shown mono num">{shownCount} shown</span> : null}
+                <GridReadout readout={readout}>
+                  <GridLegend colour={colour} generic={run.layout === "inspect" || run.layout === "single"} measure={measure} target={target} values={values.error ? "failed" : values.data ? "ready" : "loading"} />
+                </GridReadout>
+              </>
+            )}
+          </div>
+        ) : null}
+      </div>
       <div className="run-layout">
         <section className="run-main" aria-label="Samples, results, interventions and files">
-          <div className="run-sticky">
-            <div className="grid-tab-row">
-              <Tabs items={tabs} value={tab} onChange={setTab} label="Run" panelId={panelId} className="run-tabs" />
-              {tab === "samples" && ready && run.samples.length > 0 && !picking ? (
-                <GridView
-                  colours={colours}
-                  colour={colour}
-                  onColour={setColour}
-                  measures={measures}
-                  headline={headline}
-                  measure={measure}
-                  onMeasure={(next) => setParam("score", next)}
-                  targets={targets}
-                  target={target}
-                  onTarget={(next) => setParam("target", next === targets[0] ? null : next)}
-                  axes={factors.length ? axes : null}
-                  axisOptions={axisOptions(run.layout, factors)}
-                  onAxis={setAxis}
-                  project={share ? null : run.project}
-                  tag={tag}
-                  onTag={(next) => setParam("tag", next)}
-                  scored={scored}
-                />
-              ) : null}
-            </div>
-            {tab === "samples" && ready && run.samples.length ? (
-              <div className="grid-toolbar">
-                {picking ? (
-                  <PickBar selected={picked.map((id) => run.samples.find((s) => s.id === id)).filter((s): s is SampleSummary => s !== undefined)} onCancel={stopPick} />
-                ) : (
-                  <>
-                    {narrowed ? (
-                      <FilterChip active onRemove={widen} removeLabel="Show every scenario and condition" className="grid-cell-chip" title={ids && !scenario && !condition ? "The samples of one cell of the Results tab" : "The samples of one scenario and condition"}>
-                        <span className="mono">{narrowLabel}</span>
-                      </FilterChip>
-                    ) : null}
-                    {tag ? (
-                      <FilterChip active onRemove={() => setParam("tag", null)} removeLabel={`Stop filtering by the tag ${tag}`} count={tagged.data ? samples.length : undefined} className="grid-tag-chip" title="Samples that carry this tag, or hold a branch or message that does">
-                        <span className="mono">tag:{tag}</span>
-                      </FilterChip>
-                    ) : null}
-                    {level ? (
-                      <FilterChip active onRemove={() => setLevel(null)} removeLabel={`Show every sample, not only the ${level} ones`} className="grid-level-chip">
-                        <LevelStar level={level} />
-                        {level}
-                      </FilterChip>
-                    ) : null}
-                    {narrowed || tag || level ? <span className="grid-shown mono num">{shownCount} shown</span> : null}
-                    <GridReadout readout={readout}>
-                      <GridLegend colour={colour} generic={run.layout === "inspect" || run.layout === "single"} measure={measure} target={target} values={values.error ? "failed" : values.data ? "ready" : "loading"} />
-                    </GridReadout>
-                  </>
-                )}
-              </div>
-            ) : null}
-          </div>
           <div className="run-tab-panel" role="tabpanel" id={`${panelId}-${tab}`} aria-labelledby={tabId(panelId, tab)}>
             {tab === "samples" ? (
               <>

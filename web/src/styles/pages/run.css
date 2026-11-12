@@ -820,12 +820,37 @@ a.run-count {
   .run-band {
     gap: var(--s-8);
   }
+  /* the actions share the crumb row and the name takes the row under it, so the band keeps its fold budget
+     (#health within 300px): the header's own boxes give their parts to the row */
+  .run-title-row > .run-head,
+  .run-title-row .page-header-main,
+  .run-title-row .page-header-title {
+    display: contents;
+  }
   .run-crumbs {
-    flex-basis: 100%;
+    flex: 1 1 0;
+    min-width: 0;
     font-size: var(--text-13);
+  }
+  /* a long study name is cut short (its title has it whole) */
+  .run-crumb-study {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .run-crumbs > .crumb-sep:last-child {
     display: none;
+  }
+  .run-title-row .head-actions,
+  .run-title-row .head-aside {
+    order: 1;
+    flex: none;
+    margin-left: 0;
+  }
+  .run-title-row h1 {
+    order: 2;
+    flex-basis: 100%;
   }
   .run-counts {
     flex-wrap: nowrap;
