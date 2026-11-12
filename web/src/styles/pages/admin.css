@@ -255,8 +255,13 @@
   .project-cell .project-avatar {
     display: none;
   }
+  /* a name or slug never breaks at its hyphens ("ma-auto-/evals"); a longer one scrolls the table instead */
+  .project-cell strong,
+  .project-cell .mono {
+    white-space: nowrap;
+  }
   .usage-cell {
-    min-width: 96px;
+    min-width: 72px;
   }
 }
 
