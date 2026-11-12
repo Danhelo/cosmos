@@ -52,6 +52,7 @@ from cosmos.links import message_path, run_path, sample_path
 from cosmos.models import (
     NOTIFICATION_CHANNELS,
     NOTIFICATION_KINDS,
+    Ask,
     Comment,
     Commit,
     Feedback,
@@ -284,8 +285,14 @@ def comment_payload(db: Session, comment: Comment, run: Run | None) -> tuple[dic
     """(payload, path) of a notification about a comment: who wrote it (`author`, a login or an agent's
     handle, with `author_kind` user or agent), where it is and the page that shows it, which opens the
     thread. A comment on a study or a claim has no run (`run_slug`, `run_name` and `pr` null)."""
-    where, path = comment_place(db, comment, run)
-    path = threads.with_thread(path, comment.target_type, comment.target_id)
+    if comment.target_type == "ask":  # a private question: the ask's page, which only its asker opens
+        from cosmos import asks
+
+        ask = db.get(Ask, comment.ask_id) if comment.ask_id is not None else None
+        where, path = "a private question", asks.ask_path(ask) if ask is not None else "/"
+    else:
+        where, path = comment_place(db, comment, run)
+        path = threads.with_thread(path, comment.target_type, comment.target_id)
     agent = comment.author_agent
     payload = {
         "comment_id": comment.id,

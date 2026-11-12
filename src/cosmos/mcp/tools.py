@@ -1326,6 +1326,8 @@ def list_comments(
     offset = decode_cursor("list_comments", cursor).get("o", 0)
     if not run and sample is None and not (target_type and target_id):
         raise ToolError("pass run, sample, or target_type and target_id")
+    if target_type == "ask":  # private to its asker (spec 15 §4.11); never listed here
+        raise ToolError("asks are private: list_comments does not read them")
     found = comments_api.list_comments(
         caller=ctx.caller,
         db=ctx.db,
@@ -1884,6 +1886,8 @@ def get_judge_audit(ctx: ToolContext, id: int) -> dict[str, Any]:
     idempotent=False,
 )
 def post_comment(ctx: ToolContext, target_type: str, target_id: str, body: str) -> dict[str, Any]:
+    if target_type == "ask":  # an agent answers a private question through `reply` only
+        raise ToolError("comment refused (422): asks are private: post_comment does not write in them")
     if (label := scan_text(body)) is not None:
         raise ToolError(f"comment refused (422): it looks like it contains a secret (pattern {label})")
     agent = ctx.db.get(Agent, ctx.agent_id) if ctx.agent_id is not None else None
