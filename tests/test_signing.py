@@ -556,3 +556,30 @@ def test_module_imports_without_cryptography() -> None:
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == signing.fingerprint(b"x")
+
+
+def test_verification_without_cryptography_refuses_and_never_raises() -> None:
+    """Without `cryptography` nothing can be verified: `verify_request` refuses every request as `key not
+    trusted` (as a Verifier that turned itself off does) and `verify_assertion` gives False, neither
+    raising."""
+    vector = next(v for v in VECTORS["requests"] if v["expect"] is None)
+    context = vector["context"]
+    key = VECTORS["keys"][context["trusted"][vector["request"]["author"]][0]]["public_key"]
+    code = (
+        "import json, sys\n"
+        "from datetime import timedelta\n"
+        "sys.modules['cryptography'] = None\n"
+        "from cosmos import signing\n"
+        "vector, key = json.loads(sys.argv[1]), signing.b64url_decode(sys.argv[2])\n"
+        "context, request = vector['context'], vector['request']\n"
+        "print(signing.verify_request(request, origin=context['origin'], target=context['target'],\n"
+        "    nonce=context['nonce'], keys_for=lambda login: [key], allowed_authors={request['author']},\n"
+        "    now=signing.parse_time(context['now']), seen_ids=set(), max_lifetime=timedelta(days=1)))\n"
+        "print(signing.verify_assertion(vector['canonical'].encode(), request['signature'], key,\n"
+        "    origin=context['origin'], rp_id=context['rp_id']))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code, json.dumps(vector), key], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [KEY_NOT_TRUSTED, "False"]

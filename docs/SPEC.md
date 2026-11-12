@@ -4311,7 +4311,9 @@ README gives the layout).
   does not trust), `not allowed` (the author is not in `allowed_authors`), `expired` (`expires_at` not after
   `now`, not after `created_at`, more than `max_lifetime` after `created_at`, or `created_at` over two minutes
   ahead of `now`), `replayed` (`id` in `seen_ids`). At most 10 keys are tried; a credential id is at most
-  1,023 bytes and every other signature field 8 KB. The caller records an accepted id until it expires. No
+  1,023 bytes and every other signature field 8 KB. The caller records an accepted id until it expires.
+  Without `cryptography` (`can_verify()` is False) every readable request is `key not trusted` and
+  `verify_assertion` gives False; neither raises. No
   error text holds key material, a signature or a value that was sent.
 
 ### Database (`0033_passkeys`)

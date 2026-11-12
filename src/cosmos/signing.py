@@ -416,6 +416,15 @@ def load_es256_key(spki_der: bytes) -> Any:
     return key
 
 
+def can_verify() -> bool:
+    """Whether `cryptography` is here, without which no signature can be verified (§6)."""
+    try:
+        import cryptography.hazmat.primitives.asymmetric.ec  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def _check_assertion(
     envelope_bytes: bytes, fields: dict[str, bytes], spki_der: bytes, origin: str, rp_id: str
 ) -> None:
@@ -447,7 +456,10 @@ def verify_assertion(
     verifies with `public_key` (SPKI DER); the client data is a `webauthn.get` made at `origin` (not in a
     cross-origin frame) over the challenge base64url(SHA-256(`envelope_bytes`)); the authenticator data
     names `rp_id` and has the user-present and user-verified flags. The signature counter is ignored.
-    `signature` holds the four base64url fields. True when all of it holds; False otherwise, never raising."""
+    `signature` holds the four base64url fields. True when all of it holds; False otherwise, never raising
+    (also False without `cryptography`)."""
+    if not can_verify():
+        return False
     try:
         fields = _signature_fields(signature)
         _check_assertion(envelope_bytes, fields, public_key, origin, rp_id)
@@ -485,12 +497,13 @@ def verify_request(
     ids already accepted by this run or runner process: the caller records an accepted request's id there
     until it expires. `rp_id` defaults to the host of `origin`.
 
-    In order: a request that cannot be read is `malformed` (also one whose payload holds a string or key that
-    is not already NFC: the signed bytes are of the normalised text, so the text acted on must be that text); an author with no trusted key, `key not
-    trusted`; a signature that verifies with none of them (an altered field, another run's nonce, another
-    origin, a key this machine does not trust), `signature did not match`; then `not allowed`, `expired`
-    (also a lifetime over `max_lifetime`, or a `created_at` over two minutes ahead of `now`) and
-    `replayed`."""
+    Without `cryptography` every readable request is `key not trusted`. In order: a request that cannot be
+    read is `malformed` (also one whose payload holds a string or key that is not already NFC: the signed
+    bytes are of the normalised text, so the text acted on must be that text); an author with no trusted
+    key, `key not trusted`; a signature that verifies with none of them (an altered field, another run's
+    nonce, another origin, a key this machine does not trust), `signature did not match`; then `not
+    allowed`, `expired` (also a lifetime over `max_lifetime`, or a `created_at` over two minutes ahead of
+    `now`) and `replayed`."""
     try:
         if not isinstance(request, Mapping):
             raise SigningError("not an object")
@@ -513,6 +526,8 @@ def verify_request(
     except (SigningError, ValueError, TypeError, RecursionError):
         return MALFORMED
 
+    if not can_verify():
+        return KEY_NOT_TRUSTED  # nothing can be checked here, as with a Verifier that turned itself off
     author = built["author"]
     keys = []
     for key in keys_for(author):
