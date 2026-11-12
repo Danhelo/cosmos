@@ -16,7 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from cosmos import MIN_CLI_VERSION, __version__, feedback, notifications, page_style, site_secrets
+from cosmos import MIN_CLI_VERSION, __version__, feedback, filetypes, notifications, page_style, site_secrets
 from cosmos.agents import notify as agent_notify
 from cosmos.api.previews import anonymous_head_tags, head_tags, render_index
 from cosmos.api.shared import limit_rate
@@ -59,7 +59,14 @@ ROUTERS = (
     "notifications",
     "saved_searches",
     "agents",
+    "reports",
+    "reports:shared_router",
+    "frames",
+    "frames:shared_router",
+    "pages",
+    "pages:shared_router",
 )
+"""Modules of `cosmos.api` whose `router` is mounted; `module:name` mounts another router of the module."""
 MCP_ROUTERS = ("oauth",)
 """Mounted only with COSMOS_MCP on (with `/mcp` itself)."""
 MCP_PATHS = (
@@ -91,8 +98,8 @@ SERVER_PATHS = ("/oauth/", "/.well-known/", "/mcp", "/llms.txt")
 SPA_PATHS = ("/oauth/consent",)
 SPA_VARY = "Cookie, Authorization"
 """Pages are titled for whoever asks (`previews.head_tags`), so a cache must keep one copy per caller."""
-# Stored run files (HTML reports) are embedded in the SPA's sandboxed iframe.
-FRAMEABLE = re.compile(r"^/api/(shared/[^/]+/)?runs/[^/]+/files/")
+# Stored run files (HTML reports) are embedded in the SPA's sandboxed iframe, as are frame URLs.
+FRAMEABLE = re.compile(r"^/api/((shared/[^/]+/)?runs/[^/]+/files/|frames/)")
 # What a share link shows (docs/specs/09-share-links.md): never indexed, cached or passed on as a referrer.
 SHARED = re.compile(r"^/(api/shared|s)/")
 SHARED_HEADERS = {
@@ -201,8 +208,9 @@ async def _not_served(_: Request) -> JSONResponse:
     return JSONResponse({"detail": "Not Found"}, status_code=404)
 
 
-def _include(app: FastAPI, module_name: str) -> None:
-    router: APIRouter = importlib.import_module(f"cosmos.api.{module_name}").router
+def _include(app: FastAPI, name: str) -> None:
+    module_name, _, attribute = name.partition(":")
+    router: APIRouter = getattr(importlib.import_module(f"cosmos.api.{module_name}"), attribute or "router")
     app.include_router(router, prefix="" if _declares_full_paths(router) else "/api")
 
 
@@ -307,7 +315,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict:
-        return {"ok": True, "version": __version__, "min_cli": MIN_CLI_VERSION}
+        return {
+            "ok": True,
+            "version": __version__,
+            "min_cli": MIN_CLI_VERSION,
+            "uploads": list(filetypes.UPLOAD_SUFFIXES),
+        }
 
     @app.get("/api/openapi.json", include_in_schema=False)
     def openapi_schema(_: CurrentUser) -> dict:
