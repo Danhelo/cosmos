@@ -11,6 +11,13 @@ function routePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
+/** Whether a path is one a run file can have (the server's rule for an upload): no empty, `.` or `..` segment
+ * and no backslash. A report view takes its path from the address, where `..%2F` reaches the route as `../`:
+ * a browser would resolve such a read to another API path, so no path of this kind is ever asked for. */
+export function isFilePath(path: string): boolean {
+  return !path.includes("\\") && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}
+
 /** Where a run file opens in the app: its report view for an HTML page, an image or a Markdown file, else null
  * (the raw file link stays). The view redirects a study's write-up and its images to the study (§2.2). */
 export function reportHref(run: string, file: Pick<RunFile, "path" | "kind">): string | null {

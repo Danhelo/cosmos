@@ -16,7 +16,7 @@ import { useAsync, useDocumentTitle, useMe, useReader, useShare } from "../hooks
 import { formatBytes, formatDate, timeAgo } from "../lib/format";
 import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
 import { hasRole, projectName, projectPath, roleIn } from "../lib/projects";
-import { authorName, fileByline, fileName, fileState, reportRoute, shelfHeading } from "../lib/reports";
+import { authorName, fileByline, fileName, fileState, isFilePath, reportRoute, shelfHeading } from "../lib/reports";
 import { usePanel, usePanelState, type DetailsSection, type PanelScope } from "../lib/sidePanel";
 import { breakable } from "../lib/wrap";
 import { NotFound } from "./NotFound";
@@ -47,7 +47,7 @@ function FileReport() {
   const data = view.data?.at === at ? view.data.view : undefined;
   const runData = run.data?.slug === slug ? run.data : undefined;
   const status = (error: Error | undefined) => (error ? (error instanceof ApiError ? error.status : 0) : null);
-  const state = path
+  const state = isFilePath(path)
     ? fileState({
         shared: share !== null,
         view: { ready: !!data, study: !!data?.study, redirect: !!data?.study?.url, error: status(view.error) },

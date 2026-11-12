@@ -3160,15 +3160,20 @@ export interface ReportReader {
   page: (id: number | string) => Promise<PageDoc>;
 }
 
+import { isFilePath } from "./lib/reports";
+
 export function reportReader(token: string | null): ReportReader {
   const base = token ? `/api/shared/${enc(token)}` : "/api";
   const filePath = (path: string) => path.split("/").map(enc).join("/");
+  // a path or an id from the address that names no file or page is never sent: a `..` segment would resolve
+  // to another API path, whose answer the view would show as the report
+  const none = <T>(what: string) => Promise.reject<T>(new ApiError(404, `${what} not found`));
   return {
     runReports: (slug, limit) => get<ReportShelf>(`${base}/runs/${enc(slug)}/reports`, { limit }),
     studyReports: (slug, limit) => get<ReportShelf>(`${base}/studies/${enc(slug)}/reports`, { limit }),
-    runReport: (slug, path) => get<ReportView>(`${base}/runs/${enc(slug)}/reports/${filePath(path)}`),
+    runReport: (slug, path) => (isFilePath(path) ? get<ReportView>(`${base}/runs/${enc(slug)}/reports/${filePath(path)}`) : none("report")),
     studyWriteup: (slug) => get<ReportDoc>(`${base}/studies/${enc(slug)}/writeup`),
-    frameUrl: (slug, path) => get<FrameUrl>(`${base}/runs/${enc(slug)}/frame`, { path }),
-    page: (id) => get<PageDoc>(`${base}/pages/${enc(String(id))}`),
+    frameUrl: (slug, path) => (isFilePath(path) ? get<FrameUrl>(`${base}/runs/${enc(slug)}/frame`, { path }) : none("report")),
+    page: (id) => (/^\d+$/.test(String(id)) ? get<PageDoc>(`${base}/pages/${enc(String(id))}`) : none("page")),
   };
 }

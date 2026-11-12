@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import type { ReportAuthor, ReportItem } from "../api";
-import { checksLine, fileByline, fileState, figureReasonLabel, monoTitle, reportHref, reportRoute, shelfCut, shelfLabel, shelfThumb, type LabelFacts } from "./reports";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, reportReader, type ReportAuthor, type ReportItem } from "../api";
+import { checksLine, fileByline, fileState, figureReasonLabel, isFilePath, monoTitle, reportHref, reportRoute, shelfCut, shelfLabel, shelfThumb, type LabelFacts } from "./reports";
 
 const AUDITOR: ReportAuthor = { kind: "auditor" };
 const UPLOADER: ReportAuthor = { kind: "uploader", login: "danhelo" };
@@ -153,5 +153,57 @@ describe("fileState", () => {
     expect(fileState({ shared: false, view: { ...view, study: true, redirect: true }, run: { ready: false, error: null } })).toBe("redirect");
     expect(fileState({ shared: false, view: { ...view, ready: false, error: 500 }, run })).toBe("error");
     expect(fileState({ shared: false, view, run: { ready: false, error: 0 } })).toBe("error");
+  });
+});
+
+describe("isFilePath", () => {
+  it("takes a run file's path as the server stores one", () => {
+    for (const path of ["report.html", "figures/V1 vs C0.png", "a/b/..c/.d/e..md", "%2e%2e/x"]) expect(isFilePath(path)).toBe(true);
+  });
+
+  it("refuses a dot segment, an empty segment and a backslash", () => {
+    for (const path of ["", "..", ".", "../x", "a/../b", "a/./b", "a//b", "/a", "a/", "a\\b", "..\\x"]) expect(isFilePath(path)).toBe(false);
+  });
+});
+
+describe("reportReader", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** The paths asked of the server, as a browser resolves them, and the status each read ended with. */
+  async function asked(read: (calls: string[]) => Promise<unknown>[]): Promise<{ calls: string[]; statuses: (number | null)[] }> {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      calls.push(new URL(url, "https://cosmos.example").pathname);
+      return new Response("{}", { status: 200 });
+    });
+    const statuses = await Promise.all(
+      read(calls).map((r) =>
+        r.then(
+          () => null,
+          (error: unknown) => (error instanceof ApiError ? error.status : -1),
+        ),
+      ),
+    );
+    return { calls, statuses };
+  }
+
+  it("reads a report by its path, each segment encoded", async () => {
+    const { calls, statuses } = await asked(() => [reportReader(null).runReport("r1", "figures/V1 vs C0.png"), reportReader("tok").runReport("r1", "report.html"), reportReader(null).page("31")]);
+    expect(statuses).toEqual([null, null, null]);
+    expect(calls).toEqual(["/api/runs/r1/reports/figures/V1%20vs%20C0.png", "/api/shared/tok/runs/r1/reports/report.html", "/api/pages/31"]);
+  });
+
+  it("never asks another API path for a report path or a page id from the address", async () => {
+    // `/runs/r1/reports/..%2F..%2F..%2Fshared%2Ftok%2Fruns%2Fx%2Ffiles%2Fevil.json` reaches the route as this path
+    const up = "../../../shared/tok/runs/x/files/evil.json";
+    const { calls, statuses } = await asked(() => [
+      reportReader(null).runReport("r1", up),
+      reportReader("tok").runReport("r1", `../${up}`),
+      reportReader(null).runReport("r1", "a/../../../x"),
+      reportReader(null).page(".."),
+      reportReader("tok").page(".."),
+    ]);
+    expect(calls).toEqual([]);
+    expect(statuses).toEqual([404, 404, 404, 404, 404]);
   });
 });
