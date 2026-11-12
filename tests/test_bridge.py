@@ -309,6 +309,12 @@ if mode == "steps":
 elif mode == "fail":
     step(key="plan", kind="think", label="Planning", status="done", output_tokens=7)
     sys.exit("no model today")
+elif mode == "notekey":
+    step(key="note-1", kind="note", label="A note of the script's", status="done")
+    print("Fine.")
+elif mode == "ansi":
+    print("\\x1b]0;owned\\x07\\x1b[2J\\x1b[31mboom\\x1b[0m\\x9b1A in\\x08 red", file=sys.stderr)
+    sys.exit(3)
 elif mode == "longsecret":
     sys.exit("request failed: " + "x" * 220 + " key hf_" + "a1B2c3" * 6)
 elif mode == "long":
@@ -355,6 +361,37 @@ def test_exec_json_lines_become_steps(setup: Setup, tmp_path: Path):
     assert (found["mention"]["input_tokens"], found["mention"]["output_tokens"]) == (1200, 90)
     assert "progress" not in actions and actions[-1] == "reply"
     assert all("ghp_" not in s["label"] for s in found["items"])
+
+
+def test_a_script_step_cannot_take_the_bridges_own_keys(setup: Setup, tmp_path: Path):
+    """The bridge's own note steps have keys a script's step cannot take: a script's `note-1` is its own step
+    and leaves the bridge's `Waking` note alone; a script key with the bridge's prefix is not a step."""
+    assert bridge_mod.exec_step({"key": "note-1", "kind": "note", "label": "x", "status": "done"}) is not None
+    assert (
+        bridge_mod.exec_step({"key": "bridge-note-1", "kind": "note", "label": "x", "status": "done"}) is None
+    )
+    token = setup.agent("script")
+    mention_id = setup.ask("@script steps")
+    assert [o.status for o in setup.bridge(token, "script", step_exec(tmp_path, "notekey")).run_once()] == [
+        "answered"
+    ]
+    items = setup.steps(mention_id)["items"]
+    assert [(s["key"], s["label"]) for s in items][:2] == [
+        ("bridge-note-1", "Waking step_exec.py"),
+        ("note-1", "A note of the script's"),
+    ]
+
+
+def test_what_the_bridge_prints_holds_no_control_characters(setup: Setup, tmp_path: Path):
+    """An agent's error line reaches the owner's terminal without its control characters or escape
+    sequences (which could retitle the terminal, clear it or move the cursor)."""
+    token = setup.agent("script")
+    setup.ask("@script go")
+    bridge = setup.bridge(token, "script", step_exec(tmp_path, "ansi"))
+    assert [o.status for o in bridge.run_once()] == ["failed"]
+    said = "\n".join(bridge.said)  # type: ignore[attr-defined]
+    assert "exited with status 3: boom in red" in said
+    assert not any(ord(c) < 32 and c != "\n" or 127 <= ord(c) < 160 for c in said)
 
 
 def test_steps_still_waiting_go_out_before_a_failure(setup: Setup, tmp_path: Path):
@@ -512,7 +549,7 @@ def test_steps_are_batched_scanned_and_capped():
     assert sent[1] == [
         {"key": "a", "kind": "tool", "label": "grep", "status": "done"},
         {"key": "b", "kind": "tool", "label": "tool", "status": "done"},
-        {"key": "note-1", "kind": "note", "label": "one line", "status": "done"},
+        {"key": "bridge-note-1", "kind": "note", "label": "one line", "status": "done"},
     ]
     for n in range(250):
         steps.offer({"key": f"k{n}", "kind": "note", "label": "x", "status": "done"})
@@ -530,7 +567,10 @@ def test_a_secret_the_cut_would_split_is_never_sent():
     steps.note("y" * 190 + " " + key)
     steps.offer({"key": f"tool-{key}", "kind": "tool", "label": key, "status": "done"})
     steps.flush()
-    assert [(s["key"], s["label"]) for batch in sent for s in batch] == [("a", "tool"), ("note-1", "note")]
+    assert [(s["key"], s["label"]) for batch in sent for s in batch] == [
+        ("a", "tool"),
+        ("bridge-note-1", "note"),
+    ]
     lines: list[str] = []
     throttle = Throttle(lines.append, every=0)
     throttle.offer("z" * 180 + " " + key)
@@ -835,6 +875,36 @@ def test_codex_stream_becomes_steps(tmp_path: Path):
 def test_a_codex_command_step_shows_the_program_only(command: Any, name: str):
     """A value the command sets before its program (`KEY=value program`) is input, like its arguments."""
     assert Codex.tool_name({"type": "command_execution", "command": command}) == name
+
+
+def test_an_acp_execute_step_shows_the_program_only(tmp_path: Path):
+    """An ACP tool call of kind `execute` may carry a whole command line as its title: its step shows the
+    program only, as a Codex command step does; other kinds keep their title."""
+    the_task, found = stepping(tmp_path)
+    runner = AcpRunner(["agent"])
+    runner.task = the_task
+    for update in (
+        {"toolCallId": "c1", "kind": "execute", "title": "bash -lc 'TOKEN=abc123 curl -s https://x.org'"},
+        {"toolCallId": "c2", "kind": "execute", "title": "`PGPASSWORD=hunter2 psql -c 'select 1'`"},
+        {"toolCallId": "c3", "kind": "search", "title": "grep -n error logs/"},
+    ):
+        runner.on_notify("session/update", {"update": {"sessionUpdate": "tool_call", **update}})
+    runner.on_notify(
+        "session/update",
+        {
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "c1",
+                "title": "DEBUG=1 /usr/bin/rg --secret abc",
+                "status": "completed",
+            }
+        },
+    )
+    assert {key: (s["label"], s["status"]) for key, s in found.items()} == {
+        "tool-c1": ("rg", "done"),
+        "tool-c2": ("psql", "running"),
+        "tool-c3": ("grep -n error logs/", "running"),
+    }
 
 
 def test_gemini_stream_becomes_steps_and_usage(tmp_path: Path):

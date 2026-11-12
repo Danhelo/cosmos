@@ -31,6 +31,7 @@ from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.github_app.checks import queue_check
 from cosmos.health import NotComparable, comparison, ensure_health
+from cosmos.health.store import SAMPLE_WARNING
 from cosmos.models import Blob, Commit, Project, Run, RunFile, Sample, Study
 from cosmos.projects import Caller, project_settings
 from cosmos.reports.access import VEILED, awaited_veil, raw_record, veiled_run_file
@@ -356,11 +357,18 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
     # asked once for the run, not per file: every file but the raw record is veiled then (`veiled_run_file`)
     held = unseen or awaited_veil(db, caller, run)
     warnings = summary.get("warnings", [])
+    health = (run.health or None) if run.status == "ready" else None
+    shown = run_summaries(db, [run], settings)[0]
     if unseen:
         veiled_rows = set(_claim_row_warnings(summary))
+        held = [w for w in warnings if w in veiled_rows]
         warnings = [w for w in warnings if w not in veiled_rows]
+        # the counts hold only what is sent: a warning held back is in neither
+        shown["warning_count"] = max(0, shown["warning_count"] - len(held))
+        if health is not None and (run_level := sum(1 for w in held if not SAMPLE_WARNING.match(w))):
+            health = {**health, "warnings": max(0, int(health.get("warnings") or 0) - run_level)}
     return {
-        **run_summaries(db, [run], settings)[0],
+        **shown,
         "manifest": run.manifest,
         "files": [
             {
@@ -380,7 +388,7 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
         "reindex_error": summary.get("reindex_error"),
         "findings": [] if unseen else summary.get("findings", []),
         "deleted_at": run.deleted_at,
-        "health": (run.health or None) if run.status == "ready" else None,
+        "health": health,
         "factors": run.factors or [],
         "measures": measures(samples),
     }

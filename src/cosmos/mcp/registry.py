@@ -199,6 +199,8 @@ def _call(ctx: ToolContext, found: Tool, arguments: dict[str, Any] | None) -> di
     if errors:
         where = ".".join(str(p) for p in errors[0].path)
         raise ToolError(f"invalid arguments: {where + ': ' if where else ''}{errors[0].message}")
+    if _holds_nul(arguments):  # a Postgres text or jsonb value cannot hold one: the comment tools' 400
+        raise ToolError(_http_message(HTTPException(400, "holds a NUL character")))
     try:
         result = found.fn(ctx, **arguments)
     except HTTPException as exc:
@@ -210,6 +212,17 @@ def _call(ctx: ToolContext, found: Tool, arguments: dict[str, Any] | None) -> di
 
 
 SCOPE_LABELS = {COMMENT: "commenting"}
+
+
+def _holds_nul(value: Any) -> bool:
+    """Whether a NUL is in any key or string of a tool's arguments."""
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(_holds_nul(k) or _holds_nul(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_holds_nul(v) for v in value)
+    return False
 
 
 def _http_message(exc: HTTPException) -> str:

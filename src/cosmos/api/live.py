@@ -75,10 +75,15 @@ def read_stream(
 ) -> dict:
     """A stream's events after `after`, oldest first: `{stream: {kind, key, seq}, events: [{seq, at, data}],
     reset}`. `reset` is true when events after the cursor were swept (the client reloads what it shows). 404
-    for a stream the caller may not read, that does not exist, or whose kind is not registered."""
+    for a stream the caller may not read, that does not exist, or whose kind is not registered. A project's
+    stream (keyed by the project's id) may be named by the slug of a project the caller is a member of, as
+    `/api/live` names it to them."""
     if "\x00" in kind or "\x00" in key:  # names no stream, and a Postgres text value cannot hold it
         raise HTTPException(404, "stream not found")
-    stream = db.scalar(select(LiveStream).where(LiveStream.kind == kind, LiveStream.key == key))
+    stored = key
+    if kind == "project" and (opened := caller.find(key)) is not None:
+        stored = str(opened.project.id)
+    stream = db.scalar(select(LiveStream).where(LiveStream.kind == kind, LiveStream.key == stored))
     if stream is None or not live_stream.may_read(db, caller, stream):
         raise HTTPException(404, "stream not found")
     rows = db.scalars(
@@ -88,7 +93,7 @@ def read_stream(
         .limit(limit)
     )
     return {
-        "stream": {"kind": stream.kind, "key": stream.key, "seq": stream.seq},
+        "stream": {"kind": stream.kind, "key": key, "seq": stream.seq},
         "events": [{"seq": e.seq, "at": e.created_at, "data": e.data} for e in rows],
         "reset": after < stream.floor,
     }

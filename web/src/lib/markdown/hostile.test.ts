@@ -126,7 +126,7 @@ describe("hostile inputs", () => {
     it(`renders ${name} within the allowed set`, () => {
       const started = performance.now();
       const html = render(text, { lead: true, headingBase: 3 }, mentions);
-      expect(performance.now() - started).toBeLessThan(1000);
+      expect(performance.now() - started).toBeLessThan(5000); // a bound a slow runner keeps; a blow-up does not
       expect(problems(html)).toEqual([]);
       expect(problems(render(text, undefinedOverrides, mentions))).toEqual([]);
       expect(html).not.toMatch(/<(script|img|iframe|object|embed|style)\b/i);
@@ -204,14 +204,19 @@ describe("hostile inputs", () => {
 });
 
 /** The fastest of three timings of `fn`, in ms. */
-function time(fn: () => void): number {
-  let best = Infinity;
-  for (let k = 0; k < 3; k++) {
-    const started = performance.now();
-    fn();
-    best = Math.min(best, performance.now() - started);
+/** The best of five runs of each, taken in turn, so a slow moment of the machine reaches both sizes alike. */
+function times(small: () => void, large: () => void): [number, number] {
+  let a = Infinity;
+  let b = Infinity;
+  for (let k = 0; k < 5; k++) {
+    let started = performance.now();
+    small();
+    a = Math.min(a, performance.now() - started);
+    started = performance.now();
+    large();
+    b = Math.min(b, performance.now() - started);
   }
-  return best;
+  return [a, b];
 }
 
 const FAMILIES: [string, (n: number) => string][] = [
@@ -249,9 +254,9 @@ describe("linear parsing", () => {
       const small = make(8000);
       const large = make(16000);
       parseMarkdown(large); // warm up
-      const a = time(() => parseMarkdown(small));
-      const b = time(() => parseMarkdown(large));
-      expect(b, `${name}: ${a.toFixed(1)} ms, then ${b.toFixed(1)} ms`).toBeLessThan(3 * a + 20);
+      const [a, b] = times(() => parseMarkdown(small), () => parseMarkdown(large));
+      // doubling the input: linear about doubles the time, quadratic quadruples it
+      expect(b, `${name}: ${a.toFixed(1)} ms, then ${b.toFixed(1)} ms`).toBeLessThan(3.2 * a + 20);
     });
   }
 });

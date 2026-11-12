@@ -489,6 +489,17 @@ def test_now_shows_a_private_question_to_its_asker_only(team: Team):
         assert who.get(f"/api/mentions/{mention.id}/steps").status_code == (200 if mine else 404)
 
 
+def test_a_mention_row_links_a_private_question_to_its_asker_only(team: Team):
+    ask, _, _ = private_question(team)
+    url = f"http://testserver/p/default?panel=ask&ask={ask.id}"
+    for who, mine in ((team.vera, True), (team.uli, False), (team.pat, False)):
+        (row,) = who.get("/api/projects/default/mentions").json()["items"]
+        if mine:
+            assert row["thread"] == {"target_type": "ask", "target_id": str(ask.id), "url": url}
+        else:
+            assert row["thread"] == {"target_type": "ask", "target_id": None, "url": None}
+
+
 def test_a_veiled_thread_is_redacted_in_now_and_mention_rows(team: Team):
     study = add_study(team.db, "drift")
     add_audit(team.db, study, claims=2)

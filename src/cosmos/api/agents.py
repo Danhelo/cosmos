@@ -473,9 +473,9 @@ def _mention_row(
     count: int,
 ) -> dict[str, Any]:
     """A row of the mention history. Someone else's private question shows only that it was one (no body, no
-    author, no thread, nor who stopped it: its asker, most often); a thread veiled for the caller (spec 15
-    §4.12) shows no body and no link. Neither shows the agent's own words about it (its note, its progress
-    line)."""
+    author, no thread, nor who stopped it: its asker, most often); its asker gets the ask's page as its link.
+    A thread veiled for the caller (spec 15 §4.12) shows no body and no link. Neither shows the agent's own
+    words about it (its note, its progress line)."""
     comment = mention.comment
     private = comment.target_type == "ask"
     mine = private and caller.user is not None and comment.author_id == caller.user.id
@@ -485,6 +485,9 @@ def _mention_row(
     stopper = db.get(User, stopped_by) if stopped_by is not None else None
     if others:
         thread: dict[str, Any] = {"target_type": "ask", "target_id": None, "url": None}
+    elif mine:
+        link = steps.ask_link(db, settings, comment)
+        thread = {"target_type": "ask", "target_id": link["target_id"], "url": link["url"]}
     else:
         url = None if hidden or private else thread_url(settings, comment.target_type, comment.target_id)
         thread = {"target_type": comment.target_type, "target_id": comment.target_id, "url": url}
