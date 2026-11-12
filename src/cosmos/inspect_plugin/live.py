@@ -457,7 +457,13 @@ class Live:
         carries the sample."""
         attempt = getattr(data, "attempt", 1)
         sample = self.samples.get(str(getattr(data, "sample_id", "")))
-        if self.sender is None or sample is None or sample.dropped or not isinstance(attempt, int) or attempt < 2:
+        if (
+            self.sender is None
+            or sample is None
+            or sample.dropped
+            or not isinstance(attempt, int)
+            or attempt < 2
+        ):
             return
         self.sender.drop(
             [sample.name],

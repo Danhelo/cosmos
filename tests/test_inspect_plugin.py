@@ -506,7 +506,9 @@ def test_a_retried_sample_drops_its_stream_and_the_others_match_their_log(
         return solve
 
     stream_to(monkeypatch, fake.url)
-    task = Task(name="retry", dataset=[Sample(id="again", input="x"), Sample(id="once", input="y")], solver=[flaky()])
+    task = Task(
+        name="retry", dataset=[Sample(id="again", input="x"), Sample(id="once", input="y")], solver=[flaky()]
+    )
     [log] = eval(
         task, model="mockllm/model", log_dir=str(tmp_path), display="none", max_samples=1, retry_on_error=1
     )
@@ -819,7 +821,9 @@ def mock_sender(seen: list[tuple[str, Any]]) -> sender.Sender:
     import httpx
 
     def answer(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content) if request.headers.get("content-type") == "application/json" else None
+        body = (
+            json.loads(request.content) if request.headers.get("content-type") == "application/json" else None
+        )
         seen.append((request.url.path.rsplit("/", 1)[-1], body))
         return httpx.Response(200, json={})
 
@@ -840,7 +844,9 @@ def test_one_samples_call_a_batch_the_ends_ride_with_the_next() -> None:
     queue._held = [done[0]]
     queue.stop_run("the server ended this run's live stream")
     assert queue._held == []  # nothing is held for a run whose stream is off (a flush would wait for it)
-    states = [[(item["sample_id"], item["state"]) for item in body] for path, body in seen if path == "samples"]
+    states = [
+        [(item["sample_id"], item["state"]) for item in body] for path, body in seen if path == "samples"
+    ]
     assert [path for path, _ in seen] == ["samples", "events", "samples", "events", "samples"]
     assert states == [
         [("s1", "running"), ("s2", "running")],
