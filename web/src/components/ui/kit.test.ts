@@ -255,6 +255,12 @@ describe("Icon (the shell's icons)", () => {
   });
 });
 
+describe("Icon (the study veil's lock)", () => {
+  it("has the lock", () => {
+    expect(ICON_NAMES).toContain("lock");
+  });
+});
+
 describe("PageHeader aside", () => {
   it("puts the aside after the actions, in its own span, and leaves it out when not given", () => {
     const html = (aside?: string) =>

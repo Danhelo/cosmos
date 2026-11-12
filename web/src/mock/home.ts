@@ -6,7 +6,7 @@
 import type { AgentActivity, FindResult, HomeStudy, ProjectHome, RunSummary, ShellData, StudyDetail, StudySummary } from "../api";
 import * as fx from "./fixtures";
 import { listHighlights } from "./researcher";
-import { STUDY, studies, studyClaims, studyDetail } from "./studies";
+import { STUDY, studies, studyClaims, studyDetail, studySeen } from "./studies";
 
 const HOUR = 3600_000;
 const NOW = Date.now();
@@ -97,15 +97,23 @@ function auditOf(summary: StudySummary): { status: StudySummary["audit_status"];
 export function studyList(project: string): StudySummary[] {
   return projectStudies(project).map((s) => {
     const audit = auditOf(s);
-    return { ...s, audit_status: audit.status, ended_at: audit.ended_at, ready_at: audit.ready_at, claims_answered: marksOf(s.slug).filter(Boolean).length };
+    return { ...s, audit_status: audit.status, ended_at: audit.ended_at, ready_at: audit.ready_at, claims_answered: marksOf(s.slug).filter(Boolean).length, question: studyDetail(s.slug, false)?.question ?? null, seen: seenOf(s.slug) };
   });
+}
+
+/** Spec 17's `seen` for the mock viewer: ./studies' study from its session flag, Home's own studies when every
+ * claim is answered. */
+function seenOf(slug: string): boolean {
+  const marks = marksOf(slug);
+  return studySeen(slug) ?? (marks.length > 0 && marks.every(Boolean));
 }
 
 /** A Home study's page, for the studies only Home's mock has (./studies answers its own). */
 export function extraStudyDetail(slug: string): StudyDetail | undefined {
   const extra = extras.find((e) => e.summary.slug === slug);
   if (!extra) return undefined;
-  return { ...extra.summary, brief: null, audit_sample: null, experiments: extra.experiments, ledger: null, checks_tried: 0, warnings: {} };
+  const answered = extra.claims.filter(Boolean).length;
+  return { ...extra.summary, brief: null, audit_sample: null, experiments: extra.experiments, ledger: null, checks_tried: 0, warnings: {}, question: null, claims_answered: answered, seen: seenOf(slug), revealed_at: null, has_writeup: false, reports: 0, judge_audits: [] };
 }
 
 function homeStudy(summary: StudySummary, since: string | null): HomeStudy {
@@ -131,7 +139,7 @@ function homeStudy(summary: StudySummary, since: string | null): HomeStudy {
     more: Math.max(0, tested.length - 4),
     claims: { total: marks.length, answered_by_you: marks.filter(Boolean).length },
     marks,
-    seen: marks.length > 0 && marks.every(Boolean),
+    seen: seenOf(summary.slug),
     has_writeup: false,
     new: since !== null && summary.created_at > since,
   };

@@ -327,6 +327,10 @@ export interface StudySummary {
   budget_usd: number | null;
   /** How many claims `claims.json` holds; null without a readable one. */
   claim_count: number | null;
+  /** The brief's first paragraph (front matter skipped, at most 300 characters), or null (spec 17 §4.2). */
+  question?: string | null;
+  /** Whether the caller has seen the study's conclusions (spec 17 §4.1); true on a share link. */
+  seen?: boolean;
 }
 
 /** A variant L2 proposed in one launch. `warned` ran with warnings; `rejected` never ran. */
@@ -392,6 +396,37 @@ export interface StudyDetail extends StudySummary {
   warnings: Partial<Record<StudySection, string>>;
   /** Problems with single rows of a file that was read (a claim, a proposed variant), by section. */
   row_warnings?: Partial<Record<StudySection, string[]>>;
+  question: string | null;
+  /** The claims the caller has answered; 0 on a share link. */
+  claims_answered: number;
+  seen: boolean;
+  /** When the caller first saw the study (an answer that completed every claim, or a reveal); null before. */
+  revealed_at: string | null;
+  /** Counts only, sent whether or not the caller has seen the study (spec 16 fills them). */
+  has_writeup: boolean;
+  /** The number of items on the study's shelf. */
+  reports: number;
+  /** The judge audits of the study's experiment runs, newest first, without results; [] on a share link. */
+  judge_audits: StudyJudgeAudit[];
+}
+
+/** `StudyDetail.judge_audits`: one audit; its results load from `GET /api/runs/{run}/judge-audits`. */
+export interface StudyJudgeAudit {
+  id: number;
+  /** The experiment run's slug. */
+  run: string;
+  experiment: string | null;
+  scorer: string;
+  field: string;
+  count_as: string | null;
+}
+
+/** `POST /api/studies/{slug}/reveal`: the caller's reveal, the first one kept. */
+export interface StudyReveal {
+  seen: true;
+  revealed_at: string;
+  /** Why: `answered` (every claim) or `chose` (a Show button) today; an open set. */
+  via: string;
 }
 
 export type ClaimKind = "difference" | "no_difference" | "rate" | "existence" | "other";
@@ -422,6 +457,14 @@ export interface CitationTarget {
   /** A post's author label (`agent:dave`). */
   author?: string | null;
   sample?: number;
+  /** A post's branch, its message's seq on it and its channel. */
+  branch?: string;
+  seq?: number;
+  channel?: string | null;
+  /** A post with a checkable quote: whether the quote is in the post. */
+  quote_found?: boolean;
+  /** A post with a checkable quote: earlier posts by another author with the same words, oldest first. */
+  earlier?: { post: number | null; seq: number; author: string | null; channel: string | null; url: string }[];
 }
 
 export interface Citation {
@@ -464,8 +507,8 @@ export interface ClaimRecount {
   holds?: boolean | null;
   /** Whether that matches L2's verdict; null when cosmos could not recount it. Left out like `p`. */
   agrees?: boolean | null;
-  /** Why it could not be recounted. */
-  reason: string | null;
+  /** Why it could not be recounted; left out like `p` (it places the claim in a group). */
+  reason?: string | null;
 }
 
 export type ClaimPeople = Record<ClaimJudgement, number>;
@@ -486,6 +529,124 @@ export interface Claim {
   people?: ClaimPeople;
   /** The caller's latest answer; `first` is their first answer's id (a change's `revision_of`). */
   mine: { id: number; judgement: ClaimJudgement; blind: boolean; first: number } | null;
+  /** The verdict, reasons, people and the recount's outcome are left out: not answered and not seen (spec 17). */
+  veiled: boolean;
+}
+
+/** `GET /api/studies/{slug}/review` (spec 17 §4.3): the caller's unanswered claims, from an allowlist; nothing
+ * in it says how a claim came out. */
+export interface ReviewQueue {
+  study: { slug: string; name: string; project: string };
+  /** Claims in the study. */
+  total: number;
+  /** The idx the caller has answered, in the order of their first answers. */
+  answered: number[];
+  seen: boolean;
+  /** The caller's unanswered claims, by idx. */
+  claims: ReviewClaim[];
+}
+
+export interface ReviewClaim {
+  idx: number;
+  kind: ClaimKind;
+  text: string;
+  fields: {
+    a?: string;
+    b?: string;
+    target?: string;
+    direction?: string;
+    variant?: string;
+    k?: number;
+    n?: number;
+    basis?: { call?: number | null; scorer?: string | null; field?: string | null; rounds?: number | null };
+  };
+  citations: ReviewCitation[];
+  evidence: RunsEvidence | QuoteEvidence | { shape: "citations" };
+}
+
+export interface ReviewCitation {
+  ref: { call: number } | { variant: string; epoch: number; post: number; quote?: string };
+  text: string;
+  resolved: ReviewTarget | null;
+  /** Why it could not be resolved. */
+  reason?: string;
+}
+
+export interface ReviewTarget {
+  kind: "post" | "call" | "cells";
+  label: string;
+  /** Posts only: the run frame at the post. */
+  url?: string;
+  author?: string | null;
+  /** Scores calls: their cells, with no link. */
+  cells?: { variant: string; k: number; n: number }[];
+  quote_found?: boolean;
+}
+
+/** One run of a side: `hit` is whether it counts toward k (null: no value). */
+export interface EvidenceRun {
+  sample: number;
+  run: { slug: string; name: string | null };
+  epoch: number;
+  value: number | boolean | string | null;
+  hit: boolean | null;
+}
+
+export interface RunsEvidence {
+  shape: "runs";
+  measure: string;
+  target: string;
+  /** One side for a rate, two (a, b) for a comparison. */
+  sides: { variant: string; count_as: string | null; runs: EvidenceRun[] }[];
+}
+
+/** A post of the quote evidence: `marks` are [start, end) spans in UTF-16 units of `content` as sent; `cut`
+ * says whether text was left out before and after it. */
+export interface EvidencePost {
+  seq: number;
+  post: number | null;
+  author: string | null;
+  channel: string | null;
+  content: string;
+  cut: [boolean, boolean];
+  marks: [number, number][];
+  url: string;
+}
+
+export interface QuoteEvidence {
+  shape: "quote";
+  posts: {
+    /** Index into the claim's citations. */
+    citation: number;
+    sample: number;
+    run: { slug: string; name: string | null };
+    variant: string;
+    epoch: number;
+    branch: string;
+    seq: number;
+    post: number;
+    author: string | null;
+    channel: string | null;
+    quote: string;
+    quote_found: boolean;
+    marks: [number, number][];
+    content: string;
+    cut: [boolean, boolean];
+    context: EvidencePost[];
+    earlier: EvidencePost[];
+  }[];
+}
+
+/** `GET /api/studies/{slug}/review/samples/{id}`: an experiment sample for the run frame, and its facts. */
+export interface ReviewSample {
+  sample: SampleDetail;
+  facts: {
+    variant: string;
+    epoch: number;
+    run: { slug: string; name: string | null };
+    /** With `?claim=`: that claim's recount measure and target, read on this sample. */
+    value: { measure: string; target: string; value: number | boolean | string | null; hit: boolean | null } | null;
+  };
 }
 
 /** Reviewer accuracy from first blind answers on recounted claims. */
@@ -702,6 +863,9 @@ export interface RunFile {
   path: string;
   kind: "eval" | "results" | "findings" | "report" | "manifest" | "other";
   size: number;
+  /** A result file of a study's audit run for a member who has not seen the study: listed, its content 409
+   * (spec 17 §4.2). Absent reads as false. */
+  veiled?: boolean;
 }
 
 /** A sample's headline score on the run grid: the first declared scorer that scored it (else the first by
@@ -2024,7 +2188,14 @@ export const api = {
     }),
   study: (slug: string, blind = false) =>
     noting(get<StudyDetail>(`/api/studies/${enc(slug)}`, blind ? { blind: 1 } : {}), (st) => noteStudyProject(st.slug, st.project), () => noteStudyProject(slug, null)),
-  claims: (slug: string, blind = false) => get<{ items: Claim[] }>(`/api/studies/${enc(slug)}/claims`, blind ? { blind: 1 } : {}),
+  claims: (slug: string, blind = false) => get<{ items: Claim[]; seen?: boolean }>(`/api/studies/${enc(slug)}/claims`, blind ? { blind: 1 } : {}),
+  /** Records that the caller has seen the study (spec 17 §4.3); a second call keeps the first. */
+  revealStudy: (slug: string) => request<StudyReveal>("POST", `/api/studies/${enc(slug)}/reveal`),
+  /** Blind review's claims (spec 17 §4.3). */
+  studyReview: (slug: string) => get<ReviewQueue>(`/api/studies/${enc(slug)}/review`),
+  /** The run frame's sample and its facts; `claim` adds that claim's value on it. */
+  studyReviewSample: (slug: string, sample: number | string, claim?: number | null) =>
+    get<ReviewSample>(`/api/studies/${enc(slug)}/review/samples/${enc(String(sample))}`, claim != null ? { claim } : {}),
   reviewClaim: (slug: string, idx: number, body: { judgement: ClaimJudgement; blind: boolean; ms_to_answer?: number; revision_of?: number }) =>
     request<Claim>("POST", `/api/studies/${enc(slug)}/claims/${idx}/reviews`, body),
   claimAccuracy: (slug: string) => get<ClaimAccuracy | null>(`/api/studies/${enc(slug)}/accuracy`),
@@ -2274,6 +2445,30 @@ export function blindReader(audit: number | string, position: number | string): 
     runSamples: none,
     fileUrl: () => "",
     sample: () => get<JudgeAuditItem>(base).then((item) => item.sample),
+    messages: (_id, branch, query) => get<Page<Message>>(`${base}/branches/${enc(branch)}/messages`, query),
+    events: (_id, branch, includeReplayed = false) => get<BranchEvents>(`${base}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
+    timelines: () => Promise.resolve({ items: [] }),
+    storeValue: none,
+    diff: none,
+    comments: () => Promise.resolve({ items: [] }),
+    study: none,
+    claims: none,
+  };
+}
+
+/**
+ * The blind review run frame's reads (`/api/studies/{slug}/review/samples/{id}/...`, spec 17 §4.3): an
+ * experiment sample of the study and its branches. Nothing else answers: no comments, tags, store or diff.
+ */
+export function reviewReader(slug: string, sample: number | string): Reader {
+  const base = `/api/studies/${enc(slug)}/review/samples/${enc(String(sample))}`;
+  const none = () => Promise.reject(new ApiError(404, "not in a blind frame"));
+  return {
+    run: none,
+    results: none,
+    runSamples: none,
+    fileUrl: () => "",
+    sample: () => get<ReviewSample>(base).then((r) => r.sample),
     messages: (_id, branch, query) => get<Page<Message>>(`${base}/branches/${enc(branch)}/messages`, query),
     events: (_id, branch, includeReplayed = false) => get<BranchEvents>(`${base}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
     timelines: () => Promise.resolve({ items: [] }),

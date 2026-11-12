@@ -339,3 +339,119 @@
   }
 }
 }
+
+/* The veil (spec 17 §2.3, components/Veil.tsx): a dashed box in place of what is shown after the member has
+   seen the study, with the lock on the first line of its label. The claim parts of pages/study/ClaimParts.tsx
+   that are new with spec 17: the quote checks of a citation, blind review's compact citation chips and the
+   claim mark of a write-up's claim blocks. */
+@layer pages {
+.study-veil {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s-12);
+  padding: var(--s-16) var(--s-20);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-14);
+  color: var(--fg-2);
+}
+.study-veil-lock {
+  /* centred on the label's first line (20px line, 16px icon) */
+  margin-top: var(--s-2);
+  color: var(--fg-muted);
+}
+.study-veil-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-12);
+  min-width: 0;
+}
+.study-veil-label {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.study-veil-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8) var(--s-16);
+}
+.study-veil-blind {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.study-veil-error {
+  margin: 0;
+}
+.study-veil-note {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-muted);
+}
+
+.claim-quote-missing {
+  margin: 0;
+  color: var(--notice-fg);
+}
+.claim-quote-earlier {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-8);
+  margin: 0;
+  color: var(--fg-muted);
+}
+.claim-citations-all {
+  align-self: flex-start;
+}
+
+.citation-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.citation-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  max-width: 100%;
+  padding: var(--s-2) var(--s-6);
+  border-radius: var(--r-4);
+  background: var(--accent-soft);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  overflow-wrap: anywhere;
+}
+
+.claim-mark-line {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.claim-mark {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-full);
+  background: currentColor;
+}
+.claim-mark-veiled {
+  background: none;
+  border: 1.5px solid var(--fg-muted);
+}
+.claim-mark-fails {
+  color: var(--danger-fg);
+}
+.claim-mark-none {
+  color: var(--notice-fg);
+}
+.claim-mark-holds {
+  color: var(--ok-fg);
+}
+}

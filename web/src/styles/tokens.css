@@ -307,6 +307,9 @@
   --agent-4-soft: color-mix(in srgb, var(--agent-4) 16%, transparent);
   --agent-5-soft: color-mix(in srgb, var(--agent-5) 16%, transparent);
   --agent-6-soft: color-mix(in srgb, var(--agent-6) 16%, transparent);
+  /* the two sides of a comparison (spec 17: blind review's dots, spec 16's figures): periwinkle and orchid */
+  --side-a: #3d5ae0;
+  --side-b: #a23ab0;
 }
 
 /* ------------------------------------------------------------------ dark: the system setting */
@@ -478,6 +481,9 @@
     --agent-4-soft: color-mix(in srgb, var(--agent-4) 16%, transparent);
     --agent-5-soft: color-mix(in srgb, var(--agent-5) 16%, transparent);
     --agent-6-soft: color-mix(in srgb, var(--agent-6) 16%, transparent);
+    /* the two sides of a comparison (spec 17: blind review's dots, spec 16's figures): periwinkle and orchid */
+    --side-a: #9db1ff;
+    --side-b: #e08ae6;
   }
 }
 
@@ -649,6 +655,9 @@
   --agent-4-soft: color-mix(in srgb, var(--agent-4) 16%, transparent);
   --agent-5-soft: color-mix(in srgb, var(--agent-5) 16%, transparent);
   --agent-6-soft: color-mix(in srgb, var(--agent-6) 16%, transparent);
+  /* the two sides of a comparison (spec 17: blind review's dots, spec 16's figures): periwinkle and orchid */
+  --side-a: #9db1ff;
+  --side-b: #e08ae6;
 }
 
 /* ------------------------------------------------------------------ roles and domain aliases (both themes) */
