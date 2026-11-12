@@ -28,6 +28,7 @@ src/cosmos/
   studies.py              # L2 studies: runs join their study; the study page's data (v2)
   live_runs.py            # live runs: run keys, adoption, the stall and partial sweep (v2, spec 21)
   livewire.py             # a live event's wire form, shared by sender and server (stdlib only; spec 21 §2.1)
+  inspect_plugin/         # the Inspect hook that streams a running eval to its live run (spec 21 §2; `inspect` extra)
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
   rescan.py               # `cosmos rescan`: stored runs scanned again with the current secret patterns (v2)
@@ -239,6 +240,8 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
   - Exit 1 when anything hit or could not be read, else 0; an unknown project or run is `error: ... not found`
     (exit 1). Not covered: feedback (its context was scanned as JSON too; site admins read it on Admin →
     Feedback) and blobs no run uses.
+- v2: `cosmos live open --manifest PATH [--samples-total N]`, `cosmos live end [--state ...]` and `cosmos upload
+  --live-run SLUG` (live runs; see "v2: Live runs", "The Inspect plugin and the CLI").
 
 ## Frontend routes (React Router)
 
@@ -1875,6 +1878,10 @@ setup that registers the GitHub App, and versions the CLI and server compare.
     must be the token's bound project (if it has one), one the caller can open, with role `uploader` or
     `admin`; else the bound project; else the only project the caller can upload to. Several such projects warn
     (pass `--project`); none fails.
+  - `plugin` and `stream` (v2, live runs; printed after `config`, before the server is asked): whether
+    inspect-ai is installed (its version, from its metadata) and the plugin registered with it, and what would
+    switch streaming on (`COSMOS_STREAM`, where the URL and the token would come from, or the live run a
+    process would join). Neither ever fails, and neither prints the token or a run key.
 
 ### Versions
 
@@ -4260,3 +4267,86 @@ sample, a batch and the end, and checks the key's refusals. The web mock exports
 
 `0032_live_runs` runs on start; no reindex. The proxy in front of cosmos must pass request bodies of 4 MB to
 `/api/live-runs/*/events`. The new variables have defaults.
+
+### The Inspect plugin and the CLI (21-C)
+
+The sender of spec 21 §2: `cosmos.inspect_plugin`, an Inspect hook in the `inspect` extra, registered under
+the `inspect_ai` entry point group (`cosmos = "cosmos.inspect_plugin"`), and the `cosmos live` commands. It
+imports Inspect, `httpx` and the CLI's modules, never a server module; inspect-ai 0.3.263 to 0.3.286.
+
+**Switch (R16).** `enabled()` is true with `COSMOS_STREAM=1`, a URL and a token (`COSMOS_URL` and
+`COSMOS_TOKEN`, else `cosmos login`'s config, as the CLI finds them), or in a process that joins a live run
+(`COSMOS_LIVE_RUN` and `COSMOS_RUN_KEY` set, and a URL). Otherwise Inspect never calls it, nothing is sent and
+the module imports nothing beyond itself (`cosmos.inspect_plugin`; its `live` and `sender` modules load on
+first use).
+
+**One live run per invocation.** A process that finds `COSMOS_LIVE_RUN` and `COSMOS_RUN_KEY` joins that run and
+never ends it. Otherwise the first `on_task_start` opens one (`POST /api/live-runs`): the manifest is built as
+`cosmos upload` builds one for a folder without `manifest.json` (`COSMOS_LIVE_ROOT`'s `manifest.json` when that
+is set and has one; git in the working directory; `uploaded_with: "inspect"`; the project as the CLI resolves
+it), `client: {inspect, plugin}` and `samples_total` (the task's sample ids times its epochs, for a run of one
+task). It prints `cosmos: live at <url>` on stderr, puts both variables into `os.environ` for the processes the
+eval starts, and ends the run (`finished`; `error` when the run raised; `cancelled` on an interrupt or a
+cancellation) at `on_run_end` (at `on_eval_set_end` inside `eval_set()`), or as `error` at exit when neither
+came; then it takes the variables out again, so the next `eval()` of the process opens its own. A run that
+cannot be opened (cosmos down, slower than 10 seconds, refused) is one warning line and no stream.
+
+**What is sent.** `on_sample_start` announces the sample (`running`) with its log's header (`eval`: the
+`EvalSpec` from `on_task_start` as JSON, `exclude_none`) with the first sample of each log, left out over 64 KB
+or when it matches a secret pattern. A sample's name is `[eval_path, sample_id, epoch]`: `eval_path` is the log's
+path under `COSMOS_LIVE_ROOT`, else its file name; the log's location comes from Inspect's active sample
+(`inspect_ai.log._samples.sample_active().log_location`, set in the sample hooks; a private module, guarded),
+else `<task>_<eval_id>.eval` with one warning. Each event: `model_dump_json(exclude_none=True)`, packed with
+`livewire.pack` (the sample's own digest set), scanned with `scan.scan_text` (a hit ends that sample's stream,
+announces it `dropped` and prints one line naming the pattern, never the match: R9), given the sample's next
+`seq` from 1 and put on the queue. Two departures from the hook's own stream, so that the stream holds exactly
+the log's events: the events a sample records before Inspect starts handing them to hooks (its `init` span and
+`sample_init`) are read from its transcript at `on_sample_start`; and an event the hook is handed twice with
+the same uuid and the same JSON (Inspect 0.3.263 to 0.3.286 hand each model event over twice) is sent once.
+An event that changed under the same uuid is sent again with a new `seq`: the later one is the event. On the
+wire a tool event follows the `span_end` of its own span (the hook sees it when it completes, the log keeps it
+where it began). `on_sample_end` sends `done` or `error` (with the error's message when it is not secret-like).
+
+**The sender.** A daemon thread with a blocking `httpx.Client` (not an asyncio task: Inspect may run several
+event loops over a process's life, and ma-auto-evals runs one condition per process), fed by a bounded queue
+(10,000 events or 64 MB; past it that sample's stream is dropped with one warning). Every 2 seconds or 500
+events it posts the samples that started, then the events as gzip NDJSON (split so that no body passes 4 MB
+gzip, 10,000 lines or 64 MB unzipped; a single event that cannot fit ends its sample's stream), then the samples
+that ended. A request has 10 seconds and 3 tries (backoff 1 s, 2 s; a 429 waits for its `Retry-After`, at most
+60 s), then the stream of every sample in it is dropped with one warning line. 409 that says the run is not
+running (or that live runs are off), 401 and 403 end the run's stream; 413 and 422 for one sample end its
+stream (for a body of several samples, each sample's events are sent again on their own first); nothing of
+those is retried. Hooks never wait for the network except the flushes at `on_sample_end`, `on_task_end`,
+`on_run_end` and exit, each at most 10 seconds and in a worker thread; every hook body is wrapped, so the eval
+never sees a failure of the stream. The run key lives in the sender and the environment only: never printed,
+logged, put in an exception message or a repr.
+
+**CLI.**
+
+- `cosmos live open --manifest PATH [--samples-total N] [--url] [--token] [--project]`: reads `PATH` (a JSON
+  object), resolves the project as `cosmos upload` does, scans it (refused on a hit, nothing sent), opens the
+  run with `client: {inspect, plugin}` and prints exactly two lines on stdout, `export COSMOS_LIVE_RUN=<slug>`
+  and `export COSMOS_RUN_KEY=<key>` (unquoted; both match `[A-Za-z0-9_-]+`), and `cosmos: live at <url>` on
+  stderr. Any failure: `error: ...` on stderr, nothing on stdout, exit 1. The only place a run key is printed.
+- `cosmos live end [--state finished|cancelled|error] [--url]` (default `finished`): `POST
+  /api/live-runs/{COSMOS_LIVE_RUN}/end` with `COSMOS_RUN_KEY`; prints `run <slug> ended (<state>); it is
+  <status> until its files are uploaded`. Exit 1 without both variables.
+- `cosmos upload ... [--live-run SLUG]`: `manifest.live_run` is the folder's `manifest.json`'s when it has one,
+  else `--live-run`, else `COSMOS_LIVE_RUN` (stderr says `continuing live run <slug>`); a value that is not a
+  slug is refused.
+- `cosmos doctor`: the `plugin` and `stream` lines ("v2: Distribution").
+
+**Client variables.** `COSMOS_STREAM` (`1` switches streaming on), `COSMOS_LIVE_RUN` and `COSMOS_RUN_KEY` (set
+by the opener for the processes that join), `COSMOS_LIVE_ROOT` (the run folder that will be uploaded; set by an
+opener that knows it), with `COSMOS_URL`, `COSMOS_TOKEN` and `COSMOS_CONFIG` as for `cosmos upload`.
+
+**Checks.** `tests/test_inspect_plugin.py`: real `inspect_ai.eval()` runs of a scripted `mockllm` task (two
+samples, two epochs, two tool calls and three model calls each) against a fake server and against the app
+under uvicorn (`conftest.cosmos_server`): the stored events of each sample, unpacked in `seq` order, are the
+finished log's events but for `call`; the header is stored; `cosmos upload` of the folder adopts the run; a
+child process joins the run its parent opened; a joining process neither opens nor ends; a secret drops only
+its sample; cosmos down, slow or answering 500 or 409 leaves the eval's result as it is with one warning; the
+queue bound; the batch split; nothing sent and nothing more imported while off; the run key in no output and no
+log record. `tests/test_live_cli.py`: `cosmos live open` and `end`, the upload's `live_run`, the doctor lines,
+`cosmos live` with the server's modules and inspect_ai blocked, and the runner's flow end to end (open, a
+process that joins, end, the upload that adopts).
