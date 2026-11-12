@@ -126,6 +126,7 @@ threads".
 | [`docs/self-hosting.md`](docs/self-hosting.md) | Run your own server (one VM with compose and Caddy, Coolify, or existing Postgres and S3), the first-run setup and the GitHub App |
 | [`docs/deploy-helos.md`](docs/deploy-helos.md) | Deploy the first server on helos-cloud with Coolify |
 | [`docs/ci-upload.md`](docs/ci-upload.md) | Upload runs from GitHub Actions: the upload action without a stored secret, check runs and PR comments, the reusable workflow, the CLI |
+| [`docs/live-runs.md`](docs/live-runs.md) | Watch an eval while it runs: the Inspect plugin (`COSMOS_STREAM=1`), `cosmos live open` and `end` for runners, what is sent and what never is |
 | [`docs/verification.md`](docs/verification.md) | What was verified end to end, how to repeat it, known gaps |
 | [`CHANGELOG.md`](CHANGELOG.md) | Releases, with the deploy notes for each |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) / [`SECURITY.md`](SECURITY.md) | How to contribute; how to report a vulnerability |

@@ -46,7 +46,8 @@ never a server dependency. `tests/test_distribution.py` covers it.
 - **Switch**: active only with `COSMOS_STREAM=1`, `COSMOS_URL` and a token (`COSMOS_TOKEN`, or the stored
   login). Otherwise `enabled()` is false and Inspect never calls it (rule R16).
 - **Calls used** (present in inspect-ai 0.3.263 and 0.3.286): `on_run_start`, `on_task_start`,
-  `on_sample_start`, `on_sample_event`, `on_sample_end`, `on_task_end`, `on_run_end`.
+  `on_sample_start`, `on_sample_attempt_start`, `on_sample_event`, `on_sample_end`, `on_task_end`,
+  `on_run_end`.
 - **One live run for one invocation.** The first process opens the live run and exports `COSMOS_LIVE_RUN`
   (the slug) and `COSMOS_RUN_KEY`. A process that finds them set joins that run. ma-auto-evals'
   `experiments/run.py` passes its environment to its per-condition subprocesses already, so the parent only

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import os
@@ -20,6 +21,7 @@ import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 from urllib.parse import urlencode, urlsplit, urlunsplit
@@ -620,6 +622,7 @@ def do_upload(
     source: str = "cli",
     project: str | None = None,
     github_oidc: bool | None = None,
+    live_run: str | None = None,
 ) -> None:
     if run_dir.is_file():
         if run_dir.suffix.lower() not in LOG_SUFFIXES or eval_spec(run_dir) is None:
@@ -636,6 +639,7 @@ def do_upload(
     )
     if (chosen := resolve_project(project, manifest)) is not None:
         manifest["project"] = chosen
+    adopt_live_run(manifest, live_run)
     if label := scan_text(json.dumps(manifest, default=str)):
         _fail(f"the manifest contains something matching secret pattern {label}; refusing to upload")
     if not manifest.get("sha"):
@@ -729,6 +733,14 @@ def upload(
             show_default=False,
         ),
     ] = None,
+    live_run: Annotated[
+        str | None,
+        typer.Option(
+            "--live-run",
+            help="Continue this live run (default: manifest.json's live_run, else COSMOS_LIVE_RUN).",
+            show_default=False,
+        ),
+    ] = None,
 ) -> None:
     """Upload a run folder or a single Inspect log and print its URL."""
     _run(
@@ -744,6 +756,7 @@ def upload(
         comment_pr=comment_pr,
         project=project,
         github_oidc=github_oidc,
+        live_run=live_run,
     )
 
 
@@ -871,6 +884,7 @@ def do_doctor(url: str | None, token: str | None, project: str | None) -> None:
             report.line("warn", "config", f"{path} can be read by other users (mode {mode:o}): chmod 600 it")
         else:
             report.line("ok", "config", str(path))
+    _check_stream(report, config)
     url_from = _source(url, "COSMOS_URL", config, "url")
     token_from = _source(token, "COSMOS_TOKEN", config, "token")
     url = (url or os.environ.get("COSMOS_URL") or config.get("url") or "").rstrip("/")
@@ -973,6 +987,194 @@ def _check_project(
 def doctor(url: UrlOpt = None, token: TokenOpt = None, project: ProjectOpt = None) -> None:
     """Check the configuration, the server and its version, the token and where an upload would go."""
     _run(do_doctor, url, token, project)
+
+
+# --- live runs (docs/specs/21-live-runs.md §4) ---------------------------------------------
+
+LIVE_NAME = re.compile(r"[A-Za-z0-9_-]+")
+"""What a live run's slug and key look like: `cosmos live open` prints them unquoted."""
+INSPECT_PLUGIN_MIN = "0.3.263"
+"""The oldest inspect-ai the live-run plugin (`cosmos.inspect_plugin`) works with."""
+
+
+class EndState(str, Enum):
+    finished = "finished"
+    cancelled = "cancelled"
+    error = "error"
+
+
+live_app = typer.Typer(
+    name="live",
+    help="Live runs: open one for a runner that starts its evals in subprocesses, and end it.",
+    no_args_is_help=True,
+)
+app.add_typer(live_app)
+
+
+def adopt_live_run(manifest: dict[str, Any], live_run: str | None) -> None:
+    """`manifest.live_run`: the folder's manifest.json's when it has one, else --live-run, else COSMOS_LIVE_RUN;
+    the upload then continues that live run instead of making a new one."""
+    if manifest.get("live_run"):
+        return
+    slug = (live_run or os.environ.get("COSMOS_LIVE_RUN") or "").strip()
+    if not slug:
+        return
+    if not LIVE_NAME.fullmatch(slug):
+        _fail(f"--live-run / COSMOS_LIVE_RUN: {slug!r} is not a run slug")
+    manifest["live_run"] = slug
+    _echo_err(f"continuing live run {slug}")
+
+
+def inspect_version() -> str | None:
+    """The installed inspect-ai's version, read from its metadata (inspect_ai is not imported)."""
+    try:
+        return importlib.metadata.version("inspect-ai")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def do_live_open(
+    manifest_path: Path, samples_total: int | None, url: str | None, token: str | None, project: str | None
+) -> None:
+    try:
+        manifest = json.loads(manifest_path.read_text())
+    except (OSError, ValueError) as exc:
+        _fail(f"cannot read {manifest_path}: {exc}")
+    if not isinstance(manifest, dict):
+        _fail(f"{manifest_path} must contain a JSON object")
+    if (chosen := resolve_project(project, manifest)) is not None:
+        manifest["project"] = chosen
+    if label := scan_text(json.dumps(manifest, default=str)):
+        _fail(f"the manifest contains something matching secret pattern {label}; refusing to open a live run")
+    server, api_token = resolve_server(url, token)
+    body: dict[str, Any] = {
+        "manifest": manifest,
+        "client": {"inspect": inspect_version(), "plugin": __version__},
+    }
+    if samples_total is not None:
+        body["samples_total"] = samples_total
+    try:
+        with _client(server, api_token) as client:
+            opened = _check(client.post("/api/live-runs", json=body), "opening a live run").json()
+    except httpx.HTTPError as exc:
+        _fail(f"cannot reach {server}: {exc.__class__.__name__}")  # its message may quote the token
+    except ValueError:
+        _fail("the server's answer is not JSON")
+    slug, key = opened.get("run_slug"), opened.get("run_key")
+    if not (
+        isinstance(slug, str)
+        and isinstance(key, str)
+        and LIVE_NAME.fullmatch(slug)
+        and LIVE_NAME.fullmatch(key)
+    ):
+        _fail("the server's answer has no run slug and run key")
+    _echo_err(f"cosmos: live at {opened.get('url') or f'{server}/runs/{slug}'}")
+    # the only place a run key is ever printed (spec 21 §4): for the runner that parses or evals these lines
+    typer.echo(f"export COSMOS_LIVE_RUN={slug}")
+    typer.echo(f"export COSMOS_RUN_KEY={key}")
+
+
+def do_live_end(state: str, url: str | None) -> None:
+    slug = (os.environ.get("COSMOS_LIVE_RUN") or "").strip()
+    key = (os.environ.get("COSMOS_RUN_KEY") or "").strip()
+    if not slug or not key:
+        _fail("COSMOS_LIVE_RUN and COSMOS_RUN_KEY must be set (from `cosmos live open`)")
+    if not LIVE_NAME.fullmatch(slug):
+        _fail(f"COSMOS_LIVE_RUN: {slug!r} is not a run slug")
+    if not LIVE_NAME.fullmatch(key):
+        _fail("COSMOS_RUN_KEY is not a run key (from `cosmos live open`)")  # never quoted (R10)
+    server = resolve_url(url)
+    try:
+        with _client(server, key) as client:
+            response = _check(
+                client.post(f"/api/live-runs/{slug}/end", json={"state": state}), "ending the run"
+            )
+    except httpx.HTTPError as exc:
+        _fail(f"cannot reach {server}: {exc.__class__.__name__}")  # its message may quote the key
+    status = _json_object(response).get("status", "?")
+    typer.echo(f"run {slug} ended ({state}); it is {status} until its files are uploaded")
+
+
+@live_app.command("open")
+def live_open(
+    manifest: Annotated[
+        Path, typer.Option("--manifest", help="The run's manifest.json (as `cosmos upload` will send it).")
+    ],
+    samples_total: Annotated[
+        int | None, typer.Option("--samples-total", min=0, help="How many samples the run will have.")
+    ] = None,
+    url: UrlOpt = None,
+    token: TokenOpt = None,
+    project: ProjectOpt = None,
+) -> None:
+    """Open a live run and print `export COSMOS_LIVE_RUN=...` and `export COSMOS_RUN_KEY=...` on stdout.
+
+    Processes started with both variables join the run: the Inspect plugin streams their samples into it.
+    Everything else goes to stderr. The run key is printed here only."""
+    _run(do_live_open, manifest, samples_total, url, token, project)
+
+
+@live_app.command("end")
+def live_end(
+    state: Annotated[EndState, typer.Option("--state", help="How the run ended.")] = EndState.finished,
+    url: UrlOpt = None,
+) -> None:
+    """End the live run that COSMOS_LIVE_RUN and COSMOS_RUN_KEY name (for the wrapper that opened it)."""
+    _run(do_live_end, state.value, url)
+
+
+def _check_stream(report: Checklist, config: dict[str, str]) -> None:
+    """`cosmos doctor`'s lines on the live-run plugin: installed, and what switches it on. No secret printed."""
+    version = inspect_version()
+    if version is None:
+        report.line(
+            "ok", "plugin", "inspect-ai is not installed (cosmos-evals[inspect] adds the live-run plugin)"
+        )
+    elif older_than(version, INSPECT_PLUGIN_MIN):
+        report.line(
+            "warn", "plugin", f"inspect-ai {version} is older than the plugin needs ({INSPECT_PLUGIN_MIN})"
+        )
+    else:
+        try:
+            from importlib.metadata import entry_points
+
+            registered = any(ep.value == "cosmos.inspect_plugin" for ep in entry_points(group="inspect_ai"))
+        except Exception:  # noqa: BLE001 - unreadable metadata: say it is not registered
+            registered = False
+        found = importlib.util.find_spec("cosmos.inspect_plugin") is not None
+        if found and registered:
+            report.line("ok", "plugin", f"cosmos.inspect_plugin, registered with inspect-ai {version}")
+        else:
+            report.line(
+                "warn",
+                "plugin",
+                f"inspect-ai {version}, but the plugin is not registered: reinstall cosmos-evals",
+            )
+    if os.environ.get("COSMOS_LIVE_RUN") and os.environ.get("COSMOS_RUN_KEY"):
+        report.line(
+            "ok",
+            "stream",
+            f"evals here join live run {os.environ['COSMOS_LIVE_RUN']} (COSMOS_RUN_KEY is set)",
+        )
+        return
+    on = os.environ.get("COSMOS_STREAM", "").strip() == "1"
+    url_from = (
+        "COSMOS_URL" if os.environ.get("COSMOS_URL") else ("the config file" if config.get("url") else None)
+    )
+    token_from = (
+        "COSMOS_TOKEN"
+        if os.environ.get("COSMOS_TOKEN")
+        else ("the config file" if config.get("token") else None)
+    )
+    if not on:
+        report.line("ok", "stream", "off: set COSMOS_STREAM=1 to stream evals as they run")
+    elif url_from and token_from:
+        report.line("ok", "stream", f"on: COSMOS_STREAM=1, URL from {url_from}, token from {token_from}")
+    else:
+        missing = " and ".join(
+            what for what, found in (("a URL", url_from), ("a token", token_from)) if not found
+        )
+        report.line("warn", "stream", f"COSMOS_STREAM=1 but no {missing}: evals will not stream")
 
 
 # --- agent run (the bridge runner, cosmos.agents.bridge) ------------------------------------

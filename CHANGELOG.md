@@ -214,6 +214,15 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `samples.live_state` set; the upload's final parse keeps the same sample rows, so threads, tags and
   highlights on them stay. Events that cannot be read are skipped with a warning on the run. Message and range
   threads, message tags and highlights on a live sample answer 409 until its run is ready.
+- **Live runs: the Inspect plugin and `cosmos live`** ([spec 21](docs/specs/21-live-runs.md), package 21-C;
+  [docs/live-runs.md](docs/live-runs.md)): `pip install 'cosmos-evals[inspect]'` and `COSMOS_STREAM=1` stream
+  an eval to cosmos while it runs: the run opens at the first task (`cosmos: live at <url>`), each sample's
+  events are scanned for secrets and sent in batches by a background thread, and the run ends with the eval.
+  Off unless switched on; never blocks the eval or fails it (cosmos down, slow or refusing is one warning line).
+  Processes started with `COSMOS_LIVE_RUN` and `COSMOS_RUN_KEY` join the run. `cosmos live open --manifest PATH`
+  prints the two `export` lines for runners that start their evals in subprocesses, `cosmos live end` ends the
+  run, `cosmos upload --live-run SLUG` (or `COSMOS_LIVE_RUN`, or `manifest.json`'s `live_run`) continues it,
+  and `cosmos doctor` reports the plugin and what switches it on.
 
 ### Changed
 
@@ -343,6 +352,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   re-pointed when the `0024`-`0031` migrations merge first.
 - The provisional parse of live runs (21-B) needs no migration and no new variable: the worker reads
   `COSMOS_LIVE_PARSE_SECONDS` (default 3), which `0032_live_runs`' deploy already added. No reindex.
+- The live-run plugin and `cosmos live` (21-C) need no migration, reindex or server variable; the 4 MB proxy
+  limit above covers the plugin's batches. Its variables (`COSMOS_STREAM`, `COSMOS_LIVE_RUN`, `COSMOS_RUN_KEY`,
+  `COSMOS_LIVE_ROOT`) are set on the machine that runs the evals, never on the server.
 - `0021_tags` adds the `tags` and `annotation_imports` tables (tags and imported annotations). No reindex and
   no new variable.
 - `0023_highlight_rejections` adds `highlights.rejected_by`, `rejected_at` and `confirmed_at` (no backfill:
