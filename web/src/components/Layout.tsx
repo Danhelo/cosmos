@@ -7,6 +7,7 @@ import type { Me } from "../api";
 import { useCurrentProject, useMe, useShell, useVisit } from "../hooks";
 import { knownProject, subscribeScope } from "../lib/scope";
 import { isReadingPage, loadSidebarModes, saveSidebarModes, shellLayout, shellScope, type SidebarModes } from "../lib/shell";
+import { useOpenSky } from "../lib/sky";
 import { AccountMenu, ThemeToggle } from "./AccountMenu";
 import { FeedbackProvider } from "./Feedback";
 import { Palette, PaletteProvider } from "./Palette";
@@ -27,8 +28,9 @@ function SkipLink() {
   );
 }
 
-/** The focused shell: the mark, the theme and who is signed in around one centred column. */
+/** The focused shell: the mark, the theme and who is signed in around one centred column, under the open sky. */
 function FocusedChrome({ me }: { me: Me | undefined }) {
+  useOpenSky();
   return (
     <div className="app app-focused">
       <SkipLink />
@@ -50,8 +52,10 @@ function FocusedChrome({ me }: { me: Me | undefined }) {
 }
 
 /** The review layout (blind review, a judge audit's item): the skip link and a full-width `main` only; spec 17
- * draws each page's header. The palette works there, in its review state; the shell sends no request. */
+ * draws each page's header. The palette works there, in its review state; the shell sends no request. The sky is
+ * open. */
 function ReviewChrome() {
+  useOpenSky();
   return (
     <PaletteProvider review>
       <div className="app app-review">

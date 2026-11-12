@@ -71,7 +71,8 @@ Dark ("night sky"):
 - status: ok `#63D69A`, notice `#F0B95B`, danger `#FF8791`. Auditor violet `#C9A8FF`. "As" amber stays.
 - aurora teal `#6FE7DD` is reserved for project agents (the @-mentionable ones) and for anything live.
   The models being evaluated keep their own six hues.
-- a faint fixed starfield and two nebula glows behind the app (dark only); a few stars twinkle slowly.
+- two faint nebula glows behind the app (dark only); a faint fixed starfield, a few of its stars twinkling
+  slowly, only in open layouts, never behind text or data.
 - motion: an agent that is working has a small satellite orbiting its avatar; the selected star twinkles.
   All motion stops under `prefers-reduced-motion`.
 - samples are stars: colour is health, size is the number of branches. A run's health bar becomes a strip
@@ -98,15 +99,17 @@ Rules:
   Travel is small (4 to 8px). Only `transform` and `opacity` animate. No layout shift. Durations and easings
   are tokens in `tokens.css`.
 - Numbers are facts: they never count up. Content never types itself out.
-- At rest a page is still, apart from the sky's slow twinkle and at most one live indicator (a working
+- At rest a page is still, apart from the sky's slow twinkle in an open layout and at most one live indicator (a working
   agent's satellite, or the selected star).
 - Glow is rare: the brand star, the selected star, the focus ring. Never on cards, buttons or text.
 - Everything stops under `prefers-reduced-motion` (state still changes, instantly); a browser check proves it.
 - No sound, confetti, sparkles, shooting stars, parallax, cursor effects or gradient text.
 
 The whole list (a spec may propose one more only by arguing what it tells the reader):
-- Sky (dark only): a fixed, faint starfield and two low nebula glows; a handful of stars twinkle slowly and
-  out of phase. It must be possible not to notice it.
+- Sky (dark only): two low nebula glows behind every page. A fixed, faint starfield, with a handful of stars
+  twinkling slowly and out of phase, shows only in open layouts (the focused and review shells, a page not
+  found, a project's first run); decorative stars never sit behind text or data, since the stars are the
+  samples. It must be possible not to notice it.
 - Arrival: a page's content fades in once (opacity, 4px), never again on re-render. A run's sample stars
   come out in one short stagger (under 300ms in total).
 - Stars: hover brightens a star and shows its facts; the selected star twinkles; hovering a scenario or

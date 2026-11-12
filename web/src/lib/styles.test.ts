@@ -203,8 +203,9 @@ function badTransitions(prop: string, value: string): number {
 }
 
 /**
- * The sky's budget (spec 19 §2.3) in one dark block's --sky-image: every star at most 40 % alpha, every glow at
- * most 8 % and never in the aurora's hue, so text over the sky keeps the contrast measured on the solid --bg.
+ * The sky's budget (spec 19 §2.3) in one dark block's --sky-glow or --sky-stars: every star at most 40 % alpha,
+ * every glow at most 8 % and never in the aurora's hue, so text over the sky keeps the contrast measured on the
+ * solid --bg.
  */
 function skyProblems(skyImage: string, aurora: string): string[] {
   const hex = aurora.replace("#", "");
@@ -444,14 +445,34 @@ describe("style rules", () => {
     expect(blocks.length).toBe(2);
     for (const block of blocks) {
       const decl = (prop: string) => declarations(block).find((d) => d.prop === prop)?.value ?? "";
-      expect(decl("--sky-image")).toContain("radial-gradient");
-      expect(skyProblems(decl("--sky-image"), decl("--aurora")), block.prelude).toEqual([]);
+      expect(decl("--sky-image")).toBe("");
+      const glow = commaList(decl("--sky-glow"));
+      const stars = commaList(decl("--sky-stars"));
+      expect(glow.length).toBe(2);
+      expect(glow.every((layer) => layer.startsWith("radial-gradient(ellipse")), block.prelude).toBe(true);
+      expect(stars.length).toBe(12);
+      expect(stars.every((layer) => layer.startsWith("radial-gradient(circle")), block.prelude).toBe(true);
+      for (const token of ["--sky-glow", "--sky-stars"]) expect(skyProblems(decl(token), decl("--aurora")), `${block.prelude} ${token}`).toEqual([]);
     }
     const star = "radial-gradient(circle at 6% 38%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px)";
     expect(skyProblems(star, "#6fe7dd")).toEqual([]);
     expect(skyProblems("radial-gradient(circle at 6% 38%, rgb(236 239 250 / 45%) 0 1px, transparent 1.6px)", "#6fe7dd")).toHaveLength(1);
     expect(skyProblems("radial-gradient(ellipse 55% 45% at 92% 4%, rgb(111 231 221 / 7%), transparent 70%)", "#6fe7dd")).toHaveLength(1);
     expect(skyProblems("radial-gradient(ellipse 55% 45% at 92% 4%, rgb(199 214 255 / 9%), transparent 70%)", "#6fe7dd")).toHaveLength(1);
+  });
+
+  it("paints the sky's stars only in an open layout", () => {
+    // RULINGS, fourth round: stars never sit behind text or data; the app shell keeps the two glows only
+    const sheet = (name: string) => rules(files.find((f) => f.name === name)!.css);
+    const using = (name: string, token: string) => sheet(name).filter((r) => declarations(r).some((d) => d.value.includes(`var(${token})`)));
+    expect(using("base.css", "--sky-glow").map((r) => r.prelude)).toEqual(["body::before"]);
+    expect(using("base.css", "--sky-stars").map((r) => r.prelude)).toEqual([':root[data-sky="open"] body::after']);
+    for (const { name } of files.filter((f) => f.name !== "base.css" && f.name !== "tokens.css")) expect(using(name, "--sky-stars"), name).toEqual([]);
+    const twinkle = sheet("motion.css").filter((r) => /(^|[\s,])\.sky(?![\w-])/.test(r.prelude) && declarations(r).some((d) => d.prop === "display"));
+    const shown = twinkle.filter((r) => declarations(r).some((d) => d.prop === "display" && d.value !== "none"));
+    expect(shown.length).toBeGreaterThan(0);
+    for (const r of shown) expect(r.prelude).toBe(':root[data-sky="open"] .sky');
+    expect(twinkle.find((r) => r.prelude === ".sky" && !r.media.length)?.body).toMatch(/display:\s*none/);
   });
 
   it("writes the dark tokens the same twice", () => {
