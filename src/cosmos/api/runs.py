@@ -31,6 +31,8 @@ from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.github_app.checks import queue_check
 from cosmos.health import NotComparable, comparison, ensure_health
+from cosmos.health.flags import worst
+from cosmos.health.rules import LEVELS
 from cosmos.health.store import SAMPLE_WARNING
 from cosmos.models import Blob, Commit, Project, Run, RunFile, Sample, Study
 from cosmos.projects import Caller, project_settings
@@ -72,15 +74,68 @@ def _has_sample(condition: ColumnElement[bool]) -> ColumnElement[bool]:
     return exists(select(Sample.id).where(Sample.run_id == Run.id, condition))
 
 
-def run_summaries(db: Session, runs: Sequence[Run], settings: Settings) -> list[dict]:
+def run_summaries(
+    db: Session, runs: Sequence[Run], settings: Settings, caller: Caller | None = None
+) -> list[dict]:
     """RunSummary of each run, with `stalled`: an upload that has received nothing for an hour, and `tags`:
-    the tags on the run itself."""
+    the tags on the run itself. With `caller` (the app's endpoints, not the MCP tools), the counts and the
+    health level leave out the warnings held back from them (`withheld_warnings`)."""
     stalled = stalled_uploads(db, runs)
     tagged = tag_service.names_on(db, "run", [run.slug for run in runs])
-    return [
-        {**run_summary(run, settings), "stalled": run.id in stalled, "tags": tagged.get(run.slug, [])}
-        for run in runs
-    ]
+    held = withheld_warnings(db, caller, runs) if caller is not None else {}
+    out = []
+    for run in runs:
+        summary = {
+            **run_summary(run, settings),
+            "stalled": run.id in stalled,
+            "tags": tagged.get(run.slug, []),
+        }
+        if withheld := held.get(run.id):
+            summary["warning_count"] = max(0, summary["warning_count"] - len(withheld))
+            if summary["health"] is not None:
+                summary["health"] = {**summary["health"], "level": held_health(run.health, withheld)["level"]}
+        out.append(summary)
+    return out
+
+
+def withheld_warnings(db: Session, caller: Caller, runs: Sequence[Run]) -> dict[int, list[str]]:
+    """{run id: the warnings held back from the caller}: an audit run's claim row warnings, for a member who
+    has not seen its study (spec 17 §4.1). Every place that reports a run's warnings, their count or its
+    health level to that member leaves them out, so no count tells a veiled fact; share links (and the MCP
+    tools, which pass no caller) get them all."""
+    user_id = caller.user.id if caller.share is None and caller.user is not None else None
+    if user_id is None:
+        return {}
+    audits = [run for run in runs if run.study_role == "audit" and run.study_id is not None]
+    rows = {run.id: _claim_row_warnings(run.summary or {}) for run in audits}
+    wanted = {run.study_id for run in audits if rows[run.id]}
+    if not wanted:
+        return {}
+    studies = db.scalars(select(Study).where(Study.id.in_(wanted)))
+    unseen = {study.id for study in studies if not has_seen(db, user_id, study)}
+    held: dict[int, list[str]] = {}
+    for run in audits:
+        if run.study_id in unseen and rows[run.id]:
+            veiled = set(rows[run.id])
+            held[run.id] = [w for w in (run.summary or {}).get("warnings", []) if w in veiled]
+    return {run_id: warnings for run_id, warnings in held.items() if warnings}
+
+
+def held_health(health: dict | None, withheld: Sequence[str]) -> dict:
+    """`runs.health` with the run-level warnings `withheld` taken out: their count, and the level they raise
+    (`health.flags.run_health`: the samples' worst level, and the `parse_warning` severity while a run-level
+    warning is left)."""
+    health = dict(health or {})
+    run_level = sum(1 for w in withheld if not SAMPLE_WARNING.match(w))
+    if not health or not run_level:
+        return health
+    left = max(0, int(health.get("warnings") or 0) - run_level)
+    samples = health.get("samples") or {}
+    levels = [name for name in LEVELS if samples.get(name)]
+    severity = (health.get("severity") or {}).get("parse_warning")
+    if left and severity in ("notice", "dirty"):
+        levels.append(severity)
+    return {**health, "warnings": left, "level": worst(levels)}
 
 
 def sample_tags(db: Session, samples: Sequence[Sample]) -> dict[int, list[str]]:
@@ -329,7 +384,7 @@ def list_runs(
         deleted=deleted,
     )
     runs, total = page_runs(db, query, limit, offset)
-    return {"items": run_summaries(db, runs, settings), "total": total}
+    return {"items": run_summaries(db, runs, settings, caller), "total": total}
 
 
 @router.get("/api/runs/{slug}")
@@ -356,17 +411,13 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
     unseen = _unseen_audit(db, user_id, run)
     # asked once for the run, not per file: every file but the raw record is veiled then (`veiled_run_file`)
     held = unseen or awaited_veil(db, caller, run)
-    warnings = summary.get("warnings", [])
     health = (run.health or None) if run.status == "ready" else None
-    shown = run_summaries(db, [run], settings)[0]
-    if unseen:
-        veiled_rows = set(_claim_row_warnings(summary))
-        withheld = [w for w in warnings if w in veiled_rows]
-        warnings = [w for w in warnings if w not in veiled_rows]
-        # the counts hold only what is sent: a warning held back is in neither
-        shown["warning_count"] = max(0, shown["warning_count"] - len(withheld))
-        if health is not None and (run_level := sum(1 for w in withheld if not SAMPLE_WARNING.match(w))):
-            health = {**health, "warnings": max(0, int(health.get("warnings") or 0) - run_level)}
+    # the counts hold only what is sent: a warning held back is in neither
+    shown = run_summaries(db, [run], settings, caller)[0]
+    withheld = withheld_warnings(db, caller, [run]).get(run.id, [])
+    warnings = [w for w in summary.get("warnings", []) if w not in withheld]
+    if health is not None and withheld:
+        health = held_health(health, withheld)
     return {
         **shown,
         "manifest": run.manifest,
@@ -498,7 +549,9 @@ def compare_run(
     if baseline is not None and not caller.reaches_run(baseline):
         # a share link reaches one run: the baseline is another, so the comparison is not shared
         raise HTTPException(404, "run not found")
-    head_summary, *base_summary = run_summaries(db, [head, *([baseline] if baseline else [])], settings)
+    head_summary, *base_summary = run_summaries(
+        db, [head, *([baseline] if baseline else [])], settings, caller
+    )
     pairs = transcript_pairs(db, head, baseline)
     return {
         "head": head_summary,
@@ -544,7 +597,7 @@ def _set_pinned(slug: str, pinned: bool, caller: CallerDep, db: DbSession, setti
     caller.require(run.project_id, "uploader")
     run.pinned = pinned
     db.commit()
-    return run_summaries(db, [run], settings)[0]
+    return run_summaries(db, [run], settings, caller)[0]
 
 
 @router.post("/api/runs/{slug}/pin")
@@ -585,7 +638,7 @@ def restore_run(slug: str, caller: CallerDep, db: DbSession, settings: SettingsD
     queue_check(db, run)
     db.commit()
     ensure_health(db, run)  # the rules may have changed while it was deleted (no recompute reached it)
-    return run_summaries(db, [run], settings)[0]
+    return run_summaries(db, [run], settings, caller)[0]
 
 
 # A project that turned its reports' scripts off (`settings.reports.scripts`, docs/specs/16-reports.md 4.2)
