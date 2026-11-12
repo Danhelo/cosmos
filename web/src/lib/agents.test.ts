@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { compactCount, handleProblem, highlightTotalsLine, inboxCurl, localPath, mcpConfig, PRESETS, runCommand, runnerLabel, statusText, tokenLine, waitLabel } from "./agents";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ProjectAgent, Step } from "../api";
+import { activityLabel, answeredLine, compactCount, defaultAskAgent, handleProblem, highlightTotalsLine, inboxCurl, localPath, mcpConfig, nowLine, PRESETS, rememberAskAgent, runCommand, runnerLabel, runnerPhrase, satelliteState, seenLine, statusText, tokenLine, turnSatellite, turnWhere, waitLabel } from "./agents";
 
 const ORIGIN = "https://cosmos.example.org";
 
@@ -104,5 +105,95 @@ describe("highlightTotalsLine", () => {
     expect(waitLabel(120_000)).toBe("2 m");
     expect(waitLabel(7_500_000)).toBe("2 h 5 m");
     expect(waitLabel(3 * 86_400_000 + 4 * 3_600_000)).toBe("3 d 4 h");
+  });
+});
+
+describe("agents in threads (spec 15 §2.3, §2.6, §2.10)", () => {
+  const NOW = new Date("2026-01-01T12:00:00Z");
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("words an agent's activity", () => {
+    expect(activityLabel({ activity: "working" })).toBe("working");
+    expect(activityLabel({ activity: "ready" })).toBe("ready");
+    expect(activityLabel({ activity: "away" })).toBe("away");
+    expect(activityLabel({ activity: "needs_key" })).toBe("needs an API key");
+    expect(activityLabel({ activity: "off" })).toBe("switched off");
+    expect(activityLabel({})).toBe("away");
+  });
+
+  it("maps activity and mention status to the satellite", () => {
+    expect(satelliteState("working")).toBe("working");
+    expect(satelliteState("ready")).toBe("idle");
+    for (const a of ["away", "needs_key", "off", null, undefined] as const) expect(satelliteState(a)).toBe("away");
+    expect(turnSatellite("delivered")).toBe("working");
+    expect(turnSatellite("working")).toBe("working");
+    expect(turnSatellite("answered")).toBe("done");
+    for (const s of ["pending", "stopped", "failed", "expired", "acked"] as const) expect(turnSatellite(s)).toBe("idle");
+  });
+
+  it("says where a turn's agent runs", () => {
+    expect(turnWhere({ runner: "bridge", owner: "dan", model_label: "claude-sonnet" }, "Claude Code", "otto")).toBe("Claude Code on dan's machine");
+    expect(turnWhere({ runner: "bridge", owner: "dan", model_label: "claude-sonnet" }, null, "dan")).toBe("claude-sonnet on your machine");
+    expect(turnWhere({ runner: "hosted", owner: "dan", model_label: "claude-sonnet" }, "cosmos", "dan")).toBe("claude-sonnet · hosted");
+    expect(turnWhere({ runner: "external", owner: "wl", model_label: "gpt" }, "Buzz", "dan")).toBe("Buzz · run by wl");
+    expect(turnWhere({ runner: "external", owner: "wl", model_label: "gpt" }, null, "dan")).toBe("gpt · run by wl");
+  });
+
+  it("says who runs an agent, with 'your' for its owner", () => {
+    expect(runnerPhrase("bridge", "dan", "otto")).toBe("Runs on dan's machine");
+    expect(runnerPhrase("bridge", "dan", "dan")).toBe("Runs on your machine");
+    expect(runnerPhrase("hosted", "dan", "otto")).toBe("Hosted here with dan's key");
+    expect(runnerPhrase("hosted", "dan", "dan")).toBe("Hosted here with your key");
+    expect(runnerPhrase("external", "wl", "dan")).toBe("Run by wl");
+    expect(runnerPhrase("external", "wl", "wl")).toBe("Run by you");
+  });
+
+  it("says what an agent is doing now, never more than the viewer may see", () => {
+    const step = { kind: "read", label: "Read messages", target: { type: "branch", label: "branch-2" } } as Step;
+    const thread = { target_type: "run" as const, target_id: "x", url: "/runs/x", label: "this run" };
+    expect(nowLine({ now: null })).toBeNull();
+    expect(nowLine({ now: { mention_id: 1, private: false, thread, step, since: "" } })).toBe("Read messages · branch-2");
+    expect(nowLine({ now: { mention_id: 1, private: false, thread, step: { ...step, kind: "tool", label: "Ran a query" }, since: "" } })).toBe("Ran a query");
+    // a private ask, or a thread the viewer may not see (veiled)
+    expect(nowLine({ now: { mention_id: 1, private: true, thread: null, step, since: "" } })).toBe("working");
+    expect(nowLine({ now: { mention_id: 1, private: false, thread, step: null, since: "" } })).toBe("working");
+  });
+
+  it("says when an agent last answered and was seen", () => {
+    expect(answeredLine({ last_answer: null }, NOW)).toBeNull();
+    expect(answeredLine({ last_answer: { comment_id: 1, at: "2026-01-01T11:55:00Z", thread: { target_type: "run", target_id: "x", url: "", label: "release check" } } }, NOW)).toMatch(/^answered on release check · /);
+    expect(seenLine({ last_seen_at: null }, NOW)).toBe("never connected");
+    expect(seenLine({ last_seen_at: "2026-01-01T11:55:00Z" }, NOW)).toMatch(/^seen /);
+  });
+
+  it("picks the Ask tab's agent: the last asked, else the first ready or working by name, else the first on", () => {
+    const a = (handle: string, activity: ProjectAgent["activity"], status: ProjectAgent["status"] = "online") => ({ handle, display_name: handle.toUpperCase(), status, activity });
+    const agents = [a("zed", "ready"), a("bob", "away"), a("amy", "working"), a("off", "off"), a("dis", "ready", "disabled")];
+    const store = new Map<string, string>();
+    vi.stubGlobal("window", { localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) } });
+    expect(defaultAskAgent("p", agents)?.handle).toBe("amy");
+    rememberAskAgent("p", "bob");
+    expect(store.get("cosmos.ask.agent.p")).toBe("bob");
+    expect(defaultAskAgent("p", agents)?.handle).toBe("bob");
+    // a remembered agent that is switched off does not count
+    rememberAskAgent("p", "dis");
+    expect(defaultAskAgent("p", agents)?.handle).toBe("amy");
+    expect(defaultAskAgent("p", [a("bob", "away"), a("al", "needs_key")])?.handle).toBe("al");
+    expect(defaultAskAgent("p", [a("off", "off")])).toBeNull();
+  });
+
+  it("works without storage", () => {
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: () => {
+          throw new Error("blocked");
+        },
+        setItem: () => {
+          throw new Error("blocked");
+        },
+      },
+    });
+    expect(() => rememberAskAgent("p", "x")).not.toThrow();
+    expect(defaultAskAgent("p", [{ handle: "x", display_name: "", status: "online", activity: "ready" }])?.handle).toBe("x");
   });
 });

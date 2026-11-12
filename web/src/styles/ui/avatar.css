@@ -84,4 +84,28 @@
   height: 40px;
   font-size: var(--text-16);
 }
+
+/* a project agent's tile (spec 15 §2.17): a rounded square in aurora, the agents' colour; away or switched off,
+   the surface's grey */
+.avatar-agent {
+  flex: none;
+  border-radius: var(--r-6);
+}
+.avatar-agent.avatar-20 {
+  border-radius: var(--r-4);
+}
+.avatar-agent.avatar-40 {
+  border-radius: var(--r-10);
+}
+.avatar-fallback.avatar-agent {
+  background: var(--aurora-soft);
+  color: var(--aurora);
+}
+.avatar-fallback.avatar-agent.is-away {
+  background: var(--surface-2);
+  color: var(--fg-muted);
+}
+img.avatar-agent.is-away {
+  opacity: 0.6;
+}
 }

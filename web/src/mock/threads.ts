@@ -31,7 +31,7 @@ import {
   type ThreadTargetType,
 } from "../api";
 import * as fx from "./fixtures";
-import { STUDY, studies, studyClaims } from "./studies";
+import { STUDY, studies, studyClaims, studySeen } from "./studies";
 
 type Handler = (match: RegExpMatchArray, query: URLSearchParams, body: unknown) => unknown;
 export type Route = [string, RegExp, Handler];
@@ -431,21 +431,22 @@ function studyName(slug: string): string {
   return studies.find((s) => s.slug === slug)?.name ?? slug;
 }
 
-/** Spec 17's `has_seen`: the viewer has answered every claim (the mock has no reveal). */
+/** Spec 17's `has_seen`, as the studies mock keeps it: every claim answered, or a reveal (`?mock_seen=1`, or a
+ * Show button), so one rule decides the veil in the mock. */
 function seen(slug: string): boolean {
-  const claims = studyClaims(slug, false)?.items ?? [];
-  return claims.length > 0 && claims.every((c) => c.mine);
+  return studySeen(slug) ?? false;
 }
 
 function studyOf(t: ThreadRef): string | null {
   return t.target_type === "study" ? t.target_id : t.target_type === "claim" ? t.target_id.split(":")[0]! : null;
 }
 
-/** Spec 15 §4.12: a study's own thread until seen; a claim's until the viewer answered it. */
+/** Spec 15 §4.12: a study's own thread until seen; before that, a claim's until the viewer answered it. */
 function veiled(t: ThreadRef): boolean {
   const study = studyOf(t);
   if (!study) return false;
-  if (t.target_type === "study") return !seen(study);
+  if (seen(study)) return false;
+  if (t.target_type === "study") return true;
   const idx = Number(t.target_id.split(":")[1]);
   return !studyClaims(study, false)?.items.find((c) => c.idx === idx)?.mine;
 }

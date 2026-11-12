@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { CopyButton } from "../CopyButton";
+import { Avatar } from "./Avatar";
 import { nextArrival, type ArrivalState } from "./arrival";
 import { EMPTY_DRAWINGS, EmptyDrawing } from "./EmptyDrawing";
 import { EmptyState } from "./EmptyState";
@@ -270,5 +271,23 @@ describe("PageHeader aside", () => {
     expect(out.indexOf("head-aside")).toBeGreaterThan(out.indexOf("head-actions"));
     expect(out.slice(out.indexOf("head-actions"), out.indexOf("head-aside"))).not.toContain("panel-toggle");
     expect(html()).not.toContain("head-aside");
+  });
+});
+
+describe("Avatar (the agent tile, spec 15 §2.17)", () => {
+  it("draws an agent's initial from its handle in the aurora tile at 20, 28 and 40", () => {
+    for (const size of [20, 28, 40] as const) {
+      expect(renderToStaticMarkup(createElement(Avatar, { kind: "agent", handle: "vera", name: "Vera", size }))).toBe(`<span class="avatar-fallback avatar-agent avatar-${size}" aria-hidden="true">V</span>`);
+    }
+    expect(renderToStaticMarkup(createElement(Avatar, { kind: "agent", handle: "@triage" }))).toContain(">T</span>");
+  });
+
+  it("is dimmed while away, and keeps a picture in the tile's shape", () => {
+    expect(renderToStaticMarkup(createElement(Avatar, { kind: "agent", handle: "buzz-scout", away: true, size: 28 }))).toBe('<span class="avatar-fallback avatar-agent avatar-28 is-away" aria-hidden="true">B</span>');
+    expect(renderToStaticMarkup(createElement(Avatar, { kind: "agent", handle: "vera", src: "/a.png", size: 40 }))).toBe('<img class="avatar avatar-agent avatar-40" src="/a.png" alt="" width="40" height="40"/>');
+  });
+
+  it("keeps a person round", () => {
+    expect(renderToStaticMarkup(createElement(Avatar, { kind: "user", login: "danhelo", size: 28 }))).toBe('<span class="avatar-fallback avatar-28" aria-hidden="true">D</span>');
   });
 });

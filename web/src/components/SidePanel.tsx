@@ -28,11 +28,12 @@ import {
   type PanelTab,
 } from "../lib/sidePanel";
 import { Details } from "./panel/Details";
+import { ThreadsTab } from "./threads/ThreadsTab";
 import { Button, COLUMNS_QUERY, Sheet, Tabs, tabId, useMediaQuery, usePhone } from "./ui";
 
 // The Threads and Ask tabs' content, one marked line each: spec 15 replaces them (15-G the Threads line with its
 // ThreadsTab, 15-H the Ask line with its AskTab). Until a line holds content, its tab is not shown.
-const threadsTab: ((r: PanelRegistration) => ReactNode) | null = null; // [panel:threads]
+const threadsTab: ((r: PanelRegistration) => ReactNode) | null = (r) => <ThreadsTab scope={r.scope} targets={r.targets} lead={r.threadsLead} after={r.threadsAfter} transcript={r.transcript} />; // [panel:threads]
 const askTab: ((r: PanelRegistration) => ReactNode) | null = null; // [panel:ask]
 
 providePanelTabs({ threads: threadsTab !== null, ask: askTab !== null });
