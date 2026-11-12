@@ -1623,6 +1623,41 @@ export interface ApiToken {
   revoked_at: string | null;
 }
 
+/** One of the caller's passkeys (spec 26 §3.2): the public half signs requests; it never signs anyone in. */
+export interface Passkey {
+  id: number;
+  name: string;
+  /** `K7QM-2XPA-9RTD-HW4C`, as the server computed it; pages show the one they compute from a public key. */
+  fingerprint: string;
+  /** The authenticator may sync it (iCloud Keychain, Google Password Manager); false: this device only. */
+  backup_eligible: boolean;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+/** `POST /api/passkeys/options`: WebAuthn creation options in their JSON form (base64url strings). */
+export interface PasskeyCreationOptions {
+  challenge: string;
+  rp: { id: string; name: string };
+  user: { id: string; name: string; displayName: string };
+  pubKeyCredParams: { type: "public-key"; alg: number }[];
+  timeout: number;
+  authenticatorSelection: { residentKey: "preferred"; userVerification: "required" };
+  attestation: "none";
+  excludeCredentials: { type: "public-key"; id: string }[];
+}
+
+/** A project member's key as other members (and a live run's machine) see it: public halves only. */
+export interface MemberPasskey {
+  fingerprint: string;
+  /** SPKI DER, base64url without padding. */
+  public_key: string;
+  /** COSE algorithm: -7 (ES256). */
+  alg: number;
+  name: string;
+  created_at: string;
+}
+
 export interface AdminStats {
   runs: number;
   blobs_bytes: number;
@@ -2195,6 +2230,15 @@ export const api = {
   createToken: (name: string, scope: ApiToken["scope"], project?: string | null) =>
     request<ApiToken & { token: string }>("POST", "/api/tokens", { name, scope, project: project || undefined }),
   revokeToken: (id: number) => request<void>("DELETE", `/api/tokens/${id}`),
+
+  /** Passkeys (spec 26 §3.2): a browser session only. `createPasskey` takes the registration's `toJSON()`. */
+  passkeyOptions: () => request<PasskeyCreationOptions>("POST", "/api/passkeys/options", {}),
+  createPasskey: (name: string, response: unknown) => request<Passkey>("POST", "/api/passkeys", { name, response }),
+  passkeys: () => get<{ items: Passkey[] }>("/api/passkeys"),
+  removePasskey: (id: number) => request<void>("DELETE", `/api/passkeys/${id}`),
+  /** `login`'s unrevoked keys, for a member of `project`; 404 when `login` is not a member. */
+  memberPasskeys: (login: string, project: string) =>
+    get<{ items: MemberPasskey[] }>(`/api/users/${enc(login)}/passkeys`, { project }),
 
   /** The apps the user connected over OAuth (MCP clients), newest first. */
   grants: () => get<{ items: OAuthGrant[] }>("/api/oauth/grants"),
