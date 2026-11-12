@@ -844,6 +844,29 @@ def test_a_429_waits_for_retry_after(monkeypatch: pytest.MonkeyPatch) -> None:
     assert seen[1] - seen[0] >= 0.19
 
 
+def test_a_507_is_the_quota_whatever_its_detail_says(capfd: pytest.CaptureFixture[str]) -> None:
+    import httpx
+
+    seen: list[str] = []
+    queue = sender.Sender("http://127.0.0.1:9", SLUG, KEY)
+    queue._client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda request: (seen.append(request.url.path), httpx.Response(507, text="Insufficient Storage"))[
+                1
+            ]
+        ),
+        base_url="http://127.0.0.1:9",
+    )
+    a, b = ("a.eval", "s1", 1), ("a.eval", "s2", 1)
+    queue._send_lines([sender.Line(a, b"{}"), sender.Line(b, b"{}")])
+    assert seen == [f"/api/live-runs/{SLUG}/events"]  # not retried, nor split by sample
+    assert queue.off and queue.dropped == set()
+    queue._send([sender.State(a, sender._state(a, "done")), sender.Line(a, b"{}")])
+    assert len(seen) == 1  # nothing more is sent
+    [warning] = cosmos_lines(capfd.readouterr().err)
+    assert "over its storage quota" in warning and "upload at the end will be refused" in warning
+
+
 def mock_sender(seen: list[tuple[str, Any]]) -> sender.Sender:
     """A sender, not started, whose client answers 200 and records each request's path and JSON."""
     import httpx
@@ -989,6 +1012,44 @@ def test_end_to_end_the_server_stores_what_the_log_holds_and_the_upload_adopts_i
     for text in (out, err, caplog.text):
         assert key not in text and key[-32:] not in text
         assert uploader_token not in text
+
+
+def test_the_servers_quota_refusal_ends_the_runs_stream_once(
+    uploader_client: Any,
+    client: Any,
+    db: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The server's own 507 (`POST …/events` past the project's quota) is an answer, not an outage: one
+    request, the run's stream ends with one warning line, and nothing more is sent."""
+    from sqlalchemy import update
+
+    from cosmos.models import Project
+
+    monkeypatch.setattr(sender, "BACKOFF_SECONDS", (0.0, 0.0))
+    opened = uploader_client.post("/api/live-runs", json={"manifest": {"name": "live one"}})
+    assert opened.status_code == 201, opened.text
+    run = opened.json()
+    db.execute(update(Project).values(quota_bytes=10))
+    db.commit()
+    seen: list[str] = []
+    client.headers["Authorization"] = f"Bearer {run['run_key']}"
+    client.event_hooks["request"] = [lambda request: seen.append(request.url.path.rsplit("/", 1)[-1])]
+    queue = sender.Sender("http://testserver", run["run_slug"], run["run_key"])
+    queue._client = client
+    a, b = ("a.eval", "s1", 1), ("a.eval", "s2", 1)
+    lines = [
+        sender.Line(name, json.dumps({"sample": list(name), "seq": 1, "event": {"event": "info"}}).encode())
+        for name in (a, b)
+    ]
+    queue._send([sender.State(a, sender._state(a, "running", task="t")), *lines])
+    queue._send([sender.State(a, sender._state(a, "done")), sender.Line(b, lines[1].data)])
+    assert seen == ["samples", "events"]
+    assert queue.off
+    [warning] = cosmos_lines(capfd.readouterr().err)
+    assert "over its storage quota" in warning and "HTTP 507" in warning
+    assert "cannot reach" not in warning and run["run_key"] not in warning
 
 
 @pytest.fixture

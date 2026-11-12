@@ -58,7 +58,8 @@ never a server dependency. `tests/test_distribution.py` covers it.
   A background task sends a batch every 2 seconds or 500 events. When the queue is full, cosmos is down,
   or a request takes longer than 10 seconds, that sample's stream is dropped with one warning line; the
   eval continues and the sample is complete after the final upload. No retry storm: 3 tries with backoff,
-  then the run's stream is off until the next sample.
+  then the run's stream is off until the next sample. A quota refusal (507) is an answer, not an outage: it
+  is not retried and ends the run's stream with one warning line.
 - **Messages once.** A model event repeats the whole conversation in its input. Each message and tool
   definition travels once per sample; later ones are references (§2.1).
 - **Scan first.** Each event's JSON text is scanned (`cosmos.scan.scan_text`) before it is queued; a hit

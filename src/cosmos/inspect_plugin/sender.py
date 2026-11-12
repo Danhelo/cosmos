@@ -13,7 +13,8 @@ at once. Requests are paced to at most BURST + RATE_PER_MINUTE in any minute, un
 (COSMOS_LIVE_RATE_PER_MINUTE's default). A request has 10 seconds and 3 tries with backoff (a 429 waits
 for its Retry-After); then the stream of every sample in it is dropped with one warning line, and the eval goes
 on: the final upload carries those samples whole. 409, 413 and 422 are not retried: they end the stream of the
-sample they name (a 409 that says the run is not running ends the run's stream).
+sample they name (a 409 that says the run is not running ends the run's stream). Nor is 507, the project over
+its storage quota: an answer, not an outage, that ends the run's stream with one warning line.
 
 The hooks never wait for the thread, except at the run's end (and at exit): the last flush and `POST …/end`
 together wait at most END_SECONDS, and every request and backoff of the thread gives up at that deadline, so a
@@ -56,6 +57,8 @@ TIMEOUT_SECONDS = 10.0
 TRIES = 3
 BACKOFF_SECONDS = (1.0, 2.0)
 MAX_RETRY_AFTER = 60.0
+QUOTA_STATUS = 507
+"""The server's answer for a project over its storage quota: not retried, it ends the run's stream."""
 RATE_PER_MINUTE = 90
 BURST = 10
 """The sender's own pace (a token bucket): what the server allows a key by default is 120 in any minute."""
@@ -412,6 +415,12 @@ class Sender:
         if status == 413 and f"run {self.slug}" in detail:
             self.stop_run(f"the server ended this run's live stream (HTTP 413: {detail}); the eval goes on")
             return
+        if status == QUOTA_STATUS:  # an answer, not an outage: the status decides, not the detail's wording
+            self.stop_run(
+                f"the project is over its storage quota on {self.url} (HTTP 507); this run's live stream ends "
+                "and the eval goes on, but the upload at the end will be refused too unless space is freed"
+            )
+            return
         # 409, 413, 422 and the rest: the server refused what it was given for these samples
         self.drop(
             names,
@@ -430,7 +439,7 @@ class Sender:
 
     def _post(self, path: str, **kwargs: Any) -> _Answer:
         """POST with up to TRIES tries: a network error, a timeout or a 5xx is tried again after a backoff,
-        a 429 after its Retry-After; any other answer is returned as it is."""
+        a 429 after its Retry-After; any other answer is returned as it is, a 507 (the quota) too."""
         assert self._client is not None
         problem = ""
         for attempt in range(TRIES):
@@ -449,7 +458,7 @@ class Sender:
                 if response.status_code == 429:
                     problem = "HTTP 429"
                     wait = _retry_after(response, wait)
-                elif response.status_code >= 500:
+                elif response.status_code >= 500 and response.status_code != QUOTA_STATUS:
                     problem = f"HTTP {response.status_code}"
                 else:
                     return _Answer(response)

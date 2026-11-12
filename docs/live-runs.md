@@ -72,6 +72,10 @@ Nothing changes for the eval. The plugin never blocks it and never raises into i
   with one warning line. Samples that start later try again.
 - If too much waits to be sent (10,000 events or 64 MB), the stream of the sample whose event does not fit
   ends, with one warning line.
+- If the project is over its storage quota, cosmos refuses the events with HTTP 507. That is an answer, not
+  an outage: it is not tried again. The run's stream ends with one warning line, nothing more is sent, and the
+  eval goes on. The upload at the end will be refused for the same reason unless space is freed first (delete
+  runs, or ask an admin to raise the quota).
 - The plugin never waits for cosmos at a sample's or a task's end. At the run's end it waits at most 10
   seconds in all for what is queued and for telling cosmos the run ended.
 

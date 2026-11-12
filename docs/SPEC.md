@@ -4337,7 +4337,9 @@ default 120 in any minute (`COSMOS_LIVE_RATE_PER_MINUTE`; processes that join on
 paced together, and a 429 then waits for its `Retry-After`). A request has 10 seconds and 3 tries (backoff 1 s, 2 s; a 429 waits for its `Retry-After`, at most
 60 s), then the stream of every sample in it is dropped with one warning line. 409 that says the run is not
 running (or that live runs are off), 401 and 403 end the run's stream; 413 and 422 for one sample end its
-stream (for a body of several samples, each sample's events are sent again on their own first); nothing of
+stream (for a body of several samples, each sample's events are sent again on their own first); 507 (the
+project over its storage quota; the status decides, not the detail's wording) ends the run's stream with one
+warning line that says so and that the upload at the end will be refused too unless space is freed; nothing of
 those is retried. Hooks never wait for the network: a sample's end and a task's end only queue (the state goes
 with the next batch). The one wait is at the run's end (`on_run_end`, `on_eval_set_end`, or exit): the last
 flush and `POST …/end` together take at most 10 seconds, in a worker thread, and every request and backoff of
