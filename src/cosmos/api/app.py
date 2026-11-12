@@ -18,6 +18,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from cosmos import MIN_CLI_VERSION, __version__, feedback, notifications, page_style, site_secrets
 from cosmos.agents import notify as agent_notify
+from cosmos.api.passkeys import ENROL_PER_HOUR
 from cosmos.api.previews import anonymous_head_tags, head_tags, render_index
 from cosmos.api.shared import limit_rate
 from cosmos.auth import CurrentUser
@@ -37,6 +38,7 @@ ROUTERS = (
     "tokens",
     "uploads",
     "live_runs",
+    "passkeys",
     "admin",
     "projects",
     "runs",
@@ -289,6 +291,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.fetch_host_limiter = RateLimiter(FETCHES_PER_HOST, 3600)
     app.state.share_limiter = ShareRateLimiter(settings.share_rate_per_minute)
     app.state.live_limiter = RateLimiter(settings.live_rate_per_minute, 60)
+    app.state.passkey_limiter = RateLimiter(ENROL_PER_HOUR, 3600)
     app.state.share_views = ViewCounter()
     redact_access_logs()
     quiet_http_clients()
