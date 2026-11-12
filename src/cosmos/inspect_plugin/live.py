@@ -244,7 +244,11 @@ class Live:
                 assert settings.slug is not None and settings.key is not None
                 self.sender = self._start(settings.url, settings.slug, settings.key)
                 return self.sender
-            opened = self._open(settings, samples_total)
+            try:
+                opened = self._open(settings, samples_total)
+            except Exception as exc:  # noqa: BLE001 - e.g. an unreadable manifest.json: no stream, the eval goes on
+                warn(f"cannot open a live run ({exc.__class__.__name__}: {exc}); not streaming")
+                opened = None
             if opened is None:
                 self.failed = True
                 return None
