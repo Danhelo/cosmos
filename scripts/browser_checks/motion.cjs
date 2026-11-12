@@ -81,6 +81,8 @@ function recorder() {
     const cls = typeof el.className === "string" ? el.className : (el.getAttribute && el.getAttribute("class")) || "";
     return `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${cls.trim() ? `.${cls.trim().split(/\s+/).slice(0, 4).join(".")}` : ""}${pseudo || ""}`;
   };
+  // every class of the target, for matching (describe keeps the first four, for reading)
+  const classes = (el) => (el && el.classList ? [...el.classList].map((c) => `.${c}`).join("") : "");
   const log = { events: [], views: 0, shifts: [] };
   window.__motion = log;
   window.__describe = describe;
@@ -89,7 +91,7 @@ function recorder() {
     "animationstart",
     (e) => {
       const s = getComputedStyle(e.target, e.pseudoElement || null);
-      log.events.push({ kind: "animation", name: e.animationName, duration: pick(s.animationDuration, s.animationName, e.animationName), delay: pick(s.animationDelay, s.animationName, e.animationName), target: describe(e.target, e.pseudoElement), at: performance.now(), switching: switching() });
+      log.events.push({ kind: "animation", name: e.animationName, duration: pick(s.animationDuration, s.animationName, e.animationName), delay: pick(s.animationDelay, s.animationName, e.animationName), target: describe(e.target, e.pseudoElement), classes: classes(e.target), at: performance.now(), switching: switching() });
     },
     true,
   );
@@ -97,7 +99,7 @@ function recorder() {
     "transitionrun",
     (e) => {
       const s = getComputedStyle(e.target, e.pseudoElement || null);
-      log.events.push({ kind: "transition", name: e.propertyName, duration: pick(s.transitionDuration, s.transitionProperty, e.propertyName), target: describe(e.target, e.pseudoElement), at: performance.now(), switching: switching() });
+      log.events.push({ kind: "transition", name: e.propertyName, duration: pick(s.transitionDuration, s.transitionProperty, e.propertyName), target: describe(e.target, e.pseudoElement), classes: classes(e.target), at: performance.now(), switching: switching() });
     },
     true,
   );
@@ -220,13 +222,15 @@ async function still(page, f, label, url, selector, mock) {
   if (loaded.length) f.problem(where, `load: ${loaded.map((e) => `${e.kind} ${e.name} ${e.duration}ms on ${e.target}`).slice(0, 4).join(", ")}`);
   await stillStep(page, f, where, "settled", async () => undefined);
 
-  // the palette: ⌘K opens it, Escape closes it
+  // the palette: ⌘K opens it, Escape closes it (a first ⌘K finds out whether it is there; it is closed again so
+  // that the step itself opens it and its opening is what is measured)
+  const palette = (want) => !!document.querySelector("dialog.palette[open]") === want;
   await page.keyboard.press("ControlOrMeta+k");
-  if (await reached(page, () => !!document.querySelector("dialog.palette[open]"), undefined, PRESENT_MS)) {
+  if (await reached(page, palette, true, PRESENT_MS)) {
     await page.keyboard.press("Escape");
-    await page.keyboard.press("ControlOrMeta+k");
-    await stillStep(page, f, where, "palette open", async () => undefined, () => !!document.querySelector("dialog.palette[open]"));
-    await stillStep(page, f, where, "palette closed", () => page.keyboard.press("Escape"), () => !document.querySelector("dialog.palette[open]"));
+    await reached(page, palette, false);
+    await stillStep(page, f, where, "palette open", () => page.keyboard.press("ControlOrMeta+k"), palette, true);
+    await stillStep(page, f, where, "palette closed", () => page.keyboard.press("Escape"), palette, false);
   } else {
     f.missing("palette", where, "⌘K opens no dialog.palette");
   }
@@ -244,13 +248,17 @@ async function still(page, f, label, url, selector, mock) {
     await stillStep(page, f, where, "menu closed", () => page.keyboard.press("Escape"), menu, false);
   }
 
-  // the side panel: ⌘J opens and closes it (a sheet on phones)
-  const panel = () => !!document.querySelector("aside.side-panel:not([data-closing]), dialog.panel-sheet[open]");
+  // the side panel: ⌘J opens and closes it (a sheet on phones); found and closed again as the palette is
+  const panel = (want) => !!document.querySelector("aside.side-panel:not([data-closing]), dialog.panel-sheet[open]") === want;
+  const closePanel = () => page.keyboard.press(page.viewportSize().width <= 720 ? "Escape" : "ControlOrMeta+j");
   await blur(page);
   await page.keyboard.press("ControlOrMeta+j");
-  if (await reached(page, panel, undefined, PRESENT_MS)) {
-    await stillStep(page, f, where, "panel open", async () => undefined, panel);
-    await stillStep(page, f, where, "panel closed", () => page.keyboard.press(page.viewportSize().width <= 720 ? "Escape" : "ControlOrMeta+j"), () => !document.querySelector("aside.side-panel:not([data-closing]), dialog.panel-sheet[open]"));
+  if (await reached(page, panel, true, PRESENT_MS)) {
+    await closePanel();
+    await reached(page, panel, false);
+    await blur(page);
+    await stillStep(page, f, where, "panel open", () => page.keyboard.press("ControlOrMeta+j"), panel, true);
+    await stillStep(page, f, where, "panel closed", closePanel, panel, false);
   } else {
     f.missing("panel", where, "⌘J opens no side panel");
   }
@@ -338,7 +346,7 @@ async function atRest(page, f, label, url, selector) {
 // ------------------------------------------------------------------ part 3: the movements
 
 /** The events of `log` named `name` on targets matching `re`. */
-const named = (log, name, re) => log.events.filter((e) => e.name === name && (!re || re.test(e.target)));
+const named = (log, name, re) => log.events.filter((e) => e.name === name && (!re || re.test(e.target) || re.test(e.classes)));
 
 async function movements(page, f, pages, mock) {
   const where = "movements";
@@ -362,7 +370,7 @@ async function movements(page, f, pages, mock) {
       continue;
     }
     await page.waitForTimeout(300);
-    const arrived = named(await logOf(page), "rise-in", /\barrive\b/);
+    const arrived = named(await logOf(page), "rise-in", /\.arrive(?![\w-])/);
     if (!(await page.locator(".arrive").count())) {
       f.missing(key, where, `${label}: no .arrive on the page`);
       continue;
@@ -374,7 +382,7 @@ async function movements(page, f, pages, mock) {
       await visible(page, "[role=tab][aria-selected=true]").focus();
       await page.keyboard.press("ArrowRight");
       await page.waitForTimeout(400);
-      const again = named(await logOf(page), "rise-in", /\barrive\b/);
+      const again = named(await logOf(page), "rise-in", /\.arrive(?![\w-])/);
       if (again.length) f.problem(where, `${label}: a tab switch replays the arrival on ${again.map((e) => e.target).join(", ")}`);
     }
   }
