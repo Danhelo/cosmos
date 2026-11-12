@@ -118,14 +118,18 @@ def _quote(text: str) -> str:
 
 def mention_prompt(item: dict[str, Any]) -> str:
     """The task: who asked what, where, and what the thread said before (an inbox item, as `/api/agent/inbox`
-    and the `inbox` tool return it)."""
+    and the `inbox` tool return it). A private question says so, and who asked it."""
     comment = item.get("comment") or {}
-    lines = [
-        f"{_who(comment.get('author'))} mentioned you in the thread on {_anchor(item)}",
-        "",
-        "Their comment:",
-        _quote(str(comment.get("body", ""))),
-    ]
+    ask = item.get("ask")
+    if isinstance(ask, dict):  # a private question (spec 15 §4.11): its asker alone reads the answer
+        context = ask.get("context") or {}
+        first = (
+            f"This is a private question from {_who(comment.get('author'))}, asked on {context.get('label')} "
+            f"({context.get('url')}). Answer only them."
+        )
+    else:
+        first = f"{_who(comment.get('author'))} mentioned you in the thread on {_anchor(item)}"
+    lines = [first, "", "Their comment:", _quote(str(comment.get("body", "")))]
     history = item.get("history") or []
     if history:
         lines += ["", "Earlier in the thread (oldest first):"]

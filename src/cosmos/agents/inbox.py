@@ -23,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, joinedload
 
+from cosmos import asks
 from cosmos.agents import mentions, steps
 from cosmos.agents.notify import Notification, notify
 from cosmos.agents.service import (
@@ -86,9 +87,25 @@ def _from(comment: Comment) -> dict[str, Any]:
 
 def item_json(db: Session, settings: Settings, mention: Mention) -> dict[str, Any]:
     """An inbox item: the comment that mentions the agent, its thread (with its page), the run, sample,
-    branch and message it is on, who wrote it, and the thread's earlier comments."""
+    branch and message it is on, who wrote it, and the thread's earlier comments. In a private ask (spec 15
+    §4.11) the thread's page is the ask's, the place is what it is about, and `ask` says so (null otherwise)."""
     comment = mention.comment
     run = db.get(Run, comment.run_id) if comment.run_id is not None else None
+    ask = steps.ask_of(db, comment) if comment.target_type == "ask" else None
+    if ask is not None:
+        url = asks.ask_url(settings, ask)
+        place = asks.context_place(db, ask)
+        about = {
+            "id": ask.id,
+            "context": {**asks.context_json(db, ask), "url": settings.public_url + ask.context_url},
+        }
+    else:
+        url = comments_api.thread_url(settings, comment.target_type, comment.target_id)
+        place = {
+            "run": run.slug if run is not None else None,
+            **_anchor(comment.target_type, comment.target_id),
+        }
+        about = None
     earlier = list(
         db.scalars(
             select(Comment)
@@ -119,11 +136,11 @@ def item_json(db: Session, settings: Settings, mention: Mention) -> dict[str, An
         "thread": {
             "target_type": comment.target_type,
             "target_id": comment.target_id,
-            "url": comments_api.thread_url(settings, comment.target_type, comment.target_id),
+            "url": url,
             "project": mention.agent.project.slug,
         },
-        "run": run.slug if run is not None else None,
-        **_anchor(comment.target_type, comment.target_id),
+        **place,
+        "ask": about,
         "from": _from(comment),
         "history": [
             {
@@ -280,6 +297,7 @@ def reply(
             parent_id=comment.id,
             answering_depth=mention.depth,
             commit=False,
+            ask=steps.ask_of(db, comment) if comment.target_type == "ask" else None,
         )
     except HTTPException as exc:  # the thread is gone (404), or full of agent comments (429), ...
         db.rollback()
@@ -296,6 +314,12 @@ def reply(
         output_tokens=counted.get("output_tokens") or 0,
     )
     if comment.author_id is not None:
+        ask = steps.ask_of(db, comment) if comment.target_type == "ask" else None
+        if ask is not None:  # a private question: only its asker hears of the answer, at the ask's page
+            where, url = "your private question", asks.ask_url(settings, ask)
+        else:
+            where = "you on " + comments_api.thread_label(comment.target_type, comment.target_id)
+            url = comments_api.thread_url(settings, comment.target_type, comment.target_id)
         notify(
             db,
             Notification(
@@ -304,9 +328,8 @@ def reply(
                 project_id=comment.project_id,
                 comment_id=posted["id"],
                 actor={"kind": "agent", "handle": agent.handle, "owner": agent.owner.login},
-                text=f"@{agent.handle} answered you on "
-                + comments_api.thread_label(comment.target_type, comment.target_id),
-                url=comments_api.thread_url(settings, comment.target_type, comment.target_id),
+                text=f"@{agent.handle} answered {where}",
+                url=url,
                 extra={
                     "mention_id": mention.id,
                     "target_type": comment.target_type,

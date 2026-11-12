@@ -1,0 +1,466 @@
+"""Asks (spec 15 §4.5, §4.6, §4.11, §4.12): a person's private conversation with an agent about one place.
+
+The world is test_agents.py's team: vera (viewer) asks uli's bridge agent `runner` about the first project's
+run; pat is the project's admin, ada a site admin, bob a member of another project only.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from mcp import ClientSession
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+from test_agents import Team, _mcp, _result, bare_run
+from test_home import add_audit, add_study
+
+from cosmos.agents import prompt
+from cosmos.config import Settings
+from cosmos.models import (
+    AgentStep,
+    Ask,
+    Branch,
+    Comment,
+    LiveStream,
+    Mention,
+    Notification,
+    Run,
+    Sample,
+    ThreadState,
+    User,
+)
+
+SECRET = "sk-ant-api03-" + "Zq7" * 15
+
+
+@pytest.fixture
+def team(
+    app: FastAPI, settings: Settings, db: Session, new_client: Callable[..., TestClient]
+) -> Iterator[Team]:
+    admin = new_client("ada", "admin")
+    assert admin.post("/api/projects", json={"slug": "beta", "name": "Beta"}).status_code == 201
+    team = Team(
+        app=app,
+        settings=settings,
+        db=db,
+        uli=new_client("uli", "uploader"),
+        vera=new_client("vera", "viewer"),
+        pat=new_client("pat", "admin", "default"),
+        bob=new_client("bob", "uploader", "beta"),
+        run=bare_run(db, "run-a"),
+        beta_run=bare_run(db, "run-b", "beta"),
+        clients=[admin],
+    )
+    yield team
+    for client in team.clients:
+        client.close()
+
+
+def runner(team: Team, handle: str = "runner") -> TestClient:
+    """A bridge agent of uli's, as its token's client."""
+    _, token = team.make_agent(handle)
+    assert token is not None
+    return team.agent_client(token)
+
+
+def ask(team: Team, body: str = "Is this run fine?", client: TestClient | None = None, **fields: Any):
+    payload = {
+        "project": "default",
+        "agent": "runner",
+        "context_type": "run",
+        "context_id": team.run,
+        "context_url": f"/runs/{team.run}?tab=samples#top",
+        "body": body,
+        **fields,
+    }
+    return (client or team.vera).post("/api/asks", json=payload)
+
+
+def started(team: Team, body: str = "Is this run fine?") -> dict[str, Any]:
+    response = ask(team, body)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def answer(team: Team, agent: TestClient, body: str = "Yes, it is.") -> dict[str, Any]:
+    (item,) = agent.get("/api/agent/inbox").json()["items"]
+    response = agent.post(f"/api/agent/mentions/{item['id']}/reply", json={"body": body})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def user_id(team: Team, login: str) -> int:
+    found = team.db.scalar(select(User.id).where(User.login == login))
+    assert found is not None
+    return found
+
+
+def notes(team: Team, login: str) -> list[Notification]:
+    team.db.expire_all()
+    return list(team.db.scalars(select(Notification).where(Notification.user_id == user_id(team, login))))
+
+
+def sample(team: Team) -> int:
+    """A sample of the run, with a branch."""
+    run_id = team.db.scalar(select(Run.id).where(Run.slug == team.run))
+    row = Sample(run_id=run_id, scenario="release", condition="l1", epoch=1, sample_id="s1")
+    team.db.add(row)
+    team.db.flush()
+    team.db.add(Branch(sample_id=row.id, branch_key="branch-1", idx=0))
+    team.db.commit()
+    return row.id
+
+
+# --- asking ---------------------------------------------------------------------------------
+
+
+def test_an_ask_is_a_private_comment_and_a_mention_of_its_agent(team: Team):
+    agent = runner(team)
+    convo = started(team, "Is this run fine? cc @uli @helper")
+    ask_row, (question,) = convo["ask"], convo["comments"]
+    assert ask_row["project"] == "default" and ask_row["moved"] is None
+    assert ask_row["agent"] == {
+        "handle": "runner",
+        "display_name": ask_row["agent"]["display_name"],
+        "avatar_url": None,
+        "runner": "bridge",
+        "owner": "uli",
+    }
+    assert ask_row["context"] == {
+        "type": "run",
+        "id": team.run,
+        "url": f"/runs/{team.run}?tab=samples#top",
+        "label": team.run,
+    }
+    assert (question["target_type"], question["target_id"]) == ("ask", str(ask_row["id"]))
+    assert question["mentions"] == []  # its @handles stay text
+    (state,) = question["mention_states"]
+    assert state["handle"] == "runner" and state["status"] == "pending" and state["private"] is True
+    team.db.expire_all()
+    comment = team.db.get(Comment, question["id"])
+    assert comment is not None and comment.ask_id == ask_row["id"]
+    assert comment.run_id is None and comment.study_id is None
+    assert notes(team, "uli") == []  # @uli in a question notifies nobody
+    # the agent's inbox item: the ask's page, the place it is about, and `ask`
+    (item,) = agent.get("/api/agent/inbox").json()["items"]
+    url = f"{team.settings.public_url}/runs/{team.run}?tab=samples&panel=ask&ask={ask_row['id']}#top"
+    assert item["thread"] == {
+        "target_type": "ask",
+        "target_id": str(ask_row["id"]),
+        "url": url,
+        "project": "default",
+    }
+    assert (item["run"], item["sample"], item["branch"], item["seq"], item["seq_to"]) == (
+        team.run,
+        None,
+        None,
+        None,
+        None,
+    )
+    assert item["ask"] == {
+        "id": ask_row["id"],
+        "context": {
+            **ask_row["context"],
+            "url": f"{team.settings.public_url}/runs/{team.run}?tab=samples#top",
+        },
+    }
+    text = prompt.mention_prompt(item)
+    assert text.startswith(
+        f"This is a private question from @vera, asked on {team.run} "
+        f"({team.settings.public_url}/runs/{team.run}?tab=samples#top). Answer only them.\n"
+    )
+    # a thread's item has no `ask`
+    team.comment(team.vera, "@runner and here?")
+    items = agent.get("/api/agent/inbox").json()["items"]
+    assert [i["ask"] for i in items] == [item["ask"], None]
+
+
+def test_an_inbox_item_carries_the_sample_the_ask_is_about(team: Team):
+    agent = runner(team)
+    sample_id = sample(team)
+    for kind, value, place in (
+        ("sample", str(sample_id), (sample_id, None, None, None)),
+        ("message", f"{sample_id}:branch-1:4", (sample_id, "branch-1", 4, None)),
+        ("range", f"{sample_id}:branch-1:9-3", (sample_id, "branch-1", 3, 9)),
+    ):
+        convo = ask(team, f"about {kind}", context_type=kind, context_id=value, context_url="/x").json()
+        assert convo["ask"]["context"]["id"] == value.replace("9-3", "3-9")
+        item = next(
+            i
+            for i in agent.get("/api/agent/inbox").json()["items"]
+            if i["thread"]["target_id"] == str(convo["ask"]["id"])
+        )
+        assert (item["run"], item["sample"], item["branch"], item["seq"], item["seq_to"]) == (
+            team.run,
+            *place,
+        )
+        assert agent.post(f"/api/agent/mentions/{item['id']}/ack", json={}).status_code == 200
+    labels = [a["context"]["label"] for a in team.vera.get("/api/asks?project=default").json()["items"]]
+    assert labels == ["#3–9", "#4", "release / l1 / epoch 1"]
+
+
+def test_asking_is_checked(team: Team):
+    runner(team)
+    team.make_agent("off")
+    assert team.uli.patch("/api/projects/default/agents/off", json={"disabled": True}).status_code == 200
+    refused = {
+        "unknown agent": ({"agent": "nobody"}, 422),
+        "switched off": ({"agent": "off"}, 422),
+        "a full URL": ({"context_url": "https://evil.example/x"}, 422),
+        "a protocol-relative URL": ({"context_url": "//evil.example/x"}, 422),
+        "a backslash": ({"context_url": "/\\evil.example"}, 422),
+        "a secret in the URL": ({"context_url": f"/runs/x?k={SECRET}"}, 422),
+        "a secret in the body": ({"body": f"my key is {SECRET}"}, 422),
+        "an unknown context": ({"context_type": "planet"}, 422),
+        "another project's run": ({"context_id": team.beta_run}, 404),
+        "a run that does not exist": ({"context_id": "nope"}, 404),
+        "another project": ({"context_type": "project", "context_id": "beta"}, 404),
+    }
+    for why, (fields, status) in refused.items():
+        response = ask(team, **fields)
+        assert response.status_code == status, (why, response.text)
+        assert SECRET not in response.text
+    assert ask(team, client=team.bob).status_code == 404  # bob cannot open the project
+    project = ask(team, context_type="project", context_id="default", context_url="/p/default")
+    assert project.status_code == 201
+    assert project.json()["ask"]["context"]["label"] == "this project"
+    team.db.expire_all()
+    assert team.db.scalar(select(func.count()).select_from(Ask)) == 1
+
+
+def test_a_follow_up_waits_for_the_answer(team: Team):
+    agent = runner(team)
+    convo = started(team)
+    ask_id = convo["ask"]["id"]
+    busy = team.vera.post(f"/api/asks/{ask_id}/messages", json={"body": "And?"})
+    assert busy.status_code == 409 and busy.json()["detail"] == "wait for the answer, or stop it"
+    listed = team.vera.get("/api/asks", params={"project": "default"}).json()["items"]
+    assert [(a["id"], a["open"], a["first"]["body"]) for a in listed] == [(ask_id, True, "Is this run fine?")]
+    reply = answer(team, agent)
+    assert reply["target_type"] == "ask" and reply["parent_id"] == convo["comments"][0]["id"]
+    more = team.vera.post(f"/api/asks/{ask_id}/messages", json={"body": "Which sample first?"})
+    assert more.status_code == 201, more.text
+    assert more.json()["mention_states"][0]["status"] == "pending"
+    whole = team.vera.get(f"/api/asks/{ask_id}").json()
+    assert [c["body"] for c in whole["comments"]] == [
+        "Is this run fine?",
+        "Yes, it is.",
+        "Which sample first?",
+    ]
+    assert whole["comments"][1]["turn"] is not None
+    context = team.vera.get(
+        "/api/asks", params={"project": "default", "context_type": "run", "context_id": team.run}
+    ).json()["items"]
+    assert [a["id"] for a in context] == [ask_id] and context[0]["open"] is True
+    other = team.vera.get(
+        "/api/asks", params={"project": "default", "context_type": "run", "context_id": "zzz"}
+    ).json()
+    assert other == {"items": []}
+
+
+def test_an_answer_wakes_nobody_and_notifies_only_the_asker(team: Team):
+    agent = runner(team)
+    helper = runner(team, "helper")
+    convo = started(team)
+    reply = answer(team, agent, "Ask @uli, or @helper, or @pat.")
+    assert reply["mentions"] == [] and reply["mention_states"] == []
+    assert helper.get("/api/agent/inbox").json()["items"] == []
+    for login in ("uli", "pat"):
+        assert notes(team, login) == []
+    (note,) = notes(team, "vera")
+    assert note.kind == "reply" and note.payload["comment_id"] == reply["id"]
+    assert note.payload["where"] == "a private question" and note.payload["mention_id"] is not None
+    assert note.url == f"/runs/{team.run}?tab=samples&panel=ask&ask={convo['ask']['id']}#top"
+
+
+# --- privacy --------------------------------------------------------------------------------
+
+
+def test_an_ask_is_404_to_everyone_but_its_asker(team: Team, new_client: Callable[..., TestClient]):
+    agent = runner(team)
+    convo = started(team)
+    ask_id, question_id = convo["ask"]["id"], convo["comments"][0]["id"]
+    answer(team, agent)
+    site_admin = new_client("ada", "admin")
+    for who in (team.uli, team.pat, site_admin, team.bob):
+        assert who.get(f"/api/asks/{ask_id}").status_code == 404
+        assert who.post(f"/api/asks/{ask_id}/messages", json={"body": "hi"}).status_code == 404
+        move = {"target_type": "run", "target_id": team.run}
+        assert who.post(f"/api/asks/{ask_id}/move", json=move).status_code == 404
+        assert who.delete(f"/api/asks/{ask_id}").status_code == 404
+        assert who.get(f"/api/live/ask/{ask_id}").status_code == 404
+    for who in (team.uli, team.pat):
+        assert who.get("/api/asks", params={"project": "default"}).json() == {"items": []}
+        assert who.get("/api/comments", params={"run": team.run}).json()["items"] == []
+        assert who.get("/api/threads", params={"project": "default"}).json()["items"] == []
+        (row,) = [r for r in who.get("/api/projects/default/mentions").json()["items"] if r["private"]]
+        assert row["comment"]["body"] is None and row["comment"]["author"] is None
+        assert row["thread"] == {"target_type": "ask", "target_id": None, "url": None}
+    # editing or deleting its comments goes through the ask, for its asker too
+    for who in (team.vera, team.pat):
+        assert who.patch(f"/api/comments/{question_id}", json={"body": "x"}).status_code == 404
+        assert who.delete(f"/api/comments/{question_id}").status_code == 404
+    assert team.vera.get(f"/api/live/ask/{ask_id}").status_code == 200
+    assert team.vera.get(f"/api/asks/{ask_id}").status_code == 200
+
+
+def test_the_comments_api_refuses_asks(team: Team):
+    runner(team)
+    ask_id = started(team)["ask"]["id"]
+    posted = team.vera.post(
+        "/api/comments", json={"target_type": "ask", "target_id": str(ask_id), "body": "sneaky"}
+    )
+    assert posted.status_code == 422
+    listed = team.vera.get("/api/comments", params={"target_type": "ask", "target_id": str(ask_id)})
+    assert listed.status_code == 422
+    assert (
+        posted.json()["detail"]
+        == listed.json()["detail"]
+        == ("post in an ask with POST /api/asks/{id}/messages")
+    )
+
+
+def test_mcp_tools_never_read_or_write_an_ask(team: Team):
+    _, token = team.make_agent("runner")
+    assert token is not None
+    ask_id = started(team)["ask"]["id"]
+
+    async def script(session: ClientSession) -> dict[str, Any]:
+        target = {"target_type": "ask", "target_id": str(ask_id)}
+        return {
+            "list": _result(await session.call_tool("list_comments", target)),
+            "run": _result(await session.call_tool("list_comments", {"run": team.run})),
+            "post": _result(await session.call_tool("post_comment", {**target, "body": "hi"})),
+        }
+
+    out = _mcp(team.app, token, script)
+    assert "tool_error" in out["list"] and "tool_error" in out["post"]
+    assert out["run"]["items"] == []
+    team.db.expire_all()
+    assert team.db.scalar(select(func.count()).select_from(Comment)) == 1
+
+
+# --- moving and deleting --------------------------------------------------------------------
+
+
+def test_moving_publishes_the_ask_in_a_thread(team: Team):
+    agent = runner(team)
+    convo = started(team, "Is this run fine? @helper")
+    ask_id = convo["ask"]["id"]
+    target = {"target_type": "run", "target_id": team.run}
+    assert team.vera.post(f"/api/asks/{ask_id}/move", json=target).status_code == 409  # still open
+    answer(team, agent, "Yes. @uli")
+    first = team.comment(team.uli, "older thread")
+    assert team.uli.post("/api/threads/resolve", json=target).status_code == 200
+    team.db.expire_all()
+    mention_id = team.db.scalar(select(Mention.id))
+    team.db.add(
+        AgentStep(
+            mention_id=mention_id, idx=1, key="t1", kind="tool", source="runner", label="Look", status="done"
+        )
+    )
+    team.db.commit()
+    for bad, status in (
+        ({"target_type": "ask", "target_id": str(ask_id)}, 422),
+        ({"target_type": "run", "target_id": team.beta_run}, 404),
+        ({"target_type": "run", "target_id": "nope"}, 404),
+    ):
+        assert team.vera.post(f"/api/asks/{ask_id}/move", json=bad).status_code == status
+    moved = team.vera.post(f"/api/asks/{ask_id}/move", json=target)
+    assert moved.status_code == 200, moved.text
+    thread = moved.json()["thread"]
+    assert (thread["target_type"], thread["target_id"]) == ("run", team.run)
+    assert thread["url"].startswith(f"{team.settings.public_url}/runs/{team.run}")
+    # everyone sees its turns in the thread now, which reopened; nobody was woken or told
+    items = team.pat.get("/api/comments", params={"run": team.run}).json()["items"]
+    assert [c["body"] for c in items] == ["Is this run fine? @helper", "Yes. @uli", "older thread"]
+    assert all(c["thread_status"] == "open" for c in items)
+    assert items[0]["mention_states"][0]["status"] == "answered"
+    assert items[0]["mention_states"][0]["private"] is False
+    team.db.expire_all()
+    state = team.db.scalar(select(ThreadState))
+    assert state is not None and state.status == "open"
+    assert team.db.scalar(select(func.count()).select_from(Mention)) == 1
+    assert team.db.scalar(select(func.count()).select_from(AgentStep)) == 1
+    assert notes(team, "uli") == [] and first["id"]
+    comments = team.db.scalars(select(Comment).where(Comment.ask_id == ask_id)).all()
+    assert {(c.target_type, c.run_id is not None) for c in comments} == {("run", True)}
+    row = team.db.get(Ask, ask_id)
+    assert row is not None and (row.moved_target_type, row.moved_target_id) == ("run", team.run)
+    stream = team.db.scalar(select(LiveStream).where(LiveStream.kind == "mention"))
+    assert stream is not None and stream.ask_id is None and stream.private_user_id is None
+    events = team.vera.get(f"/api/live/thread/run:{team.run}").json()["events"]
+    assert {"type": "comment", "id": items[0]["id"], "action": "moved"} in [e["data"] for e in events]
+    # the ask keeps its turns and says where they went; it takes nothing more
+    whole = team.vera.get(f"/api/asks/{ask_id}").json()
+    assert whole["ask"]["moved"]["target_type"] == "run" and len(whole["comments"]) == 2
+    for call in (
+        lambda: team.vera.post(f"/api/asks/{ask_id}/messages", json={"body": "more"}),
+        lambda: team.vera.post(f"/api/asks/{ask_id}/move", json=target),
+        lambda: team.vera.delete(f"/api/asks/{ask_id}"),
+    ):
+        response = call()
+        assert (
+            response.status_code == 409
+            and response.json()["detail"] == "this conversation is in a thread now"
+        )
+
+
+def test_deleting_removes_the_ask_and_everything_of_it(team: Team):
+    agent = runner(team)
+    convo = started(team)
+    ask_id = convo["ask"]["id"]
+    answer(team, agent)
+    assert team.vera.post(f"/api/asks/{ask_id}/messages", json={"body": "One more?"}).status_code == 201
+    team.db.expire_all()
+    mention_ids = list(team.db.scalars(select(Mention.id)))
+    team.db.add(
+        AgentStep(
+            mention_id=mention_ids[0],
+            idx=1,
+            key="t1",
+            kind="tool",
+            source="runner",
+            label="Look",
+            status="done",
+        )
+    )
+    team.db.commit()
+    assert len(notes(team, "vera")) == 1
+    assert team.vera.delete(f"/api/asks/{ask_id}").status_code == 204
+    team.db.expire_all()
+    for model in (Ask, Comment, Mention, AgentStep):
+        assert team.db.scalar(select(func.count()).select_from(model)) == 0, model
+    assert notes(team, "vera") == []
+    assert team.db.scalar(select(func.count()).select_from(LiveStream).where(LiveStream.kind == "ask")) == 0
+    assert team.vera.get(f"/api/asks/{ask_id}").status_code == 404
+    assert agent.get("/api/agent/inbox").json()["items"] == []  # the open follow-up was stopped and is gone
+
+
+# --- the veil -------------------------------------------------------------------------------
+
+
+def test_asks_about_a_study_wait_until_it_is_seen(team: Team):
+    runner(team)
+    study = add_study(team.db, "drift")
+    add_audit(team.db, study, claims=2)
+    contexts = (("study", study.slug), ("claim", f"{study.slug}:1"))
+    for kind, value in contexts:
+        response = ask(team, context_type=kind, context_id=value, context_url=f"/studies/{study.slug}")
+        assert response.status_code == 409
+        assert response.json() == {"detail": "shown after you see the study", "reason": "veiled"}
+    project = ask(team, context_type="project", context_id="default", context_url="/p/default")
+    assert project.status_code == 201
+    assert team.vera.post(f"/api/studies/{study.slug}/reveal").status_code == 200
+    for kind, value in contexts:
+        response = ask(team, context_type=kind, context_id=value, context_url=f"/studies/{study.slug}")
+        assert response.status_code == 201, response.text
+    labels = {
+        a["context"]["type"]: a["context"]["label"]
+        for a in team.vera.get("/api/asks?project=default").json()["items"]
+    }
+    assert labels == {"project": "this project", "study": "drift", "claim": "claim 1"}
