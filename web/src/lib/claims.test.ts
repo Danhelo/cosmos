@@ -100,6 +100,8 @@ describe("claims", () => {
     expect(rowNote({ ...base, kind: "existence", verdict: "lead", recount: null })).toBe("lead · existence claims are not counted · no answers");
     expect(rowNote({ ...base, kind: "other", verdict: "unchecked", recount: null })).toBe("unchecked · other claims are not counted · no answers");
     expect(rowNote({ ...base, kind: "no_difference", recount: rc(null, { reason: "read up to round 3: cosmos counts whole runs only" }) })).toBe("checked · read up to round 3: cosmos counts whole runs only · no answers");
+    // a comparison it could not finish keeps its sides' counts, but the note gives why
+    expect(rowNote({ ...base, kind: "no_difference", recount: rc(null, { ...sides, reason: "no complete runs on one side" }) })).toBe("checked · no complete runs on one side · no answers");
   });
 
   it("writes the kind line for every kind, identifiers in mono", () => {

@@ -79,9 +79,11 @@ function notCounted(claim: Pick<Claim, "kind" | "recount">): string {
   return claim.recount?.reason || "not recounted";
 }
 
-/** The recount on a claim row: "recount 0/2", "recount 15/20 against 8/20", or why there is none. */
+/** The recount on a claim row: "recount 0/2", "recount 15/20 against 8/20", or why there is none (a recount
+ * with a `reason` was not counted, even when it carries a side's counts). */
 export function recountNote(claim: Pick<Claim, "kind" | "recount">): string {
   const r = claim.recount;
+  if (r?.reason) return r.reason;
   if (r?.a && r.b) return `recount ${r.a.k}/${r.a.n} against ${r.b.k}/${r.b.n}`;
   if (r && r.k !== undefined && r.n !== undefined) return `recount ${r.k}/${r.n}`;
   return notCounted(claim);
