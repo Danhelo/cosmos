@@ -273,6 +273,8 @@ def reply(
         raise HTTPException(422, f"body: a reply is at most {MAX_REPLY} characters")
     label_text = (model_label or "").strip()[:100]
     via = (via or "").strip()[:60] or None
+    if any("\x00" in value for value in (text, label_text, via or "")):  # refused, the mention stays open
+        raise HTTPException(400, "holds a NUL character")
     mention = open_mention(db, agent, mention_id)
     for value in (text, label_text, via or ""):
         if (label := scan_text(value)) is not None:

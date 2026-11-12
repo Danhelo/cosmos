@@ -84,11 +84,13 @@ def _sample_id(value: str) -> int:
 
 
 def comment_text(body: str) -> str:
-    """The comment's text: 400 when it is empty, 422 when it holds a secret (it goes on into mentions,
-    emails, share links and what agents read)."""
+    """The comment's text: 400 when it is empty or holds a NUL character (a Postgres text value cannot hold
+    it), 422 when it holds a secret (it goes on into mentions, emails, share links and what agents read)."""
     text = body.strip()
     if not text:
         raise HTTPException(400, "comment body is empty")
+    if "\x00" in text:
+        raise HTTPException(400, "holds a NUL character")
     if (label := scan_text(text)) is not None:
         raise HTTPException(
             422, f"body: contains a secret matching pattern {label}; remove it and post again"

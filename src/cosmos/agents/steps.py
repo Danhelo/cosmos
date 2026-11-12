@@ -741,11 +741,15 @@ def thread_link(db: Session, settings: Settings, comment: Comment) -> dict[str, 
     return {"target_type": comment.target_type, "target_id": comment.target_id, "url": url, "label": label}
 
 
-def ask_link(comment: Comment) -> dict[str, Any]:
+def ask_link(db: Session, settings: Settings, comment: Comment) -> dict[str, Any]:
     """`{target_type, target_id, url, label}` of a private question, for its asker only. Its URL is
-    `cosmos.asks.ask_url` (spec 15 §4.11), which package 15-F adds: null until then, as in mention rows."""
+    `cosmos.asks.ask_url` (spec 15 §4.11); null if the ask row is gone."""
+    from cosmos.asks import ask_url
+
+    ask = ask_of(db, comment)
     target_id = str(comment.ask_id) if comment.ask_id is not None else comment.target_id
-    return {"target_type": "ask", "target_id": target_id, "url": None, "label": "a private question"}
+    url = ask_url(settings, ask) if ask is not None else None
+    return {"target_type": "ask", "target_id": target_id, "url": url, "label": "a private question"}
 
 
 def ask_of(db: Session, comment: Comment) -> Ask | None:

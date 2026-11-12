@@ -133,10 +133,10 @@ def mention_prompt(item: dict[str, Any]) -> str:
     ask = item.get("ask")
     if isinstance(ask, dict):  # a private question (spec 15 §4.11): its asker alone reads the answer
         context = ask.get("context") or {}
+        label = _inline(context.get("label"), MAX_LABEL).replace('"', "'")  # quoted: an uploaded name
         first = (
             f"This is a private question from {_who(comment.get('author'))}, asked on "
-            f"{_inline(context.get('label'), MAX_LABEL)} ({_inline(context.get('url'), MAX_LINK)}). "
-            "Answer only them."
+            f'"{label}" ({_inline(context.get("url"), MAX_LINK)}). Answer only them.'
         )
     else:
         first = f"{_who(comment.get('author'))} mentioned you in the thread on {_anchor(item)}"
