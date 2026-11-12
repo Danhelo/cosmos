@@ -453,16 +453,18 @@ function seen(slug: string): boolean {
   return studySeen(slug) ?? false;
 }
 
+/** The study a thread is on: a study's, a claim's, or a block's of a study's document (`study:{slug}:{path}#…`). */
 function studyOf(t: ThreadRef): string | null {
+  if (t.target_type === "block") return t.target_id.startsWith("study:") ? t.target_id.slice(6).split(/[#:]/)[0]! : null;
   return t.target_type === "study" ? t.target_id : t.target_type === "claim" ? t.target_id.split(":")[0]! : null;
 }
 
-/** Spec 15 §4.12: a study's own thread until seen; before that, a claim's until the viewer answered it. */
+/** Spec 15 §4.12: a study's own thread and a block's of its documents until seen; before that, a claim's until the viewer answered it. */
 function veiled(t: ThreadRef): boolean {
   const study = studyOf(t);
   if (!study) return false;
   if (seen(study)) return false;
-  if (t.target_type === "study") return true;
+  if (t.target_type === "study" || t.target_type === "block") return true;
   const idx = Number(t.target_id.split(":")[1]);
   return !studyClaims(study, false)?.items.find((c) => c.idx === idx)?.mine;
 }
@@ -480,7 +482,8 @@ function threadUrl(t: ThreadRef): string {
   const parts = t.target_id.split(":");
   let path = `/samples/${parts[0]}`;
   let fragment = "";
-  if (t.target_type === "run") path = `/runs/${t.target_id}`;
+  if (t.target_type === "block") [path, fragment] = blockRoute(t.target_id);
+  else if (t.target_type === "run") path = `/runs/${t.target_id}`;
   else if (t.target_type === "study") path = `/studies/${t.target_id}`;
   else if (t.target_type === "claim") [path, fragment] = [`/studies/${parts[0]}?tab=claims`, `#claim-${parts[1]}`];
   else if (t.target_type === "branch" || t.target_type === "message" || t.target_type === "range") {
@@ -489,6 +492,15 @@ function threadUrl(t: ThreadRef): string {
   }
   const panel = new URLSearchParams({ panel: "threads", thread: keyOf(t) }).toString();
   return `${SITE}${path}${path.includes("?") ? "&" : "?"}${panel}${fragment}`;
+}
+
+/** The server's `block_route`: a block's document route and its `#b-{anchor}`. */
+function blockRoute(target_id: string): [string, string] {
+  const [key, anchor] = target_id.split("#") as [string, string];
+  const [kind, slug, ...path] = key.split(":");
+  if (kind === "page") return [`/pages/${slug}`, `#b-${anchor}`];
+  if (kind === "run") return [`/runs/${encodeURIComponent(slug!)}/reports/${path.join(":")}`, `#b-${anchor}`];
+  return [`/studies/${encodeURIComponent(slug!)}?tab=writeup`, `#b-${anchor}`];
 }
 
 /** The server's `thread_label`. */
@@ -513,8 +525,14 @@ function threadLabel(t: ThreadRef): string {
       return `claim ${parts[1]} of ${studyName(parts[0]!)}`;
     case "ask":
       return "a private question";
-    case "block":
-      return t.target_id;
+    case "block": {
+      // the server's `block_name`: `{document} · {block kind}`
+      const [key, anchor] = t.target_id.split("#") as [string, string];
+      const [kind, rest, ...path] = key.split(":");
+      const file = path.join(":");
+      const title = kind === "page" ? `page ${rest}` : kind === "study" && file === "writeup.md" ? "Write-up" : file.split("/").pop();
+      return `${title} · ${anchor.split("-")[0] || "block"}`;
+    }
   }
 }
 

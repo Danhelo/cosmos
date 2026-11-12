@@ -190,13 +190,13 @@ export function fileState({
   return view.ready && run.ready ? "ready" : "loading";
 }
 
-/** What the page editor shows (spec 16 §2.6), by the server's rule for pages: a new page for uploaders and
- * admins of the project; an existing one for its author or a project admin (`can_edit`), once the study is seen.
- * `page`: the page itself (not seen yet, where its veil is; or past the blocks the server sends whole, which
- * an edit would cut); `not-found`: a role that may not write there. */
-export function editorState(role: Role | null, page?: Pick<PageDoc, "can_edit" | "seen" | "doc">): "editor" | "page" | "not-found" {
-  if (!page) return hasRole(role, "uploader") ? "editor" : "not-found";
-  if (!page.seen) return "page";
-  if (!page.can_edit) return "not-found";
-  return !page.doc || page.doc.total_blocks > page.doc.blocks.length ? "page" : "editor";
+/** What the page editor opens (spec 16 §2.6), by the server's rule for pages: the editor for a new page to
+ * uploaders and admins of the project, and for an existing one to its author or a project admin (`can_edit`) once
+ * the study is seen, when the server sent it whole. Else `away`: the page itself, or a new page's study or run (a
+ * role that may not write there, a page not seen yet, or one past the blocks the server sends whole, which an
+ * edit would cut). */
+export function editorState(role: Role | null, page?: Pick<PageDoc, "can_edit" | "seen" | "doc">): "editor" | "away" {
+  if (!page) return hasRole(role, "uploader") ? "editor" : "away";
+  if (!page.seen || !page.can_edit) return "away";
+  return !page.doc || page.doc.total_blocks > page.doc.blocks.length ? "away" : "editor";
 }

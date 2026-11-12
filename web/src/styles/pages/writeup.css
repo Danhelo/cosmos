@@ -665,10 +665,12 @@
   .report-image-facts {
     margin: 0;
   }
-  /* the action keeps the row's columns, so it stands under the image it downloads */
+  /* the action keeps the row's columns, so it stands under the image it downloads; where the row puts its
+     margin under the image, the empty column wraps away too */
   .report-image-actions {
     display: flex;
-    gap: var(--s-24);
+    flex-wrap: wrap;
+    gap: 0 var(--s-24);
     margin: var(--s-12) 0 0;
   }
   .report-image-actions::after {

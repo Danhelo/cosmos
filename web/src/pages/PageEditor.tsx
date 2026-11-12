@@ -2,8 +2,8 @@
 // it below 1100px) as spec 15's Markdown, without margin or checks. `/pages/new?study={slug}` or `?run={slug}`
 // adds a page; `/pages/:id/edit` edits one. ⌘Enter or Ctrl+Enter publishes. Leaving with unsaved text asks first:
 // Cancel, the browser's back and in-app navigation through the dialog, closing the tab through the browser's own
-// prompt. The draft lives in this component only. A role that may not write the page (the server's rule) gets the
-// not-found page, and a slug that names nothing is never asked for.
+// prompt. The draft lives in this component only. A role that may not write the page (the server's rule) opens the
+// page, or a new page's study or run, and a slug that names nothing is never asked for.
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { UNSAFE_NavigationContext, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, type PageCreate, type PageDoc } from "../api";
@@ -15,7 +15,7 @@ import { projectName, projectPath, roleIn } from "../lib/projects";
 import { editorState, isSlug } from "../lib/reports";
 import { noteParent, notePage } from "../lib/scope";
 import { blocksSource } from "../lib/writeup";
-import { ItemNotFound, NotFound } from "./NotFound";
+import { NotFound } from "./NotFound";
 
 /** The preview follows the text this long after typing stops. */
 const PREVIEW_MS = 200;
@@ -165,16 +165,6 @@ export function PageEditor() {
   return <AddPage key={`${kind}:${slug}`} kind={kind} slug={slug} />;
 }
 
-/** The editor's frame around the not-found page, for a role that may not write the page. */
-function MayNotWrite() {
-  useDocumentTitle("Not found");
-  return (
-    <div className="page page-editor-page">
-      <ItemNotFound title="Page not found" />
-    </div>
-  );
-}
-
 /** A new page: the study or run it goes on is read first, for its name and its project. */
 function AddPage({ kind, slug }: { kind: "study" | "run"; slug: string }) {
   const me = useMe();
@@ -192,14 +182,16 @@ function AddPage({ kind, slug }: { kind: "study" | "run"; slug: string }) {
       </div>
     );
   }
-  if (!of.data) {
+  // the role is read once the viewer is known, so the editor does not send them away while it loads
+  if (!of.data || !me) {
     return (
       <div className="page page-editor-page">
         <WriteupLoading />
       </div>
     );
   }
-  if (editorState(roleIn(me, of.data.project)) === "not-found") return <MayNotWrite />;
+  // a role that may not add a page here opens the study or run
+  if (editorState(roleIn(me, of.data.project)) === "away") return <Away to={targetPathOf({ kind, slug })} />;
   return <Editor target={{ kind, slug, name: of.data.name }} project={of.data.project} />;
 }
 
@@ -226,18 +218,21 @@ function EditExisting({ id }: { id: string }) {
       </div>
     );
   }
-  // a page not seen yet opens as the page (its veil), and so does one past the server's 5,000 blocks, which is
-  // not sent whole: editing it would cut it
-  const state = editorState(roleIn(me, page.data.project), page.data);
-  if (state === "not-found") return <MayNotWrite />;
-  if (state === "page") return <NotEditable page={page.data} />;
+  // a page the viewer may not edit (or has not seen yet) opens as the page, and so does one past the server's
+  // 5,000 blocks, which is not sent whole: editing it would cut it
+  if (editorState(roleIn(me, page.data.project), page.data) === "away") return <Away to={`/pages/${page.data.id}`} />;
   return <Editor key={id} target={page.data.target} page={page.data} />;
 }
 
-function NotEditable({ page }: { page: PageDoc }) {
+/** Where the editor does not open: the page itself, or a new page's study or run, in place of the editor. */
+function Away({ to }: { to: string }) {
   const navigate = useNavigate();
-  useEffect(() => navigate(`/pages/${page.id}`, { replace: true }), [navigate, page.id]);
+  useEffect(() => navigate(to, { replace: true }), [navigate, to]);
   return null;
+}
+
+function targetPathOf(target: Pick<Target, "kind" | "slug">): string {
+  return target.kind === "study" ? `/studies/${encodeURIComponent(target.slug)}` : `/runs/${encodeURIComponent(target.slug)}`;
 }
 
 /** The source of a page as it was saved: its blocks' Markdown at their lines (the server keeps the file's text). */
@@ -261,7 +256,7 @@ function Editor({ target, page, project = page?.project }: { target: Target; pag
   const leave = useLeaveGuard(dirty, ask);
   const arrive = useArrival(true, page ? `page:${page.id}` : `${target.kind}:${target.slug}`);
 
-  const targetPath = target.kind === "study" ? `/studies/${encodeURIComponent(target.slug)}` : `/runs/${encodeURIComponent(target.slug)}`;
+  const targetPath = targetPathOf(target);
   const back = page ? `/pages/${page.id}` : targetPath;
   const heading = editing ? "Edit page" : "Add a page";
   useDocumentTitle(heading, page ? [page.title] : []);

@@ -181,18 +181,18 @@ describe("isSlug", () => {
 describe("editorState", () => {
   const page = (over: Partial<Pick<PageDoc, "can_edit" | "seen" | "doc">> = {}) => ({ can_edit: true, seen: true, doc: { total_blocks: 2, blocks: [{}, {}] } as unknown as ReportDoc, ...over });
 
-  it("adds a page for uploaders and admins, and nobody else", () => {
+  it("adds a page for uploaders and admins, and opens the study or run for anyone else", () => {
     expect(editorState("admin")).toBe("editor");
     expect(editorState("uploader")).toBe("editor");
-    expect(editorState("viewer")).toBe("not-found");
-    expect(editorState(null)).toBe("not-found");
+    expect(editorState("viewer")).toBe("away");
+    expect(editorState(null)).toBe("away");
   });
 
-  it("edits a page the server lets the viewer edit, and opens the page where its veil or its whole text is", () => {
+  it("edits a page the server lets the viewer edit, and opens the page where it may not or where its veil or its whole text is", () => {
     expect(editorState("viewer", page())).toBe("editor");
-    expect(editorState("viewer", page({ can_edit: false }))).toBe("not-found");
-    expect(editorState("admin", page({ can_edit: false, seen: false, doc: null }))).toBe("page");
-    expect(editorState("admin", page({ doc: { total_blocks: 6000, blocks: [{}] } as unknown as ReportDoc }))).toBe("page");
+    expect(editorState("admin", page({ can_edit: false }))).toBe("away");
+    expect(editorState("admin", page({ can_edit: false, seen: false, doc: null }))).toBe("away");
+    expect(editorState("admin", page({ doc: { total_blocks: 6000, blocks: [{}] } as unknown as ReportDoc }))).toBe("away");
   });
 });
 

@@ -110,8 +110,8 @@ export function places(slug: string, counts?: PlaceCounts): Place[] {
 }
 
 /** The place `pathname` is in, in a project's scope: Runs also on a run's and a sample's page and on a judge
- * audit's page, Studies on a study's page, and on a report view or a page its run's or study's place. Undefined on a project page that is no place (settings, search) and
- * outside a project's scope. */
+ * audit's page, Studies on a study's page, and on a report view or a page the place of its run or study.
+ * Undefined on a project page that is no place (settings, search) and outside a project's scope. */
 export function activePlace(pathname: string): PlaceId | undefined {
   const path = pathname.replace(/\/+$/, "") || "/";
   // a report view and a page: the place of the run or study they belong to (lib/scope.ts)
