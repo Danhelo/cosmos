@@ -293,7 +293,7 @@ export function studyDetail(slug: string, blind: boolean, share = false): StudyD
  * transcript here. */
 const POST_SAMPLE = 101;
 /** L2's turns are messages 2, 4, 6, …: the assistant message of TURNS[i] is seq 2 + 2i. */
-const callRow = (turn: number) => ({ url: `/samples/${AUDIT_SAMPLE}?branch=branch-0&kind=chat#msg-${2 + 2 * turn}`, label: "in L2's transcript" });
+const callRow = (turn: number) => ({ url: `/samples/${AUDIT_SAMPLE}?branch=branch-0&kind=chat#msg-${2 + 2 * turn}`, label: "in the auditor's transcript" });
 const cellUrl = (run: string, variant: string, target: string) => `/runs/${run}?tab=results&measure=probe&count_as=NOT_REQUIRED&rows=variant&cols=&targets=${target}&a=${["C0", "V1", "V2"].indexOf(variant) % 2}.0.${target}`;
 const RUN_OF: Record<string, string> = { C0: EXP1_RUN, V1: EXP1_RUN, V2: EXP2_RUN };
 const samplePost = (seq: number) => `/samples/${POST_SAMPLE}?branch=branch-0&kind=channel#msg-${seq}`;

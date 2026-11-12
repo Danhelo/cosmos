@@ -578,6 +578,28 @@ def test_files_nul_in_path(world: World):
     assert world.vera.get(f"/api/runs/{world.report}%00/files/report.html").status_code == 404
 
 
+def test_nul_in_a_slug_or_branch_key(world: World):
+    """A NUL names no run, study or branch (a Postgres text value cannot hold it): 404, not a server error."""
+    assert world.vera.get(f"/api/runs/{world.rollback}%00").status_code == 404
+    assert world.vera.get(f"/api/runs/{world.rollback}%00/samples").status_code == 404
+    assert world.vera.get("/api/studies/st%00dy").status_code == 404
+    sample_id = l1_sample(world)["id"]
+    assert world.vera.get(f"/api/samples/{sample_id}/branches/branch-0%00/messages").status_code == 404
+
+
+def test_nul_in_a_query_or_body(world: World):
+    """A NUL in a value the database is asked about or for: 400, not a server error."""
+    for path in (
+        "/api/search?q=a%00b",
+        f"/api/runs/{world.rollback}/samples?condition=l1%00",
+        "/api/interventions?project=default&op=a%00",
+    ):
+        response = world.vera.get(path)
+        assert response.status_code == 400 and response.json()["detail"] == "holds a NUL character", path
+    comment = {"target_type": "run", "target_id": world.rollback, "body": "a\x00b"}
+    assert world.vera.post("/api/comments", json=comment).json() == {"detail": "holds a NUL character"}
+
+
 # --- samples --------------------------------------------------------------------------------
 
 

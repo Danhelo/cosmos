@@ -46,6 +46,11 @@ describe("steps", () => {
     expect(stepMark(step({ kind: "think", status: "running" }))).toEqual({ shape: "running", word: "model call" });
   });
 
+  it("marks a kind it does not know as a note: the mark's class never comes from the step", () => {
+    expect(stepMark(step({ kind: "x is-resolved" as Step["kind"] }))).toEqual({ shape: "note", word: "note" });
+    expect(stepMark(step({ kind: "constructor" as Step["kind"] }))).toEqual({ shape: "note", word: "note" });
+  });
+
   it("shows a duration of a second or more and the tokens when known", () => {
     expect(stepNumbers(step({}))).toBe("");
     expect(stepNumbers(step({ finished_at: "2026-01-01T14:02:11.600Z" }))).toBe("");

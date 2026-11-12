@@ -6,7 +6,8 @@ It speaks ACP over stdio (JSON-RPC 2.0, one message per line) and writes what th
 (JSON): the `initialize` and `session/new` params, the prompt, the bridge's answers to its permission
 requests, and whether COSMOS_AGENT_TOKEN was in its environment. MODE:
 
-- `ok`: reports a tool call, asks permission for a command, a file read, cosmos's tools, another server's
+- `ok`: reports a call of cosmos's `get_run` and one of its own `grep` (then that one's completion), asks
+  permission for a command, a file read, cosmos's tools, another server's
   tool, a fetch and a mode switch, then answers in two chunks;
 - `fail`: answers `session/prompt` with a JSON-RPC error;
 - `hang`: never answers the prompt (the bridge's timeout stops it; it records `session/cancel`);
@@ -87,6 +88,9 @@ def prompt(message: dict) -> None:
         send({"id": message["id"], "error": {"code": -32000, "message": "model overloaded\nretry later"}})
         return
     update(session, {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "get_run", "kind": "other"})
+    tool = {"toolCallId": "t2", "title": "grep", "kind": "search", "status": "pending"}
+    update(session, {"sessionUpdate": "tool_call", **tool})
+    update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t2", "status": "completed"})
     ask(100, session, "execute", "rm -rf /")
     ask(101, session, "read", "Read notes.txt")
     ask(103, session, "other", "mcp__cosmos__get_run")  # Claude's ACP adapter names MCP tools so

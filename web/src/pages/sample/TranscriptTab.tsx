@@ -1,51 +1,51 @@
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ScopedLink, useAppHref } from "../../components/ScopedLink";
 import { ShareButton } from "../../components/ShareButton";
-import { allMessages, api, MESSAGE_PAGE, type BranchEvents, type Highlight, type Intervention, type Message, type MessageKind, type Page, type SampleDetail } from "../../api";
-import { BranchStatus, Counts, branchStatusLabel } from "../../components/Badges";
+import { allMessages, api, MESSAGE_PAGE, type BranchEvents, type Highlight, type Intervention, type Message, type MessageKind, type Page, type SampleDetail, type ThreadSummary } from "../../api";
+import { Counts, StatusDot } from "../../components/Badges";
 import { AgentDot } from "../../components/AgentDot";
 import { CopyButton, copyText } from "../../components/CopyButton";
 import { AuditorTurnCard, InterventionCard, QuietTurns, type OpFork, type OpTarget } from "../../components/EventCards";
-import { HealthIcon } from "../../components/Health";
 import { HighlightDialog, useProjectTags, type HighlightDraft } from "../../components/Highlights";
 import { MessageCard } from "../../components/MessageCard";
 import { AddTag, TargetTags, useTags } from "../../components/Tags";
-import { useShortcutHelp, useShortcuts } from "../../components/Shortcuts";
-import { Empty, ErrorBox, Loading } from "../../components/States";
-import { Button, COLUMNS_QUERY, FilterChip, Icon, Kbd, Popover, Segmented, Sheet, useMediaQuery, usePhone, useToast, type SegmentedOption } from "../../components/ui";
+import { useShortcuts } from "../../components/Shortcuts";
+import { ErrorBox } from "../../components/States";
+import { Button, COLUMNS_QUERY, cx, EmptyState, FilterChip, Icon, Popover, Segmented, Sheet, Skeleton, useMediaQuery, usePhone, useToast, type SegmentedOption } from "../../components/ui";
 import { useAsync, useMe, useReader, useShare } from "../../hooks";
 import { hasChannelPosts, isAudited, pickView, transcriptViews, type TranscriptView } from "../../lib/adapters";
 import { authorMarks, parseAuthor, rosterMarks, type AgentMark } from "../../lib/authors";
-import { branchThreads, threadCount, type Thread } from "../../lib/comments";
+import { branchTarget, branchThreads, messageTarget, rangeTarget, sampleTarget, threadCount, threadTarget, type Thread } from "../../lib/comments";
+import { sampleTitle } from "../../lib/compare";
 import { rollbackRevision, targetMessageId } from "../../lib/events";
 import { plural } from "../../lib/format";
-import { flagInfo, orderFlags } from "../../lib/health";
 import { marksBySeq, quoteMarks, selectionDraft, seqLabel, shownInTranscript, type QuoteMark, type SelectionDraft } from "../../lib/highlights";
 import { growRange, HIGHLIGHT_EVENT, neighbour, step, type HighlightRequest } from "../../lib/keys";
-import { branchHref, rangeHref } from "../../lib/links";
+import { branchHref, messageHref, rangeHref } from "../../lib/links";
+import { useStream } from "../../lib/liveStream";
 import { byTarget, targetKey } from "../../lib/tags";
 import { extendRange, inRange, isSpan, parseRangeHash, rangeHash, rangeLabel, seqsInRange, type MessageRange } from "../../lib/ranges";
 import { collapseQuiet, foldScaffolding, interleave, messageForRevision, parseMessageHash, repeatedPrompts, type TranscriptItem } from "../../lib/revisions";
+import { closePanel, panelView, subscribePanel, usePanel, type AskContext, type PanelRegistration, type ThreadTarget } from "../../lib/sidePanel";
+import { threadKey } from "../../lib/threads";
 import { defaultBranch } from "../../lib/tree";
+import { BranchPath } from "./BranchPath";
 import { CommentPanel, MessageCommentButton } from "./CommentPanel";
 import { HighlightMargin, HighlightsBlock, MessageHighlightButton, readSelection, SelectionHighlighter, toDialogDraft } from "./Highlights";
-import { useRail, type RailTab } from "./rail";
-import { DetailsPanel, SideRail, StatusDot, type BranchFacts } from "./SideRail";
+import { NO_RAIL, useRail, type RailTab } from "./rail";
+import { HighlightsHere, sampleDetails, seatOf, type BranchFacts } from "./SampleDetails";
+import { useOpenSide, useSampleBarSlot } from "./side";
+import { DetailsPanel, SideRail } from "./SideRail";
 import { useStickyTop } from "./stickyTop";
+import { ThreadMarker } from "./ThreadMarker";
 
 /** Above this many entries the Agent picker is a select instead of a row of pills. */
 const MAX_PILLS = 7;
 
 const NO_EVENTS: BranchEvents = { interventions: [], auditor_turns: [] };
-
-/** The seat agent: the sample's own field, else the results row's. */
-function seatOf(sample: SampleDetail): string | null {
-  if (sample.seat) return sample.seat;
-  const fromRow = sample.results?.["seat"];
-  return typeof fromRow === "string" && fromRow ? fromRow : null;
-}
 
 interface ListProps {
   items: TranscriptItem[];
@@ -65,6 +65,10 @@ interface ListProps {
   opContext: (iv: Intervention) => { target: OpTarget | null; forks: OpFork[] };
   noteFor: (message: Message) => ReactNode;
   actionsFor: (message: Message) => ReactNode;
+  /** The controls before a message's Copy link (Highlight). */
+  leadFor?: (message: Message) => ReactNode;
+  /** The message's thread marker, under its text. */
+  threadFor?: (message: Message) => ReactNode;
   /** The message's tags, under its header. */
   tagsFor?: (message: Message) => ReactNode;
   /** The messages a share link's range outlines. */
@@ -80,7 +84,7 @@ interface ListProps {
   repeats?: Map<number, number>;
 }
 
-function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, tagsFor, inShared, shared, marksFor, marginFor, markFor, repeats }: ListProps) {
+function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, leadFor, threadFor, tagsFor, inShared, shared, marksFor, marginFor, markFor, repeats }: ListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   useLayoutEffect(() => {
@@ -95,7 +99,7 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
 
   const virtualizer = useWindowVirtualizer({
     count: items.length,
-    estimateSize: (i) => (items[i]?.type === "message" ? 92 : items[i]?.type === "quiet" ? 30 : 76),
+    estimateSize: (i) => (items[i]?.type === "message" ? 112 : items[i]?.type === "quiet" ? 30 : 84),
     overscan: 10,
     scrollMargin: margin,
     getItemKey: (i) => items[i]?.key ?? i,
@@ -164,6 +168,7 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
         const classes = [
           "vrow",
           inBand ? "vrow-range" : "",
+          inBand && !span ? "vrow-range-shared" : "",
           inBand && row.index === band.first ? "vrow-range-first" : "",
           inBand && row.index === band.last ? "vrow-range-last" : "",
           item.key === cursor ? "vrow-cursor" : "",
@@ -189,6 +194,8 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
                 onAnchor={onAnchor}
                 note={noteFor(item.message)}
                 actions={actionsFor(item.message)}
+                leadActions={leadFor?.(item.message)}
+                thread={threadFor?.(item.message)}
                 tags={tagsFor?.(item.message)}
                 marks={marksFor?.(item.message)}
                 margin={marginFor?.(item.message)}
@@ -253,21 +260,18 @@ function AnswerMark({ view }: { view: Pick<TranscriptView, "answer"> }) {
 
 type ViewMode = "channel" | "chat" | "agent";
 
-/** The View control: Orbit's channel posts, the model chat, or one agent's own conversation (its agent then
- * picked with the chips under the toolbar). Short labels on phones. */
-function ViewPicker({ modes, value, narrow, onChange }: { modes: ViewMode[]; value: ViewMode; narrow: boolean; onChange: (mode: ViewMode) => void }) {
+/** What to read: Orbit's channel posts, the model chat, or one agent's own conversation (its agent then picked
+ * with the chips under the bar). Short labels below 1100px. */
+function ViewPicker({ modes, value, short, onChange }: { modes: ViewMode[]; value: ViewMode; short: boolean; onChange: (mode: ViewMode) => void }) {
   const LABELS: Record<ViewMode, [string, string, string]> = {
-    channel: ["Channel posts", "Channel", "What the agents posted to each other (Orbit's channels)"],
+    channel: ["Channel", "Channel", "What the agents posted to each other (Orbit's channels)"],
     chat: ["Model chat", "Chat", "The model-visible chat of the adopted branch"],
     agent: ["One agent", "Agent", "One agent's own conversation"],
   };
-  const options: SegmentedOption<ViewMode>[] = modes.map((m) => ({ value: m, label: LABELS[m][narrow ? 1 : 0], title: LABELS[m][2] }));
+  const options: SegmentedOption<ViewMode>[] = modes.map((m) => ({ value: m, label: LABELS[m][short ? 1 : 0], title: LABELS[m][2] }));
   return (
     <div className="agent-picker view-picker">
-      <span className="field-label hide-sm" aria-hidden="true">
-        View
-      </span>
-      <Segmented options={options} value={value} onChange={onChange} label="View" />
+      <Segmented options={options} value={value} onChange={onChange} label="What to read" />
     </div>
   );
 }
@@ -311,34 +315,9 @@ function AgentChips({ views, current, onPick, markOf }: { views: TranscriptView[
   );
 }
 
-/** Phones: one line of health over the transcript when the sample is not clean (the outcome strip leaves its
- * health out there); it opens the Details tab at the health. */
-function HealthBanner({ sample, onOpen }: { sample: SampleDetail; onOpen: (tab: RailTab, target?: string) => void }) {
-  const health = sample.health;
-  if (!health || health.level === "clean") return null;
-  const flags = orderFlags(health.flags, health.severity);
-  // the sample's error callout above already says the one thing this line would
-  if (sample.error && flags.length === 1 && flags[0]![0] === "error") return null;
-  return (
-    <div className="rail-bar rail-banner">
-      <button type="button" className={`health-banner health-banner-${health.level}`} aria-haspopup="dialog" onClick={() => onOpen("details", "sample-health")} title="Show the sample's health">
-        <HealthIcon level={health.level} size={14} />
-        <span className="health-banner-text">
-          <strong>{health.level}</strong>
-          {flags.length ? (
-            <>
-              {": "}
-              {flags.map(([name, count]) => `${flagInfo(name).label}${count > 1 ? ` ×${count}` : ""}`).join(", ")}
-            </>
-          ) : null}
-        </span>
-      </button>
-    </div>
-  );
-}
-
-/** Below 1100px the rail's two tabs open in a sheet: Notes (n) and Details, at the toolbar's end on narrow
- * windows, and on phones in a bar that stays at the bottom of the screen, under the thumb. */
+/** Where the rail is kept (a share link, a transcript outside the sample page), below 1100px its two tabs open in
+ * a sheet: Notes (n) and Details, at the bar's end on narrow windows, and on phones in a bar that stays at the
+ * bottom of the screen, under the thumb. */
 function RailButtons({ notes, onOpen, dock }: { notes: number | null; onOpen: (tab: RailTab, target?: string) => void; dock: boolean }) {
   return (
     <div className={`rail-bar${dock ? " rail-dock" : ""}`} role={dock ? "group" : undefined} aria-label={dock ? "Notes and details" : undefined}>
@@ -354,10 +333,46 @@ function RailButtons({ notes, onOpen, dock }: { notes: number | null; onOpen: (t
   );
 }
 
-/** A judge audit's blind frame (`pages/JudgeAuditItemPage.tsx`): the transcript alone, with `aside` (the
- * question) where the rail would be. No comments, highlights, Details, health, sharing or links by sample id. */
+/** A blind frame (a judge audit's item, spec 17's run frame): the transcript alone, with `aside` (what the page
+ * asks) beside it at 1100px and over, named by `label` ("The question" when the page gives none). No threads,
+ * highlights, tags, Details, health, sharing or links by sample id. */
 export interface BlindFrame {
   aside: ReactNode;
+  label?: string;
+}
+
+/** The side panel's registration on the Transcript tab (spec 14's `usePanel`), mounted only on the sample page. */
+function TranscriptPanel(props: PanelRegistration) {
+  usePanel(props);
+  return null;
+}
+
+/** Calls `onSignal` when one thread's stream moves (a reply, a resolve, an agent at work). */
+function ThreadStream({ name, onSignal }: { name: string; onSignal: () => void }) {
+  useStream(name, onSignal, 500);
+  return null;
+}
+
+/**
+ * The sample's threads for the message markers (`GET /api/threads?sample=<id>&status=all`), by thread key: read
+ * once per sample and again when the sample's stream, a marked thread's stream or the Threads tab's count moves
+ * (the viewer posted, resolved or reopened). Nothing while `enabled` is false.
+ */
+function useSampleThreads(sampleId: number, enabled: boolean): { byKey: Map<string, ThreadSummary>; streams: ReactNode } {
+  const state = useAsync(() => (enabled ? api.threads({ sample: sampleId, status: "all" }) : Promise.resolve(null)), [sampleId, enabled]);
+  const reload = state.reload;
+  useStream(enabled ? `sample:${sampleId}` : null, reload, 500);
+  const count = useSyncExternalStore(subscribePanel, () => panelView().count);
+  const lastCount = useRef(count);
+  useEffect(() => {
+    if (lastCount.current === count) return;
+    lastCount.current = count;
+    if (enabled) reload();
+  }, [count, enabled, reload]);
+  const items = state.data?.items;
+  const byKey = useMemo(() => new Map((items ?? []).map((t) => [threadKey(t), t])), [items]);
+  const streams = enabled ? [...byKey.keys()].map((key) => <ThreadStream key={key} name={`thread:${key}`} onSignal={reload} />) : null;
+  return { byKey, streams };
 }
 
 export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?: BlindFrame }) {
@@ -368,8 +383,15 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   const share = useShare();
   const reader = useReader();
   const appHref = useAppHref();
-  const writes = !share && !blind;
-  const showComments = !blind && (!share || share.info.include_comments);
+  // Where the threads and Details go: spec 14's side panel on the sample page (members); the rail where there is
+  // no panel (a share link, and a transcript shown outside the sample page, such as a study's Transcript tab);
+  // nothing in a blind frame.
+  const onSamplePage = useRail() !== NO_RAIL;
+  const mode: "blind" | "share" | "panel" | "rail" = blind ? "blind" : share ? "share" : onSamplePage ? "panel" : "rail";
+  const panel = mode === "panel";
+  const writes = mode === "panel" || mode === "rail";
+  // today's comment panel, in the rail
+  const showComments = mode === "rail" || (mode === "share" && Boolean(share?.info.include_comments));
   const branchKey = params.get("branch") ?? share?.info.branch ?? defaultBranch(sample.branches) ?? "branch-0";
   const sharedRange = share?.info.range && share.info.branch === branchKey ? share.info.range : null;
   // More than one agent: an Agent picker (all of the chat, Orbit's channel posts, each agent's own
@@ -531,10 +553,13 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
     [parent, forkRevision, replayedOps, branchTo, setParam, showReplayed],
   );
 
-  // Comments: the sample's own, its branches' and their messages' in one request. Wide screens show the
-  // side rail (Notes | Details) beside the transcript; narrower ones open the same rail as a sheet.
+  // Comments where the rail is kept: the sample's own, its branches' and their messages' in one request. Wide
+  // screens show the rail (Notes | Details) beside the transcript; narrower ones open the same rail as a sheet.
+  // On the sample page the threads are the side panel's, and the markers read the sample's threads.
   const wide = useMediaQuery(COLUMNS_QUERY);
   const narrow = usePhone();
+  const openSide = useOpenSide();
+  const sampleThreads = useSampleThreads(sample.id, panel);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [railTab, setRailTab] = useState<RailTab>("notes");
   // the sheet's comment panel mounts on opening: it focuses the thread a card asked for then
@@ -581,12 +606,13 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   }, [where]);
   const showThread = useCallback(
     (thread: Thread) => {
+      if (panel) return openSide("threads", threadKey(threadTarget(thread, sample.id, branchKey)));
       setOpened({ branch: branchKey, thread });
       setFocusToken((t) => t + 1);
       setRailTab("notes");
       if (!wide) showSheet("notes", true);
     },
-    [branchKey, wide, showSheet],
+    [panel, openSide, sample.id, branchKey, wide, showSheet],
   );
   // The outcome strip asks for a rail tab (and an element in it): show it, in the sheet on narrow screens.
   const railAsk = useRail();
@@ -678,22 +704,49 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
     window.getSelection()?.removeAllRanges();
     highlights.reload();
   }, [highlights]);
+  /** A message's thread key (the panel's `thread`, spec 15's `data-target`). */
+  const messageKey = useCallback((seq: number) => threadKey({ target_type: "message", target_id: messageTarget(sample.id, branchKey, seq) }), [sample.id, branchKey]);
+  // Highlight first, before Copy link; then Comment (no thread yet on the sample page: the marker is the comment
+  // control once there is one) and Tag
+  const leadFor = useCallback(
+    (message: Message) => (writes ? <MessageHighlightButton seq={message.seq} count={marks.get(message.seq)?.length ?? 0} onHighlight={highlightMessage} /> : null),
+    [writes, marks, highlightMessage],
+  );
   const actionsFor = useCallback(
     (message: Message) => {
+      const target = messageTarget(sample.id, branchKey, message.seq);
+      const tag = writes && sample.project ? <AddTag project={sample.project} targetType="message" targetId={target} label={`message #${message.seq}`} /> : null;
+      if (panel) {
+        const comment = sampleThreads.byKey.has(messageKey(message.seq)) ? null : (
+          <button type="button" className="btn btn-ghost btn-small msg-comment" onClick={() => openMessageThread(message.seq)} aria-label={`Comment on message #${message.seq}`} title="Comment">
+            <Icon name="comment" size={14} />
+          </button>
+        );
+        return (
+          <>
+            {comment}
+            {tag}
+          </>
+        );
+      }
       const count = threads.messages.get(message.seq)?.length ?? 0;
       // read-only: only threads that have comments open
       const comment = !showComments || (!writes && !count) ? null : <MessageCommentButton seq={message.seq} count={count} onOpen={openMessageThread} />;
-      if (!writes) return comment;
-      const target = `${sample.id}:${branchKey}:${message.seq}`;
       return (
         <>
-          <MessageHighlightButton seq={message.seq} count={marks.get(message.seq)?.length ?? 0} onHighlight={highlightMessage} />
           {comment}
-          {sample.project ? <AddTag project={sample.project} targetType="message" targetId={target} label={`message #${message.seq}`} /> : null}
+          {tag}
         </>
       );
     },
-    [threads, openMessageThread, showComments, writes, marks, highlightMessage, sample.id, sample.project, branchKey],
+    [panel, sampleThreads.byKey, messageKey, threads, openMessageThread, showComments, writes, sample.id, sample.project, branchKey],
+  );
+  const threadFor = useCallback(
+    (message: Message) => {
+      const summary = panel ? sampleThreads.byKey.get(messageKey(message.seq)) : undefined;
+      return summary ? <ThreadMarker summary={summary} onOpen={() => openMessageThread(message.seq)} /> : null;
+    },
+    [panel, sampleThreads.byKey, messageKey, openMessageThread],
   );
   const tagsFor = useCallback(
     (message: Message) => {
@@ -838,7 +891,7 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
       "branch.prev": () => moveBranch(-1),
       comment: () => {
         // read-only (a shared page): only a thread that has comments opens
-        if (!showComments) return;
+        if (!showComments && !panel) return;
         if (span) {
           if (writes || threads.ranges.has(`${span.from}-${span.to}`)) showThread({ type: "range", ...span });
         } else if (highlightSeq !== null && bySeq.has(highlightSeq) && (writes || threads.messages.has(highlightSeq))) {
@@ -850,9 +903,9 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
     },
     !sheetOpen,
   );
-  const openHelp = useShortcutHelp();
   const commentCount = threadCount(threads);
-  const rangeComments = span ? (threads.ranges.get(`${span.from}-${span.to}`)?.comments.length ?? 0) : 0;
+  const rangeKey = span ? threadKey({ target_type: "range", target_id: rangeTarget(sample.id, branchKey, span) }) : null;
+  const rangeComments = !span ? 0 : panel ? (sampleThreads.byKey.get(rangeKey!)?.comments ?? 0) : (threads.ranges.get(`${span.from}-${span.to}`)?.comments.length ?? 0);
   const commentPanel = (inSheet: boolean) => (
     <CommentPanel
       id="transcript-comments"
@@ -878,37 +931,39 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
     />
   );
   const highlightsCount = writes ? (highlights.data?.items ?? []).filter((h) => h.branch_key === branchKey).length : 0;
-  // Notes: the comments (when the page shows them) and the highlights (members only); none on a shared page
-  // whose link leaves comments out.
+  const quoteBy = useCallback(
+    (h: Highlight) => {
+      // the loaded message, else the label the highlight keeps (its message is on another page)
+      const author = bySeq.get(h.seq_from)?.author || h.message_author;
+      return author ? { author, mark: markFor(author) } : undefined;
+    },
+    [bySeq, markFor],
+  );
+  const highlightsProps = {
+    project: sample.project,
+    items: highlights.data?.items,
+    error: highlights.error,
+    branchKey,
+    kind,
+    agent,
+    vocabulary: tags.data,
+    onEdit: (h: Highlight) => setDialog({ editing: h }),
+    onChanged: highlights.reload,
+    quoteBy,
+  };
+  // Notes, where the rail is kept: the comments (when the page shows them) and the highlights (members only);
+  // none on a shared page whose link leaves comments out.
   const notes = (inSheet: boolean) =>
     showComments || writes ? (
       <div className="rail-notes">
         {showComments ? commentPanel(inSheet) : null}
-        {writes ? (
-          <HighlightsBlock
-            project={sample.project}
-            items={highlights.data?.items}
-            error={highlights.error}
-            branchKey={branchKey}
-            kind={kind}
-            agent={agent}
-            vocabulary={tags.data}
-            onJump={(h) => void jumpTo(h.seq_from, h.seq_to)}
-            onEdit={(h) => setDialog({ editing: h })}
-            onChanged={highlights.reload}
-            quoteBy={(h) => {
-              // the loaded message, else the label the highlight keeps (its message is on another page)
-              const author = bySeq.get(h.seq_from)?.author || h.message_author;
-              return author ? { author, mark: markFor(author) } : undefined;
-            }}
-          />
-        ) : null}
+        {writes ? <HighlightsBlock {...highlightsProps} onJump={(h) => void jumpTo(h.seq_from, h.seq_to)} /> : null}
       </div>
     ) : null;
   const notesCount = showComments || writes ? commentCount + highlightsCount : null;
   const applied = ownOps.filter((i) => i.outcome === "applied").length;
   const rejected = ownOps.length - applied;
-  // the branch being read, in Details: phones leave the branch strip's counts out
+  // the branch being read, in Details: phones leave the branch facts out
   const branchFacts: BranchFacts | null = branch
     ? {
         key: branch.key,
@@ -920,6 +975,7 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
         ended: branch.reason ?? null,
       }
     : null;
+  const onAgent = views.length ? (name: string) => (hideSheet(), openAgent(name)) : undefined;
   const rail = (inSheet: boolean) => (
     <SideRail
       id={inSheet ? "sample-sheet" : "sample-rail"}
@@ -927,31 +983,20 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
       onTab={setRailTab}
       notes={notes(inSheet)}
       notesCount={notesCount ?? undefined}
-      details={
-        <DetailsPanel
-          sample={sample}
-          seat={seat}
-          legendSource={messages?.items ?? []}
-          wide={!inSheet}
-          branchFacts={branchFacts}
-          onAgent={views.length ? (name) => (hideSheet(), openAgent(name)) : undefined}
-          onLeave={inSheet ? hideSheet : undefined}
-        />
-      }
+      details={<DetailsPanel sample={sample} seat={seat} legendSource={messages?.items ?? []} branchFacts={branchFacts} onAgent={onAgent} onLeave={inSheet ? hideSheet : undefined} tab="transcript" />}
     />
   );
 
-  // The sticky toolbar's height, for what sits under it (the range bar, a message scrolled to): it wraps on
-  // narrower windows, and a toolbar with no controls stays in place on phones (nothing under it then).
+  // What the bar's height leaves for what sits under it (the range bar, a message scrolled to): the sample bar
+  // holds the view controls on the sample page; a blind frame and a transcript elsewhere keep their own toolbar.
   const layoutRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
-  // the modes of the View control: Orbit's channel posts, the model chat, one agent's own conversation
+  const slot = useSampleBarSlot();
+  // the modes of What to read: Orbit's channel posts, the model chat, one agent's own conversation
   const modes: ViewMode[] = views.length ? [...(channels ? (["channel"] as const) : []), "chat", "agent"] : channels ? ["channel", "chat"] : [];
   // A plain transcript (one branch, one view, no auditor): no controls, so the toolbar carries its count.
   const plain = sample.branches.length < 2 && !modes.length && !(kind !== "agent" && audited);
-  // What sticks under the page's top: the top bar where it stays on screen (--reading-top: its height, or 0
-  // where it scrolls away), then the toolbar (--toolbar-h: 0 where it scrolls away).
-  useStickyTop(layoutRef, toolbarRef, [plain, narrow]);
+  useStickyTop(layoutRef, toolbarRef, [plain, narrow, slot]);
 
   const pickMode = (mode: ViewMode) => {
     // the view showing already: nothing to do (One agent keeps its agent)
@@ -978,13 +1023,16 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   // the branch's size, and on an audited branch its own ops and the auditor's turns
   const counts = !loaded ? null : agent ? (
     <>
-      {plural(loaded.messages.total, "message")} in <span className="mono">{agent}</span>&apos;s own conversation
+      <span className="num">{loaded.messages.total.toLocaleString()}</span> {loaded.messages.total === 1 ? "message" : "messages"} in <span className="mono">{agent}</span>&apos;s own conversation
     </>
   ) : !audited ? (
-    plural(loaded.messages.total, "message")
+    <>
+      <span className="num">{loaded.messages.total.toLocaleString()}</span> {loaded.messages.total === 1 ? "message" : "messages"}
+    </>
   ) : (
     <>
-      {plural(loaded.messages.total, "message")} · ops <Counts applied={applied} rejected={rejected} /> · {plural(events.auditor_turns.length, "auditor turn")}
+      <span className="num">{loaded.messages.total.toLocaleString()}</span> {loaded.messages.total === 1 ? "message" : "messages"} · ops <Counts applied={applied} rejected={rejected} /> · <span className="num">{events.auditor_turns.length}</span>{" "}
+      {events.auditor_turns.length === 1 ? "auditor turn" : "auditor turns"}
       {replayedOps ? (
         <>
           {" · "}
@@ -995,91 +1043,102 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
       ) : null}
     </>
   );
-  const shareBranch = !share && sample.project && sample.branches.length > 1;
-  // The strip under the toolbar: where the branch forked, why it ended, a shared range, its child branches, its
-  // counts (in the toolbar when that has nothing else; left out on phones, where Details has them) and Share
-  // branch. With one branch and nothing of that to say, there is no strip.
-  const strip = Boolean(branch) && (sample.branches.length > 1 || Boolean(branch?.reason) || Boolean(sharedRange) || (!narrow && !plain));
+  // the branch path: with several branches, an end reason or a shared range; a lone audited branch keeps its
+  // counts there (phones leave them to Details)
+  const facts = narrow || plain ? null : counts;
+  const showPath = Boolean(branch) && (sample.branches.length > 1 || Boolean(branch?.reason) || Boolean(sharedRange) || Boolean(facts));
+  // the rail where it is kept, else the blind frame's aside, at 1100px and over
+  const keepsRail = mode === "share" || mode === "rail";
+  const aside = !wide ? null : blind ? (
+    <aside className="transcript-side blind-side" aria-label={blind.label ?? "The question"}>
+      {blind.aside}
+    </aside>
+  ) : keepsRail ? (
+    <aside className="transcript-side sample-rail" aria-label="Notes and details">
+      {rail(false)}
+    </aside>
+  ) : null;
+
+  // The side panel on the sample page: what the Ask tab asks about (the selected range, else the message a link
+  // landed on, else the branch, else the sample), the threads one may start here, the full Details, Highlights
+  // here under the thread list, and the transcript for spec 15's anchors and jumps.
+  const focusedMessage = !span && highlightSeq !== null ? bySeq.get(highlightSeq) : undefined;
+  const several = sample.branches.length > 1;
+  const panelContext = useMemo((): AskContext => {
+    const id = sample.id;
+    if (span) return { type: "range", id: rangeTarget(id, branchKey, span), url: rangeHref(id, branchKey, kind, span, agent), label: rangeLabel(span) };
+    if (focusedMessage) return { type: "message", id: messageTarget(id, branchKey, focusedMessage.seq), url: messageHref(id, branchKey, kind, focusedMessage.seq, agent), label: `#${focusedMessage.seq} · ${parseAuthor(focusedMessage.author).label}` };
+    if (several) return { type: "branch", id: branchTarget(id, branchKey), url: branchHref(id, branchKey), label: branchKey };
+    return { type: "sample", id: sampleTarget(id), url: `/samples/${id}`, label: sampleTitle(sample) };
+  }, [sample, branchKey, kind, agent, span, focusedMessage, several]);
+  const panelTargets = useMemo((): ThreadTarget[] => {
+    const id = sample.id;
+    return [
+      ...(span ? [{ target_type: "range", target_id: rangeTarget(id, branchKey, span), label: rangeLabel(span) }] : []),
+      ...(focusedMessage ? [{ target_type: "message", target_id: messageTarget(id, branchKey, focusedMessage.seq), label: `#${focusedMessage.seq}` }] : []),
+      ...(several ? [{ target_type: "branch", target_id: branchTarget(id, branchKey), label: branchKey }] : []),
+      { target_type: "sample", target_id: sampleTarget(id), label: "this sample" },
+    ];
+  }, [sample.id, branchKey, span, focusedMessage, several]);
+  const legendSource = messages?.items;
+  const panelDetails = useMemo(
+    () =>
+      sampleDetails({
+        sample,
+        seat,
+        legendSource: legendSource ?? [],
+        branchFacts,
+        onAgent: views.length ? (name) => (narrow && closePanel(), openAgent(name)) : undefined,
+        onLeave: narrow ? closePanel : undefined,
+        tab: "transcript",
+      }),
+    // branchFacts is rebuilt every render: its fields are what changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sample, seat, legendSource, JSON.stringify(branchFacts), views.length, narrow, openAgent],
+  );
+  const highlightsHere = useMemo(
+    () => (writes ? <HighlightsHere {...highlightsProps} bare onJump={(h) => (narrow && closePanel(), void jumpTo(h.seq_from, h.seq_to))} /> : undefined),
+    // the block's props are rebuilt every render: these are what they read
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [writes, highlights.data, highlights.error, branchKey, kind, agent, tags.data, quoteBy, narrow, jumpTo],
+  );
+  const panelTranscript = useMemo(
+    () => ({ messages: bySeq, kind, loaded: Boolean(loaded), transcriptSize, agent, onJump: (seq: number, to?: number) => void jumpTo(seq, to) }),
+    [bySeq, kind, loaded, transcriptSize, agent, jumpTo],
+  );
+
+  const toolbar = (
+    <div className={cx("transcript-toolbar", plain && "transcript-toolbar-plain", slot && "transcript-toolbar-slotted")} role="group" aria-label="Transcript options" ref={toolbarRef}>
+      {modes.length ? <ViewPicker modes={modes} value={kind} short={!wide} onChange={pickMode} /> : null}
+      {toggles ? (
+        <Popover label={<Icon name="filter" size={14} />} ariaLabel="View options" title="View options" className="toolbar-options" panelClassName="toolbar-options-panel">
+          {() => <div className="toolbar-options-body">{toggles}</div>}
+        </Popover>
+      ) : null}
+      {plain && counts ? <span className="toolbar-count">{counts}</span> : null}
+      {/* where the rail is kept, on narrow windows: its sheet at the bar's end (phones: the bar at the bottom) */}
+      {keepsRail && !wide && !narrow ? <RailButtons notes={notesCount} onOpen={showRail} dock={false} /> : null}
+    </div>
+  );
 
   return (
-    <div className="transcript-layout" ref={layoutRef}>
+    <div className={cx("transcript-layout", !aside && "transcript-solo")} ref={layoutRef} data-reading={blind ? "" : undefined}>
+      {panel ? <TranscriptPanel kind="sample" scope={{ sample: sample.id }} context={panelContext} targets={panelTargets} details={panelDetails} threadsAfter={highlightsHere} transcript={panelTranscript} /> : null}
+      {sampleThreads.streams}
       <div className="transcript-main" ref={transcriptRef}>
-        <div className={`transcript-toolbar${plain ? " transcript-toolbar-plain" : ""}`} role="group" aria-label="Transcript options" ref={toolbarRef}>
-          {sample.branches.length > 1 ? (
-            <label className="toolbar-branch">
-              <select value={branchKey} onChange={(e) => setParam({ branch: e.target.value })} aria-label="Branch">
-                {sample.branches.map((b) => (
-                  <option key={b.key} value={b.key}>
-                    {narrow ? b.key : `${b.key} · ${branchStatusLabel(b.status)}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          {modes.length ? <ViewPicker modes={modes} value={kind} narrow={narrow} onChange={pickMode} /> : null}
-          {toggles ? (
-            narrow ? (
-              <Popover label={<Icon name="filter" size={14} />} ariaLabel="Transcript options" title="Auditor events and replayed ops" className="toolbar-options" panelClassName="toolbar-options-panel">
-                {() => <div className="toolbar-options-body">{toggles}</div>}
-              </Popover>
-            ) : (
-              <span className="toolbar-toggles">{toggles}</span>
-            )
-          ) : null}
-          {plain && counts ? <span className="toolbar-count">{counts}</span> : null}
-          {!narrow ? (
-            <button type="button" className="keys-hint" onClick={openHelp} title="Keyboard shortcuts: j / k messages, Shift+J / K a range, 1–5 the tabs">
-              <Kbd>?</Kbd> Keys
-            </button>
-          ) : null}
-          {/* narrow windows: the rail's sheet at the toolbar's end (phones: the bar at the bottom) */}
-          {!wide && !narrow && !blind ? <RailButtons notes={notesCount} onOpen={showRail} dock={false} /> : null}
-        </div>
-        {narrow && !blind ? <HealthBanner sample={sample} onOpen={showRail} /> : null}
+        {slot ? createPortal(toolbar, slot) : toolbar}
         {kind === "agent" && views.length ? <AgentChips views={views} current={currentView} onPick={pickAgentView} markOf={markOf} /> : null}
-        {branch && strip ? (
-          <div className="branch-strip">
-            {narrow && sample.branches.length > 1 ? <BranchStatus status={branch.status} /> : null}
-            {parent ? (
-              <span className="branch-fork" title={branch.fork_reason || undefined}>
-                forked from{" "}
-                <ScopedLink to={branchTo(parent)} className="mono">
-                  {parent}
-                </ScopedLink>{" "}
-                at r{branch.fork_revision ?? "?"}
-                {branch.fork_reason ? <span className="muted">: {branch.fork_reason}</span> : null}
-              </span>
-            ) : sample.branches.length > 1 ? (
-              <span className="branch-fork muted">root branch</span>
-            ) : null}
-            {branch.reason ? <span className="muted branch-ended">ended: {branch.reason}</span> : null}
-            {sharedRange ? (
-              <span className="badge range-badge" title="The messages this link was shared for are outlined">
-                shared #{sharedRange.from}–#{sharedRange.to}
-              </span>
-            ) : null}
-            {children.map((child) => (
-              <span key={child.key} className="nowrap branch-child">
-                <Icon name="git-branch" size={14} />{" "}
-                <ScopedLink to={branchTo(child.key)} className="mono">
-                  {child.key}
-                </ScopedLink>{" "}
-                <span className="muted">forked at r{child.fork_revision ?? "?"}</span>
-              </span>
-            ))}
-            <span className="push" />
-            {counts && !plain ? <span className="muted branch-counts">{counts}</span> : null}
-            {shareBranch ? <ShareButton project={sample.project!} targetType="branch" targetId={`${sample.id}:${branch.key}`} rangeOf={{ sampleId: sample.id, branch: branch.key }} place={`${samplePlace} · ${branch.key}`} label="Share branch" /> : null}
-          </div>
+        {branch && showPath ? (
+          <BranchPath branches={sample.branches} branch={branch} branchTo={branchTo} branchesHref={blind || !several ? undefined : `/samples/${sample.id}?tab=branches`} sharedRange={sharedRange} facts={facts} />
         ) : null}
         {state.error ? (
           <ErrorBox error={state.error} onRetry={state.reload} />
         ) : !messages ? (
-          <Loading rows={10} />
+          <Skeleton variant="transcript" rows={6} label="Loading the transcript" />
         ) : items.length ? (
           <>
             {!loaded ? (
-              <p className="muted small" role="status">
+              <p className="transcript-loading" role="status">
                 Showing the first {messages.items.length.toLocaleString()} of {messages.total.toLocaleString()} messages; loading the rest and the auditor events…
               </p>
             ) : null}
@@ -1092,7 +1151,7 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
                 ).length}
                 comments={rangeComments}
                 link={() => linkTo(span)}
-                onComment={showComments && (writes || rangeComments) ? () => showThread({ type: "range", ...span }) : undefined}
+                onComment={panel || (showComments && (writes || rangeComments)) ? () => showThread({ type: "range", ...span }) : undefined}
                 onHighlight={writes ? () => highlightMessage(span.from, span.to) : undefined}
                 share={
                   writes && sample.project ? (
@@ -1125,6 +1184,8 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
               opContext={opContext}
               noteFor={noteFor}
               actionsFor={actionsFor}
+              leadFor={leadFor}
+              threadFor={threadFor}
               tagsFor={tagsFor}
               inShared={sharedRange ? inShared : undefined}
               shared={sharedRange}
@@ -1136,29 +1197,39 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
             {writes ? <SelectionHighlighter root={transcriptRef} contentOf={contentOf} onHighlight={highlightSelection} onRequest={highlightRequested} /> : null}
           </>
         ) : !loaded ? (
-          <Loading rows={10} />
+          <Skeleton variant="transcript" rows={6} label="Loading the transcript" />
         ) : (
-          <Empty title={agent ? `No conversation of ${agent} on this branch.` : `No ${kind === "chat" ? "chat messages" : "channel posts"} on this branch.`}>
-            {kind === "channel" ? (
-              <button type="button" className="btn btn-small" onClick={() => setParam({ kind: "chat", agent: null })}>
-                Show model chat
-              </button>
-            ) : kind === "agent" ? (
-              <p>Each agent&apos;s own conversation is kept for the adopted branch, from the agent&apos;s last model call.</p>
+          <EmptyState
+            drawing="nomatch"
+            title="No messages of this kind"
+            action={
+              kind === "channel" ? (
+                <Button size="sm" onClick={() => setParam({ kind: "chat", agent: null })}>
+                  Show model chat
+                </Button>
+              ) : undefined
+            }
+          >
+            {agent ? (
+              <>
+                <p>No conversation of {agent} on this branch.</p>
+                <p>Each agent&apos;s own conversation is kept for the adopted branch, from the agent&apos;s last model call.</p>
+              </>
+            ) : kind === "chat" ? (
+              <>
+                <p>No chat messages on this branch.</p>
+                <p>The model-visible chat is only kept for the adopted branch.</p>
+              </>
             ) : (
-              <p>The model-visible chat is only kept for the adopted branch.</p>
+              <p>No channel posts on this branch.</p>
             )}
-          </Empty>
+          </EmptyState>
         )}
-        {narrow && !blind ? <RailButtons notes={notesCount} onOpen={showRail} dock /> : null}
+        {keepsRail && narrow ? <RailButtons notes={notesCount} onOpen={showRail} dock /> : null}
       </div>
-      {wide ? (
-        <aside className={blind ? "transcript-side blind-side" : "transcript-side sample-rail"} aria-label={blind ? "The question" : "Notes and details"}>
-          {blind ? blind.aside : rail(false)}
-        </aside>
-      ) : null}
+      {aside}
       {dialog && sample.project && writes ? <HighlightDialog project={sample.project} draft={dialog.draft} editing={dialog.editing} onClose={() => setDialog(null)} onSaved={savedHighlight} /> : null}
-      {!wide && !blind ? (
+      {keepsRail && !wide ? (
         <Sheet open={sheetOpen} onClose={hideSheet} title="Notes and details" className="comment-sheet sample-sheet">
           {rail(true)}
         </Sheet>

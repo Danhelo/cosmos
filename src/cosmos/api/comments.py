@@ -2,7 +2,8 @@
 
 Target ids: a run is its slug, a sample its numeric id, a branch `<sample id>:<branch key>`, a
 message `<sample id>:<branch key>:<seq>` and a range `<sample id>:<branch key>:<from>-<to>` (messages
-`from` to `to`, both included), a study its slug and a claim `<study slug>:<idx>`. These stay valid across a
+`from` to `to`, both included), a study its slug, a claim `<study slug>:<idx>` and a block of a report
+document `<doc key>#<anchor>` (spec 16 §4.7, `cosmos.reports.threads`). These stay valid across a
 reindex (sample ids and message sequence numbers are stable), unlike message row ids. A comment belongs to its
 run's or study's project: callers who cannot open that project get a 404 for it, and its project's admins may
 edit or delete it. All comments on one target are a thread (`cosmos.threads`): a new one reopens it when it
@@ -36,7 +37,7 @@ from cosmos.scan import scan_text
 
 router = APIRouter(tags=["comments"])
 
-TargetType = Literal["run", "sample", "branch", "message", "range", "study", "claim", "ask"]
+TargetType = Literal["run", "sample", "branch", "message", "range", "study", "claim", "ask", "block"]
 SAMPLE_PARTS = ("branch", "message", "range")
 """Target types whose ids start with `<sample id>:`, listed under the sample."""
 TARGET_SHAPES = {
@@ -59,7 +60,8 @@ class MentionRef(BaseModel):
 
 class CommentCreate(BaseModel):
     target_type: TargetType
-    target_id: str = Field(min_length=1, max_length=300)
+    target_id: str = Field(min_length=1, max_length=1100)
+    """At most 1,100 characters: a block's `{doc key}#{anchor}` (spec 16 §4.7) holds a file's path."""
     body: str = Field(min_length=1, max_length=20_000)
     parent_id: int | None = None
     """The comment this one answers, in the same thread."""
@@ -158,6 +160,13 @@ def _claim_target(db: Session, caller: Caller, target_id: str) -> Target:
     return Target(f"{study.slug}:{int(idx)}", None, study)
 
 
+def _block_target(db: Session, caller: Caller, target_id: str) -> Target:
+    """A block of a report document (spec 16 §4.7, `cosmos.reports.threads`)."""
+    from cosmos.reports.threads import resolve_block
+
+    return resolve_block(db, caller, target_id)
+
+
 TARGET_RESOLVERS = {
     "run": _run_target,
     "sample": _sample_target("sample"),
@@ -166,9 +175,10 @@ TARGET_RESOLVERS = {
     "range": _sample_target("range"),
     "study": _study_target,
     "claim": _claim_target,
+    "block": _block_target,
 }
 """How each target type is checked: `resolver(db, caller, target_id) -> Target`, which knows nothing of the
-veil. Spec 16 adds `block`."""
+veil."""
 
 
 def resolve_target(
@@ -212,6 +222,10 @@ def thread_url(settings: Settings, target_type: str, target_id: str) -> str:
 
 
 def _page_url(settings: Settings, target_type: str, target_id: str) -> str:
+    if target_type == "block":
+        from cosmos.reports.threads import block_route
+
+        return f"{settings.public_url}{block_route(target_id)}"
     if target_type == "run":
         return settings.run_url(target_id)
     if target_type in ("study", "claim"):
@@ -234,6 +248,10 @@ def thread_label(target_type: str, target_id: str, *, study: Study | None = None
         return "a private question"
     if target_type == "run":
         return f"run {target_id}"
+    if target_type == "block":
+        from cosmos.reports.threads import block_name
+
+        return block_name(target_id)
     if target_type in ("study", "claim"):
         slug, _, idx = target_id.rpartition(":") if target_type == "claim" else (target_id, "", "")
         name = (study.name if study is not None else "") or slug
@@ -316,10 +334,13 @@ def get_comments(
     run: str | None = None,
     sample: int | None = None,
     study: str | None = None,
+    doc: str | None = None,
 ) -> dict:
     """One target's comments, a run's (every target in it), a sample's (the sample itself, its branches,
-    their messages and ranges of them: what the transcript shows, in one request), or a study's (its own
-    thread and its claims'), veiled threads left out."""
+    their messages and ranges of them: what the transcript shows, in one request), a study's (its own
+    thread and its claims'), or a report document's block comments (`doc`), veiled threads left out."""
+    if doc:
+        return doc_comments(db, caller, doc)
     return list_comments(caller, db, target_type, target_id, run, sample, study)
 
 
@@ -393,6 +414,62 @@ def _check_parent(
     return parent
 
 
+def _block_anchor(db: Session, target_type: str, target_id: str) -> dict | None:
+    """`comments.anchor` of a new block comment, written here and never taken from the request (spec 16
+    §4.7); None for every other target."""
+    if target_type != "block":
+        return None
+    from cosmos.reports.threads import new_anchor
+
+    return new_anchor(db, target_id)
+
+
+def _thread_link(
+    db: Session, settings: Settings, target_type: str, target_id: str, study: Study | None
+) -> tuple[str, str]:
+    """The thread's URL and how a notification names it; a block's from its document (spec 16's
+    `block_label`), with `panel=threads&thread=…` before the fragment."""
+    if target_type != "block":
+        return thread_url(settings, target_type, target_id), thread_label(target_type, target_id, study=study)
+    from cosmos.reports.threads import block_label
+
+    route, label = block_label(db, target_id)
+    return threads.with_thread(f"{settings.public_url}{route}", target_type, target_id), label
+
+
+def doc_comments(db: Session, caller: Caller, doc: str, *, veil: bool = True) -> dict:
+    """`GET /api/comments?doc=`: every block comment of a document (spec 16 §4.7), each with `block`, the
+    anchor its thread lands on now (null: an orphan). 404 for a document the caller does not reach; threads
+    on a study's document are left out for a member who has not seen the study."""
+    from cosmos.reports.access import reaches_doc
+    from cosmos.reports.threads import document, place_blocks
+
+    found = document(db, doc) if reaches_doc(db, caller, doc) else None
+    if found is None:
+        raise HTTPException(404, "document not found")
+    rows = list(
+        db.scalars(
+            select(Comment)
+            .where(
+                Comment.deleted_at.is_(None),
+                Comment.project_id == found.project_id,
+                Comment.target_type == "block",
+                Comment.target_id.startswith(f"{doc}#", autoescape=True),
+            )
+            .options(*AUTHORS)
+            .order_by(Comment.created_at, Comment.id)
+        )
+    )
+    if veil:
+        hide = threads.Veil(db, threads.viewer_id(caller))
+        rows = [c for c in rows if not hide.hides(c.target_type, c.target_id, c.study_id)]
+    places = place_blocks(db, doc, [c.target_id for c in rows])
+    project = db.get(Project, found.project_id)
+    assert project is not None
+    items = comments_json(db, rows, project.slug, caller)
+    return {"items": [{**item, "block": places.get(item["target_id"], (None, 0))[0]} for item in items]}
+
+
 def add_comment(
     db: Session,
     caller: Caller,
@@ -453,6 +530,7 @@ def add_comment(
     if agent is None:
         mentions.refuse_disabled(found)
     depth = mentions.chain_depth(db, agent, project_id, target_type, normalised, answering_depth)
+    anchor = _block_anchor(db, target_type, normalised)
     comment = Comment(
         project_id=project_id,
         author_id=None if agent is not None else caller.user.id,
@@ -461,6 +539,7 @@ def add_comment(
         target_id=normalised,
         run_id=run.id if run is not None else None,
         study_id=target.study.id if target.study is not None else None,
+        anchor=anchor,
         body=text,
         via=via,
         oauth_grant_id=grant_id,
@@ -473,8 +552,7 @@ def add_comment(
     db.refresh(comment)  # loads the author for the notifications
     reopened = threads.reopen_by_reply(db, comment)
     mentions.create_mentions(db, comment, found, author=agent, depth=depth)
-    url = thread_url(settings, target_type, normalised)
-    where = thread_label(target_type, normalised, study=target.study)
+    url, where = _thread_link(db, settings, target_type, normalised, target.study)
     told = mentions.notify_people(db, comment, found, url, where)
     if agent is not None and answering_depth is not None and parent is not None and parent.author_id:
         told.add(parent.author_id)  # the person the agent answers hears it from `inbox.reply`

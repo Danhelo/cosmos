@@ -1,6 +1,7 @@
 /**
- * The sky's twinkle (spec 19 §2.3, M1): four stars over the still starfield of `body::before`. Dark only, wide
- * screens only, still while the page carries `data-reading`, and never under reduced motion (motion.css).
+ * The sky's twinkle (spec 19 §2.3, M1): four stars over the still starfield. Open layouts only (`data-sky="open"`,
+ * lib/sky.ts), dark only, wide screens only, still while the page carries `data-reading`, and never under
+ * reduced motion (motion.css).
  */
 export function Sky() {
   return (

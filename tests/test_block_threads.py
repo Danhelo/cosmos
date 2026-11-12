@@ -1,0 +1,232 @@
+"""Threads on blocks (spec 16 §4.7): a block comment through `POST /api/comments` belongs to its run's or its
+study's document, its anchor is written by the server, `GET /api/comments?doc=` lists a document's block
+comments with the block each lands on now (re-attached after an edit, or an orphan), an unknown anchor is 422,
+the veil keeps a study's block threads from a member who has not seen it, and a deleted page's threads stay
+readable while new ones are refused."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from test_home import add_audit, add_run, add_study
+
+from cosmos.api.comments import thread_label, thread_url
+from cosmos.config import Settings
+from cosmos.models import Blob, Comment, ReportDoc, RunFile
+from cosmos.reports import block_label, place_blocks, threads
+
+TEXT = "# Results\n\nThe first finding holds for every agent we looked at today.\n\nA second paragraph here."
+
+
+@dataclass
+class World:
+    uli: TestClient  # uploader, has seen the study
+    vera: TestClient  # viewer, has not
+    pam: TestClient  # admin
+    run: str
+    study: str
+    audit: str
+
+
+@pytest.fixture
+def world(db: Session, new_client) -> World:
+    run = add_run(db)
+    study = add_study(db, "drift")
+    audit = add_audit(db, study, claims=2)
+    uli = new_client("uli", "uploader")
+    assert uli.post(f"/api/studies/{study.slug}/reveal").status_code == 200
+    return World(
+        uli=uli,
+        vera=new_client("vera", "viewer"),
+        pam=new_client("pam", "admin", "default"),
+        run=run.slug,
+        study=study.slug,
+        audit=audit.slug,
+    )
+
+
+def make_page(client: TestClient, body: str = TEXT, **target) -> dict:
+    made = client.post("/api/pages", json={"title": "Notes", "body": body, **target})
+    assert made.status_code == 201, made.text
+    return made.json()
+
+
+def blocks_of(client: TestClient, page_id: int) -> list[dict]:
+    return client.get(f"/api/pages/{page_id}").json()["doc"]["blocks"]
+
+
+def post(client: TestClient, target_id: str, status: int = 201, **extra) -> dict:
+    response = client.post(
+        "/api/comments", json={"target_type": "block", "target_id": target_id, "body": "on it", **extra}
+    )
+    assert response.status_code == status, response.text
+    return response.json()
+
+
+def listed(client: TestClient, doc: str, status: int = 200) -> list[dict]:
+    response = client.get("/api/comments", params={"doc": doc})
+    assert response.status_code == status, response.text
+    return response.json()["items"] if status == 200 else []
+
+
+def test_a_block_comment_belongs_to_its_document(world: World, db: Session, settings: Settings):
+    page = make_page(world.uli, run=world.run)
+    paragraph = blocks_of(world.uli, page["id"])[1]
+    target = f"page:{page['id']}#{paragraph['id']}"
+    made = post(world.uli, target, anchor={"key": "forged"})
+    assert made["target_type"] == "block" and made["run_slug"] == world.run and made["study_slug"] is None
+    row = db.scalar(select(Comment).where(Comment.id == made["id"]))
+    assert row.run_id is not None and row.study_id is None
+    assert row.anchor == {
+        "doc": f"page:{page['id']}",
+        "key": paragraph["id"],
+        "kind": "paragraph",
+        "heading": "Results",
+        "excerpt": "The first finding holds for every agent we looked at today.",
+    }
+    on_study = make_page(world.uli, study=world.study)
+    heading = blocks_of(world.uli, on_study["id"])[0]
+    made = post(world.uli, f"page:{on_study['id']}#{heading['id']}")
+    assert made["study_slug"] == world.study and made["run_slug"] is None
+    assert blocks_of(world.uli, page["id"])[1]["threads"] == {"open": 1, "total": 1}
+
+    url, label = block_label(db, target)
+    assert (url, label) == (f"/pages/{page['id']}#b-{paragraph['id']}", "Notes · paragraph")
+    assert thread_url(settings, "block", target).startswith(
+        f"http://testserver/pages/{page['id']}?panel=threads&thread=block"
+    )
+    assert thread_url(settings, "block", target).endswith(f"#b-{paragraph['id']}")
+    assert thread_label("block", target) == f"page {page['id']} · paragraph"
+
+
+def test_bad_targets(world: World):
+    page = make_page(world.uli, run=world.run)
+    post(world.uli, f"page:{page['id']}#paragraph-aaaaaaaa", 422)
+    post(world.uli, f"page:{page['id']}", 400)
+    post(world.uli, f"page:{page['id']}#a#b", 400)
+    post(world.uli, "page:99999#paragraph-aaaaaaaa", 404)
+    post(world.uli, f"run:{world.run}:nothing.md#paragraph-aaaaaaaa", 404)
+    post(world.uli, "x" * 1101, 422)
+    listed(world.uli, "page:99999", 404)
+    listed(world.uli, f"page:{page['id']}\x00", 404)
+
+
+def test_listing_reattaches_after_an_edit_and_keeps_orphans(world: World, db: Session):
+    page = make_page(world.uli, run=world.run)
+    doc = f"page:{page['id']}"
+    first, second = blocks_of(world.uli, page["id"])[1:3]
+    post(world.uli, f"{doc}#{first['id']}")
+    post(world.uli, f"{doc}#{second['id']}")
+    assert [c["block"] for c in listed(world.vera, doc)] == [first["id"], second["id"]]
+
+    edited = TEXT.replace("today.", "yesterday.").replace("\n\nA second paragraph here.", "")
+    assert world.uli.patch(f"/api/pages/{page['id']}", json={"body": edited}).status_code == 200
+    now = blocks_of(world.uli, page["id"])
+    assert now[1]["id"] != first["id"] and now[1]["threads"] == {"open": 1, "total": 1}
+    by_target = {c["target_id"]: c["block"] for c in listed(world.vera, doc)}
+    assert by_target == {f"{doc}#{first['id']}": now[1]["id"], f"{doc}#{second['id']}": None}
+    orphans = world.uli.get(f"/api/pages/{page['id']}").json()["doc"]["orphans"]
+    assert [o["comment_target_id"] for o in orphans] == [f"{doc}#{second['id']}"]
+    # the orphan's thread stays readable and answerable; its first anchor is kept
+    post(world.uli, f"{doc}#{second['id']}")
+    assert threads.place_blocks(db, doc, [f"{doc}#{second['id']}"]) == {f"{doc}#{second['id']}": (None, 2)}
+    thread = world.vera.get("/api/threads", params={"doc": doc}).json()["items"]
+    assert [t["block"] for t in thread] == [now[1]["id"], None]
+
+
+def test_threads_per_document_are_bounded(world: World, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(threads, "MAX_DOC_THREADS", 1)
+    page = make_page(world.uli, run=world.run)
+    first, second = blocks_of(world.uli, page["id"])[1:3]
+    post(world.uli, f"page:{page['id']}#{first['id']}")
+    post(world.uli, f"page:{page['id']}#{first['id']}")  # the same thread
+    refused = post(world.uli, f"page:{page['id']}#{second['id']}", 422)
+    assert refused["detail"] == "this document already has 1 threads"
+
+
+def test_a_study_document_is_veiled_until_seen(world: World, db: Session):
+    doc = f"study:{world.study}:writeup.md"
+    add_writeup(db, world.audit, doc)
+    made = post(world.uli, f"{doc}#paragraph-abcdefgh")
+    assert made["study_slug"] == world.study and made["run_slug"] is None
+    assert [c["block"] for c in listed(world.uli, doc)] == ["paragraph-abcdefgh"]
+    url, label = block_label(db, made["target_id"])
+    assert (url, label) == (
+        f"/studies/{world.study}?tab=writeup#b-paragraph-abcdefgh",
+        "Write-up · paragraph",
+    )
+
+    assert listed(world.vera, doc) == []
+    assert world.vera.get("/api/threads", params={"doc": doc}).json()["items"] == []
+    post(world.vera, f"{doc}#paragraph-abcdefgh", 404)
+    target = {"target_type": "block", "target_id": made["target_id"]}
+    assert world.vera.post("/api/threads/resolve", json=target).status_code == 404
+    page = make_page(world.uli, study=world.study)
+    post(world.uli, f"page:{page['id']}#{blocks_of(world.uli, page['id'])[0]['id']}")
+    assert listed(world.vera, f"page:{page['id']}") == []
+
+    assert world.vera.post(f"/api/studies/{world.study}/reveal").status_code == 200
+    assert len(listed(world.vera, doc)) == 1 and len(listed(world.vera, f"page:{page['id']}")) == 1
+    assert place_blocks(db, doc, [made["target_id"]]) == {made["target_id"]: ("paragraph-abcdefgh", 0)}
+
+
+def add_writeup(
+    db: Session, audit_slug: str, doc: str, path: str = "writeup.md", sha: str = "e" * 64
+) -> None:
+    """A Markdown file of a run (the audit run's `writeup.md` by default) as the reports read it once: the file
+    and its cached blocks."""
+    from cosmos.models import Run
+
+    run = db.scalar(select(Run).where(Run.slug == audit_slug))
+    db.add(Blob(sha256=sha, size=10))
+    db.flush()
+    db.add(RunFile(run_id=run.id, path=path, sha256=sha, kind="markdown"))
+    blocks = [
+        {"id": "paragraph-abcdefgh", "kind": "paragraph", "part": "body", "heading": None, "source": "x"}
+    ]
+    db.add(
+        ReportDoc(
+            doc_key=doc,
+            project_id=run.project_id,
+            run_id=run.id,
+            study_id=run.study_id,
+            source_sha256=sha,
+            study_version="v",
+            data={"title": "Notes on drift", "blocks": blocks},
+        )
+    )
+    db.commit()
+
+
+def test_a_run_document_belongs_to_its_run(world: World, db: Session):
+    doc = f"run:{world.run}:notes/drift.md"
+    add_writeup(db, world.run, doc, path="notes/drift.md", sha="f" * 64)
+    made = post(world.uli, f"{doc}#paragraph-abcdefgh")
+    assert made["run_slug"] == world.run and made["study_slug"] is None
+    row = db.scalar(select(Comment).where(Comment.id == made["id"]))
+    assert row.run_id is not None and row.study_id is None and row.anchor["doc"] == doc
+    assert [c["block"] for c in listed(world.vera, doc)] == ["paragraph-abcdefgh"]
+    assert block_label(db, made["target_id"]) == (
+        f"/runs/{world.run}/reports/notes/drift.md#b-paragraph-abcdefgh",
+        "Notes on drift · paragraph",
+    )
+    post(world.uli, f"{doc}#paragraph-zzzzzzzz", 422)
+    # a run: key never names a file of a study's audit run, which is the study's document
+    post(world.uli, f"run:{world.audit}:writeup.md#paragraph-abcdefgh", 404)
+
+
+def test_a_deleted_pages_threads_stay_readable(world: World):
+    page = make_page(world.uli, run=world.run)
+    target = f"page:{page['id']}#{blocks_of(world.uli, page['id'])[1]['id']}"
+    post(world.uli, target)
+    assert world.pam.delete(f"/api/pages/{page['id']}").status_code == 204
+    assert len(listed(world.vera, f"page:{page['id']}")) == 1
+    assert (
+        world.vera.get("/api/comments", params={"target_type": "block", "target_id": target}).status_code
+        == 200
+    )
+    assert post(world.uli, target, 422)["detail"] == "the page was deleted"

@@ -84,16 +84,31 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* The night sky (--sky-image: stars and two faint glows in dark, none in light) on a fixed layer behind the
-   page. Not on body itself: body keeps a solid background-color, and no element that holds text gets an
-   image (contrast.cjs reads the background colour behind text). */
+/* The night sky (dark only, none in light) on fixed layers behind the page: the two faint glows (--sky-glow)
+   everywhere, the still stars (--sky-stars) only in an open layout, which sets data-sky="open" on the root
+   (lib/sky.ts): stars never sit behind text or data. Not on body itself: body keeps a solid background-color,
+   and no element that holds text gets an image (contrast.cjs reads the background colour behind text). */
 body::before {
   content: "";
   position: fixed;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background-image: var(--sky-image);
+  background-image: var(--sky-glow);
+}
+:root[data-sky="open"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--sky-stars);
+}
+/* on a phone the column spans the screen, so every star would land beside text: the glows only */
+@media (max-width: 720px) {
+  :root[data-sky="open"] body::after {
+    display: none;
+  }
 }
 
 /* thin scrollbars in the hairline colour, on the page and the kit's scroll containers (strips that hide theirs

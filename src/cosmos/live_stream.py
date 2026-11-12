@@ -20,6 +20,7 @@ registered later route by the same scope columns.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import time
@@ -52,6 +53,8 @@ STREAM_SECONDS = 600
 """A connection ends after this long; the browser reconnects and access is checked again."""
 QUEUE_LIMIT = 500
 """Streams waiting to be sent on one connection; past that it closes ("too far behind")."""
+CONNECTIONS_PER_USER = 8
+"""Open connections of one member in one process; one more closes their oldest ("opened elsewhere")."""
 HEADS_KEPT = 100_000
 """The pump remembers the last head it sent of this many streams (least recently moved forgotten first)."""
 SCOPES = ("project", "run", "sample", "study", "ask")
@@ -228,6 +231,10 @@ class Connection:
     access: Access
     pending: OrderedDict[str, int] = field(default_factory=OrderedDict)
     overflow: bool = False
+    closing: str | None = None
+    """Why the pump closed it (`close`), sent as `closed`."""
+    opened: int = 0
+    """When the pump added it, as a count (the oldest has the smallest)."""
     wake: asyncio.Event = field(default_factory=asyncio.Event)
 
     def push(self, name: str, seq: int) -> None:
@@ -238,6 +245,10 @@ class Connection:
             self.pending.clear()
         else:
             self.pending[name] = max(seq, self.pending.get(name, 0))
+        self.wake.set()
+
+    def close(self, reason: str) -> None:
+        self.closing = reason
         self.wake.set()
 
     def take(self) -> list[tuple[str, int]]:
@@ -255,8 +266,16 @@ class Pump:
         self.connections: set[Connection] = set()
         self.heads: OrderedDict[int, int] = OrderedDict()
         self.since: datetime | None = None
+        self.count = itertools.count(1)
 
     def add(self, connection: Connection) -> None:
+        """Adds a connection; past `CONNECTIONS_PER_USER` of its member, their oldest is closed."""
+        user_id = connection.access.user_id
+        mine = sorted((c for c in self.connections if c.access.user_id == user_id), key=lambda c: c.opened)
+        for oldest in mine[: max(0, len(mine) - CONNECTIONS_PER_USER + 1)]:
+            self.connections.discard(oldest)
+            oldest.close("opened elsewhere")
+        connection.opened = next(self.count)
         self.connections.add(connection)
 
     def remove(self, connection: Connection) -> None:
@@ -361,6 +380,9 @@ async def events(
                 return
             with anyio.move_on_after(max(0.0, min(left, HEARTBEAT_SECONDS - (now - beat)))):
                 await connection.wake.wait()
+            if connection.closing is not None:
+                yield sse("closed", {"detail": connection.closing})
+                return
             if connection.overflow:
                 yield sse("closed", {"detail": "too far behind"})
                 return

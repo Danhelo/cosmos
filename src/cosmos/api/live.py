@@ -28,9 +28,10 @@ router = APIRouter(tags=["live"])
 async def live(request: Request) -> StreamingResponse:
     """Server-Sent Events for one to three scopes (`project`, `run`, `sample`, `study`, `ask`): `hello` at
     once, then `moved` (`{stream: "<kind>:<key>", seq}`) when a stream in the scopes reaches a new head, a
-    `heartbeat` every 25 s and `closed` when the session ended or access was lost; the stream ends after 10
-    minutes. A browser session only (no tokens, no share links); 404 a scope the caller cannot open; 503
-    when live updates are off. Opening it holds no database connection."""
+    `heartbeat` every 25 s and `closed` when the session ended, access was lost or the member opened more than
+    `CONNECTIONS_PER_USER` (8; their oldest closes); the stream ends after 10 minutes. A browser session only
+    (no tokens, no share links); 404 a scope the caller cannot open; 503 when live updates are off. Opening it
+    holds no database connection."""
     settings = get_settings(request)
     pump: live_stream.Pump | None = getattr(request.app.state, "live_pump", None)
     if not settings.live or pump is None:
