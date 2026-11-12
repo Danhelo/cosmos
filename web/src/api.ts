@@ -1491,7 +1491,7 @@ export interface MentionRef {
   end: number;
 }
 
-export type MentionStatus = "pending" | "delivered" | "working" | "answered" | "acked" | "failed" | "expired";
+export type MentionStatus = "pending" | "delivered" | "working" | "answered" | "acked" | "failed" | "expired" | "stopped";
 
 /** An agent a comment mentioned, and how far it got. */
 export interface MentionState {
@@ -1512,8 +1512,9 @@ export interface MentionState {
 export interface Comment {
   id: number;
   author: CommentAuthor;
-  /** `range`: messages `<from>` to `<to>` of a branch, `target_id` `<sample id>:<branch key>:<from>-<to>`. */
-  target_type: "run" | "sample" | "branch" | "message" | "range";
+  /** `range`: messages `<from>` to `<to>` of a branch, `target_id` `<sample id>:<branch key>:<from>-<to>`; `study`,
+   * `claim` (`<study slug>:<idx>`), spec 16's `block` and the private `ask` are spec 15's (§4.1). */
+  target_type: "run" | "sample" | "branch" | "message" | "range" | "study" | "claim" | "block" | "ask";
   target_id: string;
   run_slug: string | null;
   project?: string;
@@ -2392,6 +2393,36 @@ export const api = {
   shell: (project: string) => get<ShellData>(`/api/projects/${enc(project)}/shell`),
   /** Names and titles matching `q` (2 to 200 characters); `run` ranks that run's samples first. */
   find: (project: string, q: string, run?: string) => get<FindResult>(`/api/projects/${enc(project)}/find`, { q, run }),
+
+  // --- threads, agent steps, asks and the live stream (spec 15 §4) ---
+  /** One scope; `status` is `open` unless given; `limit` and `offset` page the project scope only. */
+  threads: (query: ThreadQuery) => get<ThreadPage>("/api/threads", query),
+  /** Idempotent; 422 when the thread has no live comment. */
+  resolveThread: (target: ThreadRef) => request<ThreadState>("POST", "/api/threads/resolve", target),
+  reopenThread: (target: ThreadRef) => request<ThreadState>("POST", "/api/threads/reopen", target),
+  /** The mention's steps in `idx` order. */
+  mentionSteps: (id: number) => get<MentionSteps>(`/api/mentions/${id}/steps`),
+  /** 409 once the mention has finished. */
+  stopMention: (id: number) => request<MentionState>("POST", `/api/mentions/${id}/stop`),
+  /** A new mention of the same agent on the same comment (`again_of` is `id`); 409 while one is open. */
+  askAgain: (id: number) => request<MentionState>("POST", `/api/mentions/${id}/again`),
+  /** The caller's own asks in the project, newest first; with a context, only that context's. */
+  asks: (query: AskQuery) => get<{ items: AskSummary[] }>("/api/asks", query),
+  /** 409 with `reason: "veiled"` for a study the caller has not seen. */
+  createAsk: (body: AskCreate) => request<AskConversation>("POST", "/api/asks", body),
+  ask: (id: number) => get<AskConversation>(`/api/asks/${id}`),
+  /** 409 while the agent's turn is open, and once moved. */
+  askFollowUp: (id: number, body: string) => request<Comment>("POST", `/api/asks/${id}/messages`, { body }),
+  /** Into a thread of the ask's project; 409 while a mention is open or once moved. */
+  moveAsk: (id: number, target: ThreadRef) =>
+    request<{ thread: { target_type: ThreadTargetType; target_id: string; url: string } }>("POST", `/api/asks/${id}/move`, target),
+  deleteAsk: (id: number) => request<void>("DELETE", `/api/asks/${id}`),
+  /** A stream's events after `after`; `reset` says the events before it were swept (reload what is shown). */
+  liveRead: (kind: string, key: string, after = 0, limit?: number) => get<LiveRead>(`/api/live/${enc(kind)}/${enc(key)}`, { after, limit }),
+  /** The `EventSource` URL for one to three scopes (sessions only; 503 when live updates are off). */
+  liveUrl: (scopes: LiveScopes) => withQuery("/api/live", scopes),
+  /** A share link's comments with the state of each of their threads (never veiled, no live stream). */
+  sharedComments: (token: string, query: Query) => get<SharedComments>(`/api/shared/${enc(token)}/comments`, query),
 };
 
 /** What the run and sample pages read: the API as a member (`api`), or what a share link shows. */
@@ -2592,4 +2623,288 @@ export interface FindResult {
   samples: { id: number; run: string; run_name: string | null; scenario: string; condition: string; epoch: number; sample_id: string; url: string }[];
   findings: { run: string; run_name: string | null; index: number; title: string; url: string }[];
   highlights: { id: number; quote: string; sample: number; branch_key: string; seq_from: number; seq_to: number; message_kind: MessageKind; agent: string | null }[];
+}
+
+// --- threads, agent steps, asks and the live stream (spec 15 §4) -----------------------------------------
+
+/** What a comment is on (`Comment.target_type`). */
+export type ThreadTargetType = Comment["target_type"];
+
+/** A thread is every comment with the same target. */
+export interface ThreadRef {
+  target_type: ThreadTargetType;
+  target_id: string;
+}
+
+/** `GET /api/threads`: exactly one scope. */
+export type ThreadQuery = (
+  | { project: string; limit?: number; offset?: number }
+  | { run: string }
+  | { sample: number | string }
+  | { study: string }
+  /** Spec 16's document key: that document's block threads. */
+  | { doc: string }
+  | { target_type: ThreadTargetType; target_id: string }
+) & { status?: "open" | "resolved" | "all" };
+
+export type ThreadStatus = "open" | "resolved";
+
+/** Where a thread sits: sample targets (`author` and `revision` of the branch's message `seq`; null when compacted),
+ * study and claim targets, or spec 16's block anchor. Null for a run. */
+export type ThreadAnchor =
+  | { sample: number; branch: string | null; seq: number | null; seq_to: number | null; author: string | null; revision: number | null }
+  | { study: string; claim: number | null }
+  | { doc: string; key: string; kind: string; heading: string | null; excerpt: string };
+
+/** An agent mention still open in a thread. */
+export interface ThreadLive {
+  mention_id: number;
+  handle: string;
+  display_name: string;
+  status: MentionStatus;
+}
+
+/** One row of `GET /api/threads`. The order of `items` is the server's; the client keeps it. */
+export interface ThreadSummary {
+  target_type: ThreadTargetType;
+  target_id: string;
+  url: string;
+  label: string;
+  project: string;
+  run_slug: string | null;
+  sample_id: number | null;
+  study_slug: string | null;
+  anchor: ThreadAnchor | null;
+  status: ThreadStatus;
+  resolved_at: string | null;
+  resolved_by: { login: string } | null;
+  /** Live comments. */
+  comments: number;
+  /** `body` is at most 280 characters of the raw body. */
+  first: { id: number; author: CommentAuthor; body: string; created_at: string };
+  last_at: string;
+  /** At most 5, newest first. */
+  participants: CommentAuthor[];
+  live: ThreadLive[];
+  mentions_me: boolean;
+  /** A block thread: the anchor it re-attaches to now (null for an orphan); null for every other target. */
+  block: string | null;
+}
+
+export interface ThreadPage {
+  items: ThreadSummary[];
+  total: number;
+  counts: { open: number; resolved: number };
+  /** A page scope past 500 threads: these are the 500 with the newest `last_at`. */
+  truncated: boolean;
+}
+
+export interface ThreadMark {
+  action: "resolved" | "reopened";
+  by: { login: string } | null;
+  /** The comment that reopened it ("Reopened by a reply"). */
+  comment_id: number | null;
+  at: string;
+}
+
+export interface ThreadState {
+  target_type: ThreadTargetType;
+  target_id: string;
+  status: ThreadStatus;
+  resolved_at: string | null;
+  resolved_by: { login: string } | null;
+  marks: ThreadMark[];
+}
+
+export type StepKind = "read" | "write" | "think" | "tool" | "note";
+export type StepStatus = "running" | "done" | "failed" | "stopped";
+
+/** What a read or write step was on (`type` as the comment targets, or `messages`, `search`, `highlights`, …). */
+export interface StepTarget {
+  type: string;
+  id?: string;
+  label: string;
+  url?: string | null;
+  /** `messages`: how many. */
+  count?: number;
+}
+
+/** One step of an agent's turn. `read` and `write` are recorded by cosmos; runners post the rest. */
+export interface Step {
+  key: string;
+  idx: number;
+  kind: StepKind;
+  source: "runner" | "cosmos";
+  label: string;
+  target: StepTarget | null;
+  status: StepStatus;
+  started_at: string;
+  finished_at: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+}
+
+/** Distinct targets a turn read, by type; zero counts are left out. */
+export type MentionReads = Partial<Record<"runs" | "samples" | "branches" | "messages" | "studies" | "claims" | "highlights" | "comments" | "searches", number>>;
+
+/** Spec 15's fields on a mention's state (§4.3); a server without them sends none. */
+export interface MentionState {
+  /** The newest running step, else the newest step. */
+  step?: Step | null;
+  steps?: number;
+  reads?: MentionReads;
+  /** The first step, else the delivery. */
+  started_at?: string | null;
+  finished_at?: string | null;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  attempts?: number;
+  stopped_by?: { login: string } | null;
+  /** The mention this one asks again. */
+  again_of?: number | null;
+  /** In a private ask. */
+  private?: boolean;
+  can_stop?: boolean;
+  can_again?: boolean;
+}
+
+/** On an agent's comment that answers a mention. */
+export interface CommentTurn {
+  mention_id: number;
+  started_at: string | null;
+  finished_at: string | null;
+  steps: number;
+  reads: MentionReads;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  attempts: number;
+}
+
+/** Spec 15's fields on a comment (§4.1, §4.3). */
+export interface Comment {
+  study_slug?: string | null;
+  thread_status?: ThreadStatus;
+  turn?: CommentTurn | null;
+}
+
+export interface MentionSteps {
+  mention: MentionState;
+  items: Step[];
+}
+
+/** A thread as an agent's activity shows it. */
+export interface AgentThreadLink {
+  target_type: ThreadTargetType;
+  target_id: string;
+  url: string;
+  label: string;
+}
+
+/** What an agent is doing now: `thread` and `step` are null for someone else's private ask and a hidden thread. */
+export interface AgentNow {
+  mention_id: number;
+  private: boolean;
+  thread: AgentThreadLink | null;
+  step: Step | null;
+  since: string;
+}
+
+/** Spec 15's fields on an agent (§4.3). */
+export interface ProjectAgent {
+  activity?: AgentActivity;
+  now?: AgentNow | null;
+  /** The newest answer on a thread the caller may see; never an ask. */
+  last_answer?: { comment_id: number; at: string; thread: AgentThreadLink } | null;
+  /** The runner of its newest reply ("Claude Code"). */
+  via?: string | null;
+}
+
+/** Spec 15's fields on a mention row (§4.3). Someone else's private ask has `comment.body` and `comment.author`
+ * null and `thread` `{target_type: "ask", target_id: null, url: null}`; a veiled thread has `hidden`, `comment.body`
+ * and `thread.url` null. */
+export interface MentionRow {
+  private?: boolean;
+  hidden?: boolean;
+  reads?: MentionReads;
+  steps?: number;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  stopped_by?: { login: string } | null;
+}
+
+/** What an ask is about (the nine `ask_context` values). */
+export type AskContextType = "project" | "run" | "sample" | "branch" | "message" | "range" | "study" | "claim" | "block";
+
+export interface Ask {
+  id: number;
+  project: string;
+  agent: { handle: string; display_name: string; avatar_url: string | null; runner: AgentRunner; owner: string | null };
+  context: { type: AskContextType; id: string; url: string; label: string };
+  created_at: string;
+  updated_at: string;
+  moved: { target_type: ThreadTargetType; target_id: string; url: string; at: string } | null;
+}
+
+export interface AskSummary extends Ask {
+  /** `body` is at most 140 characters. */
+  first: { body: string; created_at: string };
+  /** A mention in it is open. */
+  open: boolean;
+}
+
+/** An ask and its comments (with `mention_states` and `turn`). */
+export interface AskConversation {
+  ask: Ask;
+  comments: Comment[];
+}
+
+export type AskQuery = { project: string; context_type?: AskContextType; context_id?: string };
+
+export interface AskCreate {
+  project: string;
+  /** The agent's handle. */
+  agent: string;
+  context_type: AskContextType;
+  context_id: string;
+  /** An in-app path, shown back to the asker only. */
+  context_url: string;
+  body: string;
+}
+
+/** `GET /api/live/{kind}/{key}`: `data` is the kind's own JSON. */
+export interface LiveRead {
+  stream: { kind: string; key: string; seq: number };
+  events: { seq: number; at: string; data: unknown }[];
+  reset: boolean;
+}
+
+/** The scopes of `GET /api/live` (one to three). */
+export type LiveScopes = { project?: string; run?: string; sample?: number | string; study?: string; ask?: number };
+
+/** `data` of the kinds spec 15 registers: `thread` and `ask` streams. */
+export type ThreadStreamEvent =
+  | { type: "comment"; id: number; action: "posted" | "edited" | "deleted" | "moved" }
+  | { type: "state"; status: ThreadStatus }
+  | { type: "mention"; id: number; status: MentionStatus };
+
+/** `data` of a `mention` stream. */
+export type MentionStreamEvent =
+  | { type: "step"; step: Step }
+  | {
+      type: "status";
+      status: MentionStatus;
+      note: string | null;
+      stopped_by: { login: string } | null;
+      finished_at: string | null;
+      input_tokens: number | null;
+      output_tokens: number | null;
+    };
+
+/** `data` of a `project` stream (a thread on a study carries no ids). */
+export type ProjectStreamEvent = { type: "agent"; handle: string } | { type: "thread"; target_type?: ThreadTargetType; target_id?: string };
+
+/** `GET /api/shared/{token}/comments`: one thread state per target in `items`. */
+export interface SharedComments {
+  items: Comment[];
+  threads: { target_type: ThreadTargetType; target_id: string; status: ThreadStatus; resolved_at: string | null }[];
 }
