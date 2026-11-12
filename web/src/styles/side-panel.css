@@ -47,14 +47,15 @@
   flex: 1 1 auto;
   min-height: 0;
 }
-/* the header row: the tabs on the hairline, the two buttons at the right */
+/* the header row: the tabs on the hairline (the first tab's label lines up with the body), the two buttons at
+   the right */
 .side-panel-head {
   flex: none;
   display: flex;
   align-items: flex-end;
   gap: var(--s-8);
   height: 48px;
-  padding: 0 var(--s-8) 0 var(--s-12);
+  padding: 0 var(--s-8) 0 var(--s-4);
   border-bottom: 1px solid var(--border);
 }
 .side-panel-head .tabs {
@@ -86,6 +87,11 @@
 .side-panel-body > :first-child {
   margin-top: 0;
 }
+/* full width keeps the reading measure */
+.side-panel[data-full] .side-panel-body > * {
+  max-width: var(--w-reading);
+  margin-inline: auto;
+}
 
 /* phones: the kit's sheet at full height; the frame scrolls its own body under the tabs */
 dialog.panel-sheet {
@@ -106,7 +112,7 @@ dialog.panel-sheet .dialog-body > div {
   min-height: 0;
 }
 dialog.panel-sheet .side-panel-head {
-  padding: 0 var(--s-8);
+  padding: 0 var(--s-4);
 }
 
 /* ------------------------------------------------------------------ the Details tab */
@@ -131,7 +137,7 @@ dialog.panel-sheet .side-panel-head {
   color: var(--fg);
 }
 .side-block-body {
-  padding: var(--s-4) 0 var(--s-8);
+  padding: var(--s-4) 0 0;
   min-width: 0;
 }
 .side-block-body > :last-child {
