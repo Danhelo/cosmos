@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, type AskContextType, type Comment, type ProjectAgent } from "../../api";
+import { api, ApiError, type AskContextType, type ProjectAgent } from "../../api";
 import { useAsync, useCurrentProject, useMe } from "../../hooks";
 import { defaultAskAgent, rememberAskAgent } from "../../lib/agents";
 import { useLiveStream, useStream } from "../../lib/liveStream";
@@ -14,22 +14,13 @@ import { askDestination, Composer, type ComposerDestination } from "../threads/C
 import { setDraft } from "../threads/store";
 import { Button, ButtonLink, Callout, EmptyState, Icon, Menu, Popover, Skeleton, useConfirm, useToast, type MenuEntry } from "../ui";
 import { AgentPicker, type AskAgent } from "./AgentPicker";
-import { contextKey, earlierAsks, earlierLabel, moveChoices, openingAsk, rememberAsk, rememberedAsk, type Shown } from "./ask";
+import { askHighlight, contextKey, earlierAsks, earlierLabel, moveChoices, openingAsk, rememberAsk, rememberedAsk, type Shown } from "./ask";
 import { MoveDialog } from "./MoveDialog";
 
 const WAIT = "Wait for the answer, or stop it";
 
 /** Switched on: the agents the picker offers. */
 const switchedOn = (a: ProjectAgent) => a.status !== "disabled" && a.activity !== "off";
-
-/** "Save as a highlight" on an answer in an ask: the first message or range it cites (§2.11). */
-function highlightFor(answer: Comment): HighlightDraft | null {
-  const cited = firstMessageCitation(answer.body);
-  if (cited?.sample === undefined || !cited.branch || cited.seq === undefined) return null;
-  const to = cited.to ?? cited.seq;
-  const seqs = cited.seq === to ? `#${cited.seq}` : `#${cited.seq}–${to}`;
-  return { sample_id: cited.sample, branch_key: cited.branch, seq_from: cited.seq, seq_to: to, quote: null, quote_start: null, quote_end: null, place: `sample ${cited.sample} · ${cited.branch} ${seqs}` };
-}
 
 /** The earlier conversations here, as the More menu's second level; its first item takes focus. */
 function EarlierMenu({ items, onClose, onOpen }: { items: { id: number; label: string }[]; onClose: () => void; onOpen: (id: number) => void }) {
@@ -130,6 +121,12 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
   useLiveStream(id !== null ? { ask: id } : null);
   useStream(id !== null ? `ask:${id}` : null, convo.reload, 300);
 
+  // a conversation that is gone (deleted elsewhere, or a link to someone else's): the empty tab
+  const gone = convo.error instanceof ApiError && convo.error.status === 404;
+  useEffect(() => {
+    if (gone) show(null);
+  }, [gone]);
+
   // a conversation moved since its link was made: its thread now
   const moved = data?.ask.moved;
   useEffect(() => {
@@ -156,7 +153,8 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
 
   const [sendError, setSendError] = useState<string>();
   const newKey = `ask:new:${key}`;
-  const created = (made: { ask: { id: number } }) => {
+  const created = (made: { ask: { id: number; agent: { handle: string } } }) => {
+    if (project) rememberAskAgent(project, made.ask.agent.handle);
     show({ ask: made.ask.id });
     asks.reload();
   };
@@ -236,7 +234,7 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
     );
   }
 
-  if (convo.error)
+  if (convo.error && !gone)
     return (
       <div className="ask-tab">
         <LoadError onRetry={convo.reload} />
@@ -277,7 +275,7 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
               <CommentItem comment={c} project={project} menu="ask" onChanged={convo.reload} />
               {(c.mention_states ?? []).map((m) => {
                 const answer = m.answer_id !== null ? byId.get(m.answer_id) : undefined;
-                const draft = answer ? highlightFor(answer) : null;
+                const draft = answer ? askHighlight(context, firstMessageCitation(answer.body)) : null;
                 return <AgentTurn key={m.id} state={m} answer={answer} project={project} onChanged={convo.reload} onHighlight={draft ? () => setHighlight(draft) : undefined} />;
               })}
             </div>

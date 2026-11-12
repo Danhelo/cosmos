@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AskSummary } from "../../api";
-import { contextKey, earlierAsks, earlierLabel, moveChoices, moveLabel, openingAsk, rememberAsk, rememberedAsk } from "./ask";
+import type { Citation } from "../../lib/markdown";
+import { askHighlight, contextKey, earlierAsks, earlierLabel, moveChoices, moveLabel, openingAsk, rememberAsk, rememberedAsk } from "./ask";
 
 const NOW = new Date("2026-11-12T12:00:00Z");
 
@@ -67,5 +68,19 @@ describe("move choices", () => {
     expect(moveChoices(targets, { type: "sample", id: "101" }).chosen).toBe(0);
     expect(moveChoices(targets, { type: "project", id: "p" }).chosen).toBe(0);
     expect(moveChoices(undefined, { type: "project", id: "p" })).toEqual({ choices: [], chosen: 0 });
+  });
+});
+
+describe("save as a highlight", () => {
+  const cited: Citation = { kind: "message", href: "/samples/7?branch=main#m3", label: "#3", title: "#3", sample: 7, branch: "main", seq: 3 };
+
+  it("takes the message or range the question was asked about", () => {
+    expect(askHighlight({ type: "message", id: "101:branch-2:14" }, cited)).toMatchObject({ sample_id: 101, branch_key: "branch-2", seq_from: 14, seq_to: 14, place: "sample 101 · branch-2 #14" });
+    expect(askHighlight({ type: "range", id: "101:branch-2:14-16" }, null)).toMatchObject({ seq_from: 14, seq_to: 16, place: "sample 101 · branch-2 #14–16" });
+  });
+
+  it("else the first message the answer cites, else nothing", () => {
+    expect(askHighlight({ type: "sample", id: "101" }, cited)).toMatchObject({ sample_id: 7, branch_key: "main", seq_from: 3, seq_to: 3 });
+    expect(askHighlight({ type: "project", id: "p" }, null)).toBeNull();
   });
 });

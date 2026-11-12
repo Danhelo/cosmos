@@ -4,7 +4,8 @@
 // (`?panel=ask&ask=<id>`, a notification's link), else the newest one here that is not in a thread.
 import type { AskSummary } from "../../api";
 import { timeAgo } from "../../lib/format";
-import { toPlainText } from "../../lib/markdown";
+import { toPlainText, type Citation } from "../../lib/markdown";
+import type { HighlightDraft } from "../Highlights";
 import type { AskContext, ThreadTarget } from "../../lib/sidePanel";
 import { samplePlace } from "../../lib/threads";
 
@@ -62,4 +63,15 @@ export function moveChoices(targets: readonly ThreadTarget[] | undefined, contex
   const choices = (targets ?? []).filter((t) => t.target_type !== "ask");
   const at = choices.findIndex((t) => t.target_type === context.type && t.target_id === context.id);
   return { choices, chosen: Math.max(at, 0) };
+}
+
+/** "Save as a highlight" on an answer in an ask (§2.11): the message or range the question was asked about,
+ * else the first message or range the answer cites; null when there is neither. */
+export function askHighlight(context: Pick<AskContext, "type" | "id">, cited: Citation | null): HighlightDraft | null {
+  const own = samplePlace({ target_type: context.type, target_id: context.id });
+  let place = own && own.branch && own.from !== null ? { sample: own.sample, branch: own.branch, from: own.from, to: own.to ?? own.from } : null;
+  if (!place && cited?.sample !== undefined && cited.branch && cited.seq !== undefined) place = { sample: cited.sample, branch: cited.branch, from: cited.seq, to: cited.to ?? cited.seq };
+  if (!place) return null;
+  const seqs = place.from === place.to ? `#${place.from}` : `#${place.from}–${place.to}`;
+  return { sample_id: place.sample, branch_key: place.branch, seq_from: place.from, seq_to: place.to, quote: null, quote_start: null, quote_end: null, place: `sample ${place.sample} · ${place.branch} ${seqs}` };
 }
