@@ -1293,6 +1293,12 @@ def _received_keys(items: Any) -> list[trust.PublicKey]:
     return list(keys.values())
 
 
+def _typed(words: list[str] | None) -> str | None:
+    """A fingerprint as typed after the login: one word (`76T6-9PPS-NHDD-HFNY`, or quoted with spaces) or its
+    groups as separate words (`76t6 9pps nhdd hfny`), joined. None when nothing was typed."""
+    return " ".join(words) if words else None
+
+
 def _describe(key: trust.PublicKey | trust.TrustedKey) -> str:
     return f"{key.fingerprint} ({key.name})" if key.name else key.fingerprint
 
@@ -1375,8 +1381,11 @@ def keys_trust(
         str | None, typer.Argument(help="Whose keys (default: your own, the token's login).")
     ] = None,
     fingerprint: Annotated[
-        str | None,
-        typer.Argument(help="The whole fingerprint you compared (K7QM-2XPA-9RTD-HW4C); without it, asks."),
+        list[str] | None,
+        typer.Argument(
+            help="The whole fingerprint you compared (K7QM-2XPA-9RTD-HW4C, or its groups apart); without it, asks.",
+            show_default=False,
+        ),
     ] = None,
     note: Annotated[
         str | None, typer.Option("--note", help="Kept with the key: who you compared it with, and how.")
@@ -1390,7 +1399,7 @@ def keys_trust(
     The fingerprints are computed here from the public keys the server sends. With FINGERPRINT, the key whose
     fingerprint is exactly that is trusted; without it, each key is asked about on the terminal.
     """
-    _run(do_keys_trust, login, fingerprint, url=url, token=token, project=project, note=note)
+    _run(do_keys_trust, login, _typed(fingerprint), url=url, token=token, project=project, note=note)
 
 
 def do_keys_list() -> None:
@@ -1435,12 +1444,16 @@ def do_keys_untrust(login: str, fingerprint: str | None, *, url: str | None) -> 
 def keys_untrust(
     login: Annotated[str, typer.Argument(help="Whose key.")],
     fingerprint: Annotated[
-        str | None, typer.Argument(help="The key's whole fingerprint (default: all of LOGIN's keys).")
+        list[str] | None,
+        typer.Argument(
+            help="The key's whole fingerprint, or its groups apart (default: all of LOGIN's keys).",
+            show_default=False,
+        ),
     ] = None,
     url: UrlOpt = None,
 ) -> None:
     """Stop trusting a person's key (or all their keys) on this machine, for this server."""
-    _run(do_keys_untrust, login, fingerprint, url=url)
+    _run(do_keys_untrust, login, _typed(fingerprint), url=url)
 
 
 # --- agent run (the bridge runner, cosmos.agents.bridge) ------------------------------------

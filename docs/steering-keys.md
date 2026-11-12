@@ -40,7 +40,7 @@ cosmos keys untrust sarah              # stop trusting all of sarah's keys (or n
   for each key, and it only asks on a terminal. There is no option that answers yes for you, on purpose.
 - `--note "read to me on a call, 12 Nov"` keeps a note of how you checked the key next to it.
 - Upper or lower case, dashes or spaces, and the look-alike letters I, L (read as 1) and O (read as 0) do not
-  matter when you type a fingerprint.
+  matter when you type a fingerprint: `cosmos keys trust sarah k7qm 2xpa 9rtd hw4c` works without quotes.
 - `cosmos doctor` shows where the trust file is, whether it is in use, and the fingerprints it trusts.
 
 ## When a change takes effect

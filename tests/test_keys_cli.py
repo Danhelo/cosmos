@@ -157,6 +157,38 @@ def test_a_fingerprint_that_matches_no_key_trusts_nothing(
     assert not isolated_env.exists()
 
 
+@pytest.mark.parametrize("form", ["groups", "quoted", "dashed"])
+def test_a_fingerprint_typed_in_groups_trusts_and_untrusts(
+    runner: CliRunner, server: Server, isolated_env: Path, form: str
+) -> None:
+    """docs/steering-keys.md: dashes and spaces do not matter, so `76t6 9pps nhdd hfny` unquoted is the
+    fingerprint too (the words after the login are joined)."""
+    groups = fp(server.mac).lower().split("-")
+    typed = {"groups": groups, "quoted": [" ".join(groups)], "dashed": ["-".join(groups)]}[form]
+    result = keys(runner, "trust", "daniel", *typed, "--url", SERVER, "--token", server.token)
+    assert result.exit_code == 0, result.output
+    assert stored(isolated_env) == {f"{SERVER} daniel": [fp(server.mac)]}
+    result = keys(runner, "untrust", "daniel", *typed, "--url", SERVER)
+    assert result.exit_code == 0, result.output
+    assert f"untrusted {fp(server.mac)} (MacBook · Safari) for daniel" in result.stdout
+    assert stored(isolated_env) == {}
+
+
+def test_groups_short_of_a_whole_fingerprint_are_refused(
+    runner: CliRunner, server: Server, isolated_env: Path
+) -> None:
+    groups = fp(server.mac).split("-")
+    result = run_trust(runner, server, "daniel", *groups[:3])
+    assert result.exit_code == 1 and "the whole fingerprint is needed" in result.stderr
+    assert not isolated_env.exists() and server.requests == []
+    assert run_trust(runner, server, "daniel", *groups).exit_code == 0
+    result = keys(runner, "untrust", "daniel", *groups[:2], "--url", SERVER)
+    assert result.exit_code == 1 and "the whole fingerprint is needed" in result.stderr
+    assert stored(isolated_env) == {f"{SERVER} daniel": [fp(server.mac)]}
+    result = run_trust(runner, server, "daniel", *groups, "XXXX")  # a word too many
+    assert result.exit_code == 1 and "not a fingerprint" in result.stderr
+
+
 @pytest.mark.parametrize("cut", [4, 9, 14, 18])
 def test_a_prefix_or_the_short_form_is_refused(
     runner: CliRunner, server: Server, isolated_env: Path, cut: int
