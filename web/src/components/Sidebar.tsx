@@ -12,6 +12,7 @@ import { AccountMenu } from "./AccountMenu";
 import { Bell } from "./Bell";
 import { BrandMark } from "./BrandMark";
 import { ProjectAvatar, RoleBadge } from "./Projects";
+import { LevelStar, StarMark } from "./Stars";
 import { Badge, cx, Icon, Kbd, Popover, Skeleton, useSlidingMarker } from "./ui";
 
 const MOCK = import.meta.env.VITE_MOCK === "1";
@@ -179,7 +180,8 @@ export function PinnedRuns({ project, shell, onNavigate }: { project: string; sh
         {shell.pinned.slice(0, PINNED_SHOWN).map((run) => (
           <li key={run.slug}>
             <Link to={`/runs/${encodeURIComponent(run.slug)}`} className="app-pinned-run" onClick={onNavigate}>
-              {/* the run's LevelStar (spec 18) comes first */}
+              {run.level ? <LevelStar level={run.level} /> : <StarMark mark="none" size="level" />}
+              <span className="sr-only">{run.level ?? run.status}</span>
               <span className="app-pinned-name mono" title={run.name ?? run.slug}>
                 {run.name ?? run.slug}
               </span>
