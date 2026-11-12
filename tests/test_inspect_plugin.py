@@ -656,6 +656,44 @@ def test_a_process_that_joins_neither_opens_nor_ends(
     assert KEY not in "".join(capfd.readouterr())
 
 
+FORK = """
+import atexit, os, sys
+sys.path.insert(0, {tests!r})
+from cosmos.inspect_plugin import live
+
+assert live.LIVE.ensure_open(None) is not None and live.LIVE.opener
+pid = os.fork()
+if pid == 0:  # a helper forked by a solver or a tool, which exits normally
+    atexit._run_exitfuncs()
+    print("child", live.LIVE.sender is None, live.LIVE.opener, os.environ.get("COSMOS_LIVE_RUN"), flush=True)
+    os._exit(0)
+os.waitpid(pid, 0)
+print("parent", flush=True)
+sys.stdin.readline()  # the test looks at what the server got meanwhile
+live.LIVE.end("finished")
+"""
+
+
+def test_a_forked_child_never_ends_or_sends_for_its_parents_run(
+    fake: FakeCosmos, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stream_to(monkeypatch, fake.url)
+    code = FORK.format(tests=str(Path(__file__).parent))
+    proc = subprocess.Popen(
+        [sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=os.environ
+    )
+    assert proc.stdout is not None and proc.stdin is not None
+    child = proc.stdout.readline().split()
+    assert proc.stdout.readline().strip() == "parent"
+    # the child forgot the parent's stream (it would join through the variables if it ran an eval)
+    assert child == ["child", "True", "False", SLUG]
+    assert fake.ended == []
+    proc.stdin.write("\n")
+    proc.stdin.flush()
+    assert proc.wait(timeout=60) == 0
+    assert fake.ended == ["finished"]
+
+
 def test_eval_path_is_the_logs_path_under_the_run_folder(tmp_path: Path) -> None:
     root = tmp_path / "run"
     log = root / "release_pressure" / "l1" / "a.eval"

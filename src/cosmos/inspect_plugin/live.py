@@ -200,6 +200,16 @@ class Live:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._atexit = False
+        self._pid = os.getpid()
+        self.reset()
+        if hasattr(os, "register_at_fork"):
+            os.register_at_fork(after_in_child=self._forked)
+
+    def _forked(self) -> None:
+        """In a forked child: the parent's stream is not this process's (its thread did not come along). The
+        child neither sends for it nor ends it; the variables stay, so an eval it runs joins the run."""
+        self._lock = threading.Lock()
+        self._pid = os.getpid()
         self.reset()
 
     def reset(self) -> None:
@@ -321,7 +331,7 @@ class Live:
         later run in this process opens its own. A process that joined only flushes. All of it waits at most
         `sender.END_SECONDS`."""
         sender = self.sender
-        if sender is None:
+        if sender is None or self._pid != os.getpid():  # a forked child's copy of its parent's stream
             return
         deadline = time.monotonic() + sending.END_SECONDS
         reserve = sending.END_RESERVE_SECONDS if self.opener and not self.ended else 0.0

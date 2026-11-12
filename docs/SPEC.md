@@ -4288,7 +4288,9 @@ it), `client: {inspect, plugin}` and `samples_total` (the task's sample ids time
 task). It prints `cosmos: live at <url>` on stderr, puts both variables into `os.environ` for the processes the
 eval starts, and ends the run (`finished`; `error` when the run raised; `cancelled` on an interrupt or a
 cancellation) at `on_run_end` (at `on_eval_set_end` inside `eval_set()`), or as `error` at exit when neither
-came; then it takes the variables out again, so the next `eval()` of the process opens its own. A run that
+came; then it takes the variables out again, so the next `eval()` of the process opens its own. A child forked
+from the process (`os.register_at_fork`) forgets the parent's stream: it never sends for it or ends it, and an
+eval it runs joins through the variables. A run that
 cannot be opened (cosmos down, slower than 10 seconds, refused) is one warning line and no stream.
 
 **What is sent.** `on_sample_start` announces the sample (`running`) with its log's header (`eval`: the
