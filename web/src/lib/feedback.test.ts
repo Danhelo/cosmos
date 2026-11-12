@@ -66,6 +66,16 @@ describe("error ring buffer", () => {
     expect(errorLine(network!)).toBe("POST /api/feedback → no answer");
   });
 
+  it("keeps a share link's path without its token", () => {
+    const ring = new ErrorRing();
+    const failed = Object.assign(new Error("not found"), { status: 404 });
+    recordApiError("GET", "/api/shared/s3cr3t-T0k3n/samples/12?branch=branch-0", failed, ring);
+    recordApiError("GET", "/api/shared/s3cr3t-T0k3n", failed, ring);
+    recordApiError("GET", "/api/shared/s3cr3t-T0k3n?x=1", failed, ring);
+    expect(ring.list().map((e) => e.path)).toEqual(["/api/shared/…/samples/12?branch=branch-0", "/api/shared/…", "/api/shared/…?x=1"]);
+    expect(JSON.stringify(ring.list())).not.toContain("s3cr3t");
+  });
+
   it("listens to window errors and rejections until unsubscribed", () => {
     const listeners = new Map<string, (event: unknown) => void>();
     const target = {
