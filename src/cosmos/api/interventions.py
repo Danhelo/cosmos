@@ -120,6 +120,7 @@ def list_interventions(
         run, pr, sha, scenario, condition, op, outcome, actor, off_seat, include_replayed, q
     )
     common, facet_filters = audit_clauses(caller.scope(project), filters)
+    common.append(caller.shown_runs())
     where = [*common, *facet_filters.values()]
     rows_query = _joined(
         select(

@@ -160,6 +160,8 @@ RUN_OUT = obj(
     layout=STR,
     health=nullable(RUN_HEALTH_OUT),
     tags=arr(STR),
+    live=nullable({"type": "object"}),
+    partial=BOOL,
     url=URL,
 )
 SAMPLE_OUT = obj(
@@ -180,6 +182,7 @@ SAMPLE_OUT = obj(
     limit_hit=nullable({"type": "object"}),
     health=nullable(HEALTH_OUT),
     tags=arr(STR),
+    live_state=nullable(STR),
     url=URL,
 )
 BRANCH_OUT = obj(
@@ -396,7 +399,8 @@ def list_projects(ctx: ToolContext) -> dict[str, Any]:
         "sha": param(STR, "Commit SHA or its prefix."),
         "branch": param(STR, "Git branch the run was made on."),
         "status": param(
-            {"type": "string", "enum": ["uploading", "queued", "parsing", "ready", "failed"]}, "Run status."
+            {"type": "string", "enum": ["running", "uploading", "queued", "parsing", "ready", "failed"]},
+            "Run status.",
         ),
         "health": HEALTH,
         "adapter": param(
@@ -654,6 +658,7 @@ def get_sample_tool(ctx: ToolContext, sample: int | str) -> dict[str, Any]:
         "adapters",
         "facets",
         "limit_hit",
+        "live_state",
     ]
     return {
         "sample": {

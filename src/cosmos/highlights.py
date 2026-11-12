@@ -239,14 +239,19 @@ def _restore(db: Session, store: BlobStore | None, sample: Sample, max_log_bytes
 def get_highlight(db: Session, caller: Caller, highlight_id: int) -> Highlight:
     """A live highlight of a live run in a project the caller can open (404 otherwise)."""
     row = db.execute(
-        select(Highlight, Run.deleted_at)
+        select(Highlight, Run)
         .join(Run, Run.id == Highlight.run_id)
         .where(Highlight.id == highlight_id, Highlight.deleted_at.is_(None))
         .options(
             joinedload(Highlight.author), joinedload(Highlight.confirmer), joinedload(Highlight.rejecter)
         )
     ).first()
-    if row is None or row[1] is not None or not caller.can(row[0].project_id):
+    if (
+        row is None
+        or row[1].deleted_at is not None
+        or not caller.can(row[0].project_id)
+        or caller.hides(row[1])
+    ):
         raise HTTPException(404, "highlight not found")
     return row[0]
 
@@ -364,6 +369,7 @@ def _filtered(caller: Caller, filters: HighlightFilters, query: Select) -> Selec
         Highlight.deleted_at.is_(None),
         Run.deleted_at.is_(None),
         Highlight.project_id.in_(caller.scope(filters.project)),
+        caller.shown_runs(),
     ]
     if filters.confirmed == "true":
         clauses.append(Highlight.confirmed_by.is_not(None))

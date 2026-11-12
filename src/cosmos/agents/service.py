@@ -224,7 +224,8 @@ def touch(agent: Agent, token: AgentToken | None = None) -> bool:
 
 
 def agent_caller(db: Session, settings: Settings, agent: Agent) -> Caller:
-    """The caller an agent acts as: its owner, limited to the agent's project as a `viewer`.
+    """The caller an agent acts as: its owner, limited to the agent's project as a `viewer`, and an app (a live
+    run is hidden until it is ready unless the project allows it, `Caller.hides`).
 
     Raises AgentRefused when the agent cannot act: disabled, its project deleted, its owner disabled or no
     longer able to open the project.
@@ -247,6 +248,7 @@ def agent_caller(db: Session, settings: Settings, agent: Agent) -> Caller:
         site_admin=False,
         opened={agent.project_id: Opened(project, "viewer")},
         token_project_id=agent.project_id,
+        app=True,
     )
 
 

@@ -40,7 +40,7 @@ router = APIRouter(tags=["runs"])
 
 Limit = Annotated[int, Query(ge=1, le=MAX_LIMIT)]
 Offset = Annotated[int, Query(ge=0)]
-RunStatus = Literal["uploading", "queued", "parsing", "ready", "failed"]
+RunStatus = Literal["running", "uploading", "queued", "parsing", "ready", "failed"]
 HealthLevel = Literal["clean", "notice", "dirty"]
 ProjectSlug = Annotated[str | None, Query(description="Only this project (slug); default: every project.")]
 
@@ -219,7 +219,11 @@ def run_query(
         ids = [project_id for project_id in ids if caller.can(project_id, "admin")]
         if not ids:
             raise HTTPException(403, "requires the admin role")
-    query = select(Run).outerjoin(Commit, Commit.id == Run.commit_id).where(Run.project_id.in_(ids))
+    query = (
+        select(Run)
+        .outerjoin(Commit, Commit.id == Run.commit_id)
+        .where(Run.project_id.in_(ids), caller.shown_runs())
+    )
     query = query.where(Run.deleted_at.is_not(None) if deleted else Run.deleted_at.is_(None))
     if pr is not None:
         query = query.where(or_(Commit.pr == pr, Run.manifest["pr"].astext == str(pr)))

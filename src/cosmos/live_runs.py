@@ -1,0 +1,264 @@
+"""Live runs (docs/specs/21-live-runs.md): a run cosmos knows about before its files are uploaded.
+
+A live run is opened by an uploader (`POST /api/live-runs`) and is `running` until the upload of its files
+adopts it (`manifest.live_run`, `adopt`), which moves it on to `uploading` and from there as any upload; or
+until the worker's hourly `sweep` closes it as partial. Its sender (the Inspect plugin) authenticates with the
+run key the opening returned: `cosk_<prefix8>_<secret32>`, stored hashed, valid for that one run only, and
+dead 24 hours after the run ends (`end`, adoption, or closed as partial). The key is never logged or shown
+again.
+
+The events a sender posts are stored as received, one row per `(sample, seq)`, and count toward the project's
+quota while they exist. The final parse of the run deletes them (`forget_events`). Members only: share links,
+agents and MCP clients do not see a live run until it is ready (`cosmos.projects.Caller.hides`).
+
+Two seams for later packages: `announce` (the live stream of spec 15) and `batch_stored` (the provisional
+parse of spec 21 §5.1). Until they are filled in, pages poll.
+"""
+
+from __future__ import annotations
+
+import hmac
+import logging
+import secrets
+from datetime import datetime, timedelta
+from typing import Any, Literal
+
+from fastapi import HTTPException
+from sqlalchemy import delete, exists, func, select, update
+from sqlalchemy.orm import Session
+
+from cosmos.auth import TOKEN_ALPHABET, hash_token, utcnow
+from cosmos.config import Settings
+from cosmos.health import refresh_run_health
+from cosmos.models import LiveSample, Project, Run, RunEvent, RunKey, Sample
+from cosmos.projects import Caller
+
+log = logging.getLogger(__name__)
+
+KEY_PREFIX = "cosk_"
+KEY_LIFETIME = timedelta(hours=24)
+"""How long a run key keeps working after its run ends."""
+PARTIAL_WARNING = "partial: this run did not finish uploading"
+"""The run-level warning (and so the health notice) of a run closed as partial."""
+
+LiveKind = Literal["run_live", "sample_live"]
+
+
+# --- seams ------------------------------------------------------------------------------------
+
+
+def announce(
+    db: Session,
+    kind: LiveKind,
+    *,
+    run: Run,
+    sample: Sample | LiveSample | None = None,
+    data: dict[str, Any] | None = None,
+) -> None:
+    """Tell open pages that a live run or one of its samples changed (spec 21 §3.3: `run_live` with the run's
+    status and counts, `sample_live` with ids and counts only, never transcript text).
+
+    Does nothing yet: it will call the live stream's `cosmos.live.emit` (redesign spec 15) once that lands.
+    Until then the pages poll."""
+
+
+def batch_stored(db: Session, live_sample: LiveSample) -> None:
+    """Called after a batch of `live_sample`'s events is stored (and before the request commits).
+
+    Does nothing yet: the provisional parse (spec 21 §5.1, work package 21-B) queues its debounced
+    `live_parse` job here."""
+
+
+# --- run keys ---------------------------------------------------------------------------------
+
+
+def _random(n: int) -> str:
+    return "".join(secrets.choice(TOKEN_ALPHABET) for _ in range(n))
+
+
+def create_run_key(db: Session, run: Run) -> str:
+    """A new key for `run`; returns the plaintext, which is shown once and never stored."""
+    while True:
+        prefix = _random(8)
+        if db.scalar(select(RunKey.id).where(RunKey.prefix == prefix)) is None:
+            break
+    plaintext = f"{KEY_PREFIX}{prefix}_{_random(32)}"
+    db.add(RunKey(run_id=run.id, prefix=prefix, key_hash=hash_token(plaintext)))
+    db.flush()
+    return plaintext
+
+
+def lookup_run_key(db: Session, token: str, now: datetime | None = None) -> RunKey | None:
+    """The key `token` is, while it works (not expired), else None."""
+    parts = token.split("_")
+    if len(parts) != 3 or f"{parts[0]}_" != KEY_PREFIX or len(parts[1]) != 8:
+        return None
+    row = db.scalar(select(RunKey).where(RunKey.prefix == parts[1]))
+    if row is None or not hmac.compare_digest(row.key_hash, hash_token(token)):
+        return None
+    if row.expires_at is not None and row.expires_at <= (now or utcnow()):
+        return None
+    return row
+
+
+def expire_keys(db: Session, run_id: int, now: datetime | None = None) -> None:
+    """The run ended: its keys stop working KEY_LIFETIME from now (a key that expires sooner keeps its time)."""
+    until = (now or utcnow()) + KEY_LIFETIME
+    db.execute(
+        update(RunKey)
+        .where(RunKey.run_id == run_id, (RunKey.expires_at.is_(None)) | (RunKey.expires_at > until))
+        .values(expires_at=until)
+    )
+
+
+# --- state ------------------------------------------------------------------------------------
+
+
+def set_live(run: Run, **fields: Any) -> None:
+    """Change keys of `runs.live` (a new dict, so the change is saved)."""
+    run.live = {**(run.live or {}), **fields}
+
+
+def iso(when: datetime) -> str:
+    return when.isoformat()
+
+
+def counts(db: Session, run: Run) -> dict[str, int]:
+    """`{total, running, done, error, dropped}`: the samples the sender announced, by state. `total` is
+    `samples_total` when the sender gave it (the samples not started yet included), else the announced ones."""
+    rows = dict(
+        db.execute(
+            select(LiveSample.state, func.count())
+            .where(LiveSample.run_id == run.id)
+            .group_by(LiveSample.state)
+        ).all()
+    )
+    announced = sum(rows.values())
+    total = (run.live or {}).get("samples_total")
+    return {
+        "total": total if isinstance(total, int) and total >= announced else announced,
+        **{state: int(rows.get(state, 0)) for state in ("running", "done", "error", "dropped")},
+    }
+
+
+def refresh_counts(db: Session, run: Run) -> None:
+    db.flush()
+    set_live(run, counts=counts(db, run))
+
+
+def adopt(db: Session, caller: Caller, project: Project, slug: str) -> Run:
+    """The live run `slug` an upload continues (`manifest.live_run`), locked: a `running` run of the upload's
+    project that the caller opened. Anything else is refused, so nobody attaches files to another person's
+    live run (spec 21 §6)."""
+    run = db.scalar(select(Run).where(Run.slug == slug, Run.deleted_at.is_(None)).with_for_update())
+    if run is None or not caller.can(run.project_id):
+        raise HTTPException(404, f"manifest.live_run: live run {slug} not found")
+    if run.project_id != project.id:
+        raise HTTPException(
+            422, f"manifest.live_run: run {slug} is in another project than this upload ({project.slug})"
+        )
+    if run.uploader_id != caller.user.id:
+        raise HTTPException(403, f"manifest.live_run: run {slug} was opened by someone else")
+    if run.status != "running":
+        raise HTTPException(409, f"manifest.live_run: run {slug} is {run.status}, not a running live run")
+    return run
+
+
+def mark_adopted(db: Session, run: Run, now: datetime | None = None) -> None:
+    """An upload took the live run over: it is `uploading`, its stream is off and its key dies in 24 hours."""
+    now = now or utcnow()
+    run.status = "uploading"
+    set_live(run, stream="off", ended_at=(run.live or {}).get("ended_at") or iso(now))
+    expire_keys(db, run.id, now)
+    announce(db, "run_live", run=run)
+
+
+def forget_events(db: Session, run: Run) -> None:
+    """The run's final parse committed: its stored events and live samples go, and its samples are no longer
+    provisional (spec 21 §5.2). Joins the caller's transaction."""
+    db.execute(delete(LiveSample).where(LiveSample.run_id == run.id))
+    db.execute(update(Sample).where(Sample.run_id == run.id).values(live_state=None))
+
+
+# --- the worker's sweep -----------------------------------------------------------------------
+
+
+def _last_activity(run: Run) -> datetime | None:
+    live = run.live or {}
+    times = [live.get(key) for key in ("last_event_at", "ended_at", "opened_at")]
+    found = [datetime.fromisoformat(t) for t in times if isinstance(t, str)]
+    return max(found) if found else None
+
+
+def close_partial(db: Session, run: Run, now: datetime | None = None) -> None:
+    """Close a stalled live run that no upload adopted: `ready` and `partial`, with a health notice; what
+    arrived is kept. Its events are deleted unless it is pinned (`drop_kept_events` does it once unpinned)."""
+    now = now or utcnow()
+    run.status = "ready"
+    run.partial = True
+    run.ready_at = run.ready_at or now
+    set_live(run, stream="off")
+    warnings = [*((run.summary or {}).get("warnings") or []), PARTIAL_WARNING]
+    run.summary = {**(run.summary or {}), "warnings": warnings}
+    refresh_run_health(db, run, warnings=warnings)
+    expire_keys(db, run.id, now)
+    if not run.pinned:
+        _delete_events(db, run.id)
+    announce(db, "run_live", run=run)
+
+
+def _delete_events(db: Session, run_id: int) -> None:
+    db.execute(
+        delete(RunEvent).where(
+            RunEvent.live_sample_id.in_(select(LiveSample.id).where(LiveSample.run_id == run_id))
+        )
+    )
+    db.execute(update(LiveSample).where(LiveSample.run_id == run_id).values(bytes=0))
+
+
+def sweep(db: Session, settings: Settings, now: datetime | None = None) -> dict[str, int]:
+    """The worker's hourly pass over live runs (spec 21 §5.3), committed:
+
+    - a `running` run quiet for LIVE_STALL_MINUTES (no batch, sample or end) shows as stalled;
+    - a stalled run quiet for LIVE_KEEP_DAYS is closed as partial (`close_partial`);
+    - a partial run that is no longer pinned loses the events it kept while it was.
+
+    Runs another request holds (a batch, an adoption) are skipped until the next pass. Returns the counts."""
+    now = now or utcnow()
+    stall_after = timedelta(minutes=settings.live_stall_minutes)
+    keep_for = timedelta(days=settings.live_keep_days)
+    done = {"stalled": 0, "closed": 0, "events_dropped": 0}
+    running = db.scalars(
+        select(Run)
+        .where(Run.status == "running", Run.deleted_at.is_(None))
+        .order_by(Run.id)
+        .with_for_update(skip_locked=True)
+    ).all()
+    for run in running:
+        last = _last_activity(run)
+        if last is None or now - last < stall_after:
+            continue
+        if now - last >= stall_after + keep_for:
+            close_partial(db, run, now)
+            done["closed"] += 1
+            log.info(
+                "live run %s closed as partial: no upload for %d days", run.slug, settings.live_keep_days
+            )
+        elif (run.live or {}).get("stream") != "stalled":
+            set_live(run, stream="stalled")
+            announce(db, "run_live", run=run)
+            done["stalled"] += 1
+    kept = select(LiveSample.id).join(RunEvent, RunEvent.live_sample_id == LiveSample.id)
+    unpinned = db.scalars(
+        select(Run.id).where(
+            Run.partial.is_(True),
+            Run.status == "ready",
+            Run.pinned.is_(False),
+            exists(kept.where(LiveSample.run_id == Run.id)),
+        )
+    ).all()
+    for run_id in unpinned:
+        _delete_events(db, run_id)
+        done["events_dropped"] += 1
+    db.commit()
+    return done

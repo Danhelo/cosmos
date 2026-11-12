@@ -10,6 +10,9 @@ It also runs the GitHub App's jobs (`process_github_job`): `github_event` handle
 waiting, `github_check` brings a CI run's check run and PR comment up to date. They are claimed with the
 parse jobs, ahead of health jobs.
 
+Every hour it removes abandoned uploads and sweeps live runs (`cosmos.live_runs.sweep`: stalled, closed as
+partial). A live run's stored events are deleted when its final parse commits.
+
 A second thread runs the agents' jobs (`cosmos.agents.jobs`: hosted replies, webhook pushes, expiry); it
 claims only those kinds, and the main loop never claims them.
 """
@@ -32,7 +35,7 @@ from sqlalchemy import Select, delete, exists, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from cosmos import jobs, notifications, saved_searches, site_secrets
+from cosmos import jobs, live_runs, notifications, saved_searches, site_secrets
 from cosmos.agents import notify as agent_notify
 from cosmos.api.uploads import idle_since
 from cosmos.auth import utcnow
@@ -46,6 +49,7 @@ from cosmos.github_app.credentials import check_credentials
 from cosmos.health import forget_health, health_is_current, refresh_run_health
 from cosmos.ingest.load import compact_samples, load_run
 from cosmos.ingest.parse import ParsedRun, parse_run_dir
+from cosmos.live_runs import forget_events
 from cosmos.logfiles import read_whole
 from cosmos.logs import quiet_http_clients
 from cosmos.models import Blob, Commit, Feedback, Job, Project, Run, RunFile, Sample
@@ -181,6 +185,8 @@ def process_job(
             parsed = parse_run_dir(tmp)
         _check_parse(parsed)
         result = load_run(db, run, parsed)
+        if run.live is not None:
+            forget_events(db, run)  # a live run's files are its record now (spec 21 §5.2)
         # A run is announced once, when it is first ready. Read under the lock the load holds: another
         # parse of the run (a reindex queued while this one ran) may have made it ready meanwhile.
         db.refresh(run, ["ready_at"])
@@ -405,6 +411,8 @@ def run_worker(
             if last_upload_sweep is None or now - last_upload_sweep >= UPLOAD_SWEEP_EVERY:
                 with sessions() as db:
                     remove_stale_uploads(db, settings.stale_upload_hours, now)
+                with sessions() as db:
+                    live_runs.sweep(db, settings, now)  # stalled live runs, and those closed as partial
                 last_upload_sweep = now
             if settings.mail_enabled and (last_mail is None or now - last_mail >= MAIL_EVERY):
                 with sessions() as db:

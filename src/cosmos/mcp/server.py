@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import anyio
@@ -200,7 +200,8 @@ def run_tool(
             except AgentRefused as exc:
                 raise registry.ToolError(exc.detail) from exc
         else:
-            caller = load_caller(db, settings, user, principal.token_project_id)
+            # every MCP client is an app: a live run is hidden from it until ready (spec 20, rule R15)
+            caller = replace(load_caller(db, settings, user, principal.token_project_id), app=True)
         ctx = registry.ToolContext(
             db=db,
             settings=settings,

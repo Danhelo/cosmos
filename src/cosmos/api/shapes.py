@@ -66,7 +66,7 @@ def parse_sample_id(value: str) -> int | None:
 
 def get_run(db: Session, slug: str, caller: Caller) -> Run:
     """A run by slug in a project the caller can open, and that a share-link caller's link reaches (404
-    otherwise, as for an unknown slug).
+    otherwise, as for an unknown slug, and for a live run the caller does not see, `Caller.hides`).
 
     Soft-deleted runs are visible to the project's admins only.
     """
@@ -83,8 +83,8 @@ def get_run(db: Session, slug: str, caller: Caller) -> Run:
 
 
 def get_sample(db: Session, sample_id: int, caller: Caller, *, whole: bool = False) -> tuple[Sample, Run]:
-    """A sample of a live run in a project the caller can open, and that a share-link caller's link reaches
-    (404 otherwise). `whole`: what spans all its branches (timelines, the store), which a branch link does
+    """A sample of a run (not deleted) in a project the caller can open, and that a share-link caller's link
+    reaches (404 otherwise, and for a live run the caller does not see, `Caller.hides`). `whole`: what spans all its branches (timelines, the store), which a branch link does
     not reach."""
     row = db.execute(
         select(Sample, Run)
@@ -96,6 +96,7 @@ def get_sample(db: Session, sample_id: int, caller: Caller, *, whole: bool = Fal
         row is None
         or row[1].deleted_at is not None
         or not caller.can(row[1].project_id)
+        or caller.hides(row[1])
         or not caller.reaches_sample(row[0], whole=whole)
     ):
         raise HTTPException(404, "sample not found")
@@ -148,7 +149,29 @@ def run_summary(run: Run, settings: Settings) -> dict[str, Any]:
         "health": run_health_summary(run),
         "source": run_source(run, settings),
         "study": study_link(run),
+        "live": live_json(run),
+        "partial": run.partial,
     }
+
+
+LIVE_KEYS = (
+    "opened_at",
+    "ended_at",
+    "end_state",
+    "last_event_at",
+    "samples_total",
+    "client",
+    "stream",
+    "counts",
+)
+
+
+def live_json(run: Run) -> dict[str, Any] | None:
+    """`RunSummary.live`: what cosmos knows of a live run's stream (null for a run that never streamed). The
+    steering state (spec 22) is left out."""
+    if run.live is None:
+        return None
+    return {key: run.live.get(key) for key in LIVE_KEYS}
 
 
 CI_SOURCE_KEYS = ("repository", "workflow", "run_id", "run_attempt", "actor", "event", "pr")
@@ -300,6 +323,7 @@ def sample_summary(
         "score": primary_score(sample, graded),
         "factors": sample_factors(sample),
         "tags": tags or [],
+        "live_state": sample.live_state,
         **extra,
     }
 

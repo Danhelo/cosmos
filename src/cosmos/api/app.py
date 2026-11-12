@@ -36,6 +36,7 @@ ROUTERS = (
     "auth",
     "tokens",
     "uploads",
+    "live_runs",
     "admin",
     "projects",
     "runs",
@@ -287,6 +288,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.fetch_user_limiter = RateLimiter(FETCHES_PER_USER, 3600)
     app.state.fetch_host_limiter = RateLimiter(FETCHES_PER_HOST, 3600)
     app.state.share_limiter = ShareRateLimiter(settings.share_rate_per_minute)
+    app.state.live_limiter = RateLimiter(settings.live_rate_per_minute, 60)
     app.state.share_views = ViewCounter()
     redact_access_logs()
     quiet_http_clients()

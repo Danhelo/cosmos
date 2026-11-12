@@ -1,0 +1,776 @@
+"""Live runs, work package 21-A (docs/specs/21-live-runs.md): the run key, opening a live run, its samples,
+events and end, the adoption by an upload, the worker's sweep, and the rules of §6 and spec 20 that this
+package implements (R9 scan per batch, R10 the run key, R13 caps, R15 members only, R16 the site switch)."""
+
+from __future__ import annotations
+
+import base64
+import gzip
+import hashlib
+import json
+import logging
+import os
+import re
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import bearer, collect_files, dev_login, project_id, upload
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, create_engine, func, select, text, update
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
+
+from cosmos import live_runs, migrations, oauth
+from cosmos.agents.service import agent_caller
+from cosmos.auth import utcnow
+from cosmos.config import Settings
+from cosmos.mcp import registry
+from cosmos.mcp.server import Principal, run_tool
+from cosmos.models import (
+    Agent,
+    Branch,
+    Intervention,
+    LiveSample,
+    Message,
+    Project,
+    Run,
+    RunEvent,
+    RunKey,
+    Sample,
+    User,
+)
+from cosmos.projects import usage_bytes
+from cosmos.scan import scan_text
+from cosmos.worker import run_worker
+
+FIXTURES = Path(__file__).parent / "fixtures"
+EVAL = "release_team/l1/log.eval"
+KEY = r"cosk_[a-z0-9]{8}_[a-z0-9]{32}"
+
+
+# --- helpers ----------------------------------------------------------------------------------
+
+
+def opened(http: TestClient, **body: Any) -> dict[str, Any]:
+    response = http.post("/api/live-runs", json={"manifest": {"name": "live one"}, **body})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def gz(lines: list[Any]) -> bytes:
+    return gzip.compress("\n".join(json.dumps(line) for line in lines).encode())
+
+
+def event(seq: int, sample: str = "s1", epoch: int = 1, path: str = EVAL, **data: Any) -> dict[str, Any]:
+    return {
+        "sample": [path, sample, epoch],
+        "seq": seq,
+        "event": {"event": "info", "data": data or {"n": seq}},
+    }
+
+
+def send(client: TestClient, run: dict[str, Any], lines: list[Any], key: str | None = None) -> Any:
+    return client.post(
+        f"/api/live-runs/{run['run_slug']}/events", content=gz(lines), headers=bearer(key or run["run_key"])
+    )
+
+
+def samples(
+    client: TestClient, run: dict[str, Any], items: list[dict[str, Any]], key: str | None = None
+) -> Any:
+    return client.post(
+        f"/api/live-runs/{run['run_slug']}/samples", json=items, headers=bearer(key or run["run_key"])
+    )
+
+
+def announce(state: str = "running", sample: str = "s1", **extra: Any) -> dict[str, Any]:
+    return {
+        "eval_path": EVAL,
+        "task": "release_team",
+        "sample_id": sample,
+        "epoch": 1,
+        "state": state,
+        **extra,
+    }
+
+
+def run_row(db: Session, slug: str) -> Run:
+    db.expire_all()
+    found = db.scalar(select(Run).where(Run.slug == slug))
+    assert found is not None
+    return found
+
+
+def stored(db: Session, slug: str) -> int:
+    return db.scalar(
+        select(func.count())
+        .select_from(RunEvent)
+        .join(LiveSample, LiveSample.id == RunEvent.live_sample_id)
+        .join(Run, Run.id == LiveSample.run_id)
+        .where(Run.slug == slug)
+    )
+
+
+def custom_client(
+    make_app: Callable[..., FastAPI], settings: Settings, login: str | None = None, **update_: Any
+):
+    app = make_app(settings.model_copy(update=update_))
+    client = TestClient(app)
+    if login:
+        dev_login(client, login, "uploader")
+    return client
+
+
+# --- open -------------------------------------------------------------------------------------
+
+
+def test_open_returns_slug_url_and_key_once(uploader_client: TestClient, db: Session):
+    body = opened(uploader_client, client={"inspect": "0.3.286", "plugin": "0.1"}, samples_total=36)
+    assert set(body) == {"run_slug", "url", "run_key"}
+    assert body["url"] == f"http://testserver/runs/{body['run_slug']}"
+    assert re.fullmatch(KEY, body["run_key"])
+    run = run_row(db, body["run_slug"])
+    assert run.status == "running" and run.partial is False and run.name == "live one"
+    assert run.live["samples_total"] == 36 and run.live["stream"] == "on"
+    assert run.live["client"] == {"inspect": "0.3.286", "plugin": "0.1"}
+    key = db.scalar(select(RunKey).where(RunKey.run_id == run.id))
+    assert key.expires_at is None and body["run_key"] not in key.key_hash  # only the hash is stored
+
+    detail = uploader_client.get(f"/api/runs/{body['run_slug']}").json()
+    assert detail["status"] == "running" and detail["partial"] is False
+    assert detail["live"]["samples_total"] == 36 and detail["live"]["counts"]["total"] == 36
+    assert "steer" not in detail["live"]
+    listed = uploader_client.get("/api/runs", params={"status": "running"}).json()
+    assert [r["slug"] for r in listed["items"]] == [body["run_slug"]]
+    for payload in (detail, listed):
+        assert body["run_key"] not in json.dumps(payload)
+
+
+def test_open_needs_the_uploader_role(viewer_client: TestClient, client: TestClient):
+    assert viewer_client.post("/api/live-runs", json={"manifest": {}}).status_code == 403
+    assert client.post("/api/live-runs", json={"manifest": {}}).status_code == 401
+
+
+def test_open_with_an_upload_token(client: TestClient, make_user, make_token):
+    token = make_token(make_user("uploady"), scope="upload")
+    response = client.post("/api/live-runs", json={"manifest": {}}, headers=bearer(token))
+    assert response.status_code == 201
+
+
+def test_open_refuses_a_manifest_with_a_secret(uploader_client: TestClient, db: Session):
+    response = uploader_client.post("/api/live-runs", json={"manifest": {"note": "AKIAABCDEFGHIJKLMNOP"}})
+    assert response.status_code == 422
+    assert "AKIA…" in response.json()["detail"] and "AKIAABCDEFGHIJKLMNOP" not in response.json()["detail"]
+    assert db.scalar(select(func.count()).select_from(Run)) == 0
+
+
+def test_site_switch_turns_the_endpoints_off(make_app, settings: Settings, uploader_client: TestClient):
+    run = opened(uploader_client)
+    off = custom_client(make_app, settings, "uli", live_runs=False)
+    refused = off.post("/api/live-runs", json={"manifest": {}})
+    assert refused.status_code == 409 and "COSMOS_LIVE_RUNS" in refused.json()["detail"]
+    assert send(off, run, [event(1)]).status_code == 409
+    assert samples(off, run, [announce()]).status_code == 409
+    assert (
+        off.post(
+            f"/api/live-runs/{run['run_slug']}/end",
+            json={"state": "finished"},
+            headers=bearer(run["run_key"]),
+        ).status_code
+        == 409
+    )
+
+
+# --- the run key (R10) ------------------------------------------------------------------------
+
+
+def test_key_opens_its_run_only(uploader_client: TestClient, client: TestClient, db: Session):
+    first, second = opened(uploader_client), opened(uploader_client)
+    assert send(client, first, [event(1)], key=second["run_key"]).status_code == 403
+    assert (
+        client.post(f"/api/live-runs/{first['run_slug']}/events", content=gz([event(1)])).status_code == 401
+    )
+    wrong = "cosk_abcd1234_" + "0" * 32
+    assert send(client, first, [event(1)], key=wrong).status_code == 401
+    # an upload or API token is not a run key
+    assert send(client, first, [event(1)], key="cos_abcd1234_" + "0" * 32).status_code == 401
+    # nor is a run key anything else: the read API refuses it
+    assert client.get(f"/api/runs/{first['run_slug']}", headers=bearer(first["run_key"])).status_code == 401
+    assert stored(db, first["run_slug"]) == 0
+
+
+def test_key_expires_24_hours_after_the_end(uploader_client: TestClient, client: TestClient, db: Session):
+    run = opened(uploader_client)
+    ended = client.post(
+        f"/api/live-runs/{run['run_slug']}/end", json={"state": "finished"}, headers=bearer(run["run_key"])
+    )
+    assert ended.status_code == 200 and ended.json() == {"status": "running"}
+    row = run_row(db, run["run_slug"])
+    assert row.live["end_state"] == "finished" and row.live["ended_at"]
+    key = db.scalar(select(RunKey).where(RunKey.run_id == row.id))
+    assert timedelta(hours=23) < key.expires_at - utcnow() <= timedelta(hours=24)
+    assert send(client, run, [event(1)]).status_code == 200  # a late flush after the end still lands
+    db.execute(update(RunKey).where(RunKey.id == key.id).values(expires_at=utcnow() - timedelta(seconds=1)))
+    db.commit()
+    assert send(client, run, [event(2)]).status_code == 401
+
+
+def test_key_is_never_logged(
+    uploader_client: TestClient, client: TestClient, caplog: pytest.LogCaptureFixture
+):
+    caplog.set_level(logging.DEBUG)
+    run = opened(uploader_client)
+    samples(client, run, [announce()])
+    send(client, run, [event(1)])
+    client.post(
+        f"/api/live-runs/{run['run_slug']}/end", json={"state": "error"}, headers=bearer(run["run_key"])
+    )
+    assert run["run_key"] not in caplog.text
+    assert scan_text(run["run_key"]) == "cosk_"
+
+
+def test_rate_limit_per_key_not_the_users(make_app, settings: Settings):
+    app_client = custom_client(make_app, settings, "uli", live_rate_per_minute=3, rate_limit_per_minute=3)
+    run = opened(app_client)  # counted toward uli's own limit: 1 of 3
+    for seq in (1, 2, 3):
+        assert send(app_client, run, [event(seq)]).status_code == 200
+    limited = send(app_client, run, [event(4)])
+    assert limited.status_code == 429 and int(limited.headers["Retry-After"]) >= 1
+    # the key's requests did not use uli's bucket
+    assert app_client.get("/api/runs").status_code == 200
+    assert app_client.get("/api/runs").status_code == 200
+
+
+# --- samples ----------------------------------------------------------------------------------
+
+
+def test_samples_announce_and_end(uploader_client: TestClient, client: TestClient, db: Session):
+    run = opened(uploader_client, samples_total=3)
+    assert samples(client, run, [announce(), announce(sample="s2")]).status_code == 204
+    assert (
+        samples(client, run, [announce("done"), announce("error", sample="s2", error="boom")]).status_code
+        == 204
+    )
+    rows = {s.sample_id: s for s in db.scalars(select(LiveSample).order_by(LiveSample.sample_id))}
+    assert (
+        rows["s1"].state == "done" and rows["s1"].ended_at is not None and rows["s1"].task == "release_team"
+    )
+    assert rows["s2"].state == "error"
+    counts = run_row(db, run["run_slug"]).live["counts"]
+    assert counts == {"total": 3, "running": 0, "done": 1, "error": 1, "dropped": 0}
+
+
+def test_samples_refuse_bad_paths_and_secrets(uploader_client: TestClient, client: TestClient, db: Session):
+    run = opened(uploader_client)
+    assert samples(client, run, [{**announce(), "eval_path": "../etc/passwd.eval"}]).status_code == 400
+    assert samples(client, run, [{**announce(), "eval_path": "logs/a.txt"}]).status_code == 400
+    hit = samples(client, run, [announce("error", error="key AKIAABCDEFGHIJKLMNOP")])
+    assert hit.status_code == 422 and "AKIA…" in hit.json()["detail"]
+    assert "AKIAABCDEFGHIJKLMNOP" not in hit.text
+    assert samples(client, run, [{**announce(), "extra": 1}]).status_code == 422
+    assert db.scalar(select(func.count()).select_from(LiveSample)) == 0
+
+
+# --- events -----------------------------------------------------------------------------------
+
+
+def test_events_are_stored_once_by_sample_and_seq(
+    uploader_client: TestClient, client: TestClient, db: Session
+):
+    run = opened(uploader_client)
+    samples(client, run, [announce()])
+    first = send(client, run, [event(1), event(2), event(1, sample="s2")])
+    assert first.status_code == 200 and first.json() == {"accepted": 3, "duplicate": 0}
+    retried = send(client, run, [event(1), event(2), event(3), event(3)])
+    assert retried.json() == {"accepted": 1, "duplicate": 3}
+    assert stored(db, run["run_slug"]) == 4
+    s1 = db.scalar(select(LiveSample).where(LiveSample.sample_id == "s1"))
+    assert s1.last_seq == 3 and s1.bytes > 0
+    data = db.scalar(select(RunEvent.data).where(RunEvent.live_sample_id == s1.id, RunEvent.seq == 2))
+    assert json.loads(gzip.decompress(data)) == event(2)  # the line as received
+    live = run_row(db, run["run_slug"]).live
+    assert live["last_event_at"] and live["counts"]["running"] == 2  # s2 was created by its first event
+
+
+def test_events_call_the_provisional_parse_seam(
+    uploader_client: TestClient, client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    seen: list[str] = []
+    monkeypatch.setattr("cosmos.api.live_runs.batch_stored", lambda db, sample: seen.append(sample.sample_id))
+    run = opened(uploader_client)
+    send(client, run, [event(1), event(1, sample="s2")])
+    send(client, run, [event(1)])  # all duplicates: nothing stored, no parse
+    assert sorted(seen) == ["s1", "s2"]
+
+
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [
+        (b"not gzip", 400),
+        (gzip.compress(b"{not json"), 400),
+        (gzip.compress(b'{"sample": ["a.eval", "s", 1], "seq": 0, "event": {}}'), 400),
+        (gzip.compress(b'{"sample": ["a.eval", "s"], "seq": 1, "event": {}}'), 400),
+        (gzip.compress(b'{"sample": ["a.eval", "s", 1], "seq": 1, "event": "x"}'), 400),
+        (gzip.compress(b'{"sample": ["../a.eval", "s", 1], "seq": 1, "event": {}}'), 400),
+        (gzip.compress(b'{"sample": ["a.eval", "s", 1], "seq": 1, "event": {}, "more": 1}'), 400),
+        (gzip.compress(b"{}")[:-4], 400),
+    ],
+)
+def test_events_refuse_malformed_batches(
+    uploader_client: TestClient, client: TestClient, db: Session, body: bytes, status: int
+):
+    run = opened(uploader_client)
+    response = client.post(
+        f"/api/live-runs/{run['run_slug']}/events", content=body, headers=bearer(run["run_key"])
+    )
+    assert response.status_code == status, response.text
+    assert stored(db, run["run_slug"]) == 0
+
+
+def test_events_body_cap(uploader_client: TestClient, client: TestClient):
+    run = opened(uploader_client)
+    big = b"\x1f\x8b" + os.urandom(4 * 1024 * 1024)
+    response = client.post(
+        f"/api/live-runs/{run['run_slug']}/events", content=big, headers=bearer(run["run_key"])
+    )
+    assert response.status_code == 413 and "4 MB" in response.json()["detail"]
+    bomb = gzip.compress(b" " * (65 * 1024 * 1024))
+    response = client.post(
+        f"/api/live-runs/{run['run_slug']}/events", content=bomb, headers=bearer(run["run_key"])
+    )
+    assert response.status_code == 413 and "expands" in response.json()["detail"]
+
+
+def test_secret_in_an_event_refuses_the_batch_and_drops_the_sample(
+    uploader_client: TestClient, client: TestClient, db: Session
+):
+    run = opened(uploader_client)
+    samples(client, run, [announce(), announce(sample="s2")])
+    planted = "sk-ant-api03-" + "Q" * 40
+    response = send(client, run, [event(1), event(1, sample="s2", text=f"the key is {planted}")])
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert "sk-ant-" in detail and "sample s2" in detail and planted not in response.text
+    assert stored(db, run["run_slug"]) == 0  # the whole batch, the clean line too
+    states = dict(db.execute(select(LiveSample.sample_id, LiveSample.state)).all())
+    assert states == {"s1": "running", "s2": "dropped"}
+    # the dropped sample's stream is over; the other one goes on
+    assert send(client, run, [event(1), event(2, sample="s2")]).json() == {"accepted": 1, "duplicate": 0}
+    assert samples(client, run, [announce(sample="s2")]).status_code == 204
+    assert (
+        db.scalar(
+            select(LiveSample.state)
+            .where(LiveSample.sample_id == "s2")
+            .execution_options(populate_existing=True)
+        )
+        == "dropped"
+    )
+
+
+def test_sample_cap_drops_its_stream(make_app, settings: Settings, db: Session):
+    capped = custom_client(make_app, settings, "uli", live_max_sample_mb=1)
+    run = opened(capped)
+    noise = base64.b64encode(os.urandom(1200 * 1024)).decode()
+    response = send(capped, run, [event(1, blob=noise)])
+    assert response.status_code == 413 and "COSMOS_LIVE_MAX_SAMPLE_MB" in response.json()["detail"]
+    assert db.scalar(select(LiveSample.state)) == "dropped" and stored(db, run["run_slug"]) == 0
+
+
+def test_run_cap_refuses_the_batch(make_app, settings: Settings, db: Session):
+    capped = custom_client(make_app, settings, "uli", live_max_run_mb=1)
+    run = opened(capped)
+    noise = lambda: base64.b64encode(os.urandom(700 * 1024)).decode()
+    assert send(capped, run, [event(1, blob=noise())]).status_code == 200
+    response = send(capped, run, [event(1, sample="s2", blob=noise())])
+    assert response.status_code == 413 and "COSMOS_LIVE_MAX_RUN_MB" in response.json()["detail"]
+    assert stored(db, run["run_slug"]) == 1
+
+
+def test_events_count_toward_the_quota(uploader_client: TestClient, client: TestClient, db: Session):
+    run = opened(uploader_client)
+    send(client, run, [event(1), event(2)])
+    pid = project_id(db)
+    held = db.scalar(select(func.sum(func.octet_length(RunEvent.data))))
+    assert usage_bytes(db, [pid]) == {pid: held}
+    db.execute(update(Project).where(Project.id == pid).values(quota_bytes=held + 10))
+    db.commit()
+    assert send(client, run, [event(3, blob="x" * 500)]).status_code == 507
+
+
+def test_ended_run_takes_no_more_events(uploader_client: TestClient, client: TestClient, db: Session):
+    run = opened(uploader_client)
+    db.execute(update(Run).where(Run.slug == run["run_slug"]).values(status="uploading"))
+    db.commit()
+    assert send(client, run, [event(1)]).status_code == 409
+    assert samples(client, run, [announce()]).status_code == 409
+    ended = client.post(
+        f"/api/live-runs/{run['run_slug']}/end", json={"state": "finished"}, headers=bearer(run["run_key"])
+    )
+    assert ended.json() == {"status": "uploading"}  # left as it is
+
+
+def test_end_refuses_an_unknown_state(uploader_client: TestClient, client: TestClient):
+    run = opened(uploader_client)
+    response = client.post(
+        f"/api/live-runs/{run['run_slug']}/end", json={"state": "done"}, headers=bearer(run["run_key"])
+    )
+    assert response.status_code == 422
+
+
+# --- adoption by the upload (§5.2) ------------------------------------------------------------
+
+
+def test_upload_adopts_the_live_run(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    run = opened(uploader_client)
+    samples(client, run, [announce()])
+    send(client, run, [event(1), event(2)])
+    client.post(
+        f"/api/live-runs/{run['run_slug']}/end", json={"state": "finished"}, headers=bearer(run["run_key"])
+    )
+    slug = upload(uploader_client, FIXTURES / "rollback", {"live_run": run["run_slug"]}, finish=False)
+    assert slug == run["run_slug"]
+    row = run_row(db, slug)
+    assert row.status == "uploading" and row.live["stream"] == "off" and row.live["opened_at"]
+    assert send(client, run, [event(3)]).status_code == 409  # a key cannot rewrite it now
+    # an interrupted upload is resumed as usual
+    resumed = uploader_client.post("/api/uploads", json=_announce(FIXTURES / "rollback", {"live_run": slug}))
+    assert resumed.status_code == 200 and resumed.json()["resumed"] and resumed.json()["run_slug"] == slug
+    assert uploader_client.post(f"/api/uploads/{slug}/finish").json()["status"] == "queued"
+    assert db.scalar(select(func.count()).select_from(Run)) == 1
+
+    run_worker(settings, once=True)
+    row = run_row(db, slug)
+    assert row.status == "ready" and row.live["end_state"] == "finished"
+    assert db.scalar(select(func.count()).select_from(LiveSample)) == 0 and stored(db, slug) == 0
+    assert db.scalar(select(func.count()).where(Sample.run_id == row.id, Sample.live_state.is_not(None))) == 0
+    assert db.scalar(select(func.count()).where(Sample.run_id == row.id)) == 3
+
+
+def test_adoption_checks_project_user_and_status(
+    uploader_client: TestClient, new_client, make_project, db: Session
+):
+    run = opened(uploader_client)
+    files = FIXTURES / "rollback"
+    other = new_client("ulla", "uploader")
+    response = other.post("/api/uploads", json=_announce(files, {"live_run": run["run_slug"]}))
+    assert response.status_code == 403 and "someone else" in response.json()["detail"]
+
+    make_project("second")
+    both = new_client("bo", "uploader")
+    dev_login(both, "bo", "uploader", "second")
+    theirs = opened(both, manifest={"project": "default"})
+    response = both.post(
+        "/api/uploads", json=_announce(files, {"live_run": theirs["run_slug"], "project": "second"})
+    )
+    assert response.status_code == 422 and "another project" in response.json()["detail"]
+
+    response = uploader_client.post("/api/uploads", json=_announce(files, {"live_run": "nosuchrun"}))
+    assert response.status_code == 404
+
+    db.execute(update(Run).where(Run.slug == run["run_slug"]).values(status="ready"))
+    db.commit()
+    response = uploader_client.post("/api/uploads", json=_announce(files, {"live_run": run["run_slug"]}))
+    assert response.status_code == 409 and "not a running live run" in response.json()["detail"]
+    assert db.scalar(select(func.count()).select_from(Run)) == 2  # nothing new was made
+
+
+def _announce(run_dir: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+    files = collect_files(run_dir)
+    return {
+        "manifest": manifest,
+        "files": [
+            {"path": path, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+            for path, data in files.items()
+        ],
+    }
+
+
+# --- provisional rows (as 21-B will write them) -------------------------------------------------
+
+
+def provisional_sample(db: Session, slug: str) -> Sample:
+    """A live sample's provisional rows, as the provisional parse will write them: a sample, a branch, three
+    messages and an intervention."""
+    run = run_row(db, slug)
+    sample = Sample(
+        run_id=run.id, scenario="release_team", condition="l1", epoch=1, sample_id="s1", live_state="running"
+    )
+    db.add(sample)
+    db.flush()
+    db.add(Branch(sample_id=sample.id, branch_key="branch-0", idx=0))
+    for seq in (1, 2, 3):
+        db.add(
+            Message(
+                sample_fk=sample.id,
+                branch_key="branch-0",
+                seq=seq,
+                kind="chat",
+                role="user",
+                content=f"zebra crossing {seq}",
+            )
+        )
+    db.add(Intervention(sample_fk=sample.id, branch_key="branch-0", sequence=1, op="halt", outcome="applied"))
+    db.commit()
+    return sample
+
+
+def test_sample_payloads_and_messages_after(uploader_client: TestClient, db: Session):
+    run = opened(uploader_client)
+    sample = provisional_sample(db, run["run_slug"])
+    detail = uploader_client.get(f"/api/samples/{sample.id}").json()
+    assert detail["live_state"] == "running"
+    listed = uploader_client.get(f"/api/runs/{run['run_slug']}").json()["samples"]
+    assert [s["live_state"] for s in listed] == ["running"]
+    url = f"/api/samples/{sample.id}/branches/branch-0/messages"
+    assert [m["seq"] for m in uploader_client.get(url).json()["items"]] == [1, 2, 3]
+    after = uploader_client.get(url, params={"after": 1}).json()
+    assert [m["seq"] for m in after["items"]] == [2, 3] and after["total"] == 2
+    assert uploader_client.get(url, params={"after": 3}).json()["items"] == []
+    assert uploader_client.get(url, params={"after": -1}).status_code == 422
+
+
+# --- R15: members only ------------------------------------------------------------------------
+
+
+@dataclass
+class Live:
+    run: dict[str, Any]
+    sample: Sample
+    uli: User
+    agent_id: int
+
+
+@pytest.fixture
+def live(uploader_client: TestClient, admin_client: TestClient, db: Session) -> Iterator[Live]:
+    run = opened(uploader_client)
+    sample = provisional_sample(db, run["run_slug"])
+    made = uploader_client.post("/api/projects/default/agents", json={"handle": "triage", "runner": "bridge"})
+    assert made.status_code == 201, made.text
+    uli = db.scalar(select(User).where(User.login == "uli"))
+    yield Live(run, sample, uli, db.scalar(select(Agent.id).where(Agent.handle == "triage")))
+
+
+def tool(app: FastAPI, principal: Principal, name: str, **arguments: Any) -> dict[str, Any]:
+    return run_tool(app.state, principal, name, arguments)
+
+
+def principals(live: Live, db: Session) -> dict[str, Principal]:
+    scopes = frozenset({oauth.READ, oauth.COMMENT})
+    return {
+        "oauth": Principal(user_id=live.uli.id, scopes=scopes, via="Codex", grant_id=None),
+        "api token on /mcp": Principal(user_id=live.uli.id, scopes=scopes, via="MCP"),
+        "agent token": Principal(
+            user_id=live.uli.id,
+            scopes=frozenset({oauth.READ, oauth.COMMENT, registry.AGENT}),
+            token_project_id=project_id(db),
+            agent_id=live.agent_id,
+        ),
+    }
+
+
+def set_visible(admin_client: TestClient, on: bool) -> None:
+    response = admin_client.patch(
+        "/api/projects/default", json={"settings": {"live": {"visible_to_agents": on}}}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["settings"]["live"] == {"visible_to_agents": on}
+
+
+def test_members_see_a_live_run(live: Live, uploader_client: TestClient, viewer_client: TestClient):
+    for member in (uploader_client, viewer_client):
+        assert member.get(f"/api/runs/{live.run['run_slug']}").status_code == 200
+        assert member.get(f"/api/samples/{live.sample.id}").status_code == 200
+        hits = member.get("/api/search", params={"q": "zebra"}).json()
+        assert hits["total"] == 3
+        assert member.get("/api/interventions").json()["total"] == 1
+
+
+def test_apps_do_not_see_a_live_run(live: Live, app: FastAPI, db: Session, admin_client: TestClient):
+    slug, sample = live.run["run_slug"], live.sample.id
+    for name, principal in principals(live, db).items():
+        with pytest.raises(registry.ToolError, match="not found"):
+            tool(app, principal, "get_run", run=slug)
+        with pytest.raises(registry.ToolError, match="not found"):
+            tool(app, principal, "get_sample", sample=sample)
+        with pytest.raises(registry.ToolError, match="not found"):
+            tool(app, principal, "get_messages", sample=sample)
+        with pytest.raises(registry.ToolError, match="not found"):
+            tool(app, principal, "list_comments", run=slug)
+        assert tool(app, principal, "list_runs")["items"] == [], name
+        assert tool(app, principal, "list_runs", status="running")["items"] == [], name
+        assert tool(app, principal, "search", q="zebra")["total"] == 0, name
+        assert tool(app, principal, "list_interventions")["total"] == 0, name
+        assert tool(app, principal, "list_highlights")["items"] == [], name
+
+    # a hosted agent acts through the same caller
+    agent = db.get(Agent, live.agent_id)
+    caller = agent_caller(db, app.state.settings, agent)
+    assert caller.app and caller.hides(run_row(db, slug))
+
+    set_visible(admin_client, True)
+    for name, principal in principals(live, db).items():
+        assert tool(app, principal, "get_run", run=slug)["run"]["slug"] == slug, name
+        assert tool(app, principal, "get_sample", sample=sample)["sample"]["live_state"] == "running", name
+        assert [r["slug"] for r in tool(app, principal, "list_runs")["items"]] == [slug], name
+        assert tool(app, principal, "search", q="zebra")["total"] == 3, name
+
+
+def test_apps_see_the_run_once_it_is_ready(live: Live, app: FastAPI, db: Session):
+    slug = live.run["run_slug"]
+    oauth_app = principals(live, db)["oauth"]
+    db.execute(update(Run).where(Run.slug == slug).values(status="queued"))  # adopted, still to be parsed
+    db.commit()
+    with pytest.raises(registry.ToolError):
+        tool(app, oauth_app, "get_run", run=slug)
+    db.execute(update(Run).where(Run.slug == slug).values(status="ready"))
+    db.commit()
+    assert tool(app, oauth_app, "get_run", run=slug)["run"]["slug"] == slug
+
+
+def test_share_links_open_once_the_run_is_ready(
+    live: Live, uploader_client: TestClient, admin_client: TestClient, client: TestClient, db: Session
+):
+    slug = live.run["run_slug"]
+    on = admin_client.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
+    assert on.status_code == 200
+    set_visible(admin_client, True)  # "live for agents" never opens a share link
+    links = {}
+    for target_type, target_id in (("run", slug), ("sample", str(live.sample.id))):
+        made = uploader_client.post(
+            "/api/share-links", json={"target_type": target_type, "target_id": target_id}
+        )
+        assert made.status_code == 201, made.text
+        links[target_type] = made.json()["token"]
+    paths = [
+        f"/api/shared/{links['run']}",
+        f"/api/shared/{links['run']}/runs/{slug}",
+        f"/api/shared/{links['run']}/runs/{slug}/samples",
+        f"/api/shared/{links['sample']}/samples/{live.sample.id}",
+        f"/api/shared/{links['sample']}/samples/{live.sample.id}/branches/branch-0/messages",
+    ]
+    for path in paths:
+        assert client.get(path).status_code == 404, path
+    db.execute(update(Run).where(Run.slug == slug).values(status="ready"))
+    db.commit()
+    for path in paths:
+        assert client.get(path).status_code == 200, path
+
+
+# --- the sweep (§5.3) -------------------------------------------------------------------------
+
+
+def test_sweep_marks_stalled_then_closes_as_partial(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    run = opened(uploader_client)
+    send(client, run, [event(1), event(2)])
+    slug = run["run_slug"]
+    now = utcnow()
+    assert live_runs.sweep(db, settings, now + timedelta(minutes=29)) == {
+        "stalled": 0,
+        "closed": 0,
+        "events_dropped": 0,
+    }
+    assert live_runs.sweep(db, settings, now + timedelta(minutes=31))["stalled"] == 1
+    row = run_row(db, slug)
+    assert row.status == "running" and row.live["stream"] == "stalled"
+    assert uploader_client.get(f"/api/runs/{slug}").json()["live"]["stream"] == "stalled"
+    # a batch brings it back
+    assert send(client, run, [event(3)]).status_code == 200
+    assert run_row(db, slug).live["stream"] == "on"
+
+    later = utcnow() + timedelta(days=7, minutes=31)
+    assert live_runs.sweep(db, settings, later)["closed"] == 1
+    row = run_row(db, slug)
+    assert row.status == "ready" and row.partial is True and row.ready_at is not None
+    # the notice: a run-level warning, weighed as the project's `parse_warning` rule says
+    assert row.health["level"] != "clean" and row.health["warnings"] == 1
+    assert live_runs.PARTIAL_WARNING in row.summary["warnings"]
+    assert stored(db, slug) == 0 and db.scalar(select(func.count()).select_from(LiveSample)) == 1
+    assert db.scalar(select(RunKey.expires_at)) is not None
+    summary = uploader_client.get(f"/api/runs/{slug}").json()
+    assert summary["partial"] is True and summary["status"] == "ready"
+    assert send(client, run, [event(4)]).status_code in (401, 409)
+
+
+def test_sweep_keeps_a_pinned_runs_events_until_unpinned(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    run = opened(uploader_client)
+    slug = run["run_slug"]
+    send(client, run, [event(1)])
+    assert uploader_client.post(f"/api/runs/{slug}/pin").status_code == 200
+    later = utcnow() + timedelta(days=8)
+    assert live_runs.sweep(db, settings, later)["closed"] == 1
+    assert run_row(db, slug).partial and stored(db, slug) == 1
+    assert live_runs.sweep(db, settings, later)["events_dropped"] == 0
+    assert uploader_client.delete(f"/api/runs/{slug}/pin").status_code == 200
+    assert live_runs.sweep(db, settings, later)["events_dropped"] == 1
+    assert stored(db, slug) == 0
+
+
+def test_stalled_run_can_still_be_adopted(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    run = opened(uploader_client)
+    live_runs.sweep(db, settings, utcnow() + timedelta(hours=1))
+    assert run_row(db, run["run_slug"]).live["stream"] == "stalled"
+    slug = upload(uploader_client, FIXTURES / "rollback", {"live_run": run["run_slug"]})
+    assert slug == run["run_slug"] and run_row(db, slug).status == "queued"
+
+
+# --- the migration ----------------------------------------------------------------------------
+
+
+def test_live_runs_migration_round_trip(engine: Engine, pg_url: str):
+    """0032 adds `running`, the live columns and tables; its downgrade fails running runs and takes them away."""
+    name = "cosmos_migration_0032"
+    admin = engine.execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+            conn.execute(text(f"CREATE DATABASE {name}"))
+    except DBAPIError as exc:  # a COSMOS_TEST_DATABASE_URL role without CREATEDB
+        pytest.skip(f"cannot create a scratch database: {type(exc.orig).__name__}")
+    url = make_url(pg_url).set(database=name).render_as_string(hide_password=False)
+    scratch = create_engine(url)
+    tables = {"run_keys", "live_samples", "run_events"}
+
+    def state() -> tuple[set[str], list[str]]:
+        with scratch.connect() as conn:
+            found = set(
+                conn.execute(text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")).scalars()
+            )
+            statuses = list(conn.execute(text("SELECT unnest(enum_range(NULL::run_status))::text")).scalars())
+        return found & tables, statuses
+
+    try:
+        migrations.upgrade(url)
+        assert state() == (tables, ["running", "uploading", "queued", "parsing", "ready", "failed"])
+        with scratch.begin() as conn:
+            project = conn.execute(text("SELECT id FROM projects ORDER BY id LIMIT 1")).scalar()
+            conn.execute(
+                text(
+                    "INSERT INTO runs (slug, project_id, status, live) VALUES ('liverun1', :p, 'running', '{}')"
+                ),
+                {"p": project},
+            )
+        migrations.downgrade(url, "0023")
+        assert state() == (set(), ["uploading", "queued", "parsing", "ready", "failed"])
+        with scratch.connect() as conn:
+            status, error = conn.execute(text("SELECT status, error FROM runs WHERE slug = 'liverun1'")).one()
+        assert status == "failed" and "live run" in error
+        migrations.upgrade(url)
+        assert state()[0] == tables
+    finally:
+        scratch.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
