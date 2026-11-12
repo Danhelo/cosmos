@@ -1,8 +1,6 @@
-// The sample page's rail where there is no side panel (docs/specs/18 §2.2 "Share-link variant"): a share link,
-// and a transcript shown outside the sample page (a study's Transcript tab). Notes (a share link's threads,
-// spec 15's read-only list, when the link includes comments; the highlights elsewhere) and Details
-// (`sampleDetails`' sections). On wide screens it sits beside the transcript; below 1100px the same two tabs
-// open in one sheet.
+// The sample page's rail where there is no side panel (docs/specs/18 §2.2 "Share-link variant"): a share link.
+// Notes (its threads, spec 15's read-only list, when the link includes comments) and Details (`sampleDetails`'
+// sections). On wide screens it sits beside the transcript; below 1100px the same two tabs open in one sheet.
 import type { ReactNode } from "react";
 import { ThreadList } from "../../components/threads/ThreadList";
 import { Tabs, tabId } from "../../components/ui";
