@@ -252,12 +252,13 @@ async function run(page, cfg, ctx) {
     await page.screenshot({ animations: "disabled", path: path.join(out, `sample-sheet-details-${name}.png`) });
     await page.keyboard.press("Escape");
     await sheet.waitFor({ state: "detached", timeout: 10000 });
-    // the toolbar stays under the top while the transcript scrolls
+    // the toolbar stays under the top while the transcript scrolls: at 0 beside the sidebar (spec 14), under the
+    // phone's bar on phones
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight / 2));
     await page.waitForTimeout(300);
     const stuck = await page.evaluate(() => {
       const bar = document.querySelector(".transcript-toolbar")?.getBoundingClientRect();
-      const top = document.querySelector("header.topbar");
+      const top = innerWidth > 720 ? null : document.querySelector("header.topbar-phone");
       const under = top && ["sticky", "fixed"].includes(getComputedStyle(top).position) ? top.getBoundingClientRect().bottom : 0;
       return bar ? Math.abs(bar.top - under) <= 1 : false;
     });

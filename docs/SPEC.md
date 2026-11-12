@@ -34,7 +34,7 @@ src/cosmos/
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
-             agents.py, results.py, studies.py, tags.py, judge_audits.py
+             agents.py, results.py, studies.py, tags.py, judge_audits.py, home.py
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
                           # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
@@ -616,55 +616,98 @@ Changed:
   decided in the last 30 days are listed above the cards (a decision not shown before is marked "new"; the ids
   shown are remembered in localStorage `cosmos.seenRequests`, read and written in try/catch), and a user with
   one project is not redirected while there is such a new decision. Old `/?pr=&sha=` links open in the current
-  project.
-- `/p/:project` runs browser, `/p/:project/interventions`, `/p/:project/search`, `/p/:project/highlights` and
-  the project settings `/p/:project/settings/:tab` (below). A project the caller cannot open shows "Project not
-  found." with "Back to your projects", as an unknown run, sample or page does.
+  project's runs list (`/p/:project/runs?…`).
+- `/p/:project` is the project's Home, `/p/:project/runs` its runs list (a runs filter key on `/p/:project`,
+  such as `?pr=12`, redirects there with the same query), `/p/:project/studies` its studies,
+  `/p/:project/interventions`, `/p/:project/search`, `/p/:project/highlights` and the project settings
+  `/p/:project/settings/:tab` (below); `/p/:project/agents` opens the Agents settings for now. A project the
+  caller cannot open shows "Project not found" (the `away` drawing; "It does not exist, or you are not a
+  member.") with "Back to your projects", as an unknown run, sample or page does.
 - `/projects/new`: the request form (site admins: create directly) and the caller's requests with their status.
 - `/setup`: the first-run setup (see "v2: Distribution"), outside the signed-in app. Once the server is
   claimed, it sends a signed-in site admin to `/admin/server` (with its query).
 - `/runs/:slug` and `/samples/:id` stay global; their breadcrumbs start with the project. `/interventions`,
-  `/search` and `/highlights` redirect to the current project's page, keeping the query: the URL's project, the
-  open run's, else the last one opened (localStorage `cosmos.project`, read and written in try/catch), else the
-  first.
+  `/search`, `/highlights`, `/runs`, `/studies` and `/agents` redirect to the current project's page, keeping
+  the query: the URL's project, the open run's, else the last one opened (localStorage `cosmos.project`, read
+  and written in try/catch), else the first.
 - **Scope.** A page is in a project's scope when its path is `/p/:project/...` and the caller is in that
-  project, or when it is `/runs/:slug` (and its compare page) or `/samples/:id` and the run or sample belongs
-  to a project the caller is in. There the header shows the project switcher with the project, the project's
-  pages (Runs, Highlights, Interventions, Settings; Runs is open on run and sample pages too) and the message
-  search (not on the project's own search page). Everywhere else (`/`, `/inbox`, `/compare`, account settings,
-  site admin, a project the caller is not in, a run or sample that is not there) the switcher says "All
-  projects" and there are no project pages or search. The header never shows the project opened last in place
-  of the page's own: a run's or sample's project is the one the app read with it (`lib/scope.ts`; the API
-  client notes the project of every run and sample it reads, and of every run in a list), and until it is
-  known the switcher is a blank placeholder with no project pages or search (on phones the strip's room is
-  kept).
-- **Header** (`components/Layout.tsx`): the mark, then the switcher (every project of the caller, "All
-  projects" and "New project…" when the caller may create or request one; its chevron turns 180° while open),
-  the project pages, the search (`/` focuses it), the bell, **Help** and the avatar menu. Up to 1100px the
-  search is a button that opens the field over the row (as on phones) and the switcher's name is cut short
-  sooner; `/` still opens the field there with the caret in it, Esc or × closes it back to its button, and it
-  also closes once focus leaves it (what was typed stays). When the row is still too short for the project
-  pages they scroll sideways, faded at the end that hides one, so no part of the row ever covers another.
-  - **Help** (`?` icon): Getting started (the guide, `/guide`), Keyboard shortcuts (the `?` overlay, through
-    `openShortcutHelp()` in `components/Shortcuts.tsx`), Send feedback (the feedback dialog), My feedback, Docs (the repository's
-    README) and `llms.txt`, with the server's version at the foot. A dialog opened from Help gives focus back
-    to Help when it closes.
-  - **Avatar menu**: the person's name and login (and "site admin"), then one menu: Settings (the account
-    shell), Site admin (site admins, with the count of what waits), Theme (Auto, Light, Dark, as radio items
-    that keep the menu open; the app starts Dark until someone picks one, and Auto follows the system) and
-    Sign out (with the `log-out` icon); the arrow keys move through all of them.
-    Help and the avatar button say they open a menu, and ArrowDown on them opens it. A dot on the avatar
-    tells a site admin that project requests or new feedback reports wait.
-  - **Bell**: the unread count and the latest notifications (see "v2: Researcher experience"); a run's row
-    cuts the run's name to one line, its PR chip after it (as in the inbox). For a site admin with something waiting, a "Needs
-    attention" row above the notifications links to the requests and the new reports ("2 project requests ·
-    1 new feedback report", the same words as the Overview's callout); the footer links to the notification
-    settings.
-  - **Phones** (up to 720px): one 48px row (the mark, the switcher, a search button, the bell and the avatar;
-    no Help: Getting started, Send feedback, Docs and the version are in the avatar menu there); the search opens over the
-    row and Esc or × closes it back to its button. In a project's scope a 40px strip below lists the
-    project's pages and scrolls sideways, with the open page kept in view. Under `(hover: none)` the row's
-    buttons are 40px.
+  project, or when it is `/runs/:slug` (and its compare page), `/samples/:id` or `/studies/:slug` and the run,
+  sample or study belongs to a project the caller is in. The app never shows the project opened last in place
+  of the page's own: a run's, sample's or study's project is the one the app read with it (`lib/scope.ts`;
+  the API client notes the project of every run, sample and study it reads, and of every one in a list), and
+  until it is known the sidebar shows still placeholders, never another project's places.
+- **Shell** (docs/specs/14 §2; `components/Layout.tsx` is the frame: the skip link, `div.app` with
+  `data-reading` on reading pages, the sidebar or the phone bar, `main#main` and the side panel). Three
+  layouts (`shellLayout` in `lib/shell.ts`): the app shell, the focused shell (below) and the review layout.
+  - **Sidebar** (`nav.app-nav`, "Main", 216px, opaque `--surface`, `main` starts at 216px): the brand (to the
+    current project's Home, else `/`; the `mock` badge in mock builds), the **project switcher** (every
+    project of the caller with its slug and role, the current one marked, "All projects", "Project settings"
+    while a project is in view, and "New project…" when the caller may create or request one; it reads
+    "Projects" with no project in view; its chevron turns 180° while open and its panel opens down from the
+    button's left edge), **Search or ask** (⌘K on Apple platforms, Ctrl K elsewhere; opens the palette), the
+    six **places** "Home", "Studies", "Runs", "Interventions", "Highlights" and "Agents" (Studies and Agents
+    with counts, hidden at 0; Runs is also current on run and sample pages and a judge audit; the current
+    place has `aria-current="page"` and a sliding marker; settings and search mark none), **Pinned** (up to 5
+    pinned runs with their level star, then "All pinned ({n})"; not shown when none is pinned), and at the
+    bottom the **Inbox** row (the bell, below), the **account menu** and the collapse toggle. In a project's
+    scope the places are that project's; on `/inbox`, `/settings/*`, `/guide/*` and `/compare` they are the
+    current project's with none marked; on `/`, `/admin/*`, `/github/setup` and a project or run that is not
+    there the list is "Projects" only and Pinned is not shown. Counts and Pinned come from `GET
+    /api/projects/{slug}/shell` and are left out while it loads or when it fails; pinning a run updates them
+    without a reload.
+  - **Rail** (`nav.app-nav.app-nav-rail`, 56px): on reading pages (`/samples/:id`, `/compare`, report views)
+    above 1100px and on every page from 721 to 1100px: the mark, the project avatar (the switcher), search,
+    the six place icons, Inbox (a dot when unread), the avatar and the toggle, each 40×40 with its label.
+    Above 1100px the toggle switches between rail and sidebar and the choice is kept in localStorage
+    `cosmos.sidebar` (`{"reading", "other"}`, in try/catch); from 721 to 1100px it opens the sidebar as an
+    overlay (`.app-nav-overlay`) over a backdrop, which Esc, the backdrop or a navigation closes, giving focus
+    back to the toggle.
+  - **Account menu** (`details.user-menu`, opening upward): who (name, login, "site admin"), Settings, Site
+    admin (with the count of what waits), Theme (Auto, Light, Dark, radio items that keep the menu open; the
+    app starts Dark until someone picks one), Getting started, Keyboard shortcuts, Send feedback, My
+    feedback, Docs, "llms.txt, for agents", Sign out, and "cosmos {version}" at the foot. The arrow keys move
+    through all of them; a dialog opened from it gives focus back to its button. A dot on the avatar tells a
+    site admin that project requests or new feedback reports wait. There is no Help menu.
+  - **Inbox** (`details.bell`, the sidebar's "Inbox" row with the unread count): the latest notifications
+    (see "v2: Researcher experience"); its panel opens upward from the row. A run's row cuts the run's name to
+    one line, its PR chip after it. For a site admin with something waiting, a "Needs attention" row links to
+    the requests and the new reports ("2 project requests · 1 new feedback report", the Overview's words);
+    with nothing yet it reads "Clear sky"; the footer links to the notification settings.
+  - **Phones** (up to 720px): no sidebar. `header.topbar.topbar-phone` (48px, sticky): the mark, the switcher
+    (its panel full width under the bar), then 44px buttons "Search or ask" (the palette), Inbox (the bell)
+    and "Menu", a sheet (`dialog.menu-sheet`) with the places and counts, Project settings, Pinned and the
+    account items (the theme as a segmented control; no Keyboard shortcuts). Choosing an item closes it.
+  - **Palette** (`dialog.palette`, "Search or ask"; ⌘K or Ctrl+K anywhere, also while typing, and `/` on a
+    page with no search box of its own; a full-height sheet on phones): with no text the groups Ask, Recent
+    (samples opened lately and pinned runs), Go to (the places, Inbox, Settings, My feedback, Project
+    settings, each project) and Do (the page's actions, then the theme, the side panel, Send feedback, "Copy
+    the link to this page" and Sign out); with text one Ask row (selected first only when the text reads as a
+    question), then Go to: local matches first, then the server's studies, runs, samples, findings and
+    highlights from `GET /api/projects/{slug}/find` appended below them as they arrive (nothing above moves),
+    then "{n} messages that match" (to the project's search). "Nothing found" when nothing matches. The Ask
+    row ("Ask {agent} about {subject}", or "Ask {agent}: “{text}”"; `@handle ` picks the agent) shows in a
+    project with an enabled agent, not in the review layout and not on a held page; it opens the side panel's
+    Ask tab. ↑↓ wrap, Home and End, ↵ chooses (⌘↵ opens a link in a new tab), Esc closes and gives focus back,
+    Tab stays in the dialog.
+  - **Side panel** (`aside.side-panel`, "Side panel"; beside `main` above 1100px, a drawer over it from 721
+    to 1100px, a full-height sheet `dialog.panel-sheet` on phones): the tabs "Threads" (with the count of open
+    threads), "Ask" and "Details" (the page's sections; not shown when it gives none), "Open full width" /
+    "Return to the side" and "Close the panel". Opened by ⌘J or Ctrl+J, the page header's toggle
+    (`button.panel-toggle`), the palette, the page and `?panel=threads|ask|details` (with spec 15's
+    `thread`, `comment` and `ask`, all removed on close). Esc closes it unless focus is in a field holding
+    text; closing returns focus to the opener at once. Open by default above 1100px on Home and sample pages
+    only (a study page passes closed); the viewer's choice is kept per page kind in localStorage
+    `cosmos.panel.{kind}` and applies above 1100px. Shown on pages in a project's scope only. A page whose
+    registration holds (a study the viewer has not seen) shows its hold node in Threads and Ask, hides the
+    count, and the palette has no Ask row for it.
+  - **Review layout** (`/studies/:slug/review`, `/studies/:slug/review/samples/:id` and
+    `/p/:project/review/:audit/:item`): no sidebar, phone bar or side panel; the skip link and a full-width
+    `main` with the page's own header. The palette works in its review state (the places, the theme rows,
+    "Copy the link to this page" and Sign out; no Ask, Recent or server rows) and the shell sends no request
+    of its own there.
+  - Keys: ⌘K/Ctrl+K the palette, `/` the page's search box else the palette, ⌘J/Ctrl+J the side panel, `?`
+    the shortcuts, `g h` Home, `g r` the run (run and sample pages) else the runs list, `g s` search, `g i`
+    interventions.
 - **Shells.**
   - **Focused** (the mark, the theme toggle and a person menu with who is signed in and Sign out only, around
     one centred column of `--w-form`; no site admin, attention dot or second theme control beside a
@@ -722,8 +765,9 @@ Changed:
     of the theme on screen, so a theme switch loads nothing. Every copy button names what it copies for screen
     readers (the command, or the snippet's file). The welcome page of a member in no project links to Getting
     started.
-  - **Welcome callout**: "New to cosmos?" above the runs list and the projects' cards, with Getting started and
-    Dismiss (×), until it is dismissed or the guide is opened from it (localStorage `cosmos.guideDismissed`,
+  - **Welcome callout**: "New to cosmos?" at the end of Home (under Runs; not with the first-run panel of an
+    empty project) and above the projects' cards, ending "It stays in your account menu.", with Getting
+    started and Dismiss (×), until it is dismissed or the guide is opened from it (localStorage `cosmos.guideDismissed`,
     read and written in try/catch; without storage it shows on every load). Dismiss gives focus to the page's
     content.
   - A section's heading is 16/600 on every settings, account and site admin page, a kit Panel's title
@@ -755,7 +799,8 @@ Changed:
   (`--toast-lift`).
 - **Document titles** name the page, then its crumbs from the nearest to the farthest (leaving out "Runs" and
   a PR), then "cosmos": `Members · Settings · default · cosmos`, `<run> · <project> · cosmos`, `Compare runs ·
-  <run> · <project> · cosmos`, `Search: <q> · <project> · cosmos`, `Runs · <project> · cosmos`, `API tokens ·
+  <run> · <project> · cosmos`, `Search: <q> · <project> · cosmos`, `<project> · cosmos` (Home), `Runs · <project> · cosmos`, `Studies ·
+  <project> · cosmos`, `API tokens ·
   Settings · cosmos`, `Connect an app · Connected apps · Settings · cosmos`, `Users · Site admin · cosmos`,
   `Feedback #<id> · Site admin · cosmos`, `Getting started · Guide · cosmos`, `Connect an agent · Guide ·
   cosmos`, and `GitHub App · Site admin · cosmos` for a site admin (`GitHub App
@@ -2601,9 +2646,11 @@ Changed:
 - **Project settings**: a **Highlight tags** tab (uploaders and admins edit: tag, colour, description, previewed
   as the filter chip it makes; tags in use but not defined can be added with one click) and, for admins, "Chat notifications" (the webhook URL) on the
   General tab.
-- **Header**: a bell with the unread count (polled every minute, on focus and when the menu opens; "9+" over
-  nine) and a drop-down of the latest eight with "Mark all read", the inbox and the notification settings
-  (the account settings' Notifications). Opening a notification marks it read and goes to its page.
+- **Inbox row** (the sidebar's bell, docs/specs/14 §2.1; the phone bar's bell on phones): the unread count
+  (polled every minute, on focus and when the menu opens; "9+" over nine) and a panel, opening upward from the
+  row, of the latest eight with "Mark all read", the inbox and the notification settings (the account
+  settings' Notifications); "Clear sky" when there is none yet. Opening a notification marks it read, closes
+  the panel and goes to its page. On `/inbox` the row is marked current.
 - `/inbox`: every notification by day, all or unread, in sections by kind (Mentions & replies, Runs &
   regressions, Feedback, and Admin for site admins), paged by 50, with "Mark all read"; a row about a run names
   it on a line of its own with its PR as a chip (`payload.run_name`, else the slug; `payload.pr`, which
@@ -2719,8 +2766,9 @@ other page "cosmos". A logged-in browser gets the page's own document title (`ap
 is in "v2: Projects › Frontend routes", Document titles): the page's name, then the levels it sits in from
 the nearest to the farthest, then " · cosmos". A run is `<run> · <project>` (its name, else `Run <slug>`),
 Compare runs `Compare runs · <run> · <project>`, a sample `<scenario> / <condition> / epoch <n> · <run> ·
-<project>`, `/compare` `<sample A> vs <sample B> · <project>`; a project's pages `Runs`, `Interventions`,
-`Highlights` or `Search: <q>` (`Search` without a query) `· <project>`, and its settings `<section> · Settings
+<project>`, `/compare` `<sample A> vs <sample B> · <project>`; a project's Home `<project>` (`/p/<project>`; with
+a runs filter in the query, such as `?pr=`, `Runs · <project>`), its pages `Runs`, `Studies`, `Agents`,
+`Interventions`, `Highlights` or `Search: <q>` (`Search` without a query) `· <project>`, and its settings `<section> · Settings
 · <project>` (General for `/settings` and an unknown section); `Projects`, `Inbox`, the account settings
 `<section> · Settings` (`Notifications` for `/settings`; `Connect an app · Connected apps · Settings`), site
 admin `<section> · Site admin` (`Overview`, `Users`, `Projects & requests`, `Feedback`, `Feedback #<id>`,
@@ -3376,9 +3424,17 @@ documents the tokens, the kit, how to use them and the checks.
     `shell.cjs` the shell, menus, page headers, widths, focus and touch sizes, the skip link on a fresh load's
     first Tab, and a switch of `data-theme` (no text in its background's colour, no asset loaded);
     `reading.cjs` the sample page,
-    its rail and sheets, the keys and the phone fold. `contrast.cjs` audits every configuration (both themes at
+    its rail and sheets, the keys and the phone fold. For the shell of docs/specs/14, `shell.cjs` also checks
+    the sidebar's places and scope, the rail and its overlay at 768 and 1024, the phone bar and Menu sheet,
+    the account menu, Home (its title, doors, the "Made by this audit" shelf beside the main part above
+    1100px, its runs) and the studies list; `palette.cjs` the palette (⌘K and `/`, its groups and their
+    order, the Ask row, server rows appended without moving earlier ones, the keys, the held page, the review
+    layout's state, Copy); `panel.cjs` the side panel (⌘J, its tabs, `?panel=`, full width, Esc, the closing
+    exit, a held page, the drawer at 1000, the sheet at 390, the defaults per kind, pinning, `data-reading`
+    and Home's Agents block). `contrast.cjs` audits every configuration (both themes at
     1280 and 390), the pages of its list, the parts that show only after a click (menus, dialogs, sheets, a
-    theme picked against the system's), and the shared sample signed out; its text includes form controls'
+    theme picked against the system's), and the shared sample signed out (the shell's parts too: the switcher, the account menu, the Inbox panel, the
+    palette, the side panel, the Menu sheet and, at 1000, the overlay sidebar); its text includes form controls'
     text (chosen option, value or placeholder, disabled controls too), painted with every opacity on the way.
     Text needs 4.5:1 (3:1 when large), field edges and meaningful graphics 3:1. It traces each failure through
     the cascade to the stylesheet and the package that owns it, writes `contrast-<config>.txt` and `.json` per
@@ -3695,7 +3751,10 @@ is `exp-<n>` and whose value looks like a run slug.
 - **`GET /api/projects/{slug}/studies`** → `{items: [StudySummary]}`, newest first; 404 for a project the
   caller cannot open. `StudySummary {slug, project, name, created_at, experiment_count, audit: {slug, name,
   status} | null, spent_usd, budget_usd, claim_count}` (the money and the count from the audit run's ledger and
-  `claims.json`, `null` without them).
+  `claims.json`, `null` without them). The list's rows also carry (docs/specs/14 §4.2) `audit_status` (the
+  status of the audit run `audit` names, `null` without one), `ended_at` (the audit run's
+  `manifest.finished_at` when it parses as an ISO time, else `null`), `ready_at` (the audit run's) and
+  `claims_answered` (how many of the study's claims the caller has answered); no outcome.
 - **`GET /api/studies/{slug}?blind=`** → `StudyDetail`: `StudySummary` plus `brief`, `audit_sample` (the audit
   run's sample id once it is ready, for the transcript), `experiments` (the search timeline, below), `ledger`
   (`ledger.json` as given), `conclusions`, `review`, `checks_tried` (spec 11's `result_checks` across the
@@ -4141,3 +4200,101 @@ Any member who can open the run (a viewer too) creates audits, labels items and 
 ### Deploy
 
 `0022_judge_audits` (revises `0021_tags`) only: no reindex, no new variable.
+
+## v2: Home, palette and side panel
+
+Built from [`specs/14-shell-home-palette.md`](specs/14-shell-home-palette.md): the sidebar, a project's Home,
+the studies list, the command palette and the side panel. What each shows is in "v2: Projects › Frontend
+routes" (Shell) and below; the API is four endpoints and one table.
+
+### Database (`0024_project_visits`)
+
+- **`project_visits`**: one row per person and project. `user_id` (FK `users.id` `ON DELETE CASCADE`) and
+  `project_id` (FK `projects.id` `ON DELETE CASCADE`) are the primary key `pk_project_visits`, in that order;
+  `seen_at` (timestamptz, not null) when the person was last there; `since` (timestamptz, null) the start of
+  their "since you were here". Index `ix_project_visits_project_id`. Rows of a soft-deleted project stay and
+  are never read.
+
+### HTTP API
+
+Every endpoint opens the project as a viewer (`caller.project(slug)`): 404 for a project the caller is not in,
+a token bound to another project and share links; 401 signed out, 403 for a disabled account, 429 from the
+per-user rate limit. None returns another person's data beyond what the project's members already see, and
+nothing here carries a claim outcome, a verdict, a recount or another person's answers.
+
+- **The visit rule** (`cosmos.visits.record`), on a visit at `now`: no row: insert `seen_at = now`, `since =
+  null`; `now - seen_at` under 60 s: no write; over 30 min: `since = seen_at`, `seen_at = now`; otherwise
+  `seen_at = now`. A tab left open keeps the same `since`.
+- **`POST /api/projects/{slug}/visit`** → 204. Applies the rule for a session; a token caller gets 204 and
+  nothing is written, so a CLI or MCP read never moves a person's `since`. The shell calls it on entering a
+  project, every 5 minutes while the tab is visible and on window focus (at most once a minute); never in
+  the review layout.
+- **`GET /api/projects/{slug}/home`** → `{since, new: {runs, studies}, study: HomeStudy | null, runs:
+  [RunSummary + {new}], runs_total, project: {repos, members, bytes, quota_bytes, created_at}}`. Writes nothing;
+  `since` is what the rule would give for now (null on a first visit, when `new` counts are 0). `runs`: the 5
+  newest non-deleted runs (`created_at DESC, id DESC`, pinned runs not put first), each the `RunSummary` of
+  `GET /api/runs` plus `new` (`created_at > since`); `runs_total` counts them all. `project`: linked
+  repositories, members, `bytes` and the quota that applies (null when unlimited), `created_at`.
+  `HomeStudy`, the project's newest study: `slug`, `name`, `created_at`, `experiment_count`, `spent_usd`,
+  `budget_usd` (as `StudySummary`), `audit` (`{slug, status, stalled}` or null), `ended_at`, `ready_at`,
+  `launches` (`{total, rejected}` over the search timeline's variants; `proposed` is no launch),
+  `auditor_calls` (the ledger's `l2_by_model.*.calls`, null without any), `tested` (`[{id, text}]`: launched or
+  warned variants with a rationale, at most 4, text cut to 600 characters), `more`, `claims` (`{total,
+  answered_by_you}`), `marks` (`[bool]` in claim order: answered by the caller), `seen` (the caller has seen
+  the study, "v2: L2 claims"), `has_writeup` and `new`. Nothing in it is veiled.
+- **`GET /api/projects/{slug}/shell`** → `{counts: {studies, runs, agents}, agents: [{handle, display_name,
+  avatar_url, activity}], pinned: [{slug, name, status, level}], pinned_total}`: the enabled agents by
+  `display_name` then `handle`; the 5 newest pinned non-deleted runs (`level` is the health level, null when
+  not ready) and how many are pinned.
+- **`GET /api/projects/{slug}/find?q=&run=`** → `{studies: [{slug, name, url}], runs: [{slug, name, status,
+  samples, url}], samples: [{id, run, run_name, scenario, condition, epoch, sample_id, url}], findings: [{run,
+  run_name, index, title, url}], highlights: [{id, quote, sample, branch_key, seq_from, seq_to, message_kind,
+  agent}]}`. `q` is trimmed: over 200 characters 422, under 2 every group empty. A case-insensitive substring
+  match (`%`, `_` and `\` escaped), prefix matches first; at most 3 studies, 5 runs (name or slug), 5 samples
+  (sample id, scenario or condition, `samples.id` for digits; of ready runs; `run` ranks that run's first), 3
+  findings (the title, else the summary, of `summary.findings` over the 200 newest ready runs) and 3 highlights
+  (quote or note; not deleted or rejected; quote cut to 140 characters). `url`s are in-app paths
+  (`/studies/{slug}`, `/runs/{slug}`, `/samples/{id}`, `/runs/{slug}#finding-{index}`). A study's audit
+  findings stay out for a member who has not seen the study.
+- **`GET /api/projects/{slug}/studies`** gains `audit_status`, `ended_at`, `ready_at` and `claims_answered`
+  ("v2: L2 studies").
+
+### Frontend
+
+- **Home** (`/p/:project`, `<project> · cosmos`): h1 "New since you were here" with the time of `since` when
+  something is new, "Nothing new since you were here" when nothing is, "Latest" on a first visit, and "No runs
+  yet" with the first-run panel in an empty project. The newest study's card (`section.home-study`): "L2
+  audit", its name, "new", the audit's state ("ended {time}", "uploaded {time}", "audit {status}", "audit
+  failed", "{n} experiments so far · audit not uploaded"), what it tested in the auditor's words, the facts
+  (launches, experiments, calls by the auditor, spend), the claims line and the caller's marks, and the doors:
+  "Review them blind" (not seen) or "See the claims" (seen) as the one primary button, then "Read the
+  write-up" when the study has one, else "Open the study"; "Open the study" alone before the audit is ready,
+  "Open the audit run" when it failed. Beside it above 1100px (under it when narrow) the shelf "Made by this
+  audit" when the audit made any reports. Then Runs: "All {n}" and the 5 newest runs (stars, name, "new",
+  uploader and time, the worst level or the status, rejected ops). The welcome callout comes last. The side
+  panel's Threads tab starts with the Agents block (`section.home-agents`: "Agents", "All", up to 3 agents by
+  activity) and its Details tab is "Project" (Repositories, Members, Storage, Created).
+- **Studies** (`/p/:project/studies`, `Studies · <project> · cosmos`): "Studies", "{n} studies", and a table
+  (Study, Experiments, Claims, Answered by you, Spent, Ended), newest first, cards on phones; "No studies yet"
+  with the upload command when there is none. No column shows an outcome.
+- **Projects** (`/`) is the old home page (cards, requests, welcome), unchanged.
+- **Stars** (docs/specs/redesign/RULINGS.md, fourth round): the sky's decorative stars (the still starfield
+  and the twinkle) show only in open layouts, which set `data-sky="open"` on the root while mounted
+  (`useOpenSky`, `lib/sky.ts`): the focused and review shells, `/setup` and a project's first run. Every other
+  page of the app shell, share links included, keeps the two faint glows only. Above 1100px only, and only in
+  the side margins, so no star sits behind text.
+- **Mock** (`web/src/mock/home.ts`): `ma-auto-evals` has a study (`st4dy7ab`: ended, 9 claims, 3 answered by
+  the mock viewer, not seen, a write-up), seven pinned runs and three agents (working, ready, away);
+  `orbit-dev` has none (its Home is the first-run panel, each command on one row with its Copy).
+
+### Fixtures and checks
+
+`tests/test_home.py`, `tests/test_find.py` and `tests/test_visits.py` cover the endpoints and the rule
+(`test_find.py` times a 100,000-sample project). `smoke_stack.py` checks the four endpoints' shapes, 404 for a
+non-member, 422 for a long `q`, 204 for `visit` and the study list's fields. `scripts/browser_checks/
+palette.cjs` and `panel.cjs` (new) and `shell.cjs` check the shell (see "v2: UI refresh"); the guide's
+screenshots are retaken around the sidebar.
+
+### Deploy
+
+`0024_project_visits` (revises `0023`) runs on start; no reindex, no new variable.

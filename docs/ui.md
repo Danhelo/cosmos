@@ -19,7 +19,7 @@ and a kit rule beats a base rule. Each file wraps all of its rules in its layer 
 | `tokens` | `tokens.css` | custom properties per theme; the only file with literal colours |
 | `base` | `base.css` | element defaults, focus, code, small utilities (`.muted`, `.small`, `.sr-only`, `.show-sm`) |
 | `ui` | `ui/*.css` | the kit: button, badge, chip, avatar, overlay, page (frame, widths, header), forms, tabs, panel, table, states, icon, toast |
-| `shell` | `shell.css` | topbar, project switcher and pages, Help and avatar menus, bell, the shells (focused, account, site admin, project settings), the feedback dialog |
+| `shell` | `shell.css`, `palette.css`, `side-panel.css` | `shell.css`: the sidebar and rail (brand, project switcher, Search or ask, places, Pinned, Inbox row, account menu, toggle), the overlay sidebar, the phone bar and Menu sheet, the focused chrome, the shells (focused, account, site admin, project settings), the feedback dialog; `palette.css`: the command palette; `side-panel.css`: the side panel, its drawer, sheet and Details blocks (docs/specs/14) |
 | `pages` | `pages/*.css` | one file per page or area; `vendor/xyflow.css` (React Flow, loaded with the branch tree) |
 
 A rule goes in the file of the thing it styles. Do not fix a cascade problem with `!important` or a longer
@@ -69,7 +69,7 @@ configuration in its own colour scheme, so every context they make picks Auto fi
 | `--rate-0` … `--rate-4` | `--surface` `#ebeffb` `#d8def8` `#c0cbf3` `#a7b5ef` | `--surface` `#18213d` `#1f2b52` `#273668` `#30427e` | a Results cell's fill by k/n (spec 11), from the surface toward periwinkle; the counts and every label on it stay in `--fg` (9.2:1 on `--rate-4` in light, 8.3:1 in dark) |
 | `--aurora` / `--aurora-soft` | `#0b7f78` `#ddf5f3` | `#6fe7dd` `#0d2a30` | reserved for project agents (not used yet) |
 | `--sky-glow` | `none` | two faint glows (starlight top right, periwinkle bottom left) | the night sky's glows, painted by `base.css` on a fixed `body::before` behind every page (body keeps a solid `--bg`, and no element with text gets an image, which `contrast.cjs` would stop auditing) |
-| `--sky-stars` | `none` | twelve 1 to 1.4px stars | the still stars, painted on a fixed `body::after` only while the root carries `data-sky="open"` (`useOpenSky` in `lib/sky.ts`: the focused and review shells, `/setup`, a page that is not found, a project's first run), and never at 720px or narrower; stars never sit behind text or data, and keep to the side margins (x at most 16% or at least 84%) |
+| `--sky-stars` | `none` | twelve 1 to 1.4px stars | the still stars, painted on a fixed `body::after` only while the root carries `data-sky="open"` (`useOpenSky` in `lib/sky.ts`: the focused and review shells, `/setup`, a page that is not found there, a project's first run; never in the app shell or on share links), and only above 1100px; stars never sit behind text or data, and keep to the side margins (x at most 16% or at least 84%). The rules live in [`specs/redesign/RULINGS.md`](specs/redesign/RULINGS.md) (fourth round), `base.css` (`body::before` and `body::after`) and `lib/sky.ts` |
 | `--show-light` / `--show-dark` | `block` `none` | `none` `block` | `display` of an image made for one theme (the guide's screenshots: `.guide-shot-light`, `.guide-shot-dark`), so a page never asks `prefers-color-scheme` itself |
 
 Notice solid fills take dark text (`--notice-on-solid`, 5:1): white on amber is 3.6:1. In dark the ok and
@@ -314,7 +314,7 @@ passes through to the outer one, so there is never a second stack. Then:
   in the test with a comment (a hanging indent in `em`, a padding the rule's negative `text-indent` takes
   back, is one) rather than work around it in the CSS. It also fails when the two dark token blocks differ or
   `package.json`'s dependencies change. A font face's descriptors (`@font-face`) are not checked.
-- `scripts/browser_checks/{kit,shell,reading,contrast}.cjs` run inside `scripts/browser_check.cjs`, once per
+- `scripts/browser_checks/{kit,shell,palette,panel,reading,contrast}.cjs` run inside `scripts/browser_check.cjs`, once per
   configuration (light and dark, 1280 and 390), with the tour's page list in `ctx.pages`.
   - `kit.cjs` checks that the server's build does not serve `/dev/kit`, then, when a mock build is there
     (`npm run build:mock`, or `KIT_DIST`), serves it on a free loopback port and checks `/dev/kit`: no console
@@ -339,7 +339,8 @@ passes through to the outer one, so there is never a second stack. Then:
     together), field edges (3:1 against the fill and the background around; disabled fields
     are exempt) and the health, toast, status, chip and tag graphics (3:1). In every configuration it audits
     the pages of the contrast list (`PAGES`), the parts that show only after a click (`OPENED`: the switcher,
-    Help, avatar and bell menus, the feedback, share, Reproduce, highlight and keyboard dialogs, the sample's
+    account menu and Inbox panel, the palette, the side panel, the phones' Menu sheet, the overlay sidebar at
+    1000px, the feedback, share, Reproduce, highlight and keyboard dialogs, the sample's
     "⋯" menu, Compare with…, its Details rail and, on phones, its Notes and Details sheets and the runs
     filter sheet, Settings › Agents with a disabled agent's Manage panel open, and four pages with the other
     theme picked, so a rule that reads the system's theme instead of the tokens shows), and the shared sample
@@ -362,8 +363,10 @@ passes through to the outer one, so there is never a second stack. Then:
     the same list and parts (`MOCK_PAGES`), and `node scripts/browser_checks/kit.cjs` runs the gallery
     checks; each exits 1 on a problem. `mock.cjs` serves the build for both.
   - `node scripts/browser_checks/shell.cjs --guide` runs the guide's checks alone on the mock build (both
-    guide pages, the Help menu's link, the welcome callout's dismissal) in the four configurations.
-  - On touch configurations `shell.cjs` checks 40px topbar controls and 32px run page actions, and
+    guide pages, the account menu's link, the welcome callout's dismissal) in the four configurations, and
+    `--shell` the shell's checks (the sidebar, rail, phone bar, menus, Home, the studies list);
+    `node scripts/browser_checks/palette.cjs` and `panel.cjs` run alone on the mock build the same way.
+  - On touch configurations `shell.cjs` checks 44px controls in the phone bar and the Menu sheet and 32px run page actions, and
     `reading.cjs` 32px controls in the sample header, the transcript toolbar, a note's "Show the replayed ops",
     the timeline's rows and the branch tree's zoom buttons (an inline link in a sentence is exempt).
 - The server writes a few pages itself (the share link's 404, sign-in and access pages, the OAuth error page).
@@ -381,7 +384,7 @@ The refresh was built in three packages, and the split still says where a change
 | Package | Owns |
 |---|---|
 | A: tokens, kit, checks | `styles/index.css`, `tokens.css`, `base.css`, `ui/*.css`, `pages/dev-kit.css`; `components/ui/*` and the generic components (`Badges`, `Health`, `States`, `Forms`, `CopyButton`, `Command`, `Pager`, `DebouncedInput`, `Projects`, `Popover`); `pages/DevKitPage.tsx`; `lib/theme.ts`, `lib/wrap.tsx`, `lib/format.ts`, `lib/styles.test.ts`; `scripts/browser_checks/kit.cjs` and `contrast.cjs`; this file |
-| B: shell, lists, run, settings, admin, account | `shell.css`; `pages/{home,runs,run,run-compare,interventions,search,inbox,settings,admin,account,setup,guide}.css`; `App.tsx`, `hooks.ts`, `api.ts`, `mock/*`, `Layout.tsx` and the pages of those areas; `scripts/browser_checks/shell.cjs` |
+| B: shell, lists, run, settings, admin, account | `shell.css`, `palette.css`, `side-panel.css`; `pages/{home,projects,studies,runs,run,run-compare,interventions,search,inbox,settings,admin,account,setup,guide}.css`; `App.tsx`, `hooks.ts`, `api.ts`, `mock/*`, `Layout.tsx` and the pages of those areas; `scripts/browser_checks/shell.cjs`, `palette.cjs` and `panel.cjs` |
 | C: reading | `pages/{sample,transcript,diff,branches,timeline,exposure,highlights,share,comments}.css` and `vendor/xyflow.css`; the sample page, its tabs, the transcript compare, highlights and shared pages and their components; `scripts/browser_checks/reading.cjs` |
 
 The kit's props are a contract: they only grow. `contrast.cjs` names the owner of each failure by these lists
