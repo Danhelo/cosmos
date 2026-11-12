@@ -58,13 +58,37 @@ never a server dependency. `tests/test_distribution.py` covers it.
   or a request takes longer than 10 seconds, that sample's stream is dropped with one warning line; the
   eval continues and the sample is complete after the final upload. No retry storm: 3 tries with backoff,
   then the run's stream is off until the next sample.
-- **Messages once.** A model event repeats the whole conversation in its input. The sender keeps the ids
-  of messages it has sent for the sample and replaces those in later events with `{"$ref": id}`.
-  Attachments are sent once the same way.
+- **Messages once.** A model event repeats the whole conversation in its input. Each message and tool
+  definition travels once per sample; later ones are references (§2.1).
 - **Scan first.** Each event's JSON text is scanned (`cosmos.scan.scan_text`) before it is queued; a hit
   ends that sample's stream (R9).
 - **End.** `on_run_end` posts the end state. `cosmos upload` (or the upload action) then sends the files
   with `manifest.live_run = <slug>`, and the same run moves on to `queued`.
+
+### 2.1 The wire form
+
+`src/cosmos/livewire.py` (standard library only) is the contract; the plugin calls `pack`, the provisional
+parse `unpack`, and `tests/test_livewire.py` holds both to it.
+
+- **A sample's name** is `[eval_path, sample_id, epoch]`. `eval_path` is the log file's path under the run
+  folder, with `/`, exactly as the upload will name it (`<scenario>/<condition>/<file>.eval` for
+  ma-auto-evals). The run folder is `COSMOS_LIVE_ROOT` when the opener set it (ma-auto-evals'
+  `experiments.run` does); otherwise the log's own directory, so `eval_path` is the file name. A log outside
+  the root is named by its file name.
+- **A log's header.** With the first sample of each log the plugin sends `eval`: Inspect's `EvalSpec` as JSON
+  (`POST …/samples`). The server keeps it per log (`live_evals`) and the provisional parse reads it as the
+  log's header. Over 64 KB it is left out and the parse makes do with the task name.
+- **An event** is the Inspect event as JSON (`exclude_none`), one per line as `{sample, seq, event}`; `seq`
+  counts from 1 per sample, in the order the hook saw the events.
+- **Once per sample.** In a model event, each item of `input` (a chat message) and of `tools` (a tool
+  definition) is sent whole the first time and as `{"$ref": "<digest>"}` after that. The digest is 32 hex
+  characters of the SHA-256 of the item's JSON with sorted keys and no spaces, so the receiver computes it
+  from what it read and needs no table from the sender. A model event's `output.choices[].message` also
+  counts as sent (the next call's input holds it again). A message rewritten under the same id has another
+  digest and travels again. Both sides read a sample's events in `seq` order.
+- **Not sent.** A model event's `call` (the provider's raw request and answer). The finished log has it.
+- **A reference to nothing** (an earlier event is missing) makes the provisional parse skip that event with
+  a warning; it never raises.
 
 ## 3. Contract
 
@@ -80,8 +104,10 @@ never a server dependency. `tests/test_distribution.py` covers it.
   bytes bigint, parsed_seq bigint, sample_fk → samples null ON DELETE SET NULL)`, unique `(run_id,
   eval_path, sample_id, epoch)`.
 - `run_events(live_sample_id → live_samples ON DELETE CASCADE, seq bigint, data bytea)` primary key
-  `(live_sample_id, seq)`: one row per batch, `data` the gzip NDJSON as received. Deleted when the run's
-  final parse commits.
+  `(live_sample_id, seq)`: one row per event, `data` the gzip of its NDJSON line as received. Deleted when
+  the run's final parse commits.
+- `live_evals(run_id → runs ON DELETE CASCADE, eval_path text, header jsonb)` primary key `(run_id,
+  eval_path)`: each log's header as the sender announced it (§2.1). Deleted with the live samples.
 - `samples.live_state` enum null (`running`, `done`, `error`): NULL once parsed from files.
 - Downgrade: runs that are `running` become `failed` with an error saying why; the tables and columns go.
 
@@ -90,8 +116,8 @@ never a server dependency. `tests/test_distribution.py` covers it.
 | Method + path | Who | Body or query | Response |
 | --- | --- | --- | --- |
 | POST `/api/live-runs` | an upload caller (token, session, CI OIDC) with the uploader role | `{manifest, client: {inspect, plugin}, samples_total?}` | 201 `{run_slug, url, run_key}`; 403 without the role; 409 `{detail}` when live runs are off; 422 a manifest that fails the secret scan |
-| POST `/api/live-runs/{slug}/samples` | the run key | `[{eval_path, task, sample_id, epoch, state, error?}]` | 204 |
-| POST `/api/live-runs/{slug}/events` | the run key | gzip NDJSON, one object per line: `{sample: [eval_path, sample_id, epoch], seq, event}`; `Content-Length` ≤ 4 MB | 200 `{accepted, duplicate}`; 413 over a cap (the body says which); 422 `{detail}` on a secret pattern (the pattern's label only); 409 the run is not `running` |
+| POST `/api/live-runs/{slug}/samples` | the run key | `[{eval_path, task, sample_id, epoch, state, error?, eval?}]` (`eval`: the log's header, with its first sample; ≤ 64 KB) | 204 |
+| POST `/api/live-runs/{slug}/events` | the run key | gzip NDJSON, one object per line: `{sample: [eval_path, sample_id, epoch], seq, event}`; `Content-Length` ≤ 4 MB | 200 `{accepted, duplicate, ignored}` (`ignored`: events of a dropped sample); 413 over a cap (the body says which); 422 `{detail}` on a secret pattern (the pattern's label only); 409 the run is not `running` |
 | POST `/api/live-runs/{slug}/end` | the run key | `{state: finished or cancelled or error}` | 200 `{status}` |
 | POST `/api/uploads` | as today | `manifest.live_run` may name a `running` run of the same project opened by the same user | the upload continues that run (status `uploading`), not a new one |
 | GET `/api/samples/{id}/branches/{key}/messages` | as today | new `after=<seq>` | the messages with a sequence greater than `after` |
@@ -130,7 +156,9 @@ today.
 | `COSMOS_LIVE_PARSE_SECONDS` | `3` | Least time between two provisional parses of one sample |
 | `COSMOS_LIVE_RATE_PER_MINUTE` | `120` | Requests per run key |
 
-Client: `COSMOS_STREAM`, `COSMOS_LIVE_RUN`, `COSMOS_RUN_KEY` (set by the plugin for its children).
+Client: `COSMOS_STREAM`, `COSMOS_LIVE_RUN`, `COSMOS_RUN_KEY` (set by the plugin or the opener for the
+processes that join), `COSMOS_LIVE_ROOT` (the run folder that will be uploaded; set by an opener that knows
+it).
 Spec 15 owns `COSMOS_LIVE` (the SSE switch); this spec does not reuse that name.
 
 ## 4. CLI
@@ -180,7 +208,8 @@ sample row of the same `(scenario, condition, epoch, sample_id)`.
 The worker's hourly sweep marks a `running` run stalled after `COSMOS_LIVE_STALL_MINUTES` without a batch
 or an `end`. A stalled run that gets an upload continues normally. After `COSMOS_LIVE_KEEP_DAYS` without
 one it becomes `ready` with `partial = true` and a health notice, its provisional rows kept, its events
-deleted. A pinned run keeps its events until unpinned.
+deleted. A pinned run keeps its events until unpinned. A run an upload adopted is that upload: if the upload is abandoned, it
+is removed after `COSMOS_STALE_UPLOAD_HOURS` like any abandoned upload, and is not closed as partial.
 
 ### 5.4 Threads while live
 
