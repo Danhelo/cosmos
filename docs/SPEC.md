@@ -29,12 +29,16 @@ src/cosmos/
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
   rescan.py               # `cosmos rescan`: stored runs scanned again with the current secret patterns (v2)
+  threads.py, live.py     # thread state; the live stream's kinds, emit and sweep (v2, "v2: Threads, traces, ...")
+  live_stream.py          # the pump behind `/api/live`, one per server process (v2)
+  asks.py                 # private asks: a person's conversation with one agent about one place (v2)
   api/
     app.py                # create_app(settings) -> FastAPI; mounts routers + serves web/dist SPA
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
-             agents.py, results.py, studies.py, tags.py, judge_audits.py
+             agents.py, results.py, studies.py, tags.py, judge_audits.py,
+             threads.py, live.py, mentions.py, asks.py
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
                           # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
@@ -689,7 +693,9 @@ Changed:
     keeps Feedback current by its path.
   - **Project settings** `/p/:project/settings/:tab` (URLs unchanged; `/settings/general` and an unknown tab
     open General, which the nav marks): the sections in groups: Project (General, Members), Data
-    (Repositories & CI, Storage), Review (Health rules, Highlight tags, Sharing) and Automation (Agents). The
+    (Repositories & CI, Storage), Review (Health rules, Highlight tags, Sharing) and Automation (Agents, a link
+    to `/p/:project/agents`; `/p/:project/settings/agents` redirects there, "v2: Threads, traces, Ask and the
+    live stream"). The
     nav's head names the project (cut only when it does not fit) with the caller's role in it under the name;
     the sections' titles carry no role. A changed form gets a sticky save bar (Save, Discard; after Discard
     focus goes to the form's first field; Save stays focusable while it is off), Storage's quota form too; tag previews are filter chips, health rules panel cards, the
@@ -1717,7 +1723,9 @@ This changes design.md's v1 "no public share links".
   /api/runs/{slug}/compare` answers 404 when the caller's link does not reach the baseline it found.
 - `include_comments`: the shared comments endpoint answers 404 without it. Comments keep their authors'
   GitHub logins and `author.kind` (an agent's reply shows as the agent's, "v2: Agents in threads");
-  `avatar_url` is null. `include_files`: the run's stored files (run links only: a `.eval`
+  `avatar_url` is null. Their bodies render the safe Markdown subset (spec 15), and each thread's state comes
+  with them (`threads`, "v2: Threads, traces, Ask and the live stream"); a shared agent turn shows its counted
+  trace label only. `include_files`: the run's stored files (run links only: a `.eval`
   and the run's reports hold its other samples too, so a sample, branch or range link would reach past its
   target; spec 09 lists this under "Open questions") and a sample's store values (`store_keys` is empty
   without it). The note is shown to members only.
@@ -1748,7 +1756,7 @@ This changes design.md's v1 "no public share links".
 | GET `/api/shared/{token}/samples/{id}/branches/{key}/messages`, `.../events` | anyone | as the private endpoints | the same shapes |
 | GET `/api/shared/{token}/samples/{id}/timelines`, `.../diff` | anyone | as the private endpoints | the same shapes (not for branch links) |
 | GET `/api/shared/{token}/samples/{id}/store?key=` | anyone | | as the private endpoint, with `include_files` (not in spec 09: the store values come from the sample's log, so they are shared with the files) |
-| GET `/api/shared/{token}/comments` | anyone | `?run=`, `?sample=` or `?target_type=&target_id=` | `{items:[Comment]}` with `include_comments`, avatars null |
+| GET `/api/shared/{token}/comments` | anyone | `?run=`, `?sample=` or `?target_type=&target_id=` | `{items:[Comment], threads:[{target_type, target_id, status, resolved_at}]}` with `include_comments`, avatars null |
 
 - `ShareLink {id, project, target_type, target_id, run_slug, run_name, sample ({id, scenario, condition,
   epoch, sample_id} or null for run links), prefix, created_by ({login, avatar_url} or null), created_at,
@@ -2841,7 +2849,7 @@ The reading tools:
   may share) and **Clear** (Esc); a message's own "Copy link" inside the range copies the range's link. On a
   shared page the links stay under `/s/<token>`, the bar has no Share, and its Comment opens only a thread that
   has comments (read-only); a shared range's link lands on its first message, and the range is banded while
-  nothing else is selected. The comment panel lists range threads (`#12–#18`) among the message threads, in
+  nothing else is selected. The side panel's Threads tab ("v2: Threads, traces, Ask and the live stream") lists range threads (`#12–#18`) among the message threads, in
   the order of their first message; their link selects the range again.
 - `/compare?a=<sample>[:<branch>]&b=...&kind=&agent=` (**Compare transcripts**, with the page header Project ›
   Runs › Compare transcripts): both sides' sample, run and branch, swapping the sides (an icon button), the
@@ -3215,24 +3223,27 @@ comment box, on every reply and on share links). A project the caller cannot ope
 
 ### Frontend
 
-- Comment boxes (run, sample, branch and message threads) complete `@` over `mentionables` (agents show their
-  status, model label and owner; arrows, Enter or Tab, Escape). Bodies stay text: the stored ranges render as
-  chips. An agent's comment has a rounded avatar, an "agent" badge, a line with its model label, "run by
-  <owner>" and what it answers (its second line), and a neutral rail: violet is the auditor's. Under a comment that mentioned agents, each one's state:
-  a spinner with its latest progress line while open, "answered", "couldn't answer: …", "didn't answer within
-  24 hours". A thread waiting on an agent refreshes itself every 4 s while the page is visible. Range comments
+- Comment boxes (the composer of every thread, "v2: Threads, traces, Ask and the live stream") complete `@`
+  over `mentionables` (agents show their status, model label and owner; arrows, Enter or Tab, Escape). Bodies
+  render the safe Markdown subset (spec 15); the stored ranges render as chips. An agent's comment has a rounded avatar, an "agent" badge, a line with its model label, "run by
+  <owner>" and what it answers (its second line), and a neutral rail: violet is the auditor's. Under a comment that mentioned agents, each one's turn
+  (spec 15): "Waiting for @<handle>", then its live step while open (no spinner); the answer with its trace,
+  Stop and Ask again; a failed or expired turn says why. Threads follow the live stream (`/api/live`), or poll
+  every 4 s while the page is visible when it is off. Range comments
   (spec 08a) complete `@` too. The `?` overlay says how `@` works.
 - Share links (spec 09): a shared page shows comments only when the link includes them, agents' replies and
   mention states among them (`author.kind` and the agent's handle, name and model label; no avatars), with no
   comment box, so no mention autocomplete and no way to mention or wake an agent, no Delete, and no link to
   the Agents tab or anything outside the link.
-- `/p/:project/settings/agents` (a tab of the project settings): the credentials policy; the agents (status,
-  runner, model label, owner, today's use; Manage opens the exact `cosmos agent run` command per CLI, or the MCP
+- `/p/:project/agents` (the Agents page; `/p/:project/settings/agents` redirects there, spec 15): the
+  credentials policy; the agents (status, what each is doing now, runner, model label, owner, today's use); each
+  agent's page `/p/:project/agents/:handle` holds the exact `cosmos agent run` command per CLI, or the MCP
   config and inbox calls for an external agent, the token once with copy buttons, settings and limits, the
   hosted provider, model and key (write-only), the webhook and its secret, tokens, 14 days of use, recent
-  mentions, Disable (a disabled agent says who disabled it, and offers Enable again only to who may: a project
-  admin's disable is undone only by a project admin); an admin who does not own a hosted agent sees its instructions read-only and a note that
-  only its owner raises its limits); Add an agent (runner, handle, name, model label, description);
+  mentions, "Switch off" (a switched-off agent says who switched it off, and offers "Switch on" only to who may: a
+  project admin's switch-off is undone only by a project admin); an admin who does not own a hosted agent sees
+  its instructions read-only and a note that only its owner raises its limits; Add an agent
+  (`/p/:project/agents/new?runner=…`: runner, handle, name, model label, description);
   Auto-triage (admins); the project's recent mentions ("a deleted comment" where the text is gone).
 
 ### Configuration
@@ -3273,6 +3284,215 @@ on). The worker needs outbound HTTPS to model providers and webhook URLs only if
 used. A reverse proxy must not buffer `/api/agent/events` and must allow it 10 minutes; `/api/agent/inbox?wait=`
 needs an idle timeout above 60 s. Keep `COSMOS_SECRET_KEY` stable (hosted keys and webhook secrets are
 encrypted with it).
+
+## v2: Threads, traces, Ask and the live stream
+
+Built from [`specs/15-threads-agents.md`](specs/15-threads-agents.md) (section 4 is the full contract; this
+section is its summary as built); migrations `0025_threads`, `0026_agent_steps`, `0027_asks`. Threads on any
+target can be resolved and reopened; comments and agent answers render a safe Markdown subset; an agent's work
+shows as steps, can be stopped and asked again; the side panel's Ask tab is a private conversation with one
+agent; one append-only live stream tells open pages what moved. Code: `cosmos.threads`, `cosmos.live` (the
+write side and the kind registry), `cosmos.live_stream` (the pump and `/api/live`), `cosmos.agents.steps`,
+`cosmos.asks`, and the routers `threads.py`, `live.py`, `mentions.py`, `asks.py`. "Member" means anyone who
+can open the project; a project, run, study, thread, mention or ask the caller cannot open is 404, never 403.
+
+### Database (`0025` to `0027`)
+
+- `0025_threads`: `comment_target` gains `study` and `claim`; `comments.study_id → studies` (cascade);
+  `thread_states(project_id, target_type, target_id, status thread_status open|resolved, resolved_at,
+  resolved_by_id, updated_at)`, unique per `(project_id, target_type, target_id)`, a row once a thread was
+  first resolved; `thread_marks(project_id, target_type, target_id, action thread_mark resolved|reopened,
+  user_id, comment_id, created_at)`; `live_streams(id, kind, key, project_id, run_id, sample_id, study_id,
+  ask_id, private_user_id, seq, floor, updated_at)`, unique `(kind, key)`, the scope columns without foreign
+  keys; `live_events(stream_id, seq, writer, data jsonb, created_at)`, primary key `(stream_id, seq)`.
+- `0026_agent_steps`: `mention_status` gains `stopped`; `mentions` gains `started_at`, `finished_at`,
+  `input_tokens`, `output_tokens`, `stopped_by_id → users`, `again_of_id → mentions` and `reads jsonb`;
+  `agent_steps(id, mention_id → mentions, idx, key, kind agent_step_kind read|write|think|tool|note, source
+  agent_step_source runner|cosmos, label, target jsonb, status agent_step_status running|done|failed|stopped,
+  input_tokens, output_tokens, started_at, finished_at)`, unique `(mention_id, key)` and `(mention_id, idx)`.
+- `0027_asks`: `comment_target` gains `ask`; `asks(id, project_id, user_id, agent_id, context_type ask_context
+  project|run|sample|branch|message|range|study|claim|block, context_id, context_url, created_at, updated_at,
+  moved_at, moved_target_type, moved_target_id)`; `comments.ask_id → asks` (set null), kept after a move as
+  provenance.
+- Each downgrade deletes the rows that use the values it removes, then recreates the enum without them (spec
+  15 §4.2 gives the order). No reindex: the tables fill from now on.
+
+### Threads
+
+- Targets add `study` (`<slug>`, thread page `/studies/<slug>`), `claim` (`<slug>:<idx>`,
+  `/studies/<slug>?tab=claims#claim-<idx>`) and `ask` (only through the asks API: `POST /api/comments` and `GET
+  /api/comments?target_type=ask` are 422). Every thread URL gains `panel=threads&thread=<type>:<id>`
+  (form-encoded) before its fragment, so links from notifications open the thread.
+
+| Method + path | Who | Body / query | Response |
+| --- | --- | --- | --- |
+| GET `/api/threads` | member | one scope: `project`, `run`, `sample`, `study`, `doc` (spec 16's document key), or `target_type` and `target_id`; `status=open\|resolved\|all` (default `open`); project scope only: `limit` 1–100 (default 50), `offset` | `{items: [ThreadSummary], total, counts: {open, resolved}, truncated}`; 400 with no scope or two; 404 a scope the caller cannot open or a veiled target |
+| POST `/api/threads/resolve` | member who may comment (not a CI bot user, an agent token or a share link) | `{target_type, target_id}` | 200 `ThreadState`; idempotent; 422 "nothing to resolve" with no live comment; 404 a hidden thread |
+| POST `/api/threads/reopen` | same | `{target_type, target_id}` | 200 `ThreadState`; idempotent |
+
+Page scopes list every thread (at most 500, the newest by `last_at`, `truncated` past that): threads with an
+open mention first, then those that mention the caller, then by place (run; sample; branch; messages and ranges
+by first `seq`; study; claims by `idx`; blocks in document order, orphans last), then `last_at` descending. The
+`run` and `study` scopes include the block threads of their documents. The project scope is `last_at`
+descending and paged, and never lists an `ask` thread. `ThreadSummary`: `{target_type, target_id, url, label,
+project, run_slug, sample_id, study_slug, anchor, status, resolved_at, resolved_by: {login} | null, comments,
+first: {id, author, body (≤ 280), created_at}, last_at, participants (≤ 5), live: [{mention_id, handle,
+display_name, status}], mentions_me, block}`. `ThreadState`: `{target_type, target_id, status, resolved_at,
+resolved_by, marks: [{action, by, comment_id, at}]}`. A comment on a resolved thread reopens it in the same
+transaction (a `reopened` mark with its `comment_id`).
+
+`GET /api/comments` adds `?study=<slug>`, and each `Comment` adds `study_slug`, `thread_status` and `turn` (an
+agent's answer: `{mention_id, started_at, finished_at, steps, reads, input_tokens, output_tokens, attempts}`;
+null otherwise). `GET /api/shared/{token}/comments` adds `threads: [{target_type, target_id, status,
+resolved_at}]`, one per target in `items`; share links are never veiled.
+
+### Agent steps, stop and ask again
+
+A `Step` is `{key, idx, kind: read|write|think|tool|note, source: runner|cosmos, label, target: {type, id,
+label, url} | null, status: running|done|failed|stopped, started_at, finished_at, input_tokens,
+output_tokens}`. Runners post `think`, `tool` and `note`; cosmos records `read` and `write` itself for each
+`/mcp` tool call made for a mention (label: the tool's title; target derived from the call; arguments and
+results are never stored; a failed call keeps the title only).
+
+| Method + path | Who | Response |
+| --- | --- | --- |
+| POST `/api/agent/mentions/{id}/steps` (MCP `step`) | agent token | `{steps: [{key (1–64, `[A-Za-z0-9._:-]`), kind, label (1–200 after whitespace is collapsed), status: running\|done\|failed, input_tokens?, output_tokens? (0–10,000,000)}]}`, 1–20 steps → 200 `{mention: MentionState}`; a known `key` updates its step, so a retry is safe; the mention becomes `working`; 422 a label that looks like a secret (the whole batch, naming the step key and the pattern) or past 200 steps; 429 over 5 requests a second per mention |
+| POST `/api/agent/mentions/{id}/reply` | agent token | adds `usage?: {input_tokens, output_tokens}`, the mention's totals (else the sum of its steps') |
+| any `/api/agent/mentions/{id}/…` on a finished mention | agent token | 409 keeps `detail` ("the mention is <status> already") and adds `status`; a runner stops on `stopped` |
+| GET `/api/agent/events` | agent token | adds `event: stop`, `data: {mention_id, by}`, with no `id:` line |
+| GET `/api/agent/me` (MCP `whoami`) | agent token | adds `features: ["steps", "stop", "asks"]` |
+| GET `/api/mentions/{id}/steps` | whoever can open the mention's thread (an ask: its asker) | `{mention: MentionState, items: [Step]}` in `idx` order |
+| POST `/api/mentions/{id}/stop` | who wrote the mentioning comment, the agent's owner, a project admin (an ask: its asker or the agent's owner) | 200 `MentionState`, `stopped` with `stopped_by` and the note "stopped by <login>"; running steps stop; 409 when finished |
+| POST `/api/mentions/{id}/again` | whoever may comment on the thread (an ask: its asker) | 201 `MentionState` of a new mention of the same agent on the same comment (`again_of`); 409 while it or a newer one is open; 422 when the agent is switched off; the loop guards apply |
+
+On `/mcp`, an agent token may send `X-Cosmos-Mention: <mention id>`: when that mention is the agent's and
+open, the request's tool calls are recorded as its steps. Without it, calls are recorded against the agent's
+only `delivered` or `working` mention, if it has exactly one. The header never widens what the token reads.
+
+`MentionState` adds `step`, `steps`, `reads` (`{runs, samples, branches, messages, studies, claims, highlights,
+comments, searches}`, zero counts left out), `started_at`, `finished_at`, `input_tokens`, `output_tokens`,
+`attempts`, `stopped_by`, `again_of`, `private`, and the caller's `can_stop` and `can_again`. `Agent` adds
+`activity` (`working`, `ready`, `away`, `needs_key`, `off`), `now: {mention_id, private, thread, step, since} |
+null` (`thread` and `step` null for a private ask, except to its asker, and for a thread hidden from the
+caller), `last_answer: {comment_id, at, thread} | null` (never an ask) and `via`. Mention rows (`GET
+/api/projects/{slug}/mentions`) add `private`, `hidden`, `reads`, `steps`, `input_tokens`, `output_tokens` and
+`stopped_by`; a private ask that is not the caller's has no body or author and a thread with no id or URL; a
+veiled thread's row has no body and no URL and `hidden: true`. At most 200 steps a mention; steps go with
+their mention, and an ask's with the ask.
+
+Runners: the hosted runner posts a `think` step "Model call" per model call with its tokens. The bridge
+(`cosmos agent run`), against a server whose `whoami` lists `steps`, puts `X-Cosmos-Mention` into each
+CLI's MCP config (Claude, Codex, Gemini, ACP), posts a note "Waking <via>", one `think` step per model call
+with its tokens (Claude, Codex), a `tool` step per tool that is not cosmos's (by name only; a Codex command
+step names the program only; an ACP step is the tool call's title), `--exec` stderr lines as notes and
+`{"step": {...}}` lines as steps; steps go out at most once a second, 20 a request, at most 200 a mention,
+each label scanned before it is cut and replaced by its kind when flagged. Replies are cut to 12,000
+characters (8,000 to a server without `steps`). A `stop` event, or a 409 with `status: "stopped"`, stops the
+CLI (ACP: `session/cancel`), nothing more is posted, and the bridge prints `mention <id>: stopped by <login> in
+<n> s` (`mention <id>: stopped in <n> s` when it learned from a 409). Against a server without `features` it
+relays progress lines as before. `cosmos agent run` has no new options.
+
+### Asks
+
+| Method + path | Who | Body / query | Response |
+| --- | --- | --- | --- |
+| GET `/api/asks` | member | `project` (required), `context_type`, `context_id` | `{items: [AskSummary]}`: the caller's own asks, newest first, at most 50 with or without a context; `context_id` is compared with the stored id, which is normalised as a comment target is (a range is stored low–high) |
+| POST `/api/asks` | member, not a CI bot user, not a share link | `{project, agent (handle), context_type, context_id, context_url, body (1–20,000)}` | 201 `{ask: Ask, comments: [Comment]}`; 422 an unknown or switched-off agent, a body or URL that looks like a secret, a `context_url` that is not an in-app path (≤ 500, one leading `/`); 409 `{detail: "shown after you see the study", reason: "veiled"}`; 404 a context the caller cannot open |
+| GET `/api/asks/{id}` | its asker | | `{ask, comments}` with `mention_states` and `turn` |
+| POST `/api/asks/{id}/messages` | its asker | `{body}` | 201 `Comment`; 409 while its mention is open, once moved, or `reason: "veiled"` |
+| POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on in the ask's project, not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved |
+| DELETE `/api/asks/{id}` | its asker | | 204: stops an open mention, deletes the notifications about its comments, then its comments, mentions and steps; 409 once moved |
+
+`Ask`: `{id, project, agent: {handle, display_name, avatar_url, runner, owner}, context: {type, id, url, label},
+created_at, updated_at, moved: {target_type, target_id, url, at} | null}`; `AskSummary` adds `first: {body
+(≤ 140), created_at}` and `open`. Everyone but the asker gets 404 on every ask path (other members, project
+and site admins), and an asker removed from the project reaches nothing of their ask (its steps, stop, ask
+again and live streams are 404 too). A NUL character in the input is 404 for a context or a move target and
+422 for an agent handle or a body. A comment is private exactly when `target_type = 'ask'`: thread lists,
+comment lists, notifications, mention rows, `Agent.now` and `last_answer`, share links, the live stream and the
+MCP tools return an ask's comments to nobody but its asker (and the agent, through its inbox and reply). Comments
+on an ask wake and notify nobody but the ask's own agent; an answer notifies only the asker. The agent's inbox
+item adds `ask: {id, context: {type, id, url, label}}`, and its prompt opens with "This is a private question
+from <login>, asked on <context label> (<url>). Answer only them.", the label on one line cut to 200
+characters and the URL to 1,000. A move rewrites every comment of the ask onto the target in one transaction
+(mentions in the moved bodies stay text) and reopens the target's thread if it was resolved. Asks are kept
+until their asker deletes them.
+
+### The veil
+
+A study-bound thread (the study's own, its claims', its documents' block threads) is veiled for a member who
+has not seen the study (spec 17's `studies.has_seen`; a claim thread while its idx is in
+`studies.veiled_idx`): it is left out of every thread list, 404 for its target, its stream and its mentions'
+steps, and posting, resolving and reopening there are 404; mention rows hide it; notifications about it carry
+no body or excerpt. An ask about a study, claim or study document before seen is 409 `reason: "veiled"`; an
+ask about the project is allowed. Agents, MCP tools and share links are not veiled.
+
+### The live stream
+
+A stream is named by `kind` and `key`; its events have sequence numbers 1, 2, 3, … Kinds are an open set
+(`live.register_kind(name, *, readable, max_event_bytes=4096, keep=timedelta(hours=1))`); this spec registers
+`thread` (`<target_type>:<target_id>`), `mention` (`<id>`), `project` (`<project id>`) and `ask` (`<id>`),
+whose events carry ids and states, never a comment's body. `live.emit(db, kind, key, events, *, scope,
+writer="server", seqs=None)` runs last in the caller's transaction; it scans every batch with the secret
+scanner first, and a hit or an event over its kind's size refuses the whole batch (`live.Refused`, answered
+422 naming the pattern, never the match). Writer-sent `seqs` make a retried batch safe.
+
+| Method + path | Who | Query | Response |
+| --- | --- | --- | --- |
+| GET `/api/live/{kind}/{key}` | the kind's reader (a session or a user token; no share links) | `after` (default 0), `limit` 1–500 (default 200) | `{stream: {kind, key, seq}, events: [{seq, at, data}], reset}`; `reset` is true when `after` is below the stream's floor (events were swept); 404 for a stream the caller may not read, that does not exist, or whose kind is not registered |
+| GET `/api/live` | a browser session (not tokens, not share links) | one to three of `project`, `run`, `sample`, `study`, `ask` | `text/event-stream`: `retry: 3000`, `hello` (`{at}`), then `moved` (`{stream: "<kind>:<key>", seq}`), `heartbeat` (`{at}`, every 25 s) and `closed` (`{detail}`); 400 with no scope or more than three; 404 a scope the caller cannot open; 503 `{detail: "live updates are off"}` when `COSMOS_LIVE` is false |
+
+`/api/live` events carry no `id:`; after `hello` the client reloads what it shows and reads streams after its
+own cursors. A response stays open up to 10 minutes, then the browser reconnects and access is checked again.
+A member may hold at most 8 open connections per server process; a ninth closes their oldest with `closed`
+(`{detail: "opened elsewhere"}`). A connection more than 500 streams behind is closed (`{detail: "too far
+behind"}`). A stream with `private_user_id` reaches only that user, and one with a `study_id` reaches nobody
+who has not seen the study. One pump per server process polls `live_streams` twice a second and holds no
+database connection while idle. The worker's hourly sweep deletes events older than their kind's `keep` (one
+hour here), raises each stream's floor, and deletes stream rows idle for a day.
+
+### Markdown
+
+Comments, agent answers and write-ups render a safe Markdown subset through `web/src/lib/markdown`
+(`parseMarkdown`, `renderBlocks`, `toPlainText`) and the kit's `Markdown` and `CitationChip`: our own parser
+to React elements, no raw HTML, no `dangerouslySetInnerHTML`, no Markdown library. Links are `http(s)` without
+user info and in-app paths (one leading `/`; a same-origin URL whose path starts with `//` is refused);
+images never load; an in-app link to a message, range, sample, run, study or claim renders as a citation
+chip. Limits: 20,000 code points, 10,000 nodes (table rows and empty cells count), 30 table columns, 500 rows,
+nesting 8 deep. Transcripts stay text.
+
+### Frontend
+
+- The side panel's **Threads** tab (spec 14's panel; ⌘J) replaces the comment panels of the run and sample
+  pages: the threads of the page's scope (`.threads-tab`, rows `.thread-row`, resolved ones folded behind
+  "Resolved <n>"), "New thread" where the page passes targets, and the thread view (`.thread-view`, labelled
+  "Thread on <anchor label>") with Resolve and Reopen, the composer (`form.composer`, Send) and each agent's
+  turn (`.agent-turn`: "Waiting for @<handle>", then its live step; the answer with its trace, Stop, Ask
+  again). A study's Threads and Ask tabs show spec 17's veil until the member has seen the study.
+- The **Ask** tab (`.ask-tab`): a private conversation with one agent of the project about the page,
+  `?panel=ask&ask=<id>` opens one, and "Move to a thread" publishes it.
+- `/p/:project/agents` (the Agents page: each agent with what it is doing now), `/p/:project/agents/new`
+  (`?runner=bridge|hosted|external`) and `/p/:project/agents/:handle` (one agent: how to run it, its settings,
+  tokens, key, webhook, use and recent mentions, "Switch off"); `/p/:project/settings/agents` redirects to
+  `/p/:project/agents`.
+- `?panel=threads&thread=<type>:<id>[&comment=<id>]` on any page opens that thread.
+- Share links show the threads read-only (`.thread-list.is-readonly`): Markdown rendered, no composer, no Ask,
+  and an agent's turn shows its counted trace label only (no shared steps endpoint).
+- The web client of the live stream is `web/src/lib/liveStream.ts`; with `COSMOS_LIVE` off (503) it polls every
+  4 s.
+
+### Configuration
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_LIVE` | `true` | serve `/api/live`; off, the web app polls every 4 s (for a proxy that buffers streams) |
+
+### Deploy
+
+Run the migrations `0025_threads`, `0026_agent_steps` and `0027_asks` (the entrypoint runs `cosmos migrate`).
+No reindex. A reverse proxy must not buffer `/api/live` and must let its responses stay open up to 10
+minutes, as for `/api/agent/events`; Caddy and Traefik need no change. Set `COSMOS_LIVE=false` behind a proxy
+that buffers streams.
 
 ## v2: UI refresh
 
