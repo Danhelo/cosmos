@@ -504,7 +504,7 @@ describe("style rules", () => {
       for (const star of all) expect(offCentre(star.x, star.y), star.at).toBe(true);
       for (const left of [true, false]) {
         const heights = all.filter((star) => star.x < 50 === left).map((star) => star.y).sort((a, b) => a - b);
-        for (let i = 1; i < heights.length; i++) expect(heights[i]! - heights[i - 1]!, `${left ? "left" : "right"} ${heights.join(" ")}`).toBeGreaterThanOrEqual(6);
+        heights.slice(1).forEach((y, i) => expect(y - heights[i]!, `${left ? "left" : "right"} ${heights.join(" ")}`).toBeGreaterThanOrEqual(6));
       }
     }
   });
