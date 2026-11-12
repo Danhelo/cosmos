@@ -846,6 +846,20 @@ def test_a_secret_found_at_parse_forgets_the_live_events(
     assert stored(db, slug) == 0 and db.scalar(select(func.count()).select_from(LiveSample)) == 0
 
 
+def test_an_abandoned_adoption_is_removed_as_any_abandoned_upload(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    """Decided: once an upload adopts a live run, the run is that upload. If the upload is abandoned it is
+    removed after COSMOS_STALE_UPLOAD_HOURS like any other, events included; it is not closed as partial."""
+    run = opened(uploader_client)
+    send(client, run, [event(1)])
+    slug = upload(uploader_client, FIXTURES / "rollback", {"live_run": run["run_slug"]}, finish=False)
+    later = utcnow() + timedelta(hours=settings.stale_upload_hours, minutes=1)
+    assert worker.remove_stale_uploads(db, settings.stale_upload_hours, later) == 1
+    assert run_row(db, slug).deleted_at is not None
+    assert live_runs.sweep(db, settings, later + timedelta(days=30))["closed"] == 0
+
+
 # --- the migration ----------------------------------------------------------------------------
 
 

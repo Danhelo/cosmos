@@ -4200,7 +4200,8 @@ project, or the project is deleted (a CI run: once its repository's link is gone
 - **Adoption**: an upload whose manifest has `live_run: <slug>` continues that run instead of making a new one,
   after the resume check: the run must exist and be openable (404), be in the upload's project (422), have been
   opened by the caller (403) and be `running` (409). It becomes `uploading` (and `created_at` the adoption
-  time, so the abandoned-upload sweep times it from there), `live.stream` `off`, its key dies 24 hours later,
+  time, so the abandoned-upload sweep times it from there: an adopted run whose upload is abandoned is removed
+  after `COSMOS_STALE_UPLOAD_HOURS` like any upload, its events with it, and is not closed as partial), `live.stream` `off`, its key dies 24 hours later,
   and it goes on as any upload. The final parse deletes its live samples and events and clears
   `samples.live_state`. Adoption works with `COSMOS_LIVE_RUNS` off too.
 - `GET /api/samples/{id}/branches/{key}/messages` takes `after=<seq>`: only messages whose `seq` is greater.
