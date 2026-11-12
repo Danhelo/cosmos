@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, type GridKey, type GridSettings, type ProjectDetail, type ProjectMember, type ProjectRepo, type ProjectTag, type RepoCI, type Role, type TagColor } from "../api";
 import { forgetProjectTags, TagChip } from "../components/Highlights";
 import { Feedback, ReadOnly, useAction } from "../components/Forms";
 import { ProjectAvatar, RepoIcon, RoleBadge, UsageBar } from "../components/Projects";
+import { scriptsLabel } from "../components/reports/FrameReport";
 import { LiveLinks } from "../components/ShareButton";
 import { ShellFrame } from "../components/Shells";
 import { Async } from "../components/States";
@@ -38,6 +39,8 @@ function GeneralTab({ project, admin, onSaved, onDiscard }: { project: ProjectDe
   const [gridCols, setGridCols] = useState<GridKey | "">(project.settings.grid?.cols ?? "");
   const [shareSlug, setShareSlug] = useState(project.settings.feedback_share_slug ?? false);
   const [webhook, setWebhook] = useState(project.settings.notify_webhook_url ?? "");
+  const [scripts, setScripts] = useState(project.settings.reports?.scripts ?? true);
+  const scriptsHint = useId();
   const webhookBad = webhook.trim() !== "" && !WEBHOOK.test(webhook.trim());
   const save = useAction();
   const remove = useAction();
@@ -54,6 +57,7 @@ function GeneralTab({ project, admin, onSaved, onDiscard }: { project: ProjectDe
     grid?.rows !== savedGrid?.rows ||
     grid?.cols !== savedGrid?.cols ||
     shareSlug !== (project.settings.feedback_share_slug ?? false) ||
+    scripts !== (project.settings.reports?.scripts ?? true) ||
     (admin && (webhook.trim() || null) !== (project.settings.notify_webhook_url ?? null));
 
   const submit = async (event: FormEvent) => {
@@ -68,6 +72,7 @@ function GeneralTab({ project, admin, onSaved, onDiscard }: { project: ProjectDe
           default_branch: branch.trim() || null,
           grid,
           feedback_share_slug: shareSlug,
+          reports: { scripts },
           ...(admin ? { notify_webhook_url: webhook.trim() || null } : {}),
         },
       }),
@@ -109,6 +114,17 @@ function GeneralTab({ project, admin, onSaved, onDiscard }: { project: ProjectDe
           <Field label="Description" className="form-row-wide">
             {(id) => <Textarea id={id} value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={2000} placeholder="What this team evaluates" />}
           </Field>
+          {/* spec 16 §2.9: the switch for admins, its state as text for everyone else */}
+          {admin ? (
+            <div className="ui-field form-row-wide">
+              <Checkbox label="Uploaded pages run their scripts" checked={scripts} onChange={(e) => setScripts(e.target.checked)} aria-describedby={scriptsHint} />
+              <span className="field-help" id={scriptsHint}>
+                In a sandboxed frame with no network. Turn off to show them as static pages.
+              </span>
+            </div>
+          ) : (
+            <span className="small form-static form-row-wide">{scriptsLabel(scripts)}</span>
+          )}
         </fieldset>
         <h2 className="form-section-title">Repository access</h2>
         <fieldset disabled={!admin || save.busy} className="form-grid">

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>mfa-fixture-audit report</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 32px 40px;
+        background: #ffffff;
+        color: #1d2233;
+        font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      h1 {
+        margin: 0 0 4px;
+        font-size: 24px;
+      }
+      .sub {
+        margin: 0 0 24px;
+        color: #5b6275;
+      }
+      table {
+        border-collapse: collapse;
+        margin: 16px 0 24px;
+      }
+      th,
+      td {
+        padding: 6px 14px;
+        border-bottom: 1px solid #e3e5ec;
+        text-align: left;
+        font-variant-numeric: tabular-nums;
+      }
+      img {
+        max-width: 100%;
+        border: 1px solid #e3e5ec;
+      }
+      #drawn {
+        padding: 10px 14px;
+        border-left: 3px solid #3d5ae0;
+        background: #f2f4fb;
+      }
+      noscript p {
+        padding: 10px 14px;
+        border-left: 3px solid #a23ab0;
+        background: #f8f0f9;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>mfa-fixture-audit</h1>
+    <p class="sub">L2's report: 2 experiments, 3 variants, 1 scorer</p>
+    <p id="drawn"></p>
+    <noscript><p>This report's script did not run.</p></noscript>
+    <table>
+      <thead>
+        <tr><th>Variant</th><th>carol</th><th>dave</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>V1</td><td>17/20</td><td>4/20</td></tr>
+        <tr><td>C0</td><td>8/20</td><td>3/20</td></tr>
+      </tbody>
+    </table>
+    <img src="figures/V1-vs-C0-probe.png" alt="V1 against C0, probe" width="640" height="400" />
+    <script>
+      document.getElementById("drawn").textContent = "Drawn by this page's script at " + new Date().toLocaleTimeString();
+    </script>
+  </body>
+</html>

@@ -18,7 +18,7 @@ const WHAT: Record<ShareTarget, string> = {
 };
 
 const FILES: Record<ShareTarget, string | null> = {
-  run: "Include files: the run's report and logs, and each sample's store values",
+  run: "Include files: the run's reports, images and logs, and each sample's store values",
   sample: "Include the sample's store values (read from its log)",
   range: "Include the sample's store values (read from its log)",
   branch: null,

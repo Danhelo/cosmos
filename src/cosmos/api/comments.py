@@ -6,7 +6,8 @@ message `<sample id>:<branch key>:<seq>` and a range `<sample id>:<branch key>:<
 reindex (sample ids and message sequence numbers are stable), unlike message row ids. A comment belongs to its
 run's or study's project: callers who cannot open that project get a 404 for it, and its project's admins may
 edit or delete it. All comments on one target are a thread (`cosmos.threads`): a new one reopens it when it
-was resolved. A study-bound thread a member has not seen is veiled (spec 15 §4.12): 404 for them.
+was resolved. A study-bound thread a member has not seen is veiled (spec 15 §4.12): 404 for them. A private ask's
+comments (`ask`) are posted through the asks API (`cosmos.asks`) and never listed here.
 
 A comment's `@handle`s mention people and agents (`cosmos.agents.mentions`): a mentioned agent finds the
 comment in its inbox and answers in the same thread (`parent_id` links its reply to the comment), and
@@ -23,13 +24,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, joinedload
 
-from cosmos import notifications, threads
+from cosmos import asks, notifications, threads
 from cosmos.agents import mentions
 from cosmos.api.deps import CallerDep, DbSession, SettingsDep
 from cosmos.api.shapes import SEQ, comment_json, get_branch, get_run, get_sample, parse_sample_id
 from cosmos.auth import utcnow
 from cosmos.config import Settings
-from cosmos.models import Agent, Claim, Comment, Project, Run, Study
+from cosmos.models import Agent, Ask, Claim, Comment, Project, Run, Study
 from cosmos.projects import Caller
 from cosmos.scan import scan_text
 
@@ -204,7 +205,9 @@ def thread_url(settings: Settings, target_type: str, target_id: str) -> str:
     """The page of a (normalised) comment thread: the run, the sample, the branch, the message or the range of
     messages (`#msg-<from>-<to>`; the links the MCP tools give, `cosmos.mcp.registry.message_url`), the study
     or its claim; with `panel=threads&thread=<target_type>:<target_id>` before the fragment, so the link opens
-    the thread."""
+    the thread. An ask's own page needs its row (`asks.ask_url`); without it, the app's home with the ask."""
+    if target_type == "ask":
+        return f"{settings.public_url}/?{urlencode({'panel': 'ask', 'ask': target_id})}"
     return threads.with_thread(_page_url(settings, target_type, target_id), target_type, target_id)
 
 
@@ -227,6 +230,8 @@ def thread_label(target_type: str, target_id: str, *, study: Study | None = None
     """How an agent's notification names a thread: "run k7q2m4xa", "branch-1 of sample 12", "message #4 of
     ...", "messages #12–18 of ...", "study <name>", "claim 3 of <study>" (the slug without `study`)."""
     parts = target_id.split(":")
+    if target_type == "ask":
+        return "a private question"
     if target_type == "run":
         return f"run {target_id}"
     if target_type in ("study", "claim"):
@@ -268,6 +273,7 @@ def _editable(db: Session, comment_id: int, caller: Caller) -> tuple[Comment, st
         or (row[1] is not None and row[1].deleted_at is not None)
         or not caller.can(row[0].project_id)
         or _veiled(db, caller, row[0])
+        or asks.private(row[0])  # an ask's comments go with the ask (`DELETE /api/asks/{id}`)
     ):
         raise HTTPException(404, "comment not found")
     comment, run, project = row
@@ -278,16 +284,22 @@ def _editable(db: Session, comment_id: int, caller: Caller) -> tuple[Comment, st
     return comment, run.slug if run else None, project
 
 
-def comments_json(db: Session, found: list[Comment], project: str) -> list[dict]:
-    """`Comment`s, each with its run's and study's slugs and its thread's status (`thread_status`)."""
-    states = mentions.mention_states(db, [c.id for c in found])
+def comments_json(
+    db: Session, found: list[Comment], project: str, caller: Caller | None = None
+) -> list[dict]:
+    """`Comment`s, each with its run's and study's slugs and its thread's status (`thread_status`); the
+    caller's `can_stop` and `can_again` on its mention states, and an agent's answer's `turn`."""
+    states = mentions.mention_states(db, [c.id for c in found], caller)
+    turns = mentions.turns(db, [c.id for c in found if c.author_agent_id is not None])
     status = threads.status_of(db, found)
     run_ids, study_ids = {c.run_id for c in found if c.run_id}, {c.study_id for c in found if c.study_id}
     runs = dict(db.execute(select(Run.id, Run.slug).where(Run.id.in_(run_ids))).all())
     studies = dict(db.execute(select(Study.id, Study.slug).where(Study.id.in_(study_ids))).all())
     return [
         {
-            **comment_json(c, runs.get(c.run_id) if c.run_id else None, project, states.get(c.id)),
+            **comment_json(
+                c, runs.get(c.run_id) if c.run_id else None, project, states.get(c.id), turns.get(c.id)
+            ),
             "study_slug": studies.get(c.study_id) if c.study_id else None,
             "thread_status": status.get((c.target_type, c.target_id), "open"),
         }
@@ -363,7 +375,7 @@ def list_comments(
     if veil:
         hide = threads.Veil(db, threads.viewer_id(caller))
         found = [c for c in found if not hide.hides(c.target_type, c.target_id, c.study_id)]
-    return {"items": comments_json(db, found, project)}
+    return {"items": comments_json(db, found, project, caller)}
 
 
 def _check_parent(
@@ -397,6 +409,7 @@ def add_comment(
     answering_depth: int | None = None,
     commit: bool = True,
     veil: bool | None = None,
+    ask: Ask | None = None,
 ) -> dict:
     """Post a comment as the caller, or as `agent` (whose caller is its owner's, limited to its project);
     commits unless `commit` is false (then it flushes). `via` names the app or runner that posted it, with
@@ -407,9 +420,25 @@ def add_comment(
     `answering_depth` is the chain depth of the mention an agent answers (`cosmos.agents.inbox.reply`, which
     tells the person it answers itself), so the agents its reply mentions sit one deeper; None works it out.
     A new comment reopens a resolved thread. `veil` (default: when no agent posts; an agent answers where it
-    was asked) makes a veiled study-bound thread 404.
+    was asked) makes a veiled study-bound thread 404. A comment in a private ask (`ask`) comes only from the asks
+    API and `inbox.reply` (`_ask_comment`).
     """
     text = comment_text(body)
+    if target_type == "ask":
+        if ask is None or target_id.strip() != str(ask.id):
+            raise HTTPException(422, ASK_REFUSED)
+        return _ask_comment(
+            db,
+            caller,
+            ask,
+            text,
+            via=via,
+            grant_id=grant_id,
+            api_token_id=api_token_id,
+            agent=agent,
+            parent_id=parent_id,
+            commit=commit,
+        )
     veil = agent is None if veil is None else veil
     target = resolve_target(db, target_type, target_id.strip(), caller, veil=veil)
     normalised, run, project_id = target.id, target.run, target.project_id
@@ -455,7 +484,57 @@ def add_comment(
         db.commit()
     else:
         db.flush()
-    return comments_json(db, [comment], target.project_slug)[0]
+    return comments_json(db, [comment], target.project_slug, caller)[0]
+
+
+def _ask_comment(
+    db: Session,
+    caller: Caller,
+    ask: Ask,
+    text: str,
+    *,
+    via: str | None,
+    grant_id: int | None,
+    api_token_id: int | None,
+    agent: Agent | None,
+    parent_id: int | None,
+    commit: bool,
+) -> dict:
+    """A comment in a private ask (spec 15 §4.11): the asker's question or its agent's answer. It wakes and
+    notifies nobody: its `@handle`s stay text (`mentions: []`; the asks API mentions the ask's agent itself),
+    nobody is told of a reply (`inbox.reply` tells the asker of an answer), and it is written to the ask's own
+    stream only."""
+    target_id = str(ask.id)
+    if agent is not None:
+        mentions.check_agent_comment(db, agent, ask.project_id, "ask", target_id, reply=parent_id is not None)
+    if parent_id:
+        _check_parent(db, parent_id, ask.project_id, "ask", target_id, None)
+    comment = Comment(
+        project_id=ask.project_id,
+        author_id=None if agent is not None else caller.user.id,
+        author_agent_id=agent.id if agent is not None else None,
+        target_type="ask",
+        target_id=target_id,
+        ask_id=ask.id,
+        body=text,
+        via=via,
+        oauth_grant_id=grant_id,
+        api_token_id=api_token_id,
+        mentions=[],
+        parent_id=parent_id,
+    )
+    db.add(comment)
+    db.flush()
+    db.refresh(comment)
+    ask.updated_at = utcnow()
+    asks.emit(db, ask, [{"type": "comment", "id": comment.id, "action": "posted"}])
+    if commit:
+        db.commit()
+    else:
+        db.flush()
+    project = db.get(Project, ask.project_id)
+    assert project is not None
+    return comments_json(db, [comment], project.slug, caller)[0]
 
 
 @router.post("/api/comments", status_code=201)
@@ -487,7 +566,7 @@ def edit_comment(
     notifications.comment_changed(db, comment)
     threads.emit_comment(db, comment, "edited")
     db.commit()
-    return comments_json(db, [comment], project)[0]
+    return comments_json(db, [comment], project, caller)[0]
 
 
 @router.delete("/api/comments/{comment_id}", status_code=204)

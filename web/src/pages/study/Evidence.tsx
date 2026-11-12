@@ -2,7 +2,7 @@
 // quoted posts in their transcript context with earlier posts by another author (`quote`), or the citations
 // alone (`citations`). Nothing here shows a verdict, a recount outcome, a p value or anyone's answer. Post text is
 // uploaded text: it renders as React text, split at the server's marks.
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { EvidencePost, EvidenceRun, QuoteEvidence, ReviewCitation, ReviewClaim, RunsEvidence } from "../../api";
 import { AuthorChip } from "../../components/MessageCard";
@@ -67,7 +67,8 @@ function RunsPanel({ slug, idx, evidence, citations }: { slug: string; idx: numb
   );
 }
 
-/** One side's runs: the variant, its dots (one tab stop; arrows, Home and End move along the row) and its count. */
+/** One side's runs: the variant, its dots (one tab stop; arrows, Home and End move along the row) and its count,
+ * which may break after its `·` so the dots keep their room. */
 function DotRow({ slug, idx, side, second, measure, onFacts }: { slug: string; idx: number; side: RunsEvidence["sides"][number]; second: boolean; measure: string; onFacts: (text: string) => void }) {
   const [active, setActive] = useState(0);
   const dots = useRef<(HTMLAnchorElement | null)[]>([]);
@@ -107,7 +108,16 @@ function DotRow({ slug, idx, side, second, measure, onFacts }: { slug: string; i
           />
         ))}
       </span>
-      <span className="evidence-count num mono">{rowCount(side.runs)}</span>
+      <span className="evidence-count num mono">
+        {rowCount(side.runs)
+          .split(" · ")
+          .map((part, i, parts) => (
+            <Fragment key={i}>
+              {i ? " " : null}
+              <span className="evidence-count-part">{i < parts.length - 1 ? `${part} ·` : part}</span>
+            </Fragment>
+          ))}
+      </span>
     </div>
   );
 }

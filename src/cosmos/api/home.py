@@ -18,12 +18,14 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos import visits
+from cosmos.agents.service import activity
 from cosmos.api.deps import AuthContext, CallerDep, DbSession, SettingsDep, current_auth
 from cosmos.api.runs import page_runs, run_summaries
 from cosmos.api.uploads import stalled_uploads
 from cosmos.auth import utcnow
 from cosmos.models import Agent, Claim, ClaimReview, Highlight, ProjectMember, ProjectRepo, Run, Sample, Study
 from cosmos.projects import effective_quota, usage_bytes
+from cosmos.reports.service import has_writeup
 from cosmos.studies import _data, _shown_audit, has_seen, study_runs, study_summary, timeline
 
 router = APIRouter(tags=["home"])
@@ -136,7 +138,7 @@ def home_study(db: Session, user_id: int, study: Study, since: datetime | None) 
         "claims": {"total": len(marks), "answered_by_you": sum(marks)},
         "marks": marks,
         "seen": has_seen(db, user_id, study),
-        "has_writeup": False,
+        "has_writeup": has_writeup(db, study),
         "new": since is not None and study.created_at > since,
     }
 
@@ -227,7 +229,7 @@ def get_shell(slug: str, caller: CallerDep, db: DbSession) -> dict:
                 "handle": agent.handle,
                 "display_name": agent.display_name,
                 "avatar_url": agent.avatar_url,
-                "activity": None,
+                "activity": activity(db, agent),
             }
             for agent in agents
         ],

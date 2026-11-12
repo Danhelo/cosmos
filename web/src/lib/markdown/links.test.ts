@@ -53,6 +53,24 @@ describe("safeHref", () => {
     for (const raw of refused) expect(safeHref(raw, ORIGIN), JSON.stringify(raw)).toBeNull();
   });
 
+  it("refuses a URL on the app's origin whose path alone would be protocol-relative", () => {
+    // "//evil.example" as an in-app path is another host's address
+    const refused = [
+      "https://cosmos.test//evil.example",
+      "https://cosmos.test//evil.example/login?next=1#x",
+      "https://cosmos.test/.//evil.example",
+      "https://cosmos.test/a/..//evil.example",
+      "https://cosmos.test/%2e//evil.example",
+      "https://cosmos.test/%2E%2e/%2e//evil.example",
+      "HTTPS://COSMOS.TEST:443//evil.example",
+      "https://cosmos.test///evil.example",
+    ];
+    for (const raw of refused) expect(safeHref(raw, ORIGIN), raw).toBeNull();
+    // the same path on another origin is that origin's own
+    expect(safeHref("https://example.org//a", ORIGIN)).toEqual({ href: "https://example.org//a", scope: "external" });
+    expect(safeHref("https://cosmos.test/a//b", ORIGIN)).toEqual({ href: "/a//b", scope: "app" });
+  });
+
   it("names an external link's host", () => {
     expect(hostOf("https://example.org:8080/a")).toBe("example.org:8080");
     expect(hostOf("nonsense")).toBe("");

@@ -820,6 +820,7 @@ const projectSettings = (repo_role: ProjectSettings["repo_role"] = "viewer", sha
   sharing: { enabled: sharing, max_days: 30 },
   notify_webhook_url: null,
   agents: { on_run_ready: null },
+  reports: { scripts: true },
 });
 
 export const projects: MockProject[] = [

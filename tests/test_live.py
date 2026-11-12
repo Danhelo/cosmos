@@ -275,6 +275,11 @@ def test_access_of_each_scope_and_the_veil(
         ("study", "nope"),
         ("ask", "999999"),
         ("ask", "9" * 30),
+        ("project", "default\x00"),  # a NUL names nothing: 404, not a database error
+        ("run", f"{run.slug}\x00"),
+        ("study", f"{study.slug}\x00"),
+        ("sample", f"{sample.id}\x00"),
+        ("ask", f"{ask.id}\x00"),
     ):
         with pytest.raises(HTTPException) as refused:
             access(vera, scope)
@@ -456,6 +461,7 @@ def test_the_live_stream_refuses(
 ):
     assert browser.get("/api/live").status_code == 400
     assert browser.get("/api/live?project=nope").status_code == 404
+    assert browser.get("/api/live?run=nope%00").status_code == 404
     assert browser.get("/api/live?run=a&run=b&study=c&sample=1").status_code == 400
     with TestClient(app) as anonymous:
         assert anonymous.get("/api/live?project=default").status_code == 401
@@ -536,6 +542,8 @@ def test_reading_a_stream_checks_its_kinds_access(
     assert status("thread", f"study:{study.slug}") == 404  # veiled: vera has not seen the study
     assert status("thread", "run:nothing") == 404
     assert status("nope", "1") == 404
+    assert status("test", "open%00") == 404  # a NUL names no stream: 404, not a database error
+    assert status("test%00", "open") == 404
     assert status("test", "mine") == 200
     assert status("test", "not-mine") == 404
     assert status("test", "open") == 200

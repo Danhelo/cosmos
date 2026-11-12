@@ -376,10 +376,15 @@ def auditor_turn_json(turn: AuditorTurn) -> dict[str, Any]:
 
 
 def comment_json(
-    comment: Comment, run_slug: str | None, project: str, states: list[dict[str, Any]] | None = None
+    comment: Comment,
+    run_slug: str | None,
+    project: str,
+    states: list[dict[str, Any]] | None = None,
+    turn: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """`Comment`. `author.kind` is `user`, `agent` (with the agent's handle, name, model label and owner) or
-    `system` (cosmos itself); `mention_states` are the agents the comment woke and how far they got."""
+    `system` (cosmos itself); `mention_states` are the agents the comment woke and how far they got; `turn`,
+    on an agent's answer, the time, steps, reads and tokens it took (spec 15 §4.3)."""
     return {
         "id": comment.id,
         "author": comment_author(comment),
@@ -394,6 +399,7 @@ def comment_json(
         "parent_id": comment.parent_id,
         "mentions": comment.mentions or [],
         "mention_states": states or [],
+        "turn": turn,
     }
 
 

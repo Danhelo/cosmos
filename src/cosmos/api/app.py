@@ -64,6 +64,8 @@ ROUTERS = (
     "notifications",
     "saved_searches",
     "agents",
+    "mentions",
+    "asks",
     "reports",
     "reports:shared_router",
     "frames",

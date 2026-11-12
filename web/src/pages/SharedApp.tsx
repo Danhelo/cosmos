@@ -8,6 +8,7 @@ import { Button, ButtonLink, buttonClass, Callout, EmptyState, ToastProvider } f
 import { ShareContext, useAsync, useDocumentTitle, useShare, type Share } from "../hooks";
 import { formatDate } from "../lib/format";
 import { inShareScope, landingPath, sharedWhat } from "../lib/share";
+import { ReportPage } from "./ReportPage";
 import { RunPage } from "./RunPage";
 import { SamplePage } from "./SamplePage";
 import { StudyPage } from "./StudyPage";
@@ -194,6 +195,8 @@ export function SharedApp({ token }: { token: string }) {
             <Route path="runs/:slug" element={<InScope page={<RunPage />} />} />
             <Route path="samples/:id" element={<InScope page={<SamplePage />} />} />
             <Route path="studies/:slug" element={<InScope page={<StudyPage />} />} />
+            <Route path="runs/:slug/reports/*" element={<InScope page={<ReportPage />} />} />
+            <Route path="pages/:id" element={<InScope page={<ReportPage mode="page" />} />} />
             <Route path="*" element={<OutsideLink />} />
           </Route>
         </Routes>

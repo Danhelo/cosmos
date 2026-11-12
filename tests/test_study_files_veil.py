@@ -43,7 +43,7 @@ def audit_folder(tmp_path: Path) -> Path:
     rows[1]["verdict"] = "overturned"  # a row warning that quotes the auditor's verdict
     (audit / "study" / "claims.json").write_text(json.dumps(rows))
     (audit / "writeup.md").write_text("# Write-up\n\nThe setup matters.\n")
-    (audit / "figures").mkdir()
+    (audit / "figures").mkdir(exist_ok=True)  # the fixture has figures of its own
     (audit / "figures" / "a.png").write_bytes(images.png())
     (audit / "report.html").write_text("<!doctype html><title>report</title><p>findings</p>")
     (audit / "findings.json").write_text(json.dumps(FINDINGS))

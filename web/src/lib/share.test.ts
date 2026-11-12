@@ -76,6 +76,19 @@ describe("inShareScope", () => {
     expect(inShareScope(run, "/studies/st4dy7ab/review")).toBe(false);
     for (const scope of [sample, range, branch]) expect(inShareScope(scope, "/studies/st4dy7ab")).toBe(false);
   });
+  it("lets a run link reach reports and pages, which the API answers only for what the link reaches", () => {
+    expect(inShareScope(run, "/runs/r1/reports/report.html")).toBe(true);
+    expect(inShareScope(run, "/runs/a7u2d1ts/reports/figures/V1-vs-C0-probe.png")).toBe(true);
+    expect(inShareScope(run, "/pages/31")).toBe(true);
+    expect(inShareScope(run, "/pages/31#b-paragraph-ab12cd34")).toBe(true);
+    expect(inShareScope(run, "/runs/r1/reports/")).toBe(false);
+    expect(inShareScope(run, "/pages/new")).toBe(false);
+    expect(inShareScope(run, "/pages/31/edit")).toBe(false);
+    for (const scope of [sample, range, branch]) {
+      expect(inShareScope(scope, "/runs/r1/reports/report.html")).toBe(false);
+      expect(inShareScope(scope, "/pages/31")).toBe(false);
+    }
+  });
   it("never reaches another site", () => {
     expect(inShareScope(run, "https://example.com/runs/r1")).toBe(false);
     expect(inShareScope(run, "//example.com/runs/r1")).toBe(false);

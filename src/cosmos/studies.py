@@ -331,6 +331,8 @@ def study_detail(
     warnings. With `blind` and `unanswered` claims (the caller's), or with `veil` (the caller has not seen the
     study), `conclusions` and `review` are left out (spec 12 "Blind review", spec 17 §4.2). With `veil` the
     claims' row warnings are left out too: one can quote a claim's verdict or say why it cannot be recounted."""
+    from cosmos.reports import service as reports_service  # it reads studies: imported here, not at the top
+
     runs = study_runs(db, study)
     audit = _shown_audit(runs)
     data = _data(audit)
@@ -355,8 +357,8 @@ def study_detail(
         "checks_tried": checks or 0,
         "warnings": warnings,
         "row_warnings": _row_warnings(data),
-        "has_writeup": False,
-        "reports": 0,
+        "has_writeup": reports_service.has_writeup(db, study),
+        "reports": reports_service.shelf_count(db, study),
     }
     if veil or (blind and unanswered):
         del detail["conclusions"], detail["review"]
