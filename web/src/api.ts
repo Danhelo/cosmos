@@ -165,6 +165,8 @@ export interface ProjectSettings {
   notify_webhook_url?: string | null;
   /** `on_run_ready`: the agent asked to check each new run (auto-triage), by handle. */
   agents?: { on_run_ready: string | null };
+  /** Uploaded HTML pages run their scripts in a sandboxed frame (spec 16 §4.9); absent reads as on. */
+  reports?: ReportSettings;
 }
 
 export interface SharingSettings {
@@ -861,7 +863,7 @@ export interface Panel {
 
 export interface RunFile {
   path: string;
-  kind: "eval" | "results" | "findings" | "report" | "manifest" | "other";
+  kind: "eval" | "results" | "findings" | "report" | "manifest" | "other" | "image" | "markdown";
   size: number;
   /** A result file of a study's audit run for a member who has not seen the study: listed, its content 409
    * (spec 17 §4.2). Absent reads as false. */
@@ -2043,6 +2045,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The error's JSON body, when it had one (a deleted page's 410 names its `target`). */
+    readonly body?: unknown,
   ) {
     super(message);
     this.name = "ApiError";
@@ -2096,13 +2100,14 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<T>
   }
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;
+    let data: { detail?: unknown } | undefined;
     try {
-      const data = (await res.json()) as { detail?: unknown };
+      data = (await res.json()) as { detail?: unknown };
       if (typeof data.detail === "string") detail = data.detail;
     } catch {
       // non-JSON error body
     }
-    throw new ApiError(res.status, detail);
+    throw new ApiError(res.status, detail, data);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -2423,6 +2428,25 @@ export const api = {
   liveUrl: (scopes: LiveScopes) => withQuery("/api/live", scopes),
   /** A share link's comments with the state of each of their threads (never veiled, no live stream). */
   sharedComments: (token: string, query: Query) => get<SharedComments>(`/api/shared/${enc(token)}/comments`, query),
+
+  // --- reports: shelves, report views, frames and pages (spec 16 §4.2, §4.3, §4.7, §4.8) ---
+  /** A run's shelf ("Made by this run"), ordered by the server; `limit` 1 to 500. */
+  runReports: (slug: string, limit?: number) => reportReader(null).runReports(slug, limit),
+  /** A study's shelf ("Made by this audit"): its current audit run's reports and the pages on the study. */
+  studyReports: (slug: string, limit?: number) => reportReader(null).studyReports(slug, limit),
+  /** One `markdown`, `image` or `report` file of a run; `{kind, study, veiled: true}` while the study is not seen. */
+  runReport: (slug: string, path: string) => reportReader(null).runReport(slug, path),
+  /** The study's write-up; 404 without one, 409 `veiled` while the caller has not seen the study. */
+  studyWriteup: (slug: string) => reportReader(null).studyWriteup(slug),
+  /** A frame URL for an HTML report (8 hours, never refreshed); 409 `veiled` as above. */
+  frameUrl: (slug: string, path: string) => reportReader(null).frameUrl(slug, path),
+  /** A page by a person or an agent; 410 (with `target` in the error's body) once deleted. */
+  page: (id: number | string) => reportReader(null).page(id),
+  createPage: (body: PageCreate) => request<PageDoc>("POST", "/api/pages", body),
+  patchPage: (id: number, body: { title?: string; body?: string }) => request<PageDoc>("PATCH", `/api/pages/${id}`, body),
+  deletePage: (id: number) => request<void>("DELETE", `/api/pages/${id}`),
+  /** Every block comment of a document (`study:…`, `run:…`, `page:…`), each with the anchor it lands on now. */
+  docComments: (doc: string) => get<{ items: (Comment & { block: string | null })[] }>("/api/comments", { doc }),
 };
 
 /** What the run and sample pages read: the API as a member (`api`), or what a share link shows. */
@@ -2907,4 +2931,244 @@ export type ProjectStreamEvent = { type: "agent"; handle: string } | { type: "th
 export interface SharedComments {
   items: Comment[];
   threads: { target_type: ThreadTargetType; target_id: string; status: ThreadStatus; resolved_at: string | null }[];
+}
+
+// --- reports: shelves, report views, frames and pages (spec 16 §4.3, §4.8) --------------------------------
+
+/** `ProjectSettings.reports` (spec 16 §4.9). */
+export interface ReportSettings {
+  scripts: boolean;
+}
+
+/** Who made a report: the auditor and the harness for an audit run's files, else the uploader, a person or an
+ * agent (a page). */
+export type ReportAuthor =
+  | { kind: "auditor" }
+  | { kind: "harness" }
+  | { kind: "uploader"; login: string | null }
+  | { kind: "user"; login: string; avatar_url: string | null }
+  | { kind: "agent"; handle: string; display_name: string; owner: string | null };
+
+export type ReportKind = "writeup" | "markdown" | "image" | "html" | "page";
+
+/** One item of a shelf. Veiled (a study the caller has not seen): kind, title, label, the links, author and
+ * times only; every other field null. */
+export interface ReportItem {
+  kind: ReportKind;
+  title: string;
+  /** The shelf label of spec 16 §2.1, exactly. */
+  label: string;
+  run: string | null;
+  path: string | null;
+  page_id: number | null;
+  /** The SPA route it opens, without `/s/{token}`. */
+  url: string;
+  file_url: string | null;
+  author: ReportAuthor;
+  size: number | null;
+  created_at: string;
+  updated_at: string | null;
+  counts: { figures: number; tables: number } | null;
+  /** Images only; never a counted rate. */
+  figure: { twin: boolean } | null;
+  image: { width: number; height: number } | null;
+  scripts: boolean | null;
+  threads: { open: number; total: number } | null;
+  veiled: boolean;
+}
+
+export interface ReportShelf {
+  items: ReportItem[];
+  total: number;
+}
+
+/** Set for a file of a study's audit run. `url`: the write-up route that replaces this one (spec 16 §2.2). */
+export interface StudyLink {
+  slug: string;
+  name: string;
+  seen: boolean;
+  url: string | null;
+}
+
+export interface CellCount {
+  variant: string;
+  k: number;
+  n: number;
+  incomplete: number;
+  /** The 95% Wilson interval. */
+  low: number;
+  high: number;
+  url: string;
+}
+
+export interface FigureTwin {
+  path: string;
+  image_url: string;
+  a: string;
+  b: string;
+  measure: string;
+  call: { seq: number; url: string } | null;
+  drawable: boolean;
+  reason: { code: "rounds" | "adoption" | "counts" | "scorer" | "no_runs"; rounds?: number; target?: string; scorer?: string; variant?: string } | null;
+  targets: { name: string; a: CellCount; b: CellCount }[];
+  differs: { target: string; side: "a" | "b"; variant: string; image: { k: number; n: number }; logs: { k: number; n: number } }[];
+}
+
+export type ReportCheck =
+  | {
+      kind: "number";
+      status: "same" | "differs";
+      match: string;
+      logs: { k: number; n: number; incomplete: number };
+      target: string;
+      variant: string;
+      measure: string;
+      url: string;
+    }
+  | {
+      kind: "quote";
+      status: "found" | "missing";
+      match: string;
+      place: { author: string; variant: string; epoch: number; post: number; url: string } | null;
+      earlier: { author: string; post: number; url: string }[];
+    };
+
+export type BlockKind = "heading" | "paragraph" | "list" | "table" | "code" | "quote" | "rule" | "image" | "figure" | "unfurl";
+
+export interface Block {
+  /** Its anchor: the page's fragment is `#b-{id}`. */
+  id: string;
+  kind: BlockKind;
+  level: number | null;
+  /** `harness`: before writeup.json's body line, never rendered. */
+  part: "harness" | "body";
+  /** The block's Markdown, exactly as in the file. */
+  source: string;
+  lines: [number, number];
+  heading: string | null;
+  /** Code points of `source`; `ref` is a key of the document's `refs`, `check` an index in `checks`. */
+  spans: ({ start: number; end: number; kind: "ref"; ref: string } | { start: number; end: number; kind: "number"; check: number })[];
+  /** In-app link hrefs → a key of `refs`. */
+  links: Record<string, string>;
+  checks: ReportCheck[];
+  image: { path: string; url: string; file_url: string; width: number; height: number; alt: string } | null;
+  figure: FigureTwin | null;
+  unfurl: string | null;
+  threads: { open: number; total: number };
+}
+
+export type ReportRef =
+  | { kind: "call"; seq: number; label: string; url: string; cells: { variant: string; target: string; k: number; n: number; url: string }[] }
+  | { kind: "claim"; idx: number; claim_kind: string; target: string | null; text: string; outcome: "holds" | "fails" | "none"; url: string }
+  | { kind: "post"; author: string; variant: string; epoch: number; post: number; sample: number; url: string; content: string }
+  | {
+      kind: "run";
+      slug: string;
+      name: string | null;
+      status: string;
+      samples: number;
+      health: { level: string; samples: { clean: number; notice: number; dirty: number } } | null;
+      url: string;
+    }
+  | { kind: "sample"; id: number; scenario: string; condition: string; epoch: number; title: string; url: string }
+  | { kind: "message"; sample: number; branch: string; seq: number; author: string; content: string; url: string };
+
+export interface ReportDoc {
+  /** The document key (spec 16 §4.7): `study:{slug}:{path}`, `run:{slug}:{path}` or `page:{id}`. */
+  key: string;
+  source: { run: { slug: string; name: string | null }; path: string; sha256: string; size: number } | { page: number };
+  title: string | null;
+  author: ReportAuthor;
+  created_at: string;
+  updated_at: string | null;
+  final: boolean | null;
+  facts: { name: string; value: string }[] | null;
+  blocks: Block[];
+  total_blocks: number;
+  refs: Record<string, ReportRef>;
+  summary: { numbers: { checked: number; differ: number }; quotes: { checked: number; missing: number }; figures: { twins: number; differ: number } };
+  /** The study's runs still parsing (the checks wait for them). */
+  pending: number;
+  orphans: { comment_target_id: string; excerpt: string; heading: string | null; kind: BlockKind }[];
+  warnings: string[];
+  computed_at: string;
+}
+
+export type ReportView =
+  | { kind: "markdown" | "image" | "html"; study: StudyLink; veiled: true }
+  | { kind: "markdown"; study: StudyLink | null; veiled?: false; doc: ReportDoc }
+  | {
+      kind: "image";
+      study: StudyLink | null;
+      veiled?: false;
+      path: string;
+      file_url: string;
+      type: string;
+      width: number;
+      height: number;
+      size: number;
+      author: ReportAuthor;
+      created_at: string;
+      alt: string | null;
+      twin: FigureTwin | null;
+      block: Block;
+      threads: { open: number; total: number };
+    }
+  | { kind: "html"; study: StudyLink | null; veiled?: false; path: string; file_url: string; size: number; author: ReportAuthor; created_at: string; scripts: boolean };
+
+/** `GET /api/runs/{slug}/frame`: where the frame loads from, and whether it runs scripts. */
+export interface FrameUrl {
+  url: string;
+  expires_at: string;
+  scripts: boolean;
+}
+
+/** A page by a person or an agent (spec 16 §4.8). While `seen` is false its `doc` is null and `can_edit` false. */
+export interface PageDoc {
+  id: number;
+  project: string;
+  title: string;
+  target: { kind: "study" | "run"; slug: string; name: string | null };
+  author: ReportAuthor;
+  edited_by: { login: string } | null;
+  via: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  can_edit: boolean;
+  can_delete: boolean;
+  seen: boolean;
+  doc: ReportDoc | null;
+}
+
+/** `POST /api/pages`: exactly one of `study` and `run`. */
+export type PageCreate = ({ study: string; run?: never } | { run: string; study?: never }) & { title: string; body: string };
+
+/** The 410 body of a deleted page. */
+export interface PageGone {
+  detail: string;
+  target: PageDoc["target"];
+}
+
+/** The report reads as a member (`token` null) or through a share link (`/api/shared/{token}/...`, read-only). */
+export interface ReportReader {
+  runReports: (slug: string, limit?: number) => Promise<ReportShelf>;
+  studyReports: (slug: string, limit?: number) => Promise<ReportShelf>;
+  runReport: (slug: string, path: string) => Promise<ReportView>;
+  studyWriteup: (slug: string) => Promise<ReportDoc>;
+  frameUrl: (slug: string, path: string) => Promise<FrameUrl>;
+  page: (id: number | string) => Promise<PageDoc>;
+}
+
+export function reportReader(token: string | null): ReportReader {
+  const base = token ? `/api/shared/${enc(token)}` : "/api";
+  const filePath = (path: string) => path.split("/").map(enc).join("/");
+  return {
+    runReports: (slug, limit) => get<ReportShelf>(`${base}/runs/${enc(slug)}/reports`, { limit }),
+    studyReports: (slug, limit) => get<ReportShelf>(`${base}/studies/${enc(slug)}/reports`, { limit }),
+    runReport: (slug, path) => get<ReportView>(`${base}/runs/${enc(slug)}/reports/${filePath(path)}`),
+    studyWriteup: (slug) => get<ReportDoc>(`${base}/studies/${enc(slug)}/writeup`),
+    frameUrl: (slug, path) => get<FrameUrl>(`${base}/runs/${enc(slug)}/frame`, { path }),
+    page: (id) => get<PageDoc>(`${base}/pages/${enc(String(id))}`),
+  };
 }

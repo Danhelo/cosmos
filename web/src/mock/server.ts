@@ -668,6 +668,9 @@ function sharedInfo(link: ShareLink): SharedInfo {
 
 /** Whether a shared read stays inside the link's target (the server checks it in its access layer). */
 function sharedReaches(link: ShareLink, rest: string): boolean {
+  // a report, a frame, the study's shelf and write-up, a page (spec 16 §7): only through a whole-run link
+  const report = rp.sharedReportReach(rest, { run: link.run_slug, files: link.include_files, comments: link.include_comments });
+  if (report !== undefined) return link.target_type === "run" && report;
   const [sample, branch] = link.target_id.split(":");
   const run = rest.match(/^\/runs\/([^/]+)(\/files\/.*|\/results|\/samples)?$/);
   if (run) return link.target_type === "run" && decodeURIComponent(run[1]!) === link.run_slug && (!run[2] || run[2] === "/results" || run[2] === "/samples" || link.include_files);
@@ -1581,6 +1584,52 @@ routes.unshift(
 import { threadRoutes } from "./threads";
 
 routes.unshift(...threadRoutes([...routes]));
+
+// Spec 16 (reports): ./reports answers the shelves, report views, frames, the write-up and pages, ahead of the
+// routes above; `/api/comments?doc=` lists a document's block comments and leaves every other query to them.
+import * as rp from "./reports";
+
+const beforeReports = [...routes];
+const reportLimit = (q: URLSearchParams) => {
+  const raw = q.get("limit");
+  if (raw === null) return undefined;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 500) fail(422, "limit: 1 to 500");
+  return n;
+};
+const filePathOf = (m: RegExpMatchArray) => m[2]!.split("/").map(decodeURIComponent).join("/");
+
+routes.unshift(
+  ["GET", /^\/api\/runs\/([^/]+)\/reports$/, (m, q) => rp.runShelf(decodeURIComponent(m[1]!), reportLimit(q)) ?? notFound("run")],
+  ["GET", /^\/api\/studies\/([^/]+)\/reports$/, (m, q) => rp.studyShelf(decodeURIComponent(m[1]!), reportLimit(q)) ?? notFound("study")],
+  ["GET", /^\/api\/runs\/([^/]+)\/reports\/(.+)$/, (m) => rp.reportView(decodeURIComponent(m[1]!), filePathOf(m)) ?? notFound("report")],
+  ["GET", /^\/api\/studies\/([^/]+)\/writeup$/, (m) => rp.studyWriteup(decodeURIComponent(m[1]!)) ?? notFound("study")],
+  ["GET", /^\/api\/runs\/([^/]+)\/frame$/, (m, q) => rp.frameUrl(decodeURIComponent(m[1]!), q.get("path") ?? "") ?? notFound("report")],
+  ["POST", /^\/api\/pages$/, (_m, _q, body) => rp.createPage(body as Parameters<typeof rp.createPage>[0])],
+  ["GET", /^\/api\/pages\/(\d+)$/, (m) => rp.page(Number(m[1])) ?? notFound("page")],
+  ["PATCH", /^\/api\/pages\/(\d+)$/, (m, _q, body) => rp.patchPage(Number(m[1]), body as { title?: string; body?: string }) ?? notFound("page")],
+  [
+    "DELETE",
+    /^\/api\/pages\/(\d+)$/,
+    (m) => {
+      if (!rp.deletePage(Number(m[1]))) notFound("page");
+      return undefined;
+    },
+  ],
+  [
+    "GET",
+    /^\/api\/comments$/,
+    (m, q, body) => {
+      const doc = q.get("doc");
+      if (doc) return rp.docComments(doc);
+      for (const [verbs, pattern, handler] of beforeReports) {
+        const match = verbs.split("|").includes("GET") ? "/api/comments".match(pattern) : null;
+        if (match) return handler(match, q, body);
+      }
+      return notFound(m[0]);
+    },
+  ],
+);
 
 function dispatch(method: string, parsed: URL, body?: unknown): unknown {
   for (const [verbs, pattern, handler] of routes) {
