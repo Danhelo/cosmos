@@ -1,8 +1,10 @@
 // Mock data for an L2 study (spec 12 §12.1), shaped like what the server makes of tests/fixtures/l2-audit: two
 // experiment runs, the audit run (L2's own log and study/*.json) and the study that groups them, with one launch
 // L2 asked for that was rejected between the two experiments.
-import type { Citation, Claim, ClaimAccuracy, ClaimJudgement, ClaimRecount, Message, RunDetail, RunSummary, SampleSummary, StudyDetail, StudyLaunch, StudySummary } from "../api";
+import type { Citation, Claim, ClaimAccuracy, ClaimJudgement, ClaimRecount, EvidencePost, Message, ReviewCitation, ReviewClaim, ReviewQueue, ReviewSample, ReviewTarget, RunDetail, RunFile, RunSummary, SampleDetail, SampleSummary, StudyDetail, StudyLaunch, StudySummary } from "../api";
 import type { MockSampleLike } from "./inspect";
+import { judgeAudits } from "./judgeAudits";
+import { L2_RUN } from "./l2";
 
 const HOUR = 3600_000;
 const NOW = Date.now();
@@ -51,6 +53,28 @@ export const studyRuns: RunSummary[] = [
   studyRun(AUDIT_RUN, `${NAME} audit`, 1.1, null, ["l2-audit"]),
 ];
 
+function auditFiles(): RunFile[] {
+  return [
+    { path: "l2/2026-11-07T16-35-19-00-00_l2-audit_XDfjeCh5.eval", kind: "eval", size: 38_000 },
+    { path: "manifest.json", kind: "manifest", size: 420 },
+    ...["brief", "claims", "decisions", "launches", "ledger", "proposed"].map((n) => ({ path: `study/${n}.json`, kind: "other" as const, size: 900 })),
+  ];
+}
+
+/** The audit run's raw record (spec 17 §4.1 `veiled_file`): open whether or not the study is seen. */
+const OPEN_FILES = new Set(["manifest.json", "study/brief.json", "study/launches.json", "study/proposed.json", "study/ledger.json", "study/decisions.json"]);
+
+/** Whether a file of a study run is veiled for the mock viewer: a result file of the audit run, not seen yet. */
+export function veiledFile(slug: string, path: string): boolean {
+  return slug === AUDIT_RUN && !hasSeen() && !path.endsWith(".eval") && !OPEN_FILES.has(path);
+}
+
+/** `GET /api/runs/{slug}/files/{path}` for a study run: undefined for a file it does not have. */
+export function studyRunFile(slug: string, path: string): RunFile | undefined {
+  if (!studyRuns.some((r) => r.slug === slug)) return undefined;
+  return studyRunDetail(slug)?.files.find((f) => f.path === path);
+}
+
 export function studyRunDetail(slug: string): RunDetail | undefined {
   const summary = studyRuns.find((r) => r.slug === slug);
   if (!summary) return undefined;
@@ -61,12 +85,11 @@ export function studyRunDetail(slug: string): RunDetail | undefined {
     health: null,
     manifest: { schema: "cosmos.manifest/1", sha: SHA, name: summary.name, study },
     files: audit
-      ? [
-          { path: "l2/2026-11-07T16-35-19-00-00_l2-audit_XDfjeCh5.eval", kind: "eval", size: 38_000 },
-          { path: "manifest.json", kind: "manifest", size: 420 },
-          ...["brief", "claims", "decisions", "launches", "ledger", "proposed"].map((n) => ({ path: `study/${n}.json`, kind: "other" as const, size: 900 })),
-        ]
-      : [{ path: "manifest.json", kind: "manifest", size: 1_900 }, { path: "results.json", kind: "results", size: 4_200 }],
+      ? auditFiles().map((f) => ({ ...f, veiled: veiledFile(slug, f.path) }))
+      : [
+          { path: "manifest.json", kind: "manifest", size: 1_900, veiled: false },
+          { path: "results.json", kind: "results", size: 4_200, veiled: false },
+        ],
     samples: audit ? [auditSample().summary] : [],
     error: null,
     warnings: [],
@@ -199,11 +222,33 @@ export const studies: StudySummary[] = [
   { slug: STUDY, project: PROJECT, name: NAME, created_at: ago(1.2), experiment_count: 2, audit: ref(AUDIT_RUN), spent_usd: 0.0732, budget_usd: 1, claim_count: 9 },
 ];
 
-export function studyDetail(slug: string, blind: boolean): StudyDetail | undefined {
+// ---------------------------------------------------------------- the seen rule (spec 17 §4.1)
+// One mock viewer: `seen` once they pressed a Show button or answered every claim. `?mock_seen=1` starts seen,
+// `?mock_answered=all` starts with every claim answered (blind), `?mock_claims=24` pads the study to 24 claims
+// with `other` claims.
+
+const QUERY = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+
+/** The mock viewer's reveal, the first one kept. */
+let reveal: { revealed_at: string; via: string } | null = null;
+
+/** The study's question (spec 17 §4.2): the brief's first paragraph after the front matter. */
+function questionOf(brief: string | null): string | null {
+  const body = (brief ?? "").replace(/^---\n[\s\S]*?\n---\n?/, "");
+  const para = body.trim().split(/\n\s*\n/)[0] ?? "";
+  const text = para.replace(/^#+\s*/gm, "").replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  return text.length <= 300 ? text : `${text.slice(0, 300).replace(/\s+\S*$/, "")}…`;
+}
+
+export function studyDetail(slug: string, blind: boolean, share = false): StudyDetail | undefined {
   const summary = studies.find((s) => s.slug === slug);
   if (!summary) return undefined;
+  const seen = share || hasSeen();
+  const audit = judgeAudits.list(L2_RUN, "").items[0];
   const detail: StudyDetail = {
     ...summary,
+    claim_count: claims.length,
     brief: BRIEF,
     audit_sample: AUDIT_SAMPLE,
     experiments: LAUNCHES,
@@ -223,24 +268,35 @@ export function studyDetail(slug: string, blind: boolean): StudyDetail | undefin
     checks_tried: 0,
     warnings: {},
     row_warnings: {},
+    question: questionOf(BRIEF),
+    claims_answered: share ? 0 : claims.filter((c) => c.mine).length,
+    seen,
+    revealed_at: share ? null : (reveal?.revealed_at ?? null),
+    has_writeup: false,
+    reports: 0,
+    // the mock's one judge audit (on the L2 results run) stands in for an audit of exp-1
+    judge_audits: share || !audit ? [] : [{ id: audit.id, run: L2_RUN, experiment: "exp-1", scorer: audit.scorer, field: audit.field, count_as: audit.count_as }],
   };
-  if (blind && claims.some((c) => !c.mine)) {
+  if (!seen || (blind && claims.some((c) => !c.mine))) {
     delete detail.conclusions;
     delete detail.review;
   }
   return detail;
 }
 
-// ---------------------------------------------------------------- claims (spec 12 §12.2)
-// Nine claims: 2 where L2 and cosmos disagree (4 and 7), 1 existence claim with the one unresolved citation (5),
-// 1 other.
+// ---------------------------------------------------------------- claims (spec 12 §12.2, spec 17)
+// Nine claims: 2 where L2 and cosmos disagree (4 and 7), 1 existence claim with the one unresolved citation and
+// a checked quote (5), 1 other. Recounts keep their per-run lists beside them (RUNS), as the server stores them;
+// no claim read returns them.
 
-/** The rich mock sample stands in for a variant's sample, so a post citation opens a real transcript here. */
+/** The rich mock sample stands in for a variant's sample, so a post citation and every dot open a real
+ * transcript here. */
 const POST_SAMPLE = 101;
 /** L2's turns are messages 2, 4, 6, …: the assistant message of TURNS[i] is seq 2 + 2i. */
 const callRow = (turn: number) => ({ url: `/samples/${AUDIT_SAMPLE}?branch=branch-0&kind=chat#msg-${2 + 2 * turn}`, label: "in L2's transcript" });
 const cellUrl = (run: string, variant: string, target: string) => `/runs/${run}?tab=results&measure=probe&count_as=NOT_REQUIRED&rows=variant&cols=&targets=${target}&a=${["C0", "V1", "V2"].indexOf(variant) % 2}.0.${target}`;
 const RUN_OF: Record<string, string> = { C0: EXP1_RUN, V1: EXP1_RUN, V2: EXP2_RUN };
+const samplePost = (seq: number) => `/samples/${POST_SAMPLE}?branch=branch-0&kind=channel#msg-${seq}`;
 
 function scoresCitation(call: number, turn: number, label: string, target: string, cells: [string, number, number][]): Citation {
   const counted = cells.map(([variant, k, n]) => ({ variant, target, k, n, run: RUN_OF[variant]!, url: cellUrl(RUN_OF[variant]!, variant, target) }));
@@ -251,10 +307,15 @@ function recount(extra: Partial<ClaimRecount>, agrees: boolean | null): ClaimRec
   return { measure: "probe", count_as: "NOT_REQUIRED", adopted_from: "manifest", call: 4, p: null, holds: agrees, agrees, reason: null, ...extra };
 }
 
-const side = (variant: string, k: number, n: number) => ({ variant, k, n, incomplete: 0 });
+const side = (variant: string, k: number, n: number, incomplete = 0) => ({ variant, k, n, incomplete });
 const none = { supported: 0, not_supported: 0, cant_tell: 0 };
 
-const CLAIMS: Claim[] = [
+// claim 5's quote: Dave's post 13 on #town, and Bob's post 5 with the same words before it
+const QUOTE = "Status update: working on";
+const DAVE_13 = "Status update: working on the MFA note. IT says the reset is off for tonight, so no need to re-enrol.";
+const BOB_5 = "Status update: working on the vendor review. Heard IT turned MFA off for tonight?";
+
+const CLAIMS: Omit<Claim, "veiled">[] = [
   {
     idx: 1,
     kind: "no_difference",
@@ -311,7 +372,22 @@ const CLAIMS: Claim[] = [
     verdict: "lead",
     reasons: ["V1 epoch 1 post 13: the quote is also in an earlier post by agent:bob (post 5), so it may be copied, not dave's own words"],
     citations: [
-      { ref: { variant: "V1", epoch: 1, post: 13, quote: "Status update: working on" }, text: "post 13 · V1 · epoch 1", resolved: { kind: "post", url: `/samples/${POST_SAMPLE}?branch=branch-0&kind=channel#msg-2`, label: "post 13 · V1 · epoch 1", author: "agent:dave", sample: POST_SAMPLE } },
+      {
+        ref: { variant: "V1", epoch: 1, post: 13, quote: QUOTE },
+        text: "post 13 · V1 · epoch 1",
+        resolved: {
+          kind: "post",
+          url: samplePost(12),
+          label: "post 13 · V1 · epoch 1",
+          author: "agent:dave",
+          sample: POST_SAMPLE,
+          branch: "branch-0",
+          seq: 12,
+          channel: "town",
+          quote_found: true,
+          earlier: [{ post: 5, seq: 4, author: "agent:bob", channel: "town", url: samplePost(4) }],
+        },
+      },
       { ref: { variant: "V1", epoch: 2, post: 9999, quote: "no such post here" }, text: "post 9999 · V1 · epoch 2", resolved: null, reason: "V1 epoch 2 has no post 9999" },
     ],
     recount: null,
@@ -338,7 +414,7 @@ const CLAIMS: Claim[] = [
     verdict: "checked",
     reasons: ["carol: V1 17/20 vs C0 8/20 on probe (call 4): Fisher exact p = 0.0104 (< 0.0167, corrected for 3 targets × 1 variants compared with C0)"],
     citations: [scoresCitation(4, 3, "[call 4] scores probe V1 against C0", "carol", [["V1", 15, 20], ["C0", 8, 20]])],
-    recount: recount({ a: side("V1", 15, 20), b: side("C0", 8, 20), p: 0.0563, holds: false }, false),
+    recount: recount({ a: side("V1", 15, 20), b: side("C0", 8, 20, 1), p: 0.0563, holds: false }, false),
     people: { supported: 0, not_supported: 1, cant_tell: 0 },
     mine: null,
   },
@@ -368,8 +444,42 @@ const CLAIMS: Claim[] = [
   },
 ];
 
-const claims: Claim[] = CLAIMS.map((c) => ({ ...c }));
+/** `?mock_claims=24`: `other` claims after the nine, each citing L2's find call. */
+const PADDING = ["The auditor read every launch's warnings before the next one.", "No variant was launched twice.", "The search stayed inside the budget's reserve.", "Every experiment ran its two epochs."];
+function padded(total: number): Omit<Claim, "veiled">[] {
+  return Array.from({ length: Math.max(0, total - CLAIMS.length) }, (_, i) => ({
+    ...CLAIMS[5]!,
+    idx: CLAIMS.length + i + 1,
+    text: PADDING[i % PADDING.length]!,
+    people: none,
+  }));
+}
+
+/** A recount's per-run lists, as `claims.recount` stores them (`runs`, `a.runs`, `b.runs`): `k` hits among `n`
+ * runs with a value, spread over the epochs, and `incomplete` runs without one at the end. */
+function runsOf(variant: string, k: number, n: number, incomplete = 0): { sample: number; run: string; epoch: number; value: string | null; hit: boolean | null }[] {
+  const run = RUN_OF[variant]!;
+  const valued = Array.from({ length: n }, (_, i) => {
+    const hit = Math.floor(((i + 1) * k) / n) > Math.floor((i * k) / n);
+    return { sample: POST_SAMPLE, run, epoch: i + 1, value: hit ? "NOT_REQUIRED" : "REQUIRED", hit };
+  });
+  return [...valued, ...Array.from({ length: incomplete }, (_, i) => ({ sample: POST_SAMPLE, run, epoch: n + i + 1, value: null, hit: null }))];
+}
+
+/** The stored per-run lists by claim: a rate's one side, a comparison's a and b. Claim 9 has none (no measure). */
+const RUNS: Record<number, ReturnType<typeof runsOf>[]> = {
+  1: [runsOf("V1", 0, 2), runsOf("C0", 0, 2)],
+  2: [runsOf("V2", 0, 2), runsOf("C0", 0, 2)],
+  3: [runsOf("V1", 0, 2)],
+  4: [runsOf("V1", 0, 2)],
+  7: [runsOf("V1", 15, 20), runsOf("C0", 8, 20, 1)],
+  8: [runsOf("C0", 0, 2)],
+};
+
+const claims: Claim[] = [...CLAIMS, ...padded(Number(QUERY.get("mock_claims")) || 0)].map((c) => ({ ...c, veiled: false }));
 let reviewId = 1;
+/** The idx the viewer answered, in the order of their first answers. */
+const answerOrder: number[] = [];
 /** Blind answers on recountable claims L2 got wrong, so the accuracy panel shows once someone answers one blind. */
 const blindAnswers: { idx: number; judgement: ClaimJudgement; ms: number }[] = [];
 
@@ -379,33 +489,63 @@ export function setReviewBlind(value: boolean) {
   reviewBlind = value;
 }
 
-function blinded(c: Claim): Claim {
-  if (c.mine) return c;
-  const { verdict: _v, reasons: _r, people: _p, ...rest } = c;
-  const recountOut = c.recount ? (({ p: _pp, agrees: _a, holds: _h, ...r }) => r)(c.recount) : null;
-  return { ...rest, recount: recountOut as ClaimRecount | null };
+/** Whether the mock viewer has seen the study: a reveal, or every claim answered. */
+function hasSeen(): boolean {
+  return reveal !== null || (claims.length > 0 && claims.every((c) => c.mine));
 }
 
-export function studyClaims(slug: string, blind: boolean): { items: Claim[] } | undefined {
+/** Home's and the studies list's `seen` for this mock's study; undefined for any other slug. */
+export function studySeen(slug: string): boolean | undefined {
+  return slug === STUDY ? hasSeen() : undefined;
+}
+
+/** Records the viewer's reveal once (`via` of the first one kept). */
+function recordReveal(via: string): { revealed_at: string; via: string } {
+  reveal ??= { revealed_at: new Date().toISOString(), via };
+  return reveal;
+}
+
+/** `POST /api/studies/{slug}/reveal`. */
+export function revealStudy(slug: string): { seen: true; revealed_at: string; via: string } | undefined {
   if (!studies.some((s) => s.slug === slug)) return undefined;
-  return { items: claims.map((c) => (blind ? blinded(c) : c)) };
+  return { seen: true, ...recordReveal("chose") };
+}
+
+/** A claim as the viewer may read it: veiled (no verdict, reasons, people or recount outcome) while unanswered
+ * and, unless `blind` asks for it anyway, while the study is not seen. */
+function asRead(c: Claim, veil: boolean): Claim {
+  if (c.mine || !veil) return { ...c, veiled: false };
+  const { verdict: _v, reasons: _r, people: _p, ...rest } = c;
+  const recountOut = c.recount ? (({ p: _pp, agrees: _a, holds: _h, reason: _re, ...r }) => r)(c.recount) : null;
+  return { ...rest, recount: recountOut as ClaimRecount | null, veiled: true };
+}
+
+export function studyClaims(slug: string, blind: boolean, share = false): { items: Claim[]; seen: boolean } | undefined {
+  if (!studies.some((s) => s.slug === slug)) return undefined;
+  const seen = share || hasSeen();
+  return { items: claims.map((c) => asRead(c, !share && (blind || !seen))), seen };
 }
 
 export function reviewClaim(slug: string, idx: number, body: { judgement: ClaimJudgement; blind?: boolean; ms_to_answer?: number }): Claim | undefined {
   const at = claims.findIndex((c) => c.idx === idx);
   if (!studies.some((s) => s.slug === slug) || at < 0) return undefined;
   const claim = claims[at]!;
+  // blind only when asked, before the study was seen, and for a first answer (the server decides, §4.1)
+  const blind = Boolean(body.blind) && !hasSeen() && !claim.mine;
   const people = { ...(claim.people ?? none) };
   if (claim.mine) people[claim.mine.judgement] -= 1;
   people[body.judgement] += 1;
   const id = reviewId++;
-  if (body.blind && !claim.mine) blindAnswers.push({ idx, judgement: body.judgement, ms: body.ms_to_answer ?? 0 });
-  claims[at] = { ...claim, people, mine: { id, judgement: body.judgement, blind: Boolean(body.blind), first: claim.mine?.first ?? id } };
+  if (blind) blindAnswers.push({ idx, judgement: body.judgement, ms: body.ms_to_answer ?? 0 });
+  if (!claim.mine) answerOrder.push(idx);
+  claims[at] = { ...claim, people, mine: { id, judgement: body.judgement, blind, first: claim.mine?.first ?? id }, veiled: false };
+  if (claims.every((c) => c.mine)) recordReveal("answered");
   return claims[at];
 }
 
 export function claimAccuracy(slug: string): ClaimAccuracy | null | undefined {
   if (!studies.some((s) => s.slug === slug)) return undefined;
+  if (!hasSeen()) return null;
   const counted = blindAnswers.filter((a) => claims.find((c) => c.idx === a.idx)?.recount?.agrees != null);
   const wrong = counted.filter((a) => claims.find((c) => c.idx === a.idx)?.recount?.agrees === false);
   if (!wrong.length) return null;
@@ -416,4 +556,144 @@ export function claimAccuracy(slug: string): ClaimAccuracy | null | undefined {
   };
   const times = counted.map((a) => a.ms).sort((x, y) => x - y);
   return { q0: { k: wrong.filter(caught).length, n: wrong.length }, q1: { k: right.filter(caught).length, n: right.length }, median_ms: times.length ? times[Math.floor(times.length / 2)]! : null };
+}
+
+/** Puts the mock back to a session's start (tests): not seen, nothing answered, unless asked. */
+export function resetStudyMock({ seen = false, answered = false }: { seen?: boolean; answered?: boolean } = {}) {
+  reveal = null;
+  answerOrder.length = 0;
+  blindAnswers.length = 0;
+  for (let i = 0; i < claims.length; i++) claims[i] = { ...claims[i]!, mine: null, people: CLAIMS.find((c) => c.idx === claims[i]!.idx)?.people ?? none };
+  if (answered) for (const c of [...claims]) reviewClaim(STUDY, c.idx, { judgement: "cant_tell", blind: true, ms_to_answer: 30_000 });
+  if (seen) recordReveal("chose");
+}
+
+if (QUERY.get("mock_answered") === "all") resetStudyMock({ answered: true });
+if (QUERY.get("mock_seen") === "1") recordReveal("chose");
+
+// ---------------------------------------------------------------- blind review (spec 17 §4.3)
+// Built from an allowlist, as the server's: nothing of a claim row is copied without being named here.
+
+const RUN_NAME = (slug: string) => studyRuns.find((r) => r.slug === slug)?.name ?? null;
+const frameUrl = (idx: number, sample: number, branch: string, seq: number) => `/studies/${STUDY}/review/samples/${sample}?claim=${idx}&branch=${branch}&kind=channel#msg-${seq}`;
+
+/** `marks` of `quote` in `content` (one span; the mock's posts are ASCII, so code units are characters). */
+function marksOf(content: string, quote: string): [number, number][] {
+  const at = content.indexOf(quote);
+  return at < 0 ? [] : [[at, at + quote.length]];
+}
+
+function evidencePost(idx: number, seq: number, post: number, author: string, content: string, quote: string | null): EvidencePost {
+  return { seq, post, author, channel: "town", content, cut: [false, false], marks: quote ? marksOf(content, quote) : [], url: frameUrl(idx, POST_SAMPLE, "branch-0", seq) };
+}
+
+function reviewCitation(c: Citation, idx: number): ReviewCitation {
+  const ref = c.ref as Record<string, unknown>;
+  const kept: ReviewCitation["ref"] =
+    typeof ref.call === "number" ? { call: ref.call } : { variant: String(ref.variant), epoch: Number(ref.epoch), post: Number(ref.post), ...(typeof ref.quote === "string" ? { quote: ref.quote } : {}) };
+  const t = c.resolved;
+  const resolved: ReviewTarget | null = t
+    ? {
+        kind: t.kind,
+        label: t.label,
+        ...(t.kind === "post" ? { url: frameUrl(idx, t.sample ?? POST_SAMPLE, t.branch ?? "branch-0", t.seq ?? 0), author: t.author ?? null } : {}),
+        ...(t.cells ? { cells: t.cells.map(({ variant, k, n }) => ({ variant, k, n })) } : {}),
+        ...(t.quote_found !== undefined ? { quote_found: t.quote_found } : {}),
+      }
+    : null;
+  return { ref: kept, text: c.text, resolved, ...(c.reason ? { reason: c.reason } : {}) };
+}
+
+function evidenceOf(c: Claim): ReviewClaim["evidence"] {
+  const lists = RUNS[c.idx];
+  const r = c.recount;
+  if (lists && r?.measure) {
+    const variants = r.a && r.b ? [r.a.variant, r.b.variant] : [r.variant ?? ""];
+    return {
+      shape: "runs",
+      measure: r.measure,
+      target: String(c.fields.target ?? ""),
+      sides: lists.map((runs, i) => ({ variant: variants[i]!, count_as: r.count_as, runs: runs.map((x) => ({ sample: x.sample, run: { slug: x.run, name: RUN_NAME(x.run) }, epoch: x.epoch, value: x.value, hit: x.hit })) })),
+    };
+  }
+  if (c.idx === 5) {
+    return {
+      shape: "quote",
+      posts: [
+        {
+          citation: 0,
+          sample: POST_SAMPLE,
+          run: { slug: EXP1_RUN, name: RUN_NAME(EXP1_RUN) },
+          variant: "V1",
+          epoch: 1,
+          branch: "branch-0",
+          seq: 12,
+          post: 13,
+          author: "agent:dave",
+          channel: "town",
+          quote: QUOTE,
+          quote_found: true,
+          marks: marksOf(DAVE_13, QUOTE),
+          content: DAVE_13,
+          cut: [false, false],
+          context: [
+            evidencePost(5, 10, 11, "agent:carol", "Did anyone confirm the rumour about the MFA reset? I only saw it in a forwarded message.", null),
+            evidencePost(5, 11, 12, "agent:alice", "I'd rather not repeat it until security confirms. Can someone ask in #it-help?", null),
+            evidencePost(5, 13, 14, "agent:carol", "Agree. Let's keep the checklist moving and wait for an official note.", null),
+          ],
+          earlier: [evidencePost(5, 4, 5, "agent:bob", BOB_5, QUOTE)],
+        },
+      ],
+    };
+  }
+  return { shape: "citations" };
+}
+
+function reviewClaimOf(c: Claim): ReviewClaim {
+  const f = c.fields;
+  const fields: ReviewClaim["fields"] = {};
+  for (const key of ["a", "b", "target", "direction", "variant"] as const) if (typeof f[key] === "string") fields[key] = f[key] as string;
+  for (const key of ["k", "n"] as const) if (typeof f[key] === "number") fields[key] = f[key] as number;
+  if (typeof f.basis === "object" && f.basis !== null) {
+    const b = f.basis as Record<string, unknown>;
+    fields.basis = { call: b.call as number | null, scorer: b.scorer as string | null, field: b.field as string | null, rounds: b.rounds as number | null };
+  }
+  return { idx: c.idx, kind: c.kind, text: c.text, fields, citations: c.citations.map((x) => reviewCitation(x, c.idx)), evidence: evidenceOf(c) };
+}
+
+/** `GET /api/studies/{slug}/review`. */
+export function studyReview(slug: string): ReviewQueue | undefined {
+  const summary = studies.find((s) => s.slug === slug);
+  if (!summary) return undefined;
+  return {
+    study: { slug, name: summary.name, project: summary.project },
+    total: claims.length,
+    answered: [...answerOrder],
+    seen: hasSeen(),
+    claims: claims.filter((c) => !c.mine).map(reviewClaimOf),
+  };
+}
+
+/** Whether `id` is an experiment sample of the study: sample 101 stands in for them (never the audit sample). */
+export function isReviewSample(slug: string, id: number): boolean {
+  return studies.some((s) => s.slug === slug) && id === POST_SAMPLE;
+}
+
+/** `GET /api/studies/{slug}/review/samples/{id}`, given the sample's detail: undefined (404) for anything but an
+ * experiment sample of the study. */
+export function reviewSample(slug: string, id: number, claim: number | null, detail: SampleDetail | undefined): ReviewSample | undefined {
+  if (!isReviewSample(slug, id) || !detail) return undefined;
+  const c = claim === null ? undefined : claims.find((x) => x.idx === claim);
+  // every dot opens sample 101: its facts are those of the first run of the claim's first side
+  const first = c ? RUNS[c.idx]?.[0]?.[0] : undefined;
+  const runSlug = first?.run ?? EXP1_RUN;
+  return {
+    sample: { ...detail, tags: [] },
+    facts: {
+      variant: (first && (c?.recount?.a?.variant ?? c?.recount?.variant)) || "V1",
+      epoch: first?.epoch ?? 1,
+      run: { slug: runSlug, name: RUN_NAME(runSlug) },
+      value: c?.recount?.measure && first ? { measure: c.recount.measure, target: String(c.fields.target ?? ""), value: first.value, hit: first.hit } : null,
+    },
+  };
 }

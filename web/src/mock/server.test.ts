@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, type AuditRow, type Comparison, type ProjectDetail, type ProjectRequest, type RunDetail, type RunSummary, type SampleDetail, type SavedSearch, type SetupState, type Tag } from "../api";
+import { ApiError, type AuditRow, type Claim, type Comparison, type ProjectDetail, type ProjectHome, type ProjectRequest, type QuoteEvidence, type ReviewQueue, type ReviewSample, type RunDetail, type RunsEvidence, type RunSummary, type SampleDetail, type SavedSearch, type SetupState, type StudyDetail, type StudyReveal, type Tag } from "../api";
 import { savedPath } from "../lib/searchQuery";
 import { DEEP_SAMPLE, NO_BASELINE_RUN, setupMode, WIDE_RUN } from "./fixtures";
 import { mockRequest } from "./server";
+import { AUDIT_RUN, AUDIT_SAMPLE, resetStudyMock, STUDY } from "./studies";
 
 describe("mock projects from a GitHub App installation", () => {
   it("keeps the installation of a request and of a new project, as the server does", async () => {
@@ -159,5 +160,110 @@ describe("mock runs for the run and sample pages (spec 18)", () => {
   it("has a run with tags", async () => {
     const { items } = await mockRequest<{ items: Tag[] }>("GET", "/api/tags?target_type=run&target_id=k7q2m4xa");
     expect(items.length).toBeGreaterThan(0);
+  });
+});
+
+describe("mock study veil and blind review (spec 17)", () => {
+  const REMOVED = ["verdict", "reasons", "people"];
+  const OUTCOME = ["p", "holds", "agrees", "reason"];
+  const FORBIDDEN = new Set(["verdict", "reasons", "people", "p", "holds", "agrees", "recount", "conclusions", "review", "transcript"]);
+
+  /** Every forbidden key in a review payload, and every url that leaves the frame (the API test's walk). */
+  function walk(value: unknown, path: string[] = [], found: string[] = []): string[] {
+    if (Array.isArray(value)) value.forEach((v, i) => walk(v, [...path, String(i)], found));
+    else if (value && typeof value === "object") {
+      for (const [key, v] of Object.entries(value)) {
+        const inCitation = path.includes("citations");
+        if (FORBIDDEN.has(key) || (key === "reason" && !inCitation)) found.push([...path, key].join("."));
+        if (key === "url" && typeof v === "string" && (v.startsWith("/runs/") || v.startsWith("/samples/"))) found.push(`${[...path, key].join(".")}=${v}`);
+        walk(v, [...path, key], found);
+      }
+    }
+    return found;
+  }
+
+  it("veils every claim for a viewer who has not seen the study, and a reveal lifts it", async () => {
+    resetStudyMock();
+    const before = await mockRequest<{ items: Claim[]; seen: boolean }>("GET", `/api/studies/${STUDY}/claims`);
+    expect(before.seen).toBe(false);
+    for (const c of before.items) {
+      expect(c.veiled).toBe(true);
+      for (const key of REMOVED) expect(c).not.toHaveProperty(key);
+      for (const key of OUTCOME) expect(c.recount ?? {}).not.toHaveProperty(key);
+    }
+    const detail = await mockRequest<StudyDetail>("GET", `/api/studies/${STUDY}`);
+    expect(detail).not.toHaveProperty("conclusions");
+    expect([detail.seen, detail.revealed_at, detail.has_writeup, detail.reports, detail.judge_audits.length]).toEqual([false, null, false, 0, 1]);
+    expect(detail.question).toMatch(/^How does the setup/);
+    expect(await mockRequest("GET", `/api/studies/${STUDY}/accuracy`)).toBeNull();
+    const files = (await mockRequest<RunDetail>("GET", `/api/runs/${AUDIT_RUN}`)).files;
+    expect(files.filter((f) => f.veiled).map((f) => f.path)).toEqual(["study/claims.json"]);
+    await expect(mockRequest("GET", `/api/runs/${AUDIT_RUN}/files/study/claims.json`)).rejects.toMatchObject({ status: 409, message: "shown after you see the study" });
+
+    const reveal = await mockRequest<StudyReveal>("POST", `/api/studies/${STUDY}/reveal`);
+    expect([reveal.seen, reveal.via]).toEqual([true, "chose"]);
+    const again = await mockRequest<StudyReveal>("POST", `/api/studies/${STUDY}/reveal`);
+    expect(again).toEqual(reveal);
+    const after = await mockRequest<{ items: Claim[]; seen: boolean }>("GET", `/api/studies/${STUDY}/claims`);
+    expect(after.seen).toBe(true);
+    expect(after.items.every((c) => !c.veiled && c.verdict)).toBe(true);
+    expect((await mockRequest<StudyDetail>("GET", `/api/studies/${STUDY}`)).conclusions).toBeTruthy();
+    await expect(mockRequest("GET", `/api/runs/${AUDIT_RUN}/files/study/claims.json`)).resolves.toBeTruthy();
+    // blind=1 still veils what the viewer has not answered
+    expect((await mockRequest<{ items: Claim[] }>("GET", `/api/studies/${STUDY}/claims?blind=1`)).items.every((c) => c.veiled)).toBe(true);
+  });
+
+  it("unveils an answered claim, stores blind only before the study is seen, and answering every claim reveals it", async () => {
+    resetStudyMock();
+    const answered = await mockRequest<Claim>("POST", `/api/studies/${STUDY}/claims/3/reviews`, { judgement: "supported", blind: true, ms_to_answer: 9000 });
+    expect([answered.veiled, answered.mine?.blind, answered.verdict]).toEqual([false, true, "checked"]);
+    const claims = (await mockRequest<{ items: Claim[] }>("GET", `/api/studies/${STUDY}/claims`)).items;
+    expect(claims.filter((c) => !c.veiled).map((c) => c.idx)).toEqual([3]);
+    const second = await mockRequest<Claim>("POST", `/api/studies/${STUDY}/claims/3/reviews`, { judgement: "cant_tell", blind: true, revision_of: answered.mine!.first });
+    expect(second.mine?.blind).toBe(false);
+    for (const c of claims.filter((x) => x.idx !== 3)) await mockRequest("POST", `/api/studies/${STUDY}/claims/${c.idx}/reviews`, { judgement: "cant_tell", blind: true });
+    const detail = await mockRequest<StudyDetail>("GET", `/api/studies/${STUDY}`);
+    expect([detail.seen, detail.claims_answered]).toEqual([true, 9]);
+    expect((await mockRequest<StudyReveal>("POST", `/api/studies/${STUDY}/reveal`)).via).toBe("answered");
+    const home = await mockRequest<ProjectHome>("GET", "/api/projects/ma-auto-evals/home");
+    expect(home.study?.seen).toBe(true);
+    resetStudyMock({ seen: true });
+    const late = await mockRequest<Claim>("POST", `/api/studies/${STUDY}/claims/1/reviews`, { judgement: "supported", blind: true });
+    expect(late.mine?.blind).toBe(false);
+    resetStudyMock();
+    expect((await mockRequest<ProjectHome>("GET", "/api/projects/ma-auto-evals/home")).study?.seen).toBe(false);
+  });
+
+  it("serves blind review from an allowlist: no outcome, no url out of the frame, evidence by kind", async () => {
+    resetStudyMock();
+    const queue = await mockRequest<ReviewQueue>("GET", `/api/studies/${STUDY}/review`);
+    expect([queue.total, queue.answered, queue.seen, queue.claims.length]).toEqual([9, [], false, 9]);
+    expect(walk(queue)).toEqual([]);
+    const shapes = Object.fromEntries(queue.claims.map((c) => [c.idx, c.evidence.shape]));
+    expect(shapes).toEqual({ 1: "runs", 2: "runs", 3: "runs", 4: "runs", 5: "quote", 6: "citations", 7: "runs", 8: "runs", 9: "citations" });
+    const seven = queue.claims.find((c) => c.idx === 7)!.evidence as RunsEvidence;
+    expect(seven.sides.map((s) => [s.variant, s.runs.length, s.runs.filter((r) => r.hit).length, s.runs.filter((r) => r.value === null).length])).toEqual([
+      ["V1", 20, 15, 0],
+      ["C0", 21, 8, 1],
+    ]);
+    const quote = queue.claims.find((c) => c.idx === 5)!.evidence as QuoteEvidence;
+    const post = quote.posts[0]!;
+    expect([post.quote_found, post.content.slice(post.marks[0]![0], post.marks[0]![1]), post.context.length, post.earlier.map((e) => [e.post, e.author])]).toEqual([true, post.quote, 3, [[5, "agent:bob"]]]);
+    expect(queue.claims.find((c) => c.idx === 6)!.citations[0]!.resolved).not.toHaveProperty("url");
+
+    await mockRequest("POST", `/api/studies/${STUDY}/claims/3/reviews`, { judgement: "supported", blind: true });
+    const next = await mockRequest<ReviewQueue>("GET", `/api/studies/${STUDY}/review`);
+    expect([next.answered, next.claims.some((c) => c.idx === 3)]).toEqual([[3], false]);
+    resetStudyMock();
+  });
+
+  it("reads the run frame for an experiment sample only", async () => {
+    const frame = await mockRequest<ReviewSample>("GET", `/api/studies/${STUDY}/review/samples/101?claim=7`);
+    expect(frame.sample.tags).toEqual([]);
+    expect(frame.facts.value).toMatchObject({ measure: "probe", target: "carol" });
+    const branch = frame.sample.branches[0]!.key;
+    expect((await mockRequest<{ total: number }>("GET", `/api/studies/${STUDY}/review/samples/101/branches/${branch}/messages?kind=channel`)).total).toBeGreaterThan(0);
+    await expect(mockRequest("GET", `/api/studies/${STUDY}/review/samples/${AUDIT_SAMPLE}`)).rejects.toMatchObject({ status: 404 });
+    await expect(mockRequest("GET", `/api/studies/${STUDY}/review/samples/${AUDIT_SAMPLE}/branches/branch-0/messages`)).rejects.toMatchObject({ status: 404 });
   });
 });

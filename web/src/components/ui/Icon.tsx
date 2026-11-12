@@ -54,7 +54,8 @@ export type IconName =
   | "orbit"
   | "panel-right"
   | "sidebar"
-  | "expand";
+  | "expand"
+  | "lock";
 
 /** A filled dot (for the dots of "more", "help" and the like): no stroke. */
 const Dot = ({ x, y, r = 1 }: { x: number; y: number; r?: number }) => <circle cx={x} cy={y} r={r} fill="currentColor" stroke="none" />;
@@ -223,6 +224,13 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   expand: <path d="M9.5 2.5h4v4M13.5 2.5L9.25 6.75M6.5 13.5h-4v-4M2.5 13.5l4.25-4.25" />,
+  // the study veil's padlock (spec 17)
+  lock: (
+    <>
+      <rect x="3.25" y="7.25" width="9.5" height="6.5" rx="1.25" />
+      <path d="M5.25 7.25V5a2.75 2.75 0 0 1 5.5 0v2.25" />
+    </>
+  ),
 };
 
 export const ICON_NAMES = Object.keys(PATHS) as IconName[];
