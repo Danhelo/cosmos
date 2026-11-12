@@ -45,6 +45,7 @@ HISTORY_CHARS = 2000
 MAX_PROGRESS = 200
 MAX_REPLY = 12_000
 MAX_NOTE = 500
+MAX_ID = 2**31 - 1
 
 
 FEATURES = ("steps", "stop", "asks")
@@ -190,7 +191,9 @@ def open_mention(db: Session, agent: Agent, mention_id: int) -> Mention:
     Read again: the hosted runner's session holds the mention from before its model call (sessions keep their
     rows across commits), and a mention answered, expired or released meanwhile (its agent disabled, another
     worker answering it) must not be answered a second time."""
-    mention = db.get(Mention, mention_id, with_for_update=True, populate_existing=True)
+    mention = None
+    if 0 < mention_id <= MAX_ID:  # a larger number is no row's id, and the database refuses to look for it
+        mention = db.get(Mention, mention_id, with_for_update=True, populate_existing=True)
     if mention is None or mention.agent_id != agent.id:
         raise HTTPException(404, "mention not found")
     if mention.status not in OPEN_STATUSES:

@@ -224,6 +224,14 @@ def test_another_agent_cannot_use_up_a_mentions_step_rate(team: Team, monkeypatc
     assert steps.RATE._buckets.keys() == {mention_id}
 
 
+def test_a_mention_id_no_row_can_have_is_not_found(team: Team):
+    agent, _ = woken(team)
+    for mention_id in (2**31, 10**30):
+        assert post_steps(agent, mention_id, step("call-1")).status_code == 404
+        gone = agent.post(f"/api/agent/mentions/{mention_id}/progress", json={"text": "Reading"})
+        assert gone.status_code == 404
+
+
 def test_a_finished_or_stopped_mention_is_409_with_its_status(team: Team):
     agent, mention_id = woken(team)
     assert agent.post(f"/api/agent/mentions/{mention_id}/ack", json={"note": "not for me"}).status_code == 200
