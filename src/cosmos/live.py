@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -31,9 +32,16 @@ STREAM_IDLE = timedelta(days=1)
 """A stream row with no events left is deleted once it has not moved for this long."""
 
 
-class Refused(Exception):
+class Refused(HTTPException):
     """A batch `emit` would not write: an unknown kind, an event over the kind's size, a secret (named by its
-    pattern, never the match) or bad writer seqs. The HTTP layer answers 422 with `str(error)`."""
+    pattern, never the match) or bad writer seqs. Raised inside a request, it is answered 422 with its
+    detail."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(422, detail)
+
+    def __str__(self) -> str:
+        return self.detail
 
 
 @dataclass(frozen=True)

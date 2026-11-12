@@ -79,6 +79,7 @@ def test_every_batch_is_scanned_and_a_secret_refuses_all_of_it(db: Session, test
         with pytest.raises(live.Refused) as refused:
             live.emit(db, kind, "s", [{"ok": 1}, {"label": f"key {FAKE_KEY}"}], scope=SCOPE)
         assert "sk-ant-" in str(refused.value) and FAKE_KEY not in str(refused.value)
+        assert refused.value.status_code == 422 and refused.value.detail == str(refused.value)
     db.commit()
     assert db.scalar(select(func.count()).select_from(LiveStream)) == 0
     assert db.scalar(select(func.count()).select_from(LiveEvent)) == 0
