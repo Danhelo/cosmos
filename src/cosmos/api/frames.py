@@ -25,6 +25,7 @@ from cosmos import page_style
 from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
 from cosmos.api.runs import file_response
 from cosmos.api.shared import SharedLink
+from cosmos.auth import ensure_access
 from cosmos.config import Settings
 from cosmos.models import Blob, Run, RunFile, ShareLink, User
 from cosmos.projects import Caller, load_caller, project_settings
@@ -110,11 +111,17 @@ def shared_run_frame(
 
 
 def _token_caller(db: Session, settings: Settings, frame: frames.FrameToken) -> Caller | None:
-    """Who the token was minted for, as they stand now: the user while they are enabled, or the share link
-    while it opens; None otherwise."""
+    """Who the token was minted for, as they stand now: the user while they are enabled and their access
+    holds (`cosmos.auth.ensure_access`), or the share link while it opens; None otherwise."""
     if frame.user_id is not None:
         user = db.get(User, frame.user_id)
         if user is None or user.disabled:
+            return None
+        try:
+            # as a request of theirs would: a membership through a linked repo is checked again every
+            # ACCESS_CHECK_MINUTES, so the URL stops once they lost the repo, even if they never come back
+            ensure_access(db, settings, user)
+        except HTTPException:
             return None
         return load_caller(db, settings, user)
     if frame.link_id is not None:
@@ -144,9 +151,11 @@ def frame_file(
     if frame.expired(datetime.now(UTC)):
         headers = {**FRAME_HEADERS, "Content-Security-Policy": EXPIRED_CSP}
         return HTMLResponse(EXPIRED_PAGE, status_code=410, headers=headers)
+    caller = _token_caller(db, settings, frame)
     run = db.scalar(select(Run).where(Run.id == frame.run_id).options(joinedload(Run.project)))
     if (
-        run is None
+        caller is None
+        or run is None
         or run.deleted_at is not None
         or run.project_id != frame.project_id
         or run.project.deleted_at is not None
@@ -158,12 +167,9 @@ def frame_file(
         .join(Blob, Blob.sha256 == RunFile.sha256)
         .where(RunFile.run_id == run.id, RunFile.path == path)
     ).first()
-    if row is None or row[0] not in FRAME_KINDS:
+    if row is None or row[0] not in FRAME_KINDS or not reaches_report_file(db, caller, run, row[0]):
         raise HTTPException(404, NOT_FOUND)
     kind, blob = row
-    caller = _token_caller(db, settings, frame)
-    if caller is None or not reaches_report_file(db, caller, run, kind):
-        raise HTTPException(404, NOT_FOUND)
     images = f"{request.url.scheme}://{request.url.netloc}/api/frames/{token}/"
     csp = FRAME_CSP if project_settings(run.project).reports.scripts else FRAME_CSP_STATIC
     response = file_response(db, store, path, kind, blob, report_csp=csp.format(images=images))

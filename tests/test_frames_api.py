@@ -15,10 +15,13 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 from support import images
 
+from cosmos import projects
 from cosmos.api.frames import FRAME_HEADERS
 from cosmos.api.runs import REPORT_CSP, REPORT_CSP_STATIC
+from cosmos.auth import encrypt_token, utcnow
 from cosmos.config import Settings
-from cosmos.models import ProjectMember, Run, User
+from cosmos.models import ProjectMember, ProjectRepo, Run, User
+from cosmos.projects import RepoAccess
 from cosmos.reports import frames
 
 REPORT = b"<!doctype html><title>report</title><img src='figures/a.png'><script>document.title='ran'</script>"
@@ -208,6 +211,49 @@ def test_minting_user_removed_or_disabled(
     db.execute(delete(ProjectMember).where(ProjectMember.user_id == vera.id))
     db.commit()
     assert client.get(url).status_code == 404
+
+
+def test_minting_user_lost_the_repo(
+    slug: str,
+    viewer_client: TestClient,
+    client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A membership through a linked repo is checked again every ACCESS_CHECK_MINUTES before a request shows
+    anything; a frame request does the same for its minting user, who may never ask cosmos again."""
+    asked: list[str] = []
+
+    def github(settings: Settings, token: str, links) -> dict[int, RepoAccess]:
+        asked.append(token)
+        return {1: RepoAccess("org/repo")} if still_reads else {}
+
+    monkeypatch.setattr(projects, "check_repos", github)
+    url = mint(viewer_client, slug)["url"]
+    vera = db.scalar(select(User).where(User.login == "vera"))
+    db.add(ProjectRepo(project_id=1, full_name="org/repo"))
+    db.execute(update(ProjectMember).where(ProjectMember.user_id == vera.id).values(source="repo"))
+    vera.gh_token_enc = encrypt_token(settings, "gho_fake_token")
+    vera.access_checked_at = utcnow()
+    db.commit()
+    still_reads = True
+    assert client.get(url).status_code == 200 and asked == []  # checked just now: GitHub is not asked
+
+    def an_hour_passes() -> None:
+        db.execute(
+            update(User).where(User.id == vera.id).values(access_checked_at=utcnow() - timedelta(hours=2))
+        )
+        db.commit()
+
+    an_hour_passes()
+    assert client.get(url).status_code == 200 and asked == ["gho_fake_token"]
+    assert client.get(f"{folder(url)}/figures/a.png").status_code == 200 and len(asked) == 1  # fresh again
+    an_hour_passes()
+    still_reads = False
+    assert client.get(url).status_code == 404 and len(asked) == 2
+    assert client.get(f"{folder(url)}/figures/a.png").status_code == 404
+    assert db.get(ProjectMember, (1, vera.id)) is None
 
 
 def test_share_link_frames(
