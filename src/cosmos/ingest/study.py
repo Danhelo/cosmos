@@ -4,7 +4,10 @@
 Pure, like the rest of `cosmos.ingest`. `study_ref` reads `manifest.study`; `parse_study` reads the audit run's
 files by name. A missing or malformed file becomes a warning naming it, kept per section so the study page
 can show it in place of that section; nothing here raises. A problem with one row of a file it could read
-(a claim, a proposed variant) is a warning naming the row, in `row_warnings` by section.
+(a claim, a proposed variant) is a warning naming the row, in `row_warnings` by section. Two files are read
+when they are there (spec 16 §4.6): `writeup.json` (the write-up's harness part: `final`, `body_line`, `facts`,
+`embeds`, `missing`) and `figures.json` (each comparison figure and the numbers it was drawn from); a malformed
+one is a warning, and the write-up shows without its split or twins.
 
 `claims.json` (spec 12 §12.2) is read into `claims`: each claim's kind, words, the kind's fields, L2's
 verdict and reasons, and its citations, from `citations` when the claim has that field and from `evidence`
@@ -41,7 +44,10 @@ MAX_TEXT = 100_000
 OBJECT_FILES = ("ledger", "brief")
 LIST_FILES = ("claims", "decisions", "proposed", "launches")
 REQUIRED = ("claims", "ledger", "brief", "decisions", "proposed", "launches")
-OPTIONAL = ("review",)
+OPTIONAL = ("review", "writeup", "figures")
+"""`writeup` and `figures` (spec 16 §4.6): the write-up's harness part and its comparison figures' numbers."""
+MAX_FIGURES = 400
+"""Entries kept of `figures.json`: an audit uploads at most 400 images."""
 CALL = re.compile(r"^\s*\[call ([0-9]{1,9})\]")
 RAN = re.compile(r"\bRan (exp-[0-9]{1,6})\b")
 RUN_SLUG = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -222,6 +228,10 @@ def parse_study(root: Path, samples: list[ParsedSample], warnings: list[str]) ->
             value = _proposed_rows(value, where, rows)
         if name == "claims":
             value = [_claim(i, claim, f"{where}: claim {i}", rows) for i, claim in enumerate(value, 1)]
+        if name == "writeup":
+            value = _writeup(value)
+        if name == "figures":
+            value = value[:MAX_FIGURES]
         if rows:
             data["row_warnings"][name] = rows
             warnings.extend(rows)
@@ -326,7 +336,36 @@ def _proposed_rows(rows: list[dict[str, Any]], where: str, warnings: list[str]) 
     return kept
 
 
+def _writeup(value: dict[str, Any]) -> dict[str, Any]:
+    """`writeup.json` as the write-up reads it: `final`, `body_line`, the facts as text, and the image paths it
+    embeds and those that are not files; anything of another shape is left out."""
+    facts = value.get("facts") if isinstance(value.get("facts"), list) else []
+    return {
+        "final": value["final"] if isinstance(value.get("final"), bool) else None,
+        "body_line": value["body_line"],
+        "facts": [
+            {"name": str(f.get("name"))[:MAX_ID], "value": str(f.get("value"))[:MAX_REASON]}
+            for f in facts[:100]
+            if isinstance(f, dict) and _scalar(f.get("name")) and _scalar(f.get("value"))
+        ],
+        "embeds": [p for p in value.get("embeds") or [] if isinstance(p, str)][:MAX_FIGURES]
+        if isinstance(value.get("embeds"), list)
+        else [],
+        "missing": [p for p in value.get("missing") or [] if isinstance(p, str)][:MAX_FIGURES]
+        if isinstance(value.get("missing"), list)
+        else [],
+    }
+
+
 def _shape(name: str, value: Any) -> str | None:
+    if name == "writeup" and (not isinstance(value, dict) or not _whole(value.get("body_line"))):
+        return "must be an object with body_line a whole number"
+    if name == "figures":
+        if not isinstance(value, list):
+            return "must be a JSON array"
+        bad = next((i for i, item in enumerate(value, 1) if not isinstance(item, dict)), None)
+        if bad is not None:
+            return f"item {bad} is not an object"
     if name in OBJECT_FILES and not isinstance(value, dict):
         return "must be a JSON object"
     if name == "brief" and not isinstance(value.get("text"), str):
