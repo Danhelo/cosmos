@@ -3,7 +3,7 @@ import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type SearchHit, type SearchQuery, type SearchResult } from "../api";
 import { AuthorChip } from "../components/Badges";
 import { Async } from "../components/States";
-import { Button, ButtonLink, DisclosureIcon, EmptyState, FacetList, FilterBar, FilterChip, PageHeader, Select, usePhone, type ActiveFilter, type Facet } from "../components/ui";
+import { Button, ButtonLink, DisclosureIcon, EmptyState, FacetList, FilterBar, FilterChip, PageHeader, Select, useArrival, usePhone, type ActiveFilter, type Facet } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { plural } from "../lib/format";
 import { headlineParts, highlightParts, snippet, type Part } from "../lib/highlight";
@@ -207,9 +207,11 @@ function MessageSearch({ project }: { project: string }) {
   const interventions = projectPath(project, `/interventions?${eventParams({ mode: "events", q: query.q, run: query.run, scenario: query.scenario, condition: query.condition }).toString()}`);
   const result = results.data;
   const total = result?.total ?? hits.length;
+  // the hits fade in once per query; a refetch for a filter keeps them still
+  const arrive = useArrival(results.data !== undefined && !results.loading, q);
 
   return (
-    <div className="page page-split">
+    <div className="page page-split search-page">
       {phone ? null : (
         <aside className="sidebar search-rail" aria-label="Author, messages and saved searches">
           <FacetList label="Author" facets={authorFacets} value={query.author ?? "any"} onPick={setAuthor} />
@@ -253,36 +255,38 @@ function MessageSearch({ project }: { project: string }) {
             Full-text, websearch syntax: quotes for phrases, a leading minus to exclude. It reads what the agents and the auditor wrote; include the system and user messages with the chip. Save a search to hear about new runs with hits.
           </EmptyState>
         ) : (
-          <Async state={results} rows={6}>
-            {(found) =>
-              found.items.length ? (
-                <>
-                  {total > found.items.length ? (
-                    <p className="small muted search-more" role="status">
-                      {total.toLocaleString()} messages match; these are the best {found.items.length}. {narrowed ? "Add more words to narrow it down." : "Add more words, or narrow it with the filters, to see the rest."}
-                    </p>
-                  ) : null}
-                  <ol className="search-results">
-                    {sameText(found.items).map((group) => (
-                      <HitGroup key={`${group[0]!.sample_id}-${group[0]!.branch_key}-${group[0]!.message.id}`} hits={group} q={words} />
-                    ))}
-                  </ol>
-                </>
-              ) : (
-                <EmptyState
-                  icon="search"
-                  title={narrowed ? `No messages match “${q}” with these filters.` : `No messages match “${q}”.`}
-                  action={
-                    query.author === DEFAULT_AUTHOR ? (
-                      <Button size="sm" onClick={() => setAuthor("any")}>
-                        Include system and user messages
-                      </Button>
-                    ) : undefined
-                  }
-                />
-              )
-            }
-          </Async>
+          <div className={arrive}>
+            <Async state={results} rows={6}>
+              {(found) =>
+                found.items.length ? (
+                  <>
+                    {total > found.items.length ? (
+                      <p className="small muted search-more" role="status">
+                        {total.toLocaleString()} messages match; these are the best {found.items.length}. {narrowed ? "Add more words to narrow it down." : "Add more words, or narrow it with the filters, to see the rest."}
+                      </p>
+                    ) : null}
+                    <ol className="search-results">
+                      {sameText(found.items).map((group) => (
+                        <HitGroup key={`${group[0]!.sample_id}-${group[0]!.branch_key}-${group[0]!.message.id}`} hits={group} q={words} />
+                      ))}
+                    </ol>
+                  </>
+                ) : (
+                  <EmptyState
+                    drawing="nomatch"
+                    title={`No messages match “${q}”`}
+                    action={
+                      query.author === DEFAULT_AUTHOR ? (
+                        <Button size="sm" onClick={() => setAuthor("any")}>
+                          Include system and user messages
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                )
+              }
+            </Async>
+          </div>
         )}
       </section>
     </div>
