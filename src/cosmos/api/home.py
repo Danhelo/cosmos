@@ -276,8 +276,11 @@ def find(
     if len(q) > FIND_MAX:
         raise HTTPException(422, f"q may be at most {FIND_MAX} characters")
     found: dict[str, list[dict[str, Any]]] = {group: [] for group in FIND_LIMITS}
-    if len(q) < FIND_MIN:
+    # Stored text holds no NUL (the loader replaces it) and a Postgres text value cannot carry one.
+    if len(q) < FIND_MIN or "\x00" in q:
         return found
+    if run is not None and "\x00" in run:
+        run = None
     contains, prefix = f"%{_escape(q)}%", f"{_escape(q)}%"
 
     def like(column: Any, pattern: str = contains) -> Any:
@@ -309,7 +312,7 @@ def find(
         for run_slug, name, status, samples in runs
     ]
 
-    number = int(q) if q.isdigit() and int(q) <= MAX_ID else None
+    number = int(q) if q.isascii() and q.isdigit() and int(q) <= MAX_ID else None
     matches = [like(Sample.sample_id), like(Sample.scenario), like(Sample.condition)]
     order = [_first(Run.slug == run)] if run else []
     if number is not None:

@@ -62,6 +62,15 @@ def test_short_long_and_blank_queries(viewer_client):
     assert response.status_code == 422
 
 
+def test_digits_beyond_ascii_and_nul_find_safely(viewer_client, db):
+    run = add_run(db, name="a²b")
+    add_sample(db, run, scenario="x²²")
+    found = find(viewer_client, "²²")
+    assert [s["scenario"] for s in found["samples"]] == ["x²²"]
+    assert find(viewer_client, "a\x00b") == EMPTY
+    assert [r["slug"] for r in find(viewer_client, "a²", run="r\x00")["runs"]] == [run.slug]
+
+
 def test_studies(viewer_client, db, make_project):
     older = add_study(db, "Rumor spread", at=T0)
     newer = add_study(db, "Spread of a rumor", at=T0 + timedelta(days=1))
