@@ -103,6 +103,8 @@ function runSummary(partial: Partial<RunSummary> & Pick<RunSummary, "slug">): Ru
     url: `http://localhost:8000/runs/${partial.slug}`,
     layout: "mae",
     source: { via: "cli" },
+    live: null,
+    partial: false,
     ...partial,
     adapters: partial.samples === 0 ? {} : { orbit: partial.samples ?? 18, orbit_audit: Math.round(((partial.samples ?? 18) * 2) / 3), agents: partial.samples ?? 18 },
   };
@@ -151,6 +153,34 @@ export const runs: RunSummary[] = [
   runSummary({ project: RED, slug: "r8d2v5np", name: "rumour relay probes", pr: 7, sha: c(6).sha, short_sha: c(6).short_sha, branch: c(6).branch, created_at: ago(3), ready_at: ago(2.9), scenarios: ["mfa_rumor"], samples: 6, interventions: { applied: 4, rejected: 2 }, bytes: 7_800_000, uploader: "wlanderson0" }),
   runSummary({ project: RED, slug: "h3x9w1cs", name: "relay baseline", pr: 7, sha: c(6).sha, short_sha: c(6).short_sha, branch: c(6).branch, created_at: ago(4), ready_at: ago(3.9), pinned: true, scenarios: ["mfa_rumor"], conditions: ["baseline"], samples: 2, bytes: 2_100_000, uploader: "wlanderson0" }),
 ];
+
+/** A live run (spec 21) as the API shows one: `running`, 7 of 18 samples done. Not in `runs` yet: the pages
+ * that show live runs, and the scripted mock run that advances on a timer, come with spec 21's web package. */
+export const liveRun: RunSummary = runSummary({
+  slug: "l7v3k9qz",
+  name: "release_pressure live",
+  status: "running",
+  pr: 24,
+  sha: c(1).sha,
+  short_sha: c(1).short_sha,
+  branch: c(1).branch,
+  created_at: ago(0.2),
+  ready_at: null,
+  samples: 0,
+  scenarios: [],
+  conditions: [],
+  bytes: 0,
+  live: {
+    opened_at: ago(0.2),
+    ended_at: null,
+    end_state: null,
+    last_event_at: ago(0.01),
+    samples_total: 18,
+    client: { inspect: "0.3.286", plugin: "2.0.0" },
+    stream: "on",
+    counts: { total: 18, running: 2, done: 7, error: 0, dropped: 0 },
+  },
+});
 
 // ---------------------------------------------------------------- samples of the rich run
 
@@ -819,6 +849,7 @@ const projectSettings = (repo_role: ProjectSettings["repo_role"] = "viewer", sha
   sharing: { enabled: sharing, max_days: 30 },
   notify_webhook_url: null,
   agents: { on_run_ready: null },
+  live: { visible_to_agents: false },
 });
 
 export const projects: MockProject[] = [

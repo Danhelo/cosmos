@@ -467,7 +467,7 @@ function createProject(body: ProjectCreate & { quota_bytes?: number | null }, ad
     name: body.name.trim(),
     description: (body.description ?? "").trim(),
     repos: repos.map(link),
-    settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null, grid: null, health: null, feedback_share_slug: false, notify_webhook_url: null, agents: { on_run_ready: null } },
+    settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null, grid: null, health: null, feedback_share_slug: false, notify_webhook_url: null, agents: { on_run_ready: null }, live: { visible_to_agents: false } },
     quota_bytes: body.quota_bytes ?? null,
     created_at: now(),
   };

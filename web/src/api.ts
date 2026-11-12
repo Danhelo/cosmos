@@ -2,7 +2,26 @@
 import { recordApiError } from "./lib/feedback";
 import { noteRunProject, noteRunUnread, noteSampleProject } from "./lib/scope";
 
-export type RunStatus = "uploading" | "queued" | "parsing" | "ready" | "failed";
+/** `running`: a live run (spec 21), before the upload of its files takes it over. */
+export type RunStatus = "running" | "uploading" | "queued" | "parsing" | "ready" | "failed";
+/** A provisional sample of a live run; null once the sample is parsed from the run's files. */
+export type SampleLiveState = "running" | "done" | "error";
+
+/** `RunSummary.live`: what cosmos knows of a live run's stream (spec 21 §3.1). */
+export interface RunLive {
+  opened_at: string;
+  ended_at: string | null;
+  /** What the sender said at the end; null until then. */
+  end_state: "finished" | "cancelled" | "error" | null;
+  last_event_at: string | null;
+  /** How many samples the run will have, when the sender knows; null otherwise. */
+  samples_total: number | null;
+  client: { inspect: string | null; plugin: string | null };
+  /** `stalled`: nothing arrived for COSMOS_LIVE_STALL_MINUTES; `off`: an upload took the run over. */
+  stream: "on" | "off" | "stalled";
+  /** The samples the sender announced, by state (`total` counts those not started when it is known). */
+  counts: { total: number; running: number; done: number; error: number; dropped: number } | null;
+}
 /** A member's role in one project. */
 export type Role = "viewer" | "uploader" | "admin";
 /** The server-wide role: site admins see every project and the admin pages. */
@@ -165,6 +184,8 @@ export interface ProjectSettings {
   notify_webhook_url?: string | null;
   /** `on_run_ready`: the agent asked to check each new run (auto-triage), by handle. */
   agents?: { on_run_ready: string | null };
+  /** Agents, MCP clients and OAuth apps see a live run before it is ready (share links never do). */
+  live?: { visible_to_agents: boolean };
 }
 
 export interface SharingSettings {
@@ -295,6 +316,10 @@ export interface RunSummary {
   tags?: string[];
   /** The L2 study the run belongs to (spec 12 §12.1), or null. */
   study?: RunStudy | null;
+  /** A live run's stream (spec 21); null for a run that never streamed. Kept once it is ready. */
+  live?: RunLive | null;
+  /** A stalled live run closed without an upload: it keeps what arrived. */
+  partial?: boolean;
 }
 
 /** `RunSummary.study`: the study a run is part of, and how. */
@@ -738,6 +763,8 @@ export interface SampleSummary {
   agent_values?: Record<string, ResultValue>;
   /** The tags on the sample itself (each once, A to Z). */
   tags?: string[];
+  /** Set while the sample is a provisional parse of a live run; null once parsed from the files. */
+  live_state?: SampleLiveState | null;
 }
 
 /** RunSummary with `samples` (a count there) replaced by the sample list. */
