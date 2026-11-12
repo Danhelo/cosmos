@@ -21,8 +21,8 @@ TEMPLATES = ("triage", "explain", "diff", "judge")
 MAX_WORDS = 300
 MAX_LABEL = 200
 MAX_LINK = 1000
-"""Characters of an ask's context label (a run's or a study's name, as uploaded) and of its page's address
-kept in the prompt."""
+"""Characters of an ask's context label (a run's or a study's name, as uploaded), of a branch's key (the
+uploaded log's) and of an ask's page's address kept in the prompt."""
 
 RULES = f"""\
 You are @{{handle}}, an agent in the cosmos project "{{project}}", run by {{owner}}. cosmos shares eval runs
@@ -104,15 +104,16 @@ def _who(author: dict[str, Any] | None) -> str:
 def _anchor(item: dict[str, Any]) -> str:
     thread = item.get("thread") or {}
     kind = thread.get("target_type")
+    branch = _inline(item.get("branch"), MAX_LABEL)  # a branch's key is the uploaded log's
     where = {
         "run": f"run {item.get('run')}",
         "sample": f"sample {item.get('sample')} of run {item.get('run')}",
-        "branch": f"branch {item.get('branch')} of sample {item.get('sample')} (run {item.get('run')})",
-        "message": f"message #{item.get('seq')} of branch {item.get('branch')}, sample {item.get('sample')} "
+        "branch": f"branch {branch} of sample {item.get('sample')} (run {item.get('run')})",
+        "message": f"message #{item.get('seq')} of branch {branch}, sample {item.get('sample')} "
         f"(run {item.get('run')})",
-        "range": f"messages #{item.get('seq')} to #{item.get('seq_to')} of branch {item.get('branch')}, sample "
+        "range": f"messages #{item.get('seq')} to #{item.get('seq_to')} of branch {branch}, sample "
         f"{item.get('sample')} (run {item.get('run')}); the comment is about those messages together",
-    }.get(kind, f"{kind} {thread.get('target_id')}")
+    }.get(kind, f"{kind} {_inline(thread.get('target_id'), MAX_LABEL)}")
     return f"{where}: {thread.get('url')}"
 
 
