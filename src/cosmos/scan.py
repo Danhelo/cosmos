@@ -58,6 +58,8 @@ SECRET_PATTERNS: dict[str, bytes] = {
     # agent tokens `cosa_<prefix8>_<secret32>` and webhook signing secrets `cosw_` (cosmos.agents.service).
     "cosa_": starts_word(b"cosa_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
     "cosw_": starts_word(b"cosw_") + rb"[a-z0-9]{40}",
+    # live run keys `cosk_<prefix8>_<secret32>` (cosmos.live_runs, docs/specs/21-live-runs.md).
+    "cosk_": starts_word(b"cosk_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
 }
 _COMPILED = [(label, re.compile(pattern)) for label, pattern in SECRET_PATTERNS.items()]
 
