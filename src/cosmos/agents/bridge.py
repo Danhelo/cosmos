@@ -109,9 +109,12 @@ def scrubbed(note: str, label: str) -> str:
 
 
 def first_line(text: str, limit: int = 300) -> str:
+    """The first line of `text` that says something, cut to `limit` characters. A line that looks like it
+    holds a secret is not cut: the cut could leave all but the end of the secret, which the scan a note gets
+    before it is sent or printed (`_finish`) would then miss."""
     for line in text.splitlines():
-        if line.strip():
-            return line.strip()[:limit]
+        if line := line.strip():
+            return line if scan_note(line) is not None else line[:limit]
     return ""
 
 
@@ -316,6 +319,8 @@ INTERPRETERS = frozenset(
     {"python", "python3", "node", "bash", "sh", "zsh", "ruby", "perl", "deno", "bun", "uv"}
 )
 SHELLS = frozenset({"bash", "sh", "zsh"})
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+"""A variable a shell command sets before its program (`KEY=value program`)."""
 
 
 def command_name(argv: list[str]) -> str:
@@ -335,7 +340,7 @@ def _json(line: str) -> dict[str, Any] | None:
         return None
     try:
         value = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):  # not JSON, or nested deeper than Python reads
         return None
     return value if isinstance(value, dict) else None
 
@@ -540,6 +545,8 @@ class Codex(ProcessRunner):
             argv = _argv(item.get("command"))
             if len(argv) > 2 and Path(argv[0]).name in SHELLS and argv[1] in ("-c", "-lc"):
                 argv = _argv(argv[2])  # Codex wraps commands in `bash -lc '<command>'`
+            while argv and ASSIGNMENT.match(argv[0]):  # its value is input, like the arguments
+                argv = argv[1:]
             return command_name(argv) or "command"
         return None
 
@@ -706,8 +713,11 @@ class Throttle:
         self.lock = threading.Lock()
 
     def offer(self, text: str) -> None:
+        line = " ".join(text.split())
+        if scan_text(line) is not None:  # scanned whole: a cut can leave all but the end of a secret
+            return
         with self.lock:
-            self.waiting = " ".join(text.split())[:200] or None
+            self.waiting = line[:200] or None
         self.tick()
 
     def tick(self) -> None:
@@ -721,8 +731,9 @@ class Throttle:
 
 class Steps:
     """A mention's steps on their way to the server: the latest of each key, sent at most once every `every`
-    seconds, MAX_BATCH a request. Each label is scanned here first, and one that looks like it holds a secret
-    is replaced by the step's kind. Past MAX_STEPS keys no new step is sent."""
+    seconds, MAX_BATCH a request. Each label is scanned here first (whole, before it is cut), and one that
+    looks like it holds a secret is replaced by the step's kind; a step whose key looks like one is not sent.
+    Past MAX_STEPS keys no new step is sent."""
 
     def __init__(self, send: Callable[[list[dict[str, Any]]], None], every: float = STEPS_EVERY) -> None:
         self.send = send
@@ -737,9 +748,12 @@ class Steps:
         """Held while a batch goes out, so two batches never race and an update never lands before its step."""
 
     def offer(self, step: dict[str, Any]) -> None:
-        label = " ".join(str(step.get("label") or "").split())[:MAX_LABEL]
-        if not label or scan_text(label) is not None:
+        whole = " ".join(str(step.get("label") or "").split())
+        label = whole[:MAX_LABEL]
+        if not label or scan_text(whole) is not None:  # whole: a cut can leave all but the end of a secret
             label = step["kind"]
+        if scan_text(step["key"]) is not None:  # made from a tool's name or call id: nothing replaces it
+            return
         step = {**step, "label": label}
         with self.lock:
             if step["key"] not in self.keys:

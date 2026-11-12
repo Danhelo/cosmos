@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -31,7 +32,7 @@ from typer.testing import CliRunner
 
 from cosmos import cli
 from cosmos.agents import bridge as bridge_mod
-from cosmos.agents.acp import AcpRunner, cosmos_tool
+from cosmos.agents.acp import AcpRunner, Connection, cosmos_tool
 from cosmos.agents.bridge import (
     Bridge,
     BridgeError,
@@ -308,6 +309,8 @@ if mode == "steps":
 elif mode == "fail":
     step(key="plan", kind="think", label="Planning", status="done", output_tokens=7)
     sys.exit("no model today")
+elif mode == "longsecret":
+    sys.exit("request failed: " + "x" * 220 + " key hf_" + "a1B2c3" * 6)
 elif mode == "long":
     print("word " * 2000)
 elif mode == "slow":
@@ -366,6 +369,25 @@ def test_steps_still_waiting_go_out_before_a_failure(setup: Setup, tmp_path: Pat
     assert ("think", "Planning") in labels
     assert actions[-1] == "fail"
     assert setup.mention(mention_id).note == "step_exec.py exited with status 1: no model today"
+
+
+def test_a_failure_whose_secret_the_cut_would_split_is_scrubbed(setup: Setup, tmp_path: Path):
+    """The error line's key crosses the note's length: the note is scanned before it is cut, so the mention
+    never shows all but the end of the key, and nothing of it is printed."""
+    token = setup.agent("script")
+    mention_id = setup.ask("@script longsecret")
+    bridge = setup.bridge(token, "script", step_exec(tmp_path, "longsecret"))
+    assert [o.status for o in bridge.run_once()] == ["failed"]
+    assert setup.mention(mention_id).note == (
+        "step_exec.py exited with status 1: its message looked like it contained a secret (pattern hf_)"
+    )
+    assert not any("hf_a1B2" in line for line in bridge.said)  # type: ignore[attr-defined]
+
+
+def test_first_line_never_cuts_a_secret_in_two():
+    key = "hf_" + "a1B2c3" * 6
+    assert bridge_mod.scan_note(bridge_mod.first_line("\n" + "x" * 290 + " " + key + "\nmore")) == "hf_"
+    assert bridge_mod.first_line("  " + "x" * 400) == "x" * 300
 
 
 def test_an_old_server_gets_progress_lines_only(setup: Setup, tmp_path: Path):
@@ -496,6 +518,49 @@ def test_steps_are_batched_scanned_and_capped():
         steps.offer({"key": f"k{n}", "kind": "note", "label": "x", "status": "done"})
     steps.flush()
     assert [len(batch) for batch in sent[2:]] == [20] * 9 + [17]  # 200 keys in all, 20 a request
+
+
+def test_a_secret_the_cut_would_split_is_never_sent():
+    """A label and a progress line are scanned whole, before they are cut to their length: a cut can leave
+    all but the end of a secret, which no scan then finds. A step whose key looks like a secret is not sent."""
+    key = "hf_" + "a1B2c3" * 6
+    sent: list[list[dict[str, Any]]] = []
+    steps = Steps(sent.append, every=0)
+    steps.offer({"key": "a", "kind": "tool", "label": "x" * 170 + " " + key, "status": "done"})
+    steps.note("y" * 190 + " " + key)
+    steps.offer({"key": f"tool-{key}", "kind": "tool", "label": key, "status": "done"})
+    steps.flush()
+    assert [(s["key"], s["label"]) for batch in sent for s in batch] == [("a", "tool"), ("note-1", "note")]
+    lines: list[str] = []
+    throttle = Throttle(lines.append, every=0)
+    throttle.offer("z" * 180 + " " + key)
+    throttle.offer("still reading")
+    assert lines == ["still reading"]
+
+
+def test_a_line_nested_too_deep_to_read_is_skipped():
+    """JSON nested deeper than Python reads (a tool's input can be) is no step and no protocol message, and
+    never ends the thread that reads an ACP agent's output."""
+    deep = '{"a":' + "[" * 100_000
+    assert bridge_mod._json(deep) is None
+    assert Exec.step_line(deep) is None
+    script = (
+        "import json, sys\n"
+        "sys.stdin.readline()\n"
+        "print('[' * 100_000, flush=True)\n"
+        "print(json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': {'ok': True}}), flush=True)\n"
+        "sys.stdin.read()\n"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        conn = Connection(proc, lambda method, params: {}, lambda method, params: None)
+        assert conn.request("initialize", {}, time.monotonic() + 5) == {"ok": True}
+    finally:
+        proc.kill()
+        proc.wait()
+        conn.reader.join(timeout=5)
+        proc.stdin.close()
+        proc.stdout.close()
 
 
 # --- --acp ----------------------------------------------------------------------------------
@@ -756,6 +821,20 @@ def test_codex_stream_becomes_steps(tmp_path: Path):
     ]
     assert runner.usage is None  # the server sums the steps' tokens
     assert runner.answer("", the_task) == "The run is clean."
+
+
+@pytest.mark.parametrize(
+    ("command", "name"),
+    [
+        ("bash -lc 'PGPASSWORD=hunter2 psql -c \"select 1\"'", "psql"),
+        ("TOKEN=abc123 DEBUG=1 /usr/bin/curl -s https://example.org", "curl"),
+        (["bash", "-lc", "rg -n error logs/"], "rg"),
+        ("bash -lc 'PGPASSWORD=hunter2'", "command"),
+    ],
+)
+def test_a_codex_command_step_shows_the_program_only(command: Any, name: str):
+    """A value the command sets before its program (`KEY=value program`) is input, like its arguments."""
+    assert Codex.tool_name({"type": "command_execution", "command": command}) == name
 
 
 def test_gemini_stream_becomes_steps_and_usage(tmp_path: Path):

@@ -95,8 +95,8 @@ class Connection:
         for raw in self.proc.stdout:
             try:
                 message = json.loads(raw)
-            except ValueError:
-                continue  # not a protocol line (some agents log to stdout)
+            except (ValueError, RecursionError):
+                continue  # not a protocol line (some agents log to stdout), or nested deeper than Python reads
             if not isinstance(message, dict):
                 continue
             if "method" in message and "id" in message:
