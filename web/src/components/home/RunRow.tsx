@@ -9,6 +9,7 @@ import { Badge } from "../ui";
 /**
  * One of Home's latest runs (docs/specs/14 §2.8): its samples as a star strip, the name, the "new" badge, who
  * uploaded it and when, and one note under the name (the status word, else the worst level, then rejected ops).
+ * A run without samples yet draws what the runs list draws: not-started stars while parsing, else a dash.
  * On phones the strip and the time share the first line, and the name and note the second.
  */
 export function RunRow({ run }: { run: ProjectHome["runs"][number] }) {
@@ -18,7 +19,7 @@ export function RunRow({ run }: { run: ProjectHome["runs"][number] }) {
     <li>
       <Link to={`/runs/${encodeURIComponent(run.slug)}`} className="home-run">
         <span className="home-run-strip">
-          <StarStrip counts={run.health?.samples} level={run.health?.level} max={24} />
+          <StarStrip counts={run.status === "ready" && run.samples ? run.health?.samples : null} level={run.health?.level} max={24} pending={run.status === "parsing" && !run.stalled ? run.samples : 0} />
         </span>
         <span className="home-run-main">
           <span className="home-run-title">

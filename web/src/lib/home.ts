@@ -109,14 +109,14 @@ export function studyDoors(study: Pick<HomeStudy, "slug" | "audit" | "claims" | 
   return doors;
 }
 
-/** A run row's note: the status word while the run is not ready, else its worst level, then rejected ops. The
- * status is a string, so a word added later ("running") passes through. */
+/** A run row's note: the status word while the run is not ready, else its worst level (none without samples),
+ * then rejected ops. The status is a string, so a word added later ("running") passes through. */
 export function runNote(run: { status: string; stalled?: boolean; health?: RunHealthSummary | null; interventions?: InterventionCounts }): Part[] {
   const parts: Part[] = [];
   if (run.status !== "ready") {
     const word = run.stalled ? "stalled" : run.status;
     parts.push({ text: word, tone: word === "failed" ? "danger" : word === "running" ? "aurora" : "muted" });
-  } else if (run.health) {
+  } else if (run.health && run.health.samples.clean + run.health.samples.notice + run.health.samples.dirty > 0) {
     const { clean, notice, dirty } = run.health.samples;
     parts.push({ text: dirty > 0 ? `${dirty} dirty` : notice > 0 ? `${notice} with notices` : `${clean} clean`, tone: "fg2" });
   }

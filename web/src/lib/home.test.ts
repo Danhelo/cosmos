@@ -45,6 +45,8 @@ describe("runNote", () => {
     expect(runNote({ status: "ready", health: health(10, 2, 3) })).toEqual([{ text: "3 dirty", tone: "fg2" }]);
     expect(runNote({ status: "ready", health: health(10, 2, 0) })).toEqual([{ text: "2 with notices", tone: "fg2" }]);
     expect(runNote({ status: "ready", health: health(11, 0, 0) })).toEqual([{ text: "11 clean", tone: "fg2" }]);
+    // a ready run with no parsed sample has no level to name
+    expect(runNote({ status: "ready", health: health(0, 0, 0) })).toEqual([]);
   });
 
   it("adds rejected ops, in the plural when there are several", () => {
