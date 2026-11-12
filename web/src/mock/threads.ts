@@ -46,6 +46,8 @@ const MAIN = "ma-auto-evals";
 const RUN = "k7q2m4xa";
 const SAMPLE = 101;
 const OPEN: MentionState["status"][] = ["pending", "delivered", "working"];
+/** An agent is working on a delivered or working mention, not a pending one. */
+const AT_WORK: MentionState["status"][] = ["delivered", "working"];
 
 function notFound(what: string): never {
   throw new ApiError(404, `${what} not found`);
@@ -65,6 +67,8 @@ const keyOf = (t: ThreadRef) => `${t.target_type}:${t.target_id}`;
 const states = new Map<string, ThreadState>();
 /** Each mention's steps, in `idx` order. */
 const steps = new Map<number, Step[]>();
+/** Each mention's stream (`mention:<id>`), append-only: a step that changes is appended again, as the server does. */
+const streams = new Map<number, { at: string; data: unknown }[]>();
 /** Comments of asks not moved (`target_type` `ask`): never in `fx.comments`, so no other route lists them. */
 const askComments: Comment[] = [];
 /** The viewer's asks; the mock has no other asker. */
@@ -132,18 +136,23 @@ export function tick(force = false): void {
 function advance({ state, comment, plan, answer }: Script) {
   const list = steps.get(state.id) ?? [];
   steps.set(state.id, list);
+  streamOf(state);
   if (state.status !== "working") {
     Object.assign(state, { status: "working", attempts: 1, progress: null });
     syncRow(state, { delivered_at: now() });
+    emitStatus(state);
   }
   const running = list.find((s) => s.status === "running");
   if (running) {
     const p = plan[running.idx - 1];
     Object.assign(running, { status: "done", finished_at: now(), input_tokens: p?.tokens?.[0] ?? null, output_tokens: p?.tokens?.[1] ?? null });
+    emitStep(state.id, running);
     return;
   }
   if (list.length < plan.length) {
-    list.push(step(state.id, list.length + 1, plan[list.length]!, now(), null));
+    const next = step(state.id, list.length + 1, plan[list.length]!, now(), null);
+    list.push(next);
+    emitStep(state.id, next);
     return;
   }
   const agent = agentNamed(state.handle);
@@ -164,7 +173,40 @@ function advance({ state, comment, plan, answer }: Script) {
   if (askOf.has(comment.id)) askOf.set(reply.id, askOf.get(comment.id)!);
   Object.assign(state, { status: "answered", answer_id: reply.id, finished_at: reply.created_at, progress: null });
   syncRow(state, {});
+  emitStatus(state);
   agent.usage_today.replies += 1;
+}
+
+function statusEvent(state: MentionState, list: Step[]) {
+  return {
+    type: "status",
+    status: state.status,
+    note: state.note,
+    stopped_by: state.stopped_by ?? null,
+    finished_at: state.finished_at ?? null,
+    input_tokens: state.input_tokens ?? sum(list, "input_tokens"),
+    output_tokens: state.output_tokens ?? sum(list, "output_tokens"),
+  };
+}
+
+/** A mention's stream; one never written to starts with its steps so far, and its status once finished. */
+function streamOf(state: MentionState): { at: string; data: unknown }[] {
+  let stream = streams.get(state.id);
+  if (!stream) {
+    const list = steps.get(state.id) ?? [];
+    stream = list.map((s) => ({ at: s.finished_at ?? s.started_at, data: { type: "step", step: { ...s } } }));
+    if (!OPEN.includes(state.status)) stream.push({ at: state.finished_at ?? state.created_at, data: statusEvent(state, list) });
+    streams.set(state.id, stream);
+  }
+  return stream;
+}
+
+function emitStep(mention: number, s: Step) {
+  streams.get(mention)?.push({ at: now(), data: { type: "step", step: { ...s } } });
+}
+
+function emitStatus(state: MentionState) {
+  streams.get(state.id)?.push({ at: now(), data: statusEvent(state, steps.get(state.id) ?? []) });
 }
 
 function script(state: MentionState, comment: Comment, plan: Plan[], answer: string) {
@@ -505,6 +547,12 @@ function settle(t: ThreadRef, comments: Comment[]) {
 
 // ---------------------------------------------------------------- comments and mention states as spec 15 shapes them
 
+/** A thread's status after any reply newer than its resolve (an agent's answer posted by a tick too). */
+function statusOf(t: ThreadRef): ThreadState["status"] {
+  settle(t, fx.comments.filter((c) => keyOf(c) === keyOf(t)));
+  return states.get(keyOf(t))?.status ?? "open";
+}
+
 function readsOf(list: Step[]): MentionReads {
   const seen = new Map<string, Set<string>>();
   let messages = 0;
@@ -563,7 +611,7 @@ function shape(c: Comment): Comment {
   return {
     ...c,
     study_slug: studyOf(c),
-    thread_status: states.get(keyOf(c))?.status ?? "open",
+    thread_status: statusOf(c),
     turn: c.author.kind === "agent" ? turnOf(c) : null,
     mention_states: c.mention_states?.map((s) => shapeState(s, c)),
   };
@@ -635,8 +683,10 @@ function inScope(scope: (typeof SCOPES)[number], value: string, q: URLSearchPara
       if (!fx.runDetail(value)) notFound("run");
       return (_t, c) => c.run_slug === value;
     case "sample":
+      if (!fx.mockSample(Number(value))) notFound("sample");
       return (t) => (t.target_type === "sample" ? t.target_id === value : t.target_type !== "run" && t.target_id.startsWith(`${value}:`) && ["branch", "message", "range"].includes(t.target_type));
     case "study":
+      if (!studies.some((s) => s.slug === value)) notFound("study");
       return (t) => studyOf(t) === value;
     case "doc":
       return (t) => t.target_type === "block" && t.target_id.startsWith(`${value}#`);
@@ -698,9 +748,15 @@ function stop(id: string): MentionState {
   const { state, comment } = stateById(id);
   if (!OPEN.includes(state.status)) fail(409, `the mention is ${state.status} already`);
   const at = now();
+  streamOf(state);
   Object.assign(state, { status: "stopped", stopped_by: { login: fx.ME.login }, finished_at: at, note: `stopped by ${fx.ME.login}`, progress: null });
-  for (const s of steps.get(state.id) ?? []) if (s.status === "running") Object.assign(s, { status: "stopped", finished_at: at });
+  for (const s of steps.get(state.id) ?? []) {
+    if (s.status !== "running") continue;
+    Object.assign(s, { status: "stopped", finished_at: at });
+    emitStep(state.id, s);
+  }
   syncRow(state, { stopped_by: { login: fx.ME.login } });
+  emitStatus(state);
   return shapeState(state, comment);
 }
 
@@ -828,7 +884,8 @@ function moveAsk(id: string, body: unknown) {
   if (askOpen(ask)) fail(409, "wait for the answer, or stop it");
   if (!target?.target_type || target.target_type === "ask" || target.target_type === "block" || !target.target_id || veiled(target)) notFound("thread");
   const run_slug = target.target_type === "run" ? target.target_id : studyOf(target) ? null : (fx.mockSample(Number(target.target_id.split(":")[0]))?.detail.run_slug ?? null);
-  if (target.target_type === "run" ? !fx.runDetail(target.target_id) : !studyOf(target) && !run_slug) notFound("thread");
+  const study = studyOf(target);
+  if (target.target_type === "run" ? !fx.runDetail(target.target_id) : study ? !studies.some((s) => s.slug === study && s.project === ask.project) : !run_slug) notFound("thread");
   const moved = commentsOfAsk(ask);
   for (const c of moved) {
     Object.assign(c, { target_type: target.target_type, target_id: target.target_id, run_slug });
@@ -876,7 +933,7 @@ function threadLink(c: Comment) {
 
 function withActivity(agent: ProjectAgent): ProjectAgent {
   const own = allStates().filter(({ state }) => state.handle === agent.handle && agentNamed(state.handle) === agent);
-  const open = own.filter(({ state }) => OPEN.includes(state.status)).sort((a, b) => b.state.created_at.localeCompare(a.state.created_at))[0];
+  const open = own.filter(({ state }) => AT_WORK.includes(state.status)).sort((a, b) => b.state.created_at.localeCompare(a.state.created_at))[0];
   const activity = agent.disabled_at ? "off" : agent.runner === "hosted" && !agent.key ? "needs_key" : open ? "working" : agent.status === "online" ? "ready" : "away";
   const shaped = open ? shapeState(open.state, open.comment) : null;
   const answers = own
@@ -922,22 +979,18 @@ const KINDS = ["thread", "mention", "project", "ask"];
 function liveRead(kind: string, key: string, q: URLSearchParams) {
   if (!KINDS.includes(kind)) notFound("stream");
   const after = Number(q.get("after") ?? 0);
-  let data: unknown[] = [];
+  let stream: { at: string; data: unknown }[] = [];
   if (kind === "mention") {
     const { state, comment } = stateById(key);
     if (veiled(comment)) notFound("stream");
+    stream = streamOf(state);
     tick();
-    data = (steps.get(state.id) ?? []).map((s) => ({ type: "step", step: s }));
-    if (!OPEN.includes(state.status)) {
-      const s = shapeState(state, comment);
-      data.push({ type: "status", status: s.status, note: s.note, stopped_by: s.stopped_by, finished_at: s.finished_at, input_tokens: s.input_tokens, output_tokens: s.output_tokens });
-    }
   } else if (kind === "ask") askById(key);
   else if (kind === "thread") {
     const [target_type, ...rest] = key.split(":");
     if (veiled({ target_type: target_type as ThreadTargetType, target_id: rest.join(":") })) notFound("stream");
   }
-  const events = data.map((d, i) => ({ seq: i + 1, at: now(), data: d }));
+  const events = stream.map((e, i) => ({ seq: i + 1, at: e.at, data: e.data }));
   const limit = Math.min(500, Math.max(1, Number(q.get("limit") ?? 200)));
   return { stream: { kind, key, seq: events.length }, events: events.filter((e) => e.seq > after).slice(0, limit), reset: false };
 }

@@ -44,6 +44,8 @@ describe("mock threads (spec 15 §4.1)", () => {
     await mockRequest("POST", "/api/threads/resolve", target);
     const reply = await mockRequest<Comment>("POST", "/api/comments", { ...target, body: "One more look." });
     expect(reply.thread_status).toBe("open");
+    await expect(mockRequest("GET", "/api/threads?sample=999999")).rejects.toMatchObject({ status: 404 });
+    await expect(mockRequest("GET", "/api/threads?study=nope")).rejects.toMatchObject({ status: 404 });
     await expect(mockRequest("POST", "/api/threads/resolve", { target_type: "sample", target_id: "999" })).rejects.toMatchObject({ status: 422 });
     await expect(mockRequest("POST", "/api/comments", { target_type: "ask", target_id: "1", body: "x" })).rejects.toMatchObject({ status: 422 });
   });
@@ -62,14 +64,22 @@ describe("mock agent turns (spec 15 §4.3)", () => {
   it("advances the working mention one step per poll and answers after six", async () => {
     let steps = await mockRequest<MentionSteps>("GET", "/api/mentions/4/steps");
     expect(steps.mention).toMatchObject({ status: "working", can_stop: true });
+    const before = await mockRequest<LiveRead>("GET", "/api/live/mention/4");
     for (let i = 0; i < 12 && steps.mention.status === "working"; i++) {
       tick(true);
       steps = await mockRequest<MentionSteps>("GET", "/api/mentions/4/steps");
     }
     expect(steps.items).toHaveLength(6);
     expect(steps.mention.status).toBe("answered");
-    const live = await mockRequest<LiveRead>("GET", "/api/live/mention/4?after=5");
-    expect(live.events.map((e) => (e.data as { type: string }).type)).toEqual(["step", "status"]);
+    // the stream is append-only: a reader after its cursor sees every step change, then the answer
+    const live = await mockRequest<LiveRead>("GET", `/api/live/mention/4?after=${before.stream.seq}`);
+    expect(live.stream.seq).toBe(before.stream.seq + live.events.length);
+    const changes = live.events.map((e) => e.data as { type: string; step?: { idx: number; status: string }; status?: string });
+    const seen = changes.filter((d) => d.type === "step").map((d) => `${d.step!.idx}:${d.step!.status}`);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(["3:done", "4:running", "4:done", "5:running", "5:done", "6:running", "6:done"].slice(-seen.length)).toEqual(seen);
+    expect(changes[changes.length - 1]).toMatchObject({ type: "status", status: "answered" });
+    expect((await mockRequest<LiveRead>("GET", `/api/live/mention/4?after=${live.stream.seq}`)).events).toEqual([]);
   });
 
   it("stops an open mention once and asks again", async () => {
@@ -83,6 +93,7 @@ describe("mock agent turns (spec 15 §4.3)", () => {
   });
 
   it("adds activity to agents and the shell, and turn facts to mention rows", async () => {
+    tick(true); // the pending ask-again above is delivered: @vera is at work again
     const { items } = await mockRequest<{ items: ProjectAgent[] }>("GET", "/api/projects/ma-auto-evals/agents");
     expect(new Set(items.map((a) => a.activity))).toEqual(new Set(["working", "ready", "away", "needs_key", "off"]));
     expect(items.find((a) => a.handle === "triage")!.last_answer).toMatchObject({ thread: { target_type: "run" } });
