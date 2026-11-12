@@ -382,7 +382,9 @@ def _argv(command: object) -> list[str]:
         try:
             return shlex.split(command)
         except ValueError:
-            return command.split()
+            # a quote or an escape left open (a command line cut short): only the words before the first
+            # of them are known to be words, and one after it may be part of a value
+            return re.split(r"[\"'\\]", command, maxsplit=1)[0].split()
     return [str(part) for part in command] if isinstance(command, list) else []
 
 
