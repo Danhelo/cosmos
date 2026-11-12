@@ -4,7 +4,6 @@ package implements (R9 scan per batch, R10 the run key, R13 caps, R15 members on
 
 from __future__ import annotations
 
-import base64
 import gzip
 import hashlib
 import json
@@ -376,7 +375,7 @@ def test_secret_in_an_event_refuses_the_batch_and_drops_the_sample(
 def test_sample_cap_drops_its_stream(make_app, settings: Settings, db: Session):
     capped = custom_client(make_app, settings, "uli", live_max_sample_mb=1)
     run = opened(capped)
-    noise = base64.b64encode(os.urandom(1200 * 1024)).decode()
+    noise = os.urandom(1200 * 1024).hex()  # hex: incompressible past 1 MB, and matches no scan pattern
     response = send(capped, run, [event(1, blob=noise)])
     assert response.status_code == 413 and "COSMOS_LIVE_MAX_SAMPLE_MB" in response.json()["detail"]
     assert db.scalar(select(LiveSample.state)) == "dropped" and stored(db, run["run_slug"]) == 0
@@ -385,7 +384,7 @@ def test_sample_cap_drops_its_stream(make_app, settings: Settings, db: Session):
 def test_run_cap_refuses_the_batch(make_app, settings: Settings, db: Session):
     capped = custom_client(make_app, settings, "uli", live_max_run_mb=1)
     run = opened(capped)
-    noise = lambda: base64.b64encode(os.urandom(700 * 1024)).decode()
+    noise = lambda: os.urandom(700 * 1024).hex()
     assert send(capped, run, [event(1, blob=noise())]).status_code == 200
     response = send(capped, run, [event(1, sample="s2", blob=noise())])
     assert response.status_code == 413 and "COSMOS_LIVE_MAX_RUN_MB" in response.json()["detail"]
