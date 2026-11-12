@@ -22,6 +22,7 @@ import {
   type MentionRow,
   type MentionState,
   type ProjectAgent,
+  type SharedComments,
   type ShellData,
   type Step,
   type ThreadAnchor,
@@ -994,6 +995,18 @@ function liveRead(kind: string, key: string, q: URLSearchParams) {
   const events = stream.map((e, i) => ({ seq: i + 1, at: e.at, data: e.data }));
   const limit = Math.min(500, Math.max(1, Number(q.get("limit") ?? 200)));
   return { stream: { kind, key, seq: events.length }, events: events.filter((e) => e.seq > after).slice(0, limit), reset: false };
+}
+
+// ---------------------------------------------------------------- share links (spec 18 §6.4)
+
+/** `threads` of `GET /api/shared/{token}/comments`: one state per thread of the link's comments. */
+export function sharedThreads(items: ThreadRef[]): SharedComments["threads"] {
+  const keys = [...new Set(items.map(keyOf))];
+  return keys.map((key) => {
+    const t = items.find((c) => keyOf(c) === key)!;
+    const status = statusOf(t);
+    return { target_type: t.target_type, target_id: t.target_id, status, resolved_at: status === "resolved" ? (states.get(key)?.resolved_at ?? null) : null };
+  });
 }
 
 // ---------------------------------------------------------------- routes

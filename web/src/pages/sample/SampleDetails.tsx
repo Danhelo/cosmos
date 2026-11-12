@@ -47,8 +47,6 @@ export interface SampleDetailsInput {
   onLeave?: () => void;
   /** The sample page's tab: the branch, the authors and the agents' links are the Transcript tab's. */
   tab: string;
-  /** Highlights here as a Details section, until spec 15's Threads tab can hold it (package 18-K removes it). */
-  interim?: ReactNode;
 }
 
 /** The seat agent: the sample's own field, else the results row's. */
@@ -164,7 +162,7 @@ function AgentsBody({ sample, seat, onAgent }: { sample: SampleDetail; seat: str
  * Transcript tab only), `sample-metrics` Metrics, `sample-panel-<name>` per framework panel, `sample-store` Store.
  * A section the sample has nothing for is left out.
  */
-export function sampleDetails({ sample, seat, legendSource, branchFacts, onAgent, onLeave, tab, interim }: SampleDetailsInput): DetailsSection[] {
+export function sampleDetails({ sample, seat, legendSource, branchFacts, onAgent, onLeave, tab }: SampleDetailsInput): DetailsSection[] {
   const transcript = tab === "transcript";
   const sections: DetailsSection[] = [];
   if (sample.health) sections.push({ id: "sample-health", title: "Health", body: <HealthBody sample={sample} onLeave={onLeave} /> });
@@ -179,7 +177,6 @@ export function sampleDetails({ sample, seat, legendSource, branchFacts, onAgent
     sections.push({ id: `sample-panel-${panel.key}`, title: `${panel.title || panel.key} · ${adapterLabel(panel.adapter)}`, body: <PanelBody panel={panel} /> });
   }
   if (sample.store_keys?.length) sections.push({ id: "sample-store", title: "Store", body: <StoreBody sample={sample} /> });
-  if (interim) sections.push({ id: "sample-highlights", title: "Highlights here", body: interim });
   return sections;
 }
 
