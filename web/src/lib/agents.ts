@@ -1,4 +1,6 @@
-import type { AgentHighlightTotals, AgentProvider, AgentRunner, AgentSettings, AgentTemplate, ProjectAgent } from "../api";
+import type { AgentActivity, AgentHighlightTotals, AgentProvider, AgentRunner, AgentSettings, AgentTemplate, CommentAuthor, MentionStatus, ProjectAgent } from "../api";
+import type { SatelliteState } from "../components/ui/Satellite";
+import { timeAgo } from "./format";
 
 // The project's Agents page (docs/SPEC.md "v2: Agents in threads"): what each runner is, and the exact
 // commands and config an agent's owner copies.
@@ -140,4 +142,112 @@ export function handleProblem(handle: string): string | null {
   if (!handle) return null;
   if (!/^[a-z0-9][a-z0-9-]{1,30}$/.test(handle)) return "2 to 31 lower-case letters, digits and dashes";
   return null;
+}
+
+// ------------------------------------------------------------------ agents at work (docs/specs/15 §2.3, §2.6)
+
+/** An agent's activity in words: "working", "ready", "away", "needs an API key", "switched off". */
+export function activityLabel(agent: Pick<ProjectAgent, "activity">): string {
+  switch (agent.activity) {
+    case "working":
+      return "working";
+    case "ready":
+      return "ready";
+    case "needs_key":
+      return "needs an API key";
+    case "off":
+      return "switched off";
+    default:
+      return "away";
+  }
+}
+
+/** Spec 19 §2.2.6: an agent's satellite by its activity. */
+export function satelliteState(activity: AgentActivity | null | undefined): SatelliteState {
+  if (activity === "working") return "working";
+  if (activity === "ready") return "idle";
+  return "away";
+}
+
+/** Spec 19 §2.2.6: a turn's satellite by its mention's status. */
+export function turnSatellite(status: MentionStatus): SatelliteState {
+  if (status === "delivered" || status === "working") return "working";
+  if (status === "answered") return "done";
+  return "idle";
+}
+
+type Agentish = Extract<CommentAuthor, { kind: "agent" }>;
+
+/** Where a turn's agent runs (§2.6 `<where>`): "Claude Code on danhelo's machine" ("on your machine" for its
+ * owner), "claude-sonnet-4-5 · hosted", "Buzz · run by wlanderson0". `via` is the runner that answered. */
+export function turnWhere(agent: Pick<Agentish, "runner" | "owner" | "model_label">, via: string | null | undefined, me: string | undefined): string {
+  const how = (via && via !== "cosmos" ? via : "") || agent.model_label;
+  const owner = agent.owner ?? "a former member";
+  if (agent.runner === "hosted") return [agent.model_label, "hosted"].filter(Boolean).join(" · ");
+  if (agent.runner === "bridge") {
+    const place = me && agent.owner === me ? "on your machine" : `on ${owner}'s machine`;
+    return how ? `${how} ${place}` : place;
+  }
+  return [how, `run by ${owner}`].filter(Boolean).join(" · ");
+}
+
+/** Who runs an agent, for the Ask tab (§2.10): "Runs on danhelo's machine", "Hosted here with your key". */
+export function runnerPhrase(runner: AgentRunner, owner: string | null, me: string | undefined): string {
+  const mine = !!me && owner === me;
+  const whose = mine ? "your" : `${owner ?? "a former member"}'s`;
+  if (runner === "bridge") return `Runs on ${whose} machine`;
+  if (runner === "hosted") return `Hosted here with ${whose} key`;
+  return `Run by ${mine ? "you" : (owner ?? "a former member")}`;
+}
+
+/** What an agent is doing now (§2.3): its step line ("Read messages · branch-2"), never a tool's raw name or
+ * arguments; "working" alone for a private ask or a thread the viewer may not see; null when it is idle. */
+export function nowLine(agent: Pick<ProjectAgent, "now">): string | null {
+  const now = agent.now;
+  if (!now) return null;
+  const step = now.step;
+  if (!now.thread || !step) return "working";
+  return step.kind === "read" && step.target ? `${step.label} · ${step.target.label}` : step.label;
+}
+
+/** "answered on <anchor label> · <time>", or null before its first answer. */
+export function answeredLine(agent: Pick<ProjectAgent, "last_answer">, now?: Date): string | null {
+  const last = agent.last_answer;
+  if (!last) return null;
+  return `answered on ${last.thread.label} · ${timeAgo(last.at, now)}`;
+}
+
+/** "seen <time>", or "never connected". */
+export function seenLine(agent: Pick<ProjectAgent, "last_seen_at">, now?: Date): string {
+  return agent.last_seen_at ? `seen ${timeAgo(agent.last_seen_at, now)}` : "never connected";
+}
+
+const askKey = (project: string) => `cosmos.ask.agent.${project}`;
+
+/** Switched on: not disabled, not off. */
+function switchedOn(agent: Pick<ProjectAgent, "status" | "activity">): boolean {
+  return agent.status !== "disabled" && agent.activity !== "off";
+}
+
+/** The Ask tab's agent (§2.3, §2.10): the last one the viewer asked in this project, else the first ready or
+ * working, else the first switched on by display name; null when none is on. */
+export function defaultAskAgent<T extends Pick<ProjectAgent, "handle" | "display_name" | "status" | "activity">>(project: string, agents: readonly T[]): T | null {
+  const on = agents.filter(switchedOn);
+  let last: string | null = null;
+  try {
+    last = window.localStorage.getItem(askKey(project));
+  } catch {
+    // storage blocked: no memory of the last agent asked
+  }
+  const byName = [...on].sort((a, b) => (a.display_name || a.handle).localeCompare(b.display_name || b.handle));
+  return on.find((a) => a.handle === last) ?? byName.find((a) => a.activity === "ready" || a.activity === "working") ?? byName[0] ?? null;
+}
+
+/** Remembers the agent the viewer asked in this project. */
+export function rememberAskAgent(project: string, handle: string): void {
+  try {
+    window.localStorage.setItem(askKey(project), handle);
+  } catch {
+    // storage blocked: the default stays the rule's
+  }
 }

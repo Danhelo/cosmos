@@ -3,6 +3,7 @@
 // outlive the code that wrote them, and other specs add kinds.
 import type { AppNotification, NotificationKind } from "../api";
 import { plural } from "./format";
+import { toPlainText } from "./markdown";
 
 export const KINDS: { kind: NotificationKind; label: string; hint: string }[] = [
   { kind: "mention", label: "Mentions", hint: "Someone, or an agent, wrote @you in a comment" },
@@ -40,6 +41,11 @@ function text(value: unknown): string {
   return typeof value === "string" ? value : typeof value === "number" ? String(value) : "";
 }
 
+/** A comment's excerpt as plain text: the server cuts the raw body, which may hold Markdown (spec 15 §2.7). */
+function excerpt(value: unknown): string | undefined {
+  return toPlainText(text(value)).trim() || undefined;
+}
+
 /** The run a payload names (`run_name`, else `run_slug`) and its PR (`pr`, notifications written since the UI
  * refresh), or nothing. */
 function runOf(p: Record<string, unknown>): Described["run"] {
@@ -58,12 +64,12 @@ export function describe(n: AppNotification): Described {
   const said = (d: Omit<Described, "run">): Described => (run ? { ...d, run } : d);
   switch (n.kind) {
     case "mention":
-      return said({ title: `@${text(p["author"])} mentioned you`, where, excerpt: text(p["body"]) || undefined, tone: "mention" });
+      return said({ title: `@${text(p["author"])} mentioned you`, where, excerpt: excerpt(p["body"]), tone: "mention" });
     case "reply":
       // an agent's answer to a mention you wrote carries the mention's id (docs/specs/05-agents.md)
       if (p["mention_id"] !== undefined && p["mention_id"] !== null)
-        return said({ title: `@${text(p["author"])} answered you`, where, excerpt: text(p["excerpt"]) || undefined, tone: "reply" });
-      return said({ title: `@${text(p["author"])} replied in a thread you wrote in`, where, excerpt: text(p["excerpt"]) || undefined, tone: "reply" });
+        return said({ title: `@${text(p["author"])} answered you`, where, excerpt: excerpt(p["excerpt"]), tone: "reply" });
+      return said({ title: `@${text(p["author"])} replied in a thread you wrote in`, where, excerpt: excerpt(p["excerpt"]), tone: "reply" });
     case "run_ready": {
       if (p["status"] === "failed") return said({ title: "Your run failed to parse", excerpt: text(p["error"]) || undefined, tone: "danger" });
       const samples = typeof p["samples"] === "number" ? ` · ${plural(p["samples"], "sample")}` : "";

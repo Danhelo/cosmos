@@ -240,7 +240,7 @@ function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolea
           </li>
           {!shared ? (
             <li>
-              In a comment, <kbd>@</kbd> lists the project&apos;s people and agents: <kbd>↑</kbd> <kbd>↓</kbd> pick one, <kbd>Enter</kbd> or <kbd>Tab</kbd> puts it in; a mentioned agent answers in the thread.
+              In a comment, <kbd>@</kbd> lists the project&apos;s people and agents: <kbd>↑</kbd> <kbd>↓</kbd> pick one, <kbd>Enter</kbd> or <kbd>Tab</kbd> puts it in; a mentioned agent answers in the thread. Comments take Markdown.
             </li>
           ) : null}
           {!shared ? (
