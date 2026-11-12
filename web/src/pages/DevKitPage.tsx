@@ -10,6 +10,7 @@ import { Pager } from "../components/Pager";
 import { ProjectAvatar, RequestStatusBadge, RoleBadge, UsageBar } from "../components/Projects";
 import { Empty, ErrorBox, Loading } from "../components/States";
 import { LevelStar, StarMark, StarStrip } from "../components/Stars";
+import { chord } from "../lib/palette";
 import type { StarKind } from "../lib/stars";
 import { BranchPath } from "./sample/BranchPath";
 import { useDocumentTitle } from "../hooks";
@@ -706,7 +707,9 @@ function Kit() {
                 The note contains what looks like a GitHub token. Remove it and try again.
               </span>
             ) : (
-              "Ctrl+Enter to save"
+              <>
+                <Kbd>{chord("Enter")}</Kbd> to save
+              </>
             )
           }
           footer={

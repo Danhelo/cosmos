@@ -3,12 +3,13 @@ import { Link } from "react-router-dom";
 import { api, type ProjectDetail, type ShareLink, type ShareLinkCreated, type ShareTarget } from "../api";
 import { useAsync, useShare } from "../hooks";
 import { formatDate, plural, timeAgo } from "../lib/format";
+import { chord } from "../lib/palette";
 import { projectPath } from "../lib/projects";
 import { defaultExpiry, expiryChoices, expiryText, rangeTargetId, shareButtonMode, shareLinkLabel, shareTitle, targetPath } from "../lib/share";
 import { useCloseThen } from "./closing";
 import { CopyButton } from "./CopyButton";
 import { errorMessage, Feedback, useAction } from "./Forms";
-import { Button, cx, Dialog, useConfirm, useToast } from "./ui";
+import { Button, cx, Dialog, Kbd, useConfirm, useToast } from "./ui";
 
 const WHAT: Record<ShareTarget, string> = {
   run: "this run, its samples and their transcripts",
@@ -288,7 +289,9 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, range: fix
         Create link
       </Button>
     </>,
-    "Ctrl+Enter to create",
+    <>
+      <Kbd>{chord("Enter")}</Kbd> to create
+    </>,
   );
 }
 

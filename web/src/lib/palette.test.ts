@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { FindResult, ShellAgent } from "../api";
 import {
@@ -283,5 +286,18 @@ describe("chord", () => {
   it("writes ⌘ on Apple platforms and Ctrl elsewhere", () => {
     expect(chord("K", true)).toBe("⌘K");
     expect(chord("J", false)).toBe("Ctrl+J");
+  });
+
+  it("is the only place a shortcut's modifier is written", () => {
+    const src = fileURLToPath(new URL("..", import.meta.url));
+    const walk = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : /\.tsx?$/.test(e.name) && !e.name.includes(".test.") ? [join(dir, e.name)] : []));
+    // keys.ts writes the shortcuts' own table in ⌘ (Shortcuts.tsx rewrites it through chord); comments are free
+    const own = new Set(["lib/palette.ts", "lib/keys.ts"]);
+    const written = walk(src)
+      .map((path) => ({ name: relative(src, path).split("\\").join("/"), code: readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "") }))
+      .filter(({ name, code }) => !own.has(name) && /⌘|Ctrl[+ ]|\bCmd\b/.test(code.replace(/startsWith\("⌘"\)/g, "")))
+      .map(({ name }) => name);
+    expect(written).toEqual([]);
   });
 });

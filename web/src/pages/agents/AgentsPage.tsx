@@ -4,10 +4,11 @@ import { useCallback, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, type ProjectAgent } from "../../api";
 import { PanelToggle } from "../../components/SidePanel";
-import { Button, ButtonLink, Callout, DisclosureIcon, EmptyState, PageHeader, Skeleton, useArrival } from "../../components/ui";
+import { Button, ButtonLink, Callout, DisclosureIcon, EmptyState, Kbd, PageHeader, Skeleton, useArrival } from "../../components/ui";
 import { useAsync, useDocumentTitle, useMe } from "../../hooks";
 import { plural } from "../../lib/format";
 import { useLiveStream, useStream } from "../../lib/liveStream";
+import { chord } from "../../lib/palette";
 import { hasRole, projectName, projectPath, roleIn } from "../../lib/projects";
 import { usePanel } from "../../lib/sidePanel";
 import { AgentCard } from "./AgentCard";
@@ -205,7 +206,7 @@ function AgentsOf({ project }: { project: string }) {
         meta={items?.length ? [plural(on.length, "agent"), working ? `${working} working` : null] : undefined}
         aside={<PanelToggle />}
       />
-      <p className="agents-lead muted">Mention an agent with @ in any thread, or ask one in the side panel (⌘J).</p>
+      <p className="agents-lead muted">Mention an agent with @ in any thread, or ask one in the side panel (<Kbd>{chord("J")}</Kbd>).</p>
       <AgentsLive project={project} agents={items} onMoved={reload} />
       <div className="agents-layout">
         <div className="agents-main">{main}</div>

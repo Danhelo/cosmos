@@ -18,9 +18,9 @@ export type DialogProps = {
   /** The footer's actions (Cancel as a ghost button, then the primary), at the right. */
   footer?: ReactNode;
   /**
-   * Text at the footer's left: a keyboard hint ("Ctrl+Enter to save"), hidden on touch screens, or the footer
-   * action's status or error, which stays there on touch screens when it holds `role="alert"` or
-   * `role="status"` (or `.error-text`).
+   * Text at the footer's left: a keyboard hint (a `Kbd` of `chord("Enter")`, then "to save"), hidden on touch
+   * screens, or the footer action's status or error, which stays there on touch screens when it holds
+   * `role="alert"` or `role="status"` (or `.error-text`).
    */
   hint?: ReactNode;
   className?: string;

@@ -5,7 +5,7 @@ import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { Link, useLocation } from "react-router-dom";
 import type { Me, ShellData } from "../api";
 import { useMe } from "../hooks";
-import { isApple, openPalette } from "../lib/palette";
+import { chord, openPalette } from "../lib/palette";
 import { isSiteAdmin, projectPath, runsPath } from "../lib/projects";
 import { activePlace, places, settingsPath, type Place } from "../lib/shell";
 import { AccountMenu } from "./AccountMenu";
@@ -131,7 +131,7 @@ function SearchOrAsk({ rail }: { rail: boolean }) {
       {rail ? null : (
         <>
           <span className="app-search-label">Search or ask</span>
-          <Kbd>{isApple ? "⌘K" : "Ctrl K"}</Kbd>
+          <Kbd>{chord("K")}</Kbd>
         </>
       )}
     </button>
