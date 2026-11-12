@@ -1337,6 +1337,225 @@
       }
     },
     {
+      "name": "good: NFC text in the payload, sent as signed",
+      "expect": null,
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "44444444-5555-4666-8777-888888888888",
+        "kind": "note",
+        "payload": {
+          "recipe": "caf\u00e9",
+          "params": {
+            "path": "\u00c5-data"
+          },
+          "K": 1
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"44444444-5555-4666-8777-888888888888\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"K\":1,\"params\":{\"path\":\"\u00c5-data\"},\"recipe\":\"caf\u00e9\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "44444444-5555-4666-8777-888888888888",
+        "kind": "note",
+        "payload": {
+          "recipe": "caf\u00e9",
+          "params": {
+            "path": "\u00c5-data"
+          },
+          "K": 1
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibWE2X1JmbFN6ZmNCUnZtdkQwQ3I4c0E1OENLZll1d2hMRVZqNWgzbFRzdyIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEUCIQCU_y_JQW8ceRv3n4FE-3t9okM7lQzguaCx1xGoYdL1tAIgEhhKdoJVJjt6laCd0ed6a7gixoAr3PDuJdejx4jxSqg"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "a payload string that is not NFC",
+      "expect": "malformed",
+      "envelope": null,
+      "canonical": null,
+      "request": {
+        "id": "44444444-5555-4666-8777-888888888888",
+        "kind": "note",
+        "payload": {
+          "recipe": "cafe\u0301",
+          "params": {
+            "path": "\u00c5-data"
+          },
+          "K": 1
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibWE2X1JmbFN6ZmNCUnZtdkQwQ3I4c0E1OENLZll1d2hMRVZqNWgzbFRzdyIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEUCIQCU_y_JQW8ceRv3n4FE-3t9okM7lQzguaCx1xGoYdL1tAIgEhhKdoJVJjt6laCd0ed6a7gixoAr3PDuJdejx4jxSqg"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "a payload string with a singleton",
+      "expect": "malformed",
+      "envelope": null,
+      "canonical": null,
+      "request": {
+        "id": "44444444-5555-4666-8777-888888888888",
+        "kind": "note",
+        "payload": {
+          "recipe": "caf\u00e9",
+          "params": {
+            "path": "\u212b-data"
+          },
+          "K": 1
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibWE2X1JmbFN6ZmNCUnZtdkQwQ3I4c0E1OENLZll1d2hMRVZqNWgzbFRzdyIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEUCIQCU_y_JQW8ceRv3n4FE-3t9okM7lQzguaCx1xGoYdL1tAIgEhhKdoJVJjt6laCd0ed6a7gixoAr3PDuJdejx4jxSqg"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "a payload key that is not NFC",
+      "expect": "malformed",
+      "envelope": null,
+      "canonical": null,
+      "request": {
+        "id": "44444444-5555-4666-8777-888888888888",
+        "kind": "note",
+        "payload": {
+          "recipe": "caf\u00e9",
+          "params": {
+            "path": "\u00c5-data"
+          },
+          "\u212a": 1
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibWE2X1JmbFN6ZmNCUnZtdkQwQ3I4c0E1OENLZll1d2hMRVZqNWgzbFRzdyIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEUCIQCU_y_JQW8ceRv3n4FE-3t9okM7lQzguaCx1xGoYdL1tAIgEhhKdoJVJjt6laCd0ed6a7gixoAr3PDuJdejx4jxSqg"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
       "name": "a truncated signature",
       "expect": "signature did not match",
       "envelope": {

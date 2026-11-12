@@ -215,7 +215,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   (`GET /api/users/{login}/passkeys?project=`); a live run's machine says which keys it trusts
   (`POST /api/passkeys/trusted`, informational). `cosmos.signing` holds the canonical bytes, fingerprints and
   the verification of a signed request that the server and, later, the machine use; the shared test vectors
-  are in `tests/fixtures/signing/`. Passkeys never sign anyone in. The trust file, `cosmos keys`, the pages
+  are in `tests/fixtures/signing/`. A received payload string or key that is not already NFC is refused as
+  `malformed`, so the text acted on is the text that was signed. Passkeys never sign anyone in. The trust file, `cosmos keys`, the pages
   and the signing of requests come later.
 - **Trusted keys on the machine** ([spec 26](docs/specs/26-signed-requests.md), package 26-B;
   [docs/steering-keys.md](docs/steering-keys.md)): `cosmos keys trust [LOGIN] [FINGERPRINT]` trusts a project

@@ -4284,6 +4284,8 @@ README gives the layout).
   every string and key NFC-normalised. Values: objects, arrays, strings, integers within ±(2**53 - 1), `true`,
   `false`, `null`. A float (also `1.0`), NaN, a non-string key, a lone surrogate, two keys equal once
   normalised, nesting over 16, a string over 16,384 characters or over 64 KB in all raise `SigningError`.
+  `canonical_json(value, received=True)` is for a request as received: a string or key NFC would change
+  raises too, instead of being normalised.
 - `envelope(origin, target, nonce, id, kind, payload, author, created_at, expires_at)`: the dict of §5.1 with
   `v: 1`, each part checked: a lower-case http(s) origin without a path, `{"run": slug}` or `{"runner": id}`,
   a nonce of 16 bytes in base64url, a lower-case UUID, a kind `[a-z][a-z_]{0,31}`, an object payload, a
@@ -4303,7 +4305,8 @@ README gives the layout).
   `kind`, `payload`, `author`, `created_at`, `expires_at` and `signature` (`credential_id`,
   `authenticator_data`, `client_data_json`, `signature`, strict base64url without padding); `origin`, `target`
   and `nonce` are the caller's own, never the request's. The reasons: `malformed` (cannot be read: a missing
-  or oversized field, a float, a bad part), `key not trusted` (no trusted key for the author), `signature did
+  or oversized field, a float, a bad part, a payload string or key that is not already NFC, so that what is
+  acted on is exactly what was signed), `key not trusted` (no trusted key for the author), `signature did
   not match` (no trusted key verifies it: an altered field, another target, nonce or origin, a key the machine
   does not trust), `not allowed` (the author is not in `allowed_authors`), `expired` (`expires_at` not after
   `now`, not after `created_at`, more than `max_lifetime` after `created_at`, or `created_at` over two minutes

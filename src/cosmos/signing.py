@@ -84,13 +84,15 @@ class SigningError(ValueError):
 # --- canonical bytes --------------------------------------------------------------------------------------
 
 
-def _string(value: str, where: str) -> str:
+def _string(value: str, where: str, received: bool = False) -> str:
     if len(value) > MAX_STRING_CHARS:
         raise SigningError(f"{where}: a string longer than {MAX_STRING_CHARS} characters")
     try:
         value.encode("utf-8")
     except UnicodeEncodeError:
         raise SigningError(f"{where}: a lone surrogate in a string") from None
+    if received and not unicodedata.is_normalized("NFC", value):
+        raise SigningError(f"{where}: a string that is not NFC-normalised, so not what was signed")
     return unicodedata.normalize("NFC", value)
 
 
@@ -98,7 +100,7 @@ def _utf16(key: str) -> bytes:
     return key.encode("utf-16-be")
 
 
-def _encode(value: Any, out: list[str], depth: int, where: str) -> None:
+def _encode(value: Any, out: list[str], depth: int, where: str, received: bool) -> None:
     if depth > MAX_DEPTH:
         raise SigningError(f"{where}: nested deeper than {MAX_DEPTH}")
     if value is None:
@@ -114,20 +116,20 @@ def _encode(value: Any, out: list[str], depth: int, where: str) -> None:
     elif isinstance(value, float):
         raise SigningError(f"{where}: a float; numbers are integers or decimal strings")
     elif isinstance(value, str):
-        out.append(json.dumps(_string(value, where), ensure_ascii=False))
+        out.append(json.dumps(_string(value, where, received), ensure_ascii=False))
     elif isinstance(value, list | tuple):
         out.append("[")
         for i, item in enumerate(value):
             if i:
                 out.append(",")
-            _encode(item, out, depth + 1, f"{where}[{i}]")
+            _encode(item, out, depth + 1, f"{where}[{i}]", received)
         out.append("]")
     elif isinstance(value, Mapping):
         items: dict[str, Any] = {}
         for key, item in value.items():
             if not isinstance(key, str):
                 raise SigningError(f"{where}: an object key that is not a string")
-            normal = _string(key, where)
+            normal = _string(key, where, received)
             if normal in items:
                 raise SigningError(f"{where}: two keys that are the same once NFC-normalised")
             items[normal] = item
@@ -137,16 +139,20 @@ def _encode(value: Any, out: list[str], depth: int, where: str) -> None:
                 out.append(",")
             out.append(json.dumps(key, ensure_ascii=False))
             out.append(":")
-            _encode(items[key], out, depth + 1, f"{where}.{key}" if len(key) <= 40 else where)
+            _encode(items[key], out, depth + 1, f"{where}.{key}" if len(key) <= 40 else where, received)
         out.append("}")
     else:
         raise SigningError(f"{where}: a {type(value).__name__}, which JSON has no form for here")
 
 
-def canonical_json(value: Any) -> bytes:
-    """The canonical bytes of `value` (the module docstring says which). Raises SigningError."""
+def canonical_json(value: Any, *, received: bool = False) -> bytes:
+    """The canonical bytes of `value` (the module docstring says which). Raises SigningError.
+
+    `received=True` is for a request as it arrived: there every string and key must already be NFC, since
+    the browser signs NFC text and sends it as signed, and what is acted on must be exactly what was
+    signed (R17). A string NFC would change is refused rather than normalised."""
     out: list[str] = []
-    _encode(value, out, 0, "$")
+    _encode(value, out, 0, "$", received)
     data = "".join(out).encode("utf-8")
     if len(data) > MAX_ENVELOPE_BYTES:
         raise SigningError(f"more than {MAX_ENVELOPE_BYTES} bytes once encoded")
@@ -479,7 +485,8 @@ def verify_request(
     ids already accepted by this run or runner process: the caller records an accepted request's id there
     until it expires. `rp_id` defaults to the host of `origin`.
 
-    In order: a request that cannot be read is `malformed`; an author with no trusted key, `key not
+    In order: a request that cannot be read is `malformed` (also one whose payload holds a string or key that
+    is not already NFC: the signed bytes are of the normalised text, so the text acted on must be that text); an author with no trusted key, `key not
     trusted`; a signature that verifies with none of them (an altered field, another run's nonce, another
     origin, a key this machine does not trust), `signature did not match`; then `not allowed`, `expired`
     (also a lifetime over `max_lifetime`, or a `created_at` over two minutes ahead of `now`) and
@@ -499,7 +506,7 @@ def verify_request(
             created_at=request.get("created_at"),
             expires_at=request.get("expires_at"),
         )
-        envelope_bytes = canonical_json(built)
+        envelope_bytes = canonical_json(built, received=True)
         created_at = parse_time(built["created_at"])
         expires_at = parse_time(built["expires_at"])
         rp_id = rp_id or rp_id_of(origin)

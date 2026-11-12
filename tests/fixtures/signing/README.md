@@ -41,5 +41,6 @@ The file is ASCII JSON: every non-ASCII character is a `\uXXXX` escape, so an ed
   `origin`, `rp_id`, `target`, `nonce`, `now`, `max_lifetime_s`, `allowed_authors`, `trusted` (`{login:
   [names in keys]}`, the keys its trust file holds) and `seen_ids`. Verifying `request` in `context` must
   give `expect`: `null` (accepted) or one of `signature did not match`, `key not trusted`, `expired`,
-  `replayed`, `not allowed`, `malformed`. `envelope` and `canonical` are what was signed (`null` when the
+  `replayed`, `not allowed`, `malformed`. A payload string or key that is not already NFC is `malformed`
+  even when its normalised form was signed: the browser sends the NFC text it signed. `envelope` and `canonical` are what was signed (`null` when the
   request cannot be read).

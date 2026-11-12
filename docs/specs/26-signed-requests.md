@@ -288,7 +288,8 @@ travels to a machine is signed, including `answer`.
 
 - **Canonicalisation is the contract.** Browser, server and machine must produce identical bytes. Numbers
   in payloads are integers or strings (a budget is sent as a decimal string); floats are refused. Strings
-  are NFC-normalised before signing and compared as sent. The shared vectors include non-ASCII text.
+  are NFC-normalised before signing and sent as signed; a received string or key that is not already NFC is
+  refused as `malformed`, never normalised, so what is acted on is byte for byte what was signed. The shared vectors include non-ASCII text.
 - **Origin and RP id come from the machine's own configuration** (`COSMOS_URL`), never from the request.
 - **The trust file is the root.** Nothing the server returns is trusted without a fingerprint a person
   confirmed. `cosmos keys trust` never has a `--yes`.

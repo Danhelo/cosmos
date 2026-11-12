@@ -391,6 +391,23 @@ def test_a_float_in_the_payload_and_unreadable_requests() -> None:
         assert verify(missing) == MALFORMED
 
 
+def test_a_payload_that_is_not_nfc_is_malformed() -> None:
+    """What is acted on is exactly what was signed (R17, spec 26 §7): the browser signs NFC text and sends
+    it as signed, so a received string or key that NFC would change is refused, not normalised."""
+    request = signed(payload={"recipe": "café", "params": {"path": "Å-data"}, "K": 1})
+    assert verify(request) is None
+    for payload in (
+        {"recipe": "café", "params": {"path": "Å-data"}, "K": 1},
+        {"recipe": "café", "params": {"path": "Å-data"}, "K": 1},  # the angstrom sign
+        {"recipe": "café", "params": {"path": "Å-data"}, "K": 1},  # the kelvin sign as a key
+    ):
+        altered = copy.deepcopy(request)
+        altered["payload"] = payload
+        assert canonical_json(payload) == canonical_json(request["payload"])  # the same signed bytes
+        assert verify(altered) == MALFORMED
+    assert canonical_json({"text": "é"}) == canonical_json({"text": "é"})  # signing still normalises
+
+
 @pytest.mark.parametrize("field", signing.SIGNATURE_FIELDS)
 def test_truncated_or_oversized_signature_fields(field: str) -> None:
     request = signed()

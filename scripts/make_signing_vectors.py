@@ -213,6 +213,28 @@ def _requests() -> list[dict[str, Any]]:
     floaty = copy.deepcopy(good)
     floaty["payload"] = {"usd": 12.5}
     add("a float in the payload", signing.MALFORMED, floaty, None)
+    env7, nfc = _signed(
+        id="44444444-5555-4666-8777-888888888888",
+        payload={"recipe": "caf\u00e9", "params": {"path": "\u00c5-data"}, "K": 1},
+    )
+    add("good: NFC text in the payload, sent as signed", None, nfc, env7)
+    for name, payload in [
+        (
+            "a payload string that is not NFC",
+            {"recipe": "cafe\u0301", "params": {"path": "\u00c5-data"}, "K": 1},
+        ),
+        (
+            "a payload string with a singleton",
+            {"recipe": "caf\u00e9", "params": {"path": "\u212b-data"}, "K": 1},
+        ),
+        (
+            "a payload key that is not NFC",
+            {"recipe": "caf\u00e9", "params": {"path": "\u00c5-data"}, "\u212a": 1},
+        ),
+    ]:
+        changed = copy.deepcopy(nfc)
+        changed["payload"] = payload
+        add(name, signing.MALFORMED, changed, None)
     truncated = copy.deepcopy(good)
     truncated["signature"]["signature"] = signing.b64url(
         signing.b64url_decode(good["signature"]["signature"])[:-6]
