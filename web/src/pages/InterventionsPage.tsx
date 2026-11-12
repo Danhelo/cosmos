@@ -228,7 +228,7 @@ export function InterventionsPage() {
           moreCount={moreCount}
           active={active}
           count={active.length}
-          onClear={clear}
+          onClear={active.length || moreCount ? clear : undefined}
         />
         <div className={arrive}>
           <Async state={audit} rows={10}>

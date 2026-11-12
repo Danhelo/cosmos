@@ -142,7 +142,7 @@ function Result({ result, kind, agent, details }: { result: CompareResult; kind:
         </div>
       </div>
       {hidden ? (
-        <Button size="sm" className="diff-expand" onClick={() => setShowPrefix(true)}>
+        <Button variant="ghost" size="sm" className="diff-expand" onClick={() => setShowPrefix(true)}>
           Show the shared start
         </Button>
       ) : null}
