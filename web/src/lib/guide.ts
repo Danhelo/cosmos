@@ -88,7 +88,7 @@ export function bridgePresets(mcp: boolean): Preset[] {
 }
 
 /** The tools only an agent's own token gets: its inbox of @-mentions and its answers. */
-export const AGENT_TOOLS = ["inbox", "progress", "reply", "ack", "fail", "whoami"];
+export const AGENT_TOOLS = ["inbox", "progress", "step", "reply", "ack", "fail", "whoami"];
 
 export type GuideShot = keyof typeof shots;
 
