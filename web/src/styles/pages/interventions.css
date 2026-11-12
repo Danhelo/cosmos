@@ -1,6 +1,7 @@
 /* Interventions (docs/specs/18 2.4): the facet rail, the filter bar's query and run combobox, and the audit table
-   (one 40px line per op on wide screens; cards on phones through the kit's .table-stack, with the outcome in the
-   card's corner). The run page's Interventions tab shares the table. */
+   (a row per op: the cell over its run, branch and revision, the reason in two lines at most; cards on phones
+   through the kit's .table-stack, with the outcome in the card's corner). The run page's Interventions tab shares
+   the table. */
 @layer pages {
 /* the rail: 220px, no panel, a hairline on its right only (as the runs list's) */
 @media (width > 720px) {
@@ -114,6 +115,10 @@
   }
   .audit-table .cell-reason {
     overflow-wrap: anywhere;
+  }
+  /* a card is narrow: a long branch key wraps rather than running out of it */
+  .audit-where {
+    white-space: normal;
   }
 }
 }

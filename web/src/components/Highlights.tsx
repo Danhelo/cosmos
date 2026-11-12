@@ -228,7 +228,7 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
   const others = groupTag !== undefined ? item.tags.filter((t) => t !== groupTag) : item.tags;
   return (
     <article ref={card} className={`hl-card tag-${color}${item.confirmed ? "" : " hl-proposal"}${compact ? " hl-card-compact" : ""}`} aria-label={`Highlight on ${place}`}>
-      {/* the quote on --surface-2 with a rail in its first tag's colour, under who wrote the message */}
+      {/* the quote after a rail in its first tag's colour, under who wrote the message */}
       <div className="hl-quote-box">
         {quoteBy ? (
           <div className="hl-quote-by">

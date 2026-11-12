@@ -140,10 +140,10 @@
 
 /* ------------------------------------------------------------------ regressions */
 
-/* the rules that fired: rows on hairlines inside the panel, no box per rule */
+/* the rules that fired: rows on hairlines inside the panel, no box per rule, the last row's padding the panel's own */
 .regression-list {
   list-style: none;
-  margin: 0 calc(-1 * var(--s-16));
+  margin: 0 calc(-1 * var(--s-16)) calc(-1 * var(--s-12));
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -375,11 +375,13 @@
   .delta-rel {
     display: none;
   }
-  .verdict {
-    flex-wrap: wrap;
+  /* the verdict wraps under its title: the mark stays beside the title's line */
+  .verdict > .health-icon {
+    align-self: flex-start;
+    margin-top: var(--s-2);
   }
   .regression-list {
-    margin: 0 calc(-1 * var(--s-12));
+    margin: 0 calc(-1 * var(--s-12)) calc(-1 * var(--s-12));
   }
   .regression {
     padding: var(--s-12);

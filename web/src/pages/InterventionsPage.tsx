@@ -38,7 +38,7 @@ function facetValues(key: (typeof FACETS)[number]["key"], counts: Record<string,
 
 /** The interventions as a table (cards on phones): where each happened (the cell, and under it the run by its
  * name, unless the table is the run's own: `hideRun`, with the branch and revision), the op, its outcome, who and
- * why (the reason on one line, the whole of it in its title). The row opens the moment. */
+ * why (the reason in two lines at most, the whole of it in its title). The row opens the moment. */
 export function AuditTable({ rows, hideRun = false }: { rows: AuditRow[]; hideRun?: boolean }) {
   const navigate = useNavigate();
   return (
