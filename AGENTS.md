@@ -21,6 +21,9 @@ src/cosmos/
   logfiles.py        recognise Inspect logs and read their eval spec (stdlib only; parser and CLI)
   live_runs.py       live runs: run keys, adoption by the upload, the stall and partial sweep (spec 21)
   livewire.py        a live event's wire form, packed by the sender and unpacked by the server (stdlib only)
+  signing.py         signed requests: canonical bytes, fingerprints, verification (stdlib at import; spec 26)
+  webauthn.py        pure: a passkey registration read and checked (strict CBOR, COSE, ES256 only)
+  passkeys.py        passkeys on the server: origin and RP id, enrolment challenges, the courtesy check
   ingest/parse.py    pure parser: .eval logs and results JSON -> dataclasses (no DB, no network)
   ingest/adapters/   one module per framework: orbit, orbit_audit, inspect_swarm, agents
   ingest/load.py     writes the parser's output into Postgres for one run
@@ -221,6 +224,12 @@ SPEC.md, as the rule for chat message revisions does.
   export of an audit, in an ma-auto-evals checkout at `fbfe17b`: `cd ../ma-auto-evals && uv run python
   ../cosmos/scripts/make_l2_audit_fixture.py ../cosmos/tests/fixtures/l2-audit`. Its README names the commit
   and how `claims.json` was edited for spec 12.2.
+- `tests/fixtures/signing/vectors.json`: the signing vectors (canonical bytes, fingerprints, signed requests)
+  that the server, the client and the web app all test against, from
+  [`scripts/make_signing_vectors.py`](scripts/make_signing_vectors.py) in this repository's environment:
+  `uv run python scripts/make_signing_vectors.py tests/fixtures/signing`. Fixed test keys and deterministic
+  signatures, so it is reproducible; `tests/test_signing.py` fails when it is not current. Its README gives the
+  layout.
 
 To regenerate `rollback`, run the script in an ma-auto-evals checkout next to this one (it imports `orbit` and
 `orbit_audit`, so it needs that environment):

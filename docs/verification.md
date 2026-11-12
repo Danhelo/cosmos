@@ -912,6 +912,12 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   The per-key rate limit is per process (as the user limit is). Migration `0032_live_runs` revises `0023`
   while `0024`-`0031` are reserved for other branches; its `down_revision` must be re-pointed at merge.
   `smoke_stack.py`'s live checks have not been run against a stack yet.
+- Passkeys (v2, spec 26, package 26-A only): enrolment, listing, the members' list, `trusted` and
+  `cosmos.signing` are built and tested with a software authenticator (`tests/support/webauthn_fake.py`), not
+  with a real browser or authenticator; the trust file and `cosmos keys` (26-B), the pages (26-C) and the
+  signing of requests and launches (26-D) are not built, so nothing calls `passkeys.check_request` yet. Runner
+  tokens (spec 23) do not exist yet, so the members' list and `trusted` take a run key but no runner token. The
+  enrolment rate limit is per process. `smoke_stack.py`'s passkey checks have not been run against a stack yet.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.

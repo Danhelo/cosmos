@@ -208,6 +208,15 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `partial` with a health warning. Agents, MCP clients and share links do not see a live run until it is ready
   unless the project's `live.visible_to_agents` is on. Runs carry `live` and `partial`, samples `live_state`,
   and branch messages take `after=`. The scanner recognises run keys. Pages and the plugin come later.
+- **Passkeys, server side** ([spec 26](docs/specs/26-signed-requests.md), package 26-A): a person enrols
+  passkeys (attestation `none`, ES256 only) from a signed-in browser session (`POST /api/passkeys/options`,
+  `POST /api/passkeys`), lists and removes them (`GET /api/passkeys`, `DELETE /api/passkeys/{id}`; at most 10);
+  project members, and the run key of a live run in the project, read a member's public keys
+  (`GET /api/users/{login}/passkeys?project=`); a live run's machine says which keys it trusts
+  (`POST /api/passkeys/trusted`, informational). `cosmos.signing` holds the canonical bytes, fingerprints and
+  the verification of a signed request that the server and, later, the machine use; the shared test vectors
+  are in `tests/fixtures/signing/`. Passkeys never sign anyone in. The trust file, `cosmos keys`, the pages
+  and the signing of requests come later.
 
 ### Changed
 
@@ -335,6 +344,10 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `COSMOS_LIVE_KEEP_DAYS`, `COSMOS_LIVE_PARSE_SECONDS` and `COSMOS_LIVE_RATE_PER_MINUTE`. The reverse proxy must
   accept 4 MB request bodies on `/api/live-runs/*/events`. Its `down_revision` is `0023` on this branch and is
   re-pointed when the `0024`-`0031` migrations merge first.
+- `0033_passkeys` adds the `user_passkeys` and `passkey_challenges` tables (passkeys). No reindex and no new
+  variable. Browsers make passkeys only on a secure origin: serve the site over HTTPS on the host of
+  `COSMOS_PUBLIC_URL`, the address people open, since that host is the passkeys' RP id and its origin is
+  checked at enrolment.
 - `0021_tags` adds the `tags` and `annotation_imports` tables (tags and imported annotations). No reindex and
   no new variable.
 - `0023_highlight_rejections` adds `highlights.rejected_by`, `rejected_at` and `confirmed_at` (no backfill:

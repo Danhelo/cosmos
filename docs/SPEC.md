@@ -28,6 +28,9 @@ src/cosmos/
   studies.py              # L2 studies: runs join their study; the study page's data (v2)
   live_runs.py            # live runs: run keys, adoption, the stall and partial sweep (v2, spec 21)
   livewire.py             # a live event's wire form, shared by sender and server (stdlib only; spec 21 §2.1)
+  signing.py              # signed requests: canonical bytes, fingerprints, verification (stdlib at import; spec 26)
+  webauthn.py             # PURE: a passkey registration response read and checked (strict CBOR, COSE; spec 26)
+  passkeys.py             # passkeys on the server: origin and RP id, challenges, the courtesy check (spec 26)
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
   rescan.py               # `cosmos rescan`: stored runs scanned again with the current secret patterns (v2)
@@ -37,6 +40,7 @@ src/cosmos/
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
              agents.py, results.py, studies.py, tags.py, judge_audits.py, live_runs.py
+             v2 (spec 26): passkeys.py
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
                           # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
@@ -4260,3 +4264,128 @@ sample, a batch and the end, and checks the key's refusals. The web mock exports
 
 `0032_live_runs` runs on start; no reindex. The proxy in front of cosmos must pass request bodies of 4 MB to
 `/api/live-runs/*/events`. The new variables have defaults.
+
+## v2: Passkeys and signed requests
+
+[Spec 26](specs/26-signed-requests.md), work package 26-A: passkeys on the server and the module every signed
+request is checked with. The trust file and `cosmos keys` (26-B), the pages (26-C) and the wiring into
+requests and launches (26-D) come later. A passkey here signs requests; it is never a way to sign in.
+
+### The signing module (`cosmos.signing`)
+
+Standard library at import, so the plain CLI install has it; `cryptography` is imported only by the functions
+that verify (the `server`, `inspect` and `runner` extras). The server, the client and the web app test against
+the same vectors, `tests/fixtures/signing/vectors.json` (`scripts/make_signing_vectors.py` writes it; its
+README gives the layout).
+
+- `canonical_json(value) -> bytes`: the signed bytes of spec 26 §5.1 and §7. UTF-8 JSON, object keys sorted by
+  UTF-16 code unit (what a browser's sort does), no insignificant whitespace, only the escapes JSON requires,
+  every string and key NFC-normalised. Values: objects, arrays, strings, integers within ±(2**53 - 1), `true`,
+  `false`, `null`. A float (also `1.0`), NaN, a non-string key, a lone surrogate, two keys equal once
+  normalised, nesting over 16, a string over 16,384 characters or over 64 KB in all raise `SigningError`.
+- `envelope(origin, target, nonce, id, kind, payload, author, created_at, expires_at)`: the dict of §5.1 with
+  `v: 1`, each part checked: a lower-case http(s) origin without a path, `{"run": slug}` or `{"runner": id}`,
+  a nonce of 16 bytes in base64url, a lower-case UUID, a kind `[a-z][a-z_]{0,31}`, an object payload, a
+  GitHub login, times `YYYY-MM-DDTHH:MM:SSZ` (`rfc3339(datetime)` writes them).
+- `fingerprint(spki_der)`: the first 80 bits of SHA-256 over the SPKI DER, Crockford base32, four groups of
+  four (`K7QM-2XPA-9RTD-HW4C`); `short_fingerprint` is the first group. `parse_fingerprint(text)` reads what a
+  person typed (any case, dashes and spaces optional, I and L as 1, O as 0); `same_fingerprint(a, b)` compares
+  two in constant time (False when either is not a fingerprint).
+- `verify_assertion(envelope_bytes, signature, public_key, *, origin, rp_id) -> bool`: §5.2 steps 3 to 5 for
+  one key. ES256 over `authenticator_data || SHA-256(client_data_json)` with a strict DER signature (one
+  SEQUENCE of two minimal positive INTEGERs below the group order, nothing after; low S not required);
+  `clientDataJSON` with `type` `webauthn.get`, `origin` equal to `origin`, `challenge` equal to
+  base64url(SHA-256(envelope bytes)) without padding, no `crossOrigin: true`, no key twice; authenticator
+  data with the RP id hash of `rp_id` and the user-present and user-verified flags. The counter is ignored.
+- `verify_request(request, *, origin, target, nonce, keys_for, allowed_authors, now, seen_ids, max_lifetime,
+  rp_id=None) -> None | reason`: §5.2 in order, never raising on what `request` holds. `request` gives `id`,
+  `kind`, `payload`, `author`, `created_at`, `expires_at` and `signature` (`credential_id`,
+  `authenticator_data`, `client_data_json`, `signature`, strict base64url without padding); `origin`, `target`
+  and `nonce` are the caller's own, never the request's. The reasons: `malformed` (cannot be read: a missing
+  or oversized field, a float, a bad part), `key not trusted` (no trusted key for the author), `signature did
+  not match` (no trusted key verifies it: an altered field, another target, nonce or origin, a key the machine
+  does not trust), `not allowed` (the author is not in `allowed_authors`), `expired` (`expires_at` not after
+  `now`, not after `created_at`, more than `max_lifetime` after `created_at`, or `created_at` over two minutes
+  ahead of `now`), `replayed` (`id` in `seen_ids`). At most 10 keys are tried; a credential id is at most
+  1,023 bytes and every other signature field 8 KB. The caller records an accepted id until it expires. No
+  error text holds key material, a signature or a value that was sent.
+
+### Database (`0033_passkeys`)
+
+- `user_passkeys(id, user_id → users on delete cascade, credential_id bytea unique, public_key bytea (SPKI DER),
+  alg integer (-7), name text, fingerprint text, backup_eligible bool default false, created_at, last_used_at
+  null, revoked_at null, declared_at null, declared_machine text null)`, index on `user_id`. Removing a key sets
+  `revoked_at`: it is no longer listed or accepted by the server, and its credential id cannot be enrolled
+  again. `declared_at` and `declared_machine` are the last time a machine (a live run in a project the key's
+  owner belongs to) said it trusts the key, and that machine's name: informational only, never read as trust.
+- `passkey_challenges(id, user_id → users on delete cascade, challenge_hash bytea unique, expires_at)`, index on
+  `user_id`: the enrolment challenges handed out (their SHA-256), 5 minutes each, at most 5 open per person
+  (asking for another drops the oldest), deleted when a registration names one (whether it then succeeds or
+  not), and swept hourly by the worker.
+- It revises `0032_live_runs`.
+
+### HTTP API
+
+The RP id is the host of `COSMOS_PUBLIC_URL` and the origin its scheme and host, with the port when it is not
+the scheme's default (`cosmos.passkeys.public_origin`, `rp_id`). The four endpoints of one's own keys take a
+signed-in browser session only (403 for any token, with the same-origin check of every cookie write, 401
+without a session). The options and create endpoints are limited to 20 calls each per person an hour (429
+with `Retry-After`).
+
+- `POST /api/passkeys/options` `{}` → 200 WebAuthn creation options: `{challenge (32 random bytes, base64url),
+  rp: {id, name: "cosmos"}, user: {id (an HMAC of the user's id under SECRET_KEY, base64url), name: login,
+  displayName}, pubKeyCredParams: [{type: "public-key", alg: -7}], timeout: 300000, authenticatorSelection:
+  {residentKey: "preferred", userVerification: "required"}, attestation: "none", excludeCredentials: [{type,
+  id}] (all the person's credential ids, removed ones too)}`. 422 when the person has 10 keys.
+- `POST /api/passkeys` `{name (1 to 100 characters, scanned), response}` (`response`: the browser's
+  `PublicKeyCredential.toJSON()` of the registration) → 201 `Passkey`. 422 `passkey refused: <check>` names
+  the check that failed, never a value: the challenge (not one this person was given, used, or expired), the
+  client data (`type` `webauthn.create`, origin, `crossOrigin`), the attestation object (strict CBOR: definite
+  lengths, shortest heads, no tags or floats, no key twice, nothing after; exactly `fmt: "none"`, an empty
+  `attStmt` and `authData`), the authenticator data (RP id hash, user present, user verified, attested
+  credential, backed up only when backup eligible, nothing after the last item; extension outputs read and
+  ignored), the credential id (1 to 1,023 bytes, equal to `rawId`, not enrolled before), the key (a COSE EC2
+  key with exactly `kty` 2, `alg` -7, `crv` 1 (P-256) and 32-byte `x` and `y` on the curve), or 10 keys
+  already. `Passkey`: `{id, name, fingerprint, backup_eligible, created_at, last_used_at}`.
+- `GET /api/passkeys` → `{items: [Passkey]}`: the caller's keys, removed ones left out.
+- `DELETE /api/passkeys/{id}` → 204 (the key's owner; 404 for another's or a removed key). Machines that trust
+  the key keep trusting it until `cosmos keys untrust`.
+- `GET /api/users/{login}/passkeys?project=<slug>` → `{items: [{fingerprint, public_key (SPKI DER, base64url),
+  alg, name, created_at}]}`: `login`'s unrevoked keys, public halves only, never credential ids. The caller is a
+  member of the project: a session or a full-scope API token (403 for an upload token; 404 when the caller
+  cannot open the project), or the run key of a live run in that project (404 for another project). `login`
+  (any case) must be a member too: 404 `not a member of this project` otherwise, the same whether the account
+  exists or not. Agent tokens, OAuth (MCP) tokens and share links get 401; there is no shared route.
+- `POST /api/passkeys/trusted` `{fingerprints (at most 100, in any written form), machine (1 to 100
+  characters, scanned)}` → 204, with a run key only (401 otherwise; 409 while `COSMOS_LIVE_RUNS` is off; 403
+  once the run's opener can no longer upload). It sets `declared_at` and `declared_machine` on the unrevoked
+  keys with those fingerprints whose owners are members of the run's project, and ignores every other
+  fingerprint, and anything that is not one, without saying so.
+- `cosmos.passkeys.check_request(db, settings, request, *, target, nonce, declared, allowed_authors, now,
+  seen_ids, max_lifetime)`: the courtesy check of spec 26 §5.3 for the request and launch endpoints of 22
+  and 23 (26-D wires it): `verify_request` at this server's origin against the author's unrevoked keys whose
+  fingerprints the target declared (`declared`: `{login: [fingerprints]}`). A signature that names a key of
+  the author's that was not declared, or was removed, is `key not trusted`. When it passes, that key's
+  `last_used_at` is set (the caller commits).
+
+### Worker
+
+The hourly sweep also deletes expired enrolment challenges (`passkeys.sweep_challenges`).
+
+### Fixtures and checks
+
+`tests/test_signing.py`: the shared vectors (and that the file is what the script writes), canonical JSON and
+its refusals, the envelope's parts, fingerprints, every refusal of §5.2 one by one, strict DER, and a seeded
+fuzz test that `verify_request` never raises. `tests/test_passkeys.py`: enrolment and each refusal, the
+challenges, ten keys, listing and removal, the members' list for each caller type, `trusted`, the same-origin
+check, nothing sensitive in responses or logs, the CBOR reader, the origin and RP id, and `check_request`.
+`tests/support/webauthn_fake.py` is the software authenticator they use. `tests/test_steering_rules.py` gains
+R17's server half. `smoke_stack.py` enrols a key with the fake, lists it, reads the members' list with a
+session, a token and a run key, declares it trusted, removes it, and checks the refusals of each caller type.
+The web mock answers the six endpoints.
+
+### Deploy
+
+`0033_passkeys` runs on start; no reindex, no new variable. Browsers create passkeys only on a secure origin:
+the site must be served over HTTPS on the host of `COSMOS_PUBLIC_URL` (or `http://localhost` for development),
+and that URL must be the one people open, since its host is the RP id and its origin is checked.

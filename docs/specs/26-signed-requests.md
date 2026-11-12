@@ -125,7 +125,17 @@ Fixed labels, each with the one action that fixes it:
 
 `user_passkeys(id, user_id → users ON DELETE CASCADE, credential_id bytea unique, public_key bytea (SPKI
 DER), alg integer, name text, fingerprint text, backup_eligible bool, created_at, last_used_at null,
-revoked_at null)`, index `(user_id)`.
+revoked_at null, declared_at null, declared_machine text null)`, index `(user_id)`.
+
+Two things this spec first left open, as 26-A built them:
+
+- `declared_at` and `declared_machine`: what `POST /api/passkeys/trusted` records, the last time a machine (a
+  live run in a project the key's owner belongs to) said it trusts the key, and that machine's name (at most
+  100 characters, scanned). Informational only: it ticks step 4 and fills "Accepts requests from", and no
+  server check ever reads it as trust.
+- `passkey_challenges(id, user_id → users ON DELETE CASCADE, challenge_hash, expires_at)`: the single-use
+  enrolment challenges (their SHA-256), 5 minutes each, deleted when a registration names one and swept
+  hourly by the worker.
 
 ### 3.2 API
 
