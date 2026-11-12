@@ -9,6 +9,7 @@ import { EmptyState } from "./EmptyState";
 import { COLUMNS_QUERY, PHONE_QUERY } from "./media";
 import { ICON_NAMES } from "./Icon";
 import { PageHeader } from "./PageHeader";
+import { placeLeft, Popover, type PopoverPlacement } from "./Popover";
 import { Satellite, satellitePhase } from "./Satellite";
 import { SectionNav, sectionNavSelected, type SectionNavItem } from "./SectionNav";
 import { Tabs } from "./Tabs";
@@ -207,5 +208,61 @@ describe("CopyButton (M19)", () => {
   it("holds both labels in one cell, Copied with its check hidden until a copy succeeds", () => {
     const html = renderToStaticMarkup(createElement(CopyButton, { text: "x", label: "Copy link" }));
     expect(html).toMatch(/<span class="copy-label copy-stack"><span>Copy link<\/span><span aria-hidden="true"><svg[^>]*class="icon icon-check"[^>]*>.*<\/svg>Copied<\/span><\/span>/);
+  });
+});
+
+// ------------------------------------------------------------------ Shell kit (spec 14)
+
+describe("placeLeft (Popover placement)", () => {
+  // a 100px button at 400..500 on a 1000px screen, a 240px panel
+  const anchor = { left: 400, right: 500 };
+
+  it("lines the panel up with the button's right edge by default, its left edge for the -start placements", () => {
+    expect(placeLeft(anchor, 240, 1000)).toBe(260);
+    expect(placeLeft(anchor, 240, 1000, "down-end")).toBe(260);
+    expect(placeLeft(anchor, 240, 1000, "down-start")).toBe(400);
+    expect(placeLeft(anchor, 240, 1000, "up-start")).toBe(400);
+  });
+
+  it("keeps the 12px gutter on both sides, the left one winning on a screen too narrow", () => {
+    expect(placeLeft({ left: 8, right: 48 }, 240, 1000, "down-end")).toBe(12);
+    expect(placeLeft({ left: 8, right: 48 }, 240, 1000, "up-start")).toBe(12);
+    expect(placeLeft({ left: 900, right: 990 }, 240, 1000, "down-start")).toBe(748);
+    expect(placeLeft({ left: 900, right: 990 }, 240, 1000, "down-end")).toBe(748);
+    expect(placeLeft(anchor, 400, 390, "down-start")).toBe(12);
+  });
+
+  it("opens above the button only for up-start", () => {
+    // Popover places its panel in layout effects, which a server render warns about and skips
+    const warn = console.error;
+    const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      if (!String(args[0]).includes("useLayoutEffect does nothing on the server")) warn(...args);
+    });
+    try {
+      const html = (placement?: PopoverPlacement) => renderToStaticMarkup(createElement(Popover, { label: "Open", placement, children: () => null }));
+      expect(html("up-start")).toContain('class="popover-panel popover-up ');
+      expect(html("down-start")).not.toContain("popover-up");
+      expect(html()).not.toContain("popover-up");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe("Icon (the shell's icons)", () => {
+  it("has the places' and the frame's icons", () => {
+    for (const name of ["home", "flask", "grid", "orbit", "panel-right", "sidebar", "expand"] as const) expect(ICON_NAMES).toContain(name);
+  });
+});
+
+describe("PageHeader aside", () => {
+  it("puts the aside after the actions, in its own span, and leaves it out when not given", () => {
+    const html = (aside?: string) =>
+      renderToStaticMarkup(createElement(PageHeader, { title: "Run", actions: createElement("button", null, "Share"), aside: aside ? createElement("button", { className: "panel-toggle" }, aside) : undefined }));
+    const out = html("Side panel");
+    expect(out).toContain('<span class="head-aside"><button class="panel-toggle">Side panel</button></span>');
+    expect(out.indexOf("head-aside")).toBeGreaterThan(out.indexOf("head-actions"));
+    expect(out.slice(out.indexOf("head-actions"), out.indexOf("head-aside"))).not.toContain("panel-toggle");
+    expect(html()).not.toContain("head-aside");
   });
 });

@@ -831,6 +831,33 @@ function Kit() {
       </Section>
 
       <MotionSection />
+
+      <Section title="Shell (spec 14)" note="Popover placements; the places' and the frame's icons; PageHeader's aside">
+        <div className="devkit-row">
+          {(["down-end", "down-start", "up-start"] as const).map((placement) => (
+            <Popover key={placement} label={<span className="mono">{placement}</span>} placement={placement} panelClassName="devkit-popover">
+              {() => <p className="devkit-flush mono">{placement}</p>}
+            </Popover>
+          ))}
+        </div>
+        <ul className="devkit-icons">
+          {(["home", "flask", "grid", "orbit", "panel-right", "sidebar", "expand"] as const).map((name) => (
+            <li key={name}>
+              <Icon name={name} />
+              <Icon name={name} size={14} />
+              <span className="small muted">{name}</span>
+            </li>
+          ))}
+        </ul>
+        <div className="devkit-compact-head">
+          <PageHeader
+            title="release_pressure + mfa_rumor"
+            meta={["18 samples"]}
+            actions={<Button>Share</Button>}
+            aside={<Button variant="ghost" icon="panel-right" iconOnly aria-label="Side panel" aria-expanded={false} className="panel-toggle" />}
+          />
+        </div>
+      </Section>
     </div>
   );
 }
