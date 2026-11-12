@@ -155,8 +155,8 @@ record a reveal for their own reasons.
 
 - Decorative stars never sit behind text or data. In Cosmos the stars are the samples.
 - The stars (the still starfield and the four twinkling ones, M1) show only in open layouts: the focused and
-  review shells, `/setup`, a page that is not found outside the app shell (`NotFound`, `ItemNotFound`) and a
-  project's first run. They set `data-sky="open"` on the root while mounted (`useOpenSky`, `web/src/lib/sky.ts`).
+  review shells (a page not found there included: `NotFound` and `ItemNotFound` open nothing themselves), `/setup`
+  and a project's first run. They set `data-sky="open"` on the root while mounted (`useOpenSky`, `web/src/lib/sky.ts`).
   Every page of the app shell, share links and its not-found pages included, keeps the two faint glows only.
 - `--sky-image` is split into `--sky-glow` (the two glows, painted on `body::before` everywhere) and
   `--sky-stars` (the twelve still stars, painted on `body::after` under `:root[data-sky="open"]`). Light keeps

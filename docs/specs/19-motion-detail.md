@@ -305,9 +305,9 @@ costs nothing per frame.
 token splits into `--sky-glow` (the two glows) and `--sky-stars` (the twelve stars); light keeps `none` for
 both. `body::before` paints `--sky-glow` on every page. The still stars paint on `body::after` (a second fixed
 layer at `z-index: -1`) only under `:root[data-sky="open"]`, and so does `.sky`. `useOpenSky()`
-(`web/src/lib/sky.ts`, counted) sets `data-sky="open"` while it is mounted; the focused and review shells,
-`/setup`, the not-found pages and a project's first run call it. Every page of the app shell, share links
-included, shows the two glows only.
+(`web/src/lib/sky.ts`, counted) sets `data-sky="open"` while it is mounted; the focused and review shells
+(a page not found there included), `/setup` and a project's first run call it. Every page of the app shell,
+share links and its not-found pages included, shows the two glows only.
 
 **Change, in both dark blocks.**
 - The three stars at 45 % (`6% 38%`, `66% 33%`, `95% 24%`) go to 40 %, so no still star is brighter than a

@@ -1,23 +1,13 @@
 import type { ReactNode } from "react";
-import { useLocation } from "react-router-dom";
 import { ButtonLink, EmptyState } from "../components/ui";
-import { useDocumentTitle, useMe, useShare } from "../hooks";
-import { shellLayout } from "../lib/shell";
-import { useOpenSky } from "../lib/sky";
+import { useDocumentTitle, useShare } from "../hooks";
 
-/** Holds the sky open only outside the app shell (RULINGS, fourth round): there the sidebar would cover the left
- * margin's stars and leave the right one's alone. */
-function useOpenSkyOutsideShell(on = true): void {
-  const { pathname } = useLocation();
-  const me = useMe();
-  useOpenSky(on && shellLayout(pathname, me) !== "app");
-}
+// Neither page opens the sky itself (RULINGS, fourth round): in the app shell the sidebar would cover the left
+// margin's stars and leave the right one's alone, and the focused and review shells already hold it open.
 
-/** No page at this address, under the open sky outside the app shell; `inShell`: inside the account or site
- * admin shell, next to its section nav (no stars there). */
+/** No page at this address; `inShell`: inside the account or site admin shell, next to its section nav. */
 export function NotFound({ inShell = false }: { inShell?: boolean }) {
   useDocumentTitle("Not found");
-  useOpenSkyOutsideShell(!inShell);
   const empty = (
     <EmptyState
       variant="page"
@@ -37,11 +27,9 @@ export function NotFound({ inShell = false }: { inShell?: boolean }) {
 }
 
 /** A run, a sample or a baseline that is not there, or not for this person: the same calm page for each (a
- * shared page leads back to what its link shows). The caller gives the page frame; the sky is open outside the
- * app shell (blind review, a judge audit's item). */
+ * shared page leads back to what its link shows). The caller gives the page frame. */
 export function ItemNotFound({ title, children }: { title: string; children?: ReactNode }) {
   const shared = useShare() !== null;
-  useOpenSkyOutsideShell();
   return (
     <EmptyState
       variant="page"
