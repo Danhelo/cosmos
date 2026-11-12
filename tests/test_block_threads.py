@@ -7,12 +7,13 @@ readable while new ones are refused."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from test_home import add_audit, add_run, add_study
+from test_home import T0, add_audit, add_run, add_study
 
 from cosmos.api.comments import thread_label, thread_url
 from cosmos.config import Settings
@@ -107,7 +108,8 @@ def test_bad_targets(world: World):
     page = make_page(world.uli, run=world.run)
     post(world.uli, f"page:{page['id']}#paragraph-aaaaaaaa", 422)
     post(world.uli, f"page:{page['id']}", 400)
-    post(world.uli, f"page:{page['id']}#a#b", 400)
+    post(world.uli, f"page:{page['id']}#a#", 400)
+    post(world.uli, f"page:{page['id']}#a#b", 404)  # the anchor is after the last `#`: no page `{id}#a`
     post(world.uli, "page:99999#paragraph-aaaaaaaa", 404)
     post(world.uli, f"run:{world.run}:nothing.md#paragraph-aaaaaaaa", 404)
     post(world.uli, "x" * 1101, 422)
@@ -161,7 +163,9 @@ def test_a_study_document_is_veiled_until_seen(world: World, db: Session):
     )
 
     assert listed(world.vera, doc) == []
-    assert world.vera.get("/api/threads", params={"doc": doc}).json()["items"] == []
+    for client in (world.uli, world.vera):
+        assert client.get("/api/threads", params={"doc": doc}).status_code == 404
+        listed(client, doc, 404)
     post(world.vera, f"{doc}#paragraph-abcdefgh", 404)
     target = {"target_type": "block", "target_id": made["target_id"]}
     assert world.vera.post("/api/threads/resolve", json=target).status_code == 404
@@ -212,8 +216,9 @@ def test_an_unseen_member_cannot_tell_which_blocks_a_study_document_has(world: W
 
 def test_a_run_awaiting_its_study_takes_no_block_threads(world: World, db: Session):
     """An audit run joins its study when it is parsed. Until then, and after a parse that failed, its files are
-    veiled like the study's (`access.awaited_veil`) and keyed by the run: a thread there would show its block's
-    text to a member who has not seen the study, and be lost under the study's key once the run joins."""
+    veiled like the study's (`studies.veiled_file`) and keyed by the run: a thread there would show its block's
+    text to a member who has not seen the study, and be lost under the study's key once the run joins. No
+    document scope reaches it: the comments and the threads of the document both answer 404."""
     study = db.scalar(select(Study).where(Study.slug == world.study))
     run = add_run(db, status="failed", manifest={"study": {"id": study.external_id, "role": "audit"}})
     doc = f"run:{run.slug}:writeup.md"
@@ -223,7 +228,9 @@ def test_a_run_awaiting_its_study_takes_no_block_threads(world: World, db: Sessi
     post(world.vera, f"{doc}#paragraph-abcdefgh", 404)
     post(world.vera, f"{doc}#paragraph-zzzzzzzz", 404)
     listed(world.vera, doc, 404)
-    assert world.vera.get("/api/threads", params={"doc": doc}).json()["items"] == []
+    for client in (world.uli, world.vera):
+        assert client.get("/api/threads", params={"doc": doc}).status_code == 404
+        listed(client, doc, 404)
 
 
 def test_a_documents_blocks_are_read_once_for_all_its_threads(world: World, monkeypatch: pytest.MonkeyPatch):
@@ -322,3 +329,50 @@ def test_a_deleted_pages_threads_stay_readable(world: World):
         == 200
     )
     assert post(world.uli, target, 422)["detail"] == "the page was deleted"
+
+
+def test_a_path_with_a_hash_takes_block_threads(world: World, db: Session):
+    """An anchor has no `#`, so a target id splits at its last one: a file whose path holds a `#` takes threads,
+    and a document whose key is the start of that path does not count them."""
+    doc, short = f"run:{world.run}:notes/a#1.md", f"run:{world.run}:notes/a"
+    add_writeup(db, world.run, doc, path="notes/a#1.md", sha="1" * 64)
+    add_writeup(db, world.run, short, path="notes/a", sha="2" * 64)
+    made = post(world.uli, f"{doc}#paragraph-abcdefgh")
+    assert made["run_slug"] == world.run
+    assert [c["block"] for c in listed(world.vera, doc)] == ["paragraph-abcdefgh"]
+    assert listed(world.vera, short) == []
+    assert world.vera.get("/api/threads", params={"doc": short}).json()["items"] == []
+    [thread] = world.vera.get("/api/threads", params={"doc": doc}).json()["items"]
+    assert thread["url"].endswith("/notes/a%231.md#b-paragraph-abcdefgh")
+    url, _ = block_label(db, made["target_id"])
+    assert url == f"/runs/{world.run}/reports/notes/a%231.md#b-paragraph-abcdefgh"
+    assert place_blocks(db, short, [made["target_id"]]) == {}
+
+
+def test_an_earlier_audit_runs_file_is_keyed_by_its_run(world: World, db: Session):
+    """The shelf and the report view key a file of an earlier audit run by its run: threads take that key, still
+    belong to the study (and its veil), and a thread kept under the study's key stays readable."""
+    study = db.scalar(select(Study).where(Study.slug == world.study))
+    add_audit(db, study, ready_at=T0 + timedelta(hours=5))  # now the current one
+    doc, legacy = f"run:{world.audit}:notes.md", f"study:{world.study}:notes.md"
+    add_writeup(db, world.audit, doc, path="notes.md", sha="3" * 64)
+    old = db.scalar(select(ReportDoc).where(ReportDoc.doc_key == doc))
+    db.add(
+        ReportDoc(
+            doc_key=legacy,
+            project_id=old.project_id,
+            run_id=old.run_id,
+            study_id=old.study_id,
+            source_sha256=old.source_sha256,
+            study_version="v",
+            data=old.data,
+        )
+    )
+    db.commit()
+    made = post(world.uli, f"{doc}#paragraph-abcdefgh")
+    assert made["study_slug"] == world.study and made["run_slug"] is None
+    kept = post(world.uli, f"{legacy}#paragraph-abcdefgh")
+    assert [c["id"] for c in listed(world.uli, doc)] == [made["id"]]
+    assert [c["id"] for c in listed(world.uli, legacy)] == [kept["id"]]
+    post(world.vera, f"{doc}#paragraph-abcdefgh", 404)
+    assert listed(world.vera, doc) == []

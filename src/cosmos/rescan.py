@@ -8,7 +8,8 @@ whole), then each run's manifest and the parsed text of its samples, and reports
 that hit, never the matched text.
 
 A blob that hits loses its `scanned_at`, so the server scans it again, and refuses it, before it serves the file,
-reuses it for another upload or parses it. With `quarantine`, each run with a hit is soft-deleted as a project
+reuses it for another upload or parses it; what the report views computed from it (`report_docs`: a Markdown
+file's blocks) is dropped with it, so no part of it is served from there. With `quarantine`, each run with a hit is soft-deleted as a project
 admin's delete does (`DELETE /api/runs/{slug}`): hidden from every page, search, share link and MCP tool, its
 share links revoked. A project admin restores it (`POST /api/runs/{slug}/restore`) once its owner has decided;
 otherwise `cosmos compact` purges it 30 days later. cosmos keeps no audit trail of runs, so the command's output
@@ -25,14 +26,25 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, exists, func, select, update
+from sqlalchemy import ColumnElement, Select, delete, exists, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.db import make_engine, make_sessionmaker
 from cosmos.github_app.checks import queue_check
-from cosmos.models import AuditorTurn, Blob, Branch, Intervention, Message, Project, Run, RunFile, Sample
+from cosmos.models import (
+    AuditorTurn,
+    Blob,
+    Branch,
+    Intervention,
+    Message,
+    Project,
+    ReportDoc,
+    Run,
+    RunFile,
+    Sample,
+)
 from cosmos.scan import Hit, labels_in, scan_all
 from cosmos.sharing import revoke_run_links
 from cosmos.storage import BlobStore, make_blob_store
@@ -230,6 +242,11 @@ class _Rescan:
                     update(Blob)
                     .where(Blob.sha256.in_(hits))
                     .values(scanned_at=None)
+                    .execution_options(synchronize_session=False)
+                )
+                db.execute(
+                    delete(ReportDoc)
+                    .where(ReportDoc.source_sha256.in_(hits))
                     .execution_options(synchronize_session=False)
                 )
             files = db.execute(

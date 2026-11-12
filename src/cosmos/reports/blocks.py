@@ -16,6 +16,9 @@ import re
 from dataclasses import dataclass
 
 MAX_BLOCKS = 5000
+MAX_HEADING = 300
+"""Characters of the nearest heading a block keeps (`Block.heading`): every block under a heading carries it,
+so one long heading over thousands of blocks would make every read of the document huge."""
 KINDS = ("heading", "paragraph", "list", "table", "code", "quote", "rule", "image", "figure", "unfurl")
 
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
@@ -40,7 +43,7 @@ class Block:
     level: int | None = None
     part: str = "body"
     heading: str | None = None
-    """The nearest heading above, as text."""
+    """The nearest heading above, as text, its first `MAX_HEADING` characters."""
     alt: str | None = None
     path: str | None = None
     """An `image` block's alt text and the path it names, as written."""
@@ -198,7 +201,7 @@ def split(text: str, body_line: int | None = None, max_blocks: int = MAX_BLOCKS)
         source = "\n".join(lines[start:i]).rstrip("\n")
         block = Block(kind, source, start + 1, i, level=level, heading=heading)
         if kind == "heading":
-            heading = heading_text(source)
+            heading = heading_text(source)[:MAX_HEADING]
         elif kind == "paragraph" and (image := IMAGE.fullmatch(source.strip())) is not None:
             block.kind, block.alt, block.path = "image", image.group(1), image.group(2)
         if body_line is not None and block.first < body_line:

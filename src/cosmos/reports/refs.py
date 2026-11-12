@@ -20,6 +20,7 @@ from __future__ import annotations
 import bisect
 import re
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 _CALL = re.compile(r"\[[Cc]all ([0-9]{1,9})\]|\b[Cc]all ([0-9]{1,9})\b")
@@ -39,6 +40,9 @@ _STUDY = re.compile(r"/studies/([A-Za-z0-9_-]{1,64})/?")
 _MESSAGE = re.compile(r"msg-([0-9]{1,9})")
 _CLAIM_FRAGMENT = re.compile(r"claim-([0-9]{1,9})")
 STUDY_KINDS = ("call", "claim", "post")
+MAX_NAME = 200
+"""Characters of a name a resolved reference, a check or a twin keeps (an agent, a variant, a measure, a run):
+names come from uploaded logs and JSON, and a document sends them once for each reference."""
 
 
 @dataclass
@@ -49,6 +53,12 @@ class Scan:
     """In-app link hrefs → ref keys."""
     unfurl: str | None = None
     """The ref key when the block is a paragraph that is only this one reference."""
+
+
+def name(value: Any) -> str | None:
+    """A name as a reference, a check or a twin keeps it: its first `MAX_NAME` characters; None for anything
+    but a string."""
+    return value[:MAX_NAME] if isinstance(value, str) else None
 
 
 def _code_spans(text: str) -> list[tuple[int, int]]:

@@ -1,8 +1,9 @@
 """Threads on blocks (docs/specs/16-reports.md §4.7): the `block` comment target.
 
 A block thread's target id is `{doc key}#{anchor}`: the document key (`study:{slug}:{path}` for a file of a
-study's audit runs, `run:{slug}:{path}` for a file of any other run, `page:{id}` for a page) and the block's
-anchor (`anchors`). Spec 15 owns comments, thread state and the thread lists; this module tells them where a
+study's current audit run, `run:{slug}:{path}` for a file of any other run, an earlier audit run included,
+`page:{id}` for a page) and the block's anchor (`anchors`). An anchor has no `#`, so the id splits at its last
+`#` (`doc_of`) and a path may hold one. Spec 15 owns comments, thread state and the thread lists; this module tells them where a
 block thread belongs:
 
 - `resolve_block`, the `block` entry of `api.comments.TARGET_RESOLVERS`: the document exists, the caller
@@ -21,8 +22,8 @@ their own anchors in the lists. The blocks are read once a session (`_known`): a
 the label of each of its threads.
 
 A file of a run that names itself a study's audit run and has not joined the study yet (it joins when it is
-parsed) is no document here: it is veiled like the study's (`access.awaited_veil`) and will be the study's
-document, under the study's key.
+parsed; `studies.awaits_study`) is no document here: `access.reaches_doc` does not reach it, its files are
+veiled like the study's (`studies.veiled_file`), and it will be the study's document, under the study's key.
 """
 
 from __future__ import annotations
@@ -35,16 +36,15 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.orm import Session
 
-from cosmos.ingest.study import study_ref
 from cosmos.models import Comment, Page, ReportDoc, Run, Study
 from cosmos.projects import Caller
 from cosmos.reports import anchors
 from cosmos.reports.access import MAX_PAGE_ID, PAGE_ID, _run_file, _study_file, reaches_doc
-from cosmos.reports.blocks import split
-from cosmos.studies import current_audit
+from cosmos.reports.blocks import MAX_HEADING, split
+from cosmos.studies import awaits_study, current_audit
 from cosmos.threads import veiled, viewer_id
 
 if TYPE_CHECKING:
@@ -55,10 +55,9 @@ MAX_TARGET = 1100
 MAX_DOC_THREADS = 500
 """Block threads one document may have: each one is placed again whenever the document is read."""
 MAX_TITLE = 200
-MAX_HEADING = 300
-"""Characters of a document's title that a thread's label keeps, and of a block's heading that its anchor
-keeps: an uploaded Markdown file makes either as long as it likes, and a list carries both for each thread.
-A page's own are no longer than that (`pages.MAX_TITLE`, `pages._body`)."""
+"""Characters of a document's title that a thread's label keeps (`blocks.MAX_HEADING` those of a block's
+heading, which `blocks.split` cuts): an uploaded Markdown file makes either as long as it likes, and a list
+carries both for each thread. A page's own are no longer than that (`pages.MAX_TITLE`, `pages._body`)."""
 ANCHOR = re.compile(r"[A-Za-z0-9-]{1,64}")
 WRITEUP = "writeup.md"
 SHAPE = "block target_id must look like <doc key>#<anchor>"
@@ -107,9 +106,27 @@ class Doc:
         return self.known.blocks if self.known is not None else None
 
 
+def doc_of(target_id: str) -> str:
+    """The document key of a block target id: all before its last `#` (an anchor has none)."""
+    return target_id.rpartition("#")[0]
+
+
+def anchor_of(target_id: str) -> str:
+    return target_id.rpartition("#")[2]
+
+
+def in_doc(column: ColumnElement[str], key: str) -> ColumnElement[bool]:
+    """SQL: the target id in `column` is a block of the document `key` (not of a longer key that starts with
+    `{key}#`, a path holding a `#`)."""
+    return and_(
+        column.startswith(f"{key}#", autoescape=True),
+        func.strpos(func.substr(column, len(key) + 2), "#") == 0,
+    )
+
+
 def split_target(target_id: str) -> tuple[str, str]:
     """`(doc key, anchor)`; 400 for anything else."""
-    key, sep, anchor = target_id.partition("#")
+    key, sep, anchor = target_id.rpartition("#")
     if (
         not sep
         or not key
@@ -148,11 +165,12 @@ def document(db: Session, key: str) -> Doc | None:
     if kind not in ("study", "run") or not sep or not slug or not path:
         return None
     found = _study_file(db, slug, path) if kind == "study" else _run_file(db, slug, path)
-    if found is None or _awaits_study(found.run):
+    if found is None or awaits_study(found.run):
         return None
     run = found.run
-    study = db.get(Study, run.study_id) if kind == "study" and run.study_id is not None else None
-    if study is not None and path == WRITEUP and _current(db, study) == run.id:
+    # an earlier audit run's file (a `run:` key) is still the study's
+    study = db.get(Study, run.study_id) if run.study_id is not None and run.study_role == "audit" else None
+    if kind == "study" and study is not None and path == WRITEUP and _current(db, study) == run.id:
         title, route = "Write-up", f"/studies/{study.slug}?tab=writeup"
     else:
         title, route = posixpath.basename(path), f"/runs/{run.slug}/reports/{quote(path)}"
@@ -174,13 +192,6 @@ def document(db: Session, key: str) -> Doc | None:
         study=study,
         known=known,
     )
-
-
-def _awaits_study(run: Run) -> bool:
-    """Whether the run names itself a study's audit run and has joined no study (`studies.link_study` joins it
-    when it is parsed)."""
-    ref = study_ref(run.manifest)
-    return run.study_id is None and ref is not None and ref.role == "audit"
 
 
 def _known(db: Session, key: str, stamp: object, read: Callable[[], Known | None]) -> Known | None:
@@ -326,7 +337,7 @@ def new_anchor(db: Session, target_id: str) -> dict[str, Any]:
         select(func.count(func.distinct(Comment.target_id))).where(
             Comment.project_id == doc.project_id,
             Comment.target_type == "block",
-            Comment.target_id.startswith(f"{key}#", autoescape=True),
+            in_doc(Comment.target_id, key),
         )
     )
     if (threads or 0) >= MAX_DOC_THREADS:
@@ -346,7 +357,7 @@ def new_anchor(db: Session, target_id: str) -> dict[str, Any]:
 def place_blocks(db: Session, doc_key: str, target_ids: Iterable[str]) -> dict[str, tuple[str | None, int]]:
     """For each block target of the document: the anchor it re-attaches to now (None: an orphan) and its place
     in document order (orphans last). With the document's blocks unknown, a thread keeps its own anchor."""
-    ids = [t for t in dict.fromkeys(target_ids) if t.partition("#")[0] == doc_key]
+    ids = [t for t in dict.fromkeys(target_ids) if doc_of(t) == doc_key]
     doc = document(db, doc_key)
     if doc is None:
         return {t: (None, 0) for t in ids}
@@ -359,11 +370,11 @@ def _places(
     """`place_blocks` for threads of `doc`, with each thread's anchor record."""
     known = doc.known
     if known is None:
-        return {t: (t.partition("#")[2], 0) for t in ids}
+        return {t: (anchor_of(t), 0) for t in ids}
     out: dict[str, tuple[str | None, int]] = {}
     for target_id in ids:
         record = {**records.get(target_id, {})}
-        record["key"] = record.get("key") or target_id.partition("#")[2]
+        record["key"] = record.get("key") or anchor_of(target_id)
         place = known.matcher.place(record)
         out[target_id] = (place, known.order[place] if place is not None else len(known.order))
     return out
@@ -376,7 +387,7 @@ def _kind_word(kind: str | None, anchor: str) -> str:
 def block_label(db: Session, target_id: str) -> tuple[str, str]:
     """`(thread_url, thread_label)` of a block thread: the document's route with `#b-{anchor}` (the block it
     lands on now) and `{document title} · {block kind}`."""
-    key, _, anchor = target_id.partition("#")
+    key, _, anchor = target_id.rpartition("#")
     doc = document(db, key)
     if doc is None:
         return block_route(target_id), f"{key} · {_kind_word(None, anchor)}"
@@ -390,7 +401,7 @@ def block_route(target_id: str) -> str:
     """The route of a block thread from its id alone (no database): what `api.comments.thread_url` links to.
     A study's file other than its write-up opens on the study's Write-up tab, since its run is not in the id;
     `block_label` gives the exact route."""
-    key, _, anchor = target_id.partition("#")
+    key, _, anchor = target_id.rpartition("#")
     kind, _, rest = key.partition(":")
     if kind == "page":
         route = f"/pages/{rest}"
@@ -405,7 +416,7 @@ def block_route(target_id: str) -> str:
 
 def block_name(target_id: str) -> str:
     """How a thread label names a block thread from its id alone: `{document} · {block kind}`."""
-    key, _, anchor = target_id.partition("#")
+    key, _, anchor = target_id.rpartition("#")
     kind, _, rest = key.partition(":")
     if kind == "page":
         title = f"page {rest}"

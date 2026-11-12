@@ -27,7 +27,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import posixpath
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -67,6 +67,8 @@ from cosmos.reports.access import (
     veiled_study,
 )
 from cosmos.reports.blocks import Block, heading_text, split
+from cosmos.reports.refs import name
+from cosmos.reports.threads import MAX_TITLE, in_doc
 from cosmos.scan import TooLarge, scan_file
 from cosmos.storage import BlobStore
 from cosmos.studies import current_audit, has_seen
@@ -74,7 +76,7 @@ from cosmos.threads import states
 
 log = logging.getLogger(__name__)
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 """Bumped when what `report_docs.data` holds changes shape: a cached document of another version is computed
 again on its next read."""
 MAX_ITEMS = 500
@@ -85,6 +87,9 @@ MAX_CANDIDATES = 200
 MAX_TWINS = 400
 """Figure twins per document, as many as the images an audit uploads: an embed after that stays an image, so a
 figure embedded over and over does not multiply what the document holds."""
+MAX_REFS = 1000
+"""Reference spans and links one document keeps, and references it resolves: a document of 5,000 blocks can
+name one in every word. A reference after that stays plain text or a plain link."""
 MAX_POST = claims_.MAX_POST
 MAX_EARLIER = claims_.MAX_EARLIER
 WRITEUP = "writeup.md"
@@ -102,8 +107,8 @@ query)."""
 
 
 def doc_key(run: Run, path: str, study: Study | None) -> str:
-    """§4.7: `study:{slug}:{path}` for a file of a study's audit run (it outlives a new audit upload), else
-    `run:{slug}:{path}`."""
+    """§4.7: `study:{slug}:{path}` for a file of a study's current audit run (it outlives a new audit upload;
+    `study` is set for that run only), else `run:{slug}:{path}`, an earlier audit run's file included."""
     return f"study:{study.slug}:{path}" if study is not None else f"run:{run.slug}:{path}"
 
 
@@ -144,6 +149,13 @@ def _study_of_audit(db: Session, run: Run) -> Study | None:
     if run.study_role != "audit" or run.study_id is None:
         return None
     return db.get(Study, run.study_id)
+
+
+def _audit_place(db: Session, run: Run) -> tuple[Study | None, bool]:
+    """The study whose audit run `run` is, and whether it is the study's current audit run."""
+    study = _study_of_audit(db, run)
+    current = study is not None and (audit := audit_of(db, study)) is not None and audit.id == run.id
+    return study, current
 
 
 def _audit_data(run: Run | None) -> dict[str, Any]:
@@ -292,10 +304,14 @@ class Facts:
             return None
         url = (found.get("transcript") or {}).get("url") or found.get("url")
         cells = [
-            {k: cell.get(k) for k in ("variant", "target", "k", "n", "url")}
+            {
+                **{k: cell.get(k) for k in ("k", "n", "url")},
+                "variant": name(cell.get("variant")),
+                "target": name(cell.get("target")),
+            }
             for cell in found.get("cells") or []
         ]
-        return {"kind": "call", "seq": seq, "label": found.get("label"), "url": url, "cells": cells}
+        return {"kind": "call", "seq": seq, "label": name(found.get("label")), "url": url, "cells": cells}
 
     def claim(self, idx: int) -> dict[str, Any] | None:
         claim = self.claims.get(idx)
@@ -307,8 +323,8 @@ class Facts:
         return {
             "kind": "claim",
             "idx": idx,
-            "claim_kind": claim.kind,
-            "target": target if isinstance(target, str) else None,
+            "claim_kind": name(claim.kind),
+            "target": name(target),
             "text": claim.text,
             "outcome": "holds" if holds is True else "fails" if holds is False else "none",
             "url": f"/studies/{self.study.slug}?tab=claims#claim-{idx}",
@@ -337,8 +353,8 @@ class Facts:
         )
         return {
             "kind": "post",
-            "author": found.get("author"),
-            "variant": variant,
+            "author": name(found.get("author")) or None,
+            "variant": name(variant),
             "epoch": epoch,
             "post": post,
             "sample": found["sample"],
@@ -400,8 +416,8 @@ class Facts:
         row = next((r for r in said if (r.sample_fk, r.branch_key, r.seq) in wanted), said[0])
         variant = (row.facets or {}).get(claims_.VARIANT)
         place = {
-            "author": row.author or None,
-            "variant": variant if isinstance(variant, str) else None,
+            "author": name(row.author) or None,
+            "variant": name(variant),
             "epoch": row.epoch,
             "post": row.sequence,
             "url": _message_url(row.sample_fk, row.branch_key, row.seq, row.kind),
@@ -422,7 +438,7 @@ class Facts:
             posts = [quotes.QuotePost(r.seq, r.sequence, r.author, r.channel, r.content) for r in branch]
             earlier = [
                 {
-                    "author": p.author or None,
+                    "author": name(p.author) or None,
                     "post": p.post,
                     "url": _message_url(row.sample_fk, row.branch_key, p.seq, "channel"),
                 }
@@ -473,7 +489,8 @@ class Source:
     """One document to compute: its text and where it lives."""
 
     key: str
-    text: str
+    text: str | None
+    """None until `body()` reads it: a file whose cached data is current is never read."""
     sha256: str
     project_id: int
     run: Run | None
@@ -489,6 +506,13 @@ class Source:
     """`writeup.json`, for the study's write-up."""
     size: int | None = None
     """The file's size in bytes, as uploaded (None for a page)."""
+    read: Callable[[], str] | None = field(default=None, repr=False)
+    """Reads the text of a file whose `text` is None (`Refused` when it no longer passes the secret scan)."""
+
+    def body(self) -> str:
+        if self.text is None:
+            self.text = self.read() if self.read is not None else ""
+        return self.text
 
 
 def _image_files(db: Session, run: Run | None) -> set[str]:
@@ -501,7 +525,7 @@ def compute(db: Session, source: Source, origin: str | None) -> dict[str, Any]:
     """What `report_docs.data` caches for one document."""
     meta = source.meta or {}
     body_line = meta.get("body_line") if isinstance(meta.get("body_line"), int) else None
-    parsed, total = split(source.text, body_line)
+    parsed, total = split(source.body(), body_line)
     facts = Facts.load(db, source.study) if source.study is not None else None
     study_slug = source.study.slug if source.study is not None else None
     uploaded = _image_files(db, source.images)
@@ -511,9 +535,12 @@ def compute(db: Session, source: Source, origin: str | None) -> dict[str, Any]:
     static: dict[str, dict[str, Any] | None] = {}
     twins: dict[str, dict[str, Any]] = {}
     twins_left = MAX_TWINS
+    refs_left = MAX_REFS
 
     def resolve(key: str) -> dict[str, Any] | None:
         if key not in static:
+            if len(static) >= MAX_REFS:
+                return None
             kind, _, rest = key.partition(":")
             if facts is None:
                 static[key] = None
@@ -539,17 +566,22 @@ def compute(db: Session, source: Source, origin: str | None) -> dict[str, Any]:
         scan = refs.scan(block.source, block.kind, study=study_slug, origin=origin)
         spans = []
         for start, end, key in scan.spans:
+            if refs_left <= 0:
+                break
             if key.split(":", 1)[0] in refs.STUDY_KINDS and resolve(key) is None:
                 continue
+            refs_left -= 1
             spans.append({"start": start, "end": end, "kind": "ref", "ref": key})
-        links = {
-            href: key
-            for href, key in scan.links.items()
-            if key.split(":", 1)[0] in LIVE_KINDS or resolve(key) is not None
-        }
+        links = {}
+        for href, key in scan.links.items():
+            if refs_left <= 0:
+                break
+            if key.split(":", 1)[0] in LIVE_KINDS or resolve(key) is not None:
+                refs_left -= 1
+                links[href] = key
         kind, unfurl = block.kind, None
         if scan.unfurl is not None and (
-            scan.unfurl.split(":", 1)[0] in LIVE_KINDS or resolve(scan.unfurl) is not None
+            scan.unfurl in links.values() or any(s["ref"] == scan.unfurl for s in spans)
         ):
             kind, unfurl = "unfurl", scan.unfurl
         image = twin = None
@@ -611,7 +643,7 @@ def compute(db: Session, source: Source, origin: str | None) -> dict[str, Any]:
     return {
         "v": CACHE_VERSION,
         "origin": origin,
-        "title": heading_text(heading["source"]) if heading is not None else None,
+        "title": heading_text(heading["source"])[:MAX_TITLE] if heading is not None else None,
         "final": meta.get("final") if isinstance(meta.get("final"), bool) else None,
         "facts": meta.get("facts") if source.meta is not None else None,
         "blocks": out_blocks,
@@ -629,7 +661,7 @@ def compute(db: Session, source: Source, origin: str | None) -> dict[str, Any]:
     }
 
 
-def cached(db: Session, source: Source, origin: str | None, *, store_it: bool = True) -> dict[str, Any]:
+def cached(db: Session, source: Source, origin: str | None) -> dict[str, Any]:
     """The document's cached data, computed (and stored) when it is missing or stale."""
     version = study_version(db, source.study)
     row = db.scalar(select(ReportDoc).where(ReportDoc.doc_key == source.key))
@@ -643,36 +675,38 @@ def cached(db: Session, source: Source, origin: str | None, *, store_it: bool = 
     ):
         return row.data
     data = compute(db, source, origin)
-    if store_it:
-        values = {
-            "doc_key": source.key,
-            "project_id": source.project_id,
-            "run_id": source.run.id if source.run is not None and source.page is None else None,
-            "study_id": source.study.id if source.study is not None else None,
-            "page_id": source.page.id if source.page is not None else None,
-            "source_sha256": source.sha256,
-            "study_version": version,
-            "data": data,
-            "computed_at": func.now(),
-        }
-        statement = insert(ReportDoc).values(**values)
-        db.execute(
-            statement.on_conflict_do_update(
-                index_elements=["doc_key"], set_={k: statement.excluded[k] for k in values if k != "doc_key"}
-            )
+    values = {
+        "doc_key": source.key,
+        "project_id": source.project_id,
+        "run_id": source.run.id if source.run is not None and source.page is None else None,
+        "study_id": source.study.id if source.study is not None else None,
+        "page_id": source.page.id if source.page is not None else None,
+        "source_sha256": source.sha256,
+        "study_version": version,
+        "data": data,
+        "computed_at": func.now(),
+    }
+    statement = insert(ReportDoc).values(**values)
+    db.execute(
+        statement.on_conflict_do_update(
+            index_elements=["doc_key"], set_={k: statement.excluded[k] for k in values if k != "doc_key"}
         )
-        db.commit()
+    )
+    db.commit()
     return data
 
 
 def file_source(db: Session, store: BlobStore, run: Run, path: str, blob: Blob) -> Source:
-    """A run's Markdown file as a document: a study's when the run is one of its audit runs. `Refused` when
-    the file no longer passes the secret scan."""
-    study = _study_of_audit(db, run)
+    """A run's Markdown file as a document: a study's when the run is one of its audit runs, keyed by the
+    study for its current audit run and by the run for an earlier one. The blob is read only when the
+    document is computed (`cached`: its `report_docs` row is missing or stale), except one that lost its
+    `scanned_at`, which is scanned again now. `Refused` when the file no longer passes the secret scan."""
+    study, current = _audit_place(db, run)
     meta = _writeup_meta(run) if study is not None and path == WRITEUP else None
     return Source(
-        key=doc_key(run, path, study),
-        text=_read(db, store, path, blob),
+        key=doc_key(run, path, study if current else None),
+        text=_read(db, store, path, blob) if blob.scanned_at is None else None,
+        read=lambda: _read(db, store, path, blob),
         sha256=blob.sha256,
         project_id=run.project_id,
         run=run,
@@ -753,7 +787,7 @@ def _live_refs(
             out[key] = {
                 "kind": "run",
                 "slug": run.slug,
-                "name": run.name,
+                "name": name(run.name),
                 "status": run.status,
                 "samples": (run.summary or {}).get("samples", 0),
                 "health": run_health_summary(run),
@@ -772,12 +806,13 @@ def _live_refs(
             if sample is None or (share is not None and sample.run_id != share.run_id):
                 continue
             if kind == "sample":
-                title = f"{sample.scenario} / {sample.condition} / epoch {sample.epoch}"
+                scenario, condition = name(sample.scenario), name(sample.condition)
+                title = f"{scenario} / {condition} / epoch {sample.epoch}"
                 out[key] = {
                     "kind": "sample",
                     "id": sample.id,
-                    "scenario": sample.scenario,
-                    "condition": sample.condition,
+                    "scenario": scenario,
+                    "condition": condition,
                     "epoch": sample.epoch,
                     "title": title,
                     "url": f"/samples/{sample.id}",
@@ -795,7 +830,7 @@ def _live_refs(
                     "sample": sample.id,
                     "branch": branch,
                     "seq": seq,
-                    "author": message[1] or None,
+                    "author": name(message[1]) or None,
                     "content": message[2] or "",
                     "url": _message_url(sample.id, branch, seq, message[0]),
                 }
@@ -818,7 +853,7 @@ def block_threads(
         .where(
             Comment.project_id == project_id,
             Comment.target_type == "block",
-            Comment.target_id.startswith(f"{key}#", autoescape=True),
+            in_doc(Comment.target_id, key),
             Comment.deleted_at.is_(None),
         )
         .order_by(Comment.created_at, Comment.id)
@@ -827,7 +862,7 @@ def block_threads(
     for target_id, anchor, _ in rows:
         record = anchor if isinstance(anchor, dict) else {}
         if target_id not in first or (not first[target_id] and record):
-            first[target_id] = {**record, "key": record.get("key") or target_id.split("#", 1)[1]}
+            first[target_id] = {**record, "key": record.get("key") or target_id.rpartition("#")[2]}
     if not first:
         return {}, []
     status = states(db, [(project_id, "block", t) for t in first])
@@ -863,7 +898,7 @@ def doc_threads(db: Session, project_id: int, key: str) -> dict[str, int]:
             .where(
                 Comment.project_id == project_id,
                 Comment.target_type == "block",
-                Comment.target_id.startswith(f"{key}#", autoescape=True),
+                in_doc(Comment.target_id, key),
                 Comment.deleted_at.is_(None),
             )
             .distinct()
@@ -969,7 +1004,7 @@ def document(
                 "run": {"slug": run.slug, "name": run.name},
                 "path": source.key.split(":", 2)[2],
                 "sha256": source.sha256,
-                "size": source.size if source.size is not None else len(source.text.encode()),
+                "size": source.size if source.size is not None else len(source.body().encode()),
             }
         ),
         "title": data.get("title"),
@@ -1072,12 +1107,11 @@ def _file_items(
     entries = _figure_entries(run) if auditor else {}
     writeup: dict[str, Any] | None = None
     embeds: dict[str, str] = {}
-    store_it = current or not auditor
 
     def data_of(path: str, blob: Blob) -> dict[str, Any]:
         """The file's cached data; nothing of a file that is `Refused`, which is listed by its name alone."""
         try:
-            return cached(db, file_source(db, store, run, path, blob), origin, store_it=store_it)
+            return cached(db, file_source(db, store, run, path, blob), origin)
         except Refused:
             return {}
 
@@ -1110,7 +1144,7 @@ def _file_items(
             "threads": None,
             "veiled": veiled,
         }
-        key = doc_key(run, path, study) if study is None or current else f"run:{run.slug}:{path}"
+        key = doc_key(run, path, study if current else None)
         if kind == "markdown":
             is_writeup = auditor and path == WRITEUP
             data = writeup if path == WRITEUP and writeup is not None else data_of(path, blob)
@@ -1164,6 +1198,8 @@ def _page_items(db: Session, pages: Sequence[Page], reader: Reader, origin: str 
             continue
         veiled = veiled_study(db, reader.caller, page=page) is not None
         author = page_author(db, page)
+        if reader.shared and "avatar_url" in author:
+            author["avatar_url"] = None  # as the page route sends it to a share link
         item: dict[str, Any] = {
             "kind": "page",
             "title": page.title,
@@ -1205,8 +1241,7 @@ def run_shelf(
     db: Session, store: BlobStore, run: Run, reader: Reader, origin: str | None, limit: int = MAX_ITEMS
 ) -> dict[str, Any]:
     """ "Made by this run": the run's report files and its pages."""
-    study = _study_of_audit(db, run)
-    current = study is not None and (audit := audit_of(db, study)) is not None and audit.id == run.id
+    study, current = _audit_place(db, run)
     veiled = veiled_run_file(db, reader.caller, run, WRITEUP)
     items = _file_items(db, store, run, reader, origin, veiled=veiled, study=study, current=current)
     items += _page_items(db, _live_pages(db, run=run), reader, origin)
@@ -1315,15 +1350,7 @@ def report_view(
     author = file_author(run)
     if kind == "markdown":
         source = file_source(db, store, run, path, blob)
-        audit_study = _study_of_audit(db, run)
-        current = (
-            audit_study is not None
-            and (audit := audit_of(db, audit_study)) is not None
-            and audit.id == run.id
-        )
-        if audit_study is not None and not current:
-            source.key = f"run:{run.slug}:{path}"  # an earlier audit run's file: its own key, never cached
-        data = cached(db, source, origin, store_it=audit_study is None or current)
+        data = cached(db, source, origin)
         doc = document(db, source, data, reader, author=author, created_at=run.created_at)
         return {"kind": "markdown", "study": study, "veiled": False, "doc": doc}
     if kind == "report":
@@ -1338,9 +1365,9 @@ def report_view(
             "created_at": run.created_at,
             "scripts": project_settings(run.project).reports.scripts,
         }
-    audit_study = _study_of_audit(db, run)
+    audit_study, current = _audit_place(db, run)
     alt = posixpath.basename(path)
-    key = doc_key(run, path, audit_study)
+    key = doc_key(run, path, audit_study if current else None)
     image_source = f"![{alt}]({path})"
     [anchor] = anchors.anchors([("image", image_source)])
     entry = _figure_entries(run).get(path) if audit_study is not None else None

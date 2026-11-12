@@ -379,7 +379,7 @@ def _place(row: Row, places: dict[str, tuple[str | None, int]]) -> tuple[Any, ..
     if tt == "claim":
         return (4, claim_idx(tid) or 0)
     if tt == "block":
-        doc = tid.split("#", 1)[0]
+        doc = tid.rpartition("#")[0]
         anchor, order = places.get(tid, (None, 0))
         return (5, doc, anchor is None, order)
     return (6,)
@@ -395,7 +395,7 @@ def _blocks(db: Session, rows: list[Row]) -> dict[str, tuple[str | None, int]]:
 
     by_doc: dict[str, list[str]] = {}
     for target_id in blocks:
-        by_doc.setdefault(target_id.split("#", 1)[0], []).append(target_id)
+        by_doc.setdefault(target_id.rpartition("#")[0], []).append(target_id)
     places: dict[str, tuple[str | None, int]] = {}
     for doc, ids in by_doc.items():
         places.update(place_blocks(db, doc, ids))

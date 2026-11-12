@@ -6,7 +6,8 @@ own run's report files (whole-run links only) and, for a whole-run link to any r
 current audit run's files of kind `markdown`, `image` and `report`; with `include_comments`, the pages of its
 run or of that study. Sample, branch and range links reach no report. The veil (spec 17) is not decided here:
 a member who reaches a document may still have it veiled; `veiled_study` asks spec 17's rule for it (§2.8), and
-`veiled_run_file` answers for a run's file, also while the run has not joined its study (`awaited_veil`).
+`veiled_run_file` answers for a run's file, also while the run has not joined its study: both ask spec 17's
+`studies.veiled_file`, as the files endpoint does.
 """
 
 from __future__ import annotations
@@ -16,10 +17,10 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from cosmos.ingest.study import study_ref
+from cosmos import studies
 from cosmos.models import Page, Run, RunFile, Study
 from cosmos.projects import Caller
-from cosmos.studies import OPEN_FILES, current_audit, has_seen, veiled_file
+from cosmos.studies import OPEN_FILES, awaits_study, current_audit, has_seen, veiled_file
 
 REPORT_KINDS = ("markdown", "image", "report")
 """The run file kinds that are reports: on the shelf, in a report view or a frame."""
@@ -29,8 +30,6 @@ MAX_PAGE_ID = 2**31 - 1
 """`pages.id` is a Postgres `integer`: a larger number in a key names no page (and must not reach the query)."""
 VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
 """The body of every veiled read's 409 (spec 17 §4.1): the files endpoint, frame URLs and the frames endpoint."""
-UNPARSED = ("uploading", "queued", "parsing")
-"""A run in one of these has never been parsed, so it has joined no study yet (`studies.link_study`)."""
 
 
 def reaches_report_file(db: Session, caller: Caller, run: Run, kind: str) -> bool:
@@ -73,8 +72,9 @@ def reaches_page(db: Session, caller: Caller, page: Page) -> bool:
 def reaches_doc(db: Session, caller: Caller, doc_key: str) -> bool:
     """Whether the document `doc_key` (§4.7: `study:{slug}:{path}`, `run:{slug}:{path}` or `page:{id}`) exists
     and the caller reaches it. A `study:` key names a file of the study's audit runs, the current one first; a
-    `run:` key a file of a run that is not a study's audit run. A deleted page is still reached, so its threads
-    stay readable."""
+    `run:` key a file of a run that is not the current audit run of a study (an earlier audit run's files are
+    keyed by their run, as the shelf lists them). A file of a run that awaits its study (`studies.awaits_study`)
+    is no document: it will be the study's. A deleted page is still reached, so its threads stay readable."""
     kind, _, rest = doc_key.partition(":")
     if kind == "page":
         page = db.get(Page, int(rest)) if PAGE_ID.fullmatch(rest) and int(rest) <= MAX_PAGE_ID else None
@@ -85,7 +85,9 @@ def reaches_doc(db: Session, caller: Caller, doc_key: str) -> bool:
     if "\x00" in rest:  # names no file, and a Postgres text value cannot hold it
         return False
     found = _study_file(db, slug, path) if kind == "study" else _run_file(db, slug, path)
-    return found is not None and reaches_report_file(db, caller, found.run, found.kind)
+    if found is None or awaits_study(found.run):
+        return False
+    return reaches_report_file(db, caller, found.run, found.kind)
 
 
 def veiled_study(
@@ -95,7 +97,7 @@ def veiled_study(
     run is veiled when spec 17's `studies.veiled_file` says so (any audit run of the study, the current one or
     an earlier one); a page on a study while `studies.has_seen` is false. A share link passes no user, so it
     is never veiled."""
-    user_id = caller.user.id if caller.share is None and caller.user is not None else None
+    user_id = _user_id(caller)
     if run is not None and path is not None:
         if run.study_id is not None and veiled_file(db, user_id, run, path):
             return db.get(Study, run.study_id)
@@ -108,28 +110,20 @@ def veiled_study(
 
 
 def veiled_run_file(db: Session, caller: Caller, run: Run, path: str) -> bool:
-    """Whether the veil hides this file of the run from the caller: what every read of a run's file asks.
-    `veiled_study` answers for a run that has joined its study, `awaited_veil` for one that has not."""
-    if run.study_id is not None:
-        return veiled_study(db, caller, run=run, path=path) is not None
-    return not raw_record(path) and awaited_veil(db, caller, run)
+    """Whether the veil hides this file of the run from the caller: what every read of a run's file asks,
+    `studies.veiled_file` deciding, for a run that has joined its study and for one that awaits it. A share
+    link passes no user, so it is never veiled."""
+    return veiled_file(db, _user_id(caller), run, path)
 
 
 def awaited_veil(db: Session, caller: Caller, run: Run) -> bool:
-    """Whether a run that has joined no study keeps its result files (all but the raw record) from the caller.
-    A run joins its study when it is parsed, so before that, and after a first parse that failed, its manifest
-    speaks for it: a run it names a study's audit run is veiled while the member has not seen that study, and,
-    when there is no such study yet, until the run is parsed (a failed run that made no study is not held for
-    ever). A share link is never veiled."""
-    if run.study_id is not None or caller.share is not None or caller.user is None:
-        return False
-    ref = study_ref(run.manifest)
-    if ref is None or ref.role != "audit":
-        return False
-    study = db.scalar(select(Study).where(Study.project_id == run.project_id, Study.external_id == ref.id))
-    if study is None:
-        return run.status in UNPARSED
-    return not has_seen(db, caller.user.id, study)
+    """Whether a run that awaits its study keeps its result files (all but the raw record) from the caller:
+    `studies.awaited_veil`, asked once for a whole run."""
+    return studies.awaited_veil(db, _user_id(caller), run)
+
+
+def _user_id(caller: Caller) -> int | None:
+    return caller.user.id if caller.share is None and caller.user is not None else None
 
 
 def raw_record(path: str) -> bool:
@@ -168,7 +162,12 @@ def _study_file(db: Session, slug: str, path: str) -> RunFile | None:
 
 
 def _run_file(db: Session, slug: str, path: str) -> RunFile | None:
+    """The file of a `run:` key: of any run but a study's current audit run, whose files are the study's."""
     run = db.scalar(select(Run).where(Run.slug == slug, Run.deleted_at.is_(None)))
-    if run is None or (run.study_id is not None and run.study_role == "audit"):
+    if run is None:
         return None
+    if run.study_id is not None and run.study_role == "audit":
+        current = current_audit(_audit_runs(db, run.study_id))
+        if current is None or current.id == run.id:
+            return None
     return db.get(RunFile, (run.id, path))
