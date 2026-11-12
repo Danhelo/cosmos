@@ -249,6 +249,22 @@ def test_the_warning_counts_leave_out_the_claim_row_warnings_until_the_reveal(
     assert veiled["health"]["warnings"] == shown["health"]["warnings"] - held_back
 
 
+def test_an_audit_run_without_claim_row_warnings_is_still_veiled(
+    uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    """With no claim row warnings to hold back, the result files are still marked `veiled` (a boolean)."""
+    _, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    run = db.scalar(select(Run).where(Run.slug == audit))
+    summary = dict(run.summary)
+    summary["warnings"], summary["warning_count"] = [], 0
+    summary["study"] = {**summary["study"], "row_warnings": {}}
+    db.execute(update(Run).where(Run.id == run.id).values(summary=summary))
+    db.commit()
+    files = files_of(uploader_client, audit)
+    assert files["writeup.md"]["veiled"] is True
+    assert files["manifest.json"]["veiled"] is False
+
+
 def test_share_links_read_the_files(uploader_client, upload_run, engine, settings, db, tmp_path, new_client):
     _, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
     admin = new_client("adam", role="admin", project="default")

@@ -361,11 +361,11 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
     shown = run_summaries(db, [run], settings)[0]
     if unseen:
         veiled_rows = set(_claim_row_warnings(summary))
-        held = [w for w in warnings if w in veiled_rows]
+        withheld = [w for w in warnings if w in veiled_rows]
         warnings = [w for w in warnings if w not in veiled_rows]
         # the counts hold only what is sent: a warning held back is in neither
-        shown["warning_count"] = max(0, shown["warning_count"] - len(held))
-        if health is not None and (run_level := sum(1 for w in held if not SAMPLE_WARNING.match(w))):
+        shown["warning_count"] = max(0, shown["warning_count"] - len(withheld))
+        if health is not None and (run_level := sum(1 for w in withheld if not SAMPLE_WARNING.match(w))):
             health = {**health, "warnings": max(0, int(health.get("warnings") or 0) - run_level)}
     return {
         **shown,

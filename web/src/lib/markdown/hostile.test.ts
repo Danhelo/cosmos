@@ -203,7 +203,6 @@ describe("hostile inputs", () => {
   });
 });
 
-/** The fastest of three timings of `fn`, in ms. */
 /** The best of five runs of each, taken in turn, so a slow moment of the machine reaches both sizes alike. */
 function times(small: () => void, large: () => void): [number, number] {
   let a = Infinity;
