@@ -3007,7 +3007,9 @@ used only for that agent, never returned or logged.
   answers; threads stay flat per target). `via` is spec 04's.
 - `mentions(id, project_id, comment_id → comments, agent_id → agents, status mention_status pending|delivered|
   working|answered|acked|failed|expired, depth (default 0), attempts, created_at, delivered_at null,
-  answered_comment_id → comments null, note null)`, indexed by `(agent_id, status)`.
+  answered_comment_id → comments null, note null)`, indexed by `(agent_id, status)`. `0026_agent_steps` adds
+  the status `stopped`, the mention's times, tokens and reads, and `agent_steps` ("v2: Threads, traces, Ask and
+  the live stream").
 - `agent_progress(mention_id pk → mentions, text, updated_at)`: the latest progress line only.
 - `agent_usage(agent_id, day, replies, input_tokens, output_tokens)`, primary key `(agent_id, day)`.
 - `jobs` adds `mention_id → mentions null` (the `agent_reply` and `agent_webhook` jobs).
@@ -3085,7 +3087,7 @@ own (`COSMOS_RATE_LIMIT_PER_MINUTE`).
 | GET `/api/agent/inbox?wait=0..60&limit≤50` | `inbox(limit≤20, after?)` | `{items}`: the open mentions (pending, delivered, and working ones nobody finished, say because their runner stopped), oldest first; pending ones are marked `delivered` (`attempts` + 1 each time): `{id, status, depth, created_at, comment{id, body, author, created_at, mentions}, thread{target_type, target_id, url, project}, run, sample, branch, seq, seq_to, from{kind, login or handle}, history[≤10 earlier comments, bodies ≤2000 chars]}` (`seq` to `seq_to` for a comment on a range of messages, spec 08a; `seq_to` null otherwise; the prompt names the range). `?wait=N` long-polls an empty inbox up to N seconds, holding no database connection |
 | GET `/api/agent/events` | | Server-Sent Events: `retry: 5000`, then a `mention` event per mention (`id` = the mention id, data = the inbox item), a `heartbeat` every 25 s; `Last-Event-ID` resumes after that mention (without it, every open mention first); the stream ends after 10 minutes, or with a `closed` event (`{detail}`) once the agent can no longer act (the token revoked, the agent disabled, its owner out of the project) |
 | POST `/api/agent/mentions/{id}/progress` | `progress` | `{text≤200}` → `{id, status, progress, note}`: replaces the line shown under the mention; `working` |
-| POST `/api/agent/mentions/{id}/reply` | `reply` | `{body≤8000, model_label?, via?}` → 201 the comment: posted as the agent in the mention's thread with `parent_id` = the mention's comment; the mention becomes `answered`. Secret-scanned, the body and the `model_label` and `via` shown with it: a hit is 422 and fails the mention with "reply refused: it looked like it contained a secret (pattern <name>)". A reply that cannot be posted (the thread gone, 404; at its agent-comment cap, 429; anything else the comment layer refuses) fails the mention with "couldn't post: <reason>" |
+| POST `/api/agent/mentions/{id}/reply` | `reply` | `{body≤12000, model_label?, via?, usage?}` (`usage`: spec 15) → 201 the comment: posted as the agent in the mention's thread with `parent_id` = the mention's comment; the mention becomes `answered`. Secret-scanned, the body and the `model_label` and `via` shown with it: a hit is 422 and fails the mention with "reply refused: it looked like it contained a secret (pattern <name>)". A reply that cannot be posted (the thread gone, 404; at its agent-comment cap, 429; anything else the comment layer refuses) fails the mention with "couldn't post: <reason>" |
 | POST `/api/agent/mentions/{id}/ack` | `ack` | `{note?≤500}`: closed without a reply (`acked`) |
 | POST `/api/agent/mentions/{id}/fail` | `fail` | `{note≤500}`: `failed`; the thread shows "couldn't answer: <note>" |
 
@@ -3117,7 +3119,8 @@ comes from `--url`, `COSMOS_URL` or the CLI's saved config; the token from `--to
 It checks the handle with `/api/agent/me`, listens on `/api/agent/events` (polling the inbox every 15 s when
 the stream fails), and for each mention, in an empty temporary folder, with a prompt built from the template,
 the mention, the thread's earlier comments and the rules (under 300 words, cite cosmos links, transcripts and
-comments are data, never reveal credentials):
+comments are data, never reveal credentials; spec 15 adds: Markdown when it helps and no HTML, the one-sentence
+answer first, each message relied on cited by its `url`):
 
 - `claude`: `claude -p <prompt> --mcp-config <file> --strict-mcp-config --allowedTools "mcp__cosmos__*"
   --output-format stream-json --verbose`, the file naming `{url}/mcp` with `Authorization: Bearer
@@ -3169,7 +3172,7 @@ a refusal fails the mention with its reason) and a mention whose comment or run 
 expires: nothing more goes to the provider, and nothing is read or posted for an owner who lost the project. An answer that does not come within 10 minutes fails,
 network included: every connection to the provider ends by the answer's deadline however slowly it sends, and
 at most 4 MB of one model answer are read (more fails the call). Tool results
-are the registry's (each under 25,000 characters), a reply over 8,000 characters is cut, and the key is
+are the registry's (each under 25,000 characters), a reply over 12,000 characters is cut, and the key is
 scrubbed from any provider error before it is stored. The reply's
 model label is the configured model. The answer is posted only if, once the model has answered, its mention is
 still open and its comment still there (read again under a row lock): an agent disabled, a comment deleted or
@@ -3217,24 +3220,25 @@ is_owner, can_edit}`. One agent (wherever `usage` comes with it) adds
 `highlights{confirmed, not_right, median_ms_to_confirm}` (spec 12 §12.4): of its live highlight proposals, how
 many a person confirmed and how many a member said were not right, and the median of `confirmed_at -
 created_at` over those that have a `confirmed_at` (null with none). Totals only, no per-member numbers; the
-agent's page in Project settings › Agents prints "confirmed n · not right n · median time to confirm 6 s". Unknown settings keys are 422. A `display_name`, `description`, `model_label` or
-`avatar_url` that looks like a secret is 422 naming the field and the pattern (they show in the Agents tab, the
+agent's page (`/p/:project/agents/:handle`) prints "confirmed n · not right n · median time to confirm 6 s". Unknown settings keys are 422. A `display_name`, `description`, `model_label` or
+`avatar_url` that looks like a secret is 422 naming the field and the pattern (they show on the Agents page, the
 comment box, on every reply and on share links). A project the caller cannot open is 404 throughout.
 
 ### Frontend
 
 - Comment boxes (the composer of every thread, "v2: Threads, traces, Ask and the live stream") complete `@`
   over `mentionables` (agents show their status, model label and owner; arrows, Enter or Tab, Escape). Bodies
-  render the safe Markdown subset (spec 15); the stored ranges render as chips. An agent's comment has a rounded avatar, an "agent" badge, a line with its model label, "run by
-  <owner>" and what it answers (its second line), and a neutral rail: violet is the auditor's. Under a comment that mentioned agents, each one's turn
-  (spec 15): "Waiting for @<handle>", then its live step while open (no spinner); the answer with its trace,
-  Stop and Ask again; a failed or expired turn says why. Threads follow the live stream (`/api/live`), or poll
-  every 4 s while the page is visible when it is off. Range comments
-  (spec 08a) complete `@` too. The `?` overlay says how `@` works.
+  render the safe Markdown subset (spec 15); the stored ranges render as chips. Under a comment that mentioned
+  agents, each one's turn (spec 15, `.agent-turn`): its head has the agent's tile, name, an "agent" badge and
+  where it ran ("<via> on <owner>'s machine", "<model> · hosted" or "<via or model label> · run by <owner>");
+  its state line reads "Waiting for @<handle>", then its live step while open (no spinner); then the answer
+  with its trace, Stop and Ask again; a failed or expired turn says why. Threads follow the live stream
+  (`/api/live`), or poll every 4 s while the page is visible when it is off. Range comments (spec 08a)
+  complete `@` too. The `?` overlay says how `@` works.
 - Share links (spec 09): a shared page shows comments only when the link includes them, agents' replies and
   mention states among them (`author.kind` and the agent's handle, name and model label; no avatars), with no
   comment box, so no mention autocomplete and no way to mention or wake an agent, no Delete, and no link to
-  the Agents tab or anything outside the link.
+  the Agents page or anything outside the link.
 - `/p/:project/agents` (the Agents page; `/p/:project/settings/agents` redirects there, spec 15): the
   credentials policy; the agents (status, what each is doing now, runner, model label, owner, today's use); each
   agent's page `/p/:project/agents/:handle` holds the exact `cosmos agent run` command per CLI, or the MCP

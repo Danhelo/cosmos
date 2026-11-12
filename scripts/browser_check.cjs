@@ -558,7 +558,7 @@ async function agentThread(page, ids, timings, name) {
     if (meta !== "Claude Code on your machine") throw new Error(`the turn's runner reads ${meta}`);
     if ((await turn.textContent()).includes("in reply to")) throw new Error("the turn says in reply to the question just above it");
     await turn.locator(".trace-toggle").waitFor({ timeout: 10000 });
-    await page.waitForFunction((sel) => !document.querySelector(sel), `.thread-view[data-target='run:${ids.roll}'] .agent-turn:last-of-type .satellite[data-state=working]`, { timeout: 10000 });
+    await turn.locator(".satellite[data-state=working]").waitFor({ state: "detached", timeout: 10000 });
     if (await sideways(page)) throw new Error("the thread scrolls the page sideways");
     await reply.scrollIntoViewIfNeeded();
     await page.screenshot({ animations: "disabled", path: path.join(OUT, `agent-reply-${name}.png`) });

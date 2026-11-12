@@ -1237,7 +1237,7 @@ def check_share_links(
     r = anon.get(f"{shared}/comments", params={"sample": l1["id"]})
     smoke.status(r, 200, "a link with comments lists the sample's comments")
     found = r.json().get("items", []) if r.status_code == 200 else []
-    smoke.shapes(found, COMMENT, "shared Comment")
+    smoke.shapes(found, COMMENT_V15, "shared Comment")
     smoke.check(
         bool(found) and all(c["author"]["avatar_url"] is None for c in found),
         "shared comments keep the logins and hide the avatars",
@@ -2914,7 +2914,7 @@ def check_threads(
     )
     marks = viewer.post("/api/threads/reopen", json=run_target).json().get("marks", [])
     smoke.check(
-        bool(marks) and marks[-1]["action"] == "reopened" and marks[-1]["comment_id"] == r.json()["id"],
+        bool(marks) and marks[-1]["action"] == "reopened" and marks[-1]["comment_id"] == r.json().get("id"),
         "the reopening comment is the thread's last mark, and reopen is idempotent",
         marks[-3:],
     )
@@ -3021,13 +3021,13 @@ def check_threads(
         "the runner's next post is 409 with status stopped",
         r.text[:200],
     )
-    steps_after = viewer.get(f"/api/mentions/{mid}/steps").json()["items"]
+    steps_after = viewer.get(f"/api/mentions/{mid}/steps").json().get("items") or [{}]
     smoke.check(
-        steps_after[0]["status"] == "stopped", "a running step stops with its mention", steps_after[0]
+        steps_after[0].get("status") == "stopped", "a running step stops with its mention", steps_after[0]
     )
     r = viewer.post(f"/api/mentions/{mid}/again")
     smoke.status(r, 201, "POST /api/mentions/{id}/again")
-    second = r.json()
+    second = r.json() if r.status_code == 201 else {"id": 0}
     smoke.shape(second, MENTION_STATE_V15, "MentionState (again)")
     smoke.check(
         second.get("again_of") == mid and second.get("status") == "pending", "a new mention, again_of the old"
@@ -3046,12 +3046,12 @@ def check_threads(
         None,
     )
     smoke.shape(reply, COMMENT_V15, "Comment (an agent's answer)")
-    smoke.shape((reply or {}).get("turn"), TURN, "Comment.turn")
+    turn = (reply or {}).get("turn") or {}
+    smoke.shape(turn, TURN, "Comment.turn")
     smoke.check(
-        (reply or {}).get("turn", {}).get("input_tokens") == 100
-        and (reply or {}).get("turn", {}).get("mention_id") == second["id"],
+        turn.get("input_tokens") == 100 and turn.get("mention_id") == second["id"],
         "the answer's turn carries its mention and the reply's usage",
-        (reply or {}).get("turn"),
+        turn,
     )
     smoke.status(viewer.post(f"/api/mentions/{second['id']}/stop"), 409, "stop an answered mention")
 
@@ -3096,13 +3096,8 @@ def check_threads(
         any(a["id"] == ask_id and a["open"] for a in listed.json()["items"]),
         "the asker's ask is listed, open",
     )
-    smoke.check(
-        not uploader.get("/api/asks", params={"project": first}).json()["items"]
-        or all(
-            a["id"] != ask_id for a in uploader.get("/api/asks", params={"project": first}).json()["items"]
-        ),
-        "another member's list leaves it out",
-    )
+    theirs = uploader.get("/api/asks", params={"project": first}).json().get("items", [])
+    smoke.check(all(a["id"] != ask_id for a in theirs), "another member's list leaves it out")
     for who, client in (("a second member", uploader), ("a site admin", admin), ("an outsider", outsider)):
         smoke.status(client.get(f"/api/asks/{ask_id}"), 404, f"GET /api/asks/{{id}} for {who}")
         smoke.status(client.delete(f"/api/asks/{ask_id}"), 404, f"DELETE /api/asks/{{id}} for {who}")
@@ -3136,7 +3131,8 @@ def check_threads(
         viewer.post("/api/asks", json=ask_body | {"context_id": "run\x00"}), 404, "a NUL in a context"
     )
     smoke.status(viewer.post("/api/asks", json=ask_body | {"body": "a\x00b"}), 422, "a NUL in a question")
-    asked = viewer.get(f"/api/asks/{ask_id}").json()["comments"][0]["mention_states"][0]["id"]
+    question = (viewer.get(f"/api/asks/{ask_id}").json().get("comments") or [{}])[0]
+    asked = (question.get("mention_states") or [{}])[0].get("id", 0)
     smoke.status(viewer.post(f"/api/mentions/{asked}/stop"), 200, "the asker stops the ask's mention")
     r = viewer.post(f"/api/asks/{ask_id}/move", json={"target_type": "sample", "target_id": str(sample_id)})
     smoke.check(
