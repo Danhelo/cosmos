@@ -1,3 +1,181 @@
 /* The side panel's Ask tab (docs/specs/15). */
 @layer pages {
+.ask-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+  min-width: 0;
+}
+
+/* the head: the agent chip and who runs the agent */
+.ask-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-4);
+  min-width: 0;
+  max-width: 100%;
+}
+.ask-head > span {
+  max-width: 100%;
+}
+.ask-agent-chip {
+  max-width: 100%;
+}
+.ask-agent-chip > summary,
+.ask-agent-chip[open] > summary {
+  display: block;
+  max-width: 100%;
+  min-height: var(--h-sm);
+  padding: 0 var(--s-8);
+  border-color: transparent;
+  border-radius: var(--r-full);
+  background: var(--aurora-soft);
+  color: var(--aurora);
+  font-size: var(--text-12);
+  line-height: var(--h-sm);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ask-agent-chip > summary:hover,
+.ask-agent-chip[open] > summary {
+  border-color: var(--aurora);
+}
+.ask-runs {
+  margin: 0;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
+}
+.ask-agent-option {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-width: 0;
+}
+.ask-agent-handle {
+  font-weight: 500;
+  white-space: nowrap;
+}
+.ask-agent-status {
+  padding-left: var(--s-12);
+  margin-left: auto;
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+/* the conversation: hairlines between the questions meet the panel's edges */
+.ask-conversation {
+  display: flex;
+  flex-direction: column;
+  margin: 0 calc(-1 * var(--s-16));
+}
+.ask-conversation > * {
+  border-top: 1px solid var(--border);
+  padding: var(--s-12) var(--s-16);
+}
+.ask-tab .comment {
+  display: flex;
+  gap: var(--s-8);
+  min-width: 0;
+}
+.ask-tab .comment-head {
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+}
+.ask-tab .comment-author {
+  font-size: var(--text-14);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+/* Move to a thread, New conversation, More */
+.ask-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+  margin-top: calc(-1 * var(--s-8));
+}
+.ask-more {
+  margin-left: auto;
+}
+
+.ask-compose {
+  margin: 0 calc(-1 * var(--s-16));
+  padding: var(--s-12) var(--s-16) 0;
+  border-top: 1px solid var(--border);
+}
+.ask-tab > .empty-state + .ask-compose,
+.ask-tab > .ask-error + .ask-compose {
+  border-top: 0;
+  padding-top: 0;
+}
+/* while the agent's turn is open the send waits */
+.ask-compose.is-waiting .composer-send,
+.ask-compose.is-waiting .composer-send:hover {
+  background: var(--surface-2);
+  color: var(--fg-muted);
+  cursor: default;
+}
+.ask-error {
+  margin: 0;
+}
+
+/* the Move dialog */
+.ask-move-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+.ask-move-targets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ask-move-target {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-width: 0;
+  min-height: var(--h-md);
+  padding: 0 var(--s-8);
+  margin: 0 calc(-1 * var(--s-8));
+  border-radius: var(--r-6);
+  cursor: pointer;
+}
+.ask-move-target:hover {
+  background: var(--surface-hover);
+}
+.ask-move-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-move-note {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-2);
+}
+
+@media (max-width: 720px) {
+  /* the composer sticks to the sheet's bottom, above the safe-area inset, on the sheet's own surface */
+  .ask-compose {
+    position: sticky;
+    bottom: calc(-1 * var(--s-16));
+    margin-bottom: calc(-1 * var(--s-16));
+    padding-bottom: calc(var(--s-12) + env(safe-area-inset-bottom));
+    background: var(--surface-raised);
+  }
+  .ask-move-target {
+    min-height: var(--h-touch-sm);
+  }
+}
 }
