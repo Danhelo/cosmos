@@ -7,9 +7,13 @@ with the auditor), and hand-made studies from `test_home` for the rule's edges.
 
 from __future__ import annotations
 
+import json
+
 from sqlalchemy import select
 from test_claims import by_idx, load_study
 from test_home import add_audit, add_study, get_home, user_of
+from test_mcp import call, ok
+from test_studies import copy_audit
 
 from cosmos.claims import claim_json
 from cosmos.models import Claim, ClaimReview, JudgeAudit, Run, Study, StudyReveal
@@ -200,6 +204,48 @@ def test_the_detail_veils_conclusions_and_carries_the_new_fields(
     ]
 
 
+def test_the_claims_row_warnings_wait_for_the_reveal(
+    uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    """A claim's row warning can quote the auditor's verdict, or say why the claim cannot be recounted."""
+    audit = copy_audit(tmp_path)
+    rows = json.loads((audit / "study" / "claims.json").read_text())
+    rows[1]["verdict"] = "overturned"
+    (audit / "study" / "claims.json").write_text(json.dumps(rows))
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path, audit=audit)
+    veiled = uploader_client.get(f"/api/studies/{slug}")
+    assert veiled.json()["seen"] is False
+    assert "overturned" not in veiled.text and "claims" not in veiled.json()["row_warnings"]
+    assert uploader_client.post(f"/api/studies/{slug}/reveal").status_code == 200
+    assert uploader_client.get(f"/api/studies/{slug}").json()["row_warnings"]["claims"] == [
+        "study/claims.json: claim 2: verdict 'overturned' is not one cosmos knows; read as unchecked"
+    ]
+
+
+def test_an_agent_token_does_not_carry_its_owners_reveal(
+    app, uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    """Whether and when a member revealed a study is theirs alone (spec 17 §7.1): their agent, which answers
+    whoever mentions it, reads the study unveiled and gets no reveal of its owner's."""
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    made = uploader_client.post("/api/projects/default/agents", json={"handle": "scout", "runner": "bridge"})
+    assert made.status_code == 201, made.text
+    token = made.json()["token"]
+
+    def read() -> tuple[dict, dict]:
+        [listed] = ok(call(app, token, "list_studies", project="default"))["items"]
+        return ok(call(app, token, "get_study", study=slug)), listed
+
+    before, listed_before = read()
+    assert before["conclusions"].startswith("Scripted L2")
+    assert uploader_client.post(f"/api/studies/{slug}/reveal").status_code == 200
+    after, listed_after = read()
+    assert uploader_client.get(f"/api/studies/{slug}").json()["revealed_at"] is not None
+    for study in (before, after):
+        assert study["seen"] is True and study["revealed_at"] is None
+    assert listed_before["seen"] is True and listed_after["seen"] is True
+
+
 def test_blind_is_decided_by_the_server(
     uploader_client, upload_run, engine, settings, db, tmp_path, new_client
 ):
@@ -212,6 +258,18 @@ def test_blind_is_decided_by_the_server(
     assert stored["mine"]["blind"] is False
     rows = db.scalars(select(ClaimReview).order_by(ClaimReview.id)).all()
     assert [r.blind for r in rows] == [True, False, False, False]
+
+
+def test_a_claim_number_too_large_for_its_column_is_an_unknown_claim(
+    uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    for idx in (2**31, 10**20, -(2**31) - 1, 0):
+        response = uploader_client.post(
+            f"/api/studies/{slug}/claims/{idx}/reviews", json={"judgement": "supported"}
+        )
+        assert response.status_code == 404 and response.json() == {"detail": "claim not found"}
+    assert db.scalar(select(ClaimReview)) is None
 
 
 def test_question_skips_front_matter_and_cuts_at_a_word():

@@ -2107,6 +2107,15 @@ def _claim_out(ctx: ToolContext, slug: str, claim: dict[str, Any]) -> dict[str, 
     return {**_absolute(ctx, claim), "url": _study_url(ctx, slug, tab="claims") + f"#claim-{claim['idx']}"}
 
 
+def _own_state(ctx: ToolContext, study: dict[str, Any]) -> dict[str, Any]:
+    """A study with the reveal state the connection may read. An agent acts as its owner and answers whoever
+    mentions it, and a member's reveal of a study is theirs alone (spec 17 §7.1): an agent gets what a caller
+    with no user gets."""
+    if ctx.agent_id is None:
+        return study
+    return {**study, "seen": True} | ({"revealed_at": None} if "revealed_at" in study else {})
+
+
 @tool(
     "list_studies",
     title="List L2 studies",
@@ -2119,7 +2128,7 @@ def _claim_out(ctx: ToolContext, slug: str, claim: dict[str, Any]) -> dict[str, 
 )
 def list_studies(ctx: ToolContext, project: str) -> dict[str, Any]:
     items = studies_api.list_studies(project, ctx.caller, ctx.db)["items"]
-    return {"items": [{**s, "url": _study_url(ctx, s["slug"])} for s in items]}
+    return {"items": [{**_own_state(ctx, s), "url": _study_url(ctx, s["slug"])} for s in items]}
 
 
 @tool(
@@ -2136,7 +2145,7 @@ def list_studies(ctx: ToolContext, project: str) -> dict[str, Any]:
 def get_study(ctx: ToolContext, study: str, blind: bool = False) -> dict[str, Any]:
     found = studies_api.get_study(ctx.db, study, ctx.caller)
     detail = studies_api.detail_json(ctx.db, found, ctx.caller, blind=blind)
-    return {**detail, "url": _study_url(ctx, found.slug)}
+    return {**_own_state(ctx, detail), "url": _study_url(ctx, found.slug)}
 
 
 @tool(

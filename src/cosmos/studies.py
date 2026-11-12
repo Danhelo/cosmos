@@ -329,7 +329,8 @@ def study_detail(
     """`StudyDetail`: the summary, the brief, the search timeline, the ledger, L2's conclusions and review,
     the audit run's sample, the checks tried across the study's runs, each section's warning and the row
     warnings. With `blind` and `unanswered` claims (the caller's), or with `veil` (the caller has not seen the
-    study), `conclusions` and `review` are left out (spec 12 "Blind review", spec 17 §4.2)."""
+    study), `conclusions` and `review` are left out (spec 12 "Blind review", spec 17 §4.2). With `veil` the
+    claims' row warnings are left out too: one can quote a claim's verdict or say why it cannot be recounted."""
     runs = study_runs(db, study)
     audit = _shown_audit(runs)
     data = _data(audit)
@@ -359,6 +360,8 @@ def study_detail(
     }
     if veil or (blind and unanswered):
         del detail["conclusions"], detail["review"]
+    if veil:
+        detail["row_warnings"].pop("claims", None)
     return detail
 
 
