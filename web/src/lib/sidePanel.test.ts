@@ -179,7 +179,7 @@ describe("openPanel", () => {
     registerPanel(run());
     openPanel("details", "run-findings");
     expect(panelView()).toMatchObject({ open: true, tab: "details" });
-    expect(takePanelFocus()).toEqual({ focus: true, target: "run-findings" });
+    expect(takePanelFocus()).toEqual({ focus: "marked", target: "run-findings" });
     expect(takePanelFocus()).toEqual({ focus: false, target: null });
   });
   it("puts a thread key in the URL and keeps an element id as the target", () => {
@@ -197,6 +197,22 @@ describe("openPanel", () => {
     openPanel("threads", "sample-highlights");
     expect(seen).toHaveLength(1);
     expect(takePanelFocus().target).toBe("sample-highlights");
+  });
+  it("moves focus to the tab, or to the marked element when opened with a question or a target", () => {
+    providePanelTabs({ threads: true, ask: true });
+    registerPanel(run());
+    openPanel("details");
+    expect(takePanelFocus().focus).toBe("tab");
+    openPanel("ask", undefined, { ask: { text: "why?", send: false } });
+    expect(takePanelFocus().focus).toBe("marked");
+    openPanel("threads", "message:12");
+    expect(takePanelFocus().focus).toBe("marked");
+  });
+  it("does nothing where the page fills no tab", () => {
+    registerPanel(run({ details: [] }));
+    openPanel("details", "run-findings");
+    expect(panelView().open).toBe(false);
+    expect(takePanelFocus()).toEqual({ focus: false, target: null });
   });
   it("opens the tab only for an unknown target", () => {
     registerPanel(run());
@@ -217,7 +233,7 @@ describe("openPanel", () => {
     setPanelNavigator(navigate);
     openPanel("threads", "claim:3");
     expect(panelView()).toMatchObject({ open: true, tab: "threads", held: true });
-    expect(takePanelFocus()).toEqual({ focus: true, target: null });
+    expect(takePanelFocus()).toEqual({ focus: "tab", target: null });
     expect(navigate).not.toHaveBeenCalled();
     openPanel("ask", undefined, { ask: { text: "is it real?", send: true } });
     expect(takeAsk()).toBeNull();

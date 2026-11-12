@@ -65,11 +65,14 @@
   border-bottom: 0;
   --tabs-bg: var(--surface);
 }
+/* the buttons sit on the tabs' line: a box as high as a tab, at the bottom of the row */
 .side-panel-tools {
   flex: none;
-  align-self: center;
+  align-self: flex-end;
   display: flex;
+  align-items: center;
   gap: var(--s-2);
+  height: var(--h-lg);
 }
 .side-panel-tools .btn {
   color: var(--fg-2);
@@ -93,7 +96,11 @@
   margin-inline: auto;
 }
 
-/* phones: the kit's sheet at full height; the frame scrolls its own body under the tabs */
+/* phones: the kit's sheet at full height, its title kept for the dialog's name but not drawn: the tab row, with
+   "Close the panel", is the sheet's head; the frame scrolls its own body under the tabs */
+dialog.panel-sheet .dialog-head {
+  display: none;
+}
 dialog.panel-sheet {
   height: 100dvh;
   max-height: 100dvh;
@@ -110,9 +117,6 @@ dialog.panel-sheet .dialog-body > div {
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-}
-dialog.panel-sheet .side-panel-head {
-  padding: 0 var(--s-4);
 }
 
 /* ------------------------------------------------------------------ the Details tab */

@@ -146,8 +146,9 @@ interface State {
   ask: PendingAsk | null;
   /** A Details section id or an element id the panel scrolls to once it renders, then clears. */
   target: string | null;
-  /** Focus moves into the panel when it next renders (opened by the viewer, not by default or the URL). */
-  focus: boolean;
+  /** Focus moves into the panel when it next renders (opened by the viewer, not by default or the URL): to the
+   * selected tab, or, opened with a question or a target, to the tab's `[data-panel-autofocus]` element. */
+  focus: false | "tab" | "marked";
   threads: number | null;
   /** A close request is under way: the frame keeps the panel, inert, until its exit ends (endPanelExit). */
   leaving: boolean;
@@ -265,11 +266,12 @@ export function panelView() {
  * node and the target and the pending question are dropped. */
 export function openPanel(tab: PanelTab, target?: string, opts?: { ask?: PendingAsk }): void {
   const reg = currentRegistration();
-  if (!reg) return;
+  if (!reg || !availableTabs(reg, provided).length) return;
   const held = reg.hold !== undefined && reg.hold !== null;
   const drop = held && tab !== "details";
+  const marked = !drop && (target !== undefined || opts?.ask !== undefined);
   rememberOpener();
-  set({ open: true, leaving: false, tab, focus: true, target: drop ? null : (target ?? null), ask: drop ? null : (opts?.ask ?? state.ask) });
+  set({ open: true, leaving: false, tab, focus: marked ? "marked" : "tab", target: drop ? null : (target ?? null), ask: drop ? null : (opts?.ask ?? state.ask) });
   if (!drop && tab === "threads" && target?.includes(":")) {
     navigate?.((params) => {
       params.set("panel", "threads");
@@ -324,7 +326,7 @@ export function takeAsk(): PendingAsk | null {
 }
 
 /** The target to scroll to and whether focus moves in, once (the frame calls it after it renders). */
-export function takePanelFocus(): { focus: boolean; target: string | null } {
+export function takePanelFocus(): { focus: State["focus"]; target: string | null } {
   const out = { focus: state.focus, target: state.target };
   if (out.focus || out.target) state = { ...state, focus: false, target: null };
   return out;

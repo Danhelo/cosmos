@@ -109,11 +109,19 @@ export function SidePanel() {
     if (typeof aside.getAnimations !== "function" || aside.getAnimations().length === 0) endPanelExit();
   }, [view.leaving, phone]);
 
-  // focus moves in when the viewer opened the panel: a target section or element, else the marked element,
-  // else the selected tab
+  // focus moves in when the viewer opened the panel: to a targeted Details section's summary; opened with a
+  // question or a target, to the element the tab marks `[data-panel-autofocus]`; else to the selected tab
+  const sheetOpen = useRef(false);
   useEffect(() => {
-    if (!view.open) return;
-    const { focus, target } = takePanelFocus();
+    if (!view.open) {
+      sheetOpen.current = false;
+      return;
+    }
+    const taken = takePanelFocus();
+    const target = taken.target;
+    // the phone's sheet is modal and takes focus whenever it opens (also from the URL): the selected tab gets it
+    const focus = taken.focus || (phone && !sheetOpen.current ? "tab" : false);
+    sheetOpen.current = phone;
     const root = frameRef.current;
     if (!root || (!focus && !target)) return;
     const tab = root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
@@ -121,11 +129,11 @@ export function SidePanel() {
     if (found) {
       if (found instanceof HTMLDetailsElement) found.open = true;
       found.scrollIntoView({ block: "nearest" });
-      const summary = found instanceof HTMLDetailsElement ? found.querySelector<HTMLElement>(":scope > summary") : null;
-      (summary ?? (focus ? tab : null))?.focus({ preventScroll: true });
-      return;
     }
-    if (focus) (root.querySelector<HTMLElement>("[data-panel-autofocus]") ?? tab)?.focus({ preventScroll: true });
+    if (!focus) return;
+    const summary = found instanceof HTMLDetailsElement ? found.querySelector<HTMLElement>(":scope > summary") : null;
+    const marked = focus === "marked" ? root.querySelector<HTMLElement>("[data-panel-autofocus]") : null;
+    (summary ?? marked ?? tab)?.focus({ preventScroll: true });
   });
 
   if (!view.available.length) return null;
@@ -140,8 +148,8 @@ export function SidePanel() {
     <div ref={frameRef} className="side-panel-frame">
       <div className="side-panel-head">
         <Tabs items={items} value={view.tab} onChange={selectPanelTab} label="Side panel" panelId={PANEL_ID} />
-        {sheet ? null : (
-          <span className="side-panel-tools">
+        <span className="side-panel-tools">
+          {sheet ? null : (
             <Button
               variant="ghost"
               size="sm"
@@ -152,9 +160,9 @@ export function SidePanel() {
               aria-pressed={view.full}
               onClick={() => setPanelFull(!view.full)}
             />
-            <Button variant="ghost" size="sm" icon="x" iconOnly aria-label="Close the panel" title="Close the panel" onClick={closePanel} />
-          </span>
-        )}
+          )}
+          <Button variant="ghost" size="sm" icon="x" iconOnly aria-label="Close the panel" title="Close the panel" onClick={closePanel} />
+        </span>
       </div>
       <div className="side-panel-body" role="tabpanel" id={`${PANEL_ID}-${view.tab}`} aria-labelledby={tabId(PANEL_ID, view.tab)}>
         {body}
