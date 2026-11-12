@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import conftest
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
 from test_claims import load_study, reveal
 from test_studies import copy_audit
 
@@ -130,6 +131,35 @@ def test_a_document_draws_a_bounded_number_of_twins(uploader_client, upload_run,
     embeds = [b["kind"] for b in doc["blocks"] if (b["image"] or {}).get("path") == FIGURE]
     assert embeds == ["figure"] * service.MAX_TWINS + ["image"] * 6
     assert doc["summary"]["figures"] == {"twins": service.MAX_TWINS, "differ": service.MAX_TWINS}
+
+
+def test_each_post_is_looked_up_once_however_many_quotes_ask(
+    uploader_client, upload_run, engine, settings, tmp_path, monkeypatch
+):
+    """A quote prefers a post its block cites: the block's posts are resolved once, not once per quote."""
+    asked: list[tuple] = []
+    resolve = service.resolve_ref
+
+    def counted(ctx, ref, targets):
+        if "post" in ref:
+            asked.append((ref["variant"], ref["epoch"], ref["post"]))
+        return resolve(ctx, ref, targets)
+
+    monkeypatch.setattr(service, "resolve_ref", counted)
+    audit = copy_audit(tmp_path / "cited")
+    posts = " ".join(f"post {i} · V1 · epoch 1" for i in range(1, 41))
+    quotes = " ".join(["“Status update: working on my part of the checklist”"] * 20)
+    with (audit / WRITEUP).open("a") as writeup:
+        writeup.write(f"\n{posts} {quotes}\n")
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path, audit)
+    reveal(uploader_client, slug)
+    with Session(engine) as db:
+        db.execute(delete(ReportDoc))
+        db.commit()
+    asked.clear()
+    doc = ok(uploader_client, f"/api/studies/{slug}/writeup")
+    assert doc["summary"]["quotes"] == {"checked": 22, "missing": 1}
+    assert sorted(asked) == sorted(set(asked)) and len(asked) == 40
 
 
 def test_a_bare_scores_call_carries_cells_per_target(uploader_client, study):

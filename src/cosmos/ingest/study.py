@@ -213,7 +213,7 @@ def parse_study(root: Path, samples: list[ParsedSample], warnings: list[str]) ->
             continue
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError) as error:
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError) as error:  # nested too deep, too
             warn(name, f"{where}: not valid JSON: {type(error).__name__}")
             continue
         problem = _shape(name, value)

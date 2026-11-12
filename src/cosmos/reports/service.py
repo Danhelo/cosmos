@@ -218,6 +218,8 @@ class Facts:
     claims: dict[int, Claim] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     _compacted: int | None = None
+    _posts: dict[tuple[str, int, int], dict[str, Any] | None] = field(default_factory=dict)
+    """Each post asked for, resolved once: every found quote of a block asks for the posts the block cites."""
 
     @classmethod
     def load(cls, db: Session, study: Study) -> Facts:
@@ -313,6 +315,12 @@ class Facts:
         }
 
     def post(self, variant: str, epoch: int, post: int) -> dict[str, Any] | None:
+        key = (variant, epoch, post)
+        if key not in self._posts:
+            self._posts[key] = self._post(variant, epoch, post)
+        return self._posts[key]
+
+    def _post(self, variant: str, epoch: int, post: int) -> dict[str, Any] | None:
         if self.ctx is None:
             return None
         found = resolve_ref(self.ctx, {"variant": variant, "epoch": epoch, "post": post}, None).get(

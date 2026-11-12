@@ -136,6 +136,17 @@ def test_the_audit_run_reads_writeup_and_figures_json(tmp_path):
     ]
     assert parsed.study["claim_count"] == 6
 
+    # nested deeper than the JSON reader goes: a warning as for any malformed file, never a failed run
+    (audit / "study" / "writeup.json").write_text("[" * 200_000)
+    (audit / "study" / "figures.json").write_text('{"a":' * 200_000)
+    parsed = parse_run_dir(audit)
+    assert parsed.study["writeup"] is None and parsed.study["figures"] is None
+    assert parsed.warnings == [
+        "study/writeup.json: not valid JSON: RecursionError",
+        "study/figures.json: not valid JSON: RecursionError",
+    ]
+    assert parsed.study["claim_count"] == 6
+
     (audit / "study" / "writeup.json").unlink()
     (audit / "study" / "figures.json").unlink()
     parsed = parse_run_dir(audit)
