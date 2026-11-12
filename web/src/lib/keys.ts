@@ -23,9 +23,12 @@ export type Action =
   | "highlight"
   | "share"
   | "copy.link"
+  | "go.home"
   | "go.run"
   | "go.search"
   | "go.interventions"
+  | "palette"
+  | "panel"
   | "help";
 
 export type ShortcutGroup = "Transcript" | "Samples" | "Go to" | "Help";
@@ -55,7 +58,10 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ["1", "5"], join: "–", action: "tab.1", label: "Switch to the sample's 1st to 5th tab (Transcript, Branches, …)", group: "Samples" },
   { keys: ["e"], action: "sample.next", label: "Next sample in the run grid with the same health level (in a health queue, the queue's next)", group: "Samples" },
   { keys: ["Shift+E"], action: "sample.prev", label: "Previous sample in the run grid with the same health level (in a health queue, the queue's previous)", group: "Samples" },
-  { keys: ["/"], action: "search", label: "Search: the page's search box, else the project's search page", group: "Go to" },
+  { keys: ["⌘K"], action: "palette", label: "Search, go to or ask", group: "Go to" },
+  { keys: ["/"], action: "search", label: "Search: the page's search box, else the palette", group: "Go to" },
+  { keys: ["⌘J"], action: "panel", label: "Open or close the side panel", group: "Go to" },
+  { keys: ["g h"], action: "go.home", label: "Go to Home", group: "Go to" },
   { keys: ["g r"], action: "go.run", label: "Go to the run", group: "Go to" },
   { keys: ["g s"], action: "go.search", label: "Go to search", group: "Go to" },
   { keys: ["g i"], action: "go.interventions", label: "Go to interventions", group: "Go to" },
@@ -111,6 +117,7 @@ const SINGLE: Record<string, Action> = {
 };
 
 const SEQUENCES: Record<string, Action> = {
+  "g h": "go.home",
   "g r": "go.run",
   "g s": "go.search",
   "g i": "go.interventions",
@@ -129,7 +136,7 @@ export interface KeyStroke {
 /**
  * A reader of keystrokes: each call takes one key press and returns the action it completes, if any. `g`
  * starts a sequence; a second key that completes none is read on its own (so `g j` still moves on). Keys
- * with Ctrl, Cmd or Alt are the browser's.
+ * with Ctrl, Cmd or Alt are the browser's (⌘K and ⌘J are read by the palette's chords, components/Palette.tsx).
  */
 export function createKeyReader(timeout = SEQUENCE_MS): (stroke: KeyStroke, now: number) => Action | null {
   let pending: { key: string; at: number } | null = null;
