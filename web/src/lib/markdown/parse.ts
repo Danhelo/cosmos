@@ -190,6 +190,19 @@ function cellsOf(line: Line, max: number): Line[] | null {
   return out;
 }
 
+/** Whether a line can be a delimiter row: after whitespace and one optional `|`, a `-` or `:-`. Read by hand:
+ * a pattern with two runs of whitespace would try every split of a long blank run. */
+function startsDelimiterRow(s: string): boolean {
+  let k = 0;
+  while (s[k] === " " || s[k] === "\t") k++;
+  if (s[k] === "|") {
+    k++;
+    while (s[k] === " " || s[k] === "\t") k++;
+  }
+  if (s[k] === ":") k++;
+  return s[k] === "-";
+}
+
 function delimiterRow(line: Line, columns: number): Align[] | null {
   const t = trimLine(line).s;
   if (!/^[|: \t-]+$/.test(t) || !t.includes("-")) return null;
@@ -228,7 +241,7 @@ class Blocks {
     const line = lines[i]!;
     const next = lines[i + 1];
     if (!next || !line.s.includes("|") || indentOf(line.s).cols > 3) return null;
-    if (!/^[ \t]*\|?[ \t]*:?-/.test(next.s)) return null;
+    if (!startsDelimiterRow(next.s)) return null;
     const head = cellsOf(line, LIMITS.columns);
     if (!head) return null;
     const align = delimiterRow(next, head.length);
@@ -432,9 +445,17 @@ class Blocks {
       const l = lines[k]!;
       if (isBlank(l.s) || this.interrupts(lines, k, depth)) break;
       const cells = cellsOf(l, Number.MAX_SAFE_INTEGER) ?? [];
+      // a row and each cell without text count as nodes, so rows of empty cells meet the node limit too
       const row: Inline[][] = [];
-      for (let c = 0; c < head.length; c++) row.push(cells[c] ? this.inline([cells[c]!]) : []);
+      for (let c = 0; c < head.length; c++) {
+        if (cells[c]?.s) row.push(this.inline([cells[c]!]));
+        else {
+          row.push([]);
+          this.count();
+        }
+      }
       rows.push(row);
+      this.count();
       k++;
     }
     out.push({ type: "table", align, head: head.map((cell) => this.inline([cell])), rows });

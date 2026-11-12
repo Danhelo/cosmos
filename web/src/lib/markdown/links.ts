@@ -68,7 +68,11 @@ export function safeHref(raw: string, origin: string = defaultOrigin()): SafeHre
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
   if (url.username || url.password || !url.hostname) return null;
-  if (origin && url.origin === origin) return { href: `${url.pathname}${url.search}${url.hash}`, scope: "app" };
+  if (origin && url.origin === origin) {
+    // "https://<origin>//evil.example" is on this origin, but its path alone would be another host's address
+    if (url.pathname.startsWith("//")) return null;
+    return { href: `${url.pathname}${url.search}${url.hash}`, scope: "app" };
+  }
   return { href: url.href, scope: "external" };
 }
 
