@@ -161,3 +161,4 @@ record a reveal for their own reasons.
 - `--sky-image` is split into `--sky-glow` (the two glows, painted on `body::before` everywhere) and
   `--sky-stars` (the twelve still stars, painted on `body::after` under `:root[data-sky="open"]`). Light keeps
   `none` for both. The budget holds for both tokens.
+- The stars keep to the side margins (x at most 16% or at least 84%), so a centred column never has one behind it.

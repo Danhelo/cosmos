@@ -214,8 +214,9 @@ dialog[open]::backdrop {
 
 /* ------------------------------------------------------------------ the sky (M1, dark only) */
 
-/* four stars over the still starfield, in an open layout only (data-sky="open", lib/sky.ts); they twinkle
-   slowly and out of phase on wide screens, and rest while any element of the page carries data-reading */
+/* four stars over the still starfield, in an open layout only (data-sky="open", lib/sky.ts) and in the side
+   margins (x at most 16 % or at least 84 %); they twinkle slowly and out of phase on wide screens, and rest
+   while any element of the page carries data-reading */
 .sky {
   position: fixed;
   inset: 0;
@@ -236,20 +237,20 @@ dialog[open]::backdrop {
   opacity: 0.35;
 }
 .sky-star-1 {
-  left: 71%;
-  top: 6%;
+  left: 91%;
+  top: 10%;
 }
 .sky-star-2 {
-  left: 93%;
-  top: 38%;
+  left: 97%;
+  top: 65%;
 }
 .sky-star-3 {
-  left: 57%;
-  top: 88%;
+  left: 3%;
+  top: 63%;
 }
 .sky-star-4 {
-  left: 84%;
-  top: 71%;
+  left: 8%;
+  top: 81%;
 }
 @media (max-width: 720px) {
   :root[data-sky="open"] .sky {

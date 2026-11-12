@@ -477,6 +477,38 @@ describe("style rules", () => {
     expect(twinkle.find((r) => r.prelude === ".sky" && !r.media.length)?.body).toMatch(/display:\s*none/);
   });
 
+  it("keeps the sky's stars to the side margins", () => {
+    // RULINGS, fourth round: x at most 16 % or at least 84 %, so a centred column never has one behind it;
+    // none in the top 8 %, where headers sit, and no two on one side within 6 % of each other in height
+    // (spec 19 §2.3), the twinkling four included
+    const offCentre = (x: number, y: number) => (x <= 16 || x >= 84) && y >= 8;
+    const motion = rules(files.find((f) => f.name === "motion.css")!.css);
+    const twinkling = [1, 2, 3, 4].map((n) => {
+      const placed = motion.filter((r) => r.prelude === `.sky-star-${n}` && !r.media.length);
+      const value = (prop: string) => placed.flatMap(declarations).find((d) => d.prop === prop)?.value ?? "";
+      expect(value("left"), `.sky-star-${n}`).toMatch(/^\d+(\.\d+)?%$/);
+      expect(value("top"), `.sky-star-${n}`).toMatch(/^\d+(\.\d+)?%$/);
+      return { at: `.sky-star-${n}`, x: parseFloat(value("left")), y: parseFloat(value("top")) };
+    });
+    const blocks = rules(files.find((f) => f.name === "tokens.css")!.css).filter((r) => r.prelude.includes('[data-theme="dark"]') || r.prelude.includes(':not([data-theme="light"])'));
+    expect(blocks.length).toBe(2);
+    for (const block of blocks) {
+      const stars = commaList(declarations(block).find((d) => d.prop === "--sky-stars")?.value ?? "");
+      expect(stars.length).toBe(12);
+      const still = stars.map((layer) => {
+        const at = layer.match(/circle at (\d+(?:\.\d+)?)% (\d+(?:\.\d+)?)%/);
+        expect(at, layer).not.toBeNull();
+        return { at: `${block.prelude} ${layer}`, x: Number(at![1]), y: Number(at![2]) };
+      });
+      const all = [...still, ...twinkling];
+      for (const star of all) expect(offCentre(star.x, star.y), star.at).toBe(true);
+      for (const left of [true, false]) {
+        const heights = all.filter((star) => star.x < 50 === left).map((star) => star.y).sort((a, b) => a - b);
+        for (let i = 1; i < heights.length; i++) expect(heights[i] - heights[i - 1], `${left ? "left" : "right"} ${heights.join(" ")}`).toBeGreaterThanOrEqual(6);
+      }
+    }
+  });
+
   it("writes the dark tokens the same twice", () => {
     const css = files.find((f) => f.name === "tokens.css")!.css.replace(/\/\*[\s\S]*?\*\//g, "");
     const block = (selector: string) => {
