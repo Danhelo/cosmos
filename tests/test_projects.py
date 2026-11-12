@@ -98,7 +98,6 @@ def test_site_admins_create_projects(admin_client: TestClient, uploader_client: 
             "notify_webhook_url": None,
             "agents": {"on_run_ready": None},
             "live": {"visible_to_agents": False},
-            "live": {"visible_to_agents": False},
         },
         "quota_bytes": None,
         "effective_quota_bytes": 20 * 1024**3,

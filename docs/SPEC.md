@@ -4136,3 +4136,107 @@ Any member who can open the run (a viewer too) creates audits, labels items and 
 ### Deploy
 
 `0022_judge_audits` (revises `0021_tags`) only: no reindex, no new variable.
+
+## v2: Live runs
+
+[Spec 21](specs/21-live-runs.md), work package 21-A: a run cosmos knows about before its files are uploaded.
+The server side only: the store, the run key, the endpoints, adoption by the upload, the sweep and who sees a
+live run. The provisional parse (21-B), the Inspect plugin and CLI (21-C) and the pages (21-D) come later;
+until 21-D the app shows a live run as any run, with the `running` status. `cosmos.live_runs` holds the logic
+and two empty seams for those packages: `announce(db, kind, *, run, sample=None, data=None)` (the live stream
+of spec 15) and `batch_stored(db, live_sample)` (the provisional parse).
+
+### Database (`0032_live_runs`)
+
+- `run_status` gains `running` (before `uploading`): a live run before an upload adopts it.
+- `runs.live jsonb null` (null for a run that never streamed): `{opened_at, ended_at, end_state, last_event_at,
+  samples_total, client: {inspect, plugin}, stream: "on"|"stalled"|"off", counts: {total, running, done, error,
+  dropped}}` (times ISO 8601). `runs.partial bool default false`: closed by the sweep without its files.
+- `samples.live_state` enum `sample_live_state` (`running`, `done`, `error`, `dropped`) null: set while a sample
+  is provisional (21-B), null once the final parse has run.
+- `run_keys(id, run_id → runs on delete cascade, prefix text unique, key_hash text, created_at, expires_at
+  null)`, index on `run_id`. A key is `cosk_<prefix 8>_<secret 32>` (lowercase letters and digits), stored as
+  its SHA-256 and shown once. `expires_at` is null while the run is live and set to 24 hours after it ends.
+- `live_samples(id, run_id → runs on delete cascade, eval_path, task null, sample_id text, epoch int, state enum
+  live_sample_state ('running', 'done', 'error', 'dropped'), started_at, ended_at null, last_seq bigint,
+  bytes bigint, parsed_seq bigint, sample_fk → samples on delete set null null)`, unique `(run_id, eval_path,
+  sample_id, epoch)`. `bytes` is the stored (gzip) size of its events.
+- `run_events(live_sample_id → live_samples on delete cascade, seq bigint, data bytea)`, primary key
+  `(live_sample_id, seq)`: one event as received, gzip-compressed.
+- It revises `0023_highlight_rejections` (`0024` to `0031` are reserved for the work in flight on other
+  branches; `down_revision` is re-pointed when they merge). Its downgrade marks running runs `failed` first.
+
+### HTTP API
+
+`POST /api/live-runs` is an upload: any upload caller (session, API token of either scope, GitHub OIDC) with
+the uploader role in the manifest's project. The three other routes take the run key alone (`Authorization:
+Bearer cosk_…`), which reaches that one run and nothing else; they are limited per key to
+`COSMOS_LIVE_RATE_PER_MINUTE` requests a minute (429 with `Retry-After`), not toward the user's limit. All four
+answer 409 while `COSMOS_LIVE_RUNS` is off. A key that is missing, unknown or expired gets 401, a key of another
+run 403, a deleted run 404, and a run that is no longer `running` 409 (except `end`).
+
+- `POST /api/live-runs` `{manifest, client?: {inspect?, plugin?}, samples_total?}` → 201 `{run_slug, url,
+  run_key}`. The manifest is checked and scanned as at an upload's start (422 naming the pattern on a secret).
+  The run is `running`, `live.stream` `on`.
+- `POST /api/live-runs/{slug}/samples` `[{eval_path, task?, sample_id, epoch, state: "running"|"done"|"error"|
+  "dropped", error?}]` (at most 1,000) → 204. Creates or updates each live sample; a `dropped` sample stays
+  dropped. The body is scanned (422); `error` is scanned and not stored. At most 100,000 samples a run (413).
+- `POST /api/live-runs/{slug}/events`, body gzip NDJSON of at most 4 MB (64 MB unzipped, 10,000 lines), one
+  `{sample: [eval_path, sample_id, epoch], seq, event}` per line (`seq` from 1) → 200 `{accepted, duplicate}`.
+  Idempotent by `(sample, seq)`: a seq stored already, or twice in the batch, counts as `duplicate`. Every line
+  is scanned before anything is stored: a hit refuses the whole batch with 422 naming the pattern and drops that
+  sample (its later events are ignored). Past `COSMOS_LIVE_MAX_SAMPLE_MB` of stored events the sample is dropped
+  (413); past `COSMOS_LIVE_MAX_RUN_MB` for the run, 413; over the project's quota, 507. An event for a sample
+  not announced creates it as `running`. 400 for a body that is not gzip or a line of another shape.
+- `POST /api/live-runs/{slug}/end` `{state: "finished"|"cancelled"|"error"}` → `{status}`. Sets
+  `live.end_state` and `live.ended_at` once and starts the key's 24 hours; on a run that is no longer running it
+  changes nothing.
+- **Adoption**: an upload whose manifest has `live_run: <slug>` continues that run instead of making a new one,
+  after the resume check: the run must exist and be openable (404), be in the upload's project (422), have been
+  opened by the caller (403) and be `running` (409). It becomes `uploading` (and `created_at` the adoption
+  time, so the abandoned-upload sweep times it from there), `live.stream` `off`, its key dies 24 hours later,
+  and it goes on as any upload. The final parse deletes its live samples and events and clears
+  `samples.live_state`. Adoption works with `COSMOS_LIVE_RUNS` off too.
+- `GET /api/samples/{id}/branches/{key}/messages` takes `after=<seq>`: only messages whose `seq` is greater.
+- `RunSummary` gains `live` (`runs.live` as above, null for a run that never streamed) and `partial`;
+  `SampleSummary` gains `live_state`. `RunStatus` includes `running` (the `status` filter of `GET /api/runs`
+  too). Project settings gain `live: {visible_to_agents: false}`.
+
+### Visibility (spec 20, rule R15)
+
+A run is live until ready while it is `running`, or has `live` set and is not `ready` yet. Members see it as
+any run. Agent tokens, hosted agents and every MCP caller (an API token on `/mcp` too) do not, unless the
+project's `live.visible_to_agents` is on: the run is left out of lists, search, interventions and highlights,
+and its routes answer 404. A share link never opens it, whatever the setting (spec 20 is stricter than spec 21
+here).
+
+### Quota
+
+A live run's stored events count toward its project's usage while they exist (`usage_bytes` adds
+`octet_length(run_events.data)`).
+
+### Worker
+
+The hourly sweep also runs `live_runs.sweep`: a `running` run with no batch, sample or end for
+`COSMOS_LIVE_STALL_MINUTES` gets `live.stream` `stalled`; one quiet for `COSMOS_LIVE_KEEP_DAYS` more is closed:
+`ready`, `partial`, the run warning "partial: this run did not finish uploading" (weighed by the project's
+`parse_warning` health rule), key expiry, and its events deleted unless the run is pinned (then when it is
+unpinned). Runs another request holds are skipped until the next pass.
+
+### Configuration
+
+`COSMOS_LIVE_RUNS` (default true), `COSMOS_LIVE_MAX_SAMPLE_MB` (64), `COSMOS_LIVE_MAX_RUN_MB` (1024),
+`COSMOS_LIVE_STALL_MINUTES` (30), `COSMOS_LIVE_KEEP_DAYS` (7), `COSMOS_LIVE_PARSE_SECONDS` (3, read by 21-B)
+and `COSMOS_LIVE_RATE_PER_MINUTE` (120). The scanner recognises run keys (`cosk_`).
+
+### Fixtures and checks
+
+`tests/test_live_runs.py`: opening, the key and its rate limit, samples, events (idempotence, caps, the scan,
+the quota), end, adoption and its refusals, `after`, R15 for members, apps, hosted agents, the toggle and share
+links, the sweep (pinned runs too) and the migration's round trip. `smoke_stack.py` opens a live run, sends a
+sample, a batch and the end, and checks the key's refusals. The web mock exports a `liveRun` fixture.
+
+### Deploy
+
+`0032_live_runs` runs on start; no reindex. The proxy in front of cosmos must pass request bodies of 4 MB to
+`/api/live-runs/*/events`. The new variables have defaults.

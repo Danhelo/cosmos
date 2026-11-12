@@ -199,6 +199,15 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   API: `POST`/`GET /api/runs/{slug}/judge-audits`, `GET /api/judge-audits/{id}`, `.../next`,
   `.../items/{position}` (and its branches' messages and events), `POST .../items/{position}/label`,
   `.../reveal`; MCP tool `get_judge_audit`. Share links reach no audits.
+- **Live runs, server side** ([spec 21](docs/specs/21-live-runs.md), package 21-A): a run can be opened
+  before its files exist (`POST /api/live-runs`, status `running`) and fed its samples and events with a run
+  key (`cosk_…`, shown once, for that run only, rate-limited per key) at `/api/live-runs/{slug}/samples`,
+  `/events` (gzip NDJSON, idempotent by sample and seq, every event scanned for secrets, capped per sample and
+  per run, counted toward the project's quota) and `/end`. The upload of its files continues it with
+  `manifest.live_run`. The worker marks a quiet run stalled and, after `COSMOS_LIVE_KEEP_DAYS`, closes it as
+  `partial` with a health warning. Agents, MCP clients and share links do not see a live run until it is ready
+  unless the project's `live.visible_to_agents` is on. Runs carry `live` and `partial`, samples `live_state`,
+  and branch messages take `after=`. The scanner recognises run keys. Pages and the plugin come later.
 
 ### Changed
 
@@ -320,6 +329,12 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - Run `cosmos reindex` for existing Orbit runs to get the agents timeline (the `orbit` adapter is now
   version 2); until then they keep the timelines they were parsed with and the schedule records stay in their
   `info` timeline. No migration and no new variable.
+- `0032_live_runs` adds the `running` run status, `runs.live`, `runs.partial`, `samples.live_state` and the
+  `run_keys`, `live_samples` and `run_events` tables (live runs). No reindex. New variables, all with defaults:
+  `COSMOS_LIVE_RUNS`, `COSMOS_LIVE_MAX_SAMPLE_MB`, `COSMOS_LIVE_MAX_RUN_MB`, `COSMOS_LIVE_STALL_MINUTES`,
+  `COSMOS_LIVE_KEEP_DAYS`, `COSMOS_LIVE_PARSE_SECONDS` and `COSMOS_LIVE_RATE_PER_MINUTE`. The reverse proxy must
+  accept 4 MB request bodies on `/api/live-runs/*/events`. Its `down_revision` is `0023` on this branch and is
+  re-pointed when the `0024`-`0031` migrations merge first.
 - `0021_tags` adds the `tags` and `annotation_imports` tables (tags and imported annotations). No reindex and
   no new variable.
 - `0023_highlight_rejections` adds `highlights.rejected_by`, `rejected_at` and `confirmed_at` (no backfill:

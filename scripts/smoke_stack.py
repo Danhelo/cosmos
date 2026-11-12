@@ -19,7 +19,8 @@ the first project is left off; share tokens are never printed). The MCP checks w
 authorize, consent, token, refresh, revoke) and call `/mcp` with an OAuth token and an API token. The agent
 checks add agents to the first project (disabled again at the end), mention them, answer through the inbox API
 and `/mcp`, and upload one more small run for auto-triage (deleted again); no hosted agent is mentioned, so no
-model provider is called. Exits 1 if any check fails.
+model provider is called. The live run checks open one live run and delete it again. Exits 1 if any
+check fails.
 
 The GitHub App endpoints (docs/SPEC.md "v2: GitHub App") are checked with or without an App on the server:
 the webhook's refusals, the setup page's API, repo CI settings and the refusal of CI tokens. When
@@ -60,7 +61,7 @@ FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
 RUN_SUMMARY = {
     "slug", "project", "name", "status", "pr", "sha", "short_sha", "branch", "uploader", "created_at",
     "ready_at", "pinned", "scenarios", "conditions", "samples", "interventions", "bytes", "url", "adapters",
-    "layout", "health", "source", "warning_count", "stalled", "study", "tags",
+    "layout", "health", "source", "warning_count", "stalled", "study", "tags", "live", "partial",
 }  # fmt: skip
 RUN_STUDY = {"slug", "name", "role", "experiment"}
 STUDY_SUMMARY = {
@@ -103,6 +104,10 @@ RESULT_CHECK = {
     "id", "measure", "target", "count_as", "a", "b", "k_a", "n_a", "k_b", "n_b", "p", "label", "author",
     "created_at",
 }  # fmt: skip
+LIVE = {
+    "opened_at", "ended_at", "end_state", "last_event_at", "samples_total", "client", "stream", "counts",
+}  # fmt: skip
+LIVE_COUNTS = {"total", "running", "done", "error", "dropped"}
 JUDGE_AUDIT_RESULTS = {
     "n", "agree", "kappa", "small_n", "cant_tell", "flagged", "missed", "reviewers", "people",
 }  # fmt: skip
@@ -125,6 +130,7 @@ CI_SOURCE = {"via", "repository", "workflow", "run_id", "run_attempt", "actor", 
 SAMPLE_SUMMARY = {
     "id", "project", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches",
     "interventions", "adapters", "facets", "limit_hit", "health", "run_slug", "score", "factors", "tags",
+    "live_state",
 }  # fmt: skip
 SAMPLE_DETAIL = SAMPLE_SUMMARY | {
     "agents", "models", "scores", "results", "branches", "panels", "metrics", "store_keys", "eval_file",
@@ -1112,6 +1118,103 @@ def check_judge_audits(
     anon = smoke.client()
     smoke.status(anon.get(base), 401, "a judge audit needs an account")
     smoke.status(viewer.get("/api/judge-audits/999999999"), 404, "an unknown judge audit")
+
+
+def check_live_runs(
+    smoke: Smoke,
+    anon: httpx.Client,
+    admin: httpx.Client,
+    viewer: httpx.Client,
+    uploader: httpx.Client,
+    first: str,
+) -> None:
+    """docs/SPEC.md "v2: Live runs": open a run, send a sample, a batch twice and the end with its run key,
+    the key's refusals, the run's `live` shape, and an adoption by someone else refused. The run is deleted
+    again; the key is never printed."""
+    manifest = {"schema": "cosmos.manifest/1", "project": first, "name": "smoke live run"}
+    r = uploader.post(
+        "/api/live-runs", json={"manifest": manifest, "client": {"plugin": "smoke"}, "samples_total": 2}
+    )
+    if r.status_code == 409 and "COSMOS_LIVE_RUNS" in r.text:
+        smoke.check(True, "POST /api/live-runs: live runs are off on this server (409)")
+        return
+    smoke.status(r, 201, "POST /api/live-runs")
+    body = r.json()
+    smoke.check(set(body) == {"run_slug", "url", "run_key"}, "live run open shape", sorted(body))
+    slug, run_key = body["run_slug"], body.get("run_key", "")
+    smoke.check(run_key.startswith("cosk_") and len(run_key) == 46, "the run key has the cosk_ form")
+    smoke.status(viewer.post("/api/live-runs", json={"manifest": manifest}), 403, "a viewer cannot open one")
+    keyed = smoke.client(headers={"Authorization": f"Bearer {run_key}"})
+    wrong = smoke.client(headers={"Authorization": "Bearer cosk_aaaaaaaa_" + "b" * 32})
+
+    sample = {"eval_path": "logs/smoke.eval", "task": "smoke", "sample_id": 1, "epoch": 1}
+    smoke.status(
+        keyed.post(f"/api/live-runs/{slug}/samples", json=[{**sample, "state": "running"}]),
+        204,
+        "POST /api/live-runs/{slug}/samples",
+    )
+    smoke.status(
+        anon.post(f"/api/live-runs/{slug}/samples", json=[{**sample, "state": "running"}]),
+        401,
+        "live samples without a run key",
+    )
+    smoke.status(
+        wrong.post(f"/api/live-runs/{slug}/samples", json=[{**sample, "state": "running"}]),
+        401,
+        "live samples with an unknown run key",
+    )
+    smoke.status(
+        uploader.post(f"/api/live-runs/{slug}/samples", json=[{**sample, "state": "running"}]),
+        401,
+        "a session is not a run key",
+    )
+    line = {"sample": ["logs/smoke.eval", 1, 1], "seq": 1, "event": {"event": "model", "output": "hello"}}
+    batch = zlib.compress(json.dumps(line).encode() + b"\n", wbits=31)
+    headers = {"Content-Type": "application/x-ndjson"}
+    r = keyed.post(f"/api/live-runs/{slug}/events", content=batch, headers=headers)
+    smoke.status(r, 200, "POST /api/live-runs/{slug}/events")
+    smoke.check(r.json() == {"accepted": 1, "duplicate": 0}, "a batch is stored", r.text[:200])
+    r = keyed.post(f"/api/live-runs/{slug}/events", content=batch, headers=headers)
+    smoke.check(r.json() == {"accepted": 0, "duplicate": 1}, "the same batch again is a duplicate", r.text)
+    smoke.status(
+        keyed.post(f"/api/live-runs/{slug}/events", content=b"not gzip", headers=headers),
+        400,
+        "a batch that is not gzip",
+    )
+
+    run = admin.get(f"/api/runs/{slug}").json()
+    smoke.shape(run, RUN_SUMMARY, "GET /api/runs/{slug} (live)")
+    smoke.check(run.get("status") == "running" and run.get("partial") is False, "a live run is running", run)
+    live = run.get("live") or {}
+    smoke.shape(live, LIVE, "RunSummary.live")
+    smoke.shape(live.get("counts"), LIVE_COUNTS, "RunSummary.live.counts")
+    smoke.check(
+        live.get("stream") == "on" and (live.get("counts") or {}).get("running") == 1,
+        "the live run's stream and counts",
+        live,
+    )
+    smoke.status(viewer.get(f"/api/runs/{slug}"), 200, "members see a live run")
+    listed = admin.get("/api/runs", params={"project": first, "status": "running"}).json()["items"]
+    smoke.check(slug in [item["slug"] for item in listed], "GET /api/runs?status=running lists it")
+
+    r = admin.post(
+        "/api/uploads",
+        json={"manifest": {**manifest, "live_run": slug}, "files": [file_entry(b"{}")]},
+    )
+    smoke.status(r, 403, "adoption by someone other than its opener is refused")
+    r = keyed.post(f"/api/live-runs/{slug}/end", json={"state": "finished"})
+    smoke.status(r, 200, "POST /api/live-runs/{slug}/end")
+    smoke.check(r.json() == {"status": "running"}, "end leaves the run running until its upload", r.text)
+    live = admin.get(f"/api/runs/{slug}").json().get("live") or {}
+    smoke.check(live.get("end_state") == "finished" and live.get("ended_at"), "end_state recorded", live)
+    smoke.status(admin.delete(f"/api/runs/{slug}"), 204, "delete the smoke live run")
+    smoke.status(
+        keyed.post(f"/api/live-runs/{slug}/samples", json=[{**sample, "state": "done"}]),
+        404,
+        "a deleted live run takes no samples",
+    )
+    keyed.close()
+    wrong.close()
 
 
 def check_share_links(
@@ -2296,6 +2399,9 @@ def main() -> int:
     # --- L2 results (v2) --------------------------------------------------------------------
     check_l2_results(smoke, admin, viewer, uploader, first)
     check_judge_audits(smoke, admin, viewer, uploader, first)
+
+    # --- live runs (v2) ---------------------------------------------------------------------
+    check_live_runs(smoke, anon, admin, viewer, uploader, first)
 
     smoke.status(uploader.delete(f"/api/tokens/{upload_token_id}"), 204, "DELETE /api/tokens/{id}")
     smoke.status(upload_only.post("/api/uploads", json={"files": []}), 401, "revoked token is refused")

@@ -906,6 +906,12 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   of the same measure and count rule; older audits are on their own pages only. The cell's "⋯" menu of the
   design is the pick bar's "Audit this cell…" / "Audit these cells…". The `1`, `2`, `3` and `e` keys of the blind
   frame reuse the sample page's tab and next-sample shortcuts, so the `?` overlay still names those.
+- Live runs (v2, spec 21, package 21-A only): the server side is built; the provisional parse (21-B), the
+  Inspect plugin and `cosmos` CLI support (21-C) and the live pages (21-D) are not, so a live run shows as a
+  `running` run with no samples until its upload is parsed, and `announce` and `batch_stored` are empty seams.
+  The per-key rate limit is per process (as the user limit is). Migration `0032_live_runs` revises `0023`
+  while `0024`-`0031` are reserved for other branches; its `down_revision` must be re-pointed at merge.
+  `smoke_stack.py`'s live checks have not been run against a stack yet.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.
