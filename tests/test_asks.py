@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from test_agents import Team, _mcp, _result, bare_run
 from test_home import add_audit, add_study
 
+from cosmos import notifications
 from cosmos.agents import prompt
 from cosmos.config import Settings
 from cosmos.models import (
@@ -280,13 +281,18 @@ def test_an_answer_wakes_nobody_and_notifies_only_the_asker(team: Team):
 # --- privacy --------------------------------------------------------------------------------
 
 
-def test_an_ask_is_404_to_everyone_but_its_asker(team: Team, new_client: Callable[..., TestClient]):
+def test_an_ask_is_404_to_everyone_but_its_asker(
+    team: Team, new_client: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch
+):
     agent = runner(team)
     convo = started(team)
     ask_id, question_id = convo["ask"]["id"], convo["comments"][0]["id"]
     answer(team, agent)
     site_admin = new_client("ada", "admin")
-    for who in (team.uli, team.pat, site_admin, team.bob):
+    monkeypatch.setattr(notifications, "CI_LOGIN_SUFFIX", "-ci")  # dev logins cannot spell `[ci]`
+    bot = new_client("evals-ci", "uploader", "default")
+    assert ask(team, client=bot).status_code == 403  # a CI bot user never asks
+    for who in (team.uli, team.pat, site_admin, team.bob, bot):
         assert who.get(f"/api/asks/{ask_id}").status_code == 404
         assert who.post(f"/api/asks/{ask_id}/messages", json={"body": "hi"}).status_code == 404
         move = {"target_type": "run", "target_id": team.run}

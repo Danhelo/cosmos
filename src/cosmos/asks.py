@@ -410,8 +410,8 @@ def follow_up(db: Session, settings: Settings, caller: Caller, ask_id: int, body
     `Comment`."""
     from cosmos.api.comments import comments_json
 
-    may_ask(caller)
     ask = own(db, caller, ask_id, lock=True)
+    may_ask(caller)
     if ask.moved_at is not None:
         raise HTTPException(409, MOVED)
     if is_open(db, ask):
@@ -438,8 +438,8 @@ def move(
     come along. 409 while its agent is at work and once moved. Commits; returns `{thread}`."""
     from cosmos.api.comments import ASK_REFUSED, resolve_target
 
-    may_ask(caller)
     ask = own(db, caller, ask_id, lock=True)
+    may_ask(caller)
     if ask.moved_at is not None:
         raise HTTPException(409, MOVED)
     if is_open(db, ask):
@@ -475,9 +475,10 @@ def move(
     )
     events: list[dict[str, Any]] = [{"type": "comment", "id": c.id, "action": "moved"} for c in shown]
     emit(db, ask, events)
-    if reopened:
-        events.append({"type": "state", "status": "open"})
-    threads.emit_thread(db, ask.project_id, target_type, target.id, events, run_id=run_id, study_id=study_id)
+    state = [{"type": "state", "status": "open"}] if reopened else []
+    threads.emit_thread(
+        db, ask.project_id, target_type, target.id, events + state, run_id=run_id, study_id=study_id
+    )
     db.commit()
     url = _thread_link(db, settings, target_type, target.id)
     return {"thread": {"target_type": target_type, "target_id": target.id, "url": url}}
