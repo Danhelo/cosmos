@@ -12,7 +12,7 @@ from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.sql.elements import ColumnElement
 
-from cosmos import jobs
+from cosmos import filetypes, jobs
 from cosmos import tags as tag_service
 from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
 from cosmos.api.shapes import (
@@ -33,8 +33,9 @@ from cosmos.health import NotComparable, comparison, ensure_health
 from cosmos.models import Blob, Commit, Run, RunFile, Sample
 from cosmos.projects import Caller
 from cosmos.results import measures
-from cosmos.scan import scan_file
+from cosmos.scan import MetadataTooLarge, scan_file
 from cosmos.sharing import revoke_run_links
+from cosmos.storage import BlobStore
 
 router = APIRouter(tags=["runs"])
 
@@ -51,13 +52,7 @@ REPORT_CSP = (
     "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
     "style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"
 )
-MEDIA_TYPES = {
-    "report": "text/html; charset=utf-8",
-    "eval": "application/zip",
-    "results": "application/json",
-    "findings": "application/json",
-    "manifest": "application/json",
-}
+MEDIA_TYPES = filetypes.MEDIA_TYPES
 
 
 def _escape_like(value: str) -> str:
@@ -559,25 +554,42 @@ def run_file(slug: str, path: str, caller: CallerDep, db: DbSession, store: Blob
     if row is None:
         raise HTTPException(404, "file not found")
     kind, blob = row
+    return file_response(db, store, path, kind, blob)
+
+
+def file_response(
+    db: Session, store: BlobStore, path: str, kind: str, blob: Blob, *, report_csp: str = REPORT_CSP
+) -> StreamingResponse:
+    """A run file as the files endpoint serves it (docs/specs/16-reports.md, 4.2): an image as the type its
+    bytes have, never the suffix's, inline and cached privately; Markdown as plain text, never HTML; a report
+    under `report_csp`; logs and other files as attachments. A blob stored before every file was scanned is
+    scanned once first, and never handed out with a secret (403)."""
     storage_key, size = blob.storage_key, blob.size
     if storage_key is None:
         raise HTTPException(404, "file was never uploaded")
     if blob.scanned_at is None:
         # Stored before every file was scanned: scan once now, and never hand out a file with a secret.
         with store.local_file(storage_key) as local:
-            hit = scan_file(local)
+            try:
+                hit = scan_file(local)
+            except MetadataTooLarge as exc:
+                raise HTTPException(403, f"{path}: its {exc}; not served") from None
         if hit is not None:
             raise HTTPException(403, f"{path}: contains a secret matching {hit.describe()}; not served")
         blob.scanned_at = utcnow()
         db.commit()
     name = path.rsplit("/", 1)[-1].replace('"', "")
     headers = {"Content-Length": str(size)}
-    if kind == "report":
-        headers["Content-Security-Policy"] = REPORT_CSP
-    elif kind in ("eval", "other"):
+    media_type = MEDIA_TYPES.get(kind, "application/octet-stream")
+    if kind == "image" and blob.image_type in filetypes.IMAGE_TYPES:
+        media_type = filetypes.IMAGE_TYPES[blob.image_type]
+        headers["Content-Disposition"] = f'inline; filename="{name}"'
+        headers["Cache-Control"] = "private, max-age=86400"
+        headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    elif kind == "markdown":
+        headers["Content-Disposition"] = f'inline; filename="{name}"'
+    elif kind == "report":
+        headers["Content-Security-Policy"] = report_csp
+    elif kind in ("eval", "other", "image"):  # an image here was never validated: a download
         headers["Content-Disposition"] = f'attachment; filename="{name}"'
-    return StreamingResponse(
-        store.iter_chunks(storage_key),
-        media_type=MEDIA_TYPES.get(kind, "application/octet-stream"),
-        headers=headers,
-    )
+    return StreamingResponse(store.iter_chunks(storage_key), media_type=media_type, headers=headers)

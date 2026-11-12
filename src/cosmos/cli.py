@@ -27,9 +27,10 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 import httpx
 import typer
 
-from cosmos import __version__
+from cosmos import __version__, filetypes
+from cosmos.images import ImageError, validate
 from cosmos.logfiles import eval_spec, is_log, log_head, solvers
-from cosmos.scan import scan_file, scan_text, secret_like_name
+from cosmos.scan import MetadataTooLarge, scan_file, scan_text, secret_like_name
 
 app = typer.Typer(
     name="cosmos",
@@ -39,7 +40,7 @@ app = typer.Typer(
     pretty_exceptions_enable=False,
 )
 
-ALLOWED_SUFFIXES = (".eval", ".json", ".html")
+ALLOWED_SUFFIXES = filetypes.UPLOAD_SUFFIXES
 LOG_SUFFIXES = (".eval", ".json")
 MANIFEST_SCHEMA = "cosmos.manifest/2"
 """What the CLI writes when it builds a manifest; `cosmos.manifest/1` (ma-auto-evals) stays valid."""
@@ -275,6 +276,8 @@ class LocalFile:
 class Collected:
     files: list[LocalFile] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    left_out: list[str] = field(default_factory=list)
+    """One line per image or Markdown file left out (invalid, too large, past a per-run limit)."""
 
     @property
     def total_bytes(self) -> int:
@@ -328,10 +331,68 @@ def collect_files(run_dir: Path) -> Collected:
         if suffix not in ALLOWED_SUFFIXES:
             result.skipped.append(rel)
             continue
-        if (found := scan_for_secrets(abspath)) is not None:
+        try:
+            found = scan_for_secrets(abspath)
+        except MetadataTooLarge as exc:
+            _fail(f"{rel}: its {exc}; refusing to upload")
+        if found is not None:
             _fail(f"{rel}: contains something matching secret {found}; refusing to upload")
-        result.files.append(LocalFile(rel, abspath, abspath.stat().st_size, sha256_file(abspath)))
+        size = abspath.stat().st_size
+        if (reason := _leave_out(rel, abspath, size)) is not None:
+            result.left_out.append(f"{rel}: {reason}; left out")
+            continue
+        result.files.append(LocalFile(rel, abspath, size, sha256_file(abspath)))
+    _keep_within(result, filetypes.is_image, filetypes.MAX_IMAGES, "images")
+    _keep_within(result, filetypes.is_markdown, filetypes.MAX_MARKDOWN, "Markdown files")
     return result
+
+
+def _leave_out(rel: str, abspath: Path, size: int) -> str | None:
+    """Why an image or Markdown file is left out of the upload (over its size limit, or an image that
+    `cosmos.images` refuses), or None. The server would refuse it; the rest of the run still uploads."""
+    if filetypes.is_image(rel):
+        if size > filetypes.MAX_IMAGE_BYTES:
+            return f"an image over {filetypes.MAX_IMAGE_BYTES // filetypes.MB} MB"
+        try:
+            validate(abspath.read_bytes(), filetypes.suffix(rel))
+        except ImageError as exc:
+            return str(exc)
+    elif filetypes.is_markdown(rel) and size > filetypes.MAX_MARKDOWN_BYTES:
+        return f"a Markdown file over {filetypes.MAX_MARKDOWN_BYTES // filetypes.MB} MB"
+    return None
+
+
+def _keep_within(result: Collected, matches: Callable[[str], bool], limit: int, what: str) -> None:
+    """Leave out the files `matches` picks past the first `limit` of them, by path."""
+    picked = sorted(f.path for f in result.files if matches(f.path))[limit:]
+    if picked:
+        dropped = set(picked)
+        result.files = [f for f in result.files if f.path not in dropped]
+        result.left_out.append(f"left out {len(picked)} {what} past {limit} per run")
+
+
+def server_suffixes(client: httpx.Client) -> tuple[str, ...]:
+    """The suffixes the server takes (`/healthz` `uploads`); a server that does not say takes the old three."""
+    health = _check(client.get("/healthz"), "reading the server's /healthz").json()
+    uploads = health.get("uploads") if isinstance(health, dict) else None
+    if not isinstance(uploads, list):
+        return filetypes.OLDER_SERVER_SUFFIXES
+    return tuple(str(item).lower() for item in uploads)
+
+
+def drop_untaken(client: httpx.Client, files: list[LocalFile]) -> list[LocalFile]:
+    """`files` without those whose suffix the server does not take, with a line saying so. `/healthz` is read
+    only when there is a file a server older than images and Markdown would not take."""
+    if all(filetypes.suffix(f.path) in filetypes.OLDER_SERVER_SUFFIXES for f in files):
+        return files
+    taken = server_suffixes(client)
+    untaken = [f for f in files if filetypes.suffix(f.path) not in taken]
+    if untaken:
+        suffixes = ", ".join(sorted({filetypes.suffix(f.path) for f in untaken}))
+        _echo_err(
+            f"skipped {len(untaken)} files this server does not take ({suffixes}); a newer cosmos server shows them"
+        )
+    return [f for f in files if filetypes.suffix(f.path) in taken]
 
 
 # --- manifest -------------------------------------------------------------------------------
@@ -641,13 +702,14 @@ def do_upload(
     if not manifest.get("sha"):
         _echo_err("warning: no commit sha (no manifest.json sha, no git checkout, no --sha)")
 
-    _echo_err(
-        f"{len(collected.files)} file(s), {_human(collected.total_bytes)}; skipped {len(collected.skipped)}"
-    )
+    for line in collected.left_out:
+        _echo_err(line)
     if dry_run:
+        _say_counts(collected.files, collected)
         typer.echo(json.dumps({"manifest": manifest}, indent=2, default=str))
         for f in collected.files:
-            typer.echo(f"  {f.sha256[:12]}  {f.size:>10}  {f.path}")
+            image = "  image" if filetypes.is_image(f.path) else ""
+            typer.echo(f"  {f.sha256[:12]}  {f.size:>10}{image}  {f.path}")
         for rel in collected.skipped:
             typer.echo(f"  skipped     {rel}")
         _echo_err("dry run: nothing uploaded")
@@ -664,7 +726,11 @@ def do_upload(
         server, api_token = resolve_server(url, token)
     try:
         with _client(server, api_token) as client:
-            finished = upload_files(client, manifest, collected.files)
+            files = drop_untaken(client, collected.files)
+            if not files:
+                _fail("this server takes none of the files found")
+            _say_counts(files, collected)
+            finished = upload_files(client, manifest, files)
     except httpx.HTTPError as exc:
         _fail(f"cannot reach {server}: {exc.__class__.__name__}: {exc}")
     run_url = finished.get("url") or f"{server}/runs/{finished['run_slug']}"
@@ -675,6 +741,12 @@ def do_upload(
             _echo_err("warning: --comment-pr without a PR number; not commenting")
         else:
             comment_on_pr(int(manifest["pr"]), run_url)
+
+
+def _say_counts(files: list[LocalFile], collected: Collected) -> None:
+    _echo_err(f"{len(files)} file(s), {_human(sum(f.size for f in files))}; skipped {len(collected.skipped)}")
+    if images := sum(filetypes.is_image(f.path) for f in files):
+        _echo_err(f"{images} images: their pixels are not scanned for secrets")
 
 
 def _run(fn: Any, *args: Any, **kwargs: Any) -> None:

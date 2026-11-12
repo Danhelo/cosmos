@@ -7,10 +7,12 @@ import zipfile
 
 import pytest
 from conftest import dev_login
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
+from support import images
 
-from cosmos import scan
+from cosmos import filetypes, scan
 from cosmos.api import uploads
 from cosmos.api.uploads import DiskUsage, check_path, file_kind
 from cosmos.models import Blob, Commit, Job, Run, RunFile
@@ -289,3 +291,122 @@ def test_upload_with_upload_token(client: TestClient, make_user, make_token, upl
     assert run.status == "queued" and run.manifest == {"sha": "abc1234", "pr": 5}
     assert run.name == "detached @ abc1234"
     assert sorted(f.kind for f in run.files) == ["manifest", "results"]
+
+
+# --- images and Markdown (docs/specs/16-reports.md, 4.1) ---------------------------------------
+
+
+def send(client: TestClient, files: dict[str, bytes]):
+    """Announce `files`, PUT the missing blobs and finish; the finish's response."""
+    created = announce(client, files)
+    assert created.status_code in (200, 201), created.text
+    slug = created.json()["run_slug"]
+    by_sha = {sha(data): data for data in files.values()}
+    for missing in created.json()["missing"]:
+        put = client.put(f"/api/uploads/{slug}/blobs/{missing}", content=by_sha[missing])
+        assert put.status_code == 204, put.text
+    return client.post(f"/api/uploads/{slug}/finish")
+
+
+def test_images_and_markdown_upload(uploader_client: TestClient, db):
+    files = {
+        "figures/a.png": images.png(3, 4),
+        "figures/b.jpg": images.jpeg(16, 8),
+        "c.webp": images.webp_lossless(3, 5),
+        "writeup.md": b"# Write-up\n",
+        "results.png": images.png(5, 6),
+    }
+    finish = send(uploader_client, files)
+    assert finish.status_code == 200, finish.text
+    run = db.scalar(select(Run).where(Run.slug == finish.json()["run_slug"]))
+    kinds = dict(db.execute(select(RunFile.path, RunFile.kind).where(RunFile.run_id == run.id)).all())
+    assert kinds == {
+        "figures/a.png": "image",
+        "figures/b.jpg": "image",
+        "c.webp": "image",
+        "writeup.md": "markdown",
+        "results.png": "image",
+    }
+    blobs = {b.sha256: b for b in db.scalars(select(Blob)).all()}
+    a, b, c, md = (blobs[sha(files[p])] for p in ("figures/a.png", "figures/b.jpg", "c.webp", "writeup.md"))
+    assert (a.image_type, a.image_width, a.image_height, a.content_type) == ("png", 3, 4, "image/png")
+    assert (b.image_type, b.image_width, b.image_height, b.content_type) == ("jpeg", 16, 8, "image/jpeg")
+    assert (c.image_type, c.content_type) == ("webp", "image/webp")
+    assert (md.image_type, md.content_type) == (None, "text/markdown; charset=utf-8")
+
+
+def test_an_invalid_image_fails_the_finish(uploader_client: TestClient, db):
+    finish = send(uploader_client, {"ok.json": b"{}", "figures/bad.png": images.png(trailing=b"PK\x05\x06")})
+    assert finish.status_code == 422
+    assert finish.json()["detail"] == "figures/bad.png: not a valid PNG: data after IEND"
+    assert db.scalar(select(Run.status).where(Run.slug == finish.url.path.split("/")[-2])) == "uploading"
+
+
+def test_a_blob_first_uploaded_under_another_name_is_validated_at_finish(uploader_client: TestClient, db):
+    data = b"<html><p>a report</p></html>"
+    assert send(uploader_client, {"report.html": data}).status_code == 200
+    created = announce(uploader_client, {"y.png": data})
+    assert created.json()["missing"] == []
+    finish = uploader_client.post(f"/api/uploads/{created.json()['run_slug']}/finish")
+    assert finish.status_code == 422
+    assert finish.json()["detail"] == "y.png: not a valid PNG: wrong signature"
+
+
+def test_an_image_validated_as_one_type_is_refused_under_another_suffix(uploader_client: TestClient):
+    data = images.png()
+    assert send(uploader_client, {"a.png": data}).status_code == 200
+    finish = send(uploader_client, {"a.webp": data})
+    assert finish.status_code == 422
+    assert finish.json()["detail"] == "a.webp: not a valid PNG: suffix says .webp"
+
+
+def test_size_and_count_limits(uploader_client: TestClient):
+    def entry(path: str, size: int, n: int = 0) -> dict:
+        return {"path": path, "sha256": sha(f"{path}{n}".encode()), "size": size}
+
+    def post(files: list[dict]):
+        return uploader_client.post("/api/uploads", json={"manifest": {}, "files": files})
+
+    big_image = post([entry("a.png", filetypes.MAX_IMAGE_BYTES + 1)])
+    assert big_image.status_code == 413 and big_image.json()["detail"] == "a.png: an image over 10 MB"
+    big_md = post([entry("a.md", filetypes.MAX_MARKDOWN_BYTES + 1)])
+    assert big_md.status_code == 413 and big_md.json()["detail"] == "a.md: a Markdown file over 1 MB"
+    assert (
+        post(
+            [entry("a.png", filetypes.MAX_IMAGE_BYTES), entry("a.md", filetypes.MAX_MARKDOWN_BYTES)]
+        ).status_code
+        == 201
+    )
+    many_images = post([entry(f"f/{i}.png", 10, i) for i in range(401)])
+    assert many_images.status_code == 422 and "401 images" in many_images.json()["detail"]
+    many_md = post([entry(f"n/{i}.md", 10, i) for i in range(51)])
+    assert many_md.status_code == 422 and "51 Markdown files" in many_md.json()["detail"]
+    assert post([entry(f"f/{i}.png", 10, i) for i in range(400)]).status_code == 201
+
+
+def test_a_secret_in_png_text_is_refused(uploader_client: TestClient, db):
+    data = images.png(extra=(images.ztxt(b"Comment", b"sk-ant-api03-" + b"k" * 30),))
+    slug = announce(uploader_client, {"a.png": data}).json()["run_slug"]
+    response = uploader_client.put(f"/api/uploads/{slug}/blobs/{sha(data)}", content=data)
+    assert response.status_code == 422 and "a.png" in response.json()["detail"]
+    assert "sk-ant-" in response.json()["detail"] and "k" * 30 not in response.text
+    assert db.get(Blob, sha(data)).storage_key is None
+
+
+def test_png_text_past_8_mb_is_refused(uploader_client: TestClient):
+    data = images.png(extra=tuple(images.ztxt(b"k", b"a" * (1024 * 1024)) for _ in range(9)))
+    slug = announce(uploader_client, {"a.png": data}).json()["run_slug"]
+    response = uploader_client.put(f"/api/uploads/{slug}/blobs/{sha(data)}", content=data)
+    assert response.status_code == 413
+    assert response.json()["detail"] == "an image's metadata text expands to more than 8 MB; refusing upload"
+
+
+def test_new_path_rules():
+    assert file_kind("figures/A.PNG") == "image"
+    assert file_kind("results-x.png") == "image" and file_kind("findings.webp") == "image"
+    assert file_kind("results.md") == "markdown" and file_kind("writeup.md") == "markdown"
+    for path in ("a.png", "a.jpg", "a.jpeg", "a.webp", "a.md"):
+        assert check_path(path) == path
+    for path in ("a.gif", "a.svg"):
+        with pytest.raises(HTTPException):
+            check_path(path)

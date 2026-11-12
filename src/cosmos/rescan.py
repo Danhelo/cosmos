@@ -2,9 +2,10 @@
 
 The server scans a blob once, when it arrives (`blobs.scanned_at`), and parses its text into the derived tables,
 so a run stored before a pattern was added or fixed keeps whatever the scan of its day missed. `rescan` reads
-the chosen runs' blobs again as the upload scan does (`.eval` members decompressed), streamed from the store in
-chunks (`BlobStore.open`: ranged reads on S3, nothing downloaded whole), then each run's manifest and the parsed
-text of its samples, and reports per run and file the patterns that hit, never the matched text.
+the chosen runs' blobs again as the upload scan does (`.eval` members decompressed, an image's compressed
+metadata text too), streamed from the store in chunks (`BlobStore.open`: ranged reads on S3, nothing downloaded
+whole), then each run's manifest and the parsed text of its samples, and reports per run and file the patterns
+that hit, never the matched text.
 
 A blob that hits loses its `scanned_at`, so the server scans it again, and refuses it, before it serves the file,
 reuses it for another upload or parses it. With `quarantine`, each run with a hit is soft-deleted as a project

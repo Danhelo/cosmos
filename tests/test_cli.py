@@ -17,9 +17,10 @@ import httpx
 import pytest
 import respx
 from inspect_ai.log import read_eval_log, write_eval_log
+from support import images
 from typer.testing import CliRunner
 
-from cosmos import cli, scan
+from cosmos import cli, filetypes, scan
 
 ZSTD = 93  # zipfile compression type of Inspect's .eval members
 FIXTURE = Path(__file__).parent / "fixtures" / "mockrun"
@@ -657,6 +658,144 @@ def test_saved_config_is_used_by_upload(runner: CliRunner, run_dir: Path) -> Non
         result = runner.invoke(cli.app, ["upload", str(run_dir)])
         assert router.calls[0].request.headers["Authorization"] == f"Bearer {TOKEN}"
     assert result.exit_code == 0, result.output
+
+
+# --- images and Markdown (spec 16 §4.1) -----------------------------------------------------
+
+
+def _healthz(router: respx.MockRouter, uploads: tuple[str, ...] | None = filetypes.UPLOAD_SUFFIXES) -> None:
+    body: dict[str, Any] = {"ok": True, "version": "1.0.0", "min_cli": "0.1.0"}
+    if uploads is not None:
+        body["uploads"] = list(uploads)
+    router.get(f"{SERVER}/healthz").mock(return_value=httpx.Response(200, json=body))
+
+
+def _sent_paths(calls: dict[str, list]) -> set[str]:
+    return {f["path"] for f in calls["create"][0]["files"]}
+
+
+def test_images_and_markdown_are_collected(run_dir: Path) -> None:
+    (run_dir / "figures").mkdir()
+    (run_dir / "figures" / "a.png").write_bytes(images.png())
+    (run_dir / "figures" / "b.JPG").write_bytes(images.jpeg())
+    (run_dir / "c.jpeg").write_bytes(images.jpeg())
+    (run_dir / "d.webp").write_bytes(images.webp_lossless())
+    (run_dir / "writeup.md").write_text("# Write-up\n")
+    (run_dir / "e.gif").write_bytes(b"GIF89a")
+    (run_dir / "f.svg").write_text("<svg/>")
+    collected = cli.collect_files(run_dir)
+    paths = {f.path for f in collected.files}
+    assert {"figures/a.png", "figures/b.JPG", "c.jpeg", "d.webp", "writeup.md"} <= paths
+    assert {"e.gif", "f.svg"} <= set(collected.skipped)
+    assert collected.left_out == []
+
+
+def test_an_invalid_image_is_left_out_and_the_rest_uploads(runner: CliRunner, run_dir: Path) -> None:
+    (run_dir / "good.png").write_bytes(images.png())
+    (run_dir / "bad.png").write_bytes(images.png(trailing=b"PK\x05\x06"))
+    (run_dir / "photo.png").write_bytes(images.jpeg())
+    with respx.mock(assert_all_called=True) as router:
+        _healthz(router)
+        calls = _mock_server(router)
+        result = _upload(runner, run_dir)
+    assert result.exit_code == 0, result.output
+    assert "bad.png: not a valid PNG: data after IEND; left out" in result.stderr
+    assert "photo.png: not a valid JPEG: suffix says .png; left out" in result.stderr
+    assert "1 images: their pixels are not scanned for secrets" in result.stderr
+    paths = _sent_paths(calls)
+    assert "good.png" in paths and "bad.png" not in paths and "photo.png" not in paths
+    assert "results-mfa_rumor-l0.json" in paths
+
+
+def test_files_over_their_size_limit_are_left_out(run_dir: Path) -> None:
+    (run_dir / "big.png").write_bytes(images.png(trailing=b"\x00" * filetypes.MAX_IMAGE_BYTES))
+    (run_dir / "big.md").write_text("x" * (filetypes.MAX_MARKDOWN_BYTES + 1))
+    (run_dir / "fits.md").write_text("x" * filetypes.MAX_MARKDOWN_BYTES)
+    collected = cli.collect_files(run_dir)
+    assert collected.left_out == [
+        "big.md: a Markdown file over 1 MB; left out",
+        "big.png: an image over 10 MB; left out",
+    ]
+    assert "fits.md" in {f.path for f in collected.files}
+
+
+def test_images_past_400_and_markdown_past_50_are_left_out(runner: CliRunner, run_dir: Path) -> None:
+    (run_dir / "figures").mkdir()
+    for i in range(401):
+        (run_dir / "figures" / f"{i:03}.png").write_bytes(images.png(1 + i % 7, 1 + i // 7))
+    (run_dir / "notes").mkdir()
+    for i in range(52):
+        (run_dir / "notes" / f"{i:02}.md").write_text(f"note {i}")
+    collected = cli.collect_files(run_dir)
+    paths = {f.path for f in collected.files}
+    assert "figures/399.png" in paths and "figures/400.png" not in paths
+    assert "notes/49.md" in paths and "notes/50.md" not in paths and "notes/51.md" not in paths
+    assert collected.left_out == [
+        "left out 1 images past 400 per run",
+        "left out 2 Markdown files past 50 per run",
+    ]
+    result = _upload(runner, run_dir, "--dry-run")
+    assert result.exit_code == 0, result.output
+    assert "left out 1 images past 400 per run" in result.stderr
+    assert "400 images: their pixels are not scanned for secrets" in result.stderr
+
+
+def test_a_secret_in_an_image_still_fails_the_upload(runner: CliRunner, run_dir: Path) -> None:
+    (run_dir / "a.png").write_bytes(images.png(extra=(images.ztxt(b"Comment", FAKE_KEY.encode()),)))
+    with respx.mock(assert_all_called=False) as router:
+        _healthz(router)
+        _mock_server(router)
+        result = _upload(runner, run_dir)
+        assert not router.calls
+    assert result.exit_code == 1
+    assert "a.png: contains something matching secret pattern sk-ant-" in result.stderr
+    assert FAKE_KEY not in result.output
+
+
+def test_a_secret_in_an_invalid_image_fails_too(run_dir: Path) -> None:
+    (run_dir / "a.png").write_bytes(b"not a png " + FAKE_KEY.encode())
+    with pytest.raises(cli.CliError, match="a.png: contains something matching secret pattern sk-ant-"):
+        cli.collect_files(run_dir)
+
+
+def test_an_older_server_gets_no_images(runner: CliRunner, run_dir: Path) -> None:
+    (run_dir / "a.png").write_bytes(images.png())
+    (run_dir / "writeup.md").write_text("# Notes\n")
+    with respx.mock(assert_all_called=True) as router:
+        _healthz(router, uploads=None)
+        calls = _mock_server(router)
+        result = _upload(runner, run_dir)
+    assert result.exit_code == 0, result.output
+    assert (
+        "skipped 2 files this server does not take (.md, .png); a newer cosmos server shows them"
+        in result.stderr
+    )
+    assert "pixels" not in result.stderr
+    assert not {"a.png", "writeup.md"} & _sent_paths(calls)
+
+
+def test_healthz_is_read_only_for_new_kinds(runner: CliRunner, run_dir: Path) -> None:
+    with respx.mock(assert_all_called=True) as router:
+        calls = _mock_server(router)
+        result = _upload(runner, run_dir)
+    assert result.exit_code == 0, result.output
+    assert all(call.request.url.path != "/healthz" for call in router.calls)
+    assert calls["finish"] == [True]
+    assert "pixels" not in result.stderr
+
+
+def test_dry_run_marks_images(runner: CliRunner, run_dir: Path) -> None:
+    data = images.png()
+    (run_dir / "a.png").write_bytes(data)
+    (run_dir / "b.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    with respx.mock(assert_all_mocked=True) as router:
+        result = _upload(runner, run_dir, "--dry-run")
+        assert not router.calls
+    assert result.exit_code == 0, result.output
+    sha = hashlib.sha256(data).hexdigest()[:12]
+    assert f"  {sha}  {len(data):>10}  image  a.png" in result.stdout
+    assert "b.png: not a valid PNG: truncated; left out" in result.stderr
+    assert "1 images: their pixels are not scanned for secrets" in result.stderr
 
 
 # --- boundaries -----------------------------------------------------------------------------
