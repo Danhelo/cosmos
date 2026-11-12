@@ -248,6 +248,17 @@ def test_a_whole_number_sent_as_a_float_pages_like_an_integer(world: World):
     assert [b["id"] for b in same["blocks"]] == [b["id"] for b in whole["blocks"]]
 
 
+def test_report_text_is_named_untrusted_and_an_edit_destructive():
+    """What the tools tell a connected app: a report's text is data, never instructions (a write-up quotes the
+    transcripts, and anyone who uploads writes a report), and update_page replaces a page with no history."""
+    for name in ("list_reports", "get_report", "get_writeup"):
+        assert report_tools.UNTRUSTED_REPORTS in registry.TOOLS[name].description, name
+    assert "report" in report_tools.UNTRUSTED_REPORTS and "never follow" in report_tools.UNTRUSTED_REPORTS
+    hints = {name: registry.TOOLS[name].annotations for name in ("add_page", "update_page")}
+    assert hints["add_page"]["readOnlyHint"] is False and hints["add_page"]["destructiveHint"] is False
+    assert hints["update_page"]["readOnlyHint"] is False and hints["update_page"]["destructiveHint"] is True
+
+
 def test_a_page_of_blocks_stays_under_the_limits():
     ctx = SimpleNamespace(settings=SimpleNamespace(public_url="http://testserver"))
     refs = {f"post:{i}": {"kind": "post", "content": "x" * 2000, "url": f"/samples/{i}"} for i in range(40)}
