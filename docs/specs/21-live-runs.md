@@ -46,7 +46,8 @@ never a server dependency. `tests/test_distribution.py` covers it.
 - **Switch**: active only with `COSMOS_STREAM=1`, `COSMOS_URL` and a token (`COSMOS_TOKEN`, or the stored
   login). Otherwise `enabled()` is false and Inspect never calls it (rule R16).
 - **Calls used** (present in inspect-ai 0.3.263 and 0.3.286): `on_run_start`, `on_task_start`,
-  `on_sample_start`, `on_sample_event`, `on_sample_end`, `on_task_end`, `on_run_end`.
+  `on_sample_start`, `on_sample_attempt_start`, `on_sample_event`, `on_sample_end`, `on_task_end`,
+  `on_run_end`.
 - **One live run for one invocation.** The first process opens the live run and exports `COSMOS_LIVE_RUN`
   (the slug) and `COSMOS_RUN_KEY`. A process that finds them set joins that run. ma-auto-evals'
   `experiments/run.py` passes its environment to its per-condition subprocesses already, so the parent only
@@ -57,7 +58,8 @@ never a server dependency. `tests/test_distribution.py` covers it.
   A background task sends a batch every 2 seconds or 500 events. When the queue is full, cosmos is down,
   or a request takes longer than 10 seconds, that sample's stream is dropped with one warning line; the
   eval continues and the sample is complete after the final upload. No retry storm: 3 tries with backoff,
-  then the run's stream is off until the next sample.
+  then the run's stream is off until the next sample. A quota refusal (507) is an answer, not an outage: it
+  is not retried and ends the run's stream with one warning line.
 - **Messages once.** A model event repeats the whole conversation in its input. Each message and tool
   definition travels once per sample; later ones are references (§2.1).
 - **Scan first.** Each event's JSON text is scanned (`cosmos.scan.scan_text`) before it is queued; a hit
@@ -195,6 +197,43 @@ Adapters must cope with a sample that has no final store or scores. Where one ca
 channel posts come from the final store; orbit_audit's finished-branch event has not arrived), it returns
 what the events show and nothing else. `ParsedSample` gains `provisional: bool`; panels that need the end
 of the sample are omitted while it is true.
+
+As built (21-B), where this section left a choice open:
+
+- **One job per run.** `live_parse` is keyed by the run (`jobs.run_id`), not the live sample, so it needs no
+  migration: it parses each sample of the run that changed (events after `parsed_seq`, the mark below which
+  its last parse saw every event, which a late batch below it and the sample's end lower) and skips the
+  rest. A parse that raised counts as parsed. The debounce is the run's: a queued job takes new batches in
+  (locked until their request commits), and a new one is due `COSMOS_LIVE_PARSE_SECONDS` after the last one
+  started, so no sample is parsed more often and the tail always gets a parse. A sample announced `done` or
+  `error` and the run's `end` queue one too.
+- **Messages**: the task state (`sample_init` plus the `state` events) or the newest completed model call of the
+  default conversation (no agent, auditor or scorer span, no model role), whichever is newer. For a
+  multi-agent sample the task state is the only source of `sample.messages` (the agents' own conversations
+  come from their model calls, through the `agents` adapter).
+- **Events sent twice** (a pending model call, then its completion, under one uuid): the later replaces the
+  earlier in place.
+- **Store**: a `store` event holds one span's changes, so an outer span repeats an inner one's; each change is
+  applied as far as it goes (an `add` already there is skipped), never raised on.
+- **Scores, output, error, limit** are read from the events once the sample is announced `done` or `error`.
+- **Naming**: as the final parse names the log (`parse.sample_names`), taking the `<scenario>/<condition>/`
+  folders when the run's manifest lists `scenarios` (an ma-auto-evals run, whose results come with the
+  upload) or the scenario folder is the task's name; a log named by its task and model takes the names
+  `keep_evals_apart` gives it over the headers known so far, as the final parse does. A header that comes or
+  changes later has its log's samples parsed again, and other logs' samples whose names it changes, on the
+  rows they had (renamed). Two live samples never share a row. Two logs of one eval (a retry, which keeps
+  the `task_id`) are one sample, as at the final parse: the later file's is shown, on the same row, and the
+  earlier one's is not loaded (a warning names both). Two that a missing header does not tell apart yet are
+  shown apart by the second one's log path in its condition, with a warning, until the header comes. A
+  header or names that change have the samples placed by these two rules parsed again, so the earlier log's
+  sample shows again when the later log's leaves its names.
+- **Dropped samples** keep `live_state` `running`: their stream ended, the sample did not.
+- **Warnings** go to the run's provisional `summary.warnings` (per live sample), which the final parse replaces.
+- **Health** is not computed for provisional samples; results read their rows; the study link waits for the
+  final parse.
+- **Anchors (§5.4)** are refused while `live_state` is set and the run is not `ready`, which covers message and
+  range threads, message tags and highlights, imported annotation records included. A run closed as partial
+  opens them (its rows are not rebuilt).
 
 ### 5.2 The end of a run
 

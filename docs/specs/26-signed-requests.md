@@ -125,7 +125,17 @@ Fixed labels, each with the one action that fixes it:
 
 `user_passkeys(id, user_id → users ON DELETE CASCADE, credential_id bytea unique, public_key bytea (SPKI
 DER), alg integer, name text, fingerprint text, backup_eligible bool, created_at, last_used_at null,
-revoked_at null)`, index `(user_id)`.
+revoked_at null, declared_at null, declared_machine text null)`, index `(user_id)`.
+
+Two things this spec first left open, as 26-A built them:
+
+- `declared_at` and `declared_machine`: what `POST /api/passkeys/trusted` records, the last time a machine (a
+  live run in a project the key's owner belongs to) said it trusts the key, and that machine's name (at most
+  100 characters, scanned). Informational only: it ticks step 4 and fills "Accepts requests from", and no
+  server check ever reads it as trust.
+- `passkey_challenges(id, user_id → users ON DELETE CASCADE, challenge_hash, expires_at)`: the single-use
+  enrolment challenges (their SHA-256), 5 minutes each, deleted when a registration names one and swept
+  hourly by the worker.
 
 ### 3.2 API
 
@@ -167,6 +177,36 @@ nothing for another.
   person typed, pasted or confirmed.
 - `cosmos keys list`, `cosmos keys untrust LOGIN [FINGERPRINT]`.
 - `cosmos doctor` reports the trust file's keys per server.
+
+### 4.2.1 As 26-B built it
+
+What this spec left open, decided when the client was built (`cosmos.trust`, `docs/SPEC.md` "Trust on the
+machine", the user page `docs/steering-keys.md`):
+
+- **Where the file is**: `COSMOS_TRUST_FILE`, else `trusted_keys.json` in the CLI's own config directory, the
+  one `config.json` is in (the directory `COSMOS_CONFIG` names, else `$XDG_CONFIG_HOME/cosmos`, else
+  `~/.config/cosmos`). With none of those set it is the path of §4.1.
+- **What fails closed**: a symbolic link, a file that is not regular, another owner, any group or other
+  permission bit, a parse error, another schema, an unknown or mistyped field, a login not in lower case, an
+  origin not in canonical form, more than 10 keys a login, a key that is not exactly a P-256 SPKI, or a stored
+  fingerprint that differs from the key's: the whole file is unused (not only the entry), nothing is trusted,
+  and one line says why. A tampered entry means the file was edited by something other than cosmos, so no
+  part of it is believed. `cosmos keys` never writes over such a file.
+- **Which project** `cosmos keys trust` asks: the upload's rule (`--project`, `COSMOS_PROJECT`, the config's),
+  else the token's, else the only project the caller is in.
+- **Logins** are compared in lower case, as GitHub does. The server can hold two accounts whose logins
+  differ only in case (a login renamed away and taken by another account), which would be one person here;
+  so `cosmos keys trust` asks the server for the login as typed, and adds no key for a login while a key
+  trusted here for it is not among the keys the server lists for that account (one removed there, or the
+  other account's): that key is untrusted first.
+- **Question 2 of §11** is taken as proposed: `cosmos keys trust --note TEXT` keeps an optional free-text note
+  with the key, shown by `cosmos keys list`.
+- **The Verifier** (`trust.Verifier`) is what 22-B and 23-B check requests with. It reads the file once; every
+  key trusted for this origin verifies, but only the owner and the kept stewards are allowed, so a person with
+  a trusted key whom the run does not name gets `not allowed` rather than `key not trusted`. It remembers at
+  most 10,000 accepted ids (each until it expires); a valid request beyond that is refused with one more
+  reason, `too many requests`, rather than accepted without being remembered. When it is off (refused file,
+  no `cryptography`, no owner key) every request gets `key not trusted`.
 
 ### 4.3 What a run or a runner declares
 
@@ -252,7 +292,8 @@ travels to a machine is signed, including `answer`.
 
 - **Canonicalisation is the contract.** Browser, server and machine must produce identical bytes. Numbers
   in payloads are integers or strings (a budget is sent as a decimal string); floats are refused. Strings
-  are NFC-normalised before signing and compared as sent. The shared vectors include non-ASCII text.
+  are NFC-normalised before signing and sent as signed; a received string or key that is not already NFC is
+  refused as `malformed`, never normalised, so what is acted on is byte for byte what was signed. The shared vectors include non-ASCII text.
 - **Origin and RP id come from the machine's own configuration** (`COSMOS_URL`), never from the request.
 - **The trust file is the root.** Nothing the server returns is trusted without a fingerprint a person
   confirmed. `cosmos keys trust` never has a `--yes`.
@@ -303,6 +344,6 @@ steering setting and step 5 of the walkthrough carry the fixed line of spec 20.
 1. A short-lived signing session (one touch, then notes for ten minutes without one)? Proposed: no. Notes
    are rare, and it would let altered page code sign silently for those minutes.
 2. Should `cosmos keys trust` for a steward also record who the owner checked the fingerprint with and
-   how? Proposed: a free-text note field in the trust file, optional.
+   how? Proposed: a free-text note field in the trust file, optional. Built so by 26-B (`--note`, §4.2.1).
 3. Hardware-bound keys only for runner owners (`backup_eligible` false)? Proposed: no; show the kind and
    let the owner decide what to trust.
