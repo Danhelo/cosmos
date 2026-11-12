@@ -721,3 +721,10 @@
   }
 }
 }
+
+/* ------------------------------------------------------------------ reports (spec 16) */
+
+/* uploaded pages and figures bring their own light surface: the paper under them is white in both themes */
+:root {
+  --report-paper: #ffffff;
+}

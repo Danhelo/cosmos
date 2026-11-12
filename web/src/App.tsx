@@ -26,6 +26,7 @@ import { NotFound } from "./pages/NotFound";
 import { NotificationSettingsPage } from "./pages/NotificationSettingsPage";
 import { ProjectSettingsPage } from "./pages/ProjectSettingsPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
+import { ReportPage } from "./pages/ReportPage";
 import { RequestProjectPage } from "./pages/RequestProjectPage";
 import { RunComparePage } from "./pages/RunComparePage";
 import { RunPage } from "./pages/RunPage";
@@ -159,6 +160,8 @@ function SignedInApp() {
               <Route path="studies/:slug/review" element={<StudyReviewPage />} />
               <Route path="studies/:slug/review/samples/:id" element={<StudyReviewFramePage />} />
               <Route path="runs/:slug/compare" element={<RunComparePage />} />
+              <Route path="runs/:slug/reports/*" element={<ReportPage />} />
+              <Route path="pages/:id" element={<ReportPage mode="page" />} />
               <Route path="samples/:id" element={<SamplePage />} />
               <Route path="compare" element={<TranscriptComparePage />} />
               <Route path="interventions" element={<ToCurrentProject page="interventions" />} />

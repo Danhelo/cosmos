@@ -1,0 +1,151 @@
+// Reports (docs/specs/16): where a run file opens, the shelf's labels and thumbnails, the reason a figure is not
+// drawn from the logs, the write-up's checks line and a report's byline. Pure: the server sends the same labels,
+// and the mock builds its answers with these.
+import type { FigureTwin, ReportAuthor, ReportDoc, ReportItem, RunFile } from "../api";
+import { plural } from "./format";
+
+const REPORT_KINDS: ReadonlySet<RunFile["kind"]> = new Set(["report", "image", "markdown"]);
+
+/** A run file's path in a route, each segment encoded (`/` kept). */
+function routePath(path: string): string {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+
+/** Where a run file opens in the app: its report view for an HTML page, an image or a Markdown file, else null
+ * (the raw file link stays). The view redirects a study's write-up and its images to the study (§2.2). */
+export function reportHref(run: string, file: Pick<RunFile, "path" | "kind">): string | null {
+  if (!REPORT_KINDS.has(file.kind)) return null;
+  return `/runs/${encodeURIComponent(run)}/reports/${routePath(file.path)}`;
+}
+
+/** The run route of a file path (`/runs/{slug}/reports/{path}`), any kind. */
+export function reportRoute(run: string, path: string): string {
+  return `/runs/${encodeURIComponent(run)}/reports/${routePath(path)}`;
+}
+
+/** The parts of a shelf item its label is made from. */
+export type LabelFacts = Pick<ReportItem, "kind" | "author" | "counts" | "figure" | "veiled">;
+
+/** `{f} figures, {t} tables` with a part that is 0 left out; both 0: `text`. */
+function countsWords(counts: ReportItem["counts"]): string {
+  const parts = [counts?.figures ? plural(counts.figures, "figure") : "", counts?.tables ? plural(counts.tables, "table") : ""].filter(Boolean);
+  return parts.length ? parts.join(", ") : "text";
+}
+
+/** Who made it, as the shelf's label starts: `by the auditor` or `uploaded`; a page's author's name. */
+export function authorName(author: ReportAuthor): string {
+  switch (author.kind) {
+    case "auditor":
+    case "harness":
+      return "the auditor";
+    case "agent":
+      return author.display_name;
+    case "user":
+      return author.login;
+    case "uploader":
+      return author.login ?? "uploaded";
+  }
+}
+
+const BY_AUDITOR = (author: ReportAuthor) => author.kind === "auditor" || author.kind === "harness";
+
+/** The one label of a shelf item (spec 16 §2.1), the same in both densities. A veiled item shows kind and
+ * author only: the write-up's counts and a figure's twin are not known then. */
+export function shelfLabel(item: LabelFacts): string {
+  const auditor = BY_AUDITOR(item.author);
+  switch (item.kind) {
+    case "writeup":
+      return `by the auditor · ${item.veiled ? "text" : countsWords(item.counts)}`;
+    case "markdown":
+      return auditor ? "by the auditor · text" : "uploaded · text";
+    case "image":
+      if (!auditor) return "uploaded · image";
+      return !item.veiled && item.figure?.twin ? "by the auditor · figure" : "by the auditor · image";
+    case "html":
+      return "uploaded · page";
+    case "page":
+      return `${authorName(item.author)} · page`;
+  }
+}
+
+/** The shelf heading: a study's shelf is its audit's. */
+export function shelfHeading(of: "run" | "study"): string {
+  return of === "study" ? "Made by this audit" : "Made by this run";
+}
+
+/** A card's thumbnail: the text glyph, the figure glyph, the image itself, or the window glyph. A veiled image
+ * is never shown; an image with a twin is always the glyph (it never draws counted rates). */
+export type Thumb = "text" | "figure" | "image" | "window";
+
+export function shelfThumb(item: Pick<ReportItem, "kind" | "figure" | "veiled" | "file_url">): Thumb {
+  switch (item.kind) {
+    case "image":
+      return item.veiled || item.figure?.twin || !item.file_url ? "figure" : "image";
+    case "html":
+      return "window";
+    default:
+      return "text";
+  }
+}
+
+/** Whether the title is a name set in mono (a file name or a path), or words (the write-up, a heading, a page's
+ * title). */
+export function monoTitle(item: Pick<ReportItem, "kind" | "title" | "path">): boolean {
+  if (item.kind === "writeup" || item.kind === "page") return false;
+  if (item.kind === "markdown") return item.title === item.path;
+  return true;
+}
+
+/** What a shelf shows: the first `limit` items, and `All {n}` when there are more (or the server held some back). */
+export function shelfCut<T>(items: T[], total: number, limit?: number): { shown: T[]; more: number | null } {
+  const shown = limit === undefined ? items : items.slice(0, limit);
+  const all = Math.max(total, items.length);
+  return { shown, more: all > shown.length ? all : null };
+}
+
+/** The label under `Not drawn from the logs` for a figure cosmos cannot count (spec 16 §2.3); also the Claims
+ * tab's for the same reasons. */
+export function figureReasonLabel(reason: NonNullable<FigureTwin["reason"]>): string {
+  switch (reason.code) {
+    case "rounds":
+      return `Rounds 1–${reason.rounds ?? "?"} only`;
+    case "adoption":
+      return `No adoption rule for ${reason.target ?? "the target"}`;
+    case "counts":
+      return "No per-agent counts";
+    case "scorer":
+      return `Scorer ${reason.scorer ?? "?"} has no k of n`;
+    case "no_runs":
+      return `No runs of ${reason.variant ?? "the variant"}`;
+  }
+}
+
+/** `, 1 differs` or `, {d} differ` when d > 0. */
+function differ(d: number): string {
+  return d > 0 ? `, ${d} ${d === 1 ? "differs" : "differ"}` : "";
+}
+
+/** The byline's checks line (spec 16 §2.3): `Checked against the logs: ` and the parts that apply, or the runs
+ * still parsing; null when nothing was checked. */
+export function checksLine(doc: Pick<ReportDoc, "summary" | "pending">): string | null {
+  if (doc.pending > 0) return `${plural(doc.pending, "run")} still parsing`;
+  const { numbers, quotes, figures } = doc.summary;
+  const parts = [
+    numbers.checked > 0 ? `${plural(numbers.checked, "number")}${differ(numbers.differ)}` : "",
+    quotes.checked > 0 ? `${plural(quotes.checked, "quote")}${quotes.missing > 0 ? `, ${quotes.missing} not found` : ""}` : "",
+    figures.twins > 0 ? `${plural(figures.twins, "figure")}${differ(figures.differ)}` : "",
+  ].filter(Boolean);
+  return parts.length ? `Checked against the logs: ${parts.join(" · ")}` : null;
+}
+
+/** Who a file view names in its byline: `Uploaded by {login}`, or `by the auditor` for an audit run's files. */
+export function fileByline(author: ReportAuthor): string {
+  if (BY_AUDITOR(author)) return "by the auditor";
+  if (author.kind === "uploader") return author.login ? `Uploaded by ${author.login}` : "Uploaded";
+  return `by ${authorName(author)}`;
+}
+
+/** The last segment of a path: what a file's view is titled. */
+export function fileName(path: string): string {
+  return path.split("/").pop() || path;
+}
