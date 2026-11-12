@@ -11,7 +11,8 @@ waiting, `github_check` brings a CI run's check run and PR comment up to date. T
 parse jobs, ahead of health jobs.
 
 Every hour it removes abandoned uploads and sweeps live runs (`cosmos.live_runs.sweep`: stalled, closed as
-partial). A live run's stored events are deleted when its final parse commits.
+partial). It claims `live_parse` jobs with the parse jobs: the provisional parse of a live run's samples
+(`cosmos.live_parse`). A live run's stored events are deleted when its final parse commits.
 
 A second thread runs the agents' jobs (`cosmos.agents.jobs`: hosted replies, webhook pushes, expiry); it
 claims only those kinds, and the main loop never claims them.
@@ -35,7 +36,7 @@ from sqlalchemy import Select, delete, exists, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from cosmos import jobs, live_runs, notifications, saved_searches, site_secrets
+from cosmos import jobs, live_parse, live_runs, notifications, saved_searches, site_secrets
 from cosmos.agents import notify as agent_notify
 from cosmos.api.uploads import idle_since
 from cosmos.auth import utcnow
@@ -426,9 +427,9 @@ def run_worker(
                         log.info("sent %d notification email(s)", sent)
                 last_mail = now
             with sessions() as db:
-                job = jobs.claim(db, [jobs.PARSE, jobs.GITHUB_EVENT, jobs.GITHUB_CHECK]) or jobs.claim(
-                    db, [jobs.HEALTH]
-                )
+                job = jobs.claim(
+                    db, [jobs.PARSE, jobs.LIVE_PARSE, jobs.GITHUB_EVENT, jobs.GITHUB_CHECK]
+                ) or jobs.claim(db, [jobs.HEALTH])
                 if job is None:
                     if once:
                         break
@@ -443,6 +444,8 @@ def run_worker(
                         max_log_bytes=settings.max_log_bytes,
                         settings=site_secrets.overlay(db, settings),
                     )
+                elif job.kind == jobs.LIVE_PARSE:
+                    live_parse.process_live_parse(db, settings, job)
                 elif job.kind == jobs.HEALTH:
                     process_health_job(db, job)
                 else:
