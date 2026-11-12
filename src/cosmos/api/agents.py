@@ -9,8 +9,9 @@ a 404):
   box can @-mention.
 
 For agents (`Authorization: Bearer cosa_...`): `/api/agent/me`, `/api/agent/inbox` (long-poll with `?wait=`),
-`/api/agent/events` (Server-Sent Events, resumed with `Last-Event-ID`) and the mention transitions. The same
-operations are MCP tools (`cosmos.agents.tools`).
+`/api/agent/events` (Server-Sent Events, resumed with `Last-Event-ID`; a `stop` event when a person stops one of
+its mentions), the mention transitions and its steps (spec 15 §4.3). A transition on a finished mention is 409
+with the mention's `status` beside `detail`. The same operations are MCP tools (`cosmos.agents.tools`).
 """
 
 from __future__ import annotations
@@ -23,15 +24,15 @@ from typing import Annotated, Any, Literal
 import anyio
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 from starlette.datastructures import State
 
-from cosmos import site_secrets
+from cosmos import site_secrets, threads
 from cosmos.agents import inbox as agent_inbox
-from cosmos.agents import mentions
+from cosmos.agents import mentions, steps
 from cosmos.agents.service import (
     AgentAuth,
     AgentRefused,
@@ -54,6 +55,7 @@ from cosmos.agents.service import (
     touch,
     utcnow,
 )
+from cosmos.agents.steps import MAX_BATCH, StepIn
 from cosmos.api.comments import AUTHORS, thread_url
 from cosmos.api.shapes import MAX_LIMIT, comment_author
 from cosmos.auth import CallerDep, SettingsDep, count_request
@@ -90,7 +92,9 @@ OWNER_LIMITS = ("max_steps", "max_output_tokens", "daily_replies", "daily_tokens
 """A hosted agent's limits on its owner's API key: a project admin who is not its owner may lower them but
 not raise them (nor change its instructions, which go out under that key)."""
 Runner = Literal["bridge", "hosted", "external"]
-MentionStatus = Literal["pending", "delivered", "working", "answered", "acked", "failed", "expired"]
+MentionStatus = Literal[
+    "pending", "delivered", "working", "answered", "acked", "failed", "expired", "stopped"
+]
 
 
 # --- bodies ---------------------------------------------------------------------------------
@@ -127,12 +131,23 @@ class ProgressBody(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
 
 
+class Usage(BaseModel):
+    input_tokens: int = Field(ge=0, le=steps.MAX_TOKENS)
+    output_tokens: int = Field(ge=0, le=steps.MAX_TOKENS)
+
+
 class ReplyBody(BaseModel):
     body: str = Field(min_length=1, max_length=20_000)
     model_label: str | None = Field(None, max_length=100)
     """Updates the model label shown on the agent's replies."""
     via: str | None = Field(None, max_length=60)
     """The runner that answered ("Codex CLI"), shown on the reply."""
+    usage: Usage | None = None
+    """The tokens the whole answer used: the mention's totals, and the agent's use today."""
+
+
+class StepsBody(BaseModel):
+    steps: list[StepIn] = Field(min_length=1, max_length=MAX_BATCH)
 
 
 class NoteBody(BaseModel):
@@ -337,6 +352,8 @@ def patch_agent(
         _disable(db, caller, agent)
     elif body.disabled is False:
         agent.disabled_at = agent.disabled_by_id = None
+    if body.disabled is not None:
+        steps.emit_agent(db, agent.project_id, agent.handle)
     db.commit()
     db.refresh(agent)
     result = agent_json(db, settings, agent, caller, detail=True)
@@ -347,7 +364,9 @@ def patch_agent(
 def disable_agent(slug: str, handle: str, caller: CallerDep, db: DbSession) -> Response:
     """Disable at once (its owner or a project admin): its tokens stop working and its open mentions expire.
     Its comments stay."""
-    _disable(db, caller, _editable(db, caller, slug, handle))
+    agent = _editable(db, caller, slug, handle)
+    _disable(db, caller, agent)
+    steps.emit_agent(db, agent.project_id, agent.handle)
     db.commit()
     return Response(status_code=204)
 
@@ -444,8 +463,27 @@ def delete_key(slug: str, handle: str, caller: CallerDep, db: DbSession) -> Resp
     return Response(status_code=204)
 
 
-def _mention_row(settings: Settings, mention: Mention, progress: AgentProgress | None) -> dict[str, Any]:
+def _mention_row(
+    db: Session,
+    settings: Settings,
+    caller: Caller,
+    veil: threads.Veil,
+    mention: Mention,
+    progress: AgentProgress | None,
+    count: int,
+) -> dict[str, Any]:
+    """A row of the mention history. Someone else's private question shows only that it was one (no body, no
+    author, no thread); a thread veiled for the caller (spec 15 §4.12) shows no body and no link."""
     comment = mention.comment
+    private = comment.target_type == "ask"
+    mine = private and caller.user is not None and comment.author_id == caller.user.id
+    hidden = not private and veil.hides(comment.target_type, comment.target_id, comment.study_id)
+    stopper = db.get(User, mention.stopped_by_id) if mention.stopped_by_id is not None else None
+    if private and not mine:
+        thread: dict[str, Any] = {"target_type": "ask", "target_id": None, "url": None}
+    else:
+        url = None if hidden or private else thread_url(settings, comment.target_type, comment.target_id)
+        thread = {"target_type": comment.target_type, "target_id": comment.target_id, "url": url}
     return {
         "id": mention.id,
         "agent": mention.agent.handle,
@@ -457,17 +495,22 @@ def _mention_row(settings: Settings, mention: Mention, progress: AgentProgress |
         "created_at": mention.created_at,
         "delivered_at": mention.delivered_at,
         "answer_id": mention.answered_comment_id,
+        "private": private,
+        "hidden": hidden,
+        "reads": steps.reads_json(mention),
+        "steps": count,
+        "input_tokens": mention.input_tokens,
+        "output_tokens": mention.output_tokens,
+        "stopped_by": {"login": stopper.login} if stopper is not None else None,
         "comment": {
             "id": comment.id,
-            "author": comment_author(comment),
-            "body": None if comment.deleted_at is not None else comment.body[:300],
+            "author": None if private and not mine else comment_author(comment),
+            "body": None
+            if comment.deleted_at is not None or hidden or (private and not mine)
+            else comment.body[:300],
             "deleted": comment.deleted_at is not None,
         },
-        "thread": {
-            "target_type": comment.target_type,
-            "target_id": comment.target_id,
-            "url": thread_url(settings, comment.target_type, comment.target_id),
-        },
+        "thread": thread,
     }
 
 
@@ -509,8 +552,13 @@ def list_mentions(
         .limit(limit)
         .offset(offset)
     ).all()
+    veil = threads.Veil(db, threads.viewer_id(caller))
+    counts = steps.current(db, [mention.id for mention, _ in rows])
     return {
-        "items": [_mention_row(settings, mention, progress) for mention, progress in rows],
+        "items": [
+            _mention_row(db, settings, caller, veil, mention, progress, counts.get(mention.id, (None, 0))[1])
+            for mention, progress in rows
+        ],
         "total": total,
     }
 
@@ -629,6 +677,18 @@ async def get_inbox(
         await anyio.sleep(min(POLL_SECONDS, max(0.0, deadline - time.monotonic())))
 
 
+def _stops(state: State, agent_id: int, since: Any) -> list[dict[str, Any]]:
+    """The agent's mentions people stopped since `since`: `{mention_id, by}` (`by` their login)."""
+    with state.sessionmaker() as db:
+        rows = db.execute(
+            select(Mention.id, User.login)
+            .outerjoin(User, User.id == Mention.stopped_by_id)
+            .where(Mention.agent_id == agent_id, Mention.status == "stopped", Mention.finished_at > since)
+            .order_by(Mention.id)
+        ).all()
+        return [{"mention_id": mention_id, "by": login} for mention_id, login in rows]
+
+
 def _event(kind: str, data: Any, event_id: int | None = None) -> str:
     lines = [f"id: {event_id}"] if event_id is not None else []
     lines += [f"event: {kind}", f"data: {json.dumps(data, separators=(',', ':'))}"]
@@ -646,7 +706,11 @@ async def events(
     mentions after that one; without it, every open mention first (a runner that stopped mid-answer picks
     its `working` ones up again). The stream ends after 10 minutes (reconnect), or with a `closed` event
     once the agent can no longer act (the token revoked, the agent disabled, its owner out of the project:
-    checked every round, as each request is)."""
+    checked every round, as each request is).
+
+    A `stop` event (`{mention_id, by}`, no `id:` line, so it never moves the runner's cursor) tells the
+    runner a person stopped one of its mentions: each stop since the stream opened (on connect, of the last
+    10 minutes), once per stream."""
     after = int(last_event_id) if last_event_id and last_event_id.isdigit() else None
     state, agent_id = request.app.state, auth.agent.id
     token_id = auth.token.id if auth.token is not None else 0
@@ -654,6 +718,7 @@ async def events(
     async def stream() -> AsyncIterator[str]:
         cursor = after
         started = beat = time.monotonic()
+        since, stopped = utcnow() - steps.STOPS_FOR, set()
         yield "retry: 5000\n\n"
         while time.monotonic() - started < STREAM_SECONDS:
             try:
@@ -664,6 +729,10 @@ async def events(
             for item in items:
                 cursor = item["id"]
                 yield _event("mention", item, cursor)
+            for stop in await anyio.to_thread.run_sync(_stops, state, agent_id, since):
+                if stop["mention_id"] not in stopped:
+                    stopped.add(stop["mention_id"])
+                    yield _event("stop", stop)
             if time.monotonic() - beat >= HEARTBEAT_SECONDS:
                 beat = time.monotonic()
                 yield _event("heartbeat", {"at": int(time.time())})
@@ -678,25 +747,50 @@ async def events(
     )
 
 
+def _closed(exc: agent_inbox.Closed) -> JSONResponse:
+    """409 on a finished mention: today's `detail` and the mention's `status` (a runner stops on `stopped`)."""
+    return JSONResponse({"detail": exc.detail, "status": exc.status}, status_code=409)
+
+
+@router.post("/api/agent/mentions/{mention_id}/steps")
+def post_steps(mention_id: int, body: StepsBody, auth: AgentDep, db: DbSession) -> Any:
+    """Add the runner's steps (think, tool, note), or update them by key: a retried request changes nothing."""
+    try:
+        return agent_inbox.post_steps(db, auth.agent, mention_id, body.steps)
+    except agent_inbox.Closed as exc:
+        return _closed(exc)
+
+
 @router.post("/api/agent/mentions/{mention_id}/progress")
-def post_progress(mention_id: int, body: ProgressBody, auth: AgentDep, db: DbSession) -> dict:
-    return agent_inbox.progress(db, auth.agent, mention_id, body.text)
+def post_progress(mention_id: int, body: ProgressBody, auth: AgentDep, db: DbSession) -> Any:
+    try:
+        return agent_inbox.progress(db, auth.agent, mention_id, body.text)
+    except agent_inbox.Closed as exc:
+        return _closed(exc)
 
 
 @router.post("/api/agent/mentions/{mention_id}/reply", status_code=201)
-def post_reply(
-    mention_id: int, body: ReplyBody, auth: AgentDep, db: DbSession, settings: SettingsDep
-) -> dict:
-    return agent_inbox.reply(
-        db, settings, auth, mention_id, body.body, model_label=body.model_label, via=body.via
-    )
+def post_reply(mention_id: int, body: ReplyBody, auth: AgentDep, db: DbSession, settings: SettingsDep) -> Any:
+    usage = body.usage.model_dump() if body.usage is not None else None
+    try:
+        return agent_inbox.reply(
+            db, settings, auth, mention_id, body.body, model_label=body.model_label, via=body.via, usage=usage
+        )
+    except agent_inbox.Closed as exc:
+        return _closed(exc)
 
 
 @router.post("/api/agent/mentions/{mention_id}/ack")
-def post_ack(mention_id: int, body: NoteBody, auth: AgentDep, db: DbSession) -> dict:
-    return agent_inbox.finish(db, auth.agent, mention_id, "acked", body.note)
+def post_ack(mention_id: int, body: NoteBody, auth: AgentDep, db: DbSession) -> Any:
+    try:
+        return agent_inbox.finish(db, auth.agent, mention_id, "acked", body.note)
+    except agent_inbox.Closed as exc:
+        return _closed(exc)
 
 
 @router.post("/api/agent/mentions/{mention_id}/fail")
-def post_fail(mention_id: int, body: NoteBody, auth: AgentDep, db: DbSession) -> dict:
-    return agent_inbox.finish(db, auth.agent, mention_id, "failed", body.note)
+def post_fail(mention_id: int, body: NoteBody, auth: AgentDep, db: DbSession) -> Any:
+    try:
+        return agent_inbox.finish(db, auth.agent, mention_id, "failed", body.note)
+    except agent_inbox.Closed as exc:
+        return _closed(exc)

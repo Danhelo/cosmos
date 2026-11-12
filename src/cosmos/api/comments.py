@@ -278,16 +278,22 @@ def _editable(db: Session, comment_id: int, caller: Caller) -> tuple[Comment, st
     return comment, run.slug if run else None, project
 
 
-def comments_json(db: Session, found: list[Comment], project: str) -> list[dict]:
-    """`Comment`s, each with its run's and study's slugs and its thread's status (`thread_status`)."""
-    states = mentions.mention_states(db, [c.id for c in found])
+def comments_json(
+    db: Session, found: list[Comment], project: str, caller: Caller | None = None
+) -> list[dict]:
+    """`Comment`s, each with its run's and study's slugs and its thread's status (`thread_status`); the
+    caller's `can_stop` and `can_again` on its mention states, and an agent's answer's `turn`."""
+    states = mentions.mention_states(db, [c.id for c in found], caller)
+    turns = mentions.turns(db, [c.id for c in found if c.author_agent_id is not None])
     status = threads.status_of(db, found)
     run_ids, study_ids = {c.run_id for c in found if c.run_id}, {c.study_id for c in found if c.study_id}
     runs = dict(db.execute(select(Run.id, Run.slug).where(Run.id.in_(run_ids))).all())
     studies = dict(db.execute(select(Study.id, Study.slug).where(Study.id.in_(study_ids))).all())
     return [
         {
-            **comment_json(c, runs.get(c.run_id) if c.run_id else None, project, states.get(c.id)),
+            **comment_json(
+                c, runs.get(c.run_id) if c.run_id else None, project, states.get(c.id), turns.get(c.id)
+            ),
             "study_slug": studies.get(c.study_id) if c.study_id else None,
             "thread_status": status.get((c.target_type, c.target_id), "open"),
         }
@@ -363,7 +369,7 @@ def list_comments(
     if veil:
         hide = threads.Veil(db, threads.viewer_id(caller))
         found = [c for c in found if not hide.hides(c.target_type, c.target_id, c.study_id)]
-    return {"items": comments_json(db, found, project)}
+    return {"items": comments_json(db, found, project, caller)}
 
 
 def _check_parent(
@@ -455,7 +461,7 @@ def add_comment(
         db.commit()
     else:
         db.flush()
-    return comments_json(db, [comment], target.project_slug)[0]
+    return comments_json(db, [comment], target.project_slug, caller)[0]
 
 
 @router.post("/api/comments", status_code=201)
@@ -487,7 +493,7 @@ def edit_comment(
     notifications.comment_changed(db, comment)
     threads.emit_comment(db, comment, "edited")
     db.commit()
-    return comments_json(db, [comment], project)[0]
+    return comments_json(db, [comment], project, caller)[0]
 
 
 @router.delete("/api/comments/{comment_id}", status_code=204)

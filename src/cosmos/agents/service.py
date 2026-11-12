@@ -31,19 +31,26 @@ from cosmos.github_app.installations import CI_LOGIN_SUFFIX
 from cosmos.models import (
     Agent,
     AgentKey,
+    AgentProgress,
+    AgentStep,
     AgentToken,
     AgentUsage,
+    Comment,
     Highlight,
     Mention,
     ProjectInvite,
+    Run,
     User,
 )
 from cosmos.oauth import deadline_transport, guarded_transport, plain_url
 from cosmos.projects import Caller, Opened, first_project, load_caller, project_roles
 
 HANDLE_PATTERN = r"^[a-z0-9][a-z0-9-]{1,30}$"
-RESERVED_HANDLES = frozenset({"cosmos", "system", "all", "here", "everyone", "channel", "agent", "agents"})
-"""Handles nobody may take: `cosmos` signs the system's own comments, the rest read like group mentions."""
+RESERVED_HANDLES = frozenset(
+    {"cosmos", "system", "all", "here", "everyone", "channel", "agent", "agents", "new"}
+)
+"""Handles nobody may take: `cosmos` signs the system's own comments, `new` is the add page's path, the rest
+read like group mentions."""
 TOKEN_PREFIX = "cosa_"
 TOKEN_ALPHABET = string.ascii_lowercase + string.digits
 ONLINE_FOR = timedelta(minutes=2)
@@ -51,6 +58,11 @@ ONLINE_FOR = timedelta(minutes=2)
 SEEN_EVERY = timedelta(seconds=30)
 """`last_seen_at` and a token's `last_used_at` are written at most this often."""
 OPEN_STATUSES = ("pending", "delivered", "working")
+WORKING_FOR = timedelta(minutes=5)
+"""An agent with a step, a progress line or a delivery this recent on a delivered or working mention is at
+work (spec 15 §4.3 `activity`)."""
+LAST_ANSWERS = 20
+"""Answers looked through for the newest one the caller may see."""
 TEMPLATES = ("triage", "explain", "diff", "judge")
 AVATAR_HOST = "avatars.githubusercontent.com"
 """The only avatar host the web app's CSP loads images from."""
@@ -354,6 +366,123 @@ def status(agent: Agent, key: AgentKey | None = None, now: datetime | None = Non
     return "online" if agent.last_seen_at and now - agent.last_seen_at < ONLINE_FOR else "offline"
 
 
+def at_work(db: Session, agent_id: int, now: datetime | None = None) -> tuple[Mention, datetime] | None:
+    """The agent's delivered or working mention with the newest step, progress line or delivery, and when
+    that was, if it was within the last 5 minutes."""
+    now = now or utcnow()
+    latest = func.greatest(
+        Mention.delivered_at,
+        func.max(AgentProgress.updated_at),
+        func.max(AgentStep.started_at),
+        func.max(AgentStep.finished_at),
+    )
+    row = db.execute(
+        select(Mention, latest)
+        .outerjoin(AgentProgress, AgentProgress.mention_id == Mention.id)
+        .outerjoin(AgentStep, AgentStep.mention_id == Mention.id)
+        .where(Mention.agent_id == agent_id, Mention.status.in_(("delivered", "working")))
+        .group_by(Mention.id)
+        .order_by(latest.desc().nulls_last(), Mention.id.desc())
+        .limit(1)
+    ).first()
+    if row is None or row[1] is None or now - row[1] > WORKING_FOR:
+        return None
+    return row[0], row[1]
+
+
+def activity(db: Session, agent: Agent, key: AgentKey | None = None, now: datetime | None = None) -> str:
+    """`working` (at work on a mention: `at_work`), `ready` (online), `away`, `needs_key` (hosted without a
+    key) or `off` (switched off)."""
+    if agent.disabled_at is not None:
+        return "off"
+    key = key if key is not None else db.get(AgentKey, agent.id)
+    if agent.runner == "hosted" and key is None:
+        return "needs_key"
+    if at_work(db, agent.id, now) is not None:
+        return "working"
+    return "ready" if status(agent, key, now) == "online" else "away"
+
+
+def _shown_thread(db: Session, caller: Caller | None, comment: Comment) -> bool:
+    """Whether the caller may see the (non-ask) thread a comment is in: a live run's, not veiled for them."""
+    from cosmos import threads
+
+    if caller is None or caller.user is None or comment.deleted_at is not None:
+        return False
+    if comment.run_id is not None:
+        run = db.get(Run, comment.run_id)
+        if run is None or run.deleted_at is not None:
+            return False
+    veil = threads.Veil(db, threads.viewer_id(caller))
+    return not veil.hides(comment.target_type, comment.target_id, comment.study_id)
+
+
+def now_json(db: Session, settings: Settings, agent: Agent, caller: Caller | None) -> dict[str, Any] | None:
+    """`Agent.now`: the mention it is at work on. Its thread and step only for whoever may see them: an ask's
+    for its asker, a thread for those it is not hidden from."""
+    from cosmos.agents import steps
+
+    found = at_work(db, agent.id)
+    if found is None:
+        return None
+    mention, _ = found
+    comment = mention.comment
+    private = comment.target_type == "ask"
+    if private:
+        shown = caller is not None and caller.user is not None and comment.author_id == caller.user.id
+    else:
+        shown = _shown_thread(db, caller, comment)
+    thread = None
+    if shown and not private:
+        thread = steps.thread_link(db, settings, comment)
+    step = steps.current(db, [mention.id]).get(mention.id, (None, 0))[0] if shown else None
+    return {
+        "mention_id": mention.id,
+        "private": private,
+        "thread": thread,
+        "step": steps.step_json(step) if step is not None else None,
+        "since": mention.started_at or mention.delivered_at,
+    }
+
+
+def last_answer_json(
+    db: Session, settings: Settings, agent: Agent, caller: Caller | None
+) -> dict[str, Any] | None:
+    """`Agent.last_answer`: its newest answer in a thread the caller may see; never an ask."""
+    from cosmos.agents import steps
+
+    answers = db.scalars(
+        select(Comment)
+        .join(Mention, Mention.answered_comment_id == Comment.id)
+        .where(
+            Mention.agent_id == agent.id,
+            Comment.deleted_at.is_(None),
+            Comment.target_type != "ask",
+        )
+        .order_by(Comment.created_at.desc(), Comment.id.desc())
+        .limit(LAST_ANSWERS)
+    )
+    for comment in answers:
+        if _shown_thread(db, caller, comment):
+            return {
+                "comment_id": comment.id,
+                "at": comment.created_at,
+                "thread": steps.thread_link(db, settings, comment),
+            }
+    return None
+
+
+def last_via(db: Session, agent: Agent) -> str | None:
+    """The runner that sent the agent's newest reply ("Claude Code"), or None."""
+    return db.scalar(
+        select(Comment.via)
+        .join(Mention, Mention.answered_comment_id == Comment.id)
+        .where(Mention.agent_id == agent.id)
+        .order_by(Comment.created_at.desc(), Comment.id.desc())
+        .limit(1)
+    )
+
+
 def person(user: User | None) -> dict[str, Any] | None:
     if user is None:
         return None
@@ -428,6 +557,10 @@ def agent_json(
         "open_mentions": open_mentions or 0,
         "is_owner": caller is not None and agent.owner_id == caller.user.id,
         "can_edit": editor,
+        "activity": activity(db, agent, key),
+        "now": now_json(db, settings, agent, caller),
+        "last_answer": last_answer_json(db, settings, agent, caller),
+        "via": last_via(db, agent),
     }
     if detail:
         since = today() - timedelta(days=13)

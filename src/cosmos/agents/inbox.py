@@ -8,6 +8,10 @@ answered in time (`mentions.expire_overdue`). A finished mention cannot change a
 The inbox hands out every open mention, `working` ones too: a runner that stopped or crashed after its first
 progress line never finished it, and its next run must see it again. Whoever reads the inbox in a loop gets
 the same open mention more than once (the event stream's `Last-Event-ID` and the bridge skip repeats).
+
+A runner shows its work as steps (`post_steps`, `cosmos.agents.steps`); a progress line is also a `note`
+step. A finished mention, or one a person stopped, is 409 with its `status` (`Closed`), so a runner knows to
+stop.
 """
 
 from __future__ import annotations
@@ -15,11 +19,11 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, joinedload
 
-from cosmos.agents import mentions
+from cosmos.agents import mentions, steps
 from cosmos.agents.notify import Notification, notify
 from cosmos.agents.service import (
     OPEN_STATUSES,
@@ -39,8 +43,20 @@ HISTORY = 10
 """Earlier comments of the thread an inbox item carries."""
 HISTORY_CHARS = 2000
 MAX_PROGRESS = 200
-MAX_REPLY = 8000
+MAX_REPLY = 12_000
 MAX_NOTE = 500
+
+
+FEATURES = ("steps", "stop", "asks")
+"""What this server offers runners beyond spec 05 (`whoami`): a runner posts steps only when it lists them."""
+
+
+class Closed(HTTPException):
+    """409 on a mention that is finished (or stopped): `status` is its status, sent beside `detail`."""
+
+    def __init__(self, status: str) -> None:
+        super().__init__(409, f"the mention is {status} already")
+        self.status = status
 
 
 # --- inbox items ----------------------------------------------------------------------------
@@ -152,13 +168,15 @@ def take(
     now = utcnow()
     for mention in db.scalars(query):
         if (why := gone(db, mention)) is not None:
-            mention.status, mention.note = "expired", f"not answered: {why}"
+            steps.close(db, mention, "expired", f"not answered: {why}")
             continue
         items.append(item_json(db, settings, mention))
+        mention.attempts += 1
         if mention.status == "pending":
             mention.status, mention.delivered_at = "delivered", now
             items[-1]["status"] = "delivered"
-        mention.attempts += 1
+            db.flush()
+            steps.emit_status(db, mention)
     db.commit()
     return items
 
@@ -176,7 +194,7 @@ def open_mention(db: Session, agent: Agent, mention_id: int) -> Mention:
     if mention is None or mention.agent_id != agent.id:
         raise HTTPException(404, "mention not found")
     if mention.status not in OPEN_STATUSES:
-        raise HTTPException(409, f"the mention is {mention.status} already")
+        raise Closed(mention.status)
     return mention
 
 
@@ -189,6 +207,7 @@ def progress(db: Session, agent: Agent, mention_id: int, text: str) -> dict[str,
         raise HTTPException(422, f"progress refused: it looked like it contained a secret (pattern {label})")
     mention = open_mention(db, agent, mention_id)
     now = utcnow()
+    was = mention.status
     mention.status = "working"
     mention.delivered_at = mention.delivered_at or now
     db.execute(
@@ -196,6 +215,9 @@ def progress(db: Session, agent: Agent, mention_id: int, text: str) -> dict[str,
         .values(mention_id=mention.id, text=line, updated_at=now)
         .on_conflict_do_update(index_elements=["mention_id"], set_={"text": line, "updated_at": now})
     )
+    steps.note(db, mention, line)  # old runners' lines show in the trace too
+    if was != "working":
+        steps.emit_status(db, mention)
     db.commit()
     return {"id": mention.id, "status": mention.status, "progress": line, "note": mention.note}
 
@@ -209,9 +231,14 @@ def reply(
     *,
     model_label: str | None = None,
     via: str | None = None,
+    usage: dict[str, int] | None = None,
+    record: bool = True,
 ) -> dict[str, Any]:
     """Post the agent's answer in the mention's thread (`parent_id` = the mention's comment), mark the
     mention `answered` and tell its writer. Returns the comment.
+
+    `usage` (`{input_tokens, output_tokens}`) becomes the mention's totals (else the sum of its steps'), and
+    with `record` it is added to the agent's use today (the hosted runner records each model call itself).
 
     A reply that looks like it holds a secret, in its body or in the model label or `via` shown with it, is
     refused (422) and fails the mention, naming the pattern only. A reply that cannot be posted at all (the
@@ -254,8 +281,16 @@ def reply(
         db.rollback()
         mention = open_mention(db, agent, mention_id)
         return _fail_and_raise(db, mention, exc.status_code, f"couldn't post: {exc.detail}")
-    mention.status, mention.answered_comment_id = "answered", posted["id"]
-    record_usage(db, agent.id, replies=1)
+    mention.answered_comment_id = posted["id"]
+    steps.close(db, mention, "answered", usage=usage)
+    counted = usage if usage is not None and record else {}
+    record_usage(
+        db,
+        agent.id,
+        replies=1,
+        input_tokens=counted.get("input_tokens") or 0,
+        output_tokens=counted.get("output_tokens") or 0,
+    )
     if comment.author_id is not None:
         notify(
             db,
@@ -280,7 +315,7 @@ def reply(
 
 
 def _fail_and_raise(db: Session, mention: Mention, status: int, note: str) -> Any:
-    mention.status, mention.note = "failed", note[:MAX_NOTE]
+    steps.close(db, mention, "failed", note[:MAX_NOTE])
     db.commit()
     raise HTTPException(status, note)
 
@@ -293,9 +328,30 @@ def finish(db: Session, agent: Agent, mention_id: int, status: str, note: str | 
     if text is not None and (label := scan_note(text)) is not None:  # may quote a refusal's "(pattern X)"
         raise HTTPException(422, f"note refused: it looked like it contained a secret (pattern {label})")
     mention = open_mention(db, agent, mention_id)
-    mention.status, mention.note = status, text
+    steps.close(db, mention, status, text)
     db.commit()
     return {"id": mention.id, "status": mention.status, "note": mention.note}
+
+
+def post_steps(db: Session, agent: Agent, mention_id: int, posted: list[steps.StepIn]) -> dict[str, Any]:
+    """A runner's steps on its open mention (spec 15 §4.3): appended, or updated by key, so a retried request
+    changes nothing. 422 for a label that looks like a secret (nothing is stored) or past 200 steps, 429 over
+    5 requests a second. Commits; returns `{mention: MentionState}`."""
+    checked = steps.check(posted)
+    steps.limit_rate(mention_id)
+    mention = open_mention(db, agent, mention_id)
+    was = mention.status
+    steps.upsert(db, mention, checked)
+    if was != "working":
+        steps.emit_status(db, mention)
+    db.commit()
+    return {"mention": state(db, mention)}
+
+
+def state(db: Session, mention: Mention) -> dict[str, Any]:
+    """The mention's `MentionState`, as its agent sees it."""
+    found = mentions.mention_states(db, [mention.comment_id])[mention.comment_id]
+    return next(s for s in found if s["id"] == mention.id)
 
 
 def whoami(db: Session, settings: Settings, auth: AgentAuth) -> dict[str, Any]:
@@ -316,15 +372,20 @@ def whoami(db: Session, settings: Settings, auth: AgentAuth) -> dict[str, Any]:
         "mcp_url": settings.mcp_url if settings.mcp else None,
         "inbox_url": f"{settings.public_url}/api/agent/inbox",
         "tools": [t.name for t in available({READ, COMMENT, AGENT})],
+        "features": list(FEATURES),
     }
 
 
 def release(db: Session, agent: Agent) -> int:
     """Expire the open mentions of an agent that was just disabled (flushes); returns how many."""
-    result = db.execute(
-        update(Mention)
-        .where(Mention.agent_id == agent.id, Mention.status.in_(OPEN_STATUSES))
-        .values(status="expired", note=f"@{agent.handle} was disabled")
-        .execution_options(synchronize_session=False)
+    rows = list(
+        db.scalars(
+            select(Mention)
+            .where(Mention.agent_id == agent.id, Mention.status.in_(OPEN_STATUSES))
+            .order_by(Mention.id)
+            .with_for_update()
+        )
     )
-    return result.rowcount or 0
+    for mention in rows:
+        steps.close(db, mention, "expired", f"@{agent.handle} was disabled")
+    return len(rows)
