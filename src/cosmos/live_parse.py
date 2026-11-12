@@ -57,10 +57,13 @@ def process_live_parse(db: Session, settings: Settings, job: Job) -> bool:
     the job, never on the run: the next batch queues another parse."""
     try:
         parsed = parse_changed(db, settings, job.run_id) if job.run_id is not None else 0
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - recorded on the job; the next batch queues another parse
         db.rollback()
-        log.exception("job %d: the provisional parse of run %s failed", job.id, job.run_id)
-        jobs.fail(db, job.id, f"{type(exc).__name__}: {exc}")
+        # the error's type only: a database error's message holds the statement's parameters, the sender's data
+        log.error(
+            "job %d: the provisional parse of run %s failed: %s", job.id, job.run_id, type(exc).__name__
+        )
+        jobs.fail(db, job.id, type(exc).__name__)
         return False
     jobs.finish(db, job.id)
     # one finished job is enough to time the next one by (`queue_parse`); a live run makes many
@@ -128,6 +131,7 @@ def parse_one(db: Session, run_id: int, live_id: int, *, results: bool) -> bool:
     if not rows:  # its events were deleted (a run closed as partial): its rows stay as they are
         return False
 
+    where = f"{eval_path}: sample {sample_id} epoch {epoch}"
     warnings: list[str] = []
     parsed: ParsedSample | None = None
     try:
@@ -143,10 +147,7 @@ def parse_one(db: Session, run_id: int, live_id: int, *, results: bool) -> bool:
             warnings=warnings,
         )
     except Exception as error:  # noqa: BLE001 - what a sender sent never fails the job
-        warnings.append(
-            f"{eval_path}: sample {sample_id} epoch {epoch}: could not parse its events: "
-            f"{type(error).__name__}: {error}"
-        )
+        warnings.append(f"{where}: could not parse its events: {type(error).__name__}: {error}")
 
     run = db.scalar(
         select(Run).where(Run.id == run_id).with_for_update().execution_options(populate_existing=True)
@@ -162,14 +163,19 @@ def parse_one(db: Session, run_id: int, live_id: int, *, results: bool) -> bool:
         return False
     sample: Sample | None = None
     if parsed is not None:
-        sample, result = load_live_sample(
-            db, run, parsed, live_state=LIVE_STATE[state], previous=live.sample_fk
-        )
-        warnings.extend(result.warnings)
-        live.sample_fk = sample.id
-    seen = db.scalar(
-        select(func.count()).where(RunEvent.live_sample_id == live_id, RunEvent.seq <= upto)
-    )
+        try:
+            with db.begin_nested():  # one sample's rows the database refuses leave the run's other samples
+                sample, result = load_live_sample(
+                    db, run, parsed, live_state=LIVE_STATE[state], previous=live.sample_fk
+                )
+        except Exception as error:  # noqa: BLE001 - what a sender sent never fails the job
+            sample = None
+            # the type only: a database error's message holds the statement's parameters, the sender's data
+            warnings.append(f"{where}: could not load its rows: {type(error).__name__}")
+        else:
+            warnings.extend(result.warnings)
+            live.sample_fk = sample.id
+    seen = db.scalar(select(func.count()).where(RunEvent.live_sample_id == live_id, RunEvent.seq <= upto))
     if seen == len(rows) and live.state == state:
         live.parsed_seq = max(live.parsed_seq, upto)
     # else a batch below `upto` or the sample's end landed while it parsed: the mark stays where they put it

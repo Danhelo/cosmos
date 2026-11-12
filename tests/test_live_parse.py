@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -500,6 +501,61 @@ def test_a_parse_that_raises_counts_as_parsed(
         run_worker(settings, once=True)
     assert calls == [1, 1]
     assert _jobs(db, slug, "queued") == []
+
+
+def test_a_sample_that_fails_to_load_leaves_the_others(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    """A sample whose rows the database refuses (an intervention `sequence` past the integer column) gets a
+    warning naming the error's type; the run's other samples are loaded in the same job, and nothing the
+    sender sent reaches the job's error or the warning."""
+    run = opened(uploader_client, FOLDERS["rollback"])
+    slug = run["run_slug"]
+    marker = "sender-marker-7f3a"
+    first = True
+    for log in fixture_logs("rollback"):
+        for sample in log.samples:
+            items = wire(sample, log.eval_path)
+            if first:
+                record = next(
+                    i["event"]["data"]
+                    for i in items
+                    if i["event"]["event"] == "info"
+                    and isinstance(i["event"].get("data"), dict)
+                    and i["event"]["data"].get("event") == "orbit_audit_intervention"
+                )
+                record.update(sequence=2**40, reason=marker)
+                first = False
+            announce(client, run, log, sample, "running", header=True)
+            send(client, run, items)
+    run_worker(settings, once=True)
+    db.expire_all()
+    rid = run_id(db, slug)
+    lives = list(db.scalars(select(LiveSample).where(LiveSample.run_id == rid).order_by(LiveSample.id)))
+    assert [live.sample_fk is None for live in lives] == [True, False, False]
+    assert all(live.parsed_seq == live.last_seq for live in lives)
+    (job,) = _jobs(db, slug)
+    assert job.status == "done" and not job.error
+    summary = db.scalar(select(Run.summary).where(Run.id == rid)) or {}
+    said = "\n".join(summary["warnings"])
+    assert "could not load its rows: DataError" in said and marker not in said
+    assert _jobs(db, slug, "queued") == []
+
+
+def test_a_failed_live_parse_job_records_the_errors_type_only(
+    db: Session, settings: Settings, monkeypatch: pytest.MonkeyPatch
+):
+    def broken(*args: Any, **kwargs: Any) -> int:
+        raise ValueError("sender-marker-7f3a")
+
+    monkeypatch.setattr(live_parse, "parse_changed", broken)
+    job = jobs.enqueue(db, jobs.LIVE_PARSE)
+    db.commit()
+    claimed = SimpleNamespace(id=job.id, run_id=1)
+    assert live_parse.process_live_parse(db, settings, claimed) is False  # type: ignore[arg-type]
+    db.expire_all()
+    failed = db.get(Job, job.id)
+    assert failed is not None and (failed.status, failed.error) == ("failed", "ValueError")
 
 
 def test_a_late_batch_below_the_parsed_seq_is_parsed(

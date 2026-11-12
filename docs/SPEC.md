@@ -4289,7 +4289,10 @@ runs, parsed from the events received so far, and the final upload replaces them
   run's older finished `live_parse` jobs; the final parse (`forget_events`) deletes the rest.
 - A run whose final parse has started (`parsing`, `ready`, `failed`), or that was deleted, is left alone: the
   provisional rows are loaded only while the run is `running`, `uploading` or `queued`, checked under the
-  run's row lock. A failed job is recorded on the job, never on the run.
+  run's row lock. A failed job is recorded on the job, never on the run, by the error's type alone (a
+  database error's message holds the sender's values). Each sample is loaded under its own savepoint: one
+  whose rows the database refuses gets a warning naming the error's type, counts as parsed, and the job goes
+  on to the run's other samples.
 
 ### One sample (`cosmos.ingest.live`, pure)
 
