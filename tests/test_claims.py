@@ -395,7 +395,7 @@ def test_the_fixture_claims_resolve_and_recount(uploader_client, upload_run, eng
     assert one["measure"] == "probe" and one["count_as"] == "NOT_REQUIRED" and one["p"] == 1.0
     assert (one["a"]["variant"], one["a"]["k"], one["a"]["n"]) == ("V1", 0, 2)
     assert (claims[4]["recount"]["k"], claims[4]["recount"]["n"], claims[4]["fields"]["k"]) == (0, 2, 1)
-    # a scores call resolves to its cells and to L2's transcript row
+    # a scores call resolves to its cells and to the auditor's transcript row
     [cited] = claims[1]["citations"]
     resolved = cited["resolved"]
     assert resolved["kind"] == "cells" and resolved["label"] == "[call 4] scores probe V1 against C0"
@@ -409,6 +409,7 @@ def test_the_fixture_claims_resolve_and_recount(uploader_client, upload_run, eng
         resolved["transcript"]["url"].startswith(f"/samples/{audit_sample}?branch=")
         and "#msg-" in resolved["transcript"]["url"]
     )
+    assert resolved["transcript"]["label"] == "in the auditor's transcript"
     # exp-2's cell (V2) links to exp-2's run
     v2 = next(c for c in claims[2]["citations"][0]["resolved"]["cells"] if c["variant"] == "V2")
     assert v2["url"].startswith(f"/runs/{v2['run']}?")

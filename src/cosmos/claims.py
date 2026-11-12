@@ -595,7 +595,7 @@ def _transcript_link(loaded: StudyContext, entry: dict[str, Any]) -> dict[str, A
     query = urlencode({"branch": entry.get("branch") or "branch-0", "kind": "chat"})
     return {
         "url": f"/samples/{loaded.audit_sample.id}?{query}#msg-{entry['message']}",
-        "label": "in L2's transcript",
+        "label": "in the auditor's transcript",
     }
 
 
