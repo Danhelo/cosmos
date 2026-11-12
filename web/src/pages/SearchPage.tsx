@@ -249,7 +249,7 @@ function MessageSearch({ project }: { project: string }) {
             Search
           </Button>
         </form>
-        <FilterBar className="search-filters" label="Filter messages" controls={controls} more={more} moreCount={[query.run, phone ? query.kind : null].filter(Boolean).length} active={active} count={active.length} onClear={active.length ? () => apply({ run: undefined, scenario: undefined, condition: undefined, agent: undefined, kind: undefined, author: undefined }) : undefined} />
+        <FilterBar className="search-filters" label="Filter messages" controls={controls} more={more} moreCount={[query.run, phone ? query.kind : null].filter(Boolean).length} active={active} count={active.length} onClear={active.length ? () => apply({ run: undefined, scenario: undefined, condition: undefined, agent: undefined, kind: undefined, author: undefined, ...(typed.tag ? { q: typed.rest || undefined } : {}) }) : undefined} />
         {!q.trim() ? (
           <EmptyState icon="search" title={`Search every message in every run of ${projectName}.`}>
             Full-text, websearch syntax: quotes for phrases, a leading minus to exclude. It reads what the agents and the auditor wrote; include the system and user messages with the chip. Save a search to hear about new runs with hits.
