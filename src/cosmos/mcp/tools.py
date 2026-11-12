@@ -347,6 +347,8 @@ def _intervention(ctx: ToolContext, sample_id: int, row: dict[str, Any]) -> dict
 
 def _comment_url(ctx: ToolContext, comment: dict[str, Any]) -> str:
     target, kind = comment["target_id"], comment["target_type"]
+    if kind not in ("run", "sample", "branch", "message", "range"):  # a study or a claim
+        return comments_api.thread_url(ctx.settings, kind, target)
     if kind == "run":
         return run_url(ctx.settings, target)
     parts = target.split(":")
@@ -1298,12 +1300,14 @@ def search(
         "run": RUN,
         "sample": SAMPLE,
         "target_type": param(
-            {"type": "string", "enum": ["run", "sample", "branch", "message", "range"]}, "Target type."
+            {"type": "string", "enum": ["run", "sample", "branch", "message", "range", "study", "claim"]},
+            "Target type.",
         ),
         "target_id": param(
             STR,
-            "Target id: a run slug, a sample id, <sample id>:<branch>, <sample id>:<branch>:<seq> or, for a "
-            "range of messages, <sample id>:<branch>:<from>-<to>.",
+            "Target id: a run slug, a sample id, <sample id>:<branch>, <sample id>:<branch>:<seq>, for a "
+            "range of messages <sample id>:<branch>:<from>-<to>, a study slug, or <study slug>:<idx> for a "
+            "claim.",
         ),
         "limit": _limit(100, 50),
         "cursor": CURSOR,
@@ -1329,6 +1333,7 @@ def list_comments(
         target_id=target_id,
         run=run,
         sample=_sample_id(sample) if sample is not None else None,
+        veil=False,
     )["items"]
     items = [{**c, "url": _comment_url(ctx, c)} for c in found[offset : offset + limit]]
     return Paged({"items": items, "total": len(found)}, offset_cursor("list_comments", offset, len(found)))
@@ -1853,17 +1858,19 @@ def get_judge_audit(ctx: ToolContext, id: int) -> dict[str, Any]:
 @tool(
     "post_comment",
     title="Post a comment",
-    description="Post a comment in your name on a run, sample, branch, message or range of messages; it shows "
+    description="Post a comment in your name on a run, sample, branch, message or range of messages, a study "
+    "or a claim; it shows "
     "which app posted it. Cite cosmos links for what you refer to. Text that looks like a secret (an API key "
     "or token) is refused. At most 30 comments an hour per connected app or API token.",
     params={
         "target_type": param(
-            {"type": "string", "enum": ["run", "sample", "branch", "message", "range"]}, "Target type."
+            {"type": "string", "enum": ["run", "sample", "branch", "message", "range", "study", "claim"]},
+            "Target type.",
         ),
         "target_id": param(
             STR,
-            "A run slug, a sample id, <sample id>:<branch>, <sample id>:<branch>:<seq> or, for a range of "
-            "messages, <sample id>:<branch>:<from>-<to>.",
+            "A run slug, a sample id, <sample id>:<branch>, <sample id>:<branch>:<seq>, for a range of "
+            "messages <sample id>:<branch>:<from>-<to>, a study slug, or <study slug>:<idx> for a claim.",
             minLength=1,
             maxLength=300,
         ),
@@ -1907,6 +1914,7 @@ def post_comment(ctx: ToolContext, target_type: str, target_id: str, body: str) 
         grant_id=ctx.grant_id,
         api_token_id=ctx.api_token_id,
         agent=agent,
+        veil=False,
     )
     return {"comment": {**comment, "url": _comment_url(ctx, comment)}}
 

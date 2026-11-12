@@ -500,7 +500,11 @@ def test_mentions_become_chips_inbox_items_and_notifications(team: Team, told):
     # people are told, not the author; nobody stays text
     assert [(n.kind, n.text) for n in told] == [("mention", f"uli mentioned you on run {team.run}")]
     vera = team.db.scalar(select(User).where(User.login == "vera"))
-    assert vera is not None and told[0].user_id == vera.id and told[0].url.endswith(f"/runs/{team.run}")
+    assert (
+        vera is not None
+        and told[0].user_id == vera.id
+        and told[0].url.endswith(f"/runs/{team.run}?panel=threads&thread=run%3A{team.run}")
+    )
     listed = team.vera.get("/api/comments", params={"run": team.run}).json()["items"]
     assert listed[0]["mention_states"][0]["status"] == "pending"
     # the client's own mentions are never trusted
@@ -677,7 +681,7 @@ def test_inbox_progress_reply_and_the_agent_badge(team: Team, told):
     assert item["thread"] == {
         "target_type": "run",
         "target_id": team.run,
-        "url": f"http://testserver/runs/{team.run}",
+        "url": f"http://testserver/runs/{team.run}?panel=threads&thread=run%3A{team.run}",
         "project": "default",
     }
     assert (item["run"], item["sample"], item["branch"], item["seq"]) == (team.run, None, None, None)
@@ -998,7 +1002,10 @@ def test_mcp_tools_with_an_agent_token(team: Team, make_token):
     assert out["progress"]["status"] == "working"
     assert "tool_error" not in out["own_run"] and out["own_run"]["run"]["slug"] == team.run
     assert "not found" in out["beta_run"]["tool_error"]
-    assert out["reply"]["comment"]["url"] == f"http://testserver/runs/{team.run}"
+    assert (
+        out["reply"]["comment"]["url"]
+        == f"http://testserver/runs/{team.run}?panel=threads&thread=run%3A{team.run}"
+    )
     comments = team.vera.get("/api/comments", params={"run": team.run}).json()["items"]
     authors = [(c["author"]["kind"], c["author"]["login"]) for c in comments]
     assert authors == [("user", "vera"), ("agent", "mcp-agent"), ("agent", "mcp-agent")]

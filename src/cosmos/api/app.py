@@ -49,6 +49,7 @@ ROUTERS = (
     "reproduce",
     "interventions",
     "comments",
+    "threads",
     "search",
     "connect",
     "feedback",

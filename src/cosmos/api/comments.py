@@ -1,10 +1,12 @@
-"""Comments on runs, samples, branches, messages and ranges of messages.
+"""Comments on runs, samples, branches, messages and ranges of messages, studies and their claims.
 
 Target ids: a run is its slug, a sample its numeric id, a branch `<sample id>:<branch key>`, a
 message `<sample id>:<branch key>:<seq>` and a range `<sample id>:<branch key>:<from>-<to>` (messages
-`from` to `to`, both included). These stay valid across a reindex (sample ids and message sequence numbers
-are stable), unlike message row ids. A comment belongs to its run's project: callers who
-cannot open that project get a 404 for it, and its project's admins may edit or delete it.
+`from` to `to`, both included), a study its slug and a claim `<study slug>:<idx>`. These stay valid across a
+reindex (sample ids and message sequence numbers are stable), unlike message row ids. A comment belongs to its
+run's or study's project: callers who cannot open that project get a 404 for it, and its project's admins may
+edit or delete it. All comments on one target are a thread (`cosmos.threads`): a new one reopens it when it
+was resolved. A study-bound thread a member has not seen is veiled (spec 15 §4.12): 404 for them.
 
 A comment's `@handle`s mention people and agents (`cosmos.agents.mentions`): a mentioned agent finds the
 comment in its inbox and answers in the same thread (`parent_id` links its reply to the comment), and
@@ -13,27 +15,27 @@ mentioned people are notified (`cosmos.agents.notify`).
 
 from __future__ import annotations
 
-from typing import Literal
-from urllib.parse import urlencode
+from typing import Literal, NamedTuple
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, joinedload
 
-from cosmos import notifications
+from cosmos import notifications, threads
 from cosmos.agents import mentions
 from cosmos.api.deps import CallerDep, DbSession, SettingsDep
 from cosmos.api.shapes import SEQ, comment_json, get_branch, get_run, get_sample, parse_sample_id
 from cosmos.auth import utcnow
 from cosmos.config import Settings
-from cosmos.models import Agent, Comment, Project, Run
+from cosmos.models import Agent, Claim, Comment, Project, Run, Study
 from cosmos.projects import Caller
 from cosmos.scan import scan_text
 
 router = APIRouter(tags=["comments"])
 
-TargetType = Literal["run", "sample", "branch", "message", "range"]
+TargetType = Literal["run", "sample", "branch", "message", "range", "study", "claim", "ask"]
 SAMPLE_PARTS = ("branch", "message", "range")
 """Target types whose ids start with `<sample id>:`, listed under the sample."""
 TARGET_SHAPES = {
@@ -41,7 +43,9 @@ TARGET_SHAPES = {
     "branch": "<sample id>:<branch key>",
     "message": "<sample id>:<branch key>:<seq>",
     "range": "<sample id>:<branch key>:<from>-<to>",
+    "claim": "<study slug>:<idx>",
 }
+ASK_REFUSED = "post in an ask with POST /api/asks/{id}/messages"
 
 
 class MentionRef(BaseModel):
@@ -89,27 +93,101 @@ def comment_text(body: str) -> str:
     return text
 
 
-def resolve_target(db: Session, target_type: str, target_id: str, caller: Caller) -> tuple[str, Run]:
-    """Validate a comment target the caller can see; returns its normalised id and the run it belongs to."""
-    if target_type == "run":
-        run = get_run(db, target_id, caller)
-        return run.slug, run
-    parts = target_id.split(":")
-    expected = {"sample": 1, "branch": 2, "message": 3, "range": 3}[target_type]
-    if len(parts) != expected:
-        raise HTTPException(400, f"{target_type} target_id must look like {TARGET_SHAPES[target_type]}")
-    sample, run = get_sample(db, _sample_id(parts[0]), caller)
-    if target_type == "sample":
-        return str(sample.id), run
-    branch = get_branch(db, sample, parts[1], caller)
-    if target_type == "branch":
-        return f"{sample.id}:{branch.branch_key}", run
-    if target_type == "range":
-        low, high = _range(parts[2])
-        return f"{sample.id}:{branch.branch_key}:{low}-{high}", run
-    if not SEQ.fullmatch(parts[2]):
-        raise HTTPException(400, f"invalid message seq {parts[2]!r}")
-    return f"{sample.id}:{branch.branch_key}:{int(parts[2])}", run
+class Target(NamedTuple):
+    """A comment target the caller can see: its normalised id, and the run or study it belongs to."""
+
+    id: str
+    run: Run | None
+    study: Study | None
+
+    @property
+    def project_id(self) -> int:
+        owner = self.run or self.study
+        assert owner is not None
+        return owner.project_id
+
+    @property
+    def project_slug(self) -> str:
+        return self.run.project.slug if self.run is not None else self.study.project.slug  # type: ignore[union-attr]
+
+
+def _run_target(db: Session, caller: Caller, target_id: str) -> Target:
+    run = get_run(db, target_id, caller)
+    return Target(run.slug, run, None)
+
+
+def _sample_target(target_type: str):
+    def resolve(db: Session, caller: Caller, target_id: str) -> Target:
+        parts = target_id.split(":")
+        expected = {"sample": 1, "branch": 2, "message": 3, "range": 3}[target_type]
+        if len(parts) != expected:
+            raise HTTPException(400, f"{target_type} target_id must look like {TARGET_SHAPES[target_type]}")
+        sample, run = get_sample(db, _sample_id(parts[0]), caller)
+        if target_type == "sample":
+            return Target(str(sample.id), run, None)
+        branch = get_branch(db, sample, parts[1], caller)
+        if target_type == "branch":
+            return Target(f"{sample.id}:{branch.branch_key}", run, None)
+        if target_type == "range":
+            low, high = _range(parts[2])
+            return Target(f"{sample.id}:{branch.branch_key}:{low}-{high}", run, None)
+        if not SEQ.fullmatch(parts[2]):
+            raise HTTPException(400, f"invalid message seq {parts[2]!r}")
+        return Target(f"{sample.id}:{branch.branch_key}:{int(parts[2])}", run, None)
+
+    return resolve
+
+
+def _study_target(db: Session, caller: Caller, target_id: str) -> Target:
+    from cosmos.api.studies import get_study
+
+    study = get_study(db, target_id, caller)
+    return Target(study.slug, None, study)
+
+
+def _claim_target(db: Session, caller: Caller, target_id: str) -> Target:
+    from cosmos.api.studies import get_study
+
+    slug, colon, idx = target_id.rpartition(":")
+    if not colon or not slug or not SEQ.fullmatch(idx) or int(idx) < 1:
+        raise HTTPException(400, f"claim target_id must look like {TARGET_SHAPES['claim']}")
+    study = get_study(db, slug, caller)
+    if db.scalar(select(Claim.id).where(Claim.study_id == study.id, Claim.idx == int(idx))) is None:
+        raise HTTPException(404, "claim not found")
+    return Target(f"{study.slug}:{int(idx)}", None, study)
+
+
+TARGET_RESOLVERS = {
+    "run": _run_target,
+    "sample": _sample_target("sample"),
+    "branch": _sample_target("branch"),
+    "message": _sample_target("message"),
+    "range": _sample_target("range"),
+    "study": _study_target,
+    "claim": _claim_target,
+}
+"""How each target type is checked: `resolver(db, caller, target_id) -> Target`, which knows nothing of the
+veil. Spec 16 adds `block`."""
+
+
+def resolve_target(
+    db: Session, target_type: str, target_id: str, caller: Caller, *, veil: bool = True
+) -> Target:
+    """Validate a comment target the caller can see; returns its normalised id and the run or study it belongs
+    to. With `veil`, a study-bound thread the (signed-in) caller has not seen is 404 (spec 15 §4.12)."""
+    if target_type == "ask":
+        raise HTTPException(422, ASK_REFUSED)
+    resolver = TARGET_RESOLVERS.get(target_type)
+    if resolver is None:
+        raise HTTPException(400, f"unknown target type {target_type!r}")
+    target = resolver(db, caller, target_id)
+    if (
+        veil
+        and target.study is not None
+        and threads.veiled(db, threads.viewer_id(caller), target_type, target.id, target.study)
+    ):
+        raise HTTPException(404, "thread not found")
+    return target
 
 
 def _range(value: str) -> tuple[int, int]:
@@ -124,9 +202,19 @@ def _range(value: str) -> tuple[int, int]:
 
 def thread_url(settings: Settings, target_type: str, target_id: str) -> str:
     """The page of a (normalised) comment thread: the run, the sample, the branch, the message or the range of
-    messages (`#msg-<from>-<to>`; the links the MCP tools give, `cosmos.mcp.registry.message_url`)."""
+    messages (`#msg-<from>-<to>`; the links the MCP tools give, `cosmos.mcp.registry.message_url`), the study
+    or its claim; with `panel=threads&thread=<target_type>:<target_id>` before the fragment, so the link opens
+    the thread."""
+    return threads.with_thread(_page_url(settings, target_type, target_id), target_type, target_id)
+
+
+def _page_url(settings: Settings, target_type: str, target_id: str) -> str:
     if target_type == "run":
         return settings.run_url(target_id)
+    if target_type in ("study", "claim"):
+        slug, _, idx = target_id.rpartition(":") if target_type == "claim" else (target_id, "", "")
+        study = f"{settings.public_url}/studies/{quote(slug, safe='')}"
+        return study if target_type == "study" else f"{study}?tab=claims#claim-{idx}"
     parts = target_id.split(":")
     sample = f"{settings.public_url}/samples/{parts[0]}"
     if target_type == "sample":
@@ -135,12 +223,16 @@ def thread_url(settings: Settings, target_type: str, target_id: str) -> str:
     return branch if target_type == "branch" else f"{branch}#msg-{parts[2]}"
 
 
-def thread_label(target_type: str, target_id: str) -> str:
+def thread_label(target_type: str, target_id: str, *, study: Study | None = None) -> str:
     """How an agent's notification names a thread: "run k7q2m4xa", "branch-1 of sample 12", "message #4 of
-    ...", "messages #12–18 of ..."."""
+    ...", "messages #12–18 of ...", "study <name>", "claim 3 of <study>" (the slug without `study`)."""
     parts = target_id.split(":")
     if target_type == "run":
         return f"run {target_id}"
+    if target_type in ("study", "claim"):
+        slug, _, idx = target_id.rpartition(":") if target_type == "claim" else (target_id, "", "")
+        name = (study.name if study is not None else "") or slug
+        return f"study {name}" if target_type == "study" else f"claim {idx} of {name}"
     if target_type == "sample":
         return f"sample {parts[0]}"
     if target_type == "branch":
@@ -176,26 +268,62 @@ def _editable(db: Session, comment_id: int, caller: Caller) -> tuple[Comment, st
     return comment, run.slug if run else None, project
 
 
+def comments_json(db: Session, found: list[Comment], project: str) -> list[dict]:
+    """`Comment`s, each with its run's and study's slugs and its thread's status (`thread_status`)."""
+    states = mentions.mention_states(db, [c.id for c in found])
+    status = threads.status_of(db, found)
+    run_ids, study_ids = {c.run_id for c in found if c.run_id}, {c.study_id for c in found if c.study_id}
+    runs = dict(db.execute(select(Run.id, Run.slug).where(Run.id.in_(run_ids))).all())
+    studies = dict(db.execute(select(Study.id, Study.slug).where(Study.id.in_(study_ids))).all())
+    return [
+        {
+            **comment_json(c, runs.get(c.run_id) if c.run_id else None, project, states.get(c.id)),
+            "study_slug": studies.get(c.study_id) if c.study_id else None,
+            "thread_status": status.get((c.target_type, c.target_id), "open"),
+        }
+        for c in found
+    ]
+
+
 @router.get("/api/comments")
-def list_comments(
+def get_comments(
     caller: CallerDep,
     db: DbSession,
     target_type: TargetType | None = None,
     target_id: str | None = None,
     run: str | None = None,
     sample: int | None = None,
+    study: str | None = None,
 ) -> dict:
-    """One target's comments, a run's (every target in it), or a sample's (the sample itself, its
-    branches, their messages and ranges of them: what the transcript shows, in one request)."""
+    """One target's comments, a run's (every target in it), a sample's (the sample itself, its branches,
+    their messages and ranges of them: what the transcript shows, in one request), or a study's (its own
+    thread and its claims'), veiled threads left out."""
+    return list_comments(caller, db, target_type, target_id, run, sample, study)
+
+
+def list_comments(
+    caller: Caller,
+    db: Session,
+    target_type: str | None = None,
+    target_id: str | None = None,
+    run: str | None = None,
+    sample: int | None = None,
+    study: str | None = None,
+    *,
+    veil: bool = True,
+) -> dict:
+    """`GET /api/comments`. With `veil` (not for the MCP tools, which stay outside it), veiled threads are left
+    out of a study's comments and 404 by target."""
     query = (
         select(Comment)
-        .where(Comment.deleted_at.is_(None))
+        .where(Comment.deleted_at.is_(None), Comment.target_type != "ask")
         .options(*AUTHORS)
         .order_by(Comment.created_at, Comment.id)
     )
     if run:
         the_run = get_run(db, run, caller)
         query = query.where(Comment.run_id == the_run.id)
+        project = the_run.project.slug
     elif sample is not None:
         the_sample, the_run = get_sample(db, sample, caller)
         query = query.where(
@@ -208,15 +336,24 @@ def list_comments(
                 ),
             ),
         )
+        project = the_run.project.slug
+    elif study:
+        from cosmos.api.studies import get_study
+
+        the_study = get_study(db, study, caller)
+        query = query.where(Comment.study_id == the_study.id, Comment.target_type.in_(("study", "claim")))
+        project = the_study.project.slug
     elif target_type and target_id:
-        normalised, the_run = resolve_target(db, target_type, target_id, caller)
-        query = query.where(Comment.target_type == target_type, Comment.target_id == normalised)
+        target = resolve_target(db, target_type, target_id, caller, veil=veil)
+        query = query.where(Comment.target_type == target_type, Comment.target_id == target.id)
+        project = target.project_slug
     else:
-        raise HTTPException(400, "pass ?run=<slug>, ?sample=<id> or ?target_type=&target_id=")
-    project = the_run.project.slug
+        raise HTTPException(400, "pass ?run=<slug>, ?sample=<id>, ?study=<slug> or ?target_type=&target_id=")
     found = list(db.scalars(query))
-    states = mentions.mention_states(db, [c.id for c in found])
-    return {"items": [comment_json(c, the_run.slug, project, states.get(c.id)) for c in found]}
+    if veil:
+        hide = threads.Veil(db, threads.viewer_id(caller))
+        found = [c for c in found if not hide.hides(c.target_type, c.target_id, c.study_id)]
+    return {"items": comments_json(db, found, project)}
 
 
 def _check_parent(db: Session, parent_id: int, project_id: int, target_type: str, target_id: str) -> Comment:
@@ -244,6 +381,7 @@ def add_comment(
     parent_id: int | None = None,
     answering_depth: int | None = None,
     commit: bool = True,
+    veil: bool | None = None,
 ) -> dict:
     """Post a comment as the caller, or as `agent` (whose caller is its owner's, limited to its project);
     commits unless `commit` is false (then it flushes). `via` names the app or runner that posted it, with
@@ -253,25 +391,31 @@ def add_comment(
     those who wrote in its thread are told of a reply (`notifications.comment_posted`), each person once.
     `answering_depth` is the chain depth of the mention an agent answers (`cosmos.agents.inbox.reply`, which
     tells the person it answers itself), so the agents its reply mentions sit one deeper; None works it out.
+    A new comment reopens a resolved thread. `veil` (default: when no agent posts; an agent answers where it
+    was asked) makes a veiled study-bound thread 404.
     """
     text = comment_text(body)
-    normalised, run = resolve_target(db, target_type, target_id.strip(), caller)
+    target = resolve_target(
+        db, target_type, target_id.strip(), caller, veil=agent is None if veil is None else veil
+    )
+    normalised, run, project_id = target.id, target.run, target.project_id
     if agent is not None:
         mentions.check_agent_comment(
-            db, agent, run.project_id, target_type, normalised, reply=parent_id is not None
+            db, agent, project_id, target_type, normalised, reply=parent_id is not None
         )
-    parent = _check_parent(db, parent_id, run.project_id, target_type, normalised) if parent_id else None
-    found = mentions.resolve(db, settings, run.project_id, text)
+    parent = _check_parent(db, parent_id, project_id, target_type, normalised) if parent_id else None
+    found = mentions.resolve(db, settings, project_id, text)
     if agent is None:
         mentions.refuse_disabled(found)
-    depth = mentions.chain_depth(db, agent, run.project_id, target_type, normalised, answering_depth)
+    depth = mentions.chain_depth(db, agent, project_id, target_type, normalised, answering_depth)
     comment = Comment(
-        project_id=run.project_id,
+        project_id=project_id,
         author_id=None if agent is not None else caller.user.id,
         author_agent_id=agent.id if agent is not None else None,
         target_type=target_type,
         target_id=normalised,
-        run_id=run.id,
+        run_id=run.id if run is not None else None,
+        study_id=target.study.id if target.study is not None else None,
         body=text,
         via=via,
         oauth_grant_id=grant_id,
@@ -282,24 +426,28 @@ def add_comment(
     db.add(comment)
     db.flush()
     db.refresh(comment)  # loads the author for the notifications
+    reopened = threads.reopen_by_reply(db, comment)
     mentions.create_mentions(db, comment, found, author=agent, depth=depth)
-    url, where = thread_url(settings, target_type, normalised), thread_label(target_type, normalised)
+    url = thread_url(settings, target_type, normalised)
+    where = thread_label(target_type, normalised, study=target.study)
     told = mentions.notify_people(db, comment, found, url, where)
     if agent is not None and answering_depth is not None and parent is not None and parent.author_id:
         told.add(parent.author_id)  # the person the agent answers hears it from `inbox.reply`
     notifications.comment_posted(db, settings, comment, run, told=told)
+    threads.emit_comment(db, comment, "posted", reopened=reopened)
     if commit:
         db.commit()
     else:
         db.flush()
-    states = mentions.mention_states(db, [comment.id])
-    return comment_json(comment, run.slug, run.project.slug, states.get(comment.id))
+    return comments_json(db, [comment], target.project_slug)[0]
 
 
 @router.post("/api/comments", status_code=201)
 def create_comment(body: CommentCreate, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
     """Post a comment; the people and agents it mentions (`@handle`) and those who wrote in its thread are
-    told."""
+    told. A comment in a resolved thread reopens it. An ask's messages go through the asks API (422)."""
+    if body.target_type == "ask":
+        raise HTTPException(422, ASK_REFUSED)
     return add_comment(
         db, caller, body.target_type, body.target_id, body.body, settings=settings, parent_id=body.parent_id
     )
@@ -312,7 +460,7 @@ def edit_comment(
     """Change a comment's text; the notifications about it carry the new text. An edit wakes and notifies
     nobody new: it keeps the mentions of those the comment mentioned when it was posted, at their places in
     the new text."""
-    comment, run_slug, project = _editable(db, comment_id, caller)
+    comment, _, project = _editable(db, comment_id, caller)
     text = comment_text(body.body)
     before = {(m.get("kind"), m.get("id")) for m in comment.mentions or [] if isinstance(m, dict)}
     found = mentions.resolve(db, settings, comment.project_id, text)
@@ -321,9 +469,9 @@ def edit_comment(
     comment.edited_at = utcnow()
     db.flush()
     notifications.comment_changed(db, comment)
+    threads.emit_comment(db, comment, "edited")
     db.commit()
-    states = mentions.mention_states(db, [comment.id])
-    return comment_json(comment, run_slug, project, states.get(comment.id))
+    return comments_json(db, [comment], project)[0]
 
 
 @router.delete("/api/comments/{comment_id}", status_code=204)
@@ -333,5 +481,6 @@ def delete_comment(comment_id: int, caller: CallerDep, db: DbSession) -> Respons
     comment.deleted_at = utcnow()
     db.flush()
     notifications.comment_changed(db, comment)
+    threads.emit_comment(db, comment, "deleted")
     db.commit()
     return Response(status_code=204)
