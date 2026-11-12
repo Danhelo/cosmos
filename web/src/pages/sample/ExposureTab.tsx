@@ -5,8 +5,8 @@ import { AgentDot } from "../../components/AgentDot";
 import { branchStatusLabel } from "../../components/Badges";
 import { AuthorChip } from "../../components/MessageCard";
 import { ScopedLink } from "../../components/ScopedLink";
-import { Async, Empty } from "../../components/States";
-import { Badge, IdentityChip } from "../../components/ui";
+import { Async } from "../../components/States";
+import { Badge, EmptyState, IdentityChip, Select } from "../../components/ui";
 import { useAsync, useReader, useShare } from "../../hooks";
 import { authorMarks, parseAuthor, rosterMarks } from "../../lib/authors";
 import { exposure, TOUCH_LABEL, type ExposureCell, type ExposureRow } from "../../lib/exposure";
@@ -65,10 +65,11 @@ export function ExposureTab({ sample }: { sample: SampleDetail }) {
 
   return (
     <div className="exposure">
-      <div className="toolbar" role="group" aria-label="Exposure options">
-        <label className="field">
+      <div className="toolbar exposure-bar" role="group" aria-label="Exposure options">
+        <label className="exposure-pick">
           <span className="field-label">Branch</span>
-          <select
+          <Select
+            size="sm"
             value={branch}
             onChange={(e) =>
               setParams((prev) => {
@@ -83,14 +84,15 @@ export function ExposureTab({ sample }: { sample: SampleDetail }) {
                 {b.key} · {branchStatusLabel(b.status)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
-        <p className="muted small exposure-intro">Which agent saw each post the auditor wrote or rewrote on this branch, and at which revision.</p>
       </div>
       <Async state={state} rows={6}>
         {() =>
           !view || !view.rows.length ? (
-            <Empty title="The auditor wrote or rewrote no channel post on this branch." />
+            <EmptyState drawing="clear" title="The auditor changed no post here">
+              The auditor wrote or rewrote no channel post on this branch.
+            </EmptyState>
           ) : (
             <>
               <ul className="exposure-legend small" aria-label="Legend">

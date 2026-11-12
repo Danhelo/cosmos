@@ -4,8 +4,8 @@ import type { BranchEvents, Reader, SampleDetail, Timeline, TimelineEventNode, T
 import { AgentDot } from "../../components/AgentDot";
 import { Counts } from "../../components/Badges";
 import { AuditorTurnCard, InterventionCard } from "../../components/EventCards";
-import { Async, Empty } from "../../components/States";
-import { Badge, DisclosureIcon, Select } from "../../components/ui";
+import { Async } from "../../components/States";
+import { Badge, DisclosureIcon, EmptyState, Select } from "../../components/ui";
 import { useAsync, useReader } from "../../hooks";
 import { rosterMarks, type AgentMark } from "../../lib/authors";
 import { revisionSpan } from "../../lib/events";
@@ -50,9 +50,9 @@ export function TimelineTab({ sample }: { sample: SampleDetail }) {
         data.timelines.length ? (
           <TimelineView sample={sample} timelines={data.timelines} events={data.events} />
         ) : (
-          <Empty title="No timeline in this log">
-            Orbit samples get an agents timeline from Orbit's schedule records (a run parsed before cosmos read them needs a reindex); audited samples logged by ma-auto-evals after #18 carry an auditor timeline; inspect_swarm samples carry one per member; info events from other sources make an info timeline.
-          </Empty>
+          <EmptyState drawing="first" title="No timeline in this log">
+            A run parsed before cosmos read Orbit&apos;s schedule records needs a reindex.
+          </EmptyState>
         )
       }
     </Async>

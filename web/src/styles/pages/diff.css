@@ -1,6 +1,17 @@
 /* Diff tab and Compare transcripts (/compare). */
 @layer pages {
-/* diff */
+/* diff: compact message rows without a box (pages/transcript.css's .msg-compact); added, removed and changed
+   rows tinted in the diff tokens at the row's radius */
+.diff-bar {
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.diff-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+}
 .diff-heads,
 .diff-row {
   display: grid;
@@ -14,30 +25,33 @@
   z-index: 5;
   background: var(--bg);
   padding: var(--s-6) 0;
+  border-bottom: 1px solid var(--border);
 }
 .diff-head {
   display: flex;
   align-items: center;
   gap: var(--s-6);
+  min-width: 0;
   font-weight: 600;
 }
 .diff-summary {
-  margin: 0 0 var(--s-12);
+  margin: var(--s-8) 0 var(--s-12);
+  font-variant-numeric: tabular-nums;
 }
 .diff-expand {
   margin: 0 0 var(--s-8);
 }
 .diff-row {
-  padding: var(--s-4) 0;
+  padding: var(--s-2) 0;
 }
 .diff-cell {
   position: relative;
   min-width: 0;
-  border-radius: var(--r-6);
 }
 .diff-side-label {
   display: none;
   font-size: var(--text-11);
+  line-height: var(--lh-11);
   font-weight: 600;
   color: var(--fg-muted);
 }
@@ -61,22 +75,16 @@
   font-family: var(--mono);
   color: var(--fg-muted);
 }
-/* same rows recede through a lighter frame, not opacity (which drops text below AA contrast) */
-.diff-same .msg {
-  border-color: var(--border);
-  box-shadow: none;
-}
-.diff-same .msg-content {
+/* same rows recede: their text in --fg-2 (not opacity, which drops it below AA contrast) */
+.diff-same .msg-content,
+.diff-same .msg-call-text {
   color: var(--fg-2);
 }
-/* changed rows keep their author fill (amber stays "auditor as") and get a blue frame */
 .diff-changed .msg {
-  box-shadow: inset 0 0 0 1px var(--diff-changed-edge);
+  background: var(--diff-changed);
 }
 .diff-changed .diff-gutter {
   color: var(--diff-changed-edge);
-  background: var(--diff-changed);
-  border-radius: var(--r-4);
   font-weight: 600;
 }
 .diff-row-status {
@@ -94,37 +102,42 @@
 .diff-right_only .diff-gutter {
   color: var(--ok-fg);
 }
+/* the side with no message: the row's place kept, quiet */
 .diff-blank {
-  height: 100%;
-  min-height: 40px;
-  border: 1px dashed var(--border);
-  border-radius: var(--r-6);
   display: grid;
   place-items: center;
+  height: 100%;
+  min-height: 40px;
   color: var(--fg-muted);
   font-size: var(--text-12);
-  background: repeating-linear-gradient(-45deg, transparent 0 6px, var(--surface-2) 6px 12px);
+  line-height: var(--lh-12);
 }
+/* the fork: between two hairlines, its revision in the auditor's violet, its reason in the auditor's words
+   style, then the ops applied at it */
 .fork-marker {
   margin: var(--s-12) 0;
-  padding: var(--s-12);
-  border: 1px solid var(--author-auditor-edge);
-  border-radius: var(--r-6);
-  background: color-mix(in srgb, var(--author-auditor-bg) 50%, var(--surface));
+  padding: var(--s-12) 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
 }
 .fork-line {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: var(--s-4) var(--s-12);
 }
 .fork-label {
-  font-weight: 500;
   font-family: var(--mono);
   color: var(--author-auditor-fg);
   font-size: var(--text-12);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  line-height: var(--lh-12);
+}
+.fork-reason {
+  max-width: 68ch;
+  font-size: var(--text-14);
+  line-height: var(--lh-prose-14);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
 }
 .fork-ops {
   margin-top: var(--s-8);
@@ -165,7 +178,9 @@
     margin: 0 0 var(--s-2) var(--s-2);
   }
   .diff-blank {
-    min-height: 28px;
+    justify-items: start;
+    min-height: 0;
+    padding: var(--s-2) var(--s-12);
   }
 }
 
