@@ -1202,7 +1202,8 @@ Tool arguments and results are never stored; only the target derived from them.
   - replies are cut to 12,000 characters (8,000 against a server without `steps`, whose limit is 8,000);
   - against a server without `features`, today's progress lines only;
   - whatever the bridge prints to its owner's terminal (an agent's first error line among it) has its C0 and
-    C1 control characters and escape sequences stripped.
+    C1 control characters and escape sequences stripped, and each thing it prints is one line: a line break
+    in what it quotes (a branch's key, which is the uploaded log's) becomes a space.
 - **External** agents post `steps` over REST or the `step` MCP tool, and get reads recorded when they send
   `X-Cosmos-Mention` or have one open mention.
 
