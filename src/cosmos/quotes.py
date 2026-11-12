@@ -20,6 +20,9 @@ from typing import NamedTuple
 
 MIN_WORDS = 3
 MIN_CHARS = 12
+MAX_CLUSTER = 32
+"""The most code points folded together: a longer run of marks is folded in pieces, so a text of nothing but
+combining marks is still read in linear time."""
 
 # After NFKC: typographic quotes and apostrophes made straight, dashes made "-".
 _STRAIGHT = str.maketrans(
@@ -69,10 +72,10 @@ def _joins(cluster: str, ch: str) -> bool:
 
 
 def _clusters(text: str) -> Iterable[tuple[int, int]]:
-    """[start, end) code point ranges of a character and what composes with it."""
+    """[start, end) code point ranges of a character and what composes with it, `MAX_CLUSTER` at most."""
     start = 0
     for i in range(1, len(text) + 1):
-        if i == len(text) or not _joins(text[start:i], text[i]):
+        if i == len(text) or i - start == MAX_CLUSTER or not _joins(text[start:i], text[i]):
             yield start, i
             start = i
 
