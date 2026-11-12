@@ -964,6 +964,79 @@ def test_sweep_drops_the_events_of_a_failed_adopted_run(
     assert live_runs.sweep(db, settings, now + timedelta(days=8))["events_dropped"] == 0
 
 
+def test_one_run_that_fails_in_the_sweep_does_not_stop_the_others(
+    uploader_client: TestClient,
+    client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    runs = [opened(uploader_client) for _ in range(3)]
+    for run in runs:
+        send(client, run, [event(1)])
+    bad = runs[1]["run_slug"]
+    close = live_runs.close_partial
+
+    def close_or_fail(db: Session, run: Run, now: Any = None) -> None:
+        close(db, run, now)
+        if run.slug == bad:  # after it changed the run: its changes are rolled back, the others' kept
+            raise DBAPIError("UPDATE runs SET ...", {"sender": "private data"}, Exception("the sender's"))
+
+    monkeypatch.setattr(live_runs, "close_partial", close_or_fail)
+    later = utcnow() + timedelta(days=8)
+    with caplog.at_level(logging.ERROR, logger="cosmos.live_runs"):
+        assert live_runs.sweep(db, settings, later)["closed"] == 2
+    assert [run_row(db, run["run_slug"]).status for run in runs] == ["ready", "running", "ready"]
+    assert stored(db, bad) == 1 and stored(db, runs[0]["run_slug"]) == 0
+    assert bad in caplog.text and "DBAPIError" in caplog.text
+    assert "private data" not in caplog.text and "the sender's" not in caplog.text
+    # the next pass tries it again
+    monkeypatch.setattr(live_runs, "close_partial", close)
+    assert live_runs.sweep(db, settings, later)["closed"] == 1
+    assert run_row(db, bad).status == "ready"
+
+
+@pytest.mark.parametrize("failing", ["remove_stale_uploads", "live_runs", "passkeys"])
+def test_a_failing_sweep_does_not_stop_the_worker(
+    failing: str,
+    uploader_client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    """The hourly sweeps run at the top of the worker's loop, and first thing at start: one that raises is
+    rolled back and logged by its type, and the sweeps after it and the jobs still run."""
+    from cosmos import passkeys
+
+    slug = upload(uploader_client, FIXTURES / "rollback")
+    called: list[str] = []
+
+    def boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("a message that may hold a sender's data")
+
+    def spy(name: str, real: Callable[..., Any]) -> Callable[..., Any]:
+        def wrapped(*args: Any, **kwargs: Any) -> Any:
+            called.append(name)
+            return real(*args, **kwargs)
+
+        return wrapped
+
+    targets = {
+        "remove_stale_uploads": (worker, "remove_stale_uploads"),
+        "live_runs": (live_runs, "sweep"),
+        "passkeys": (passkeys, "sweep_challenges"),
+    }
+    for name, (module, attr) in targets.items():
+        monkeypatch.setattr(module, attr, boom if name == failing else spy(name, getattr(module, attr)))
+    with caplog.at_level(logging.ERROR, logger="cosmos.worker"):
+        assert run_worker(settings, once=True) >= 1
+    assert called == [name for name in targets if name != failing]
+    assert run_row(db, slug).status == "ready"
+    assert "RuntimeError" in caplog.text and "sender's data" not in caplog.text
+
+
 def test_a_secret_found_at_parse_forgets_the_live_events(
     uploader_client: TestClient, client: TestClient, db: Session, settings: Settings, monkeypatch
 ):

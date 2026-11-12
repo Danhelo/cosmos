@@ -26,11 +26,12 @@ import signal
 import tempfile
 import threading
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import httpx
 from sqlalchemy import Select, delete, exists, func, not_, select, update
@@ -362,6 +363,19 @@ def _on_run_ready(db: Session, settings: Settings, run: Run) -> None:
 # --- the loop -------------------------------------------------------------------------------
 
 
+def _sweep(sessions: sessionmaker[Session], name: str, sweep: Callable[..., Any], *args: Any) -> None:
+    """Run one of the hourly sweeps in a session of its own. One that raises is rolled back and logged, and
+    the worker and the sweeps after it go on: it is tried again at the next pass. Only the exception's type
+    is logged, never its message or traceback: a database error's message holds the statement's parameters,
+    which may be a sender's data."""
+    with sessions() as db:
+        try:
+            sweep(db, *args)
+        except Exception as exc:  # noqa: BLE001 - one failing sweep never stops the worker
+            db.rollback()
+            log.error("the %s sweep failed (%s)", name, type(exc).__name__)
+
+
 def run_worker(
     settings: Settings,
     *,
@@ -415,12 +429,11 @@ def run_worker(
                             after_run(db, site_secrets.overlay(db, settings), run)
                 last_stale_check = now
             if last_upload_sweep is None or now - last_upload_sweep >= UPLOAD_SWEEP_EVERY:
-                with sessions() as db:
-                    remove_stale_uploads(db, settings.stale_upload_hours, now)
-                with sessions() as db:
-                    live_runs.sweep(db, settings, now)  # stalled live runs, and those closed as partial
-                with sessions() as db:
-                    passkeys.sweep_challenges(db, now)  # enrolment challenges nobody used
+                _sweep(sessions, "uploads", remove_stale_uploads, settings.stale_upload_hours, now)
+                # stalled live runs, and those closed as partial
+                _sweep(sessions, "live runs", live_runs.sweep, settings, now)
+                # enrolment challenges nobody used
+                _sweep(sessions, "passkey challenges", passkeys.sweep_challenges, now)
                 last_upload_sweep = now
             if settings.mail_enabled and (last_mail is None or now - last_mail >= MAIL_EVERY):
                 with sessions() as db:

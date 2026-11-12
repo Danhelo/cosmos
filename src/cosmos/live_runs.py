@@ -20,6 +20,8 @@ from __future__ import annotations
 import hmac
 import logging
 import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
@@ -286,6 +288,17 @@ def _delete_events(db: Session, run_id: int) -> None:
     db.execute(update(LiveSample).where(LiveSample.run_id == run_id).values(bytes=0))
 
 
+@contextmanager
+def _isolated(db: Session, doing: str, run: str | int) -> Iterator[None]:
+    """One run's part of the sweep, in a savepoint: an exception rolls back that run's changes only and is
+    logged by its type (a database error's message holds its parameters, which may be a sender's data)."""
+    try:
+        with db.begin_nested():
+            yield
+    except Exception as exc:  # noqa: BLE001 - one bad run never stops the sweep
+        log.error("live sweep: %s run %s failed (%s)", doing, run, type(exc).__name__)
+
+
 def sweep(db: Session, settings: Settings, now: datetime | None = None) -> dict[str, int]:
     """The worker's hourly pass over live runs (spec 21 §5.3), committed:
 
@@ -295,7 +308,9 @@ def sweep(db: Session, settings: Settings, now: datetime | None = None) -> dict[
     - an adopted run whose parse failed loses its events LIVE_KEEP_DAYS after its last activity (its files
       are the record; until then a reindex can still use them).
 
-    Runs another request holds (a batch, an adoption) are skipped until the next pass. Returns the counts."""
+    Runs another request holds (a batch, an adoption) are skipped until the next pass. Each run is changed in
+    a savepoint of its own: one that raises is rolled back alone, logged, and tried again at the next pass,
+    and the others go on. Returns the counts."""
     now = now or utcnow()
     stall_after = timedelta(minutes=settings.live_stall_minutes)
     keep_for = timedelta(days=settings.live_keep_days)
@@ -310,16 +325,17 @@ def sweep(db: Session, settings: Settings, now: datetime | None = None) -> dict[
         last = _last_activity(run)
         if last is None or now - last < stall_after:
             continue
-        if now - last >= stall_after + keep_for:
-            close_partial(db, run, now)
-            done["closed"] += 1
-            log.info(
-                "live run %s closed as partial: no upload for %d days", run.slug, settings.live_keep_days
-            )
-        elif (run.live or {}).get("stream") != "stalled":
-            set_live(run, stream="stalled")
-            announce(db, "run_live", run=run)
-            done["stalled"] += 1
+        with _isolated(db, "closing", run.slug):
+            if now - last >= stall_after + keep_for:
+                close_partial(db, run, now)
+                done["closed"] += 1
+                log.info(
+                    "live run %s closed as partial: no upload for %d days", run.slug, settings.live_keep_days
+                )
+            elif (run.live or {}).get("stream") != "stalled":
+                set_live(run, stream="stalled")
+                announce(db, "run_live", run=run)
+                done["stalled"] += 1
     kept = select(LiveSample.id).join(RunEvent, RunEvent.live_sample_id == LiveSample.id)
     unpinned = db.scalars(
         select(Run.id).where(
@@ -330,8 +346,9 @@ def sweep(db: Session, settings: Settings, now: datetime | None = None) -> dict[
         )
     ).all()
     for run_id in unpinned:
-        _delete_events(db, run_id)
-        done["events_dropped"] += 1
+        with _isolated(db, "dropping the kept events of", run_id):
+            _delete_events(db, run_id)
+            done["events_dropped"] += 1
     failed = db.scalars(
         select(Run).where(
             Run.status == "failed",
@@ -343,7 +360,8 @@ def sweep(db: Session, settings: Settings, now: datetime | None = None) -> dict[
     for run in failed:
         last = _last_activity(run)
         if last is None or now - last >= keep_for:
-            _delete_events(db, run.id)
-            done["events_dropped"] += 1
+            with _isolated(db, "dropping the events of", run.slug):
+                _delete_events(db, run.id)
+                done["events_dropped"] += 1
     db.commit()
     return done

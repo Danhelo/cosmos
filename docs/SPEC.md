@@ -4255,7 +4255,11 @@ The hourly sweep also runs `live_runs.sweep`: a `running` run with no batch, sam
 `parse_warning` health rule), key expiry, and its events deleted unless the run is pinned (then when it is
 unpinned). An adopted run whose parse failed keeps its events for `COSMOS_LIVE_KEEP_DAYS` after its last
 activity (a reindex can still use them), then the sweep deletes them; a parse that finds a secret deletes them at
-once with the run's samples. Runs another request holds are skipped until the next pass.
+once with the run's samples. Runs another request holds are skipped until the next pass. Each run is changed
+in a savepoint of its own: one that raises is rolled back alone, logged by its exception's type, and tried
+again at the next pass, and the other runs go on. Each hourly sweep (abandoned uploads, live runs, passkey
+challenges) runs guarded too: one that raises is rolled back and logged by its exception's type only (never
+its message, which for a database error holds a sender's data), and the sweeps after it and the jobs still run.
 
 ### Configuration
 
