@@ -237,6 +237,7 @@ def test_manifest_is_scanned(uploader_client: TestClient):
         "id.pem",
         "apikey.html",
         "a\\b.json",
+        "a\x00b.json",
     ],
 )
 def test_bad_paths_rejected(uploader_client: TestClient, path: str):
@@ -262,6 +263,22 @@ def test_bad_manifest_and_duplicates(uploader_client: TestClient):
     assert uploader_client.post("/api/uploads", json=body).status_code == 400
     body = {"manifest": {}, "files": []}
     assert uploader_client.post("/api/uploads", json=body).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        {"study": {"id": "st\x00dy"}},
+        {"name": "a\x00b"},
+        {"branch": "main\x00"},
+        {"extra": ["\x00"]},
+        {"k\x00": 1},
+    ],
+)
+def test_a_nul_in_the_manifest_is_refused(uploader_client: TestClient, manifest: dict):
+    """A Postgres text or jsonb value cannot hold a NUL: 400, not a server error."""
+    response = announce(uploader_client, {"a.json": b"{}"}, manifest)
+    assert response.status_code == 400 and response.json()["detail"] == "manifest: holds a NUL character"
 
 
 def test_size_conflict_with_existing_blob(uploader_client: TestClient):

@@ -70,7 +70,12 @@ class UploadCreate(BaseModel):
 def check_path(path: str) -> str:
     """Validate an uploaded relative path; returns the normalised POSIX path or raises 400."""
     pure = PurePosixPath(path)
-    if "\\" in path or pure.is_absolute() or any(part in ("", ".", "..") for part in path.split("/")):
+    if (
+        "\\" in path
+        or "\x00" in path
+        or pure.is_absolute()
+        or any(part in ("", ".", "..") for part in path.split("/"))
+    ):
         raise HTTPException(400, f"invalid path {path!r}")
     name = pure.name.lower()
     if pure.suffix.lower() not in ALLOWED_SUFFIXES:
@@ -270,6 +275,22 @@ def _int_or_none(value: Any, field: str) -> int | None:
         raise HTTPException(400, f"manifest.{field} must be an integer") from None
 
 
+def _holds_nul(manifest: dict[str, Any]) -> bool:
+    """Whether a NUL is in any key or string of the manifest (a Postgres text or jsonb value cannot hold one)."""
+    stack: list[Any] = [manifest]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str):
+            if "\x00" in value:
+                return True
+        elif isinstance(value, dict):
+            stack.extend(value.keys())
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+    return False
+
+
 def _str_or_none(value: Any) -> str | None:
     if value is None:
         return None
@@ -407,6 +428,8 @@ def create_upload(
     db: DbSession,
     settings: SettingsDep,
 ) -> dict:
+    if _holds_nul(body.manifest):
+        raise HTTPException(400, "manifest: holds a NUL character")
     project = upload_project(caller, body.manifest)
     manifest, source = body.manifest, {"via": "cli"}
     if isinstance(caller, CiCaller):
