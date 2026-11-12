@@ -2,7 +2,9 @@
 @layer ui {
 /* ------------------------------------------------------------------ Skeleton */
 
-/* --surface-3 with a shimmer (static under reduced motion); widths come from classes, never inline styles */
+/* still shapes of the content to come on --skeleton (no shimmer, nothing moves); Skeleton renders them with
+   .skeleton-wait for the first 200ms, so a quick load shows nothing while its space stays held. Widths come
+   from classes, never inline styles */
 .loading {
   display: flex;
   flex-direction: column;
@@ -12,22 +14,10 @@
 .skeleton {
   height: 14px;
   border-radius: var(--r-4);
-  background: linear-gradient(90deg, var(--surface-3), var(--surface-2), var(--surface-3));
-  background-size: 200% 100%;
-  animation: shimmer 1.4s ease-in-out infinite;
+  background: var(--skeleton);
 }
-@keyframes shimmer {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: -100% 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .skeleton {
-    animation: none;
-  }
+.skeleton-wait {
+  visibility: hidden;
 }
 .skeleton-w0 {
   width: 92%;
@@ -136,6 +126,36 @@
   border-radius: 50%;
   background: var(--surface-2);
   color: var(--fg-muted);
+}
+/* a still drawn constellation (EmptyDrawing) in the icon's box: no circle behind it */
+.empty-state-icon:has(> .empty-drawing) {
+  background: transparent;
+}
+/* Empty (components/States.tsx) is not a flex column: the box keeps a 12px gap above the title */
+.empty > .empty-state-icon {
+  margin-bottom: var(--s-12);
+}
+.empty-drawing {
+  display: block;
+  width: 40px;
+  height: 40px;
+}
+.ed-star {
+  fill: var(--fg-muted);
+}
+.ed-star-bright {
+  fill: var(--fg-2);
+}
+.ed-line {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+.ed-ring {
+  fill: none;
+  stroke: var(--fg-muted);
+  stroke-width: 1.25;
 }
 .empty-state .empty-title {
   margin: 0;

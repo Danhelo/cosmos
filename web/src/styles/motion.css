@@ -1,0 +1,398 @@
+/* Motion (spec 19, docs/ui.md "Motion"): every @keyframes and every animation in the app, in the last cascade
+   layer, so no page, shell or kit rule can remove a glow, a twinkle or an arrival whatever its specificity.
+
+   Rules: a movement means live, selected, arrived or done; only transform and opacity animate (and the drawn
+   check's stroke); durations, easings and travel are tokens (tokens.css, zeroed under reduced motion); every
+   loop sits inside prefers-reduced-motion: no-preference; one-shots fill backwards, so at rest no element keeps
+   a transform or a lowered opacity. Other files put these classes on their elements and do not set
+   animation, box-shadow, opacity or transform on them. Transitions (control colours, chevrons, the tab
+   marker) stay in the file of what they style. */
+@layer motion {
+/* ------------------------------------------------------------------ keyframes */
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--travel-4));
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes slide-in-end {
+  from {
+    opacity: 0;
+    transform: translateX(var(--travel-8));
+  }
+}
+@keyframes slide-out-end {
+  to {
+    opacity: 0;
+    transform: translateX(var(--travel-8));
+  }
+}
+@keyframes slide-in-start {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--travel-8) * -1));
+  }
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--travel-8));
+  }
+}
+@keyframes rise-from-baseline {
+  from {
+    transform: scaleY(0);
+  }
+}
+/* the path has pathLength="1": a dash offset of 1 hides all of it */
+@keyframes draw-check {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes twinkle {
+  0%,
+  100% {
+    opacity: var(--twinkle-low);
+  }
+  50% {
+    opacity: var(--twinkle-high);
+  }
+}
+@keyframes orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* the brand star 3 units off the centre of the mark's 16-unit box */
+@keyframes brand-orbit {
+  from {
+    transform: rotate(0deg) translateY(-3px);
+  }
+  to {
+    transform: rotate(360deg) translateY(-3px);
+  }
+}
+@keyframes ring-land {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* ------------------------------------------------------------------ utilities */
+
+/* M2: a page's content when its data first lands (useArrival); M16 the results of blind review */
+.arrive {
+  animation: rise-in var(--dur-200) var(--ease) backwards;
+}
+/* M14: a trace step that arrives live */
+.arrive-row {
+  animation: rise-in var(--dur-140) var(--ease) backwards;
+}
+/* M15 a reopened thread; M16 an answered mark's fill and the next claim */
+.arrive-fade {
+  animation: fade-in var(--dur-140) var(--ease) backwards;
+}
+/* the owner removes the element on animationend, or at once when getAnimations() is empty */
+.leave {
+  animation: fade-out var(--dur-120) var(--ease) forwards;
+}
+/* M3: a run's sample stars in eight delay buckets (0 to 140 ms in all) */
+.arrive-star {
+  animation: fade-in var(--dur-140) var(--ease) backwards;
+}
+.arrive-star.arrive-d0 {
+  animation-delay: calc(0 * var(--stagger-step));
+}
+.arrive-star.arrive-d1 {
+  animation-delay: calc(1 * var(--stagger-step));
+}
+.arrive-star.arrive-d2 {
+  animation-delay: calc(2 * var(--stagger-step));
+}
+.arrive-star.arrive-d3 {
+  animation-delay: calc(3 * var(--stagger-step));
+}
+.arrive-star.arrive-d4 {
+  animation-delay: calc(4 * var(--stagger-step));
+}
+.arrive-star.arrive-d5 {
+  animation-delay: calc(5 * var(--stagger-step));
+}
+.arrive-star.arrive-d6 {
+  animation-delay: calc(6 * var(--stagger-step));
+}
+.arrive-star.arrive-d7 {
+  animation-delay: calc(7 * var(--stagger-step));
+}
+
+/* M6: the selected star's halo (the star's own CSS positions it); it twinkles only while it holds the live slot */
+.star-selected::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow: var(--glow-star);
+  pointer-events: none;
+}
+
+/* M15: a check drawn once (a path with pathLength="1") */
+.check-draw {
+  stroke-dasharray: 1;
+  animation: draw-check var(--dur-200) var(--ease) backwards;
+}
+
+/* M17: the bars and interval lines of a figure drawn from the logs rise from the baseline, once */
+.rise-from-baseline {
+  transform-box: fill-box;
+  transform-origin: bottom;
+}
+.rise-from-baseline.is-drawing {
+  animation: rise-from-baseline var(--dur-300) var(--ease) backwards;
+}
+
+/* ------------------------------------------------------------------ component targets */
+
+/* M10: menus, popovers, the bell panel, the palette and dialogs rise 4px; closing is instant */
+.popover-panel,
+.bell-menu,
+dialog.palette[open],
+.dialog[open] {
+  animation: rise-in var(--dur-140) var(--ease) backwards;
+}
+/* M11: sheets, and the palette and dialogs on phones, come in 8px from below */
+.dialog.sheet[open] {
+  animation: sheet-in var(--dur-180) var(--ease) backwards;
+}
+@media (max-width: 720px) {
+  .dialog[open],
+  dialog.palette[open] {
+    animation: sheet-in var(--dur-180) var(--ease) backwards;
+  }
+}
+dialog[open]::backdrop {
+  animation: fade-in var(--dur-140) var(--ease) backwards;
+}
+/* M11: the overlay sidebar (721 to 1100px) comes in from the left and closes at once */
+.app-nav-overlay {
+  animation: slide-in-start var(--dur-180) var(--ease) backwards;
+}
+/* M11: the side panel comes in from the right and leaves the same way (data-closing, then unmounted) */
+.side-panel {
+  animation: slide-in-end var(--dur-180) var(--ease) backwards;
+}
+.side-panel[data-closing] {
+  animation: slide-out-end var(--dur-180) var(--ease) forwards;
+}
+/* M10: a new toast rises; one that moved with the stack fades in place on phones */
+.toast-enter {
+  animation: rise-in var(--dur-140) var(--ease) backwards;
+}
+@media (max-width: 720px) {
+  .toast-moved {
+    animation: fade-in var(--dur-140) var(--ease) backwards;
+  }
+}
+/* M10: the floating Highlight button */
+.hl-float {
+  animation: rise-in var(--dur-140) var(--ease) backwards;
+}
+
+/* ------------------------------------------------------------------ the sky (M1, dark only) */
+
+/* four stars over the still starfield of body::before; they twinkle slowly and out of phase on wide screens,
+   and rest while any element of the page carries data-reading */
+.sky {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  contain: strict;
+  display: var(--show-dark);
+}
+.sky-star {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: var(--sky-star);
+  opacity: 0.35;
+}
+.sky-star-1 {
+  left: 71%;
+  top: 6%;
+}
+.sky-star-2 {
+  left: 93%;
+  top: 38%;
+}
+.sky-star-3 {
+  left: 57%;
+  top: 88%;
+}
+.sky-star-4 {
+  left: 84%;
+  top: 71%;
+}
+@media (max-width: 720px) {
+  .sky {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ the brand mark (M7) */
+
+/* the star's glow (none in daylight); while a route loads it orbits the centre of the mark's 16-unit box */
+.brand-dot {
+  filter: var(--glow-brand);
+}
+.brand-mark .brand-dot {
+  transform-box: view-box;
+  transform-origin: 8px 8px;
+}
+
+/* ------------------------------------------------------------------ the satellite (M12, M13) */
+
+/* A ring around a project agent's avatar (components/ui/Satellite.tsx): the box is the avatar plus 12px
+   (data-size 20, 28 or 40), the avatar centred. The state is in the text beside it, so it is decorative and
+   has no glow. working: an aurora path whose dot turns while it holds the live slot (data-live="on"), else
+   still at twelve o'clock; idle: a still ring and dot; away: a dashed ring; done: nothing; landing (working
+   to done): the dot stops and fades, the flare shows at full aurora and fades once. */
+.satellite {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+.satellite[data-size="20"] {
+  width: 32px;
+  height: 32px;
+}
+.satellite[data-size="40"] {
+  width: 52px;
+  height: 52px;
+}
+.satellite-ring,
+.satellite-flare,
+.satellite-orbit {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.satellite-ring,
+.satellite-flare {
+  border: 1px solid transparent;
+}
+.satellite-flare {
+  border-color: var(--aurora);
+  opacity: 0;
+}
+/* centred on the ring's line at twelve o'clock */
+.satellite-dot {
+  position: absolute;
+  top: -2px;
+  left: calc(50% - 2.5px);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--aurora);
+}
+.satellite[data-state="working"] .satellite-ring {
+  border-color: var(--satellite-path);
+}
+.satellite[data-state="idle"] .satellite-ring {
+  border-color: var(--satellite-rest);
+}
+.satellite[data-state="idle"] .satellite-dot {
+  background: var(--fg-2);
+}
+.satellite[data-state="away"] .satellite-ring {
+  border: 1px dashed var(--border-strong);
+}
+.satellite:is([data-state="away"], [data-state="done"]) .satellite-dot {
+  display: none;
+}
+.satellite[data-state="landing"] .satellite-flare {
+  animation: ring-land var(--dur-600) var(--ease) backwards;
+}
+.satellite[data-state="landing"] .satellite-dot {
+  animation: fade-out var(--dur-120) var(--ease) forwards;
+}
+
+/* ------------------------------------------------------------------ loops (never under reduced motion) */
+
+@media (prefers-reduced-motion: no-preference) {
+  /* M1: periods 0.8, 1, 1.2 and 1.45 of --period-sky, started out of phase by negative delays */
+  .sky-star {
+    --twinkle-low: 0.15;
+    --twinkle-high: 0.6;
+  }
+  .sky-star-1 {
+    animation: twinkle calc(var(--period-sky) * 0.8) var(--ease-in-out) calc(var(--period-sky) * -0.12) infinite;
+  }
+  .sky-star-2 {
+    animation: twinkle var(--period-sky) var(--ease-in-out) calc(var(--period-sky) * -0.48) infinite;
+  }
+  .sky-star-3 {
+    animation: twinkle calc(var(--period-sky) * 1.2) var(--ease-in-out) calc(var(--period-sky) * -0.88) infinite;
+  }
+  .sky-star-4 {
+    animation: twinkle calc(var(--period-sky) * 1.45) var(--ease-in-out) calc(var(--period-sky) * -0.29) infinite;
+  }
+  /* M6 */
+  .star-selected[data-live="on"]::after {
+    --twinkle-low: 0.55;
+    --twinkle-high: 1;
+    animation: twinkle var(--period-twinkle) var(--ease-in-out) infinite;
+  }
+  /* M7 */
+  .brand-mark[data-loading] .brand-dot {
+    animation: brand-orbit var(--period-load) linear infinite;
+  }
+  /* M12; landing keeps the same animation paused, so the dot stops where it is */
+  .satellite[data-state="working"][data-live="on"] .satellite-orbit {
+    animation: orbit var(--period-orbit) linear infinite;
+  }
+  .satellite[data-state="landing"] .satellite-orbit {
+    animation: orbit var(--period-orbit) linear infinite paused;
+  }
+  /* M21: an action is running */
+  .spinner {
+    animation: orbit var(--period-busy) linear infinite;
+  }
+}
+/* the sky is still beside text someone is reading */
+:root:has([data-reading]) .sky-star {
+  animation: none;
+}
+
+/* ------------------------------------------------------------------ the theme cross-fade (M18) */
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--dur-200);
+  animation-timing-function: var(--ease-in-out);
+}
+/* the new snapshot does not ease every control's colours a second time */
+:root[data-theme-switching] * {
+  transition: none;
+}
+}

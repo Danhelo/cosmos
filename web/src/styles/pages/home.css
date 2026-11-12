@@ -17,18 +17,16 @@
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-10);
-  box-shadow: var(--shadow-1);
   color: var(--fg);
   transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease,
-    transform 0.15s ease;
+    background-color var(--dur-120) var(--ease),
+    border-color var(--dur-120) var(--ease);
 }
+/* a card does not rise or cast a shadow: hover is the .card look */
 .project-card:hover {
   text-decoration: none;
   border-color: var(--border-strong);
-  box-shadow: var(--shadow-pop);
-  transform: translateY(-1px);
+  background: var(--surface-2);
 }
 .project-card-head {
   display: flex;
@@ -173,14 +171,6 @@
   flex-basis: 100%;
   color: var(--fg-2);
   overflow-wrap: anywhere;
-}
-@media (prefers-reduced-motion: reduce) {
-  .project-card {
-    transition: none;
-  }
-  .project-card:hover {
-    transform: none;
-  }
 }
 @media (max-width: 720px) {
   .hero {

@@ -85,7 +85,6 @@ export function revealOnPage(event: MouseEvent<HTMLAnchorElement>, id: string) {
   if (!target) return;
   event.preventDefault();
   if (target instanceof HTMLDetailsElement) target.open = true;
-  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  target.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "center" });
+  target.scrollIntoView({ behavior: "auto", block: "center" });
   window.history.replaceState(null, "", `#${id}`);
 }

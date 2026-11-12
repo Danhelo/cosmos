@@ -4,7 +4,9 @@
 // places break it. The rules: colours only from tokens.css, each domain colour only where it means its thing,
 // the type, radius and spacing scales, the three breakpoints, one disabled look, one ::backdrop, text rendered
 // as text (no dangerouslySetInnerHTML, AGENTS.md) and inline styles only for values that come from data
-// (INLINE_ALLOWED). web/package.json's dependencies stay those of the refresh base (PACKAGES).
+// (INLINE_ALLOWED). web/package.json's dependencies stay those of the refresh base (PACKAGES). Motion (spec 19):
+// durations and easings are tokens, only transform and opacity animate, every animation and @keyframes is in
+// motion.css, loops run only without reduced motion, and nothing scrolls smoothly.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,7 +63,7 @@ const NAMED = new Set(
 );
 const COLOUR_FUNCTIONS = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/gi;
 
-type Rule = { prelude: string; body: string; media: string[] };
+type Rule = { prelude: string; body: string; media: string[]; parents: string[] };
 type Decl = { prop: string; value: string; prelude: string };
 
 function walk(dir: string, ext: string): string[] {
@@ -83,7 +85,10 @@ function rules(css: string): Rule[] {
       const open = stack.pop();
       if (!open) continue;
       const body = text.slice(open.start, i);
-      if (!body.includes("{")) out.push({ prelude: open.prelude, body, media: stack.map((s) => s.prelude).filter((p) => p.startsWith("@media")) });
+      if (!body.includes("{")) {
+        const parents = stack.map((s) => s.prelude);
+        out.push({ prelude: open.prelude, body, media: parents.filter((p) => p.startsWith("@media")), parents });
+      }
       mark = i + 1;
     } else if (c === ";") mark = i + 1;
   }
@@ -123,6 +128,9 @@ function inlineColours(tsx: string): string[] {
   return strings.flatMap((text) => colours(text));
 }
 
+/** Smooth scrolls asked of the browser in script (`behavior: "smooth"`): nothing in cosmos glides. */
+const smoothScrolls = (source: string) => (source.match(/behavior:\s*["']smooth["']/g) ?? []).length;
+
 /** The inline style objects of a TSX file (`style={{ ... }}`), each with its braces. */
 function inlineStyles(tsx: string): string[] {
   return [...tsx.matchAll(/style=\{\{/g)].map((m) => balanced(tsx, m.index! + 6));
@@ -159,6 +167,63 @@ function parts(value: string): string[] {
   return out;
 }
 
+// motion (spec 19 §6.2): the properties that take a time or an easing, what a transition may name, and the
+// classes whose movement motion.css owns
+const TIMED = /^(transition|transition-duration|transition-delay|animation|animation-duration|animation-delay)$/;
+const EASED = /^(transition|animation|transition-timing-function|animation-timing-function)$/;
+const TRANSITIONABLE = new Set(["opacity", "transform", "color", "background-color", "border-color", "fill", "stroke"]);
+const MOTION_CLASSES = /\.(arrive|leave|star-selected|satellite|sky|check-draw|rise-from-baseline|brand-dot)(?![\w])/;
+const withoutVars = (value: string) => value.replace(/var\([^)]*\)/g, "");
+/** Literal times in a value other than 0s and 0ms: what a token should be (calc() of a token passes). */
+const literalTimes = (value: string) => [...withoutVars(value).matchAll(/(?<![\w-])-?(?:\d+\.?\d*|\.\d+)m?s(?![\w-])/g)].map((m) => m[0]).filter((t) => !/^-?0+(\.0*)?m?s$/.test(t));
+const literalEasings = (value: string) => [...withoutVars(value).matchAll(/cubic-bezier\(|steps\(|(?<![\w-])ease(?:-in-out|-in|-out)?(?![\w-])/g)].length;
+/** The values of a comma-separated list, with bracketed expressions kept whole. */
+function commaList(value: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === "(") depth++;
+    else if (value[i] === ")") depth--;
+    else if (value[i] === "," && depth === 0) {
+      out.push(value.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  out.push(value.slice(start).trim());
+  return out;
+}
+/** The properties a transition names that may not ease (anything but opacity, transform and colours). */
+function badTransitions(prop: string, value: string): number {
+  if (value === "none") return 0;
+  const names = commaList(value).map((item) => (prop === "transition" ? (parts(item)[0] ?? "") : item));
+  // a transition without a property name (it starts with its duration) means all
+  return names.filter((n) => !TRANSITIONABLE.has(n)).length;
+}
+
+/**
+ * The sky's budget (spec 19 §2.3) in one dark block's --sky-image: every star at most 40 % alpha, every glow at
+ * most 8 % and never in the aurora's hue, so text over the sky keeps the contrast measured on the solid --bg.
+ */
+function skyProblems(skyImage: string, aurora: string): string[] {
+  const hex = aurora.replace("#", "");
+  const auroraRgb = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(" ");
+  const problems: string[] = [];
+  for (const layer of commaList(skyImage)) {
+    const colour = layer.match(/rgb\((\d+) (\d+) (\d+) \/ (\d+(?:\.\d+)?)%\)/);
+    if (!colour) {
+      problems.push(`no rgb(… / a%) colour: ${layer}`);
+      continue;
+    }
+    const alpha = Number(colour[4]);
+    if (layer.includes("ellipse")) {
+      if (alpha > 8) problems.push(`a glow over 8 %: ${layer}`);
+      if (`${colour[1]} ${colour[2]} ${colour[3]}` === auroraRgb) problems.push(`a glow in the aurora's hue: ${layer}`);
+    } else if (alpha > 40) problems.push(`a star over 40 %: ${layer}`);
+  }
+  return problems;
+}
+
 const RULES = [
   "literal colour",
   "--violet-* or --amber-*",
@@ -175,6 +240,16 @@ const RULES = [
   "dangerouslySetInnerHTML",
   "style={{ in TSX",
   "colour in an inline style",
+  "duration not a --dur-* or --period-* token",
+  "easing not a token",
+  "transition of a property that moves layout",
+  "animation outside motion.css",
+  "@keyframes outside motion.css",
+  "keyframes animate more than transform and opacity",
+  "endless animation outside reduced-motion: no-preference",
+  "motion class styled outside motion.css",
+  "scroll-behavior: smooth",
+  "smooth scroll in script",
 ] as const;
 type RuleName = (typeof RULES)[number];
 type Counts = Map<RuleName, Map<string, number>>;
@@ -184,44 +259,65 @@ function bump(counts: Counts, rule: RuleName, file: string, by = 1) {
   perFile.set(file, (perFile.get(file) ?? 0) + by);
 }
 
+/** Counts every CSS rule's breaks in one stylesheet into `counts` and its literal colours into `literal`. */
+function scanCss(name: string, css: string, counts: Counts, literal: Record<string, string[]>) {
+  const tokens = name === "tokens.css";
+  const motion = name === "motion.css";
+  if (!motion) bump(counts, "@keyframes outside motion.css", name, (css.replace(/\/\*[\s\S]*?\*\//g, "").match(/@keyframes\b/g) ?? []).length);
+  for (const rule of rules(css)) {
+    // a font face's descriptors (its weight range, its src) are not style declarations
+    if (rule.prelude.startsWith("@font-face")) continue;
+    const decls = declarations(rule);
+    for (const d of decls) {
+      const value = d.value.replace(/\s*!important$/, "");
+      if (!tokens) {
+        const found = colours(value);
+        if (found.length) (literal[name] ??= []).push(...found);
+        bump(counts, "literal colour", name, found.length);
+        bump(counts, "--violet-* or --amber-*", name, (value.match(/var\(--(violet|amber)-/g) ?? []).length);
+        if (!AUTHOR_FILES.has(name)) bump(counts, "--author-* outside the authorship files", name, (value.match(/var\(--author-/g) ?? []).length);
+        const hues = [...value.matchAll(/var\(--tag-([a-z]+)-/g)].filter((m) => !new RegExp(`\\.tag-(dot-)?${m[1]}\\b`).test(d.prelude));
+        bump(counts, "--tag-<hue>-* outside that tag's rules", name, hues.length);
+      }
+      if (d.prop === "font-size" && !/^(var\(--text-[a-z0-9]+\)|inherit)$/.test(value)) bump(counts, "font-size not a --text-* token", name);
+      if (d.prop === "font" && /(^|\s)[\d.]+(px|rem|em|%)/.test(value)) bump(counts, "font-size not a --text-* token", name);
+      const weight = d.prop === "font-weight" ? value : d.prop === "font" ? (value.match(/(?:^|\s)([1-9]00)\s/)?.[1] ?? "") : "";
+      if (weight && !/^(400|500|600|normal|inherit)$/.test(weight)) bump(counts, "font-weight not 400, 500 or 600", name);
+      if (/^border(-[a-z]+)*-radius$/.test(d.prop) && parts(value).some((p) => !/^(0|50%|var\(--r-[a-z0-9]+\)|inherit|\/)$/.test(p))) bump(counts, "border-radius not a --r-* token", name);
+      // a hanging indent (a padding the rule's negative text-indent takes back) is a measure of the text, in em
+      const hanging = d.prop === "padding-left" && decls.some((t) => t.prop === "text-indent" && t.value === `-${value}`);
+      if (/^(padding|margin)(-[a-z]+)*$|^(row-|column-)?gap$/.test(d.prop) && !hanging && parts(value).some((p) => !isSpacingToken(p) && p !== "inherit")) bump(counts, "spacing not a --s-* token", name);
+      if (d.prop === "filter" && value.includes("brightness(")) bump(counts, "filter: brightness", name);
+      // a fade on a disabled control; `opacity: 1` undoes the browser's own (a disabled select's) and is fine
+      if (d.prop === "opacity" && value !== "1" && /:disabled|\[disabled\]/.test(d.prelude)) bump(counts, "opacity on :disabled", name);
+      if (!tokens && TIMED.test(d.prop)) bump(counts, "duration not a --dur-* or --period-* token", name, literalTimes(value).length);
+      if (!tokens && EASED.test(d.prop)) bump(counts, "easing not a token", name, literalEasings(value));
+      if (d.prop === "transition" || d.prop === "transition-property") bump(counts, "transition of a property that moves layout", name, badTransitions(d.prop, value));
+      if (!motion && (d.prop === "animation" || d.prop === "animation-name")) bump(counts, "animation outside motion.css", name);
+      if ((d.prop === "animation" || d.prop === "animation-iteration-count") && /\binfinite\b/.test(value) && !rule.media.some((m) => /prefers-reduced-motion:\s*no-preference/.test(m))) bump(counts, "endless animation outside reduced-motion: no-preference", name);
+      if (!motion && MOTION_CLASSES.test(d.prelude) && /^(animation(-[a-z]+)*|box-shadow|opacity|transform)$/.test(d.prop)) bump(counts, "motion class styled outside motion.css", name);
+      if (d.prop === "scroll-behavior" && value === "smooth") bump(counts, "scroll-behavior: smooth", name);
+    }
+    if (rule.prelude.includes("::backdrop")) bump(counts, "::backdrop rules (one allowed)", name);
+    const keyframes = rule.parents.find((p) => p.startsWith("@keyframes"));
+    if (keyframes) {
+      const drawCheck = /^@keyframes\s+draw-check$/.test(keyframes);
+      for (const d of decls) if (d.prop !== "opacity" && d.prop !== "transform" && !(drawCheck && d.prop === "stroke-dashoffset")) bump(counts, "keyframes animate more than transform and opacity", name);
+    }
+  }
+  for (const m of css.matchAll(/@media[^{]*/g)) {
+    for (const w of m[0].matchAll(/(?:min-|max-)?width\s*(?::|<=|>=|<|>)\s*(\d+)px/g)) if (!BREAKPOINTS.has(Number(w[1]))) bump(counts, "breakpoint not 480, 720 or 1100", name);
+  }
+}
+
 function scan() {
   const files = walk(STYLES, ".css").map((p) => ({ name: relative(STYLES, p).split("\\").join("/"), css: readFileSync(p, "utf8") }));
   const literal: Record<string, string[]> = {};
   const counts: Counts = new Map(RULES.map((r) => [r, new Map<string, number>()]));
-  for (const { name, css } of files) {
-    const tokens = name === "tokens.css";
-    for (const rule of rules(css)) {
-      // a font face's descriptors (its weight range, its src) are not style declarations
-      if (rule.prelude.startsWith("@font-face")) continue;
-      const decls = declarations(rule);
-      for (const d of decls) {
-        const value = d.value.replace(/\s*!important$/, "");
-        if (!tokens) {
-          const found = colours(value);
-          if (found.length) (literal[name] ??= []).push(...found);
-          bump(counts, "literal colour", name, found.length);
-          bump(counts, "--violet-* or --amber-*", name, (value.match(/var\(--(violet|amber)-/g) ?? []).length);
-          if (!AUTHOR_FILES.has(name)) bump(counts, "--author-* outside the authorship files", name, (value.match(/var\(--author-/g) ?? []).length);
-          const hues = [...value.matchAll(/var\(--tag-([a-z]+)-/g)].filter((m) => !new RegExp(`\\.tag-(dot-)?${m[1]}\\b`).test(d.prelude));
-          bump(counts, "--tag-<hue>-* outside that tag's rules", name, hues.length);
-        }
-        if (d.prop === "font-size" && !/^(var\(--text-[a-z0-9]+\)|inherit)$/.test(value)) bump(counts, "font-size not a --text-* token", name);
-        if (d.prop === "font" && /(^|\s)[\d.]+(px|rem|em|%)/.test(value)) bump(counts, "font-size not a --text-* token", name);
-        const weight = d.prop === "font-weight" ? value : d.prop === "font" ? (value.match(/(?:^|\s)([1-9]00)\s/)?.[1] ?? "") : "";
-        if (weight && !/^(400|500|600|normal|inherit)$/.test(weight)) bump(counts, "font-weight not 400, 500 or 600", name);
-        if (/^border(-[a-z]+)*-radius$/.test(d.prop) && parts(value).some((p) => !/^(0|50%|var\(--r-[a-z0-9]+\)|inherit|\/)$/.test(p))) bump(counts, "border-radius not a --r-* token", name);
-        // a hanging indent (a padding the rule's negative text-indent takes back) is a measure of the text, in em
-        const hanging = d.prop === "padding-left" && decls.some((t) => t.prop === "text-indent" && t.value === `-${value}`);
-        if (/^(padding|margin)(-[a-z]+)*$|^(row-|column-)?gap$/.test(d.prop) && !hanging && parts(value).some((p) => !isSpacingToken(p) && p !== "inherit")) bump(counts, "spacing not a --s-* token", name);
-        if (d.prop === "filter" && value.includes("brightness(")) bump(counts, "filter: brightness", name);
-        // a fade on a disabled control; `opacity: 1` undoes the browser's own (a disabled select's) and is fine
-        if (d.prop === "opacity" && value !== "1" && /:disabled|\[disabled\]/.test(d.prelude)) bump(counts, "opacity on :disabled", name);
-      }
-      if (rule.prelude.includes("::backdrop")) bump(counts, "::backdrop rules (one allowed)", name);
-    }
-    for (const m of css.matchAll(/@media[^{]*/g)) {
-      for (const w of m[0].matchAll(/(?:min-|max-)?width\s*(?::|<=|>=|<|>)\s*(\d+)px/g)) if (!BREAKPOINTS.has(Number(w[1]))) bump(counts, "breakpoint not 480, 720 or 1100", name);
-    }
+  for (const { name, css } of files) scanCss(name, css, counts, literal);
+  for (const path of [...walk(SRC, ".ts"), ...walk(SRC, ".tsx")].filter((p) => !p.endsWith(".test.ts"))) {
+    const name = relative(SRC, path).split("\\").join("/");
+    bump(counts, "smooth scroll in script", name, smoothScrolls(readFileSync(path, "utf8")));
   }
   for (const path of walk(SRC, ".tsx")) {
     const name = relative(SRC, path).split("\\").join("/");
@@ -268,8 +364,8 @@ describe("style rules", () => {
     const broken: string[] = [];
     for (const [rule, perFile] of counts) {
       for (const [file, n] of perFile) {
-        // the one ::backdrop rule is the kit's (ui/overlay.css)
-        const allowed = rule === "::backdrop rules (one allowed)" && file === "ui/overlay.css" ? 1 : 0;
+        // the one ::backdrop rule is the kit's (ui/overlay.css); motion.css fades every backdrop in (M10)
+        const allowed = rule === "::backdrop rules (one allowed)" && (file === "ui/overlay.css" || file === "motion.css") ? 1 : 0;
         if (n > allowed) broken.push(`${file}: ${rule} (${n - allowed})`);
       }
     }
@@ -286,6 +382,75 @@ describe("style rules", () => {
     expect(count('<span style={{ ["--hue" as string]: hue(slug) }} />')).toBe(0);
     // the names of variables are not colours
     expect(count("<span style={{ flexGrow: red, width: tan }} />")).toBe(0);
+  });
+
+  it("finds the motion rules' breaks", () => {
+    const found = (name: string, css: string) => {
+      const counts: Counts = new Map(RULES.map((r) => [r, new Map<string, number>()]));
+      scanCss(name, css, counts, {});
+      return Object.fromEntries([...counts].flatMap(([rule, perFile]) => (perFile.get(name) ? [[rule, perFile.get(name)]] : [])));
+    };
+    const duration = "duration not a --dur-* or --period-* token";
+    const easing = "easing not a token";
+    const moves = "transition of a property that moves layout";
+    const endless = "endless animation outside reduced-motion: no-preference";
+    // durations and easings
+    expect(found("ui/x.css", ".a { transition: opacity 0.15s var(--ease) }")).toEqual({ [duration]: 1 });
+    expect(found("motion.css", ".a { animation: x var(--dur-140) var(--ease) -1.1s backwards }")).toEqual({ [duration]: 1 });
+    expect(found("ui/x.css", ".a { transition: color var(--dur-120) cubic-bezier(0, 0, 1, 1) }")).toEqual({ [easing]: 1 });
+    expect(found("ui/x.css", ".a { transition-timing-function: ease-out }")).toEqual({ [easing]: 1 });
+    expect(found("ui/x.css", ".a { transition: transform var(--dur-120) var(--ease), color 0ms linear }")).toEqual({});
+    expect(found("motion.css", ".a { animation: t calc(var(--period-sky) * 1.2) var(--ease-in-out) calc(var(--period-sky) * -0.12) infinite }")).toEqual({ [endless]: 1 });
+    // what a transition may name
+    expect(found("ui/x.css", ".a { transition: height var(--dur-120) var(--ease) }")).toEqual({ [moves]: 1 });
+    expect(found("ui/x.css", ".a { transition: all var(--dur-120) var(--ease) }")).toEqual({ [moves]: 1 });
+    expect(found("ui/x.css", ".a { transition: background 1s }")).toEqual({ [moves]: 1, [duration]: 1 });
+    expect(found("ui/x.css", ".a { transition: none }")).toEqual({});
+    // loops only without reduced motion
+    expect(found("motion.css", ".a { animation: orbit var(--period-busy) linear infinite }")).toEqual({ [endless]: 1 });
+    expect(found("motion.css", "@media (prefers-reduced-motion: no-preference) { .a { animation: orbit var(--period-busy) linear infinite } }")).toEqual({});
+    // every animation and keyframe in motion.css, and the classes it owns styled only there
+    expect(found("pages/x.css", "@keyframes k { from { opacity: 0 } } .a { animation: k var(--dur-140) var(--ease) }")).toEqual({
+      "@keyframes outside motion.css": 1,
+      "animation outside motion.css": 1,
+    });
+    expect(found("pages/x.css", ".star-selected { opacity: 0.5 } .hero-satellite { opacity: 0.5 }")).toEqual({ "motion class styled outside motion.css": 1 });
+    expect(found("motion.css", ".star-selected::after { box-shadow: var(--glow-star) }")).toEqual({});
+    // keyframes move transform and opacity; the drawn check its stroke
+    expect(found("motion.css", "@keyframes draw-check { from { stroke-dashoffset: 1 } }")).toEqual({});
+    expect(found("motion.css", "@keyframes x { from { stroke-dashoffset: 1; height: 0 } }")).toEqual({ "keyframes animate more than transform and opacity": 2 });
+    expect(found("ui/x.css", "html { scroll-behavior: smooth }")).toEqual({ "scroll-behavior: smooth": 1 });
+    expect(smoothScrolls('el.scrollIntoView({ behavior: "smooth", block: "center" })')).toBe(1);
+    expect(smoothScrolls("window.scrollTo({ top: 0, behavior: 'smooth' })")).toBe(1);
+    expect(smoothScrolls('el.scrollIntoView({ behavior: "auto" })')).toBe(0);
+  });
+
+  it("zeroes every motion token under reduced motion", () => {
+    const all = rules(files.find((f) => f.name === "tokens.css")!.css);
+    const motion = (name: string) => /^--(dur-\d+|stagger-step|travel-\d+)$/.test(name);
+    const declared = all.filter((r) => r.prelude === ":root" && !r.media.length).flatMap(declarations).filter((d) => motion(d.prop)).map((d) => d.prop);
+    const zeroed = all
+      .filter((r) => r.media.some((m) => /prefers-reduced-motion:\s*reduce/.test(m)))
+      .flatMap(declarations)
+      .filter((d) => motion(d.prop) && /^0(ms|px)$/.test(d.value))
+      .map((d) => d.prop);
+    expect(declared.length).toBeGreaterThan(8);
+    expect(new Set(zeroed)).toEqual(new Set(declared));
+  });
+
+  it("keeps the sky within its budget", () => {
+    const blocks = rules(files.find((f) => f.name === "tokens.css")!.css).filter((r) => r.prelude.includes('[data-theme="dark"]') || r.prelude.includes(':not([data-theme="light"])'));
+    expect(blocks.length).toBe(2);
+    for (const block of blocks) {
+      const decl = (prop: string) => declarations(block).find((d) => d.prop === prop)?.value ?? "";
+      expect(decl("--sky-image")).toContain("radial-gradient");
+      expect(skyProblems(decl("--sky-image"), decl("--aurora")), block.prelude).toEqual([]);
+    }
+    const star = "radial-gradient(circle at 6% 38%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px)";
+    expect(skyProblems(star, "#6fe7dd")).toEqual([]);
+    expect(skyProblems("radial-gradient(circle at 6% 38%, rgb(236 239 250 / 45%) 0 1px, transparent 1.6px)", "#6fe7dd")).toHaveLength(1);
+    expect(skyProblems("radial-gradient(ellipse 55% 45% at 92% 4%, rgb(111 231 221 / 7%), transparent 70%)", "#6fe7dd")).toHaveLength(1);
+    expect(skyProblems("radial-gradient(ellipse 55% 45% at 92% 4%, rgb(199 214 255 / 9%), transparent 70%)", "#6fe7dd")).toHaveLength(1);
   });
 
   it("writes the dark tokens the same twice", () => {

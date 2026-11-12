@@ -77,6 +77,8 @@ body {
   color: var(--fg);
   /* unitless, so smaller text keeps its own proportion: 20px at 14px */
   font: var(--text-14) / 1.43 var(--font);
+  /* tabular figures by default: every counted number lines up (authored text resets them, below) */
+  font-variant-numeric: tabular-nums;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -92,6 +94,27 @@ body::before {
   z-index: -1;
   pointer-events: none;
   background-image: var(--sky-image);
+}
+
+/* thin scrollbars in the hairline colour, on the page and the kit's scroll containers (strips that hide theirs
+   keep doing so in their own, later, layer) */
+:root,
+.dialog-body,
+.popover-panel,
+.table-wrap,
+.code {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+::selection {
+  background: var(--selection);
+  color: var(--fg);
+}
+/* the toast is an inverted surface */
+.toast ::selection {
+  background: var(--bg);
+  color: var(--fg);
 }
 
 a {
@@ -291,7 +314,7 @@ input[type="radio"]:disabled:checked::before {
 .small {
   font-size: var(--text-12);
 }
-/* tabular figures: counts, sizes, deltas, revisions and times line up */
+/* tabular figures: the default on body since spec 19; kept as an alias that many files and checks use */
 .num {
   font-variant-numeric: tabular-nums;
 }
@@ -359,5 +382,42 @@ kbd {
   color: var(--fg);
   font: 500 var(--text-11) / var(--lh-11) var(--mono);
   text-align: center;
+}
+
+/* ------------------------------------------------------------------ authored text (serif means somebody wrote this) */
+
+/* Authored display: a claim, a finding, an agent answer's lead, a write-up heading. Sizes --text-20, 24, 32 or
+   40 only, never bold, never on a control, a label, a count or anything cosmos computed. */
+.serif {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-synthesis: none;
+  text-wrap: balance;
+  line-height: 1.2;
+}
+/* Authored body: comments, agent answers (14 in threads and panels), the write-up (.prose-lg, 16) */
+.prose {
+  max-width: 68ch;
+  font-size: var(--text-14);
+  line-height: var(--lh-prose-14);
+  text-wrap: pretty;
+}
+.prose > * {
+  margin-block: 0;
+}
+.prose > * + * {
+  margin-top: var(--s-12);
+}
+.prose-lg {
+  font-size: var(--text-16);
+  line-height: var(--lh-prose);
+}
+.prose-lg > * + * {
+  margin-top: var(--s-16);
+}
+/* authored text keeps its proportional figures */
+.prose,
+.serif {
+  font-variant-numeric: normal;
 }
 }
