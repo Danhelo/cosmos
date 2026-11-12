@@ -17,6 +17,26 @@ export function contextKey(project: string, context: Pick<AskContext, "type" | "
   return `${project}|${context.type}:${context.id}`;
 }
 
+/** The conversation `?ask=` names: a whole positive number, as the server writes an id. Any other spelling
+ * ("1.5", "1e3", "Infinity") names none, where the server would refuse the request and leave the tab on an error. */
+export function linkedAsk(value: string | null): number | null {
+  if (value === null || !/^[1-9]\d*$/.test(value)) return null;
+  const id = Number(value);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+/** A load's answer once it is `key`'s: `useAsync` keeps the last answer until the next one arrives, and the
+ * last one may be another project's agents or another page's conversations. */
+export function loadedFor<T>(answer: { key: string; items: T } | undefined, key: string): T | undefined {
+  return answer?.key === key ? answer.items : undefined;
+}
+
+/** Whether a question from the palette is sent: only when it asks to be, and only while the tab shows the
+ * context it was asked on (`key`). Anywhere else it stays that context's unsent text. */
+export function sentHere(pending: { send: boolean; key: string }, key: string): boolean {
+  return pending.send && pending.key === key;
+}
+
 /** What the tab shows for a context: `null` is no conversation (the empty state). */
 export type Shown = { ask: number } | null;
 
