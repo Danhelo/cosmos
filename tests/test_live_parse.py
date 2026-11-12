@@ -239,6 +239,8 @@ def test_all_events_give_the_final_parse(
     for key, sample in final.items():
         assert sample["live_state"] is None
         assert provisional[key] == {**sample, "live_state": "done"}, key
+    # the run page lays a live run out as it will the finished one (scenario by condition, or task by model)
+    assert summary.get("layout") == db.scalar(select(Run.summary).where(Run.slug == slug))["layout"]
 
 
 # --- (b) every prefix parses and loads ----------------------------------------------------------

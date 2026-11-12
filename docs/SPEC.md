@@ -4435,7 +4435,8 @@ runs, parsed from the events received so far, and the final upload replaces them
    ends. Per-agent values are indexed as at the final parse.
 
 Left out until the final parse, because they need the end of the sample or the whole run: the timelines
-Inspect saves on a finished sample (orbit_audit's `auditor`), the results row (and so the seat when neither
+Inspect saves on a finished sample (orbit_audit's `auditor`), the solver (the log's plan, which its header
+does not hold), the results row (and so the seat when neither
 the manifest's `seats` nor a seat turn names it), the run's factors and study link, and health. With every
 event of a sample, its provisional messages, branches, interventions and agents equal the final parse's
 (`tests/test_live_parse.py`).
@@ -4448,8 +4449,10 @@ the row the sample had under other names, while it is still provisional). It set
 (`running`, `done`, `error`; a `dropped` sample stays `running`), `live_samples.sample_fk` and `parsed_seq`
 (the highest `seq` read, unless a batch below it or the sample's end landed while it parsed: then the mark
 stays where those put it). The run's `summary` becomes provisional (`provisional: true`): its samples'
-scenarios, conditions, intervention counts and adapters so far, and each live sample's parse warnings (at most
-50 each); the final parse replaces it. Then `announce(db, "sample_live", run=…, sample=…, data={sample,
+scenarios, conditions, intervention counts and adapters so far, its `layout` by the rule of the final parse
+applied to the logs that have a sample so far (`mae`, `single` or `inspect`, so the run page and the commands
+to run it again are the finished run's), and each live sample's parse warnings (at most 50 each); the final
+parse replaces it. Then `announce(db, "sample_live", run=…, sample=…, data={sample,
 live_state, message_seq, branches, interventions})`: ids and counts only.
 
 The final parse (`load_run`) keeps the same rows, so threads, tags and highlights on a provisional sample stay

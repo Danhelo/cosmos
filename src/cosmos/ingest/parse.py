@@ -121,12 +121,8 @@ def parse_run_dir(path: str | Path) -> ParsedRun:
     keep_evals_apart(gridded)
     match_results(samples, rows)
     index_agent_values(samples, warnings)
-    if rows or (logs and named_by_path == len(logs)):
-        layout = "mae"
-    elif len(logs) == 1 and not findings and logs[0].parent == base:
-        layout = "single"
-    else:
-        layout = "inspect"
+    alone = len(logs) == 1 and not findings and logs[0].parent == base
+    layout = run_layout(len(logs), named_by_path, results=bool(rows), alone=alone)
     return ParsedRun(
         samples=samples,
         results_rows=rows,
@@ -268,6 +264,22 @@ def read_sample_store(path: str | Path, sample_id: str, epoch: int) -> dict[str,
     log = read_eval_log(str(path))
     found = next((s for s in log.samples or [] if str(s.id) == sample_id and s.epoch == epoch), None)
     return dict(found.store or {}) if found is not None else None
+
+
+def run_layout(logs: int, named_by_path: int, *, results: bool, alone: bool) -> str:
+    """How a run of ``logs`` logs is laid out: ``mae`` (scenario by condition) with ma-auto-evals results or
+    when the folders name every log, ``single`` for one log ``alone`` at the top of the folder, else
+    ``inspect`` (task by model)."""
+    if results or (logs and named_by_path == logs):
+        return "mae"
+    return "single" if alone else "inspect"
+
+
+def log_named_by_path(eval_path: str, task: str | None, *, results: bool) -> bool:
+    """Whether the ``<scenario>/<condition>/`` folders of the log at ``eval_path`` name its samples, from its
+    task alone (what a live run knows of a log)."""
+    scenario, _ = _layout(Path(eval_path))
+    return results or (scenario is not None and scenario == task)
 
 
 def sample_names(eval_path: str, header: EvalLog, *, results: bool) -> tuple[str | None, str | None, bool]:

@@ -37,6 +37,7 @@ from cosmos.ingest.live import parse_live_sample
 from cosmos.ingest.load import MAX_SUMMARY_WARNINGS, clean_json
 from cosmos.ingest.load import load_sample as load_live_sample
 from cosmos.ingest.output import ParsedSample
+from cosmos.ingest.parse import log_named_by_path, run_layout
 from cosmos.live_runs import announce, queue_parse
 from cosmos.models import Intervention, Job, LiveEval, LiveSample, Run, RunEvent, Sample
 
@@ -201,7 +202,8 @@ def parse_one(db: Session, run_id: int, live_id: int, *, results: bool) -> bool:
 
 def _summarize(db: Session, run: Run, live_id: int, warnings: list[str]) -> None:
     """The run's provisional summary (`runs.summary`), which its final parse replaces: its samples'
-    scenarios, conditions and intervention counts so far, and each live sample's parse warnings."""
+    scenarios, conditions and intervention counts so far, the layout its logs so far give it (the finished
+    run's, once every log has a sample), and each live sample's parse warnings."""
     db.flush()
     summary = dict(run.summary or {})
     by_sample = dict(summary.get("live_warnings") or {})
@@ -221,6 +223,14 @@ def _summarize(db: Session, run: Run, live_id: int, warnings: list[str]) -> None
             .group_by(Intervention.outcome)
         ).all()
     )
+    results = _has_results(run.manifest)
+    logs = db.execute(
+        select(LiveSample.eval_path, func.max(LiveSample.task))
+        .where(LiveSample.run_id == run.id)
+        .group_by(LiveSample.eval_path)
+    ).all()
+    by_path = sum(log_named_by_path(path, task, results=results) for path, task in logs)
+    alone = len(logs) == 1 and "/" not in logs[0][0]
     adapters: dict[str, int] = {}
     for _, _, used in names:
         for adapter in used or []:
@@ -230,6 +240,7 @@ def _summarize(db: Session, run: Run, live_id: int, warnings: list[str]) -> None
         scenarios=sorted({scenario for scenario, _, _ in names}),
         conditions=sorted({condition for _, condition, _ in names}),
         samples=len(names),
+        layout=run_layout(len(logs), by_path, results=results, alone=alone),
         interventions={"applied": outcomes.get("applied", 0), "rejected": outcomes.get("rejected", 0)},
         adapters=dict(sorted(adapters.items())),
         warnings=clean_json(every[:MAX_SUMMARY_WARNINGS]),
