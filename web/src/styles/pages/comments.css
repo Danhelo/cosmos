@@ -778,6 +778,11 @@
   background: var(--surface-hover);
   color: var(--fg);
 }
+.trace-count {
+  margin: 0;
+  font-size: var(--text-12);
+  color: var(--fg-2);
+}
 .trace-body {
   display: flex;
   flex-direction: column;

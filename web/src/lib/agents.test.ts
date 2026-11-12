@@ -90,6 +90,17 @@ describe("localPath", () => {
     expect(localPath("https://cosmos.example.org/samples/12?branch=branch-1#msg-4")).toBe("/samples/12?branch=branch-1#msg-4");
     expect(localPath("/runs/k7q2m4xa")).toBe("/runs/k7q2m4xa");
   });
+
+  it("is always a path of this app, whatever the URL holds", () => {
+    // a router link takes "<scheme>:" and "//" as another site's address
+    for (const url of ["x:javascript:alert(1)", "javascript:alert(1)", "data:text/html,hi", "mailto:a@b", "https://cosmos.example.org//evil.example/x", "https://cosmos.example.org/\\\\evil.example/x", "//evil.example/x", "http://["]) {
+      const path = localPath(url);
+      expect(path, url).toMatch(/^\/(?![/\\\\])/);
+      expect(new URL(path, "https://cosmos.example.org").origin, url).toBe("https://cosmos.example.org");
+    }
+    expect(localPath("x:javascript:alert(1)")).toBe("/javascript:alert(1)");
+    expect(localPath("https://cosmos.example.org//evil.example/x?a=1#b")).toBe("/evil.example/x?a=1#b");
+  });
 });
 
 describe("highlightTotalsLine", () => {

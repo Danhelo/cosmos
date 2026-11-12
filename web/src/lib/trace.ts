@@ -57,8 +57,10 @@ export type MarkShape = "running" | "read" | "write" | "think" | "tool" | "note"
 
 const MARK_WORDS: Record<Step["kind"], string> = { read: "read", write: "write", think: "model call", tool: "tool", note: "note" };
 
+/** A kind this build does not know is marked as a note: the mark's class and word never come from the step. */
 export function stepMark(step: Pick<Step, "kind" | "status">): { shape: MarkShape; word: string } {
-  return { shape: step.status === "running" ? "running" : step.kind, word: MARK_WORDS[step.kind] };
+  const kind = Object.hasOwn(MARK_WORDS, step.kind) ? step.kind : "note";
+  return { shape: step.status === "running" ? "running" : kind, word: MARK_WORDS[kind] };
 }
 
 /** A step's numbers at the right: its duration when 1 s or more, and its tokens when known ("2.1k tok"). */
