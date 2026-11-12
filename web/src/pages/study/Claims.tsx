@@ -81,6 +81,7 @@ export function ClaimsTab({
   audits,
   onChange,
   onShown,
+  onOpen,
 }: {
   study: StudyDetail;
   claims: Claim[];
@@ -90,18 +91,24 @@ export function ClaimsTab({
   audits: AuditResults;
   onChange: (c: Claim) => void;
   onShown: () => void;
+  /** The open claim, for the side panel's targets; null when none is open or the tab is left. */
+  onOpen: (idx: number | null) => void;
 }) {
   const [params, setParams] = useSearchParams();
   const { hash } = useLocation();
   const named = namedClaim(params, hash);
   // folded by the member: no claim is open until one is chosen
   const [folded, setFolded] = useState(false);
-  const [showHolds, setShowHolds] = useState(false);
+  // the holds group's fold as the member set it; null: folded unless the open claim is in it
+  const [showHolds, setShowHolds] = useState<boolean | null>(null);
   const focus = useRef<string | null>(null);
   const groups = seen ? outcomeGroups(claims) : [];
   const exists = (idx: number | null) => idx !== null && claims.some((c) => c.idx === idx && !c.veiled);
   const open = exists(named) ? named : folded || !seen ? null : (groups[0]?.items[0]?.idx ?? null);
-  const holdsOpen = showHolds || groups.some((g) => g.key === "holds" && g.items.some((c) => c.idx === open));
+  const inHolds = (idx: number | null) => groups.some((g) => g.key === "holds" && g.items.some((c) => c.idx === idx));
+  const holdsOpen = showHolds ?? inHolds(open);
+  useEffect(() => onOpen(open), [open, onOpen]);
+  useEffect(() => () => onOpen(null), [onOpen]);
 
   useEffect(() => {
     if (!focus.current) return;
@@ -128,11 +135,14 @@ export function ClaimsTab({
     );
   const openClaim = (idx: number) => {
     setFolded(false);
+    if (inHolds(idx)) setShowHolds(true);
     focus.current = `claim-${idx}-head`;
     setClaim(idx);
   };
   const fold = (idx: number) => {
     setFolded(true);
+    // the row the focus goes back to stays in view
+    if (inHolds(idx)) setShowHolds(true);
     focus.current = `claim-row-${idx}`;
     setClaim(null); // drops a `#claim-<idx>` too
   };

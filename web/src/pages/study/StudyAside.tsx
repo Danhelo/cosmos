@@ -3,6 +3,7 @@
 // study it keeps only what it tried and the judge audits.
 import { Link } from "react-router-dom";
 import type { ClaimAccuracy, JudgeAuditResults, StudyDetail, StudyJudgeAudit } from "../../api";
+import { ScopedLink } from "../../components/ScopedLink";
 import { Badge, Kbd } from "../../components/ui";
 import { accuracyLines, SMALL_N } from "../../lib/claims";
 import { auditLine } from "../../lib/judgeAudits";
@@ -95,9 +96,9 @@ function Audits({ study, audits }: { study: StudyDetail; audits: AuditResults })
           const results = audits?.get(audit.id);
           return (
             <li key={audit.id}>
-              <Link to={projectPath(study.project, `/review/${audit.id}`)} className="num">
+              <ScopedLink to={projectPath(study.project, `/review/${audit.id}`)} className="num">
                 {judgeAuditLine(audit, results)}
-              </Link>
+              </ScopedLink>
               {results && results.n < SMALL_N ? <SmallN /> : null}
             </li>
           );

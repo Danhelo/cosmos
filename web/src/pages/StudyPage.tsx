@@ -401,8 +401,7 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
   );
 
   // the side panel: the study and its open claim; held behind the veil until seen
-  const named = Number(params.get("claim") ?? NaN);
-  const openClaim = tab === "claims" && Number.isInteger(named) && claims.some((c) => c.idx === named) ? named : null;
+  const [openClaim, setOpenClaim] = useState<number | null>(null);
   const spend = spendLine(study.spent_usd, study.budget_usd);
   const claimsFact = `${claims.length}${share ? "" : `, ${answered} answered by you`}`;
   const details = useMemo<DetailsSection[]>(() => {
@@ -531,7 +530,7 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
       <Tabs items={items} value={tab} onChange={setTab} label="Study" panelId={panelId} className="study-tabs" />
       <div id={`${panelId}-${tab}`} role="tabpanel" aria-labelledby={tabId(panelId, tab)} className={cx("study-panel", `study-panel-${tab}`)}>
         {tab === "claims" ? (
-          <ClaimsTab study={study} claims={claims} seen={seen} share={share} accuracy={accuracy.data ?? null} audits={audits} onChange={onChange} onShown={onReload} />
+          <ClaimsTab study={study} claims={claims} seen={seen} share={share} accuracy={accuracy.data ?? null} audits={audits} onChange={onChange} onShown={onReload} onOpen={setOpenClaim} />
         ) : null}
         {tab === "search" ? <Search study={study} /> : null}
         {tab === "ledger" ? <Ledger study={study} /> : null}
