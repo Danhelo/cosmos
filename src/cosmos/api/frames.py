@@ -67,6 +67,8 @@ def frame_url(
 ) -> dict:
     """`{url, expires_at, scripts}` for a `report` file of the run that the caller reaches; 404 otherwise
     (the same for a run the caller cannot open, so slugs do not leak)."""
+    if "\x00" in slug or "\x00" in path:  # names no run or file, and a Postgres text value cannot hold it
+        raise HTTPException(404, "report not found")
     row = db.execute(
         select(Run, RunFile.kind)
         .join(RunFile, RunFile.run_id == Run.id)
@@ -123,9 +125,10 @@ def _token_caller(db: Session, settings: Settings, frame: frames.FrameToken) -> 
 
 
 def _safe(path: str) -> bool:
-    """A relative path without `..`, `.` or empty parts (as `uploads.check_path` accepts)."""
+    """A relative path without `..`, `.` or empty parts (as `uploads.check_path` accepts), and no NUL."""
     return (
         "\\" not in path
+        and "\x00" not in path
         and not PurePosixPath(path).is_absolute()
         and all(part not in ("", ".", "..") for part in path.split("/"))
     )

@@ -251,3 +251,10 @@ def test_frame_url_quotes_the_path(
     made = mint(viewer_client, slug, name)
     assert made["url"].endswith("/" + quote(name))
     assert client.get(made["url"]).content == REPORT
+
+
+def test_nul_in_path(slug: str, viewer_client: TestClient, client: TestClient):
+    """A NUL names no file (a Postgres text value cannot hold it): 404, not a server error."""
+    assert viewer_client.get(f"/api/runs/{slug}/frame", params={"path": "report\x00.html"}).status_code == 404
+    base = folder(mint(viewer_client, slug)["url"])
+    assert client.get(f"{base}/report%00.html").status_code == 404
