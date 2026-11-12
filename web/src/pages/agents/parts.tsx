@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+// The parts of the Agents pages moved from the old settings tab as they were (docs/specs/15 §5.3): running an
+// agent, a secret shown once, its key, settings and tokens, its use, mention rows, adding one, auto-triage.
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
   api,
@@ -9,17 +11,13 @@ import {
   type MentionRow,
   type ProjectAgent,
   type ProjectDetail,
-} from "../api";
-import { Avatar } from "../components/Comments";
-import { CopyButton } from "../components/CopyButton";
-import { Feedback, ReadOnly, useAction } from "../components/Forms";
-import { Async, Empty } from "../components/States";
-import { Button, FilterChip, useConfirm, useToast } from "../components/ui";
-import { useAsync } from "../hooks";
+} from "../../api";
+import { CopyButton } from "../../components/CopyButton";
+import { Feedback, useAction } from "../../components/Forms";
+import { Badge, Button, Dialog, Field, FilterChip, Select, useConfirm, useToast } from "../../components/ui";
 import {
   compactCount,
   handleProblem,
-  highlightTotalsLine,
   inboxCurl,
   INSTALL_CLI,
   LIMITS,
@@ -28,15 +26,16 @@ import {
   PRESETS,
   PROVIDERS,
   runCommand,
-  runnerLabel,
   RUNNERS,
-  statusText,
   TEMPLATES,
   tokenLine,
   type Preset,
-} from "../lib/agents";
-import { stateLine } from "../lib/mentions";
-import { formatDate, plural, timeAgo } from "../lib/format";
+} from "../../lib/agents";
+import { formatDate, timeAgo } from "../../lib/format";
+import { toPlainText } from "../../lib/markdown";
+import { anchorLabel } from "../../lib/threads";
+import { traceLabel } from "../../lib/trace";
+import { mentionForm, mentionTone } from "./lines";
 
 function Snippet({ label, text }: { label: string; text: string }) {
   return (
@@ -52,22 +51,10 @@ function Snippet({ label, text }: { label: string; text: string }) {
   );
 }
 
-function StatusDot({ agent }: { agent: ProjectAgent }) {
-  const live = agent.status === "online" || (agent.runner === "hosted" && agent.key !== null);
-  const tone = agent.status === "disabled" ? "disabled" : live ? "online" : "offline";
-  return (
-    <span className={`agent-status agent-status-${tone}`}>
-      <span className="status-dot" aria-hidden="true" />
-      {statusText(agent)}
-      {agent.runner !== "hosted" && agent.status === "offline" && agent.last_seen_at ? <span className="muted">· seen {timeAgo(agent.last_seen_at)}</span> : null}
-    </span>
-  );
-}
-
 // --- running it -----------------------------------------------------------------------------
 
 /** How to start the agent: the bridge command per CLI, or the MCP config and inbox URL of an external one. */
-function RunIt({ agent, token, origin }: { agent: ProjectAgent; token?: string; origin: string }) {
+export function RunIt({ agent, token, origin }: { agent: ProjectAgent; token?: string; origin: string }) {
   const [preset, setPreset] = useState<Preset["id"]>("claude");
   if (agent.runner === "hosted") return null;
   if (agent.runner === "external") {
@@ -102,7 +89,7 @@ function RunIt({ agent, token, origin }: { agent: ProjectAgent; token?: string; 
 }
 
 /** A secret shown once: the agent token or webhook secret, with what to do with it. */
-function ShownOnce({ title, secret, children, onDone }: { title: string; secret: string; children?: ReactNode; onDone: () => void }) {
+export function ShownOnce({ title, secret, children, onDone }: { title: string; secret: string; children?: ReactNode; onDone: () => void }) {
   return (
     <div className="shown-once" role="status">
       <p className="shown-once-title">
@@ -122,7 +109,7 @@ function ShownOnce({ title, secret, children, onDone }: { title: string; secret:
 
 // --- one agent ------------------------------------------------------------------------------
 
-function KeyForm({ slug, agent, onSaved }: { slug: string; agent: ProjectAgent; onSaved: () => void }) {
+export function KeyForm({ slug, agent, onSaved }: { slug: string; agent: ProjectAgent; onSaved: () => void }) {
   const [provider, setProvider] = useState<AgentProvider>(agent.key?.provider ?? "anthropic");
   const [model, setModel] = useState(agent.key?.model ?? "");
   const [key, setKey] = useState("");
@@ -142,7 +129,6 @@ function KeyForm({ slug, agent, onSaved }: { slug: string; agent: ProjectAgent; 
   };
   return (
     <form className="agent-section" onSubmit={submit}>
-      <h4 className="sub-heading">Model and API key</h4>
       {agent.key ? (
         <p className="small">
           Using <strong>{PROVIDERS.find((p) => p.id === agent.key!.provider)?.label}</strong> <code>{agent.key.model}</code>
@@ -205,7 +191,7 @@ function KeyForm({ slug, agent, onSaved }: { slug: string; agent: ProjectAgent; 
   );
 }
 
-function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string; agent: ProjectAgent; onSaved: () => void; onSecret: (secret: string) => void }) {
+export function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string; agent: ProjectAgent; onSaved: () => void; onSecret: (secret: string) => void }) {
   const [name, setName] = useState(agent.display_name);
   const [description, setDescription] = useState(agent.description);
   const [label, setLabel] = useState(agent.model_label);
@@ -239,7 +225,6 @@ function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string; agent:
   };
   return (
     <form className="agent-section" onSubmit={submit}>
-      <h4 className="sub-heading">Settings</h4>
       <fieldset className="form-grid" disabled={save.busy}>
         <label className="form-row">
           <span className="form-label">Name</span>
@@ -315,7 +300,7 @@ function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string; agent:
   );
 }
 
-function Tokens({ slug, agent, onChanged, onToken }: { slug: string; agent: ProjectAgent; onChanged: () => void; onToken: (token: string) => void }) {
+export function Tokens({ slug, agent, onChanged, onToken }: { slug: string; agent: ProjectAgent; onChanged: () => void; onToken: (token: string) => void }) {
   const confirm = useConfirm();
   const toast = useToast();
   const make = useAction();
@@ -323,7 +308,6 @@ function Tokens({ slug, agent, onChanged, onToken }: { slug: string; agent: Proj
   const tokens = (agent.tokens ?? []).filter((t) => !t.revoked_at);
   return (
     <div className="agent-section">
-      <h4 className="sub-heading">Tokens</h4>
       {tokens.length ? (
         <ul className="token-list">
           {tokens.map((t) => (
@@ -374,9 +358,11 @@ function Tokens({ slug, agent, onChanged, onToken }: { slug: string; agent: Proj
   );
 }
 
-function Usage({ agent }: { agent: ProjectAgent }) {
-  const days = (agent.usage ?? []).slice(-7).reverse();
+/** Use, newest day first: answers, and tokens whenever a day has them. */
+export function Usage({ agent }: { agent: ProjectAgent }) {
+  const days = [...(agent.usage ?? [])].reverse();
   if (!days.length) return <p className="small muted">No answers yet.</p>;
+  const tokens = days.some((d) => d.input_tokens + d.output_tokens > 0);
   return (
     <div className="table-wrap">
       <table className="table usage-table">
@@ -384,9 +370,9 @@ function Usage({ agent }: { agent: ProjectAgent }) {
           <tr>
             <th scope="col">Day</th>
             <th scope="col" className="num">
-              Replies
+              Answers
             </th>
-            {agent.runner === "hosted" ? (
+            {tokens ? (
               <th scope="col" className="num">
                 Tokens in / out
               </th>
@@ -396,9 +382,9 @@ function Usage({ agent }: { agent: ProjectAgent }) {
         <tbody>
           {days.map((d) => (
             <tr key={d.day}>
-              <td>{d.day}</td>
+              <td className="num">{d.day}</td>
               <td className="num">{d.replies}</td>
-              {agent.runner === "hosted" ? (
+              {tokens ? (
                 <td className="num">
                   {compactCount(d.input_tokens)} / {compactCount(d.output_tokens)}
                 </td>
@@ -411,163 +397,165 @@ function Usage({ agent }: { agent: ProjectAgent }) {
   );
 }
 
-function MentionList({ items }: { items: MentionRow[] }) {
-  if (!items.length) return <p className="small muted">No mentions yet.</p>;
+/** Where a mention was, without the server's label: "run k7q2m4xa", "sample 101", "branch-2", "#3–6". */
+function rowAnchor(thread: MentionRow["thread"]): string {
+  const { target_type, target_id } = thread;
+  if (target_id === null) return "Private question";
+  if (target_type === "run" || target_type === "sample" || target_type === "study") return `${target_type} ${target_id}`;
+  return anchorLabel({ target_type, target_id });
+}
+
+function When({ at }: { at: string }) {
+  return (
+    <time dateTime={at} title={formatDate(at)}>
+      {timeAgo(at)}
+    </time>
+  );
+}
+
+/** One mention: its status, the comment as plain text linking to its thread, who asked whom where and when.
+ * Someone else's private question and a thread on a study the viewer has not seen show no text and no link.
+ * `detailed` (an agent's own page) adds the attempt, the chain depth, and for an answer its trace and tokens. */
+function MentionItem({ row, detailed }: { row: MentionRow; detailed: boolean }) {
+  const form = mentionForm(row);
+  const author = row.comment.author;
+  const badge = (
+    <Badge tone={mentionTone(row.status)} size="sm" className="mention-badge">
+      {row.status}
+    </Badge>
+  );
+  if (form !== "full") {
+    return (
+      <li>
+        {badge}
+        <span className="mention-history-main">
+          <span className="small muted">
+            {form === "private" ? "Private question" : "On a study you have not seen"} → @{row.agent} · <When at={row.created_at} />
+          </span>
+        </span>
+      </li>
+    );
+  }
+  const text = row.comment.deleted || row.comment.body === null ? null : toPlainText(row.comment.body).slice(0, 300);
+  const body = text === null ? <em className="muted">a deleted comment</em> : text;
+  const anchor = rowAnchor(row.thread);
+  const who = author ? (author.kind === "agent" ? `@${author.handle}` : author.login) : "";
+  const tokens = (row.input_tokens ?? 0) + (row.output_tokens ?? 0);
+  const facts = detailed
+    ? [
+        row.attempts > 1 ? `attempt ${row.attempts}` : null,
+        row.depth > 0 ? `chain ${row.depth}` : null,
+        row.status === "answered" && row.steps ? traceLabel({ steps: row.steps, reads: row.reads, working: false }) : null,
+        row.status === "answered" && tokens > 0 ? `${compactCount(tokens)} tokens` : null,
+      ].filter(Boolean)
+    : [];
+  return (
+    <li>
+      {badge}
+      <span className="mention-history-main">
+        {row.thread.url ? (
+          <Link to={localPath(row.thread.url)} className="mention-history-body">
+            {body}
+          </Link>
+        ) : (
+          <span className="mention-history-body">{body}</span>
+        )}
+        <span className="small muted">
+          {detailed ? anchor : `${who} → @${row.agent} · ${row.thread.target_type}`} · <When at={row.created_at} />
+          {row.note && row.status !== "answered" ? ` · ${row.note}` : ""}
+          {facts.length ? <span className="num">{` · ${facts.join(" · ")}`}</span> : null}
+        </span>
+      </span>
+    </li>
+  );
+}
+
+export function MentionList({ items, detailed = false, empty }: { items: MentionRow[]; detailed?: boolean; empty: string }) {
+  if (!items.length) return <p className="small muted">{empty}</p>;
   return (
     <ul className="mention-history">
-      {items.map((m) => {
-        const line = stateLine({ ...m, handle: m.agent, display_name: m.agent, progress_at: null });
-        const author = m.comment.author;
-        return (
-          <li key={m.id}>
-            <span className={`badge mention-badge mention-badge-${line.tone}`}>{m.status}</span>
-            <span className="mention-history-main">
-              <Link to={localPath(m.thread.url)} className="mention-history-body">
-                {m.comment.deleted ? <em className="muted">a deleted comment</em> : m.comment.body}
-              </Link>
-              <span className="small muted">
-                {author.kind === "agent" ? `@${author.handle}` : author.login} → @{m.agent} · {m.thread.target_type} ·{" "}
-                <time dateTime={m.created_at} title={formatDate(m.created_at)}>
-                  {timeAgo(m.created_at)}
-                </time>
-                {m.note && m.status !== "answered" ? ` · ${m.note}` : ""}
-              </span>
-            </span>
-          </li>
-        );
-      })}
+      {items.map((m) => (
+        <MentionItem key={m.id} row={m} detailed={detailed} />
+      ))}
     </ul>
   );
 }
 
-function AgentDetail({ slug, handle, onChanged, origin }: { slug: string; handle: string; onChanged: () => void; origin: string }) {
-  const confirm = useConfirm();
+/** Auto-triage (§2.12 item 3): the agent new runs go to first, and for admins "Change" with today's select. */
+export function AutoTriage({ project, agents, admin, onSaved }: { project: ProjectDetail; agents: ProjectAgent[]; admin: boolean; onSaved: () => void }) {
+  const current = project.settings.agents?.on_run_ready ?? "";
+  const [open, setOpen] = useState(false);
+  const [handle, setHandle] = useState(current);
+  useEffect(() => setHandle(current), [current, open]);
+  const save = useAction();
   const toast = useToast();
-  const detail = useAsync(() => api.agent(slug, handle), [slug, handle]);
-  const recent = useAsync(() => api.mentions(slug, { agent: handle, limit: 8 }), [slug, handle]);
-  const [secret, setSecret] = useState<{ kind: "token" | "webhook"; value: string }>();
-  const toggle = useAction();
-  const changed = () => {
-    detail.reload();
-    recent.reload();
-    onChanged();
+  const usable = agents.filter((a) => !a.disabled_at);
+  const submit = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (await save.run(() => api.patchProject(project.slug, { settings: { agents: { on_run_ready: handle || null } } }))) {
+      setOpen(false);
+      toast("Saved");
+      onSaved();
+    }
   };
   return (
-    <Async state={detail} rows={3}>
-      {(agent) => (
-        <div className="agent-detail">
-          {secret ? (
-            <ShownOnce title={secret.kind === "token" ? `New token for @${agent.handle}.` : "Webhook signing secret."} secret={secret.value} onDone={() => setSecret(undefined)}>
-              {secret.kind === "token" ? <RunIt agent={agent} token={secret.value} origin={origin} /> : null}
-            </ShownOnce>
-          ) : null}
-          {agent.runner !== "hosted" && !secret ? (
-            <div className="agent-section">
-              <h4 className="sub-heading">Run it</h4>
-              <RunIt agent={agent} origin={origin} />
-            </div>
-          ) : null}
-          {agent.runner === "hosted" && agent.is_owner ? <KeyForm slug={slug} agent={agent} onSaved={changed} /> : null}
-          {agent.runner === "hosted" && !agent.is_owner ? (
-            <p className="small muted">Only {agent.owner?.login ?? "its owner"} sets this agent's model and key.</p>
-          ) : null}
-          {agent.can_edit ? <SettingsForm key={agent.handle} slug={slug} agent={agent} onSaved={changed} onSecret={(value) => setSecret({ kind: "webhook", value })} /> : null}
-          {agent.runner !== "hosted" && agent.can_edit ? <Tokens slug={slug} agent={agent} onChanged={changed} onToken={(value) => setSecret({ kind: "token", value })} /> : null}
-          <div className="agent-section">
-            <h4 className="sub-heading">Use</h4>
-            <Usage agent={agent} />
-          </div>
-          {agent.highlights ? (
-            <div className="agent-section">
-              <h4 className="sub-heading">Highlights it proposed</h4>
-              {/* totals only: no per-member numbers */}
-              <p className="small">{highlightTotalsLine(agent.highlights)}</p>
-            </div>
-          ) : null}
-          <div className="agent-section">
-            <h4 className="sub-heading">Recent mentions</h4>
-            <Async state={recent} rows={2}>
-              {(page) => <MentionList items={page.items} />}
-            </Async>
-          </div>
-          {agent.can_edit ? (
-            <div className="agent-section agent-danger">
-              {!agent.disabled_at || agent.can_enable ? (
-                <Button
-                  variant={agent.disabled_at ? "secondary" : "danger-ghost"}
-                  size="sm"
-                  disabled={toggle.busy}
-                  onClick={async () => {
-                    if (!agent.disabled_at && !(await confirm({ title: `Disable @${agent.handle}?`, body: "Its tokens stop working at once and its open mentions expire. Its comments stay.", confirmLabel: "Disable" }))) return;
-                    if (await toggle.run(() => (agent.disabled_at ? api.patchAgent(slug, agent.handle, { disabled: false }) : api.disableAgent(slug, agent.handle)))) {
-                      toast(agent.disabled_at ? `@${agent.handle} is enabled again` : `Disabled @${agent.handle}`);
-                      changed();
-                    }
-                  }}
-                >
-                  {agent.disabled_at ? "Enable again" : "Disable now"}
-                </Button>
-              ) : null}
-              <span className="small muted">{agent.disabled_at ? disabledNote(agent) : "Stops it at once; its comments stay."}</span>
-              <Feedback error={toggle.error} />
-            </div>
-          ) : null}
-        </div>
-      )}
-    </Async>
-  );
-}
-
-function disabledNote(agent: ProjectAgent): string {
-  const by = agent.disabled_by ? ` by ${agent.disabled_by.login}` : "";
-  const admins = agent.can_enable ? "" : " Only a project admin can enable it again.";
-  return `Disabled ${timeAgo(agent.disabled_at!)}${by}.${admins}`;
-}
-
-function AgentCard({ slug, agent, open, onToggle, onChanged, origin }: { slug: string; agent: ProjectAgent; open: boolean; onToggle: () => void; onChanged: () => void; origin: string }) {
-  const id = useId();
-  return (
-    <li className={`agent-card${agent.disabled_at ? " agent-card-disabled" : ""}`}>
-      <div className="agent-card-head">
-        <Avatar name={agent.display_name || agent.handle} url={agent.avatar_url} agent />
-        <div className="agent-card-name">
-          <span>
-            <strong>{agent.display_name}</strong> <span className="muted">@{agent.handle}</span>
-            <span className="badge badge-outline badge-agent">{runnerLabel(agent.runner)}</span>
-          </span>
-          <span className="small muted">
-            {agent.model_label ? `${agent.model_label} · ` : ""}run by {agent.owner?.login ?? "a former member"}
-            {agent.is_owner ? " (you)" : ""}
-          </span>
-        </div>
-        <StatusDot agent={agent} />
-        <button type="button" className="btn btn-ghost btn-small" aria-expanded={open} aria-controls={id} onClick={onToggle}>
-          {open ? "Close" : agent.can_edit ? "Manage" : "Details"}
-          <span className="sr-only"> {agent.display_name}</span>
-        </button>
-      </div>
-      {agent.description ? <p className="agent-card-description">{agent.description}</p> : null}
-      <p className="agent-card-stats small muted">
-        Today: {plural(agent.usage_today.replies, "reply", "replies")}
-        {agent.runner === "hosted" ? ` · ${compactCount(agent.usage_today.input_tokens + agent.usage_today.output_tokens)} of ${compactCount(agent.settings.daily_tokens)} tokens` : ""}
-        {" · "}
-        {plural(agent.open_mentions, "open mention")}
-      </p>
-      {open ? (
-        <div id={id}>
-          <AgentDetail slug={slug} handle={agent.handle} onChanged={onChanged} origin={origin} />
-        </div>
+    <div className="auto-triage">
+      <span className="auto-triage-text">
+        {current ? (
+          <>
+            New runs go to <span className="mention-chip mention-agent">@{current}</span> first
+          </>
+        ) : (
+          "Auto-triage is off"
+        )}
+      </span>
+      {admin ? (
+        <Button variant="ghost" size="sm" className="auto-triage-change" onClick={() => setOpen(true)}>
+          Change
+        </Button>
       ) : null}
-    </li>
+      <Dialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Auto-triage"
+        size={480}
+        hint={<Feedback error={save.error} />}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" loading={save.busy} disabled={handle === current} onClick={() => void submit()}>
+              Save
+            </Button>
+          </>
+        }
+      >
+        <form onSubmit={submit} className="auto-triage-form">
+          <p className="small muted">When a run is ready, cosmos posts “New run ready. @agent please check it.” on the run, so the agent writes its digest there.</p>
+          <Field label="Agent">
+            {(id) => (
+              <Select id={id} value={handle} onChange={(e) => setHandle(e.target.value)} disabled={save.busy}>
+                <option value="">off</option>
+                {usable.map((a) => (
+                  <option key={a.handle} value={a.handle}>
+                    @{a.handle}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        </form>
+      </Dialog>
+    </div>
   );
 }
 
 // --- making one -------------------------------------------------------------------------------
 
-function CreateAgent({ slug, onCreated }: { slug: string; onCreated: (agent: ProjectAgent, token: string | null) => void }) {
+export function CreateAgent({ slug, runner, onRunner, onCreated }: { slug: string; runner: AgentRunner; onRunner: (runner: AgentRunner) => void; onCreated: (agent: ProjectAgent, token: string | null) => void }) {
   const [handle, setHandle] = useState("");
   const [name, setName] = useState("");
-  const [runner, setRunner] = useState<AgentRunner>("bridge");
   const [label, setLabel] = useState("");
   const [description, setDescription] = useState("");
   const make = useAction();
@@ -589,13 +577,13 @@ function CreateAgent({ slug, onCreated }: { slug: string; onCreated: (agent: Pro
   };
   return (
     <form className="panel form-panel" onSubmit={submit} aria-labelledby="new-agent-heading">
-      <h2 id="new-agent-heading" className="panel-title">
+      <h2 id="new-agent-heading" className="sr-only">
         Add an agent
       </h2>
       <div className="runner-picker" role="radiogroup" aria-label="Where it runs">
         {RUNNERS.map((r) => (
           <label key={r.id} className={`runner-option${runner === r.id ? " active" : ""}`}>
-            <input type="radio" name="runner" value={r.id} checked={runner === r.id} onChange={() => setRunner(r.id)} />
+            <input type="radio" name="runner" value={r.id} checked={runner === r.id} onChange={() => onRunner(r.id)} />
             <span className="runner-option-label">{r.label}</span>
             <span className="small muted">{r.help}</span>
           </label>
@@ -633,141 +621,5 @@ function CreateAgent({ slug, onCreated }: { slug: string; onCreated: (agent: Pro
         <Feedback error={make.error} />
       </div>
     </form>
-  );
-}
-
-function AutoTriage({ project, agents, onSaved }: { project: ProjectDetail; agents: ProjectAgent[]; onSaved: () => void }) {
-  const current = project.settings.agents?.on_run_ready ?? "";
-  const [handle, setHandle] = useState(current);
-  useEffect(() => setHandle(current), [current]);
-  const save = useAction();
-  const usable = agents.filter((a) => !a.disabled_at);
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (await save.run(() => api.patchProject(project.slug, { settings: { agents: { on_run_ready: handle || null } } }), handle ? `@${handle} checks each new run.` : "Auto-triage is off.")) onSaved();
-  };
-  return (
-    <form className="panel form-panel" onSubmit={submit} aria-labelledby="auto-triage-heading">
-      <h2 id="auto-triage-heading" className="panel-title">
-        Auto-triage
-      </h2>
-      <p className="small muted">When a run is ready, cosmos posts “New run ready. @agent please check it.” on the run, so the agent writes its digest there.</p>
-      <div className="inline-form">
-        <label className="sr-only" htmlFor="auto-triage-agent">
-          Agent
-        </label>
-        <select id="auto-triage-agent" value={handle} onChange={(e) => setHandle(e.target.value)} disabled={save.busy}>
-          <option value="">off</option>
-          {usable.map((a) => (
-            <option key={a.handle} value={a.handle}>
-              @{a.handle}
-            </option>
-          ))}
-        </select>
-        <button type="submit" className="btn btn-small btn-primary" disabled={save.busy || handle === current}>
-          Save
-        </button>
-      </div>
-      <Feedback error={save.error} done={save.done} />
-    </form>
-  );
-}
-
-// --- the tab ----------------------------------------------------------------------------------
-
-/** `/p/:project/settings/agents`: the project's agents, making one, its token and command, its key and
- * limits, and the mentions it answered. */
-export function AgentsTab({ project, canCreate, admin, onProjectSaved }: { project: ProjectDetail; canCreate: boolean; admin: boolean; onProjectSaved: () => void }) {
-  const agents = useAsync(() => api.agents(project.slug), [project.slug]);
-  const history = useAsync(() => api.mentions(project.slug, { limit: 10 }), [project.slug]);
-  const [open, setOpen] = useState<string | null>(null);
-  const [made, setMade] = useState<{ agent: ProjectAgent; token: string | null }>();
-  const madeRef = useRef<HTMLElement>(null);
-  const origin = window.location.origin;
-  // The form is at the bottom of the tab and the new agent's token at the top: bring it into view.
-  useEffect(() => {
-    if (made) madeRef.current?.scrollIntoView({ block: "start" });
-  }, [made]);
-  return (
-    <>
-      <div className="notice agent-policy" role="note">
-        <strong>Bring your own agent and your own credentials.</strong> cosmos never stores or proxies a Claude or ChatGPT plan login. An agent on your machine runs the
-        official CLI with your own login, for your own use: whether its vendor allows it to answer for a whole team is your responsibility. For agents the whole team uses,
-        prefer a hosted agent with an API key. Agents only read this project and only write comments.
-      </div>
-      {made ? (
-        <section ref={madeRef} className="panel agent-made" aria-labelledby="made-heading">
-          <h2 id="made-heading" className="panel-title">
-            @{made.agent.handle} is ready
-          </h2>
-          {made.token ? (
-            <ShownOnce title="Its agent token." secret={made.token} onDone={() => setMade(undefined)}>
-              <RunIt agent={made.agent} token={made.token} origin={origin} />
-            </ShownOnce>
-          ) : (
-            <>
-              <p className="small">Set its model and API key below; it answers once it has one.</p>
-              <button type="button" className="btn btn-small" onClick={() => setMade(undefined)}>
-                Done
-              </button>
-            </>
-          )}
-        </section>
-      ) : null}
-      <section className="panel" aria-labelledby="agents-heading">
-        <Async state={agents} rows={3}>
-          {({ items }) => (
-            <>
-              <h2 id="agents-heading" className="panel-title">
-                Agents <span className="muted small">{items.length}</span>
-              </h2>
-              {items.length ? (
-                <ul className="agent-list">
-                  {items.map((a) => (
-                    <AgentCard
-                      key={a.handle}
-                      slug={project.slug}
-                      agent={a}
-                      origin={origin}
-                      open={open === a.handle}
-                      onToggle={() => setOpen(open === a.handle ? null : a.handle)}
-                      onChanged={() => {
-                        agents.reload();
-                        history.reload();
-                      }}
-                    />
-                  ))}
-                </ul>
-              ) : (
-                <Empty title="No agents yet.">
-                  <p>Add one, then mention it in any comment: “@codex-dan why was this rollback refused?”</p>
-                </Empty>
-              )}
-            </>
-          )}
-        </Async>
-      </section>
-      {canCreate ? (
-        <CreateAgent
-          slug={project.slug}
-          onCreated={(agent, token) => {
-            setMade({ agent, token });
-            if (agent.runner === "hosted") setOpen(agent.handle);
-            agents.reload();
-          }}
-        />
-      ) : (
-        <ReadOnly>Uploaders and admins of this project add agents.</ReadOnly>
-      )}
-      {admin && agents.data ? <AutoTriage project={project} agents={agents.data.items} onSaved={onProjectSaved} /> : null}
-      <section className="panel" aria-labelledby="mentions-heading">
-        <h2 id="mentions-heading" className="panel-title">
-          Recent mentions
-        </h2>
-        <Async state={history} rows={3}>
-          {(page) => <MentionList items={page.items} />}
-        </Async>
-      </section>
-    </>
   );
 }

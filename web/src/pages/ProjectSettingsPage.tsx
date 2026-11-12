@@ -16,7 +16,6 @@ import { CI_OPTIONS } from "../lib/github";
 import { normalizeTag } from "../lib/highlights";
 import { bytesToGb, gbToBytes, hasRole, isSiteAdmin, normalizeRepo, projectPath, roleIn, ROLES, runsPath } from "../lib/projects";
 import { SETTINGS_SECTIONS, settingsPath, settingsSections, settingsTab } from "../lib/shell";
-import { AgentsTab } from "./ProjectAgentsTab";
 import { HealthRulesTab } from "./settings/HealthRulesTab";
 import { SaveBar } from "./settings/SaveBar";
 
@@ -901,7 +900,6 @@ export function ProjectSettingsPage() {
                 {tab === "storage" ? <StorageTab project={p} onSaved={project.reload} /> : null}
                 {tab === "health" ? <HealthRulesTab project={p} admin={admin} /> : null}
                 {tab === "sharing" ? <SharingTab key={`${p.slug}-${version}`} project={p} admin={admin} onSaved={project.reload} onDiscard={discard} /> : null}
-                {tab === "agents" ? <AgentsTab project={p} canCreate={hasRole(p.role, "uploader")} admin={admin} onProjectSaved={project.reload} /> : null}
               </div>
             </>
           );
