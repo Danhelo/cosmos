@@ -271,8 +271,10 @@ def test_access_of_each_scope_and_the_veil(
         ("run", "nope"),
         ("sample", "999999"),
         ("sample", "x"),
+        ("sample", "9" * 30),  # past a bigint: 404, not a database error
         ("study", "nope"),
         ("ask", "999999"),
+        ("ask", "9" * 30),
     ):
         with pytest.raises(HTTPException) as refused:
             access(vera, scope)
@@ -300,6 +302,28 @@ def test_access_is_lost_when_the_session_ends(
         None,
         "the session ended",
     )
+
+
+def test_a_heartbeat_asks_has_seen_only_of_studies_not_seen_yet(
+    db: Session, settings: Settings, new_client: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch
+):
+    new_client("vera", "viewer")
+    drift, other = add_study(db, "drift"), add_study(db, "other")
+    db.commit()
+    session = db.scalar(select(WebSession))
+    assert session is not None
+    asked: list[int] = []
+
+    def has_seen(db: Session, user_id: int | None, study: Any) -> bool:
+        asked.append(study.id)
+        return False
+
+    monkeypatch.setattr(live_stream, "has_seen", has_seen)
+    access, _ = live_stream.still_open(
+        db, settings, session.id, [("project", "default")], frozenset({drift.id})
+    )
+    assert access is not None and access.seen == {drift.id}
+    assert asked == [other.id]
 
 
 def test_scopes_are_one_to_three():
@@ -466,6 +490,7 @@ def test_reading_a_stream_after_a_cursor(
     assert [e["seq"] for e in page["events"]] == [3, 4]
     assert viewer_client.get(url, params={"after": 5}).json()["events"] == []
     assert viewer_client.get(url, params={"limit": 501}).status_code == 422
+    assert viewer_client.get(url, params={"after": 2**63}).status_code == 422  # past a bigint
     # events below the floor were swept: the reader reloads
     db.execute(update(LiveStream).where(LiveStream.kind == "thread").values(floor=3))
     db.commit()

@@ -124,14 +124,18 @@ def parse_scopes(items: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
 
 
 def _number(value: str, what: str) -> int:
-    if not value.isascii() or not value.isdigit():
+    # ids are bigints: a longer number cannot name one (and would overflow the query)
+    if not value.isascii() or not value.isdigit() or len(value) > 18:
         raise HTTPException(404, f"{what} not found")
     return int(value)
 
 
-def access_for(db: Session, caller: Caller, scopes: list[tuple[str, str]]) -> Access:
+def access_for(
+    db: Session, caller: Caller, scopes: list[tuple[str, str]], seen: frozenset[int] = frozenset()
+) -> Access:
     """The access of a connection with these scopes: 404 for a scope the caller cannot open, as its own
-    endpoint answers."""
+    endpoint answers. `seen`: studies the connection already knows the member has seen (asked again only for
+    the others: until the connection ends, a study once seen stays seen)."""
     from cosmos.api.shapes import get_run, get_sample
     from cosmos.api.studies import get_study
 
@@ -173,15 +177,19 @@ def access_for(db: Session, caller: Caller, scopes: list[tuple[str, str]]) -> Ac
         samples=frozenset(found["sample"]),
         studies=frozenset(found["study"]),
         asks=frozenset(found["ask"]),
-        seen=frozenset(s.id for s in studies if has_seen(db, user.id, s)),
+        seen=frozenset(s.id for s in studies if s.id in seen or has_seen(db, user.id, s)),
     )
 
 
 def still_open(
-    db: Session, settings: Settings, session_id: str, scopes: list[tuple[str, str]]
+    db: Session,
+    settings: Settings,
+    session_id: str,
+    scopes: list[tuple[str, str]],
+    seen: frozenset[int] = frozenset(),
 ) -> tuple[Access | None, str]:
     """A connection's access again (at each heartbeat): None and the reason when its session ended or a scope
-    is out of reach now."""
+    is out of reach now. `seen` is what the connection's access already had."""
     web_session = db.get(WebSession, session_id)
     if web_session is None or web_session.expires_at <= utcnow():
         return None, "the session ended"
@@ -189,7 +197,7 @@ def still_open(
     if user is None or user.disabled:
         return None, "the session ended"
     try:
-        return access_for(db, load_caller(db, settings, user), scopes), ""
+        return access_for(db, load_caller(db, settings, user), scopes, seen), ""
     except HTTPException:
         return None, "access was lost"
 
@@ -319,7 +327,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        app.state.live_pump = None
+        if getattr(app.state, "live_pump", None) is pump:
+            app.state.live_pump = None
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task

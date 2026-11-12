@@ -48,13 +48,14 @@ async def live(request: Request) -> StreamingResponse:
                 raise HTTPException(403, "the live stream takes a browser session")
             return live_stream.access_for(db, load_caller(db, settings, ctx.user), scopes)
 
+    access = await anyio.to_thread.run_sync(authorize)
+    connection = live_stream.Connection(access)
+
     def recheck() -> tuple[live_stream.Access | None, str]:
         assert session_id is not None
         with sessions() as db:
-            return live_stream.still_open(db, settings, session_id, scopes)
+            return live_stream.still_open(db, settings, session_id, scopes, connection.access.seen)
 
-    access = await anyio.to_thread.run_sync(authorize)
-    connection = live_stream.Connection(access)
     return StreamingResponse(
         live_stream.events(pump, connection, lambda: anyio.to_thread.run_sync(recheck)),
         media_type="text/event-stream",
@@ -68,7 +69,7 @@ def read_stream(
     key: str,
     caller: CallerDep,
     db: DbSession,
-    after: Annotated[int, Query(ge=0)] = 0,
+    after: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
 ) -> dict:
     """A stream's events after `after`, oldest first: `{stream: {kind, key, seq}, events: [{seq, at, data}],
