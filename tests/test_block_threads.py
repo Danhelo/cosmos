@@ -248,6 +248,25 @@ def test_a_documents_blocks_are_read_once_for_all_its_threads(world: World, monk
         )
 
 
+def test_threads_of_several_documents_read_each_once(world: World, monkeypatch: pytest.MonkeyPatch):
+    """A session keeps only so many blocks: a list whose threads interleave several documents asks for their
+    places and labels document by document, so none is read again when the others push it out."""
+    pages = [make_page(world.uli, run=world.run) for _ in range(3)]
+    blocks = {page["id"]: blocks_of(world.uli, page["id"]) for page in pages}
+    for i in range(3):  # newest first interleaves the documents
+        for page in pages:
+            post(world.vera, f"page:{page['id']}#{blocks[page['id']][i]['id']}")
+    monkeypatch.setattr(threads, "MAX_KEPT_BLOCKS", len(blocks[pages[0]["id"]]))
+    reads: list[int] = []
+    read = threads._page_blocks
+    monkeypatch.setattr(threads, "_page_blocks", lambda db, page: reads.append(page.id) or read(db, page))
+    for scope in ({"run": world.run}, {"project": "default"}):
+        reads.clear()
+        items = world.vera.get("/api/threads", params=scope).json()["items"]
+        assert len(items) == 9 and sorted(reads) == sorted(blocks), (scope, reads)
+        assert all(t["label"].startswith("Notes · ") for t in items)
+
+
 def test_a_thread_carries_a_bounded_title_and_heading(world: World, db: Session):
     """An uploaded Markdown file makes its title and its headings as long as it likes, and a list of threads
     carries the title (in the label) and the heading (in the anchor) once for each thread."""

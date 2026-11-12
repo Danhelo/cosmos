@@ -385,21 +385,28 @@ def _place(row: Row, places: dict[str, tuple[str | None, int]]) -> tuple[Any, ..
     return (6,)
 
 
-def _blocks(db: Session, rows: list[Row]) -> dict[str, tuple[str | None, int]]:
-    """Each block thread's anchor now and place in its document (spec 16's `place_blocks`, once per
-    document). No block threads exist until spec 16's resolver is in."""
+def _blocks(
+    db: Session, rows: list[Row]
+) -> tuple[dict[str, tuple[str | None, int]], dict[str, tuple[str, str]]]:
+    """Each block thread's anchor now and place in its document (spec 16's `place_blocks`), and its URL and
+    label (`block_label`), asked document by document: a session keeps only so many blocks, so a list whose
+    threads interleave several large documents would read one again for each label asked out of turn. No block
+    threads exist until spec 16's resolver is in."""
     blocks = [r.target_id for r in rows if r.target_type == "block"]
     if not blocks:
-        return {}
-    from cosmos.reports import place_blocks  # spec 16 (16-E)
+        return {}, {}
+    from cosmos.reports import block_label, place_blocks  # spec 16 (16-E)
 
     by_doc: dict[str, list[str]] = {}
-    for target_id in blocks:
+    for target_id in dict.fromkeys(blocks):
         by_doc.setdefault(target_id.split("#", 1)[0], []).append(target_id)
     places: dict[str, tuple[str | None, int]] = {}
+    labels: dict[str, tuple[str, str]] = {}
     for doc, ids in by_doc.items():
         places.update(place_blocks(db, doc, ids))
-    return places
+        for target_id in ids:
+            labels[target_id] = block_label(db, target_id)
+    return places, labels
 
 
 def _anchors(db: Session, rows: list[Row]) -> dict[tuple[int, str, int], tuple[str | None, int | None]]:
@@ -538,7 +545,7 @@ def list_threads(
         ):
             open_mentions.setdefault(mention.comment_id, []).append((mention, agent))
 
-    places = _blocks(db, rows)
+    places, block_labels = _blocks(db, rows)
     anchors = _anchors(db, rows)
     projects = dict(
         db.execute(select(Project.id, Project.slug).where(Project.id.in_({r.project_id for r in rows}))).all()
@@ -589,9 +596,7 @@ def list_threads(
             if len(participants) == PARTICIPANTS:
                 break
         if row.target_type == "block":
-            from cosmos.reports import block_label  # spec 16 (16-E)
-
-            url, label = block_label(db, row.target_id)
+            url, label = block_labels[row.target_id]
         else:
             url = thread_url(settings, row.target_type, row.target_id)
             label = thread_label(row.target_type, row.target_id, study=study)
