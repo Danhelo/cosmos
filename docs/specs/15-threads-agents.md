@@ -1427,7 +1427,8 @@ block grammar.
 
 **Links** (`links.ts`, `safeHref(raw, origin) → {href, scope} | null`). Allowed: absolute `http:` and `https:`
 URLs without user info, parsed by `new URL`; in-app paths starting with a single `/` (not `//`, not `/\`) and
-`#fragment`s; an absolute URL whose origin equals `origin` becomes an in-app path. Refused, rendered as the
+`#fragment`s; an absolute URL whose origin equals `origin` becomes an in-app path, unless that path starts
+with `//` (it would read as another host's address), which is refused. Refused, rendered as the
 link's text alone: every other scheme (`javascript:`, `data:`, `vbscript:`, `file:`, `blob:`, `mailto:`,
 whatever the case, whitespace or control characters inside), protocol-relative `//`, a backslash anywhere
 before the path, relative paths without a leading slash, URLs over 2,000 characters. External links get
@@ -1441,7 +1442,8 @@ parameter are kept in the href.
 
 **Limits.** Input over 20,000 code points: the first 20,000 are parsed and the rest is one text paragraph
 (`truncated: true`). Containers nest at most 8 deep (lists 4, quotes 3); deeper markers are text. Tables: at
-most 30 columns and 500 rows; more become text rows. At most 10,000 nodes; past that the rest is text. NUL
+most 30 columns and 500 rows; more become text rows. At most 10,000 nodes; past that the rest is text. A
+table row and each cell without text count as nodes, so rows of empty cells meet the limit too. NUL
 becomes U+FFFD. Parsing is linear: no backtracking regular expressions; emphasis uses the delimiter-stack
 algorithm with the "openers bottom" optimisation; link brackets are matched with a bracket stack that gives up
 after 1,000 unmatched openers.

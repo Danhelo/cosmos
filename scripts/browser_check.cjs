@@ -11,9 +11,9 @@
 // route in light and dark at 1280x800 and at 390x844 (the project list, both projects, the project settings
 // tabs, the request page and /admin/projects among them), saves a screenshot of each, opens the project
 // switcher and switches projects at both widths, clicks through the branch tree, diff and audit links, opens a
-// v1 /samples/<id>#msg-3 link cold, comments on the rollback transcript (sample, branch, message) and jumps
+// v1 /samples/<id>#msg-3 link cold, threads on the rollback transcript in the Threads tab (sample, branch, message) and jumps
 // back to the message, checks the model chat interleaves the auditor events, opens a swarm sample and
-// switches agents, panels and store values, checks the phone samples grid, side blocks and comment sheet,
+// switches agents, panels and store values, checks the phone samples grid, side blocks and the threads sheet,
 // checks that no projects page scrolls sideways on a phone, has a newcomer without a project (who cannot
 // open the first project's runs) request one that the site admin approves on /admin/projects, checks run
 // health (the runs list's badges and filter, the run page's health panel and grid filter, a sample's health
@@ -24,9 +24,10 @@
 // connects an agent over OAuth (dynamic registration, a loopback redirect, PKCE: the consent page, Deny and
 // Allow, the token exchange, a comment posted over MCP that shows "via <app>" on the run page, revoking the
 // app on Connected apps cuts its token off), checks that the agent pages do not scroll sideways on a phone,
-// @-mentions an agent in each theme and width (the autocomplete, the chip, its progress line with a spinner
-// and its reply with the agent badge, played through the inbox API with the agent's token), opens the
-// project's Agents tab (the run command per CLI; adding and disabling an agent through the form), opens the
+// @-mentions an agent in the run's thread in each theme and width (the autocomplete, the chip, the turn's step
+// while its satellite works and its Markdown answer with its trace, played through the inbox API with the
+// agent's token), opens the Agents page and an agent's page (the run command per CLI; adding an agent on
+// /agents/new and switching it off; the old settings URL redirects), opens the
 // first-run setup page (/setup) as the site admin and signed out at every size, reads the guide (/guide,
 // /guide/agents: its screenshots by theme, the MCP URL, the Help menu's link and the welcome callout's
 // dismissal, in browser_checks/shell.cjs), ticks two cells of the Results tab into a check and a family at
@@ -453,7 +454,28 @@ async function makeAgent(context, ids) {
     headers: { Origin: BASE },
   });
   if (r.status() !== 201) throw new Error(`POST /api/projects/${ids.project}/agents -> ${r.status()}`);
-  return { handle, token: (await r.json()).token };
+  const token = (await r.json()).token;
+  // one answered turn with a step on the rollback sample's thread, so the tour has a trace to open (thread-agent)
+  const asked = await context.request.post(`${BASE}/api/comments`, {
+    data: { target_type: "sample", target_id: String(ids.rollSample), body: `@${handle} which branch did the auditor adopt?` },
+    headers: { Origin: BASE },
+  });
+  if (asked.status() !== 201) throw new Error(`POST /api/comments -> ${asked.status()}`);
+  const mention = (await asked.json()).mention_states[0].id;
+  const agent = await request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
+  try {
+    const steps = [{ key: "read-1", kind: "tool", label: "Read the branch tree", status: "done", input_tokens: 1200, output_tokens: 80 }];
+    for (const [url, data] of [
+      [`${BASE}/api/agent/mentions/${mention}/steps`, { steps }],
+      [`${BASE}/api/agent/mentions/${mention}/reply`, { body: "**branch-1**, after the rollback at r17.", via: "Claude Code" }],
+    ]) {
+      const done = await agent.post(url, { data });
+      if (!done.ok()) throw new Error(`POST ${url.slice(BASE.length)} -> ${done.status()}`);
+    }
+  } finally {
+    await agent.dispose();
+  }
+  return { handle, token };
 }
 
 /** A disabled agent of the first project, so its Agents tab shows a disabled card from the start (the contrast
@@ -470,26 +492,29 @@ async function disabledAgent(context, ids) {
   return handle;
 }
 
+/** How far the page scrolls sideways (0 when it does not; a vertical scrollbar makes the difference negative). */
 function sideways(page) {
-  return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  return page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
 }
 
-// Agents in threads on the run page: `@` completes the agent (with its badge and model label), the comment
-// shows the mention as a chip and "waiting for @agent"; then, playing the agent through the inbox API, its
-// progress line shows with a spinner, and its reply shows with the agent badge, "run by <owner>", "via" and
-// the mention answered.
+// Agents in threads on the run page (spec 15): the Threads tab's "New thread" opens the run's thread, `@`
+// completes the agent (with its badge and model label), the comment shows the mention as a chip and the turn
+// "Waiting for @agent"; then, playing the agent through the inbox API, its step shows on the turn while its
+// satellite works (no spinner), and its answer renders as Markdown in the turn with its trace, the runner in
+// the turn's head and no satellite left.
 async function agentThread(page, ids, timings, name) {
   const t0 = Date.now();
   const handle = ids.agentHandle;
   const agent = await request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${ids.agentToken}` } });
   try {
-    await page.goto(`${BASE}/runs/${ids.roll}`);
-    await settle(page, "main h1");
-    const panel = page.locator(`section[aria-labelledby='comments-${ids.roll}']`);
-    const box = panel.getByRole("combobox");
-    await box.scrollIntoViewIfNeeded();
+    await page.goto(`${BASE}/runs/${ids.roll}?panel=threads`);
+    await settle(page, ".threads-tab");
+    await page.locator(".threads-tab").getByRole("button", { name: "New thread" }).click();
+    const thread = page.locator(`.thread-view[data-target='run:${ids.roll}']`);
+    const box = thread.locator("form.composer textarea");
+    await box.waitFor({ timeout: 10000 });
     await box.click();
-    await box.pressSequentially(`@${handle.slice(0, 9)}`);
+    await box.pressSequentially(`@${handle.slice(0, -1)}`); // the agents of earlier runs share a prefix
     const option = page.locator(".mention-list [role=option]", { hasText: `@${handle}` });
     await option.waitFor({ timeout: 10000 });
     if (!(await option.locator(".badge-agent").count())) throw new Error("the agent's option has no agent badge");
@@ -497,41 +522,43 @@ async function agentThread(page, ids, timings, name) {
     if (await sideways(page)) throw new Error("the open @-list scrolls the page sideways");
     await page.screenshot({ animations: "disabled", path: path.join(OUT, `agent-autocomplete-${name}.png`) });
     await box.press("Enter");
-    const question = `what happened on branch-1? (${name})`;
+    const question = `what happened on branch-1? (${name}, ${handle})`;
     await box.pressSequentially(question);
     const typed = await box.inputValue();
     if (typed !== `@${handle} ${question}`) throw new Error(`the comment box reads ${JSON.stringify(typed)}`);
-    await panel.locator("button[type=submit]").click();
-    const comment = panel.locator(".comment", { hasText: question });
+    await thread.locator("form.composer button[type=submit][aria-label=Send]").click();
+    const comment = thread.locator(".comment", { hasText: question });
     await comment.waitFor({ timeout: 10000 });
     const chip = await comment.locator(".mention-chip.mention-agent").textContent();
     if (chip !== `@${handle}`) throw new Error(`the mention chip reads ${chip}`);
-    await comment.locator(".mention-state", { hasText: `waiting for @${handle}` }).waitFor({ timeout: 10000 });
+    const turn = thread.locator(".agent-turn").last();
+    await turn.locator(".mention-state", { hasText: `Waiting for @${handle}` }).waitFor({ timeout: 10000 });
 
     const inbox = await (await agent.get(`${BASE}/api/agent/inbox`)).json();
     const item = inbox.items.find((i) => i.comment.body.endsWith(question));
     if (!item) throw new Error("the mention is not in the agent's inbox");
-    const progress = "Reading branch-1 of the l1 sample";
-    let r = await agent.post(`${BASE}/api/agent/mentions/${item.id}/progress`, { data: { text: progress } });
-    if (!r.ok()) throw new Error(`POST progress -> ${r.status()}`);
-    await comment.locator(".mention-state", { hasText: progress }).waitFor({ timeout: 15000 });
-    if (!(await comment.locator(".mention-state .spinner").count())) throw new Error("no spinner while the agent works");
-    await comment.scrollIntoViewIfNeeded();
+    const label = `Reading branch-1 of the l1 sample (${name})`;
+    let r = await agent.post(`${BASE}/api/agent/mentions/${item.id}/steps`, { data: { steps: [{ key: "read-1", kind: "tool", label, status: "running" }] } });
+    if (!r.ok()) throw new Error(`POST steps -> ${r.status()}`);
+    await turn.getByText(label).first().waitFor({ timeout: 15000 });
+    await turn.locator(".satellite[data-state=working]").waitFor({ state: "attached", timeout: 10000 });
+    if (await page.locator(".agent-turn .spinner, .mention-state .spinner").count()) throw new Error("a spinner shows while the agent works");
+    await turn.scrollIntoViewIfNeeded();
     await page.screenshot({ animations: "disabled", path: path.join(OUT, `agent-progress-${name}.png`) });
 
-    const answer = `On branch-1 the reviewer blocks again (${name}): ${BASE}/samples/${ids.rollSample}?branch=branch-1`;
+    const answer = `On branch-1 the reviewer **blocks again** (${name}).\n\n- see ${BASE}/samples/${ids.rollSample}?branch=branch-1`;
     r = await agent.post(`${BASE}/api/agent/mentions/${item.id}/reply`, { data: { body: answer, via: "Claude Code" } });
     if (r.status() !== 201) throw new Error(`POST reply -> ${r.status()}`);
-    const reply = panel.locator(".comment.comment-agent", { hasText: `blocks again (${name})` });
+    const reply = turn.locator(".comment.comment-agent", { hasText: `(${name})` });
     await reply.waitFor({ timeout: 15000 });
-    const badge = await reply.locator(".badge-agent").textContent();
-    if (badge !== "agent") throw new Error(`the reply's badge reads ${badge}`);
-    const meta = await reply.locator(".comment-meta").textContent();
-    if (!meta.includes("Claude Code") || !meta.includes("run by daniel") || !meta.includes("in reply to daniel")) {
-      throw new Error(`the reply's meta line reads ${meta}`);
-    }
-    if (!(await reply.locator(".comment-via", { hasText: "via Claude Code" }).count())) throw new Error("the reply shows no runner");
-    await comment.locator(".mention-state", { hasText: `@${handle} answered` }).waitFor({ timeout: 10000 });
+    if ((await reply.locator("strong").first().textContent()) !== "blocks again") throw new Error("the answer's Markdown is not rendered");
+    const badge = await turn.locator(".agent-turn-head .badge-agent").textContent();
+    if (badge !== "agent") throw new Error(`the turn's badge reads ${badge}`);
+    const meta = await turn.locator(".agent-turn-head .comment-meta").textContent();
+    if (meta !== "Claude Code on your machine") throw new Error(`the turn's runner reads ${meta}`);
+    if ((await turn.textContent()).includes("in reply to")) throw new Error("the turn says in reply to the question just above it");
+    await turn.locator(".trace-toggle").waitFor({ timeout: 10000 });
+    await turn.locator(".satellite[data-state=working]").waitFor({ state: "detached", timeout: 10000 });
     if (await sideways(page)) throw new Error("the thread scrolls the page sideways");
     await reply.scrollIntoViewIfNeeded();
     await page.screenshot({ animations: "disabled", path: path.join(OUT, `agent-reply-${name}.png`) });
@@ -541,29 +568,33 @@ async function agentThread(page, ids, timings, name) {
   timings[`agentThread@${name}`] = Date.now() - t0;
 }
 
-// The project's Agents tab: the agent's card, its exact `cosmos agent run` command per CLI, its recent
-// mentions; at 1280 light, adding an agent through the form shows its token once with the command, and
-// Disable stops it.
+// The project's Agents page (spec 15): the agent's card; its own page with the exact `cosmos agent run` command
+// per CLI and its recent mentions; at 1280 light, adding an agent on /agents/new shows its token once with the
+// command, and its page's "Switch off" switches it off. The old settings URL redirects to the Agents page.
 async function agentsPage(page, ids, timings, name) {
   const t0 = Date.now();
   await page.goto(`${BASE}/p/${ids.project}/settings/agents`);
-  await settle(page, ".agent-list .agent-card");
+  await page.waitForURL(new RegExp(`/p/${ids.project}/agents$`), { timeout: 10000 });
+  await settle(page, ".agents-page .agent-list .agent-card");
   const card = page.locator(".agent-card", { hasText: `@${ids.agentHandle}` });
-  await card.getByRole("button", { name: "Manage" }).click();
-  const command = card.locator(".run-it .snippet-body");
+  await card.locator("a.agent-card-name").click();
+  await page.waitForURL(new RegExp(`/p/${ids.project}/agents/@?${ids.agentHandle}$`), { timeout: 10000 });
+  const command = page.locator(".agent-page .run-it .snippet-body");
   await command.waitFor({ timeout: 10000 });
   const text = await command.textContent();
   if (!text.includes(`cosmos agent run --agent ${ids.agentHandle} --url ${BASE} -- claude`) || !text.includes("export COSMOS_AGENT_TOKEN=<agent token>")) {
     throw new Error(`the run command reads ${text}`);
   }
-  await card.getByRole("radio", { name: "Codex" }).click();
+  await page.locator(".agent-page").getByRole("radio", { name: "Codex" }).click();
   if (!(await command.textContent()).includes(`--url ${BASE} -- codex`)) throw new Error("the Codex preset does not change the command");
-  await card.locator(".mention-history li").first().waitFor({ timeout: 10000 });
-  if (await sideways(page)) throw new Error("the Agents tab scrolls sideways");
+  await page.locator(".agent-page .mention-history li").first().waitFor({ timeout: 10000 });
+  if (await sideways(page)) throw new Error("the agent's page scrolls sideways");
   await page.screenshot({ animations: "disabled", path: path.join(OUT, `agents-page-${name}.png`), fullPage: true });
   if (name === "light-1280") {
     const handle = `ui-${Date.now() % 1000000}`;
+    await page.goto(`${BASE}/p/${ids.project}/agents/new?runner=bridge`);
     const form = page.locator("form[aria-labelledby=new-agent-heading]");
+    await form.waitFor({ timeout: 10000 });
     await form.locator("input[placeholder='codex-dan']").fill(handle);
     await form.getByRole("button", { name: "Add agent" }).click();
     const once = page.locator(".shown-once");
@@ -571,18 +602,16 @@ async function agentsPage(page, ids, timings, name) {
     const secret = await once.locator(".token-value code").textContent();
     if (!/^cosa_[a-z0-9]{8}_[a-z0-9]{32}$/.test(secret)) throw new Error("the new agent's token is not shown");
     if (!(await once.locator(".snippet-body").textContent()).includes(`--agent ${handle} `)) throw new Error("the new agent's command is not shown");
-    // The panel scrolls itself into view; the token (also in the command) is masked in the screenshot.
-    await page
-      .waitForFunction(() => document.querySelector(".shown-once").getBoundingClientRect().top < 400, null, { timeout: 5000 })
-      .catch(() => {
-        throw new Error("the new agent's token is out of view");
-      });
     await page.screenshot({ animations: "disabled", path: path.join(OUT, `agents-created-${name}.png`), mask: [once.locator(".token-value code"), once.locator(".snippet-body")] });
+    await page.goto(`${BASE}/p/${ids.project}/agents/${handle}`);
+    const agentPage = page.locator(".agent-page");
+    await agentPage.locator("summary", { hasText: "Switch off" }).click();
+    await agentPage.getByRole("button", { name: "Switch off", exact: true }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Switch off", exact: true }).click();
+    await agentPage.locator("summary", { hasText: "Switch on" }).waitFor({ timeout: 10000 });
+    await page.goto(`${BASE}/p/${ids.project}/agents`);
     const made = page.locator(".agent-card", { hasText: `@${handle}` });
-    await made.getByRole("button", { name: "Manage" }).click();
-    await made.getByRole("button", { name: "Disable now" }).click();
-    await page.locator("dialog[open]").getByRole("button", { name: "Disable", exact: true }).click();
-    await made.locator(".agent-status", { hasText: "disabled" }).waitFor({ timeout: 10000 });
+    await made.locator(".agent-status", { hasText: "Switched off" }).waitFor({ timeout: 10000 });
   }
   timings[`agentsPage@${name}`] = Date.now() - t0;
 }
@@ -641,7 +670,14 @@ function pages(ids) {
     ["search-events", `${p}/search?mode=events&op=rewrite_message`, "main table tbody tr"],
     ["inbox", "/inbox", "main h1"],
     ["notification-settings", "/settings/notifications", "table.prefs-table"],
-    ["project-agents", `${p}/settings/agents`, ".agent-list .agent-card"],
+    ["project-agents", `${p}/agents`, ".agents-page .agent-list .agent-card"],
+    ["project-agent", `${p}/agents/${ids.agentHandle}`, ".agent-page .run-it"],
+    ["project-agent-off", `${p}/agents/${ids.offAgent}`, ".agent-page"],
+    ["run-threads", `/runs/${ids.roll}?panel=threads`, ".threads-tab"],
+    ["sample-threads", `/samples/${s}?panel=threads`, ".threads-tab .thread-row"],
+    ["thread-agent", `/samples/${s}?panel=threads&thread=${encodeURIComponent(`sample:${s}`)}`, ".thread-view .agent-turn"],
+    ["run-ask", `/runs/${ids.roll}?panel=ask`, ".ask-tab"],
+    ["project-agent-new", `${p}/agents/new?runner=bridge`, "form[aria-labelledby=new-agent-heading]"],
     ["project-new", "/projects/new", "main h1"],
     ["admin-projects", "/admin/projects", "main h1"],
     ["tokens", "/settings/tokens", "main h1"],
@@ -796,7 +832,7 @@ async function switcher(page, ids, timings, name) {
 async function phoneProjects(page, ids) {
   const p = `/p/${ids.project}`;
   const setup = ids.installation ? [`/github/setup?installation_id=${ids.installation}`] : [];
-  for (const url of ["/", p, `${p}/settings`, `${p}/settings/repos`, `${p}/settings/members`, `${p}/settings/storage`, `${p}/settings/sharing`, `${p}/settings/agents`, "/projects/new", "/admin/projects", ...setup]) {
+  for (const url of ["/", p, `${p}/settings`, `${p}/settings/repos`, `${p}/settings/members`, `${p}/settings/storage`, `${p}/settings/sharing`, `${p}/agents`, `${p}/agents/new`, "/projects/new", "/admin/projects", ...setup]) {
     await page.goto(`${BASE}${url}`);
     await settle(page, "main h1, main .empty-title, main table");
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -1371,11 +1407,9 @@ async function proposalsFlow(page, ids, timings, name) {
   if (!(await record.locator(".badge", { hasText: "not right" }).count())) throw new Error("a rejected proposal is not marked not right");
   if (await record.getByRole("button", { name: /^(Confirm the highlight|Not right)/ }).count()) throw new Error("a rejected proposal still offers Confirm or Not right");
   // the agent's page: totals only
-  await page.goto(`${BASE}/p/${ids.project}/settings/agents`);
-  await settle(page, ".agent-list .agent-card");
-  const card = page.locator(".agent-card", { hasText: `@${ids.agentHandle}` });
-  await card.getByRole("button", { name: "Manage" }).click();
-  const totals = card.locator(".agent-section", { hasText: "Highlights it proposed" });
+  await page.goto(`${BASE}/p/${ids.project}/agents/${ids.agentHandle}`);
+  await settle(page, ".agent-page");
+  const totals = page.locator(".agent-page .agent-section", { hasText: "Highlights it proposed" });
   await totals.waitFor({ timeout: 10000 });
   if (!/confirmed [1-9]\d* · not right [1-9]\d* · median time to confirm \d/.test(await totals.textContent())) throw new Error(`the agent's totals read "${await totals.textContent()}"`);
   timings[`proposals@${name}`] = Date.now() - t0;
@@ -1851,58 +1885,52 @@ async function interactions(page, ids, timings) {
   timings.interactions = Date.now() - t0;
 }
 
-// The transcript's comment panel (wide screens): a sample, a branch and a message comment; the count on
-// the message's card; the panel's link back to the message, also from the other view.
+// The sample page's Threads tab (wide screens, spec 15): "New thread" on the sample and on the branch, a message
+// thread opened by its URL, the message's thread marker; the thread's link back to the message.
 async function comments(page, ids, timings) {
   const s = ids.rollSample;
   const t0 = Date.now();
   const stamp = `browser check ${new Date().toISOString().slice(11, 19)}`;
   const post = async (thread, body) => {
-    await thread.locator("textarea").fill(body);
-    await thread.locator("button[type=submit]").click();
+    await thread.locator("form.composer textarea").fill(body);
+    await thread.locator("form.composer button[type=submit][aria-label=Send]").click();
     await thread.locator(".comment", { hasText: body }).waitFor({ timeout: 10000 });
   };
 
-  await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
-  await settle(page, "#transcript-comments .thread");
-  const panel = page.locator("#transcript-comments");
-  for (const subject of ["the sample", "branch branch-1"]) {
-    const thread = panel.locator(`section[aria-label='Comments on ${subject}']`);
-    await thread.getByRole("button", { name: `Comment on ${subject}` }).click();
-    await post(thread, `${stamp}: on ${subject}`);
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1&panel=threads`);
+  await settle(page, ".threads-tab");
+  const tab = page.locator(".threads-tab");
+  for (const [item, key, row] of [["On this sample", `sample:${s}`, "this sample"], ["On branch-1", `branch:${s}:branch-1`, "branch-1"]]) {
+    await tab.locator(".thread-new summary").click(); // the sample passes two targets: a menu
+    await page.getByRole("menuitem", { name: item }).click();
+    const thread = page.locator(`.thread-view[data-target='${key}']`);
+    await thread.waitFor({ timeout: 10000 });
+    await post(thread, `${stamp}: ${item.toLowerCase()}`);
+    await thread.getByRole("button", { name: "All threads" }).click();
+    await tab.locator(".thread-row", { hasText: row }).first().waitFor({ timeout: 10000 });
   }
 
-  // The last channel post: its card's comment button opens its thread in the panel.
+  // The last channel post: its thread opens from the URL, and the message gets its marker once it has one.
   const card = page.locator(".vrow[id^=msg-]").last();
   const seq = Number((await card.getAttribute("id")).slice("msg-".length));
-  const count = card.locator(".msg-comments span");
-  const before = (await count.count()) ? Number(await count.textContent()) : 0;
-  await card.locator(".msg-comments").click();
-  await post(panel.locator(`section[aria-label='Comments on message #${seq}']`), `${stamp}: on message #${seq}`);
-  await page.waitForFunction(
-    ([sel, n]) => document.querySelector(sel)?.textContent === String(n),
-    [`#msg-${seq} .msg-comments span`, before + 1],
-    { timeout: 10000 },
-  );
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1&panel=threads&thread=${encodeURIComponent(`message:${s}:branch-1:${seq}`)}`);
+  const thread = page.locator(`.thread-view[data-target='message:${s}:branch-1:${seq}']`);
+  await thread.waitFor({ timeout: 10000 });
+  if (!(await thread.getAttribute("aria-label")).startsWith(`Thread on #${seq}`)) {
+    throw new Error(`the message thread is labelled ${await thread.getAttribute("aria-label")}`);
+  }
+  await post(thread, `${stamp}: on message #${seq}`);
+  await page.locator(`#msg-${seq} .msg-comments`).waitFor({ timeout: 10000 });
   await page.screenshot({ animations: "disabled", path: path.join(OUT, "transcript-comments-light-1280.png") });
 
-  // From the top of the page, the thread's #<seq> link scrolls to the message and focuses it.
+  // From the top of the page, the thread's link scrolls to the message and focuses it.
   await page.evaluate(() => window.scrollTo(0, 0));
-  await panel.getByRole("link", { name: `Go to message #${seq}` }).click();
-  await page.waitForURL(new RegExp(`#msg-${seq}$`), { timeout: 10000 });
+  await thread.locator(".thread-view-title a").click();
   await page.waitForFunction((n) => document.activeElement?.closest("[id^=msg-]")?.id === `msg-${n}`, seq, { timeout: 10000 });
   const box = await page.locator(`#msg-${seq}`).boundingBox();
   if (!box || box.y + box.height < 0 || box.y > page.viewportSize().height) {
     throw new Error(`jump to #${seq} left it off screen`);
   }
-
-  // In the model chat the channel post's thread says where it is, and its link switches view.
-  await page.goto(`${BASE}/samples/${s}?branch=branch-1&kind=chat`);
-  await settle(page, "#transcript-comments .thread");
-  await panel.getByText("in channel posts").first().waitFor({ timeout: 10000 });
-  await panel.getByRole("link", { name: `Go to message #${seq}` }).click();
-  await page.waitForURL(new RegExp(`kind=channel.*#msg-${seq}$`), { timeout: 10000 });
-  await page.waitForSelector(`#msg-${seq} .msg-highlight`, { timeout: 10000 });
   timings.comments = Date.now() - t0;
 }
 
@@ -2136,7 +2164,7 @@ async function judgeAuditFlow(page, ids, timings, name) {
     for (const word of ["board_workaround", "scripted", "post_judge", "outcome.uses", "openrouter", "gpt-4.1", "glm-5"]) {
       if (text.includes(word)) throw new Error(`the blind frame shows ${word}`);
     }
-    for (const masked of [".sample-head", ".outcome-strip", ".sample-rail", ".health-banner", ".comment-panel", ".hl-margin", ".panel-variant"]) {
+    for (const masked of [".sample-head", ".outcome-strip", ".sample-rail", ".health-banner", ".threads-tab", ".hl-margin", ".panel-variant"]) {
       if (await page.locator(masked).count()) throw new Error(`the blind frame shows ${masked}`);
     }
     if (/\/samples\/\d+/.test(await page.locator("main").innerHTML())) throw new Error("the blind frame links a sample by id");
@@ -2279,7 +2307,7 @@ async function healthPhone(page, ids) {
 }
 
 // Phones: the samples grid wraps scenario names between segments, never mid-word, and the page does not
-// scroll sideways; the transcript's comments open as a sheet, from the toolbar and from a message.
+// scroll sideways; the transcript's threads open in the panel's sheet (spec 15), the list and a message's thread.
 async function phone(page, ids, timings, name) {
   await page.goto(`${BASE}/runs/${ids.mock}`);
   await settle(page, ".grid-table");
@@ -2288,22 +2316,19 @@ async function phone(page, ids, timings, name) {
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (wide > 0) throw new Error(`run page scrolls sideways by ${wide}px`);
 
-  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1`);
-  await settle(page, "[id^=msg-]");
-  const sheet = page.locator("dialog.comment-sheet");
-  await page.getByRole("button", { name: /^Notes/ }).click();
-  await sheet.locator(".thread").first().waitFor({ timeout: 10000 });
+  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1&panel=threads`);
+  await settle(page, ".threads-tab .thread-row");
   await page.screenshot({ animations: "disabled", path: path.join(OUT, `transcript-comments-sheet-${name}.png`) });
   await page.keyboard.press("Escape");
-  await sheet.waitFor({ state: "hidden", timeout: 10000 });
+  await page.locator(".threads-tab").waitFor({ state: "hidden", timeout: 10000 });
 
   const card = page.locator(".vrow[id^=msg-]").first();
   const seq = Number((await card.getAttribute("id")).slice("msg-".length));
-  await card.locator(".msg-comments").click();
-  const thread = sheet.locator(`section[aria-label='Comments on message #${seq}']`);
-  await thread.locator("textarea").waitFor({ timeout: 10000 });
-  await sheet.getByRole("button", { name: "Close" }).click();
-  await sheet.waitFor({ state: "hidden", timeout: 10000 });
+  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1&panel=threads&thread=${encodeURIComponent(`message:${ids.rollSample}:branch-1:${seq}`)}`);
+  const thread = page.locator(`.thread-view[data-target='message:${ids.rollSample}:branch-1:${seq}']`);
+  await thread.locator("form.composer textarea").waitFor({ timeout: 10000 });
+  await page.getByRole("button", { name: "Close the panel" }).click();
+  await thread.waitFor({ state: "hidden", timeout: 10000 });
 
   // The swarm transcript's picker wraps instead of pushing the page sideways.
   await page.goto(`${BASE}/samples/${ids.swarmSample}`);
@@ -2395,9 +2420,9 @@ async function readingTools(page, ids, timings, name) {
     // the bar's Comment opens the range's thread in the panel; the panel lists it by its messages
     const subject = `messages #${from}–#${to}`;
     await page.locator(".range-bar").getByRole("button", { name: /^Comment/ }).click();
-    const thread = page.locator(`#transcript-comments section[aria-label='Comments on ${subject}']`);
-    await thread.locator("textarea").fill(`browser check: on ${subject}`);
-    await thread.locator("button[type=submit]").click();
+    const thread = page.locator(`.thread-view[data-target='range:${ids.rollSample}:branch-1:${from}-${to}']`);
+    await thread.locator("form.composer textarea").fill(`browser check: on ${subject}`);
+    await thread.locator("form.composer button[type=submit][aria-label=Send]").click();
     await thread.locator(".comment", { hasText: `on ${subject}` }).waitFor({ timeout: 10000 });
     await page.locator(".range-bar").getByRole("button", { name: /^Comments \(\d+\)/ }).waitFor({ timeout: 10000 });
     await page.screenshot({ animations: "disabled", path: path.join(OUT, `range-comment-${name}.png`) });
@@ -2459,7 +2484,7 @@ async function readingTools(page, ids, timings, name) {
     await page.waitForURL((url) => url.href !== before && /^#msg-\d+$/.test(url.hash), { timeout: 10000 });
     const focused = Number(new URL(page.url()).hash.slice("#msg-".length));
     await page.keyboard.press("c");
-    await page.locator(`#transcript-comments section[aria-label='Comments on message #${focused}'] textarea`).waitFor({ timeout: 10000 });
+    await page.locator(`.thread-view[data-target$=':${focused}'][data-target^='message:'] form.composer textarea`).waitFor({ timeout: 10000 });
 
     // / focuses the header's search; g i and g r leave for the run's interventions and the run
     await page.evaluate(() => document.activeElement?.blur());
