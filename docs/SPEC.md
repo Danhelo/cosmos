@@ -26,6 +26,7 @@ src/cosmos/
     load.py               # writes parse output into Postgres for one run (idempotent per run)
     study.py              # PURE: an L2 study's manifest entry and the audit run's study/*.json (v2)
   studies.py              # L2 studies: runs join their study; the study page's data (v2)
+  live_runs.py            # live runs: run keys, adoption, the stall and partial sweep (v2, spec 21)
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
   rescan.py               # `cosmos rescan`: stored runs scanned again with the current secret patterns (v2)
@@ -34,7 +35,7 @@ src/cosmos/
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
-             agents.py, results.py, studies.py, tags.py, judge_audits.py
+             agents.py, results.py, studies.py, tags.py, judge_audits.py, live_runs.py
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
                           # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
@@ -4152,7 +4153,7 @@ of spec 15) and `batch_stored(db, live_sample)` (the provisional parse).
 - `runs.live jsonb null` (null for a run that never streamed): `{opened_at, ended_at, end_state, last_event_at,
   samples_total, client: {inspect, plugin}, stream: "on"|"stalled"|"off", counts: {total, running, done, error,
   dropped}}` (times ISO 8601). `runs.partial bool default false`: closed by the sweep without its files.
-- `samples.live_state` enum `sample_live_state` (`running`, `done`, `error`, `dropped`) null: set while a sample
+- `samples.live_state` enum `sample_live_state` (`running`, `done`, `error`) null: set while a sample
   is provisional (21-B), null once the final parse has run.
 - `run_keys(id, run_id → runs on delete cascade, prefix text unique, key_hash text, created_at, expires_at
   null)`, index on `run_id`. A key is `cosk_<prefix 8>_<secret 32>` (lowercase letters and digits), stored as
