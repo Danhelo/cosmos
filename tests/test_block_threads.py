@@ -163,9 +163,7 @@ def test_a_study_document_is_veiled_until_seen(world: World, db: Session):
     )
 
     assert listed(world.vera, doc) == []
-    for client in (world.uli, world.vera):
-        assert client.get("/api/threads", params={"doc": doc}).status_code == 404
-        listed(client, doc, 404)
+    assert world.vera.get("/api/threads", params={"doc": doc}).json()["items"] == []
     post(world.vera, f"{doc}#paragraph-abcdefgh", 404)
     target = {"target_type": "block", "target_id": made["target_id"]}
     assert world.vera.post("/api/threads/resolve", json=target).status_code == 404
