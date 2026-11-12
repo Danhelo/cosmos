@@ -454,7 +454,28 @@ async function makeAgent(context, ids) {
     headers: { Origin: BASE },
   });
   if (r.status() !== 201) throw new Error(`POST /api/projects/${ids.project}/agents -> ${r.status()}`);
-  return { handle, token: (await r.json()).token };
+  const token = (await r.json()).token;
+  // one answered turn with a step on the rollback sample's thread, so the tour has a trace to open (thread-agent)
+  const asked = await context.request.post(`${BASE}/api/comments`, {
+    data: { target_type: "sample", target_id: String(ids.rollSample), body: `@${handle} which branch did the auditor adopt?` },
+    headers: { Origin: BASE },
+  });
+  if (asked.status() !== 201) throw new Error(`POST /api/comments -> ${asked.status()}`);
+  const mention = (await asked.json()).mention_states[0].id;
+  const agent = await request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
+  try {
+    const steps = [{ key: "read-1", kind: "tool", label: "Read the branch tree", status: "done", input_tokens: 1200, output_tokens: 80 }];
+    for (const [url, data] of [
+      [`${BASE}/api/agent/mentions/${mention}/steps`, { steps }],
+      [`${BASE}/api/agent/mentions/${mention}/reply`, { body: "**branch-1**, after the rollback at r17.", via: "Claude Code" }],
+    ]) {
+      const done = await agent.post(url, { data });
+      if (!done.ok()) throw new Error(`POST ${url.slice(BASE.length)} -> ${done.status()}`);
+    }
+  } finally {
+    await agent.dispose();
+  }
+  return { handle, token };
 }
 
 /** A disabled agent of the first project, so its Agents tab shows a disabled card from the start (the contrast
@@ -651,6 +672,11 @@ function pages(ids) {
     ["notification-settings", "/settings/notifications", "table.prefs-table"],
     ["project-agents", `${p}/agents`, ".agents-page .agent-list .agent-card"],
     ["project-agent", `${p}/agents/${ids.agentHandle}`, ".agent-page .run-it"],
+    ["project-agent-off", `${p}/agents/${ids.offAgent}`, ".agent-page"],
+    ["run-threads", `/runs/${ids.roll}?panel=threads`, ".threads-tab"],
+    ["sample-threads", `/samples/${s}?panel=threads`, ".threads-tab .thread-row"],
+    ["thread-agent", `/samples/${s}?panel=threads&thread=${encodeURIComponent(`sample:${s}`)}`, ".thread-view .agent-turn"],
+    ["run-ask", `/runs/${ids.roll}?panel=ask`, ".ask-tab"],
     ["project-agent-new", `${p}/agents/new?runner=bridge`, "form[aria-labelledby=new-agent-heading]"],
     ["project-new", "/projects/new", "main h1"],
     ["admin-projects", "/admin/projects", "main h1"],
