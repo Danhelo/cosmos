@@ -90,23 +90,41 @@ export function imagePlan(node: { alt: string; href: string }, image: Block["ima
 /** A span of the block that lies wholly inside a text node, cut out of its text (code points). */
 export type Piece<S> = { text: string } | { span: S; text: string };
 
+/** A block's spans in order of their start (a copy): what `cutSpans` reads. */
+export function orderSpans<S extends { start: number; end: number }>(spans: readonly S[]): S[] {
+  return [...spans].sort((a, b) => a.start - b.start);
+}
+
 /**
  * Cuts the text node `value`, which starts at code point `offset` of the block's source, at the spans that lie
- * wholly inside it. A span that crosses the node's edge stays text. Null when no span falls inside.
+ * wholly inside it. A span that crosses the node's edge stays text. Null when no span falls inside. `spans` are in
+ * order of their start (`orderSpans`): a node looks only at those that start inside it, so a block with many
+ * nodes and many spans is read once, not once for each node.
  */
 export function cutSpans<S extends { start: number; end: number }>(value: string, offset: number, spans: readonly S[]): Piece<S>[] | null {
+  // the first span that starts at or after the node's start
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (spans[mid]!.start < offset) lo = mid + 1;
+    else hi = mid;
+  }
+  // a node holds at least as many UTF-16 units as code points: no span to look at, no text to count
+  if (lo === spans.length || spans[lo]!.start >= offset + value.length) return null;
   const chars = Array.from(value);
   const end = offset + chars.length;
-  const inside = spans.filter((s) => s.start >= offset && s.end <= end && s.end > s.start).sort((a, b) => a.start - b.start);
-  if (!inside.length) return null;
   const out: Piece<S>[] = [];
   let at = offset;
-  for (const s of inside) {
+  for (let i = lo; i < spans.length && spans[i]!.start < end; i++) {
+    const s = spans[i]!;
+    if (s.end > end || s.end <= s.start) continue;
     if (s.start < at) continue; // overlapping spans: the first wins
     if (s.start > at) out.push({ text: chars.slice(at - offset, s.start - offset).join("") });
     out.push({ span: s, text: chars.slice(s.start - offset, s.end - offset).join("") });
     at = s.end;
   }
+  if (!out.length) return null;
   if (at < end) out.push({ text: chars.slice(at - offset).join("") });
   return out;
 }
@@ -219,6 +237,34 @@ export function blockNotes(block: Pick<Block, "kind" | "checks" | "figure" | "th
   }
   if (block.threads.total > 0) notes.push({ key: "t", tone: "muted", lines: [{ text: threadNote(block.threads.total, block.kind), select: true }] });
   return notes;
+}
+
+const isDigit = (code: number) => code >= 0x30 && code <= 0x39;
+
+/**
+ * A note line cut at its counted figures (`15/20`), which the margin sets in mono: text and figures in turn, the
+ * figures at the odd places. Read by hand, once: a line names agents and variants as they were uploaded, and a
+ * pattern would read a long name of digits again from each of its digits.
+ */
+export function figureParts(text: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  let i = 0;
+  while (i < text.length) {
+    if (!isDigit(text.charCodeAt(i))) {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i < text.length && isDigit(text.charCodeAt(i))) i++;
+    if (text[i] !== "/" || !isDigit(text.charCodeAt(i + 1))) continue;
+    i++;
+    while (i < text.length && isDigit(text.charCodeAt(i))) i++;
+    out.push(text.slice(from, start), text.slice(start, i));
+    from = i;
+  }
+  out.push(text.slice(from));
+  return out;
 }
 
 /** At most four notes show; the rest go behind `{n} more checks`. */
