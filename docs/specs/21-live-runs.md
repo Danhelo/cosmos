@@ -222,7 +222,8 @@ As built (21-B), where this section left a choice open:
 - **Health** is not computed for provisional samples; results read their rows; the study link waits for the
   final parse.
 - **Anchors (§5.4)** are refused while `live_state` is set and the run is not `ready`, which covers message and
-  range threads, message tags and highlights. A run closed as partial opens them (its rows are not rebuilt).
+  range threads, message tags and highlights, imported annotation records included. A run closed as partial
+  opens them (its rows are not rebuilt).
 
 ### 5.2 The end of a run
 

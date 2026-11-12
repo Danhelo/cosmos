@@ -4358,7 +4358,8 @@ on it, and `forget_events` clears `live_state`.
 - **Anchors** (spec 21 §5.4): `POST /api/comments` on a `message` or `range` target, `POST /api/tags` on a
   `message` and `POST /api/highlights` (and the MCP tools that do the same) answer 409 ("… opens after the
   sample ends; comment on the sample for now") while the sample's `live_state` is set and its run is not
-  `ready`. Threads on the run, the sample and a branch work from the first event. A run closed as partial
+  `ready`; `POST /api/runs/{slug}/annotations` reports a comment or tag record on a message of such a sample
+  as a problem with the same reason. Threads on the run, the sample and a branch work from the first event. A run closed as partial
   (`ready`) opens them: its rows are no longer rebuilt.
 
 ### Cost

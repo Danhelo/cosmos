@@ -718,11 +718,32 @@ def test_message_anchors_wait_for_the_end(
         == 201
     )
 
+    # nor through an import of annotation records (comments and tags alike)
+    target = {
+        "type": "message",
+        "scenario": sample.scenario,
+        "condition": sample.condition,
+        "epoch": sample.epoch,
+        "branch": "branch-0",
+        "seq": 1,
+    }
+    records = [
+        {"id": "c-1", "kind": "comment", "target": target, "body": "imported", "author": "someone"},
+        {"id": "t-1", "kind": "tag", "target": target, "tags": ["x"], "author": "someone"},
+    ]
+    imported = uploader_client.post(f"/api/runs/{slug}/annotations", json={"records": records}).json()
+    assert imported["created"] == 0
+    assert [p["id"] for p in imported["problems"]] == ["c-1", "t-1"]
+    assert all("after the sample ends" in p["reason"] for p in imported["problems"])
+    assert db.scalar(select(func.count()).where(Comment.target_type == "message")) == 0
+
     db.execute(
         update(Run).where(Run.slug == slug).values(status="ready")
     )  # a partial run: closed, its rows kept
     db.commit()
     assert comment("message", f"{sid}:branch-0:1").status_code == 201
+    imported = uploader_client.post(f"/api/runs/{slug}/annotations", json={"records": records}).json()
+    assert (imported["created"], imported["problems"]) == (2, [])
 
 
 # --- (g) R15: members only, on every path -------------------------------------------------------

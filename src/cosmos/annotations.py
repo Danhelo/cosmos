@@ -12,7 +12,8 @@ L2 keeps its comments and tags next to its logs (`annotations.jsonl`, L2 spec §
 - A sample is found inside the run by `variant` and `epoch` (the L2 variant id: the results row's
   `variant_id`, the `l2.variant_id` facet, or the `<base>--<variant>` scenario) or by `scenario`, `condition`
   and `epoch`; then the branch by its key and the message by its `seq`. A record whose target is not found
-  (or matches several samples) is reported back with the reason, and the rest are kept.
+  (or matches several samples) is reported back with the reason, and the rest are kept. So is one on a
+  message of a live sample (docs/specs/21-live-runs.md §5.4: its message numbers are provisional).
 - `id` is the record's own id: a record imported into the run before (`annotation_imports`) is unchanged,
   whatever it says now, also when two imports of it run at the same time (the second one's insert conflicts
   and counts it unchanged).
@@ -38,6 +39,7 @@ from sqlalchemy.orm import Session
 
 from cosmos import tags as tag_service
 from cosmos.api.comments import comment_text
+from cosmos.api.shapes import refuse_live_anchor
 from cosmos.config import Settings
 from cosmos.models import Agent, AnnotationImport, Branch, Comment, Message, Run, Sample, User
 from cosmos.projects import Caller
@@ -133,6 +135,7 @@ def resolve(db: Session, run: Run, samples: list[Sample], target: Target) -> tup
         return "branch", f"{sample.id}:{branch}"
     if target.seq is None:
         raise Unresolved("a message target needs its seq")
+    refuse_live_anchor(sample, run, "a message thread or tag")  # spec 21 §5.4, as for a new comment or tag
     if not sample.compacted:  # a compacted sample's messages are not in the database to check
         there = db.scalar(
             select(func.count())
