@@ -225,7 +225,12 @@
   border-style: dashed;
   border-color: var(--fg-muted);
 }
+/* its pieces wrap like the dots, so a second line sits on the dots' second line */
 .evidence-count {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-8);
   justify-self: end;
   font-size: var(--text-13);
   color: var(--fg-muted);
