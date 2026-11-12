@@ -572,3 +572,98 @@ def test_asks_about_a_study_wait_until_it_is_seen(team: Team):
         for a in team.vera.get("/api/asks?project=default").json()["items"]
     }
     assert labels == {"project": "this project", "study": "drift", "claim": "claim 1"}
+
+
+PAGE = "# Notes\n\nThe first finding holds for every agent.\n\nA second paragraph here."
+
+
+def page_blocks(team: Team, client: TestClient | None = None, **target: str) -> tuple[int, list[str]]:
+    """A page (on the run, unless a target is given) and its blocks' anchors."""
+    made = (client or team.uli).post(
+        "/api/pages", json={"title": "Notes", "body": PAGE, **(target or {"run": team.run})}
+    )
+    assert made.status_code == 201, made.text
+    page_id = made.json()["id"]
+    blocks = team.uli.get(f"/api/pages/{page_id}").json()["doc"]["blocks"]
+    return page_id, [b["id"] for b in blocks]
+
+
+def answered(team: Team, agent: TestClient, body: str = "Is this run fine?") -> int:
+    ask_id = started(team, body)["ask"]["id"]
+    answer(team, agent)
+    return ask_id
+
+
+def test_an_ask_about_a_block(team: Team):
+    agent = runner(team)
+    page_id, blocks = page_blocks(team)
+    target_id = f"page:{page_id}#{blocks[1]}"
+    made = ask(team, context_type="block", context_id=target_id, context_url=f"/pages/{page_id}")
+    assert made.status_code == 201, made.text
+    assert made.json()["ask"]["context"]["type"] == "block"
+    (item,) = agent.get("/api/agent/inbox").json()["items"]
+    assert item["ask"]["context"]["type"] == "block" and item["ask"]["context"]["id"] == target_id
+    assert (item["run"], item["sample"]) == (None, None)
+    for bad in (f"page:{page_id}#paragraph-zzzzzzzz", f"page:{page_id + 1000}#{blocks[1]}"):
+        refused = ask(team, context_type="block", context_id=bad, context_url="/")
+        assert refused.status_code in (404, 422), (bad, refused.text)
+    # a block of a study's page: the asker who has not seen the study hears it is veiled
+    study = add_study(team.db, "drift")
+    add_audit(team.db, study, claims=1)
+    assert team.uli.post(f"/api/studies/{study.slug}/reveal").status_code == 200
+    study_page, study_blocks = page_blocks(team, study=study.slug)
+    on_study = {"context_type": "block", "context_id": f"page:{study_page}#{study_blocks[1]}"}
+    veiled = ask(team, context_url=f"/studies/{study.slug}", **on_study)
+    assert veiled.status_code == 409
+    assert veiled.json() == {"detail": "shown after you see the study", "reason": "veiled"}
+    assert team.vera.post(f"/api/studies/{study.slug}/reveal").status_code == 200
+    answer(team, agent)
+    assert ask(team, context_url=f"/studies/{study.slug}", **on_study).status_code == 201
+
+
+def test_moving_into_a_block_thread_anchors_it(team: Team, monkeypatch: pytest.MonkeyPatch):
+    """A moved ask's thread is a block thread like any other: anchored by the server, so it re-attaches after
+    an edit, never on a deleted page, and counted against the document's bound."""
+    from cosmos.reports import threads as doc_threads
+
+    agent = runner(team)
+    page_id, blocks = page_blocks(team)
+    doc = f"page:{page_id}"
+    ask_id = answered(team, agent)
+    moved = team.vera.post(
+        f"/api/asks/{ask_id}/move", json={"target_type": "block", "target_id": f"{doc}#{blocks[1]}"}
+    )
+    assert moved.status_code == 200, moved.text
+    team.db.expire_all()
+    anchors = [c.anchor for c in team.db.scalars(select(Comment).where(Comment.ask_id == ask_id))]
+    assert len(anchors) == 2 and all(a is not None and a["key"] == blocks[1] for a in anchors)
+    edited = PAGE.replace("every agent.", "every agent we read.")
+    assert team.uli.patch(f"/api/pages/{page_id}", json={"body": edited}).status_code == 200
+    now = team.uli.get(f"/api/pages/{page_id}").json()["doc"]["blocks"]
+    assert now[1]["id"] != blocks[1]
+    listed = team.vera.get("/api/comments", params={"doc": doc}).json()["items"]
+    assert [c["block"] for c in listed] == [now[1]["id"]] * 2
+
+    # the bound counts it: one thread more is refused, and the ask stays where it was
+    monkeypatch.setattr(doc_threads, "MAX_DOC_THREADS", 1)
+    second = answered(team, agent, "And the second paragraph?")
+    over = team.vera.post(
+        f"/api/asks/{second}/move", json={"target_type": "block", "target_id": f"{doc}#{now[2]['id']}"}
+    )
+    assert over.status_code == 422 and over.json()["detail"] == "this document already has 1 threads"
+    team.db.expire_all()
+    row = team.db.get(Ask, second)
+    assert row is not None and row.moved_at is None
+    assert {c.target_type for c in team.db.scalars(select(Comment).where(Comment.ask_id == second))} == {
+        "ask"
+    }
+
+    # a deleted page takes no thread
+    monkeypatch.setattr(doc_threads, "MAX_DOC_THREADS", 500)
+    other, other_blocks = page_blocks(team)
+    assert team.pat.delete(f"/api/pages/{other}").status_code == 204
+    gone = team.vera.post(
+        f"/api/asks/{second}/move",
+        json={"target_type": "block", "target_id": f"page:{other}#{other_blocks[1]}"},
+    )
+    assert gone.status_code == 422 and gone.json()["detail"] == "the page was deleted"

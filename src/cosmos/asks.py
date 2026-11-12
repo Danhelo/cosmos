@@ -447,8 +447,10 @@ def move(
     """Publish the ask in a thread of its project the asker may comment on: every comment of it takes the
     thread's target, run and study, in one transaction; the thread reopens if it was resolved and its
     stream hears of each moved comment. The mentions in the moved bodies stay text; their steps and states
-    come along. 409 while its agent is at work and once moved. Commits; returns `{thread}`."""
-    from cosmos.api.comments import ASK_REFUSED, resolve_target
+    come along. A block thread takes its anchor as a new block comment does (spec 16 §4.7: 422 on a deleted
+    page, an unknown block, or a document at its bound of threads). 409 while its agent is at work and once
+    moved. Commits; returns `{thread}`."""
+    from cosmos.api.comments import ASK_REFUSED, _block_anchor, resolve_target
 
     ask = own(db, caller, ask_id, lock=True)
     may_ask(caller)
@@ -463,6 +465,7 @@ def move(
     target = resolve_target(db, target_type, target_id.strip(), caller)
     if target.project_id != ask.project_id:
         raise HTTPException(404, "thread not found")
+    anchor = _block_anchor(db, target_type, target.id)
     run_id = target.run.id if target.run is not None else None
     study_id = target.study.id if target.study is not None else None
     moved = list(
@@ -473,6 +476,7 @@ def move(
     for comment in moved:
         comment.target_type, comment.target_id = target_type, target.id
         comment.run_id, comment.study_id = run_id, study_id
+        comment.anchor = anchor
     now = utcnow()
     ask.moved_at, ask.moved_target_type, ask.moved_target_id = now, target_type, target.id
     ask.updated_at = now

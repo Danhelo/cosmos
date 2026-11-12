@@ -325,3 +325,77 @@ def test_a_page_on_the_study_is_veiled_until_seen(
     assert vera.post(f"/api/studies/{slug}/reveal").status_code == 200
     assert veiled_study(db, caller, page=Page(study_id=study.id)) is None
     assert veiled_study(db, caller, run=run, path="writeup.md") is None
+
+
+def test_every_count_and_level_leaves_out_the_held_back_warnings(
+    uploader_client, upload_run, engine, settings, db, tmp_path, new_client
+):
+    """When the claim row warning is an audit run's only warning, nothing a member who has not seen the study
+    reads tells that it is there: not the run page's health level, not the runs list or its health filter,
+    Home's rows or the sidebar's pinned runs. Those who have seen it, and share links, get it all."""
+    slug, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    run = db.scalar(select(Run).where(Run.slug == audit))
+    held = [w for w in run.summary["warnings"] if "overturned" in w]
+    assert len(held) == 1
+    summary = {**run.summary, "warnings": held, "warning_count": 1}
+    samples = sum((run.health.get("samples") or {}).values())
+    health = {
+        **run.health,
+        "level": "notice",
+        "samples": {"clean": samples, "notice": 0, "dirty": 0},
+        "flags": {},
+        "severity": {"parse_warning": "notice"},
+        "warnings": 1,
+    }
+    db.execute(update(Run).where(Run.id == run.id).values(summary=summary, health=health, pinned=True))
+    db.commit()
+    vera = new_client("vera", role="viewer")
+
+    def seen_by(client, prefix: str = "/api") -> list[tuple]:
+        detail = client.get(f"{prefix}/runs/{audit}").json()
+        out = [("detail", detail["warning_count"], detail["health"]["level"], detail["health"]["warnings"])]
+        if prefix != "/api":
+            return out
+        listed = next(r for r in client.get("/api/runs", params={"q": audit}).json()["items"])
+        home = next(r for r in client.get("/api/projects/default/home").json()["runs"] if r["slug"] == audit)
+        pinned = next(
+            r for r in client.get("/api/projects/default/shell").json()["pinned"] if r["slug"] == audit
+        )
+        found = [
+            level
+            for level in ("clean", "notice")
+            if any(
+                r["slug"] == audit for r in client.get("/api/runs", params={"health": level}).json()["items"]
+            )
+        ]
+        return out + [
+            ("list", listed["warning_count"], listed["health"]["level"]),
+            ("filter", *found),
+            ("home", home["warning_count"], home["health"]["level"]),
+            ("pinned", pinned["level"]),
+        ]
+
+    hidden = [
+        ("detail", 0, "clean", 0),
+        ("list", 0, "clean"),
+        ("filter", "clean"),
+        ("home", 0, "clean"),
+        ("pinned", "clean"),
+    ]
+    shown = [
+        ("detail", 1, "notice", 1),
+        ("list", 1, "notice"),
+        ("filter", "notice"),
+        ("home", 1, "notice"),
+        ("pinned", "notice"),
+    ]
+    assert seen_by(vera) == hidden
+    assert vera.post(f"/api/studies/{slug}/reveal").status_code == 200
+    assert seen_by(vera) == shown
+
+    admin = new_client("adam", role="admin", project="default")
+    on = admin.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
+    assert on.status_code == 200
+    made = uploader_client.post("/api/share-links", json={"target_type": "run", "target_id": audit})
+    assert made.status_code == 201, made.text
+    assert seen_by(new_client(), f"/api/shared/{made.json()['token']}") == shown[:1]

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import posixpath
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -57,7 +58,7 @@ KEY_PATTERN = r"^[A-Za-z0-9._:-]{1,64}$"
 OWN_KEYS = "cosmos-"
 """The prefix of the keys of the steps cosmos writes itself (its reads and writes, progress notes): a runner's
 key may not start with it, so it can neither take nor change one of them."""
-WRITE_TOOLS = ("post_comment", "add_highlight", "tag", "untag")
+WRITE_TOOLS = ("post_comment", "add_highlight", "tag", "untag", "add_page", "update_page")
 READS = ("runs", "samples", "branches", "messages", "studies", "claims", "highlights", "comments", "searches")
 READ_TYPES = {
     "run": "runs",
@@ -612,6 +613,28 @@ def target_of(
             return None
         comment = result.get("comment") if isinstance(result.get("comment"), dict) else result
         return {"type": kind, "id": ident, "label": "comment", "url": comment.get("url")}
+    if name == "list_reports":
+        if arguments.get("run") not in (None, ""):
+            return _run(settings, arguments.get("run"))
+        slug = arguments.get("study")
+        if not isinstance(slug, str) or not slug:
+            return None
+        return {"type": "study", "id": slug, "label": slug, "url": _study_url(settings, slug)}
+    if name == "get_report":
+        slug, path = arguments.get("run"), result.get("path")
+        if not isinstance(slug, str) or not slug or not isinstance(path, str):
+            return None
+        return {"type": "run", "id": slug, "label": posixpath.basename(path), "url": result.get("url")}
+    if name == "get_writeup":
+        slug = arguments.get("study")
+        if not isinstance(slug, str) or not slug:
+            return None
+        return {"type": "study", "id": slug, "label": "Write-up", "url": result.get("url")}
+    if name in ("add_page", "update_page"):
+        ident = _int(result.get("id"))
+        if ident is None:
+            return None
+        return {"type": "page", "id": str(ident), "label": "page", "url": result.get("url")}
     if name in ("tag", "untag"):
         target = arguments.get("target")
         if not isinstance(target, dict) or not isinstance(target.get("type"), str):
