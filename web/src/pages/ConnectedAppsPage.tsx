@@ -126,8 +126,8 @@ export function ConnectedAppsPage() {
               </div>
             ) : (
               <EmptyState
-                icon="link"
-                title="No connected apps."
+                drawing="first"
+                title="No connected apps"
                 action={
                   <ButtonLink to="/settings/agents/connect" size="sm" icon="plus">
                     Connect an app

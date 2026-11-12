@@ -10,6 +10,9 @@ import { loadLastProject, pickProject, projectFromPath, projectPath, roleIn, run
 import { AdminFeedbackPage } from "./pages/AdminFeedbackPage";
 import { AdminPage, AdminUsersPage } from "./pages/AdminPage";
 import { AdminProjectsPage } from "./pages/AdminProjectsPage";
+import { AddAgentPage } from "./pages/agents/AddAgentPage";
+import { AgentPage } from "./pages/agents/AgentPage";
+import { AgentsPage } from "./pages/agents/AgentsPage";
 import { ConnectAgentPage } from "./pages/ConnectAgentPage";
 import { ConnectedAppsPage } from "./pages/ConnectedAppsPage";
 import { ConsentPage } from "./pages/ConsentPage";
@@ -99,10 +102,10 @@ function ToCurrentProject({ page }: { page: "interventions" | "search" | "highli
   return <Navigate to={projectPath(slug, `/${page}${location.search}`)} replace />;
 }
 
-/** `/p/:project/agents` until the Agents pages land (spec 15): the project's agent settings. */
-function ToAgentSettings() {
+/** `/p/:project/settings/agents`, the agents' old place: the Agents page (spec 15 §5.2). */
+function ToAgents() {
   const { project = "" } = useParams();
-  return <Navigate to={projectPath(project, "/settings/agents")} replace />;
+  return <Navigate to={projectPath(project, "/agents")} replace />;
 }
 
 /** `/setup` stands alone: it works before anyone can sign in, so it never asks for `/api/me` (whose 401
@@ -137,7 +140,10 @@ function SignedInApp() {
                 <Route index element={<ProjectHome />} />
                 <Route path="runs" element={<RunsPage />} />
                 <Route path="studies" element={<StudiesPage />} />
-                <Route path="agents" element={<ToAgentSettings />} />
+                <Route path="agents" element={<AgentsPage />} />
+                <Route path="agents/new" element={<AddAgentPage />} />
+                <Route path="agents/:handle" element={<AgentPage />} />
+                <Route path="settings/agents" element={<ToAgents />} />
                 <Route path="interventions" element={<InterventionsPage />} />
                 <Route path="search" element={<SearchPage />} />
                 <Route path="highlights" element={<HighlightsPage />} />

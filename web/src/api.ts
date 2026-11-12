@@ -1625,9 +1625,10 @@ export interface MentionRow {
   created_at: string;
   delivered_at: string | null;
   answer_id: number | null;
-  /** `body` is null once the comment was deleted. */
-  comment: { id: number; author: CommentAuthor; body: string | null; deleted: boolean };
-  thread: { target_type: Comment["target_type"]; target_id: string; url: string };
+  /** `body` is null once the comment was deleted; `author` and `body` are null on someone else's private ask. */
+  comment: { id: number; author: CommentAuthor | null; body: string | null; deleted: boolean };
+  /** `target_id` and `url` are null on someone else's private ask; `url` is null on a veiled thread. */
+  thread: { target_type: Comment["target_type"]; target_id: string | null; url: string | null };
 }
 
 /** Who the comment box offers after `@`. */
