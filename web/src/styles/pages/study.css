@@ -1,8 +1,7 @@
 /* The study page (/studies/:slug, spec 17 §2.1 to §2.8): the header with the question in serif and the counted
    meta line; the Claims tab's groups, rows and open card beside the aside; the Search tab's launches on a
    hairline; the Ledger's budget bar and tables; the brief and the auditor's conclusions as text. The Transcript
-   tab is the transcript view (transcript.css). The rules after the study page's are today's blind review
-   (/studies/:slug/review) until spec 17's review.css takes it over. */
+   tab is the transcript view (transcript.css). Blind review (/studies/:slug/review) is review.css. */
 @layer pages {
 /* the reading column plus the Claims tab's aside */
 .page.study-page {
@@ -457,6 +456,11 @@
   line-height: var(--lh-13);
   color: var(--fg-muted);
 }
+/* a ghost button: its label lines up with "Your view" */
+.claim-comment {
+  align-self: flex-start;
+  margin-left: calc(-1 * var(--s-8));
+}
 .claim-answers {
   display: flex;
   flex-wrap: wrap;
@@ -797,6 +801,19 @@
   overflow-wrap: anywhere;
   max-width: var(--w-reading);
 }
+/* the brief's body is spec 15's Markdown: its blocks keep their own spacing, its headings are the author's */
+.study-text.study-brief-body {
+  white-space: normal;
+}
+.study-brief-body .prose :is(h4, h5, h6) {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-synthesis: none;
+}
+.study-brief-body .prose h4 {
+  font-size: var(--text-20);
+  line-height: var(--lh-20);
+}
 .study-authored {
   font-family: var(--serif);
   font-size: var(--text-16);
@@ -853,7 +870,7 @@
   }
 }
 
-/* ------------------------------------------------------------------ blind review (today's page) */
+/* ------------------------------------------------------------------ ClaimParts' ClaimHead */
 
 .claim-meta {
   display: flex;
@@ -867,74 +884,6 @@
   font-weight: 500;
   max-width: var(--w-reading);
   overflow-wrap: anywhere;
-}
-.claim-reasons {
-  margin: 0;
-  padding-left: var(--s-16);
-  max-width: var(--w-reading);
-  overflow-wrap: anywhere;
-}
-.review {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-16);
-}
-.review-claim .claim-text {
-  font-size: var(--text-16);
-  line-height: var(--lh-16);
-}
-.review-claim .claim-text,
-.review-claim .claim-meta {
-  margin-bottom: var(--s-8);
-}
-.review > .panel .claim-citations {
-  margin: 0;
-  padding: var(--s-12) var(--s-16);
-}
-.review > .panel .claim-none {
-  padding: var(--s-12) var(--s-16);
-}
-.review-answer {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-12);
-}
-.review-question,
-.review-change {
-  margin: 0;
-}
-.review-question {
-  font-weight: 600;
-}
-.review-reveal {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-8);
-}
-.review-reveal-title {
-  font-size: var(--text-16);
-  line-height: var(--lh-16);
-}
-.review-reveal-table th {
-  width: 1%;
-  white-space: nowrap;
-  font-weight: 500;
-}
-.review-reveal-table td {
-  overflow-wrap: anywhere;
-}
-@media (max-width: 720px) {
-  /* the answers stay at hand while the citations scroll */
-  .review-answer {
-    position: sticky;
-    bottom: 0;
-    padding: var(--s-12) 0;
-    background: var(--bg);
-    border-top: 1px solid var(--border);
-  }
-  .review .claim-answers .claim-answer {
-    flex: 1 1 100%;
-  }
 }
 }
 

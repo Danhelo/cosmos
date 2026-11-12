@@ -150,7 +150,7 @@ export function ClaimsTab({
   const item = (claim: Claim, note: string | null, kind: boolean) => (
     <li key={claim.idx}>
       {claim.idx === open ? (
-        <ClaimCard claim={claim} slug={study.slug} share={share} onChange={onChange} onFold={() => fold(claim.idx)} />
+        <ClaimCard claim={claim} slug={study.slug} share={share} comment={seen} onChange={onChange} onFold={() => fold(claim.idx)} />
       ) : (
         <ClaimRow claim={claim} note={note} kind={kind} onOpen={() => openClaim(claim.idx)} />
       )}
