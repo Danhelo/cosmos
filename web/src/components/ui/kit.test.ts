@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import { CopyButton } from "../CopyButton";
 import { nextArrival, type ArrivalState } from "./arrival";
 import { EMPTY_DRAWINGS, EmptyDrawing } from "./EmptyDrawing";
 import { EmptyState } from "./EmptyState";
@@ -199,5 +200,12 @@ describe("Tabs (M9)", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("CopyButton (M19)", () => {
+  it("holds both labels in one cell, Copied with its check hidden until a copy succeeds", () => {
+    const html = renderToStaticMarkup(createElement(CopyButton, { text: "x", label: "Copy link" }));
+    expect(html).toMatch(/<span class="copy-label copy-stack"><span>Copy link<\/span><span aria-hidden="true"><svg[^>]*class="icon icon-check"[^>]*>.*<\/svg>Copied<\/span><\/span>/);
   });
 });

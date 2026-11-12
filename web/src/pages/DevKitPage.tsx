@@ -37,8 +37,8 @@ import {
   OverflowMenu,
   PageHeader,
   Panel,
-  Satellite,
   Popover,
+  Satellite,
   SectionNav,
   Segmented,
   Select,
@@ -877,7 +877,7 @@ function MotionSection() {
             <Satellite state={i === 0 && landed ? "done" : state} avatarSize={28}>
               <Avatar kind="user" login="vera" size={28} />
             </Satellite>
-            <span className="small muted mono">{state}</span>
+            <span className="small muted mono">{i === 0 && landed ? "done" : state}</span>
           </span>
         ))}
         <Satellite state="idle" avatarSize={20}>
@@ -897,7 +897,7 @@ function MotionSection() {
         <span className="devkit-star" />
       </div>
       <h3 className="devkit-sub">Tabs</h3>
-      <Tabs items={MOTION_TABS} value={tab} onChange={setTab} label="Motion tabs" panelId="devkit-motion" />
+      <Tabs items={MOTION_TABS} value={tab} onChange={setTab} label="Motion tabs" />
       <h3 className="devkit-sub">Sheet and CopyButton</h3>
       <div className="devkit-row">
         <Button onClick={() => setSheet(true)}>Open sheet</Button>
