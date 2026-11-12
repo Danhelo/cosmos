@@ -7,7 +7,7 @@ from datetime import timedelta
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import Engine, create_engine, make_url, select, text, update
+from sqlalchemy import CheckConstraint, Engine, Enum, create_engine, make_url, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
@@ -31,6 +31,31 @@ def test_migration_matches_models(engine: Engine):
             )
         ).scalar()
         assert generated == "ALWAYS"
+
+
+def test_migration_enums_and_checks_match_models(engine: Engine):
+    """What compare_metadata leaves out: each enum's values in order, and the check constraints by name."""
+    enums = {
+        column.type.name: list(column.type.enums)
+        for table in Base.metadata.tables.values()
+        for column in table.columns
+        if isinstance(column.type, Enum)
+    }
+    checks = {
+        constraint.name
+        for table in Base.metadata.tables.values()
+        for constraint in table.constraints
+        if isinstance(constraint, CheckConstraint)
+    }
+    with engine.connect() as conn:
+        for name, values in enums.items():
+            found = conn.execute(text(f"SELECT unnest(enum_range(NULL::{name}))::text")).scalars()
+            assert list(found) == values, name
+        query = text(
+            "SELECT conname FROM pg_constraint JOIN pg_namespace ON pg_namespace.oid = connamespace "
+            "WHERE contype = 'c' AND nspname = 'public'"
+        )
+        assert set(conn.execute(query).scalars()) == checks
 
 
 def test_enqueue_deduplicates_queued_jobs(db: Session):
@@ -321,8 +346,8 @@ def test_comment_ranges_migration_round_trip(engine: Engine, pg_url: str):
                     {"type": target_type, "id": target_id},
                 )
 
-        migrations.upgrade(url, "0014")
-        assert targets() == ["run", "sample", "branch", "message", "range"]
+        migrations.upgrade(url)
+        assert targets()[:5] == ["run", "sample", "branch", "message", "range"]
         add("range", "1:branch-0:2-4")
         add("message", "1:branch-0:3")
         migrations.downgrade(url, "0013")
@@ -332,6 +357,7 @@ def test_comment_ranges_migration_round_trip(engine: Engine, pg_url: str):
         assert [tuple(row) for row in left] == [("message", "1:branch-0:3")]
         migrations.upgrade(url, "0014")
         assert targets()[-1] == "range"
+        migrations.upgrade(url)
 
 
 def test_agents_migration_round_trip(engine: Engine, pg_url: str):
