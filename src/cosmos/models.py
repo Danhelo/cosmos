@@ -22,6 +22,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     Text,
     UniqueConstraint,
@@ -36,7 +37,9 @@ PROJECT_ROLES = ("viewer", "uploader", "admin")
 MEMBER_SOURCES = ("repo", "invite")
 REQUEST_STATUSES = ("pending", "approved", "declined")
 TOKEN_SCOPES = ("full", "upload")
-RUN_STATUSES = ("uploading", "queued", "parsing", "ready", "failed")
+RUN_STATUSES = ("running", "uploading", "queued", "parsing", "ready", "failed")
+LIVE_SAMPLE_STATES = ("running", "done", "error", "dropped")
+SAMPLE_LIVE_STATES = ("running", "done", "error")
 FILE_KINDS = ("eval", "results", "findings", "report", "manifest", "other")
 MESSAGE_KINDS = ("chat", "channel", "agent")
 AUDITOR_TURN_KINDS = ("auditor", "seat")
@@ -345,6 +348,12 @@ class Run(Base):
     """`exp-<n>` for an experiment run of a study."""
     study_role: Mapped[str | None] = mapped_column(Text)
     """`experiment` or `audit` (the run holding L2's own log and `study/*.json`)."""
+    live: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    """A live run's state (docs/specs/21-live-runs.md): `{opened_at, ended_at, end_state, last_event_at,
+    samples_total, client: {inspect, plugin}, stream: on|off|stalled, steer}`; null for a run that never
+    streamed. Kept once the run is ready, for the record."""
+    partial: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    """A stalled live run closed without an upload: it keeps what arrived (`cosmos.live_runs.sweep`)."""
 
     project: Mapped[Project] = relationship()
     commit: Mapped[Commit | None] = relationship()
@@ -491,8 +500,64 @@ class Sample(Base):
     (`cosmos.ingest.values`); an incomplete value is null."""
     agent_values_incomplete: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     """{agent: {key: reason}} for each null of `agent_values`."""
+    live_state: Mapped[str | None] = mapped_column(_enum("sample_live_state", SAMPLE_LIVE_STATES))
+    """Set while the row is a provisional parse of a live sample; NULL once parsed from the run's files."""
 
     run: Mapped[Run] = relationship()
+
+
+class RunKey(Base):
+    """A live run's key (`cosk_<prefix8>_<secret32>`, stored hashed): it sends that run's samples and events
+    and nothing else, and stops working 24 hours after the run ends (`cosmos.live_runs`)."""
+
+    __tablename__ = "run_keys"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    prefix: Mapped[str] = mapped_column(Text, unique=True)
+    key_hash: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """Set when the run ends (`end`, an upload adopting it, or closed as partial); NULL while it runs."""
+
+
+class LiveSample(Base):
+    """A sample of a live run as its sender announced it, with what its stored events add up to."""
+
+    __tablename__ = "live_samples"
+    __table_args__ = (UniqueConstraint("run_id", "eval_path", "sample_id", "epoch"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
+    eval_path: Mapped[str] = mapped_column(Text)
+    task: Mapped[str | None] = mapped_column(Text)
+    sample_id: Mapped[str] = mapped_column(Text)
+    epoch: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(
+        _enum("live_sample_state", LIVE_SAMPLE_STATES), server_default="running"
+    )
+    started_at: Mapped[datetime] = _created()
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seq: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    """The highest `seq` stored."""
+    bytes: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    """Bytes of its stored event rows (gzip, as stored): the per-sample cap counts these."""
+    parsed_seq: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    """The highest `seq` the provisional parse has read (spec 21 §5.1)."""
+    sample_fk: Mapped[int | None] = mapped_column(ForeignKey("samples.id", ondelete="SET NULL"))
+    """Its provisional `samples` row, once parsed."""
+
+
+class RunEvent(Base):
+    """One event a live sample's sender sent: gzip of its NDJSON line, kept until the run's final parse."""
+
+    __tablename__ = "run_events"
+
+    live_sample_id: Mapped[int] = mapped_column(
+        ForeignKey("live_samples.id", ondelete="CASCADE"), primary_key=True
+    )
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
 
 
 class RunComparison(Base):
