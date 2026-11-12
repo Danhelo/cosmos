@@ -16,7 +16,7 @@ from typing import Any
 import anyio
 import httpx
 import pytest
-from conftest import bearer, upload
+from conftest import bearer, project_id, upload
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mcp import ClientSession
@@ -36,10 +36,13 @@ from cosmos.models import (
     AgentProgress,
     AgentStep,
     AgentUsage,
+    Ask,
+    Comment,
     Job,
     LiveEvent,
     LiveStream,
     Mention,
+    User,
 )
 from cosmos.oauth import COMMENT, READ
 from cosmos.ratelimit import RateLimiter
@@ -162,6 +165,8 @@ def test_step_limits(team: Team, monkeypatch: pytest.MonkeyPatch):
     assert post_steps(agent, mention_id, step("blank", "note", "   ", "done")).status_code == 422
     assert post_steps(agent, mention_id, step("bad key!", "note", "x", "done")).status_code == 422
     assert post_steps(agent, mention_id, step("read", "read", "x", "done")).status_code == 422  # cosmos's
+    taken = post_steps(agent, mention_id, step("cosmos-1", "note", "x", "done"))  # cosmos's own keys
+    assert taken.status_code == 422 and "cosmos's own" in taken.json()["detail"]
     huge = post_steps(agent, mention_id, step("big", input_tokens=10_000_001))
     assert huge.status_code == 422
     for batch in range(10):
@@ -382,6 +387,59 @@ def test_activity_now_and_last_answer(team: Team):
     assert team.vera.get("/api/projects/default/agents/runner").json()["activity"] == "off"
 
 
+def test_now_shows_a_private_question_to_its_asker_only(team: Team):
+    team.make_agent("runner")
+    vera = team.db.scalar(select(User).where(User.login == "vera"))
+    runner = team.db.scalar(select(Agent).where(Agent.handle == "runner"))
+    assert vera is not None and runner is not None
+    ask = Ask(
+        project_id=project_id(team.db),
+        user_id=vera.id,
+        agent_id=runner.id,
+        context_type="project",
+        context_id="default",
+        context_url="/p/default",
+    )
+    team.db.add(ask)
+    team.db.flush()
+    comment = Comment(
+        project_id=ask.project_id,
+        author_id=vera.id,
+        target_type="ask",
+        target_id=str(ask.id),
+        ask_id=ask.id,
+        body="@runner is this run fine?",
+    )
+    team.db.add(comment)
+    team.db.flush()
+    mention = Mention(
+        project_id=ask.project_id,
+        comment_id=comment.id,
+        agent_id=runner.id,
+        depth=0,
+        status="working",
+        delivered_at=service.utcnow(),
+    )
+    team.db.add(mention)
+    team.db.commit()
+    for who, mine in ((team.vera, True), (team.uli, False), (team.pat, False)):
+        now = who.get("/api/projects/default/agents/runner").json()["now"]
+        assert now["mention_id"] == mention.id and now["private"] is True
+        if mine:
+            assert now["thread"] == {
+                "target_type": "ask",
+                "target_id": str(ask.id),
+                "url": None,  # asks.ask_url, from package 15-F
+                "label": "a private question",
+            }
+        else:
+            assert now["thread"] is None and now["step"] is None
+        (row,) = who.get("/api/projects/default/mentions").json()["items"]
+        assert row["private"] is True
+        assert (row["comment"]["body"] is None, row["comment"]["author"] is None) == (not mine, not mine)
+        assert who.get(f"/api/mentions/{mention.id}/steps").status_code == (200 if mine else 404)
+
+
 def test_a_veiled_thread_is_redacted_in_now_and_mention_rows(team: Team):
     study = add_study(team.db, "drift")
     add_audit(team.db, study, claims=2)
@@ -458,7 +516,7 @@ def test_each_tool_call_is_a_step_with_its_target(team: Team, parsed: tuple[str,
             {"sample": sample, "branch": "branch-0", "seq": 1},
             ("message", f"{sample}:branch-0:1", "#1"),
         ),
-        ("get_branch_diff", {"sample": sample}, None),
+        ("get_branch_diff", {"sample": sample}, ("branch", f"{sample}:branch-0", "branch-0 and branch-1")),
         ("compare_samples", {"a": str(sample), "b": str(sample)}, ("sample", str(sample), None)),
         ("compare_runs", {"head": slug}, ("run", slug, slug)),
         ("search", {"q": "release"}, ("search", "release", "release")),
@@ -474,22 +532,29 @@ def test_each_tool_call_is_a_step_with_its_target(team: Team, parsed: tuple[str,
     assert [s.label for s in recorded] == [registry.TOOLS[name].title for name, _, _ in calls]
     for (name, _, expected), row in zip(calls, recorded, strict=True):
         assert row.kind == "read" and row.source == "cosmos", name
-        if name in ("get_results", "get_branch_diff", "compare_runs") and row.status == "failed":
-            continue  # no measures, or nothing to compare, in this run
+        if name == "get_results":
+            assert row.status == "failed" and row.target is None  # this run has no measures
+            continue
         assert row.status == "done", name
         if expected is None:
-            assert name == "get_branch_diff" or row.target is None, name
+            assert row.target is None, name
             continue
         kind, ident, label = expected
         assert (row.target["type"], row.target["id"]) == (kind, ident), name
         if label is not None:
             assert row.target["label"] == label, name
-    diff = recorded[9]
-    if diff.status == "done":
-        assert diff.target["type"] == "branch" and len(diff.target["ids"]) == 2
-    reads = team.mention(mention_id).reads
-    assert reads["runs"] == 1 and reads["samples"] == 1 and reads["studies"] == 1 and reads["claims"] == 1
-    assert reads["messages"] == 1 and reads["searches"] == 1 and reads["comments"] == 1
+    assert recorded[9].target["ids"] == [f"{sample}:branch-0", f"{sample}:branch-1"]
+    assert team.mention(mention_id).reads == {
+        "runs": 1,
+        "samples": 1,
+        "branches": 2,
+        "messages": 1,
+        "studies": 1,
+        "claims": 1,
+        "highlights": 1,
+        "comments": 1,
+        "searches": 1,
+    }
 
 
 def test_writes_and_failed_calls(team: Team, parsed: tuple[str, int]):
@@ -565,6 +630,13 @@ def test_mcp_calls_count_towards_the_named_or_only_open_mention(team: Team):
     # one delivered mention: the calls are its steps; another agent's mention in the header is ignored
     _mcp(team.app, token, {"X-Cosmos-Mention": str(theirs)}, read_run)
     assert [(s.kind, s.label, s.target["id"]) for s in rows(team, first)] == [("read", "Get a run", team.run)]
+    assert team.mention(first).status == "working"  # and its streams say so
+    stream = team.db.scalar(
+        select(LiveStream).where(LiveStream.kind == "mention", LiveStream.key == str(first))
+    )
+    assert stream is not None
+    events = [e.data for e in team.db.scalars(select(LiveEvent).where(LiveEvent.stream_id == stream.id))]
+    assert events[-1]["type"] == "status" and events[-1]["status"] == "working"
     assert rows(team, theirs) == []
     # two open mentions: only the one the header names
     second = team.comment(team.vera, "@runner two")["mention_states"][0]["id"]

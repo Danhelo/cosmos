@@ -54,6 +54,9 @@ WORKING_FOR = timedelta(minutes=5)
 STOPS_FOR = timedelta(minutes=10)
 """A runner's event stream that opens sends the stops of this long ago."""
 KEY_PATTERN = r"^[A-Za-z0-9._:-]{1,64}$"
+OWN_KEYS = "cosmos-"
+"""The prefix of the keys of the steps cosmos writes itself (its reads and writes, progress notes): a runner's
+key may not start with it, so it can neither take nor change one of them."""
 WRITE_TOOLS = ("post_comment", "add_highlight", "tag", "untag")
 READS = ("runs", "samples", "branches", "messages", "studies", "claims", "highlights", "comments", "searches")
 READ_TYPES = {
@@ -335,6 +338,8 @@ def check(steps: Sequence[StepIn]) -> list[StepIn]:
         raise HTTPException(422, f"steps: post 1 to {MAX_BATCH} steps at a time")
     out = []
     for step in steps:
+        if step.key.startswith(OWN_KEYS):
+            raise HTTPException(422, f"step {step.key}: keys starting with {OWN_KEYS} are cosmos's own")
         label = label_of(step.label)
         if not label:
             raise HTTPException(422, f"step {step.key}: the label cannot be empty")
@@ -431,7 +436,7 @@ def note(db: Session, mention: Mention, text: str) -> None:
     if (count or 0) >= MAX_STEPS:
         return
     idx = _next_idx(db, mention.id)
-    upsert(db, mention, [StepIn(key=f"note-{idx}", kind="note", label=text, status="done")])
+    upsert(db, mention, [StepIn(key=f"{OWN_KEYS}note-{idx}", kind="note", label=text, status="done")])
 
 
 # --- steps cosmos records -------------------------------------------------------------------
@@ -689,11 +694,11 @@ def record(
             db.commit()
             return
         kind = "write" if tool.name in WRITE_TOOLS else "read" if tool.scope == READ else "tool"
-        idx = _next_idx(db, mention.id)
+        idx, was = _next_idx(db, mention.id), mention.status
         step = AgentStep(
             mention_id=mention.id,
             idx=idx,
-            key=f"cosmos-{idx}",
+            key=f"{OWN_KEYS}{idx}",
             kind=kind,
             source="cosmos",
             label=tool.title[:MAX_LABEL],
@@ -708,6 +713,8 @@ def record(
         if kind == "read" and step.target is not None:
             recount(db, mention)
         _emit(db, mention, [{"type": "step", "step": step_json(step)}])
+        if was != "working":
+            emit_status(db, mention)
         db.commit()
     except Exception:  # a step that cannot be recorded never fails the tool call
         log.exception("mention %s: the call to %s could not be recorded as a step", mention_id, tool.name)
@@ -730,6 +737,13 @@ def thread_link(db: Session, settings: Settings, comment: Comment) -> dict[str, 
         url = thread_url(settings, comment.target_type, comment.target_id)
         label = thread_label(comment.target_type, comment.target_id, study=study)
     return {"target_type": comment.target_type, "target_id": comment.target_id, "url": url, "label": label}
+
+
+def ask_link(comment: Comment) -> dict[str, Any]:
+    """`{target_type, target_id, url, label}` of a private question, for its asker only. Its URL is
+    `cosmos.asks.ask_url` (spec 15 §4.11), which package 15-F adds: null until then, as in mention rows."""
+    target_id = str(comment.ask_id) if comment.ask_id is not None else comment.target_id
+    return {"target_type": "ask", "target_id": target_id, "url": None, "label": "a private question"}
 
 
 def ask_of(db: Session, comment: Comment) -> Ask | None:

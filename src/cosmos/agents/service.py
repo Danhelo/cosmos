@@ -433,8 +433,8 @@ def now_json(db: Session, settings: Settings, agent: Agent, caller: Caller | Non
     else:
         shown = _shown_thread(db, caller, comment)
     thread = None
-    if shown and not private:
-        thread = steps.thread_link(db, settings, comment)
+    if shown:
+        thread = steps.ask_link(comment) if private else steps.thread_link(db, settings, comment)
     step = steps.current(db, [mention.id]).get(mention.id, (None, 0))[0] if shown else None
     return {
         "mention_id": mention.id,
