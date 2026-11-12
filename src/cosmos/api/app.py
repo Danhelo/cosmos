@@ -25,6 +25,7 @@ from cosmos.config import Settings, get_settings
 from cosmos.db import DbSession, make_engine, make_sessionmaker
 from cosmos.github_app.credentials import check_credentials
 from cosmos.github_app.issues import can_open_issues, create_issue
+from cosmos.live_stream import lifespan as live_lifespan
 from cosmos.logs import quiet_http_clients, redact_access_logs
 from cosmos.oauth import FETCHES_PER_HOST, FETCHES_PER_USER, MetadataFetcher
 from cosmos.ratelimit import RateLimiter
@@ -50,6 +51,7 @@ ROUTERS = (
     "interventions",
     "comments",
     "threads",
+    "live",
     "search",
     "connect",
     "feedback",
@@ -287,7 +289,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     check_credentials(settings)  # an unreadable App key stops the start, not every signed-in request
     # No Swagger/ReDoc pages (they load scripts from a CDN, which the CSP below blocks), and the schema
     # is served by an authenticated route below: nothing is readable without login.
-    app = FastAPI(title="cosmos", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title="cosmos",
+        version=__version__,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=live_lifespan,  # the live stream's pump, one per process (spec 15 §4.7)
+    )
     app.state.settings = settings
     app.state.engine = make_engine(settings.database_url)
     app.state.sessionmaker = make_sessionmaker(app.state.engine)
