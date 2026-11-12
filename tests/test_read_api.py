@@ -22,7 +22,7 @@ from sqlalchemy import Engine, text
 from support import images
 
 from cosmos.api.app import create_app
-from cosmos.api.runs import REPORT_CSP
+from cosmos.api.runs import REPORT_CSP, REPORT_CSP_STATIC
 from cosmos.api.shapes import SCORE_TEXT, graded_scorers, primary_score
 from cosmos.config import Settings
 from cosmos.ingest.adapters.orbit_schedule import DESCRIPTION as SCHEDULE_DESCRIPTION
@@ -483,6 +483,35 @@ def test_files_images_and_markdown(world: World, engine: Engine):
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM runs WHERE slug = :slug"), {"slug": slug})
+
+
+def test_files_report_csp_follows_the_scripts_switch(world: World):
+    """A project that turns its reports' scripts off gets its reports under a CSP that runs none, private and
+    shared, at the next request (spec 16 §4.2)."""
+
+    def patch(settings: dict) -> None:
+        changed = world.ada.patch("/api/projects/default", json={"settings": settings})
+        assert changed.status_code == 200, changed.text
+
+    def csps(token: str) -> tuple[str, str]:
+        private = world.vera.get(f"/api/runs/{world.report}/files/report.html")
+        shared = world.anon.get(f"/api/shared/{token}/runs/{world.report}/files/report.html")
+        assert private.status_code == 200 and shared.status_code == 200 and shared.text == REPORT
+        return private.headers["content-security-policy"], shared.headers["content-security-policy"]
+
+    patch({"sharing": {"enabled": True}})
+    try:
+        made = world.uli.post(
+            "/api/share-links", json={"target_type": "run", "target_id": world.report, "include_files": True}
+        )
+        assert made.status_code == 201, made.text
+        assert csps(made.json()["token"]) == (REPORT_CSP, REPORT_CSP)
+        patch({"reports": {"scripts": False}})
+        assert csps(made.json()["token"]) == (REPORT_CSP_STATIC, REPORT_CSP_STATIC)
+        assert "allow-scripts" not in REPORT_CSP_STATIC and "script-src" not in REPORT_CSP_STATIC
+        assert world.uli.delete(f"/api/share-links/{made.json()['id']}").status_code == 204
+    finally:
+        patch({"sharing": {"enabled": False}, "reports": {"scripts": True}})
 
 
 # --- samples --------------------------------------------------------------------------------
