@@ -33,12 +33,12 @@ from cosmos.github_app.checks import queue_check
 from cosmos.health import NotComparable, comparison, ensure_health
 from cosmos.models import Blob, Commit, Project, Run, RunFile, Sample, Study
 from cosmos.projects import Caller, project_settings
-from cosmos.reports.access import VEILED, veiled_study
+from cosmos.reports.access import VEILED, awaited_veil, raw_record, veiled_run_file
 from cosmos.results import measures
 from cosmos.scan import MetadataTooLarge, scan_file
 from cosmos.sharing import revoke_run_links
 from cosmos.storage import BlobStore
-from cosmos.studies import has_seen, veiled_file
+from cosmos.studies import has_seen
 
 router = APIRouter(tags=["runs"])
 
@@ -353,6 +353,8 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
     summary = run.summary or {}
     user_id = caller.user.id if caller.share is None and caller.user is not None else None
     unseen = _unseen_audit(db, user_id, run)
+    # asked once for the run, not per file: every file but the raw record is veiled then (`veiled_run_file`)
+    held = unseen or awaited_veil(db, caller, run)
     warnings = summary.get("warnings", [])
     if unseen:
         veiled_rows = set(_claim_row_warnings(summary))
@@ -365,7 +367,7 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
                 "path": path,
                 "kind": kind,
                 "size": size,
-                "veiled": unseen and veiled_file(db, user_id, run, path),
+                "veiled": held and not raw_record(path),
             }
             for path, kind, size in files
         ],
@@ -594,7 +596,7 @@ def report_csp(project: Project) -> str:
 @router.get("/api/runs/{slug}/files/{path:path}")
 def run_file(slug: str, path: str, caller: CallerDep, db: DbSession, store: BlobStoreDep) -> Response:
     """A run's stored file. A result file of a study's audit run answers 409 to a member who has not seen the
-    study (`reports.access.veiled_study`; spec 17 §4.1, spec 16 §4.2); its raw record stays open."""
+    study (`reports.access.veiled_run_file`; spec 17 §4.1, spec 16 §4.2); its raw record stays open."""
     if "\x00" in slug or "\x00" in path:  # names no run or file, and a Postgres text value cannot hold it
         raise HTTPException(404, "file not found")
     run = get_run(db, slug, caller)
@@ -606,7 +608,7 @@ def run_file(slug: str, path: str, caller: CallerDep, db: DbSession, store: Blob
     if row is None:
         raise HTTPException(404, "file not found")
     kind, blob = row
-    if veiled_study(db, caller, run=run, path=path) is not None:
+    if veiled_run_file(db, caller, run, path):
         return JSONResponse(VEILED, status_code=409)
     return file_response(db, store, path, kind, blob, report_csp=report_csp(run.project))
 

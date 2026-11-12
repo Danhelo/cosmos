@@ -5,7 +5,8 @@ Project members reach every report of the projects they open. A share link reach
 own run's report files (whole-run links only) and, for a whole-run link to any run of a study, the study's
 current audit run's files of kind `markdown`, `image` and `report`; with `include_comments`, the pages of its
 run or of that study. Sample, branch and range links reach no report. The veil (spec 17) is not decided here:
-a member who reaches a document may still have it veiled; `veiled_study` asks spec 17's rule for it (§2.8).
+a member who reaches a document may still have it veiled; `veiled_study` asks spec 17's rule for it (§2.8), and
+`veiled_run_file` answers for a run's file, also while the run has not joined its study (`awaited_veil`).
 """
 
 from __future__ import annotations
@@ -15,9 +16,10 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
+from cosmos.ingest.study import study_ref
 from cosmos.models import Page, Run, RunFile, Study
 from cosmos.projects import Caller
-from cosmos.studies import current_audit, has_seen, veiled_file
+from cosmos.studies import OPEN_FILES, current_audit, has_seen, veiled_file
 
 REPORT_KINDS = ("markdown", "image", "report")
 """The run file kinds that are reports: on the shelf, in a report view or a frame."""
@@ -27,6 +29,8 @@ MAX_PAGE_ID = 2**31 - 1
 """`pages.id` is a Postgres `integer`: a larger number in a key names no page (and must not reach the query)."""
 VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
 """The body of every veiled read's 409 (spec 17 §4.1): the files endpoint, frame URLs and the frames endpoint."""
+UNPARSED = ("uploading", "queued", "parsing")
+"""A run in one of these has never been parsed, so it has joined no study yet (`studies.link_study`)."""
 
 
 def reaches_report_file(db: Session, caller: Caller, run: Run, kind: str) -> bool:
@@ -101,6 +105,36 @@ def veiled_study(
         if study is not None and not has_seen(db, user_id, study):
             return study
     return None
+
+
+def veiled_run_file(db: Session, caller: Caller, run: Run, path: str) -> bool:
+    """Whether the veil hides this file of the run from the caller: what every read of a run's file asks.
+    `veiled_study` answers for a run that has joined its study, `awaited_veil` for one that has not."""
+    if run.study_id is not None:
+        return veiled_study(db, caller, run=run, path=path) is not None
+    return not raw_record(path) and awaited_veil(db, caller, run)
+
+
+def awaited_veil(db: Session, caller: Caller, run: Run) -> bool:
+    """Whether a run that has joined no study keeps its result files (all but the raw record) from the caller.
+    A run joins its study when it is parsed, so before that, and after a first parse that failed, its manifest
+    speaks for it: a run it names a study's audit run is veiled while the member has not seen that study, and,
+    when there is no such study yet, until the run is parsed (a failed run that made no study is not held for
+    ever). A share link is never veiled."""
+    if run.study_id is not None or caller.share is not None or caller.user is None:
+        return False
+    ref = study_ref(run.manifest)
+    if ref is None or ref.role != "audit":
+        return False
+    study = db.scalar(select(Study).where(Study.project_id == run.project_id, Study.external_id == ref.id))
+    if study is None:
+        return run.status in UNPARSED
+    return not has_seen(db, caller.user.id, study)
+
+
+def raw_record(path: str) -> bool:
+    """A file of an audit run that is open whoever asks, as `studies.veiled_file` has it."""
+    return path in OPEN_FILES or path.endswith(".eval")
 
 
 def _shared_study(db: Session, run_id: int) -> int | None:

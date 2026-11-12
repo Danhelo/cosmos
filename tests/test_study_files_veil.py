@@ -15,10 +15,10 @@ from pathlib import Path
 
 import conftest
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from support import images
 from test_claims import load_study
-from test_studies import copy_audit, parse_all
+from test_studies import EXP1, copy_audit, parse_all
 
 from cosmos import filetypes
 from cosmos.models import Page, Run, Study, User
@@ -136,6 +136,83 @@ def test_every_audit_run_of_the_study_is_veiled(uploader_client, upload_run, eng
     assert uploader_client.post(f"/api/studies/{slug}/reveal").status_code == 200
     for run in audits:
         assert_open(uploader_client, run, "writeup.md")
+
+
+def test_an_audit_run_not_parsed_yet_is_veiled_by_the_study_it_names(
+    uploader_client, upload_run, engine, settings, db, tmp_path, new_client
+):
+    """A run joins its study when it is parsed. Until then its manifest speaks for it: a new audit run of a
+    study a member has not seen keeps its result files from them while it waits in the queue."""
+    slug, _ = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    vera, sam = new_client("vera", role="viewer"), new_client("sam", role="viewer")
+    assert sam.post(f"/api/studies/{slug}/reveal").status_code == 200
+    again = tmp_path / "again"
+    again.mkdir()
+    queued = upload_run(uploader_client, audit_folder(again))
+    run = db.scalar(select(Run).where(Run.slug == queued))
+    assert (run.status, run.study_id, run.study_role) == ("queued", None, None)
+
+    files = files_of(vera, queued)
+    for path in RESULT_FILES:
+        assert files[path]["veiled"] is True, path
+        assert_veiled(vera, queued, path)
+    for path in (*OPEN_FILES, eval_path(files)):
+        assert files[path]["veiled"] is False, path
+        assert_open(vera, queued, path)
+    frame = vera.get(f"/api/runs/{queued}/frame", params={"path": "report.html"})
+    assert frame.status_code == 409 and frame.json() == VEILED
+
+    # a member who has seen the study reads them, and so does the first after their own reveal
+    assert not any(f["veiled"] for f in files_of(sam, queued).values())
+    for path in RESULT_FILES:
+        assert_open(sam, queued, path)
+    assert sam.get(f"/api/runs/{queued}/frame", params={"path": "report.html"}).status_code == 200
+    db.execute(update(Run).where(Run.slug == queued).values(status="failed"))  # a parse that failed
+    db.commit()
+    assert_veiled(vera, queued, "writeup.md")
+    assert vera.post(f"/api/studies/{slug}/reveal").status_code == 200
+    assert_open(vera, queued, "writeup.md")
+
+
+def test_an_audit_run_that_arrives_first_is_veiled_while_it_waits(
+    uploader_client, upload_run, engine, settings, db, tmp_path, new_client
+):
+    """Runs arrive in any order: the audit run can be the first of its study, and then there is no study to
+    have seen until it is parsed."""
+    vera = new_client("vera", role="viewer")
+    audit = upload_run(uploader_client, audit_folder(tmp_path))
+    assert db.scalar(select(Study.id)) is None
+    for status in ("uploading", "queued", "parsing"):
+        db.execute(update(Run).where(Run.slug == audit).values(status=status))
+        db.commit()
+        assert files_of(vera, audit)["writeup.md"]["veiled"] is True, status
+        assert_veiled(vera, audit, "writeup.md")
+        assert_veiled(vera, audit, "study/claims.json")
+        assert_open(vera, audit, "manifest.json")
+    frame = vera.get(f"/api/runs/{audit}/frame", params={"path": "report.html"})
+    assert frame.status_code == 409 and frame.json() == VEILED
+
+    # a parse that failed leaves no study to see: the files of the failed run are not held for ever
+    db.execute(update(Run).where(Run.slug == audit).values(status="failed"))
+    db.commit()
+    assert files_of(vera, audit)["writeup.md"]["veiled"] is False
+    assert_open(vera, audit, "writeup.md")
+
+    db.execute(update(Run).where(Run.slug == audit).values(status="queued"))
+    db.commit()
+    parse_all(engine, settings)
+    slug = uploader_client.get("/api/projects/default/studies").json()["items"][0]["slug"]
+    assert_veiled(vera, audit, "writeup.md")
+    assert vera.post(f"/api/studies/{slug}/reveal").status_code == 200
+    assert_open(vera, audit, "writeup.md")
+
+
+def test_an_experiment_run_not_parsed_yet_is_never_veiled(uploader_client, upload_run, db, new_client):
+    vera = new_client("vera", role="viewer")
+    run = upload_run(uploader_client, EXP1)
+    files = files_of(vera, run)
+    assert files and not any(f["veiled"] for f in files.values())
+    assert_open(vera, run, "manifest.json")
 
 
 def test_findings_and_claim_row_warnings_wait_for_the_reveal(

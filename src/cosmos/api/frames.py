@@ -7,7 +7,7 @@ the run and its project are live, that the minting user still opens the project 
 and that the caller still reaches the file (`reports.access.reaches_report_file`); then it serves a `report`
 under the frame CSP, or an `image` of the same run (the report's own figures, resolved against the frame URL).
 Everything else is a 404. A file of a study's audit run that the member has not seen answers spec 17's 409,
-both here and when minting (`reports.access.veiled_study`); a share link is never veiled. The project's
+both here and when minting (`reports.access.veiled_run_file`); a share link is never veiled. The project's
 `reports.scripts` is read on every request, and every request counts toward a rate limit (`_token_caller`).
 """
 
@@ -32,7 +32,7 @@ from cosmos.config import Settings
 from cosmos.models import Blob, Run, RunFile, ShareLink, User
 from cosmos.projects import Caller, load_caller, project_settings
 from cosmos.reports import frames
-from cosmos.reports.access import VEILED, reaches_report_file, veiled_study
+from cosmos.reports.access import VEILED, reaches_report_file, veiled_run_file
 from cosmos.sharing import open_row
 
 router = APIRouter(tags=["frames"])
@@ -81,7 +81,7 @@ def frame_url(
     if row is None or row[1] != "report" or not reaches_report_file(db, caller, row[0], "report"):
         raise HTTPException(404, "report not found")
     run = row[0]
-    if veiled_study(db, caller, run=run, path=path) is not None:
+    if veiled_run_file(db, caller, run, path):
         return JSONResponse(VEILED, status_code=409)
     token, frame = frames.mint(
         settings.secret_key,
@@ -183,7 +183,7 @@ def frame_file(
     ).first()
     if row is None or row[0] not in FRAME_KINDS or not reaches_report_file(db, caller, run, row[0]):
         raise HTTPException(404, NOT_FOUND)
-    if veiled_study(db, caller, run=run, path=path) is not None:
+    if veiled_run_file(db, caller, run, path):
         return JSONResponse(VEILED, status_code=409, headers=FRAME_HEADERS)
     kind, blob = row
     images = f"{request.url.scheme}://{request.url.netloc}/api/frames/{token}/"
