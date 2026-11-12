@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, type Factor, type Finding, type HealthLevel, type RunDetail, type RunSummary, type SampleSummary } from "../api";
 import { RunStatusBadge } from "../components/Badges";
@@ -457,8 +457,13 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const scored = measure && target && values.data ? { measure, target, values: new Map(values.data.map((s) => [s.id, s.agent_values ?? {}])) } : null;
   // the constellation: its selected star (the sample last opened from this run in this tab), whose presence
   // also skips the stars' arrival, and the readout line a hovered or focused star's facts go to
-  const [selected] = useState(() => readLastSample(run.slug));
-  const arrival = useRef(selected === null);
+  // (read again when the page moves to another run, which keeps this component)
+  const visit = useRef<{ slug: string; selected: number | null; arrival: MutableRefObject<boolean> } | null>(null);
+  if (visit.current?.slug !== run.slug) {
+    const last = readLastSample(run.slug);
+    visit.current = { slug: run.slug, selected: last, arrival: { current: last === null } };
+  }
+  const { selected, arrival } = visit.current;
   const readout = useGridReadout();
   const shownCount = level ? samples.filter((s) => s.health?.level === level).length : samples.length;
   const runCompareHref = `/runs/${encodeURIComponent(run.slug)}/compare`;
@@ -616,7 +621,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                       </button>
                     </p>
                   ) : (
-                    <StarGrid samples={samples} layout={run.layout} grid={grid} choice={choice} level={level} narrowed={Boolean(narrowed)} pick={pick} colour={colour} scored={scored} tag={tag && tagged.data ? tag : null} selected={selected} arrival={arrival} onReadout={readout.onReadout} />
+                    <StarGrid key={run.slug} samples={samples} layout={run.layout} grid={grid} choice={choice} level={level} narrowed={Boolean(narrowed)} pick={pick} colour={colour} scored={scored} tag={tag && tagged.data ? tag : null} selected={selected} arrival={arrival} onReadout={readout.onReadout} />
                   )
                 ) : (
                   <p className="muted small tab-empty">

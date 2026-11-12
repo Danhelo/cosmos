@@ -39,8 +39,11 @@ export interface GridViewProps {
  * focus goes back to the button.
  */
 export function GridView({ colours, colour, onColour, measures, headline, measure, onMeasure, targets, target, onTarget, axes, axisOptions, onAxis, project, tag, onTag, scored }: GridViewProps) {
+  const label = gridViewLabel(colour, scored);
+  // nothing to pick (one colouring, no axes, no tag filter on a share link): the label alone, no empty panel
+  if (!(colours.length > 1 && colour) && !(colour === "score" && measures.length) && !axes && !project) return <span className="grid-view grid-view-static">{label}</span>;
   return (
-    <Popover label={gridViewLabel(colour, scored)} className="grid-view" panelClassName="grid-view-panel">
+    <Popover label={label} className="grid-view" panelClassName="grid-view-panel">
       {() => (
         <div className="grid-view-body">
           {colours.length > 1 && colour ? (
