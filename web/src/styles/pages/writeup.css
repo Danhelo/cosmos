@@ -23,8 +23,9 @@
   .writeup-row:focus {
     outline: none;
   }
-  .writeup-row:focus-visible::before,
-  .writeup-selected::before {
+  /* the mark runs beside the block's own text, not down a taller margin */
+  .writeup-row:focus-visible > .writeup-block::before,
+  .writeup-selected > .writeup-block::before {
     content: "";
     position: absolute;
     top: 0;
@@ -35,6 +36,8 @@
     background: var(--accent);
   }
   .writeup-block {
+    position: relative;
+    align-self: flex-start;
     flex: 999 1 420px;
     min-width: 0;
     max-width: 68ch;
@@ -561,6 +564,15 @@
     color: var(--fg-muted);
   }
   /* the rail's heading names the block; the thread's own title stays for the screen reader */
+  /* in the rail the thread keeps to the rail's column: its rules meet the shelf's, with no bleed */
+  .block-thread .thread-body,
+  .block-thread .thread-compose {
+    margin-inline: 0;
+  }
+  .block-thread .thread-body > *,
+  .block-thread .thread-compose {
+    padding-inline: 0;
+  }
   .block-thread .thread-view-head {
     position: absolute;
     width: 1px;
@@ -653,10 +665,22 @@
   .report-image-facts {
     margin: 0;
   }
+  /* the action keeps the row's columns, so it stands under the image it downloads */
   .report-image-actions {
     display: flex;
-    justify-content: center;
+    gap: var(--s-24);
     margin: var(--s-12) 0 0;
+  }
+  .report-image-actions::after {
+    content: "";
+    flex: 1 0 190px;
+    max-width: 220px;
+  }
+  .report-image-action {
+    flex: 999 1 420px;
+    min-width: 0;
+    display: flex;
+    justify-content: center;
   }
 
   /* ------------------------------------------------------------------ the page editor (§2.6) */
@@ -742,7 +766,10 @@
     }
   }
   @media (max-width: 720px) {
-    .report-image-actions > a {
+    .report-image-actions::after {
+      content: none;
+    }
+    .report-image-action > a {
       flex: 1 1 auto;
     }
     .writeup.prose {
@@ -775,8 +802,8 @@
     .writeup-row.has-notes .writeup-margin:has(.margin-notes > .margin-note-notice:first-child) {
       border-left-color: var(--notice-fg);
     }
-    .writeup-selected::before,
-    .writeup-row:focus-visible::before {
+    .writeup-selected > .writeup-block::before,
+    .writeup-row:focus-visible > .writeup-block::before {
       left: calc(-1 * var(--s-8));
     }
     .writeup h2 {

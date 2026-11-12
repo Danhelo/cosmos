@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, reportReader, type ReportAuthor, type ReportItem } from "../api";
-import { checksLine, fileByline, fileState, figureReasonLabel, isFilePath, monoTitle, reportHref, reportRoute, shelfCut, shelfLabel, shelfThumb, type LabelFacts } from "./reports";
+import { ApiError, reportReader, type Me, type PageDoc, type ReportAuthor, type ReportDoc, type ReportItem } from "../api";
+import { checksLine, editorState, fileByline, fileState, figureReasonLabel, isFilePath, isSlug, monoTitle, reportHref, reportRoute, shelfCut, shelfLabel, shelfThumb, type LabelFacts } from "./reports";
+import { knownProject, noteParent, notePage, noteRunProject, noteStudyReport, resetScope, scopeKey, subscribeScope } from "./scope";
+import { activePlace, shellScope } from "./shell";
 
 const AUDITOR: ReportAuthor = { kind: "auditor" };
 const UPLOADER: ReportAuthor = { kind: "uploader", login: "danhelo" };
@@ -166,6 +168,82 @@ describe("isFilePath", () => {
   });
 });
 
+describe("isSlug", () => {
+  it("takes a run's or a study's slug", () => {
+    for (const slug of ["k7q2m4xa", "st4dy7ab", "a.b", "..a", "a..", "%2e%2e"]) expect(isSlug(slug), slug).toBe(true);
+  });
+
+  it("refuses a slash, a backslash, a dot segment, a NUL and whitespace", () => {
+    for (const slug of ["", ".", "..", "a/b", "../x", "a\\b", "a\0b", "a b", " x", "x\n", "\t"]) expect(isSlug(slug), JSON.stringify(slug)).toBe(false);
+  });
+});
+
+describe("editorState", () => {
+  const page = (over: Partial<Pick<PageDoc, "can_edit" | "seen" | "doc">> = {}) => ({ can_edit: true, seen: true, doc: { total_blocks: 2, blocks: [{}, {}] } as unknown as ReportDoc, ...over });
+
+  it("adds a page for uploaders and admins, and nobody else", () => {
+    expect(editorState("admin")).toBe("editor");
+    expect(editorState("uploader")).toBe("editor");
+    expect(editorState("viewer")).toBe("not-found");
+    expect(editorState(null)).toBe("not-found");
+  });
+
+  it("edits a page the server lets the viewer edit, and opens the page where its veil or its whole text is", () => {
+    expect(editorState("viewer", page())).toBe("editor");
+    expect(editorState("viewer", page({ can_edit: false }))).toBe("not-found");
+    expect(editorState("admin", page({ can_edit: false, seen: false, doc: null }))).toBe("page");
+    expect(editorState("admin", page({ doc: { total_blocks: 6000, blocks: [{}] } as unknown as ReportDoc }))).toBe("page");
+  });
+});
+
+describe("a report view's and a page's project", () => {
+  const me = { login: "ada", projects: [{ slug: "default", name: "Default", role: "viewer" }] } as unknown as Me;
+
+  it("is its run's, until the view says it is a study's document, whose place is Studies", () => {
+    resetScope();
+    const path = "/runs/aud1t/reports/figures/V1.png";
+    expect(scopeKey(path)).toBe("run:aud1t");
+    expect(shellScope(path, me, knownProject(path))).toEqual({ pending: true });
+    noteRunProject("aud1t", "default");
+    expect(shellScope(path, me, knownProject(path))).toEqual({ project: "default", pending: false });
+    expect(activePlace(path)).toBe("runs");
+    let calls = 0;
+    const stop = subscribeScope(() => calls++);
+    noteStudyReport(path, "st4dy7ab", "default");
+    expect(calls).toBeGreaterThan(0);
+    expect(scopeKey(path)).toBe("study:st4dy7ab");
+    expect(knownProject(path)).toBe("default");
+    expect(activePlace(path)).toBe("studies");
+    // another file of the same run stays the run's
+    expect(activePlace("/runs/aud1t/reports/report.html")).toBe("runs");
+    stop();
+    resetScope();
+  });
+
+  it("is a page's study or run, for the page and its editor, and none when the page could not be read", () => {
+    resetScope();
+    expect(shellScope("/pages/7", me, knownProject("/pages/7"))).toEqual({ pending: true });
+    expect(activePlace("/pages/7")).toBeUndefined();
+    notePage("7", { project: "default", target: { kind: "study", slug: "st4dy7ab" } });
+    for (const path of ["/pages/7", "/pages/7/edit"]) {
+      expect(shellScope(path, me, knownProject(path)), path).toEqual({ project: "default", pending: false });
+      expect(activePlace(path), path).toBe("studies");
+    }
+    notePage("8", { project: "default", target: { kind: "run", slug: "k7q2m4xa" } });
+    expect(activePlace("/pages/8")).toBe("runs");
+    notePage("9", null);
+    expect(shellScope("/pages/9", me, knownProject("/pages/9"))).toEqual({ project: undefined, pending: false });
+    // a new page: its study's or run's while its editor is open
+    expect(shellScope("/pages/new", me, knownProject("/pages/new"))).toEqual({ pending: false });
+    noteParent("page:new", "run:k7q2m4xa");
+    expect(shellScope("/pages/new", me, knownProject("/pages/new"))).toEqual({ project: "default", pending: false });
+    expect(activePlace("/pages/new")).toBe("runs");
+    noteParent("page:new", undefined);
+    expect(activePlace("/pages/new")).toBeUndefined();
+    resetScope();
+  });
+});
+
 describe("reportReader", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -205,5 +283,20 @@ describe("reportReader", () => {
     ]);
     expect(calls).toEqual([]);
     expect(statuses).toEqual([404, 404, 404, 404, 404]);
+  });
+
+  it("never asks for a run or a study whose slug names none", async () => {
+    // `/pages/new?run=..` and `/runs/%2E%2E/reports/x` reach the reads with these slugs
+    const { calls, statuses } = await asked(() =>
+      ["..", ".", "a/b", "a\\b", "a\0b", "a b"].flatMap((slug) => [
+        reportReader(null).runReport(slug, "report.html"),
+        reportReader("tok").runReports(slug),
+        reportReader(null).studyReports(slug),
+        reportReader(null).studyWriteup(slug),
+        reportReader(null).frameUrl(slug, "report.html"),
+      ]),
+    );
+    expect(calls).toEqual([]);
+    expect(statuses.every((s) => s === 404)).toBe(true);
   });
 });

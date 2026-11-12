@@ -5,12 +5,12 @@ import { Link, useLocation } from "react-router-dom";
 import type { Me, ShellData } from "../api";
 import { openPalette } from "../lib/palette";
 import { isSiteAdmin, projectPath, runsPath } from "../lib/projects";
-import { activePlace, places, settingsPath } from "../lib/shell";
+import { places, settingsPath } from "../lib/shell";
 import { AccountWho, accountItems, THEME_OPTIONS, useTheme, Version } from "./AccountMenu";
 import { Bell } from "./Bell";
 import { useOpenFeedback } from "./Feedback";
 import { BrandMark } from "./BrandMark";
-import { PINNED_SHOWN, ProjectSwitcher, type SidebarScope } from "./Sidebar";
+import { PINNED_SHOWN, ProjectSwitcher, useActivePlace, type SidebarScope } from "./Sidebar";
 import { Icon, Segmented, Sheet, type MenuItem } from "./ui";
 
 /** One item of the Menu sheet: a link, a link out (a new tab) or a button; choosing it closes the sheet. */
@@ -55,7 +55,7 @@ function MenuSheet({ me, project, marked, shell, open, onClose }: { me: Me; proj
   const [theme, setTheme] = useTheme();
   // the feedback dialog opens once the sheet has closed, so focus lands in it
   const items = accountItems(me, () => window.requestAnimationFrame(openFeedback), { phone: true });
-  const active = project && marked ? activePlace(pathname) : undefined;
+  const active = useActivePlace(pathname, !!project && marked);
   return (
     <Sheet open={open} onClose={onClose} title="Menu" className="menu-sheet">
       <ul className="menu-sheet-list">

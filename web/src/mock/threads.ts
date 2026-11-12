@@ -426,6 +426,21 @@ const WORKING_PLAN: Plan[] = [
   fx.mentions.sort((a, b) => b.created_at.localeCompare(a.created_at));
 })();
 
+/** A thread of another mock (spec 16's block threads, mock/reports.ts): a person's comment and, when `answer` is
+ * given, the agent's answer with the finished trace of its plan. Its comments go into `fx.comments`. */
+export function seedThread(on: Pick<Comment, "target_type" | "target_id" | "project" | "run_slug">, asker: string, body: string, at: string, answer?: { handle: string; body: string; plan: Plan[] }): Comment[] {
+  const asked = comment({ ...on, author: user(asker), body, created_at: at });
+  fx.comments.push(asked);
+  if (!answer) return [asked];
+  const state = mention(asked, answer.handle, { status: "answered", created_at: at });
+  const started = Date.parse(at) + 3000;
+  const reply = comment({ ...on, author: fx.agentAuthor(agentNamed(answer.handle)), parent_id: asked.id, via: "Claude Code", body: answer.body, created_at: new Date(started + answer.plan.length * 7000).toISOString() });
+  Object.assign(state, { answer_id: reply.id, finished_at: reply.created_at });
+  steps.set(state.id, finished(state.id, answer.plan, new Date(started).toISOString(), 7));
+  fx.comments.push(reply);
+  return [asked, reply];
+}
+
 // ---------------------------------------------------------------- targets, labels, the veil
 
 function studyName(slug: string): string {

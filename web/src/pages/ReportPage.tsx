@@ -6,7 +6,7 @@
 // file and a page render as the write-up (WriteupView), an image as the image view; the selected block's thread
 // sits in the rail under the shelf. A route, file URL or frame URL the server sends is used only when it is a
 // path of this app.
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, type ReactNode } from "react";
 import { Navigate, useLocation, useParams } from "react-router-dom";
 import { api, ApiError, reportReader, type BlockKind, type PageDoc, type PageGone, type ReportView, type RunDetail } from "../api";
 import { Facts } from "../components/panel/Details";
@@ -20,11 +20,12 @@ import { ErrorBox } from "../components/States";
 import { openThread } from "../components/threads/store";
 import { ButtonLink, EmptyState, OverflowMenu, PageHeader, Skeleton, useArrival, useConfirm, usePhone, useToast, type Crumb, type MenuEntry } from "../components/ui";
 import { Veil } from "../components/Veil";
-import { useAsync, useDocumentTitle, useMe, useReader, useShare } from "../hooks";
+import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare } from "../hooks";
 import { formatBytes, formatDate } from "../lib/format";
 import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
 import { hasRole, projectName, projectPath, roleIn } from "../lib/projects";
-import { authorName, fileName, fileState, isFilePath, reportRoute, shelfHeading } from "../lib/reports";
+import { authorName, fileName, fileState, isFilePath, isSlug, reportRoute, shelfHeading } from "../lib/reports";
+import { notePage, noteStudyReport } from "../lib/scope";
 import { usePanel, usePanelState, type DetailsSection, type PanelScope } from "../lib/sidePanel";
 import { breakable } from "../lib/wrap";
 import { hashBlock, isAppPath } from "../lib/writeup";
@@ -51,12 +52,13 @@ function FileReport() {
   const reader = useReader();
   const at = `${slug}/${path}`;
   const view = useAsync(async () => ({ at, view: await reportReader(token).runReport(slug, path) }), [slug, path, token]);
-  const run = useAsync(() => reader.run(slug), [slug, reader]);
+  // a slug that names no run (`..`, a slash) is never asked for
+  const run = useAsync(() => (isSlug(slug) ? reader.run(slug) : Promise.reject(new ApiError(404, "run not found"))), [slug, reader]);
   // the answer for this file only: the one before it stays in the state while this one loads
   const data = view.data?.at === at ? view.data.view : undefined;
   const runData = run.data?.slug === slug ? run.data : undefined;
   const status = (error: Error | undefined) => (error ? (error instanceof ApiError ? error.status : 0) : null);
-  const state = isFilePath(path)
+  const state = isSlug(slug) && isFilePath(path)
     ? fileState({
         shared: share !== null,
         view: { ready: !!data, study: !!data?.study, redirect: isAppPath(data?.study?.url), error: status(view.error) },
@@ -108,11 +110,17 @@ function useBlockComments(docKey: string | null) {
 function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDetail | null; path: string; view: ReportView; reload: () => void }) {
   const share = useShare();
   const me = useMe();
+  const { pathname } = useLocation();
   const role = share || !run ? null : roleIn(me, run.project);
   const project = share ? share.info.project.name : run ? projectName(me, run.project) : "";
   const name = fileName(path);
   const here = reportRoute(slug, path);
   const study = view.study;
+  // the run's project, as on the run page; a study's audit run file belongs to the study (Studies is marked)
+  useEnterProject(share ? undefined : run?.project);
+  useEffect(() => {
+    if (!share && run && study) noteStudyReport(pathname, study.slug, run.project);
+  }, [share, run, study, pathname]);
   useDocumentTitle(name, [project, study ? study.name : run?.name || `Run ${slug}`]);
 
   // a study's audit run files are a study's documents: project › Studies › study; the rest are the run's
@@ -300,6 +308,12 @@ function PageReport() {
   const share = useShare();
   const token = share?.token ?? null;
   const page = useAsync(() => reportReader(token).page(id), [id, token]);
+  // the page's run or study and its project, for the sidebar (a share link enters nothing)
+  useEffect(() => {
+    if (share || !/^\d+$/.test(id)) return;
+    if (page.data && String(page.data.id) === id) notePage(id, page.data);
+    else if (page.error) notePage(id, null);
+  }, [share, id, page.data, page.error]);
   if (!/^\d+$/.test(id) || isStatus(page.error, 404)) return <NotFound />;
   if (page.error instanceof ApiError && page.error.status === 410) return <PageDeleted id={id} gone={page.error.body as PageGone | undefined} />;
   if (page.error) {
@@ -362,6 +376,7 @@ function PageBody({ page, reload }: { page: PageDoc; reload: () => void }) {
   const toast = useToast();
   const role = share ? null : roleIn(me, page.project);
   const project = share ? share.info.project.name : projectName(me, page.project);
+  useEnterProject(share ? undefined : page.project);
   const target = page.target;
   const targetName = target.name ?? target.slug;
   const here = `/pages/${page.id}`;

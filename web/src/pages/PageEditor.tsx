@@ -2,17 +2,20 @@
 // it below 1100px) as spec 15's Markdown, without margin or checks. `/pages/new?study={slug}` or `?run={slug}`
 // adds a page; `/pages/:id/edit` edits one. ⌘Enter or Ctrl+Enter publishes. Leaving with unsaved text asks first:
 // Cancel, the browser's back and in-app navigation through the dialog, closing the tab through the browser's own
-// prompt. The draft lives in this component only.
-import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+// prompt. The draft lives in this component only. A role that may not write the page (the server's rule) gets the
+// not-found page, and a slug that names nothing is never asked for.
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { UNSAFE_NavigationContext, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, type PageCreate, type PageDoc } from "../api";
 import { ErrorBox } from "../components/States";
 import { Button, Dialog, Field, Input, Markdown, PageHeader, Textarea, useArrival, type Crumb } from "../components/ui";
 import { WriteupLoading } from "../components/reports/StudyWriteup";
 import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
-import { projectName, projectPath } from "../lib/projects";
+import { projectName, projectPath, roleIn } from "../lib/projects";
+import { editorState, isSlug } from "../lib/reports";
+import { noteParent, notePage } from "../lib/scope";
 import { blocksSource } from "../lib/writeup";
-import { NotFound } from "./NotFound";
+import { ItemNotFound, NotFound } from "./NotFound";
 
 /** The preview follows the text this long after typing stops. */
 const PREVIEW_MS = 200;
@@ -158,12 +161,29 @@ export function PageEditor() {
   if (!study === !run) return <NotFound />;
   const kind = study ? "study" : "run";
   const slug = (study ?? run)!;
+  if (!isSlug(slug)) return <NotFound />;
   return <AddPage key={`${kind}:${slug}`} kind={kind} slug={slug} />;
+}
+
+/** The editor's frame around the not-found page, for a role that may not write the page. */
+function MayNotWrite() {
+  useDocumentTitle("Not found");
+  return (
+    <div className="page page-editor-page">
+      <ItemNotFound title="Page not found" />
+    </div>
+  );
 }
 
 /** A new page: the study or run it goes on is read first, for its name and its project. */
 function AddPage({ kind, slug }: { kind: "study" | "run"; slug: string }) {
+  const me = useMe();
   const of = useAsync<{ name: string | null; project: string }>(() => (kind === "study" ? api.study(slug) : api.run(slug)), [kind, slug]);
+  // the sidebar shows the study's or run's project and place while the editor is open
+  useLayoutEffect(() => {
+    noteParent("page:new", `${kind}:${slug}`);
+    return () => noteParent("page:new", undefined);
+  }, [kind, slug]);
   if (of.error instanceof ApiError && of.error.status === 404) return <NotFound />;
   if (of.error) {
     return (
@@ -179,11 +199,18 @@ function AddPage({ kind, slug }: { kind: "study" | "run"; slug: string }) {
       </div>
     );
   }
+  if (editorState(roleIn(me, of.data.project)) === "not-found") return <MayNotWrite />;
   return <Editor target={{ kind, slug, name: of.data.name }} project={of.data.project} />;
 }
 
 function EditExisting({ id }: { id: string }) {
+  const me = useMe();
   const page = useAsync(() => api.page(id), [id]);
+  useEffect(() => {
+    if (!/^\d+$/.test(id)) return;
+    if (page.data && String(page.data.id) === id) notePage(id, page.data);
+    else if (page.error) notePage(id, null);
+  }, [id, page.data, page.error]);
   if (!/^\d+$/.test(id) || (page.error instanceof ApiError && (page.error.status === 404 || page.error.status === 410))) return <NotFound />;
   if (page.error) {
     return (
@@ -199,9 +226,11 @@ function EditExisting({ id }: { id: string }) {
       </div>
     );
   }
-  // a page the viewer may not edit (or has not seen yet) opens as the page
-  // a page past the server's 5,000 blocks is not sent whole: editing it would cut it
-  if (!page.data.can_edit || !page.data.seen || !page.data.doc || page.data.doc.total_blocks > page.data.doc.blocks.length) return <NotEditable page={page.data} />;
+  // a page not seen yet opens as the page (its veil), and so does one past the server's 5,000 blocks, which is
+  // not sent whole: editing it would cut it
+  const state = editorState(roleIn(me, page.data.project), page.data);
+  if (state === "not-found") return <MayNotWrite />;
+  if (state === "page") return <NotEditable page={page.data} />;
   return <Editor key={id} target={page.data.target} page={page.data} />;
 }
 
@@ -239,6 +268,7 @@ function Editor({ target, page, project = page?.project }: { target: Target; pag
 
   const crumbs: Crumb[] = [
     ...(project ? [{ label: projectName(me, project), to: projectPath(project) }] : []),
+    ...(project ? [{ label: target.kind === "study" ? "Studies" : "Runs", to: projectPath(project, target.kind === "study" ? "/studies" : "/runs") }] : []),
     { label: page?.target.name ?? target.name ?? target.slug, to: targetPath },
     ...(page ? [{ label: page.title, to: `/pages/${page.id}` }] : []),
     { label: heading },
