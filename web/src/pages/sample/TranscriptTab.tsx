@@ -33,8 +33,8 @@ import { closePanel, panelView, subscribePanel, usePanel, type AskContext, type 
 import { authorName, threadKey } from "../../lib/threads";
 import { defaultBranch } from "../../lib/tree";
 import { BranchPath } from "./BranchPath";
-import { HighlightMargin, HighlightsBlock, MessageHighlightButton, readSelection, SelectionHighlighter, toDialogDraft } from "./Highlights";
-import { NO_RAIL, useRail, type RailTab } from "./rail";
+import { HighlightMargin, MessageHighlightButton, readSelection, SelectionHighlighter, toDialogDraft } from "./Highlights";
+import { useRail, type RailTab } from "./rail";
 import { HighlightsHere, sampleDetails, seatOf, type BranchFacts } from "./SampleDetails";
 import { useOpenSide, useSampleBarSlot } from "./side";
 import { DetailsPanel, SharedNotes, SideRail } from "./SideRail";
@@ -314,7 +314,7 @@ function AgentChips({ views, current, onPick, markOf }: { views: TranscriptView[
   );
 }
 
-/** Where the rail is kept (a share link, a transcript outside the sample page), below 1100px its two tabs open in
+/** On a share link (where the rail is kept), below 1100px its two tabs open in
  * a sheet: Notes (n) and Details, at the bar's end on narrow windows, and on phones in a bar that stays at the
  * bottom of the screen, under the thumb. */
 function RailButtons({ notes, onOpen, dock }: { notes: number | null; onOpen: (tab: RailTab, target?: string) => void; dock: boolean }) {
@@ -340,7 +340,8 @@ export interface BlindFrame {
   label?: string;
 }
 
-/** The side panel's registration on the Transcript tab (spec 14's `usePanel`), mounted only on the sample page. */
+/** The side panel's registration on the Transcript tab (spec 14's `usePanel`): the sample page's, and a study's
+ * Transcript tab's while it is shown (the study's own comes back when it unmounts). */
 function TranscriptPanel(props: PanelRegistration) {
   usePanel(props);
   return null;
@@ -406,14 +407,12 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   const share = useShare();
   const reader = useReader();
   const appHref = useAppHref();
-  // Where the threads and Details go: spec 14's side panel on the sample page (members); the rail where there is
-  // no panel (a share link, and a transcript shown outside the sample page, such as a study's Transcript tab);
-  // nothing in a blind frame.
-  const onSamplePage = useRail() !== NO_RAIL;
-  const mode: "blind" | "share" | "panel" | "rail" = blind ? "blind" : share ? "share" : onSamplePage ? "panel" : "rail";
+  // Where the threads and Details go: spec 14's side panel for members (the sample page, a study's Transcript
+  // tab); the rail on a share link, where there is no panel; nothing in a blind frame.
+  const mode: "blind" | "share" | "panel" = blind ? "blind" : share ? "share" : "panel";
   const panel = mode === "panel";
-  const writes = mode === "panel" || mode === "rail";
-  // a share link's threads (read only), in the rail; a transcript elsewhere keeps its highlights there
+  const writes = panel;
+  // a share link's threads (read only), in the rail
   const showComments = mode === "share" && Boolean(share?.info.include_comments);
   const branchKey = params.get("branch") ?? share?.info.branch ?? defaultBranch(sample.branches) ?? "branch-0";
   const sharedRange = share?.info.range && share.info.branch === branchKey ? share.info.range : null;
@@ -578,8 +577,8 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
 
   // A share link's comments: the sample's own, its branches' and their messages' in one request, for the markers
   // and the Notes count (spec 15's read-only list in Notes reads them itself). Wide screens show the rail (Notes |
-  // Details) beside the transcript; narrower ones open the same rail as a sheet. On the sample page the threads
-  // are the side panel's, and the markers read the sample's threads.
+  // Details) beside the transcript; narrower ones open the same rail as a sheet. For members the threads are the
+  // side panel's, and the markers read the sample's threads.
   const wide = useMediaQuery(COLUMNS_QUERY);
   const narrow = usePhone();
   const openSide = useOpenSide();
@@ -908,7 +907,6 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   const commentCount = threadCount(threads);
   const rangeKey = span ? threadKey({ target_type: "range", target_id: rangeTarget(sample.id, branchKey, span) }) : null;
   const rangeComments = !span ? 0 : panel ? (sampleThreads.byKey.get(rangeKey!)?.comments ?? 0) : (threads.ranges.get(`${span.from}-${span.to}`)?.comments.length ?? 0);
-  const highlightsCount = writes ? (highlights.data?.items ?? []).filter((h) => h.branch_key === branchKey).length : 0;
   const quoteBy = useCallback(
     (h: Highlight) => {
       // the loaded message, else the label the highlight keeps (its message is on another page)
@@ -929,16 +927,14 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
     onChanged: highlights.reload,
     quoteBy,
   };
-  // Notes, where the rail is kept: a share link's threads (when the link includes them) and the highlights
-  // (members only); none on a shared page whose link leaves comments out.
+  // Notes, on a share link: its threads, when the link includes them; none when it leaves comments out.
   const notes = () =>
-    showComments || writes ? (
+    showComments ? (
       <div className="rail-notes">
-        {showComments ? <SharedNotes sampleId={sample.id} /> : null}
-        {writes ? <HighlightsBlock {...highlightsProps} onJump={(h) => void jumpTo(h.seq_from, h.seq_to)} /> : null}
+        <SharedNotes sampleId={sample.id} />
       </div>
     ) : null;
-  const notesCount = showComments || writes ? commentCount + highlightsCount : null;
+  const notesCount = showComments ? commentCount : null;
   const applied = ownOps.filter((i) => i.outcome === "applied").length;
   const rejected = ownOps.length - applied;
   // the branch being read, in Details: phones leave the branch facts out
@@ -1025,8 +1021,8 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   // counts there (phones leave them to Details)
   const facts = narrow || plain ? null : counts;
   const showPath = Boolean(branch) && (sample.branches.length > 1 || Boolean(branch?.reason) || Boolean(sharedRange) || Boolean(facts));
-  // the rail where it is kept, else the blind frame's aside, at 1100px and over
-  const keepsRail = mode === "share" || mode === "rail";
+  // the rail on a share link, else the blind frame's aside, at 1100px and over
+  const keepsRail = mode === "share";
   const aside = !wide ? null : blind ? (
     <aside className="transcript-side blind-side" aria-label={blind.label ?? "The question"}>
       {blind.aside}
@@ -1094,7 +1090,7 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
         </Popover>
       ) : null}
       {plain && counts ? <span className="toolbar-count">{counts}</span> : null}
-      {/* where the rail is kept, on narrow windows: its sheet at the bar's end (phones: the bar at the bottom) */}
+      {/* a share link's rail, on narrow windows: its sheet at the bar's end (phones: the bar at the bottom) */}
       {keepsRail && !wide && !narrow ? <RailButtons notes={notesCount} onOpen={showRail} dock={false} /> : null}
     </div>
   );

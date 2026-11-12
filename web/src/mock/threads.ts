@@ -6,9 +6,9 @@
 // resolved, reopened by a reply and resolved again, a thread where @vera is working (a scripted mention that
 // advances one step per poll and answers after six), one answered with a trace of 6 steps and a Markdown table,
 // one failed and one stopped. On the L2 study: its own thread and a claim thread, held until the viewer has seen
-// it (spec 17's veil). Two asks of the viewer, one moved into the sample's thread. Agents in each activity:
-// @vera working, @triage ready, @buzz-scout away, @scribe needs an API key, @judge-old off. `/api/live` is off
-// (503), so the web app polls.
+// it (spec 17's veil), and a thread on a message of its audit run's sample, which is not. Two asks of the viewer,
+// one moved into the sample's thread. Agents in each activity: @vera working, @triage ready, @buzz-scout away,
+// @scribe needs an API key, @judge-old off. `/api/live` is off (503), so the web app polls.
 import {
   ApiError,
   type Ask,
@@ -32,7 +32,7 @@ import {
   type ThreadTargetType,
 } from "../api";
 import * as fx from "./fixtures";
-import { STUDY, studies, studyClaims, studySeen } from "./studies";
+import { AUDIT_RUN, AUDIT_SAMPLE, STUDY, studies, studyClaims, studySeen } from "./studies";
 
 type Handler = (match: RegExpMatchArray, query: URLSearchParams, body: unknown) => unknown;
 export type Route = [string, RegExp, Handler];
@@ -390,6 +390,8 @@ const WORKING_PLAN: Plan[] = [
   fx.comments.push(
     comment({ author: user("wlanderson0"), target_type: "study", target_id: STUDY, body: "Does the brief say how many epochs each variant gets?", created_at: ago(0.9) }),
     comment({ author: user("danhelo"), target_type: "claim", target_id: `${STUDY}:4`, body: "L2 and the recount disagree here. Worth a second look before the notes go out.", created_at: ago(0.7) }),
+    // on the audit run's sample (the study's Transcript tab): a thread on the auditor's first launch, never held
+    comment({ author: user("wlanderson0"), target_type: "message", target_id: `${AUDIT_SAMPLE}:branch-0:4`, run_slug: AUDIT_RUN, body: "Why add Dave as a reader of #town before trying the read-only variant?", created_at: ago(0.8) }),
   );
 
   // two asks of the viewer: one on the sample, one moved into the sample's thread

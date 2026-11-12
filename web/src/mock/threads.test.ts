@@ -34,6 +34,13 @@ describe("mock threads (spec 15 §4.1)", () => {
     expect((await mockRequest<{ items: Comment[] }>("GET", "/api/comments?study=st4dy7ab")).items).toEqual([]);
   });
 
+  it("shows the audit run sample's threads before seen, without the study's or its claims'", async () => {
+    // the study's Transcript tab: its panel is the audit run's sample, never veiled
+    const sample = await mockRequest<ThreadPage>("GET", "/api/threads?sample=951&status=all");
+    expect(sample.items.map((t) => [t.target_type, t.target_id])).toEqual([["message", "951:branch-0:4"]]);
+    expect(sample.items[0]).toMatchObject({ status: "open", anchor: { sample: 951, branch: "branch-0", seq: 4 } });
+  });
+
   it("resolves and reopens with marks, and a reply reopens", async () => {
     const target = { target_type: "branch", target_id: "101:branch-2" };
     const resolved = await mockRequest<ThreadState>("POST", "/api/threads/resolve", target);

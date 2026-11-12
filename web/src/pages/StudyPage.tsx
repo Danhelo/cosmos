@@ -206,6 +206,9 @@ function Ledger({ study }: { study: StudyDetail }) {
 
 // ---------------------------------------------------------------- Transcript
 
+/** The audit run's sample in the transcript view, never veiled. While it is shown, its side panel is the sample's
+ * (TranscriptTab registers it over the study's): threads on the sample, its messages and ranges, Ask about them,
+ * Highlights here and its Details; the study's own registration comes back on the other tabs. */
 function Transcript({ study }: { study: StudyDetail }) {
   const links = useMemo(() => callLinks(study.experiments), [study.experiments]);
   const sample = useAsync(() => (study.audit_sample === null ? Promise.resolve(null) : api.sample(study.audit_sample)), [study.audit_sample]);
@@ -342,6 +345,11 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
         out.delete("branch");
         out.delete("kind");
         out.delete("agent");
+        // an open thread or ask belongs to the tab's panel: the Transcript tab's is the sample's, the others' the
+        // study's
+        out.delete("thread");
+        out.delete("comment");
+        out.delete("ask");
         return out;
       },
       { replace: true },
