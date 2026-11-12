@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { BranchStatus as BranchStatusValue, RunStatus } from "../api";
+import { statusTone } from "../lib/adapters";
 import { parseAuthor } from "../lib/authors";
 import { cx } from "./ui/cx";
 
@@ -41,6 +42,12 @@ export function BranchStatus({ status }: { status: BranchStatusValue | null }) {
       <span className={`dot status-dot-${status ?? "unknown"}`} aria-hidden="true" /> {status ? (BRANCH_STATUS_LABEL[status] ?? status) : "running"}
     </span>
   );
+}
+
+/** An agent's status (Inspect's or a framework's word for how its run ended) as a dot named by the word. */
+export function StatusDot({ status }: { status: string | null }) {
+  if (!status) return null;
+  return <span className={`status-dot status-${statusTone(status)}`} role="img" title={status} aria-label={status} />;
 }
 
 export function OutcomeBadge({ outcome }: { outcome: string }) {

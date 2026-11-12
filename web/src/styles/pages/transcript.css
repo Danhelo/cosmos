@@ -1,10 +1,11 @@
-/* Transcript: the toolbar, the agent chips, the branch strip, messages, events, ranges. */
+/* Transcript: the toolbar, the agent chips, the branch path, messages, events, ranges (spec 18 §2.2,
+   "Transcript: reading-first"). Rows are drawn without a box: an avatar column and the text column. */
 @layer pages {
 /* ------------------------------------------------------------------ the toolbar */
 
-/* Branch, View (Channel posts | Model chat | One agent), the auditor toggles and the keys hint, on one line that
-   stays under the top bar while the transcript scrolls (on phones too: one compact row, the toggles a menu). A
-   transcript with none of these controls has its message count there instead. */
+/* What to read and View options. On the sample page they sit in the sample bar's slot (portaled, no line of
+   their own); elsewhere (a blind frame, a study's Transcript tab) on one line that stays under the top bar while
+   the transcript scrolls. A transcript with none of these controls has its message count there instead. */
 .transcript-toolbar {
   position: sticky;
   top: var(--reading-top);
@@ -12,47 +13,32 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-8) var(--s-16);
-  margin: 0 0 var(--s-8);
+  gap: var(--s-8) var(--s-12);
+  margin: 0 0 var(--s-12);
   padding: var(--s-6) 0;
   background: var(--bg);
   border-bottom: 1px solid var(--border);
   font-size: var(--text-12);
   line-height: var(--lh-12);
 }
-.toolbar-branch,
+.transcript-toolbar-slotted {
+  position: static;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
 .agent-picker {
   display: inline-flex;
   align-items: center;
   gap: var(--s-6);
   min-width: 0;
 }
-.toolbar-branch select {
-  max-width: 220px;
-  height: var(--h-sm);
-  padding-top: 0;
-  padding-bottom: 0;
-  font-size: var(--text-12);
-}
-@media (hover: none) {
-  .toolbar-branch select {
-    height: var(--h-touch-sm);
-  }
-}
 .transcript-toolbar .field-label {
   margin: 0;
   color: var(--fg-muted);
-}
-.toolbar-toggles {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-4) var(--s-12);
-  color: var(--fg-2);
-}
-.toolbar-toggles .check,
-.toolbar-options-body .check {
-  font-size: var(--text-12);
 }
 .toolbar-options-panel {
   width: auto;
@@ -64,21 +50,8 @@
   gap: var(--s-8);
   padding: var(--s-4);
 }
-.keys-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-6);
-  margin-left: auto;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: var(--fg-muted);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.keys-hint:hover {
-  color: var(--fg);
+.toolbar-options-body .check {
+  font-size: var(--text-13);
 }
 .toolbar-count {
   min-width: 0;
@@ -87,15 +60,16 @@
 .transcript-toolbar-plain {
   min-height: var(--h-md);
 }
-@media (max-width: 1100px) {
-  .keys-hint {
-    display: none;
-  }
+.transcript-toolbar-slotted.transcript-toolbar-plain {
+  min-height: 0;
 }
 @media (max-width: 720px) {
   .transcript-toolbar {
     gap: var(--s-6) var(--s-8);
-    padding: var(--s-6) 0;
+  }
+  .transcript-toolbar-slotted {
+    justify-content: space-between;
+    width: 100%;
   }
   /* nothing to keep at hand: it scrolls away */
   .transcript-toolbar-plain {
@@ -103,9 +77,21 @@
     min-height: 0;
     padding-top: 0;
   }
-  .toolbar-branch select {
-    max-width: 120px;
-  }
+}
+
+/* a transcript without a rail beside it: one reading column */
+.transcript-layout.transcript-solo {
+  grid-template-columns: minmax(0, 1fr);
+}
+.transcript-solo > .transcript-main {
+  width: 100%;
+  max-width: 760px;
+}
+.transcript-loading {
+  margin: 0 0 var(--s-8);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-muted);
 }
 
 /* the One agent view's agents: a chip each (its status dot, the answer's star), a select above seven */
@@ -114,7 +100,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-6);
-  margin: 0 0 var(--s-8);
+  margin: 0 0 var(--s-12);
 }
 .agent-chips > .field-label {
   margin: 0 var(--s-2) 0 0;
@@ -134,48 +120,203 @@
   font-size: var(--text-12);
   line-height: 1;
 }
-/* ------------------------------------------------------------------ the branch strip */
-
-.branch-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-4) var(--s-12);
-  margin: 0 0 var(--s-8);
-  font-size: var(--text-12);
-  line-height: var(--lh-12);
-  color: var(--fg-2);
-}
-.branch-fork {
-  min-width: 0;
-}
-.branch-child {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-4);
-}
-.branch-counts {
-  color: var(--fg-muted);
-}
-.branch-strip .link-button {
-  font-size: var(--text-12);
-}
 .range-badge {
   background: var(--accent-soft);
   color: var(--accent-fg);
 }
+
+/* ------------------------------------------------------------------ the branch path */
+
+.branch-path {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  max-width: 760px;
+  margin: 0 0 var(--s-16);
+}
+.branch-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-12);
+  min-height: 32px;
+}
+.branch-nodes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: var(--s-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.branch-node {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.branch-edge {
+  flex: 0 1 64px;
+  width: 64px;
+  min-width: 12px;
+  height: 1px;
+  margin: 0 var(--s-6);
+  background: var(--border-strong);
+}
+.branch-edge-short {
+  flex-basis: 24px;
+  width: 24px;
+}
+.branch-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--star-none);
+}
+.branch-node-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  min-height: 28px;
+  padding: 0 var(--s-4);
+  border-radius: var(--r-full);
+  color: var(--fg-2);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  text-decoration: none;
+}
+a.branch-node-link:hover {
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+.branch-node-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  height: 28px;
+  padding: 0 var(--s-12) 0 var(--s-8);
+  border-radius: var(--r-full);
+  background: var(--surface-selected);
+  color: var(--fg);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  white-space: nowrap;
+}
+.branch-node-pill .branch-dot {
+  background: var(--fg);
+}
+.branch-node-status {
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+}
+.branch-node-status.is-adopted {
+  color: var(--fg);
+}
+.branch-node-child .branch-dot {
+  width: 7px;
+  height: 7px;
+}
+.branch-node-child .branch-node-link {
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+}
+.branch-node-rev {
+  color: var(--fg-muted);
+}
+.branch-node-more {
+  gap: var(--s-4);
+  margin-left: var(--s-8);
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+}
+.branch-fold {
+  min-height: 28px;
+  padding: 0 var(--s-6);
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.branch-fold:hover {
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+.branch-fold:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+/* "All 5 branches": a link-button that opens the kit's menu */
+.branch-menu-toggle > summary {
+  padding: 0 var(--s-4);
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  color: var(--accent-fg);
+  font-size: var(--text-13);
+  font-weight: 400;
+}
+.branch-menu-toggle > summary:hover {
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.branch-menu-row {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s-12);
+  min-width: 0;
+}
+.branch-menu-status,
+.branch-menu-rev {
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+}
+.branch-fork-reason {
+  max-width: 720px;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+/* the auditor's words, clamped to two lines (phones: one) with more / less */
+.branch-fork-words {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  margin-top: var(--s-2);
+  color: var(--fg-2);
+  font-size: var(--text-14);
+  line-height: var(--lh-prose-14);
+  overflow-wrap: anywhere;
+}
+.branch-fork-words.is-open {
+  display: block;
+}
+.branch-fork-more {
+  font-size: var(--text-13);
+}
+.branch-facts {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
 @media (max-width: 720px) {
-  /* one line: the branch's status, where it forked (cut), why it ended and Share branch; the counts are in the
-     Details tab's Branch block (the sample's ops in the outcome strip), the child branches in the branch menu */
-  .branch-fork {
-    flex: 1 1 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  /* the current branch alone, then All n branches */
+  .branch-node:not(.branch-node-current) {
+    display: none;
   }
-  .branch-strip > .push,
-  .branch-counts,
-  .branch-child {
+  .branch-fork-words {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+  .branch-facts {
     display: none;
   }
 }
@@ -191,75 +332,141 @@
   top: 0;
   left: 0;
   width: 100%;
-  padding-bottom: var(--s-6);
+  padding-bottom: var(--s-2);
   scroll-margin-top: calc(var(--reading-top) + var(--toolbar-h) + var(--s-16));
 }
 
 /* ------------------------------------------------------------------ messages */
 
-/* a card with a 3px rail in its author's colour and a hairline; the meta row is one 12px line: the index, who
-   wrote it, where it went, its Orbit revision at the right, then the actions (quiet in the muted text colour,
-   never hidden or faded: phones have no hover) */
+/* a row without a box: the avatar column and the text column; its radius shows only when it is tinted */
 .msg {
   position: relative;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: var(--s-12);
+  max-width: 760px;
   min-width: 0;
-  padding: var(--s-6) var(--s-12) var(--s-8);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--author-agent-edge);
-  border-radius: var(--r-6);
+  padding: var(--s-12);
+  border-radius: var(--r-14);
 }
-.msg-amber {
-  border-left-color: var(--author-as-edge);
-  background: color-mix(in srgb, var(--author-as-bg) 45%, var(--surface));
+@media (hover: hover) {
+  .msg:not(.msg-compact):hover {
+    background: var(--surface-hover);
+  }
 }
-.msg-violet {
-  border-left-color: var(--author-auditor-edge);
-  background: color-mix(in srgb, var(--author-auditor-bg) 45%, var(--surface));
+.msg:not(.msg-compact):focus-within {
+  background: var(--surface-hover);
 }
-.msg-muted {
-  border-left-color: var(--author-harness-edge);
+
+/* the author's hue (a model's place in the roster) for the avatar, the name and the phone dot */
+.msg .agent-hue-1 {
+  --hue: var(--agent-1);
+  --hue-soft: var(--agent-1-soft);
+}
+.msg .agent-hue-2 {
+  --hue: var(--agent-2);
+  --hue-soft: var(--agent-2-soft);
+}
+.msg .agent-hue-3 {
+  --hue: var(--agent-3);
+  --hue-soft: var(--agent-3-soft);
+}
+.msg .agent-hue-4 {
+  --hue: var(--agent-4);
+  --hue-soft: var(--agent-4-soft);
+}
+.msg .agent-hue-5 {
+  --hue: var(--agent-5);
+  --hue-soft: var(--agent-5-soft);
+}
+.msg .agent-hue-6 {
+  --hue: var(--agent-6);
+  --hue-soft: var(--agent-6-soft);
+}
+.msg-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  font-size: var(--text-12);
+  font-weight: 600;
+  line-height: 1;
+  text-transform: uppercase;
+}
+.msg-avatar.author-neutral,
+.msg-avatar.author-amber {
+  background: var(--hue-soft, var(--author-agent-bg));
+  color: var(--hue, var(--author-agent-fg));
+}
+/* the auditor writing as an agent: the agent's initial in a ring */
+.msg-avatar.author-amber {
+  box-shadow: inset 0 0 0 1.5px var(--author-as-edge);
+}
+.msg-avatar.author-violet {
+  background: var(--author-auditor-bg);
+  color: var(--author-auditor-fg);
+}
+.msg-avatar.author-muted {
   background: var(--author-harness-bg);
+  color: var(--author-harness-fg);
 }
-.msg-highlight {
-  border-left-color: var(--accent);
-  background: var(--surface-selected);
+.msg-body {
+  min-width: 0;
 }
 .msg-head {
   display: flex;
   align-items: center;
   gap: var(--s-8);
-  min-height: 22px;
+  min-height: 26px;
   font-size: var(--text-12);
   line-height: var(--lh-12);
 }
-.msg-head .author,
-.msg-head .rev,
-.msg-head .msg-seq {
+.msg-by {
   flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  background: none;
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  font-weight: 600;
 }
-.msg-head .author {
-  height: 18px;
-  padding: 0 var(--s-6);
-  font-size: var(--text-12);
+.msg-by.author-neutral {
+  color: var(--hue, var(--fg));
 }
-.msg-seq {
-  min-width: 24px;
+.msg-by.author-amber {
+  color: var(--author-as-fg);
+}
+.msg-by.author-violet {
+  color: var(--author-auditor-fg);
+}
+.msg-by.author-muted {
   color: var(--fg-muted);
-  font-size: var(--text-11);
-  font-variant-numeric: tabular-nums;
 }
-.msg-seq:hover {
-  color: var(--accent-fg);
+/* phones below 480px: a 10px hue dot on the name line stands for the avatar */
+.msg-dot {
+  display: none;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--hue, var(--author-agent-edge));
 }
-@media (hover: none) {
-  /* the #n link is a finger's target too: 32px high, overlapping the meta line's padding, not growing it */
-  .msg-seq {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--h-touch-sm);
-    margin-block: calc(var(--s-6) * -1);
-  }
+.msg-dot.author-amber {
+  box-shadow: 0 0 0 1.5px var(--author-as-edge);
+}
+.msg-dot.author-violet {
+  background: var(--author-auditor-edge);
+}
+.msg-dot.author-muted {
+  background: var(--author-harness-edge);
 }
 .msg-addr {
   flex: 1 1 auto;
@@ -268,43 +475,55 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg-muted);
+  font-family: var(--mono);
+}
+.msg-rev,
+.msg-seq {
+  flex: none;
+  color: var(--fg-muted);
+  font-family: var(--mono);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
+/* the #n link is first in the tab order and drawn last */
+.msg-head > .msg-seq {
+  order: 3;
+  text-decoration: none;
+}
+.msg-head > .msg-rev {
+  order: 2;
+}
+.msg-head > .msg-actions {
+  order: 1;
+}
+.msg-seq:hover {
+  color: var(--accent-fg);
+  text-decoration: underline;
 }
 .msg-actions {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: var(--s-2);
-  margin: calc(-1 * var(--s-2)) calc(-1 * var(--s-6)) calc(-1 * var(--s-2)) 0;
-}
-/* the revision and the actions sit at the right end, with or without a route before them */
-.msg-head > .msg-rev,
-.msg-head > .msg-actions {
-  margin-left: auto;
-}
-.msg-head > .msg-rev + .msg-actions {
-  margin-left: 0;
+  margin: calc(-1 * var(--s-2)) 0;
 }
 .msg-actions .btn {
-  height: 24px;
-  min-height: 24px;
+  justify-content: center;
+  height: 28px;
+  min-height: 28px;
+  min-width: 28px;
   padding: 0 var(--s-6);
+  color: var(--fg-2);
 }
-/* a highlight or comment button keeps the room of a count up to 99, count or not, so the revision chip and the
-   other actions sit at the same place on every card, the discussed ones too */
-.msg-actions .msg-hl,
-.msg-actions .msg-comments {
-  justify-content: flex-start;
-  min-width: 40px;
-  padding-right: var(--s-4);
-  gap: var(--s-2);
-  font-variant-numeric: tabular-nums;
-}
-/* :where keeps a thread's or a highlight's own colour (comments.css, highlights.css) on its button */
-.msg-actions :where(.btn) {
-  color: var(--fg-muted);
-}
-.msg-actions :where(.btn:not(.has-comments):not(.has-highlights)):hover {
+.msg-actions .btn:hover {
   color: var(--fg);
+}
+/* a highlight button with a count keeps the room of a count up to 99 */
+.msg-actions .msg-hl.has-highlights {
+  gap: var(--s-2);
+  padding-right: var(--s-6);
+  color: var(--accent-fg);
+  font-variant-numeric: tabular-nums;
 }
 /* the diff's "open": a link to the message in its own transcript */
 .msg-actions .msg-open {
@@ -326,33 +545,73 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
-@media (hover: none) {
-  /* a finger's target: 40px square, overlapping the meta row's line above and below */
-  .msg-actions .btn {
-    justify-content: center;
-    height: 40px;
-    min-height: 40px;
-    min-width: 40px;
-    margin: calc(-1 * (var(--s-8) + 1px)) 0;
+/* "Tag": an icon like its neighbours (its name stays for screen readers) */
+.msg-actions .tag-add > summary {
+  height: 28px;
+  min-height: 28px;
+  border-color: transparent;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--fg-2);
+}
+.msg-actions .tag-add-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+/* pointer devices: the actions show on the row's hover and focus; highlights (a count) and an open popover stay */
+@media (hover: hover) {
+  .msg:not(.msg-compact) .msg-actions > * {
+    opacity: 0;
+    transition: opacity var(--dur-120) var(--ease);
+  }
+  .msg:not(.msg-compact):hover .msg-actions > *,
+  .msg:not(.msg-compact):focus-within .msg-actions > *,
+  .msg:not(.msg-compact) .msg-actions > .has-highlights,
+  .msg:not(.msg-compact) .msg-actions > details[open] {
+    opacity: 1;
   }
 }
+/* touch screens: always shown, a finger's 40px targets overlapping the name line, not growing it */
+@media (hover: none) {
+  .msg-actions .btn,
+  .msg-actions .tag-add > summary {
+    height: var(--h-touch);
+    min-height: var(--h-touch);
+    min-width: var(--h-touch);
+    margin: calc(-1 * var(--s-8)) 0;
+  }
+  .msg-seq {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--h-touch-sm);
+    margin-block: calc(var(--s-6) * -1);
+  }
+}
+.msg-tag-row {
+  margin-top: var(--s-4);
+}
 .msg-content {
+  max-width: 68ch;
   margin-top: var(--s-4);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: var(--text-14);
-  line-height: var(--lh-14);
+  color: var(--fg);
+  font-size: var(--text-16);
+  line-height: var(--lh-prose);
 }
-.msg-compact {
-  padding: var(--s-4) var(--s-8) var(--s-6);
-}
-.msg-compact .msg-content {
-  font-size: var(--text-13);
-  line-height: var(--lh-13);
+/* every recipient saw the rewrite instead */
+.msg-struck {
+  color: var(--fg-muted);
+  text-decoration: line-through;
 }
 .msg-note {
-  margin: var(--s-2) 0 0;
+  margin: var(--s-4) 0 0;
   color: var(--fg-2);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
 }
 @media (hover: none) {
   /* "Show the replayed ops" sits in the note's sentence: padding grows its target, not the line */
@@ -382,11 +641,14 @@
   min-height: 24px;
   margin-top: var(--s-4);
   padding: 0 var(--s-6) 0 var(--s-2);
+  margin-left: calc(-1 * var(--s-2));
   border: 0;
   border-radius: var(--r-4);
   background: none;
   color: var(--fg-2);
   font: inherit;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
   text-align: left;
   cursor: pointer;
 }
@@ -400,7 +662,7 @@
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
-/* the auditor's ops and seat turns behind a message, folded onto it: one line under the meta row */
+/* the auditor's ops and seat turns behind a message, folded onto it: one line under the name line */
 .msg-prov {
   margin-top: var(--s-2);
 }
@@ -415,7 +677,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* who wrote the message and when never truncates: only the list of ops gives way on a narrow card */
+/* who wrote the message and when never truncates: only the list of ops gives way on a narrow row */
 .msg-prov-text {
   flex: none;
 }
@@ -425,12 +687,8 @@
 .msg-prov-body {
   display: flex;
   flex-direction: column;
-  gap: var(--s-6);
+  gap: var(--s-4);
   margin: var(--s-4) 0 var(--s-6);
-}
-.msg-prov-body .event {
-  margin-left: 0;
-  background: var(--surface);
 }
 @media (hover: none) {
   .msg-repeat,
@@ -438,46 +696,207 @@
     min-height: 32px;
   }
 }
-.tool-calls {
-  list-style: none;
-  margin: var(--s-6) 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-4);
-}
-.tool-fn {
-  font-weight: 600;
-}
-.tool-call-link {
-  margin-left: var(--s-8);
-}
+
+/* the one box a message keeps: what someone else saw */
 .msg-rewrites {
   display: flex;
   flex-direction: column;
   gap: var(--s-6);
   margin-top: var(--s-8);
+  max-width: 68ch;
 }
 .msg-rewrite {
-  border-left: 3px solid var(--author-as-edge);
-  background: color-mix(in srgb, var(--author-as-bg) 55%, var(--surface));
-  border-radius: 0 var(--r-6) var(--r-6) 0;
-  padding: var(--s-4) var(--s-12) var(--s-6);
+  padding: var(--s-8) var(--s-12);
+  border: 1px solid var(--author-as-edge);
+  border-radius: var(--r-10);
+  background: var(--author-as-bg);
 }
 .msg-rewrite-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-4) var(--s-8);
-  color: var(--fg-2);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.msg-rewrite-label {
+  color: var(--author-as-fg);
+}
+.msg-rewrite-rev,
+.msg-rewrite-replayed {
+  color: var(--fg-muted);
 }
 .msg-rewrite .msg-content {
   margin-top: var(--s-2);
 }
-@media (max-width: 720px) {
-  .msg {
-    padding: var(--s-6) var(--s-8) var(--s-8) var(--s-12);
+
+/* tool calls: often what a model said or did, never hidden behind a click when they are the message */
+.tool-calls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  margin: var(--s-8) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.tool-call-line {
+  display: block;
+  color: var(--fg-2);
+  font-family: var(--mono);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.tool-fn {
+  color: var(--fg);
+}
+.tool-call-id {
+  color: var(--fg-muted);
+}
+.tool-call-link {
+  margin-left: var(--s-8);
+  font-family: var(--font);
+}
+.msg-call-text {
+  max-width: 68ch;
+  margin-top: var(--s-4);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+  font-size: var(--text-16);
+  line-height: var(--lh-prose);
+}
+.tool-args.code,
+.msg pre.code {
+  max-height: 480px;
+  margin: var(--s-4) 0 0;
+  overflow: auto;
+  font-size: var(--text-13);
+  line-height: var(--lh-20);
+}
+.tool-call-more {
+  margin-top: var(--s-2);
+  padding: var(--s-2) 0;
+  border: 0;
+  background: none;
+  color: var(--accent-fg);
+  font: inherit;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  cursor: pointer;
+}
+.tool-call-more:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tool-call-more:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* the thread marker: a dot (aurora while an agent answers in it), the replies and who took part */
+.msg-body .msg-comments {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  min-height: 28px;
+  margin: var(--s-8) 0 0 calc(-1 * var(--s-6));
+  padding: 0 var(--s-6);
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  cursor: pointer;
+}
+.msg-body .msg-comments:hover {
+  color: var(--fg);
+  background: var(--surface-3);
+}
+.msg-body .msg-comments:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.msg-comments-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--star-clean);
+}
+.msg-comments-dot[data-live="on"] {
+  background: var(--aurora);
+}
+.msg-comments-check {
+  width: 12px;
+  height: 12px;
+}
+.msg-comments-count {
+  font-weight: 600;
+}
+.msg-comments-names {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+.msg-body .msg-comments.is-resolved {
+  color: var(--fg-muted);
+}
+@media (hover: none) {
+  .msg-body .msg-comments {
+    min-height: var(--h-touch-sm);
   }
+}
+
+/* the highlight margin: in the row's gutter, left of the avatar */
+.msg > .hl-margin {
+  top: var(--s-12);
+  bottom: var(--s-12);
+  left: var(--s-2);
+  right: auto;
+  width: 3px;
+}
+
+/* the diff and Compare transcripts: compact rows, one line of meta then the text, in a light box */
+.msg-compact {
+  display: block;
+  max-width: none;
+  padding: var(--s-6) var(--s-12) var(--s-8);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--surface);
+}
+.msg-compact .msg-head > .msg-seq,
+.msg-compact .msg-head > .msg-rev,
+.msg-compact .msg-head > .msg-actions {
+  order: 0;
+}
+.msg-compact .msg-head > .msg-rev {
+  margin-left: auto;
+}
+.msg-compact .msg-head .author {
+  flex: none;
+  height: 18px;
+  padding: 0 var(--s-6);
+  font-size: var(--text-12);
+}
+.msg-compact .msg-content,
+.msg-compact .msg-call-text {
+  max-width: none;
+  font-size: var(--text-14);
+  line-height: var(--lh-prose-14);
+}
+.msg-compact.msg-amber {
+  border-left: 3px solid var(--author-as-edge);
+}
+.msg-compact.msg-violet {
+  border-left: 3px solid var(--author-auditor-edge);
+}
+
+@media (max-width: 720px) {
   /* recipients matter (they are who saw an injected or rewritten post): wrap, never clip */
   .msg-head {
     flex-wrap: wrap;
@@ -490,67 +909,92 @@
     overflow: visible;
     overflow-wrap: anywhere;
   }
-  .msg-content {
-    font-size: var(--text-13);
-    line-height: var(--lh-13);
+  .msg:not(.msg-compact) .msg-actions {
+    margin-left: auto;
+  }
+}
+@media (max-width: 480px) {
+  /* text gets the full width: the avatar column goes, a hue dot on the name line stands for it */
+  .msg:not(.msg-compact) {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--s-8);
+  }
+  .msg-avatar {
+    display: none;
+  }
+  .msg-dot {
+    display: inline-block;
   }
 }
 
 /* ------------------------------------------------------------------ auditor events */
 
+/* rows of the same grid without a box: a violet ring with the op's glyph, then the auditor's words */
 .event {
-  margin: 0 0 0 calc(var(--s-24) + var(--s-4));
-  padding: var(--s-6) var(--s-12) var(--s-8);
-  border-radius: var(--r-6);
-  border: 1px dashed var(--border-strong);
-  background: var(--surface-2);
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: var(--s-12);
+  max-width: 760px;
+  min-width: 0;
+  padding: var(--s-8) var(--s-12);
+  border-radius: var(--r-14);
   font-size: var(--text-12);
   line-height: var(--lh-12);
+}
+.event-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--author-auditor-edge);
+  color: var(--author-auditor-fg);
+}
+.event-avatar .icon {
+  width: 12px;
+  height: 12px;
+}
+.event-body {
   min-width: 0;
-}
-.event-auditor {
-  border-color: var(--author-auditor-edge);
-  background: color-mix(in srgb, var(--author-auditor-bg) 60%, var(--surface));
-}
-.event-op.outcome-applied {
-  border-color: color-mix(in srgb, var(--op-applied) 55%, transparent);
-}
-.event-op.outcome-rejected {
-  border-color: color-mix(in srgb, var(--op-rejected) 55%, transparent);
-  background: color-mix(in srgb, var(--danger-bg) 50%, var(--surface));
-}
-.event-compact {
-  margin: 0;
 }
 .event-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-4) var(--s-8);
+  min-height: 26px;
 }
 .event-head .badge {
   margin: 0;
 }
 .event-kind {
-  font-size: var(--text-11);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  font-weight: 600;
   color: var(--fg-muted);
 }
 .event-auditor .event-kind {
   color: var(--author-auditor-fg);
-}
-.op-name {
   font-weight: 600;
 }
+.op-name {
+  color: var(--fg);
+}
+.event-to {
+  min-width: 0;
+  color: var(--fg-muted);
+}
+.event-rev {
+  margin-left: auto;
+  color: var(--fg-muted);
+}
 .event-text {
-  margin: var(--s-4) 0 var(--s-2);
+  max-width: 68ch;
+  margin: var(--s-2) 0 var(--s-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--fg-2);
-  font-size: var(--text-13);
-  line-height: var(--lh-13);
+  font-size: var(--text-14);
+  line-height: var(--lh-prose-14);
 }
 .event-details {
   display: grid;
@@ -558,15 +1002,40 @@
   gap: var(--s-8);
   margin-top: var(--s-4);
 }
+.event .code {
+  max-height: 480px;
+  overflow: auto;
+  font-size: var(--text-13);
+  line-height: var(--lh-20);
+}
 .detail-original .code {
   background: var(--diff-left);
 }
 .detail-replacement .code {
   background: var(--diff-right);
 }
-/* "What the auditor saw" and "Op payload": a chevron that turns when open */
+/* "Details" and "Shown data": a chevron that turns when open */
 .event-toggle {
-  margin-left: calc(-1 * var(--s-8));
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: 24px;
+  margin-left: calc(-1 * var(--s-4));
+  padding: 0 var(--s-4);
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+  cursor: pointer;
+}
+.event-toggle:hover {
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+.event-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 .event-toggle .icon {
   transition: transform var(--dur-120) var(--ease);
@@ -582,67 +1051,115 @@
   margin: var(--s-4) 0 var(--s-2);
   color: var(--fg-2);
 }
+/* a card where an op stands alone (Diff, Timeline, Compare transcripts, a message's provenance): a light box */
+.event-compact {
+  display: block;
+  max-width: none;
+  padding: var(--s-6) var(--s-12) var(--s-8);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-6);
+  background: var(--surface-2);
+}
+.event-op.event-compact.outcome-rejected {
+  border-color: color-mix(in srgb, var(--op-rejected) 55%, transparent);
+}
+.msg-prov-body .event {
+  padding: var(--s-4) 0;
+}
+/* quiet wakes: one muted 30px row in the text column */
 .event-quiet {
-  margin: 0 0 0 calc(var(--s-24) + var(--s-4));
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  max-width: 760px;
+  padding: 0 var(--s-12) 0 calc(var(--s-48) + var(--s-2));
+  border-radius: var(--r-14);
   color: var(--fg-muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  flex-wrap: wrap;
 }
 .quiet-toggle {
-  background: none;
-  border: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  margin-left: calc(-1 * var(--s-4));
   padding: var(--s-2) var(--s-4);
-  font: inherit;
-  color: var(--fg-muted);
-  cursor: pointer;
+  border: 0;
   border-radius: var(--r-4);
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
 }
 .quiet-toggle:hover {
   color: var(--fg-2);
-  background: var(--surface-2);
+  background: var(--surface-hover);
 }
 .quiet-toggle:focus-visible {
   outline: 2px solid var(--focus);
 }
 .quiet-list {
-  list-style: none;
-  margin: var(--s-2) 0 var(--s-4) calc(var(--s-16) + var(--s-2));
-  padding: 0;
   display: flex;
   flex-direction: column;
   gap: var(--s-2);
+  flex-basis: 100%;
+  margin: var(--s-2) 0 var(--s-4) var(--s-16);
+  padding: 0;
+  list-style: none;
 }
 /* "seat" is a label: the kit's neutral outline badge (accent is for links and selection) */
 .seat-badge {
   margin-left: var(--s-6);
 }
-@media (max-width: 720px) {
-  .event,
+@media (max-width: 480px) {
+  .event:not(.event-compact) {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--s-8);
+  }
+  .event:not(.event-compact) > .event-avatar {
+    display: none;
+  }
   .event-quiet {
-    margin-left: var(--s-12);
+    padding: 0 var(--s-8);
   }
 }
 
-/* ------------------------------------------------------------------ ranges */
+/* ------------------------------------------------------------------ selection and ranges */
 
-/* a range of messages (#msg-12-18) is a selection, not focus: each message tinted and edged in the accent (an
-   auditor-written one keeps its own tint), one band in the gutter; rings are for keyboard focus alone */
-.msg-in-range {
-  border-top-color: var(--accent);
-  border-right-color: var(--accent);
-  border-bottom-color: var(--accent);
+/* spec 19's selection language: the selected fill and a 2px accent bar on the row's left edge, never a ring */
+.msg-highlight:not(.msg-compact),
+.vrow-cursor > .event,
+.vrow-cursor > .event-quiet,
+.vrow-cursor > .msg {
+  background: var(--surface-selected);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
-.msg-in-range:not(.msg-amber, .msg-violet) {
-  background: color-mix(in srgb, var(--accent-soft) 70%, var(--surface));
+.msg-highlight.msg-compact {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+}
+/* a range of messages (#msg-12-18) is a selection, not focus: each row tinted, one band in the gutter */
+.msg-in-range:not(.msg-compact) {
+  background: var(--accent-soft);
+}
+.vrow-range-shared > .msg-in-range:not(.msg-compact) {
+  background: var(--surface-2);
 }
 .vrow-range::before {
   content: "";
   position: absolute;
-  left: -9px;
+  left: -8px;
   top: 0;
   bottom: 0;
-  width: 3px;
+  width: 2px;
   background: var(--accent);
 }
+.vrow-range-shared::before {
+  background: var(--fg-muted);
+}
 .vrow-range-first::before {
+  top: var(--s-4);
   border-radius: var(--r-3) var(--r-3) 0 0;
 }
 .vrow-range-last::before {
@@ -652,21 +1169,10 @@
 .vrow-range-first.vrow-range-last::before {
   border-radius: var(--r-3);
 }
-/* the auditor event n / p moved to */
 .vrow:focus {
   outline: none;
 }
-.vrow-cursor > .event,
-.vrow-cursor > .event-quiet {
-  box-shadow: inset 2px 0 0 var(--accent);
-  background: var(--surface-selected);
-  border-radius: var(--r-6);
-}
-.vrow-cursor > .msg {
-  border-left-color: var(--accent);
-  background: var(--surface-selected);
-}
-/* the selected range's bar: under the toolbar while the transcript scrolls */
+/* the selected range's bar: it floats under the sample bar while the transcript scrolls */
 .range-bar {
   position: sticky;
   top: calc(var(--reading-top) + var(--toolbar-h) + var(--s-4));
@@ -675,13 +1181,14 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-6) var(--s-8);
+  max-width: 760px;
+  min-height: 40px;
   margin: 0 0 var(--s-8);
-  padding: var(--s-6) var(--s-8) var(--s-6) var(--s-12);
-  background: color-mix(in srgb, var(--accent-soft) 70%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
-  border-left: 3px solid var(--accent);
-  border-radius: var(--r-6);
-  box-shadow: var(--shadow-1);
+  padding: var(--s-4) var(--s-6) var(--s-4) var(--s-12);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-raised);
+  border-radius: var(--r-10);
+  box-shadow: var(--shadow-pop);
   font-size: var(--text-13);
   line-height: var(--lh-13);
 }
@@ -690,25 +1197,7 @@
 }
 @media (max-width: 720px) {
   .vrow-range::before {
-    left: -7px;
+    left: -6px;
   }
-}
-
-/* "Tag" beside the comment marker: an icon like its neighbours (its name stays for screen readers); the
-   message's tags in a row of their own under the header */
-.msg-actions .tag-add > summary {
-  border-color: transparent;
-  border-radius: var(--r-6);
-  background: none;
-}
-.msg-actions .tag-add-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-.msg-tag-row {
-  margin-top: var(--s-4);
 }
 }
