@@ -55,14 +55,18 @@
   gap: var(--s-4) var(--s-6);
 }
 
-/* the blind frame's header: the brand mark, the item's progress and Stop, a hairline under it; its ends line up
-   with the page's content under it (.page: --w-wide, centred, --s-20 at the sides) */
+/* the blind frame's header: the brand mark, the item's progress and Stop, a hairline under it across the screen;
+   its row's ends line up with the page's content under it (.page: --w-wide, centred, --s-20 at the sides) */
 .audit-item-head {
+  padding: var(--s-16) var(--s-20);
+  border-bottom: 1px solid var(--border);
+}
+.audit-item-bar {
   display: flex;
   align-items: center;
   gap: var(--s-16);
-  padding: var(--s-16) max(var(--s-20), calc((100% - var(--w-wide)) / 2 + var(--s-20)));
-  border-bottom: 1px solid var(--border);
+  max-width: calc(var(--w-wide) - 2 * var(--s-20));
+  margin: 0 auto;
 }
 .audit-item-title {
   flex: 1 1 auto;
@@ -81,8 +85,10 @@
 }
 @media (width <= 720px) {
   .audit-item-head {
-    gap: var(--s-12);
     padding: var(--s-12) var(--s-16);
+  }
+  .audit-item-bar {
+    gap: var(--s-12);
   }
 }
 
@@ -110,7 +116,8 @@
 .audit-target {
   color: var(--fg);
 }
-/* the three answers, like blind review's (spec 17 §2.9): 48px, the label at the left and its key at the right */
+/* the three answers, like blind review's (spec 17 §2.9): 48px, the label at the left and its key at the right;
+   the fill, edge, radius and weight are the kit's secondary button's, so its hover and disabled looks still apply */
 .audit-ask-buttons {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -125,11 +132,8 @@
   gap: var(--s-6);
   height: var(--s-48);
   padding: 0 var(--s-12);
-  border-radius: var(--r-6);
-  background: var(--surface);
-  border-color: var(--border-strong);
   font-size: var(--text-16);
-  font-weight: 500;
+  line-height: var(--lh-16);
 }
 .audit-ask-more {
   display: flex;
@@ -157,6 +161,12 @@
   html:has(.audit-ask-footer) {
     scroll-padding-bottom: calc(var(--s-48) + 160px);
     --toast-lift: calc(var(--s-48) + 140px);
+  }
+}
+/* three in a row at phone width: a smaller inset keeps `Can't tell` clear of its key */
+@media (width <= 480px) {
+  .audit-ask-buttons .btn {
+    padding: 0 var(--s-8);
   }
 }
 @media (hover: none) {

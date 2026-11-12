@@ -274,18 +274,20 @@ export function JudgeAuditItemPage() {
 function ItemHead({ project, stop, step, total, more }: { project: string; stop: () => void; step?: number; total?: number; more?: ReactNode }) {
   return (
     <header className="audit-item-head">
-      <Link to={projectPath(project)} className="brand" aria-label="cosmos home">
-        <BrandMark />
-      </Link>
-      <span className="audit-item-title num">
-        <span className="audit-item-name">Judge audit</span>
-        {step !== undefined && total !== undefined ? <span className="audit-item-step"> · item {Math.min(step, total)} of {total}</span> : null}
-      </span>
-      <div className="audit-item-end">
-        <Button size="sm" variant="secondary" onClick={stop}>
-          Stop
-        </Button>
-        {more}
+      <div className="audit-item-bar">
+        <Link to={projectPath(project)} className="brand" aria-label="cosmos home">
+          <BrandMark />
+        </Link>
+        <span className="audit-item-title num">
+          <span className="audit-item-name">Judge audit</span>
+          {step !== undefined && total !== undefined ? <span className="audit-item-step"> · item {Math.min(step, total)} of {total}</span> : null}
+        </span>
+        <div className="audit-item-end">
+          <Button size="sm" variant="secondary" onClick={stop}>
+            Stop
+          </Button>
+          {more}
+        </div>
       </div>
     </header>
   );
