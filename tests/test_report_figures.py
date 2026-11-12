@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
+from test_studies import copy_audit
 
 from cosmos import stats
+from cosmos.ingest.parse import parse_run_dir
 from cosmos.reports.figures import TwinFacts, entries, twin
 
 COUNTS = {("V1", "carol"): (0, 2), ("C0", "carol"): (1, 2), ("V1", "dave"): (2, 2), ("C0", "dave"): (2, 2)}
@@ -90,3 +94,30 @@ def test_an_outcome_field_is_drawable():
 def test_entries_keep_the_first_well_formed_one_per_path():
     assert entries({"not": "a list"}) == {}
     assert list(entries([{"path": "a"}, ENTRY, {**ENTRY, "a": "C0"}, 3]).values()) == [ENTRY]
+
+
+def test_the_audit_run_reads_writeup_and_figures_json(tmp_path):
+    """`study/writeup.json` and `study/figures.json` are optional (spec 16 §4.6): read when they are there, a
+    warning naming the file when malformed, and the rest of the audit run read as before."""
+    audit = copy_audit(tmp_path)
+    parsed = parse_run_dir(audit)
+    meta = parsed.study["writeup"]
+    assert meta["final"] is False and meta["body_line"] == 17 and meta["missing"] == ["figures/sketch.png"]
+    assert [f["name"] for f in meta["facts"]][:2] == ["Question", "L2"]
+    assert list(entries(parsed.study["figures"])) == ["figures/V1-vs-C0-probe.png"]
+    assert parsed.warnings == []
+
+    (audit / "study" / "writeup.json").write_text(json.dumps({"final": True, "body_line": "17"}))
+    (audit / "study" / "figures.json").write_text(json.dumps([{"path": "a.png"}, 3]))
+    parsed = parse_run_dir(audit)
+    assert parsed.study["writeup"] is None and parsed.study["figures"] is None
+    assert parsed.warnings == [
+        "study/writeup.json: must be an object with body_line a whole number",
+        "study/figures.json: item 2 is not an object",
+    ]
+    assert parsed.study["claim_count"] == 6
+
+    (audit / "study" / "writeup.json").unlink()
+    (audit / "study" / "figures.json").unlink()
+    parsed = parse_run_dir(audit)
+    assert parsed.study["writeup"] is None and parsed.warnings == []

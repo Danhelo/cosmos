@@ -165,7 +165,12 @@ def scan(source: str, kind: str, *, study: str | None = None, origin: str | None
         only = [m for m in links if m.start() == offset and m.end() == offset + len(whole)]
         if alone and len(out.spans) == 1:
             out.unfurl = alone[0][2]
-        elif only and not out.spans:
+        elif only and (
+            not out.spans
+            or only[0].re is LINK
+            and all(only[0].start(2) <= s[0] and s[1] <= only[0].end(2) for s in out.spans)
+        ):
+            # a link alone in its paragraph, even when its text names a reference too (`[claim 3](…#claim-3)`)
             href = only[0].group(3) if only[0].re is LINK else only[0].group(1)
             path = in_app(href, origin)
             out.unfurl = out.links.get(path) if path is not None else None

@@ -449,6 +449,8 @@ class Source:
     page: Page | None = None
     meta: dict[str, Any] | None = None
     """`writeup.json`, for the study's write-up."""
+    size: int | None = None
+    """The file's size in bytes, as uploaded (None for a page)."""
 
 
 def _image_files(db: Session, run: Run | None) -> set[str]:
@@ -634,6 +636,7 @@ def file_source(db: Session, store: BlobStore, run: Run, path: str, blob: Blob) 
         base=posixpath.dirname(path),
         study=study,
         meta=meta,
+        size=blob.size,
     )
 
 
@@ -676,6 +679,11 @@ class Reader:
     @property
     def shared(self) -> bool:
         return self.caller.share is not None
+
+    @property
+    def threads(self) -> bool:
+        """Whether the reader sees block threads: a member, or a share link with `include_comments` (§7)."""
+        return self.caller.share is None or self.caller.share.comments
 
     def file_url(self, run: Run, path: str) -> str:
         if self.shared:
@@ -865,7 +873,7 @@ def document(
     shown = {k: r for k, r in cached_refs.items() if _visible_ref(r, share_run, post_runs)} | live
     files = _files(db, source.images) if source.images is not None else {}
     pending = _pending(db, source.study)
-    counts, orphans = block_threads(db, source.project_id, source.key, blocks)
+    counts, orphans = block_threads(db, source.project_id, source.key, blocks) if reader.threads else ({}, [])
     for block in blocks:
         block["spans"] = [
             s
@@ -916,7 +924,7 @@ def document(
                 "run": {"slug": run.slug, "name": run.name},
                 "path": source.key.split(":", 2)[2],
                 "sha256": source.sha256,
-                "size": len(source.text.encode()),
+                "size": source.size if source.size is not None else len(source.text.encode()),
             }
         ),
         "title": data.get("title"),
@@ -1094,7 +1102,7 @@ def _file_items(
             order = (2, path != REPORT, path)
         item["size"] = blob.size
         item["file_url"] = reader.file_url(run, path)
-        item["threads"] = doc_threads(db, run.project_id, key)
+        item["threads"] = doc_threads(db, run.project_id, key) if reader.threads else {"open": 0, "total": 0}
         if veiled:
             for name in ("file_url", "size", "counts", "figure", "image", "scripts", "threads"):
                 item[name] = None
@@ -1290,8 +1298,15 @@ def report_view(
     if entry is not None:
         facts = Facts.load(db, audit_study)
         twin = {**figures.twin(entry, facts.twin_facts()), "image_url": reader.file_url(run, path)}
-    counts, _ = block_threads(
-        db, run.project_id, key, [{"id": anchor, "kind": "image", "heading": None, "source": image_source}]
+    counts, _ = (
+        block_threads(
+            db,
+            run.project_id,
+            key,
+            [{"id": anchor, "kind": "image", "heading": None, "source": image_source}],
+        )
+        if reader.threads
+        else ({}, [])
     )
     threads = counts.get(anchor, {"open": 0, "total": 0})
     block = {

@@ -14,7 +14,7 @@ from sqlalchemy import select
 from test_claims import load_study, reveal
 
 from cosmos import filetypes
-from cosmos.models import Run, Sample
+from cosmos.models import Comment, Run, Sample, Study
 
 WRITEUP = "writeup.md"
 FIGURE = "figures/V1-vs-C0-probe.png"
@@ -218,3 +218,41 @@ def test_a_share_link_reaches_the_studys_reports(uploader_client, admin_client, 
     one = share(uploader_client, admin_client, str(sample), target_type="sample", include_files=True)
     assert client.get(f"/api/shared/{one}/studies/{slug}/writeup").status_code == 404
     assert client.get(f"/api/shared/{one}/runs/{audit}/reports/{WRITEUP}").status_code == 404
+
+
+def test_block_threads_reach_a_share_link_only_with_its_comments(
+    uploader_client, admin_client, client, db, study
+):
+    slug, _ = study
+    doc = ok(uploader_client, f"/api/studies/{slug}/writeup")
+    block = next(b for b in doc["blocks"] if b["kind"] == "figure")
+    row = db.scalar(select(Study).where(Study.slug == slug))
+    db.add(
+        Comment(
+            project_id=row.project_id,
+            study_id=row.id,
+            target_type="block",
+            target_id=f"{doc['key']}#{block['id']}",
+            body="Look here",
+            anchor={"key": block["id"], "kind": "image", "heading": block["heading"], "excerpt": ""},
+        )
+    )
+    db.commit()
+    seen = ok(uploader_client, f"/api/studies/{slug}/writeup")
+    assert next(b for b in seen["blocks"] if b["id"] == block["id"])["threads"] == {"open": 1, "total": 1}
+    assert ok(uploader_client, f"/api/studies/{slug}/reports")["items"][0]["threads"]["total"] == 1
+
+    exp1 = db.scalar(select(Run.slug).where(Run.study_experiment == "exp-1"))
+    for comments, total in ((False, 0), (True, 1)):
+        token = share(
+            uploader_client,
+            admin_client,
+            exp1,
+            target_type="run",
+            include_files=True,
+            include_comments=comments,
+        )
+        shared = ok(client, f"/api/shared/{token}/studies/{slug}/writeup")
+        assert next(b for b in shared["blocks"] if b["id"] == block["id"])["threads"]["total"] == total
+        shelf = ok(client, f"/api/shared/{token}/studies/{slug}/reports")
+        assert shelf["items"][0]["threads"]["total"] == total
