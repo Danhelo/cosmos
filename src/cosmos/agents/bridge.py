@@ -227,6 +227,10 @@ class ProcessRunner(Runner):
         """A progress line for a line of its stderr, or None."""
         return None
 
+    def says_why(self, line: str) -> bool:
+        """Whether a line of its stderr may say why it failed (not a step it sent)."""
+        return True
+
     def answer(self, stdout: str, task: Task) -> str:
         return stdout
 
@@ -283,7 +287,7 @@ class ProcessRunner(Runner):
             reader.join(timeout=5)
         out = "".join(stdout)
         if proc.returncode != 0:
-            why = first_line("".join(stderr)) or first_line(out) or "no output"
+            why = first_line("".join(filter(self.says_why, stderr))) or first_line(out) or "no output"
             raise RunFailed(f"{command_name(launch.argv)} exited with status {proc.returncode}: {why}")
         return self.answer(out, task)
 
@@ -642,10 +646,18 @@ class Exec(ProcessRunner):
         return Launch(list(self.command), env=env, stdin=prompt.mention_json(task.item))
 
     def on_err(self, line: str) -> str | None:
-        event = _json(line)
-        if event is not None and list(event) == ["step"] and (step := exec_step(event["step"])) is not None:
+        if (step := self.step_line(line)) is not None:
             return None if self.step(step) else step["label"]
         return line.strip() or None
+
+    def says_why(self, line: str) -> bool:
+        return self.step_line(line) is None
+
+    @staticmethod
+    def step_line(line: str) -> dict[str, Any] | None:
+        """The step a stderr line is exactly (`{"step": {...}}`), or None."""
+        event = _json(line)
+        return exec_step(event["step"]) if event is not None and list(event) == ["step"] else None
 
 
 def exec_step(value: object) -> dict[str, Any] | None:
@@ -982,7 +994,13 @@ class Bridge:
             ticker = threading.Thread(target=tick, daemon=True)
             ticker.start()
             try:
-                text = runner.run(task)
+                try:
+                    text = runner.run(task)
+                finally:
+                    ticking.set()
+                    ticker.join(timeout=2)
+                    if steps is not None:  # the last second's steps, before the reply or the failure
+                        steps.flush()
             except RunFailed as exc:
                 if stopped.is_set():  # stopped by a person: nothing more is posted for it
                     return self._stopped(mention_id, began)
@@ -991,11 +1009,6 @@ class Bridge:
                 return self._finish(mention_id, "fail", first_line(str(exc)) or "the agent failed", began)
             except Exception as exc:  # noqa: BLE001  (one bad run never stops the bridge)
                 return self._finish(mention_id, "fail", f"the bridge failed: {type(exc).__name__}", began)
-            finally:
-                ticking.set()
-                ticker.join(timeout=2)
-        if steps is not None:
-            steps.flush()
         if stopped.is_set():
             return self._stopped(mention_id, began)
         return self._answer(mention_id, text, runner, began)

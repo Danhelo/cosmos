@@ -305,6 +305,9 @@ if mode == "steps":
     step(key="cosmos-x", kind="tool", label="not a runner's key", status="done")
     print("checked the run", file=sys.stderr, flush=True)
     print("The run is clean.")
+elif mode == "fail":
+    step(key="plan", kind="think", label="Planning", status="done", output_tokens=7)
+    sys.exit("no model today")
 elif mode == "long":
     print("word " * 2000)
 elif mode == "slow":
@@ -349,6 +352,20 @@ def test_exec_json_lines_become_steps(setup: Setup, tmp_path: Path):
     assert (found["mention"]["input_tokens"], found["mention"]["output_tokens"]) == (1200, 90)
     assert "progress" not in actions and actions[-1] == "reply"
     assert all("ghp_" not in s["label"] for s in found["items"])
+
+
+def test_steps_still_waiting_go_out_before_a_failure(setup: Setup, tmp_path: Path):
+    """The steps of the run's last second are sent before the mention is failed, not dropped; the failure's
+    note is the command's first stderr line that is not a step."""
+    token = setup.agent("script")
+    mention_id = setup.ask("@script fail")
+    bridge = setup.bridge(token, "script", step_exec(tmp_path, "fail"), steps_every=60)
+    actions = posted(bridge)
+    assert [o.status for o in bridge.run_once()] == ["failed"]
+    labels = [(s["kind"], s["label"]) for s in setup.steps(mention_id)["items"]]
+    assert ("think", "Planning") in labels
+    assert actions[-1] == "fail"
+    assert setup.mention(mention_id).note == "step_exec.py exited with status 1: no model today"
 
 
 def test_an_old_server_gets_progress_lines_only(setup: Setup, tmp_path: Path):
@@ -407,8 +424,8 @@ def test_a_stop_event_stops_the_agent_and_posts_nothing_more(setup: Setup, tmp_p
     worker.start()
     pid = int(wait_for(pid_file))
     assert setup.vera.post(f"/api/mentions/{mention_id}/stop").status_code == 200
-    actions = posted(bridge)
     bridge.stop_mention(mention_id, "vera")
+    actions = posted(bridge)
     worker.join(timeout=20)
     assert [(o.mention, o.status, o.detail) for o in result] == [(mention_id, "stopped", "vera")]
     assert pid_gone(pid)
@@ -567,6 +584,38 @@ def test_acp_failures(setup: Setup, tmp_path: Path, mode: str, note: str):
     assert (row.status, row.note) == ("failed", note)
     if mode == "hang":
         assert json.loads(record.read_text()).get("cancelled") is True
+
+
+def test_a_stopped_acp_agent_gets_session_cancel(setup: Setup, tmp_path: Path):
+    """A person stops the mention while an ACP agent works: the bridge sends `session/cancel`, stops the
+    process and posts nothing more."""
+    token = setup.agent("acp-bot")
+    mention_id = setup.ask("@acp-bot go")
+    record = tmp_path / "record.json"
+    bridge = setup.bridge(token, "acp-bot", acp("hang", record), timeout=30)
+    bridge.connect()
+    item = bridge.poll()[0]
+    result: list[Any] = []
+    worker = threading.Thread(target=lambda: result.append(bridge.handle_item(item)))
+    worker.start()
+
+    def prompted() -> bool:
+        try:
+            return "prompt" in json.loads(record.read_text())
+        except (OSError, ValueError):  # not written yet, or half written
+            return False
+
+    deadline = time.monotonic() + 10
+    while not prompted():
+        assert time.monotonic() < deadline, "the agent never got the prompt"
+        time.sleep(0.05)
+    assert setup.vera.post(f"/api/mentions/{mention_id}/stop").status_code == 200
+    bridge.stop_mention(mention_id, "vera")
+    actions = posted(bridge)
+    worker.join(timeout=20)
+    assert [(o.status, o.detail) for o in result] == [("stopped", "vera")]
+    assert json.loads(record.read_text()).get("cancelled") is True
+    assert actions == [] and len(setup.comments()) == 1
 
 
 @pytest.mark.parametrize(
