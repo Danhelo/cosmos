@@ -90,3 +90,32 @@ def test_r16_off_until_switched_on(make_app, settings: Settings, uploader_client
     )
     assert ended.status_code == 409
     assert db.scalar(select(func.count()).select_from(Run)) == 1
+
+
+def test_r17_the_server_holds_public_keys_only(uploader_client: TestClient, make_token, make_user):
+    """Spec 26's server half of R17 (26-A): a key is enrolled from a browser session only, and cosmos keeps
+    its public half (no column could hold a private key). The checks of a signed request are in
+    `tests/test_signing.py`; the machine's half is 26-B's."""
+    from support.webauthn_fake import Authenticator
+
+    from cosmos import signing
+    from cosmos.models import UserPasskey
+
+    auth = Authenticator(17)
+    options = uploader_client.post("/api/passkeys/options", json={})
+    assert options.status_code == 200
+    challenge = signing.b64url_decode(options.json()["challenge"])
+    made = uploader_client.post(
+        "/api/passkeys",
+        json={
+            "name": "k",
+            "response": auth.register(challenge, origin="http://testserver", rp_id="testserver"),
+        },
+    )
+    assert made.status_code == 201, made.text
+    token = make_token(make_user("uli"))
+    assert uploader_client.post("/api/passkeys/options", json={}, headers=bearer(token)).status_code == 403
+    assert {c.name for c in UserPasskey.__table__.columns} == {
+        "id", "user_id", "credential_id", "public_key", "alg", "name", "fingerprint", "backup_eligible",
+        "created_at", "last_used_at", "revoked_at", "declared_at", "declared_machine",
+    }  # fmt: skip
