@@ -479,24 +479,33 @@ describe("style rules", () => {
 
   it("keeps the sky's stars to the side margins", () => {
     // RULINGS, fourth round: x at most 16 % or at least 84 %, so a centred column never has one behind it;
-    // none in the top 8 %, where headers sit
+    // none in the top 8 %, where headers sit, and no two on one side within 6 % of each other in height
+    // (spec 19 §2.3), the twinkling four included
     const offCentre = (x: number, y: number) => (x <= 16 || x >= 84) && y >= 8;
-    const blocks = rules(files.find((f) => f.name === "tokens.css")!.css).filter((r) => r.prelude.includes('[data-theme="dark"]') || r.prelude.includes(':not([data-theme="light"])'));
-    for (const block of blocks) {
-      const stars = commaList(declarations(block).find((d) => d.prop === "--sky-stars")?.value ?? "");
-      expect(stars.length).toBe(12);
-      for (const layer of stars) {
-        const at = layer.match(/circle at (\d+(?:\.\d+)?)% (\d+(?:\.\d+)?)%/);
-        expect(at, layer).not.toBeNull();
-        expect(offCentre(Number(at![1]), Number(at![2])), `${block.prelude} ${layer}`).toBe(true);
-      }
-    }
     const motion = rules(files.find((f) => f.name === "motion.css")!.css);
-    for (const n of [1, 2, 3, 4]) {
+    const twinkling = [1, 2, 3, 4].map((n) => {
       const placed = motion.filter((r) => r.prelude === `.sky-star-${n}` && !r.media.length);
       const value = (prop: string) => placed.flatMap(declarations).find((d) => d.prop === prop)?.value ?? "";
       expect(value("left"), `.sky-star-${n}`).toMatch(/^\d+(\.\d+)?%$/);
-      expect(offCentre(parseFloat(value("left")), parseFloat(value("top"))), `.sky-star-${n}`).toBe(true);
+      expect(value("top"), `.sky-star-${n}`).toMatch(/^\d+(\.\d+)?%$/);
+      return { at: `.sky-star-${n}`, x: parseFloat(value("left")), y: parseFloat(value("top")) };
+    });
+    const blocks = rules(files.find((f) => f.name === "tokens.css")!.css).filter((r) => r.prelude.includes('[data-theme="dark"]') || r.prelude.includes(':not([data-theme="light"])'));
+    expect(blocks.length).toBe(2);
+    for (const block of blocks) {
+      const stars = commaList(declarations(block).find((d) => d.prop === "--sky-stars")?.value ?? "");
+      expect(stars.length).toBe(12);
+      const still = stars.map((layer) => {
+        const at = layer.match(/circle at (\d+(?:\.\d+)?)% (\d+(?:\.\d+)?)%/);
+        expect(at, layer).not.toBeNull();
+        return { at: `${block.prelude} ${layer}`, x: Number(at![1]), y: Number(at![2]) };
+      });
+      const all = [...still, ...twinkling];
+      for (const star of all) expect(offCentre(star.x, star.y), star.at).toBe(true);
+      for (const left of [true, false]) {
+        const heights = all.filter((star) => star.x < 50 === left).map((star) => star.y).sort((a, b) => a - b);
+        heights.slice(1).forEach((y, i) => expect(y - heights[i]!, `${left ? "left" : "right"} ${heights.join(" ")}`).toBeGreaterThanOrEqual(6));
+      }
     }
   });
 
