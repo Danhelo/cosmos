@@ -1,6 +1,7 @@
 // The open sky (RULINGS, fourth round): the still stars and the twinkle show only while the root element carries
 // data-sky="open", which an open layout sets while it is mounted (the focused and review shells, /setup, a page
-// that is not found, a project's first run). Every page of the app shell keeps the two glows only.
+// that is not found outside the app shell, a project's first run). Every other page of the app shell keeps the
+// two glows only.
 import { useEffect } from "react";
 
 type Root = { dataset: DOMStringMap };

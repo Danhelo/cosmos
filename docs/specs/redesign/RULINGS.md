@@ -155,10 +155,12 @@ record a reveal for their own reasons.
 
 - Decorative stars never sit behind text or data. In Cosmos the stars are the samples.
 - The stars (the still starfield and the four twinkling ones, M1) show only in open layouts: the focused and
-  review shells, `/setup`, a page that is not found and a project's first run. They set `data-sky="open"` on the
-  root while mounted (`useOpenSky`, `web/src/lib/sky.ts`). Every page of the app shell, share links included,
-  keeps the two faint glows only.
+  review shells, `/setup`, a page that is not found outside the app shell (`NotFound`, `ItemNotFound`) and a
+  project's first run. They set `data-sky="open"` on the root while mounted (`useOpenSky`, `web/src/lib/sky.ts`).
+  Every page of the app shell, share links and its not-found pages included, keeps the two faint glows only.
 - `--sky-image` is split into `--sky-glow` (the two glows, painted on `body::before` everywhere) and
   `--sky-stars` (the twelve still stars, painted on `body::after` under `:root[data-sky="open"]`). Light keeps
   `none` for both. The budget holds for both tokens.
 - The stars keep to the side margins (x at most 16% or at least 84%), so a centred column never has one behind it.
+- The stars show only above 1100px; at 1100px and below (where blind review's column covers more than 80% of the
+  width) only the glows are painted.

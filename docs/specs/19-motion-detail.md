@@ -220,7 +220,7 @@ Ids are what page specs cite. "Spec" is where the element is built; "kit" means 
 
 | Id | Movement | Trigger | Element | What happens | Timing | Spec | Reduced motion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| M1 | Sky twinkle | an open layout (`data-sky="open"` on the root, RULINGS fourth round), dark theme, viewport over 720 px, no `[data-reading]` in the page | `.sky-star` (4) | opacity `.15` ↔ `.6`, out of phase | `--period-sky` × 0.8, 1, 1.2, 1.45; `--ease-in-out`; infinite; negative delays as fractions of the period (§2.3) | 19 (mounted once for every shell; shown only in open layouts) | still at `.35` |
+| M1 | Sky twinkle | an open layout (`data-sky="open"` on the root, RULINGS fourth round), dark theme, viewport over 1100 px, no `[data-reading]` in the page | `.sky-star` (4) | opacity `.15` ↔ `.6`, out of phase | `--period-sky` × 0.8, 1, 1.2, 1.45; `--ease-in-out`; infinite; negative delays as fractions of the period (§2.3) | 19 (mounted once for every shell; shown only in open layouts) | still at `.35` |
 | M2 | Content arrival | the element that holds a page's content first renders with its data (`useArrival`, §2.4) | that element, `.arrive` | fades in from 4 px below, once per page view and object; never on re-render, refetch, polling or a tab switch inside the page | `--dur-200`, `--ease` | kit hook; every page of 14 to 18 applies it | none |
 | M3 | Sample stars come out | the run's constellation renders with data for the first time on this page view, unless the reader is coming back from one of its samples (spec 18's `cosmos:last-sample:<run slug>` is set in this tab) | each sample star, `.arrive-star.arrive-dN`, N = `floor(i × 8 / n)` | opacity 0 → 1; no scale | each `--dur-140`; delay N × `--stagger-step`; whole stagger ≤ 280 ms for any n | 18 (run page only) | all at once |
 | M4 | Star hover | pointer over or keyboard focus on a star or dot | the star; its facts | a star resting at `.85` goes to `1`; no scale, no ring, no glow; its facts show where the page keeps them, in a line that holds its height (the run grid's readout, `.grid-legend`; blind review's `.evidence-facts`); no tooltip. Marks that rest at full opacity (17's evidence dots) change only the facts line | `--dur-120`, `--ease` (a transition on `opacity`) | 18 (run grid, Home and runs-list star strips); 17 (evidence dots) | instant |
@@ -342,9 +342,10 @@ included, shows the two glows only.
   calc(var(--period-sky) * P) infinite` with `--twinkle-low: .15; --twinkle-high: .6`, where K = 0.8, 1, 1.2,
   1.45 and P = −0.12, −0.48, −0.88, −0.29 (negative delays: out of phase from the first frame, no
   synchronised start). No literal time appears, so the token lint holds.
-- `@media (max-width: 720px) { :root[data-sky="open"] .sky { display: none } }`, and the same for
-  `:root[data-sky="open"] body::after` in `base.css`: on a phone the column spans the screen, so every star
-  would land beside text; phones keep the two glows only.
+- `@media (max-width: 1100px) { :root[data-sky="open"] .sky { display: none } }`, and the same for
+  `:root[data-sky="open"] body::after` in `base.css`: at 1100px and below a centred column (blind review's
+  covers more than 80% of the width) reaches the margins, so a star would land beside text; only the two glows
+  are painted (RULINGS fourth round).
 - `:root:has([data-reading]) .sky-star { animation: none }`: while any element on the page carries
   `data-reading`, the sky is still. Who sets it:
   - spec 14's shell, on its root element `div.app`, whenever `isReadingPage(pathname)` is true (`/samples/:id`,

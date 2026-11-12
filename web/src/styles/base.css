@@ -104,8 +104,9 @@ body::before {
   pointer-events: none;
   background-image: var(--sky-stars);
 }
-/* on a phone the column spans the screen, so every star would land beside text: the glows only */
-@media (max-width: 720px) {
+/* at 1100px and under a centred column (blind review's spans 80% and more) reaches the margins, so a star would
+   land beside text: the glows only */
+@media (max-width: 1100px) {
   :root[data-sky="open"] body::after {
     display: none;
   }
