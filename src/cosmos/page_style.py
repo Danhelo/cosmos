@@ -26,13 +26,16 @@ DARK = {
     "fg-muted": "#8d97b7",
     "accent": "#e3e9ff",
     "accent-fg": "#afc3ff",
-    "focus": "#9db1ff",
+    "focus": "#c7d6ff",
+    "brand-ring": "#c7d6ff",
+    "brand-dot": "#ffffff",
 }
 
-# The brand mark (decision D7): a ring in the text colour and a dot in the accent.
+# The brand mark (decision D7, spec 19 §2.4): a starlight ring filling the box and a white star, as in the
+# app's dark theme, without the star's glow.
 BRAND_SVG = (
     '<svg class="brand-mark" viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">'
-    '<circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6"/>'
+    '<circle class="brand-ring" cx="8" cy="8" r="7.45" fill="none" stroke-width="1.1"/>'
     '<circle class="brand-dot" cx="8" cy="8" r="1.8"/></svg>'
 )
 
@@ -68,7 +71,8 @@ a:focus-visible {{ outline: 2px solid var(--focus); outline-offset: 2px; border-
   border-bottom: 1px solid var(--border); background: var(--surface); }}
 .brand {{ display: inline-flex; align-items: center; gap: 8px; color: var(--fg); font-weight: 600;
   text-decoration: none; }}
-.brand-dot {{ fill: var(--accent); }}
+.brand-ring {{ stroke: var(--brand-ring); }}
+.brand-dot {{ fill: var(--brand-dot); }}
 main {{ max-width: 480px; margin: 0 auto; padding: 48px 16px; text-align: center; }}
 main:has(.body ul) {{ text-align: left; }}
 .icon {{ display: inline-grid; place-items: center; width: 40px; height: 40px; margin-bottom: 12px;

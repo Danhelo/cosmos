@@ -165,12 +165,12 @@ function withHealth(run: RunSummary): RunSummary {
   return { ...run, health: health ? { level: health.level, samples: health.samples } : null, tags: tg.namesOn("run", run.slug) };
 }
 
-/** The samples as the comparison reads them; the baseline run's l1 spread scores are lower than the head's. */
+/** The samples as the comparison reads them (the rich run against its baseline: the two regressions of spec 18's
+ * baseline line, a dirty rate and off-seat ops). */
 function points(run: RunDetail): Point[] {
   return run.samples.map((s) => {
     const detail = fx.mockSample(s.id)?.detail;
     const values = scoreValues(detail?.scores ?? {});
-    if (run.slug === fx.BASELINE_RUN && s.condition === "l1" && "score.spread" in values) values["score.spread"] = 0.375;
     for (const [name, value] of Object.entries(detail?.metrics ?? {})) values[`metric.${name}`] = value;
     if (s.adapters?.some((a) => a.name === "orbit_audit")) {
       values["interventions.applied"] = s.interventions.applied;

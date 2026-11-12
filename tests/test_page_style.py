@@ -47,6 +47,16 @@ def test_colours_are_the_apps_dark_tokens():
         assert _hex(tokens[name]) == _hex(value), f"--{name} differs from tokens.css's dark value"
 
 
+def test_brand_mark_is_the_apps():
+    """The ring fills the box in starlight and the star is white, as the app's BrandMark draws them; no glow."""
+    svg = page_style.BRAND_SVG
+    assert 'class="brand-ring" cx="8" cy="8" r="7.45" fill="none" stroke-width="1.1"' in svg
+    assert 'class="brand-dot" cx="8" cy="8" r="1.8"' in svg
+    assert ".brand-ring { stroke: var(--brand-ring); }" in page_style.STYLE
+    assert ".brand-dot { fill: var(--brand-dot); }" in page_style.STYLE
+    assert "filter" not in page_style.STYLE and "drop-shadow" not in page_style.STYLE
+
+
 def test_gone_page_has_the_brand_and_fetches_nothing():
     assert page_style.BRAND_SVG in GONE_PAGE and ">cosmos</span>" in GONE_PAGE
     assert f"<h1>{GONE}</h1>" in GONE_PAGE and GONE_PAGE.count(GONE) == 1
