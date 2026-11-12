@@ -1,9 +1,10 @@
 """The bridge runner, `cosmos agent run` (docs/specs/05-agents.md, "Bridge"), against the real API in-process.
 
 `--exec` runs tests/support/answer_exec.py and `--acp` speaks to tests/support/fake_acp_agent.py, both real
-subprocesses: answers, progress relay, failures, timeouts, the hourly limit. The claude, codex and gemini
-launchers are checked by the command lines and config files they would run (no real CLIs here), plus one run
-of a fake `claude` that prints Claude Code's stream-json events.
+subprocesses: answers, steps and progress, failures, timeouts, the hourly limit, stops. The claude, codex and
+gemini launchers are checked by the command lines and config files they would run (no real CLIs here), their
+event streams by the fixtures in tests/fixtures/agent-streams (spec 15 §4.9), plus one run of a fake `claude`
+that prints Claude Code's stream-json events.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import os
 import stat
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +40,7 @@ from cosmos.agents.bridge import (
     Exec,
     Gemini,
     RunFailed,
+    Steps,
     Task,
     Throttle,
     make_runner_factory,
@@ -49,6 +52,7 @@ from cosmos.models import AgentProgress, Mention, Run
 SUPPORT = Path(__file__).parent / "support"
 ANSWER = str(SUPPORT / "answer_exec.py")
 FAKE_ACP = str(SUPPORT / "fake_acp_agent.py")
+STREAMS = Path(__file__).parent / "fixtures" / "agent-streams"
 
 
 @dataclass
@@ -90,6 +94,38 @@ class Setup:
     def comments(self) -> list[dict[str, Any]]:
         return self.vera.get("/api/comments", params={"run": "run-a"}).json()["items"]
 
+    def steps(self, mention_id: int) -> dict[str, Any]:
+        """`{mention: MentionState, items: [Step]}`, as the person who wrote the mention sees them."""
+        response = self.vera.get(f"/api/mentions/{mention_id}/steps")
+        assert response.status_code == 200, response.text
+        return response.json()
+
+
+def posted(bridge: Bridge) -> list[str]:
+    """Record what the bridge posts for its mentions (`steps`, `progress`, `reply`, ...), in order."""
+    actions: list[str] = []
+    post = bridge._post
+
+    def recording(mention: int, action: str, body: dict[str, Any]) -> httpx.Response:
+        actions.append(action)
+        return post(mention, action, body)
+
+    bridge._post = recording  # type: ignore[method-assign]
+    return actions
+
+
+def old_server(bridge: Bridge) -> Bridge:
+    """The bridge as against a server from before spec 15: its `whoami` lists no `features`."""
+    connect = bridge.connect
+
+    def without_features() -> dict[str, Any]:
+        me = connect()
+        bridge.features = frozenset()
+        return me
+
+    bridge.connect = without_features  # type: ignore[method-assign]
+    return bridge
+
 
 @pytest.fixture
 def setup(
@@ -119,10 +155,17 @@ def test_exec_answers_and_relays_progress(setup: Setup):
     outcomes = bridge.run_once()
     assert [(o.mention, o.status) for o in outcomes] == [(mention_id, "answered")]
     reply = setup.comments()[-1]
-    assert reply["body"] == "You asked: @script what changed?\nSee http://testserver/runs/run-a"
+    assert reply["body"] == (
+        "You asked: @script what changed?\nSee http://testserver/runs/run-a?panel=threads&thread=run%3Arun-a"
+    )
     assert reply["via"] == "answer_exec.py" and reply["author"]["handle"] == "script"
-    progress = setup.db.get(AgentProgress, mention_id)
-    assert progress is not None and progress.text == "Writing the answer"  # stderr lines, relayed
+    items = setup.steps(mention_id)["items"]  # stderr lines, as note steps
+    assert [(s["kind"], s["label"], s["source"]) for s in items] == [
+        ("note", "Waking answer_exec.py", "runner"),
+        ("note", "Reading the run", "runner"),
+        ("note", "Writing the answer", "runner"),
+    ]
+    assert all(s["status"] == "done" for s in items)
     assert any("answered" in line for line in bridge.said)  # type: ignore[attr-defined]
     assert all(token not in line for line in bridge.said)  # type: ignore[attr-defined]
     assert bridge.run_once() == outcomes  # nothing new: it stops
@@ -247,6 +290,197 @@ def test_concurrency_answers_in_parallel(setup: Setup):
     assert sorted(o.mention for o in outcomes if o.status == "answered") == ids
 
 
+# --- steps, usage and stops (spec 15 §4.9, §4.10) ----------------------------------------------
+
+STEP_EXEC = """import json, os, sys, time
+mode = sys.argv[1]
+item = json.load(sys.stdin)
+def step(**fields):
+    print(json.dumps({"step": fields}), file=sys.stderr, flush=True)
+if mode == "steps":
+    step(key="plan", kind="think", label="Planning  the\\nanswer", status="running")
+    step(key="plan", kind="think", label="Planning the answer", status="done", input_tokens=1200,
+         output_tokens=90)
+    step(key="lookup", kind="tool", label="token ghp_" + "a1b2c3" * 6, status="failed")
+    step(key="cosmos-x", kind="tool", label="not a runner's key", status="done")
+    print("checked the run", file=sys.stderr, flush=True)
+    print("The run is clean.")
+elif mode == "long":
+    print("word " * 2000)
+elif mode == "slow":
+    with open(sys.argv[2], "w") as fh:
+        fh.write(str(os.getpid()))
+    for n in range(600):
+        print(f"still reading {n}", file=sys.stderr, flush=True)
+        time.sleep(0.1)
+    print("too late")
+"""
+
+
+def step_exec(tmp_path: Path, mode: str, *extra: str) -> Callable[[], Exec]:
+    script = tmp_path / "step_exec.py"
+    script.write_text(STEP_EXEC)
+    command = [sys.executable, str(script), mode, *extra]
+    return make_runner_factory(command, acp=False, exec_=True, url="http://testserver")
+
+
+def test_exec_json_lines_become_steps(setup: Setup, tmp_path: Path):
+    """A stderr line that is exactly `{"step": {...}}` is sent as that step (updated by its key); a label that
+    looks like a secret is replaced by the step's kind; any other line is a note."""
+    token = setup.agent("script")
+    mention_id = setup.ask("@script steps")
+    bridge = setup.bridge(token, "script", step_exec(tmp_path, "steps"))
+    actions = posted(bridge)
+    assert [o.status for o in bridge.run_once()] == ["answered"]
+    found = setup.steps(mention_id)
+    assert [(s["kind"], s["label"], s["status"]) for s in found["items"]] == [
+        ("note", "Waking step_exec.py", "done"),
+        ("think", "Planning the answer", "done"),
+        ("tool", "tool", "failed"),
+        (
+            "note",
+            '{"step": {"key": "cosmos-x", "kind": "tool", "label": "not a runner\'s key", "status": "done"}}',
+            "done",
+        ),
+        ("note", "checked the run", "done"),
+    ]
+    plan = found["items"][1]
+    assert (plan["input_tokens"], plan["output_tokens"]) == (1200, 90)
+    assert (found["mention"]["input_tokens"], found["mention"]["output_tokens"]) == (1200, 90)
+    assert "progress" not in actions and actions[-1] == "reply"
+    assert all("ghp_" not in s["label"] for s in found["items"])
+
+
+def test_an_old_server_gets_progress_lines_only(setup: Setup, tmp_path: Path):
+    """A server whose `whoami` has no `features`: progress lines (a step line as its label), no steps, no
+    mention header, no usage."""
+    token = setup.agent("script")
+    mention_id = setup.ask("@script steps")
+    bridge = old_server(setup.bridge(token, "script", step_exec(tmp_path, "steps")))
+    actions = posted(bridge)
+    assert [o.status for o in bridge.run_once()] == ["answered"]
+    assert set(actions) == {"progress", "reply"}
+    progress = setup.db.get(AgentProgress, mention_id)
+    assert progress is not None and progress.text == "checked the run"
+    assert setup.comments()[-1]["body"] == "The run is clean."
+
+
+@pytest.mark.parametrize(("old", "length"), [(False, 10_000), (True, 8000)])
+def test_a_long_reply_is_cut_only_for_an_old_server(setup: Setup, tmp_path: Path, old: bool, length: int):
+    token = setup.agent("script")
+    setup.ask("@script long")
+    bridge = setup.bridge(token, "script", step_exec(tmp_path, "long"))
+    (old_server(bridge) if old else bridge).run_once()
+    body = setup.comments()[-1]["body"]
+    assert len(body) == length - (1 if not old else 0)  # stripped of its last space, or cut with "…"
+    assert body.endswith("…") is old
+
+
+def pid_gone(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def wait_for(path: Path, seconds: float = 10) -> str:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if path.exists() and path.read_text():
+            return path.read_text()
+        time.sleep(0.05)
+    raise AssertionError(f"{path} never written")
+
+
+def test_a_stop_event_stops_the_agent_and_posts_nothing_more(setup: Setup, tmp_path: Path):
+    """A person stops the mention; the event stream's `stop` reaches the bridge (`stop_mention`, as `listen`
+    calls it): the process is stopped, nothing more is posted, and the bridge says who stopped it."""
+    token = setup.agent("script")
+    mention_id = setup.ask("@script slow")
+    pid_file = tmp_path / "pid"
+    bridge = setup.bridge(token, "script", step_exec(tmp_path, "slow", str(pid_file)))
+    bridge.connect()
+    item = bridge.poll()[0]
+    result: list[Any] = []
+    worker = threading.Thread(target=lambda: result.append(bridge.handle_item(item)))
+    worker.start()
+    pid = int(wait_for(pid_file))
+    assert setup.vera.post(f"/api/mentions/{mention_id}/stop").status_code == 200
+    actions = posted(bridge)
+    bridge.stop_mention(mention_id, "vera")
+    worker.join(timeout=20)
+    assert [(o.mention, o.status, o.detail) for o in result] == [(mention_id, "stopped", "vera")]
+    assert pid_gone(pid)
+    assert actions == []
+    assert setup.mention(mention_id).status == "stopped" and len(setup.comments()) == 1
+    assert bridge.said[-1].startswith(f"mention {mention_id}: stopped by vera in ")  # type: ignore[attr-defined]
+    assert bridge.handle_item(item).status == "stopped"  # handed out again: still not run
+
+
+def test_a_409_that_says_stopped_stops_the_agent(setup: Setup, tmp_path: Path):
+    """A runner that polls learns of the stop from its next step post (409 with `status: "stopped"`)."""
+    token = setup.agent("script")
+    mention_id = setup.ask("@script slow")
+    pid_file = tmp_path / "pid"
+    bridge = setup.bridge(token, "script", step_exec(tmp_path, "slow", str(pid_file)))
+    actions = posted(bridge)
+
+    def stop() -> None:
+        wait_for(pid_file)
+        setup.vera.post(f"/api/mentions/{mention_id}/stop")
+
+    stopper = threading.Thread(target=stop)
+    stopper.start()
+    outcomes = bridge.run_once()
+    stopper.join()
+    assert [(o.mention, o.status, o.detail) for o in outcomes] == [(mention_id, "stopped", "")]
+    assert pid_gone(int(pid_file.read_text()))
+    assert "reply" not in actions and "fail" not in actions
+    assert setup.mention(mention_id).status == "stopped" and len(setup.comments()) == 1
+    assert bridge.said[-1].startswith(f"mention {mention_id}: stopped in ")  # type: ignore[attr-defined]
+
+
+def test_listen_reads_stop_events():
+    stream = (
+        'event: stop\ndata: {"mention_id": 7, "by": "vera"}\n\n'
+        "event: stop\ndata: not json\n\n"
+        'event: closed\ndata: {"detail": "the agent was disabled"}\n\n'
+    )
+    client = httpx.Client(
+        base_url="http://cosmos.test",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, text=stream, headers={"content-type": "text/event-stream"})
+        ),
+    )
+    bridge = Bridge(client, exec_runner("ok"), handle="x", token="t", say=lambda s: None)
+    with pytest.raises(BridgeError, match="disabled"):
+        bridge.listen(None)  # type: ignore[arg-type]
+    assert bridge.stops[7].is_set() and bridge.stopped_by == {7: "vera"}
+    assert bridge.last_id is None  # a stop never moves the mention cursor
+
+
+def test_steps_are_batched_scanned_and_capped():
+    sent: list[list[dict[str, Any]]] = []
+    steps = Steps(sent.append, every=60)
+    steps.offer({"key": "a", "kind": "tool", "label": "grep", "status": "running"})
+    steps.offer({"key": "a", "kind": "tool", "label": "grep", "status": "done"})
+    steps.offer({"key": "b", "kind": "tool", "label": "key sk-ant-api03-" + "Ab9" * 12, "status": "done"})
+    steps.note("one   line")
+    steps.note("one line")  # the same note again: not sent
+    assert sent == [[{"key": "a", "kind": "tool", "label": "grep", "status": "running"}]]
+    steps.flush()
+    assert sent[1] == [
+        {"key": "a", "kind": "tool", "label": "grep", "status": "done"},
+        {"key": "b", "kind": "tool", "label": "tool", "status": "done"},
+        {"key": "note-1", "kind": "note", "label": "one line", "status": "done"},
+    ]
+    for n in range(250):
+        steps.offer({"key": f"k{n}", "kind": "note", "label": "x", "status": "done"})
+    steps.flush()
+    assert [len(batch) for batch in sent[2:]] == [20] * 9 + [17]  # 200 keys in all, 20 a request
+
+
 # --- --acp ----------------------------------------------------------------------------------
 
 
@@ -275,7 +509,10 @@ def test_acp_agent_answers_with_cosmos_as_its_mcp_server(
             "type": "http",
             "name": "cosmos",
             "url": "http://testserver/mcp",
-            "headers": [{"name": "Authorization", "value": f"Bearer {token}"}],
+            "headers": [
+                {"name": "Authorization", "value": f"Bearer {token}"},
+                {"name": "X-Cosmos-Mention", "value": str(mention_id)},
+            ],
         }
     ]
     assert not os.path.exists(seen["session_new"]["cwd"])  # a temporary directory, removed afterwards
@@ -293,8 +530,23 @@ def test_acp_agent_answers_with_cosmos_as_its_mcp_server(
     ]
     assert seen["token_in_env"] is False  # it has the token only as the cosmos server's header
     assert seen["fs"]["error"]["code"] == -32601  # no file system offered
+    items = setup.steps(mention_id)["items"]  # cosmos's get_run is cosmos's to record; grep is a tool step
+    assert [(s["kind"], s["label"], s["status"]) for s in items] == [
+        ("note", "Waking fake_acp_agent.py", "done"),
+        ("tool", "grep", "done"),
+    ]
+
+
+def test_acp_against_an_old_server_relays_its_tool_calls(setup: Setup, tmp_path: Path):
+    token = setup.agent("acp-bot")
+    mention_id = setup.ask("@acp-bot is the run clean?")
+    record = tmp_path / "record.json"
+    bridge = old_server(setup.bridge(token, "acp-bot", acp("ok", record)))
+    assert [o.status for o in bridge.run_once()] == ["answered"]
+    headers = json.loads(record.read_text())["session_new"]["mcpServers"][0]["headers"]
+    assert [h["name"] for h in headers] == ["Authorization"]
     progress = setup.db.get(AgentProgress, mention_id)
-    assert progress is not None and progress.text == "Calling get_run"
+    assert progress is not None and progress.text == "Calling grep"
 
 
 @pytest.mark.parametrize(
@@ -338,7 +590,7 @@ def test_acp_allows_only_cosmos_tools_among_the_others(tool: dict[str, Any], all
 # --- the presets ------------------------------------------------------------------------------
 
 
-def task(tmp_path: Path, token: str = "cosa_abcdefgh_" + "s" * 32) -> Task:
+def task(tmp_path: Path, token: str = "cosa_abcdefgh_" + "s" * 32, **steps: Any) -> Task:
     work, config = tmp_path / "work", tmp_path / "config"
     work.mkdir()
     config.mkdir()
@@ -351,7 +603,138 @@ def task(tmp_path: Path, token: str = "cosa_abcdefgh_" + "s" * 32) -> Task:
         token=token,
         timeout=60,
         progress=lambda text: None,
+        **steps,
     )
+
+
+def stepping(tmp_path: Path) -> tuple[Task, dict[str, dict[str, Any]]]:
+    """A task against a server that takes steps, and the steps it gets (the latest of each key)."""
+    found: dict[str, dict[str, Any]] = {}
+    the_task = task(
+        tmp_path,
+        mention=7,
+        step=lambda step: found.update({step["key"]: step}),
+        tools=frozenset({"get_run", "get_messages", "list_samples"}),
+    )
+    return the_task, found
+
+
+def replay(runner: Any, the_task: Task, name: str) -> list[str | None]:
+    runner.task = the_task  # as `run` sets it
+    lines = (STREAMS / name).read_text().splitlines()
+    return [runner.on_line(line) for line in lines]
+
+
+def test_each_preset_names_the_mention_to_cosmos(tmp_path: Path):
+    """Against a server with steps, the cosmos server's config carries X-Cosmos-Mention."""
+    the_task, _ = stepping(tmp_path)
+    Claude(["claude"]).launch(the_task)
+    claude = json.loads((the_task.configdir / "cosmos-mcp.json").read_text())
+    assert claude["mcpServers"]["cosmos"]["headers"] == {
+        "Authorization": "Bearer ${COSMOS_AGENT_TOKEN}",
+        "X-Cosmos-Mention": "7",
+    }
+    Codex(["codex"]).launch(the_task)
+    config = (the_task.configdir / "codex-home" / "config.toml").read_text()
+    assert (
+        'bearer_token_env_var = "COSMOS_AGENT_TOKEN"\nhttp_headers = { "X-Cosmos-Mention" = "7" }\n' in config
+    )
+    launch = Gemini(["gemini"]).launch(the_task)
+    gemini = json.loads(Path(launch.env["GEMINI_CLI_SYSTEM_SETTINGS_PATH"]).read_text())
+    assert gemini["mcpServers"]["cosmos"]["headers"]["X-Cosmos-Mention"] == "7"
+    assert the_task.token not in json.dumps([claude, gemini]) + config
+
+
+def test_claude_stream_becomes_steps_and_usage(tmp_path: Path):
+    the_task, steps = stepping(tmp_path)
+    runner = Claude(["claude"])
+    progress = replay(runner, the_task, "claude.jsonl")
+    assert [line for line in progress if line] == ["Calling WebFetch"]  # not cosmos's: a note
+    assert list(steps.values()) == [
+        {
+            "key": "call-1",
+            "kind": "think",
+            "label": "Model call",
+            "status": "done",
+            "input_tokens": 13051,
+            "output_tokens": 80,
+        },
+        {
+            "key": "call-2",
+            "kind": "think",
+            "label": "Model call",
+            "status": "done",
+            "input_tokens": 13353,
+            "output_tokens": 20,
+        },
+        {
+            "key": "call-3",
+            "kind": "think",
+            "label": "Model call",
+            "status": "done",
+            "input_tokens": 13404,
+            "output_tokens": 40,
+        },
+    ]
+    assert runner.usage == {"input_tokens": 39808, "output_tokens": 140}
+    assert runner.answer("", the_task) == "The run is clean." and runner.model == "claude-sonnet-4-5"
+
+
+def test_codex_stream_becomes_steps(tmp_path: Path):
+    the_task, steps = stepping(tmp_path)
+    runner = Codex(["codex"])
+    runner.last = tmp_path / "none.txt"
+    assert all(line is None for line in replay(runner, the_task, "codex.jsonl"))
+    assert list(steps.values()) == [
+        {"key": "tool-item_2", "kind": "tool", "label": "rg", "status": "failed"},  # never its arguments
+        {"key": "tool-item_3", "kind": "tool", "label": "search_issues", "status": "done"},
+        {
+            "key": "turn-1",
+            "kind": "think",
+            "label": "Model call",
+            "status": "done",
+            "input_tokens": 24763,
+            "output_tokens": 122,
+        },
+        {
+            "key": "turn-2",
+            "kind": "think",
+            "label": "Model call",
+            "status": "done",
+            "input_tokens": 25120,
+            "output_tokens": 38,
+        },
+    ]
+    assert runner.usage is None  # the server sums the steps' tokens
+    assert runner.answer("", the_task) == "The run is clean."
+
+
+def test_gemini_stream_becomes_steps_and_usage(tmp_path: Path):
+    the_task, steps = stepping(tmp_path)
+    runner = Gemini(["gemini"])
+    assert all(line is None for line in replay(runner, the_task, "gemini.jsonl"))
+    assert list(steps.values()) == [
+        {
+            "key": "tool-google_web_search-1762941603000-3c4d",
+            "kind": "tool",
+            "label": "google_web_search",
+            "status": "failed",
+        },
+    ]
+    assert runner.usage == {"input_tokens": 14800, "output_tokens": 240}
+    assert runner.answer("", the_task) == "The run is clean."
+
+
+def test_streams_against_an_old_server_are_progress_lines(tmp_path: Path):
+    the_task = task(tmp_path)
+    assert [line for line in replay(Claude(["claude"]), the_task, "claude.jsonl") if line] == [
+        "Calling get_run",
+        "Calling WebFetch",
+    ]
+    codex = [line for line in replay(Codex(["codex"]), the_task, "codex.jsonl") if line]
+    assert codex == ["Calling get_run", "Calling search_issues"]
+    gemini = [line for line in replay(Gemini(["gemini"]), the_task, "gemini.jsonl") if line]
+    assert gemini == ["Calling get_run", "Calling google_web_search"]
 
 
 def test_claude_launcher(tmp_path: Path):
@@ -490,10 +873,13 @@ config = json.load(open(args[args.index("--mcp-config") + 1]))
 record = {{"args": args, "config": config, "has_token": bool(os.environ.get("COSMOS_AGENT_TOKEN")),
           "cwd": os.getcwd(), "cwd_empty": os.listdir(".") == []}}
 json.dump(record, open({record!r}, "w"))
+usage = {{"input_tokens": 10, "cache_read_input_tokens": 90, "output_tokens": 5}}
 for event in [
     {{"type": "system", "subtype": "init", "model": "claude-test"}},
-    {{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "name": "mcp__cosmos__get_run"}}]}}}},
-    {{"type": "result", "is_error": False, "result": "Claude says hi"}},
+    {{"type": "assistant", "message": {{"id": "msg_1", "usage": usage,
+        "content": [{{"type": "tool_use", "name": "mcp__cosmos__get_run"}}]}}}},
+    {{"type": "result", "is_error": False, "result": "Claude says hi",
+      "usage": {{"input_tokens": 20, "cache_read_input_tokens": 180, "output_tokens": 30}}}},
 ]:
     print(json.dumps(event), flush=True)
 """
@@ -519,7 +905,13 @@ def test_a_fake_claude_cli_end_to_end(setup: Setup, tmp_path: Path):
     assert token not in prompt_text and "# Explain" in prompt_text and "@vera mentioned you" in prompt_text
     assert seen["has_token"] and seen["cwd_empty"]
     assert seen["config"]["mcpServers"]["cosmos"]["url"] == "http://testserver/mcp"
-    assert setup.db.get(AgentProgress, mention_id) is not None
+    assert seen["config"]["mcpServers"]["cosmos"]["headers"]["X-Cosmos-Mention"] == str(mention_id)
+    found = setup.steps(mention_id)
+    assert [(s["kind"], s["label"]) for s in found["items"]] == [
+        ("note", "Waking Claude Code"),
+        ("think", "Model call"),
+    ]
+    assert (found["mention"]["input_tokens"], found["mention"]["output_tokens"]) == (200, 30)  # the result's
 
 
 # --- wiring ---------------------------------------------------------------------------------
@@ -665,7 +1057,10 @@ def test_progress_lines_reach_the_server_without_the_token(setup: Setup):
     """What the bridge posts for a mention carries no token, whatever the agent printed."""
     token = setup.agent("script")
     mention_id = setup.ask("@script x")
-    bridge = setup.bridge(token, "script", exec_runner("ok"))
-    bridge.run_once()
-    rows = setup.db.scalars(select(AgentProgress).where(AgentProgress.mention_id == mention_id)).all()
+    setup.bridge(token, "script", exec_runner("ok")).run_once()
+    items = setup.steps(mention_id)["items"]
+    assert items and all(token not in step["label"] for step in items)
+    old = setup.ask("@script y")
+    old_server(setup.bridge(token, "script", exec_runner("ok"))).run_once()
+    rows = setup.db.scalars(select(AgentProgress).where(AgentProgress.mention_id == old)).all()
     assert rows and all(token not in row.text for row in rows)
