@@ -9,6 +9,7 @@ puts it together with the study's runs.
 
 from __future__ import annotations
 
+import re
 import secrets
 from base64 import b32encode
 from collections.abc import Iterable
@@ -20,9 +21,21 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos.ingest.study import EXPERIMENT, study_ref
-from cosmos.models import ResultCheck, Run, Sample, Study
+from cosmos.models import Claim, ClaimReview, JudgeAudit, ResultCheck, Run, Sample, Study, StudyReveal
 
 SECTIONS = ("claims", "ledger", "brief", "decisions", "proposed", "launches", "review")
+REVEAL_VIA = ("answered", "chose")
+"""The reveal causes cosmos writes today (spec 17 §4.1); an open set: a later feature records its own."""
+OPEN_FILES = (
+    "manifest.json",
+    "study/brief.json",
+    "study/launches.json",
+    "study/proposed.json",
+    "study/ledger.json",
+    "study/decisions.json",
+)
+"""The audit run's raw record, open before a member has seen the study (with every `.eval` log)."""
+QUESTION_CHARS = 300
 
 
 def new_slug() -> str:
@@ -183,14 +196,140 @@ def study_summary(db: Session, study: Study, runs: list[Run] | None = None) -> d
         "spent_usd": _number(ledger.get("spent_usd")),
         "budget_usd": _number(ledger.get("budget_usd")),
         "claim_count": data.get("claim_count"),
+        "question": question(study.brief),
     }
 
 
-def study_detail(db: Session, study: Study, *, blind: bool = False, unanswered: int = 0) -> dict[str, Any]:
+def question(brief: str | None) -> str | None:
+    """The study's question (spec 17 §4.2): the brief's first paragraph after any front matter, heading marks
+    dropped and whitespace collapsed, cut at a word to `QUESTION_CHARS` with `…`; None when there is none."""
+    lines = (brief or "").splitlines()
+    if lines and lines[0].strip() == "---":
+        end = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), None)
+        lines = lines[end + 1 :] if end is not None else []
+    paragraph: list[str] = []
+    for line in lines:
+        if not line.strip():
+            if paragraph:
+                break
+            continue
+        paragraph.append(re.sub(r"^\s*#+(\s+|$)", "", line))
+    text = " ".join(" ".join(paragraph).split())
+    if not text:
+        return None
+    if len(text) > QUESTION_CHARS:
+        cut = text[: QUESTION_CHARS - 1]
+        if text[QUESTION_CHARS - 1] != " " and " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
+        text = cut.rstrip() + "…"
+    return text
+
+
+# --- the seen rule (spec 17 §4.1) ---------------------------------------------------------------
+
+
+def answered_idx(db: Session, user_id: int, study: Study) -> set[int]:
+    """The idx of each of the study's claims `user_id` has answered."""
+    return set(
+        db.scalars(
+            select(Claim.idx)
+            .join(ClaimReview, ClaimReview.claim_id == Claim.id)
+            .where(Claim.study_id == study.id, ClaimReview.user_id == user_id)
+        )
+    )
+
+
+def reveal_of(db: Session, user_id: int | None, study: Study) -> StudyReveal | None:
+    if user_id is None:
+        return None
+    return db.get(StudyReveal, (study.id, user_id))
+
+
+def has_seen(db: Session, user_id: int | None, study: Study) -> bool:
+    """Whether the member has seen the study's conclusions: a reveal was recorded (whatever its `via`), every
+    claim is answered by them, or the study has no claims and its claims were read from a ready audit run.
+    True when user_id is None (a share link, a caller with no user)."""
+    if user_id is None or reveal_of(db, user_id, study) is not None:
+        return True
+    claims = set(db.scalars(select(Claim.idx).where(Claim.study_id == study.id)))
+    if claims:
+        return claims <= answered_idx(db, user_id, study)
+    audit = current_audit(db.scalars(select(Run).where(Run.study_id == study.id, Run.deleted_at.is_(None))))
+    return audit is not None and not (_data(audit).get("warnings") or {}).get("claims")
+
+
+def veiled_idx(db: Session, user_id: int | None, study: Study) -> set[int]:
+    """The idx of each claim veiled for that user: empty when has_seen is true."""
+    if has_seen(db, user_id, study):
+        return set()
+    assert user_id is not None
+    claims = set(db.scalars(select(Claim.idx).where(Claim.study_id == study.id)))
+    return claims - answered_idx(db, user_id, study)
+
+
+def record_reveal(db: Session, user_id: int, study: Study, via: str) -> datetime:
+    """Insert the user's study_reveals row if there is none and return its revealed_at. A second call keeps
+    the first row, its time and its via. The caller commits."""
+    db.execute(
+        insert(StudyReveal)
+        .values(study_id=study.id, user_id=user_id, via=via)
+        .on_conflict_do_nothing(index_elements=["study_id", "user_id"])
+    )
+    revealed = db.scalar(
+        select(StudyReveal.revealed_at).where(
+            StudyReveal.study_id == study.id, StudyReveal.user_id == user_id
+        )
+    )
+    assert revealed is not None
+    return revealed
+
+
+def veiled_file(db: Session, user_id: int | None, run: Run, path: str) -> bool:
+    """True when run is an audit run of a study (the current one or an earlier one), has_seen is false for the
+    user, and path is not the raw record (`OPEN_FILES` and every `.eval` log)."""
+    if run.study_role != "audit" or run.study_id is None:
+        return False
+    if path in OPEN_FILES or path.endswith(".eval"):
+        return False
+    study = db.get(Study, run.study_id)
+    return study is not None and not has_seen(db, user_id, study)
+
+
+def judge_audits(db: Session, runs: list[Run]) -> list[dict[str, Any]]:
+    """`StudyDetail.judge_audits`: the audits of the study's experiment runs, newest first, without results."""
+    from cosmos.api.judge_audits import _short
+
+    experiments = {r.id: r for r in runs if r.study_role != "audit"}
+    if not experiments:
+        return []
+    audits = db.scalars(
+        select(JudgeAudit)
+        .where(JudgeAudit.run_id.in_(experiments))
+        .order_by(JudgeAudit.created_at.desc(), JudgeAudit.id.desc())
+    )
+    out = []
+    for audit in audits:
+        short, run = _short(audit), experiments[audit.run_id]
+        out.append(
+            {
+                "id": short["id"],
+                "run": run.slug,
+                "experiment": run.study_experiment,
+                "scorer": short["scorer"],
+                "field": short["field"],
+                "count_as": short["count_as"],
+            }
+        )
+    return out
+
+
+def study_detail(
+    db: Session, study: Study, *, blind: bool = False, unanswered: int = 0, veil: bool = False
+) -> dict[str, Any]:
     """`StudyDetail`: the summary, the brief, the search timeline, the ledger, L2's conclusions and review,
     the audit run's sample, the checks tried across the study's runs, each section's warning and the row
-    warnings. With `blind` and `unanswered` claims (the caller's), `conclusions` and `review` are left out
-    (spec 12 "Blind review")."""
+    warnings. With `blind` and `unanswered` claims (the caller's), or with `veil` (the caller has not seen the
+    study), `conclusions` and `review` are left out (spec 12 "Blind review", spec 17 §4.2)."""
     runs = study_runs(db, study)
     audit = _shown_audit(runs)
     data = _data(audit)
@@ -215,8 +354,10 @@ def study_detail(db: Session, study: Study, *, blind: bool = False, unanswered: 
         "checks_tried": checks or 0,
         "warnings": warnings,
         "row_warnings": _row_warnings(data),
+        "has_writeup": False,
+        "reports": 0,
     }
-    if blind and unanswered:
+    if veil or (blind and unanswered):
         del detail["conclusions"], detail["review"]
     return detail
 

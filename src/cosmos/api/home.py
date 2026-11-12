@@ -24,7 +24,7 @@ from cosmos.api.uploads import stalled_uploads
 from cosmos.auth import utcnow
 from cosmos.models import Agent, Claim, ClaimReview, Highlight, ProjectMember, ProjectRepo, Run, Sample, Study
 from cosmos.projects import effective_quota, usage_bytes
-from cosmos.studies import _data, _shown_audit, study_runs, study_summary, timeline
+from cosmos.studies import _data, _shown_audit, has_seen, study_runs, study_summary, timeline
 
 router = APIRouter(tags=["home"])
 
@@ -63,13 +63,6 @@ def claim_marks(db: Session, user_id: int, study: Study) -> list[bool]:
         )
     )
     return [claim in answered for claim in claims]
-
-
-def has_seen(db: Session, user_id: int, study: Study) -> bool:
-    """Whether the person has seen the study's conclusions. Until spec 17's `studies.has_seen` lands: every
-    claim answered by them (false with no claims)."""
-    marks = claim_marks(db, user_id, study)
-    return bool(marks) and all(marks)
 
 
 def ended_at(audit: Run | None) -> datetime | None:

@@ -192,7 +192,9 @@ def test_the_audit_and_its_experiments_make_one_study_in_either_order(
     assert summary["slug"] == study.slug and summary["experiment_count"] == 2
     assert summary["audit"]["slug"] == slugs["audit"] and summary["claim_count"] == 6
     assert summary["budget_usd"] == 1.0 and summary["spent_usd"] == pytest.approx(0.0732)
+    assert summary["seen"] is False and summary["question"].startswith("How does the setup")
 
+    assert uploader_client.post(f"/api/studies/{study.slug}/reveal").status_code == 200
     detail = uploader_client.get(f"/api/studies/{study.slug}").json()
     assert detail["warnings"] == {} and detail["checks_tried"] == 0
     assert detail["conclusions"].startswith("Scripted L2") and detail["review"] is None
@@ -234,6 +236,8 @@ def test_blind_leaves_out_conclusions_and_review(uploader_client, upload_run, en
     upload_run(uploader_client, AUDIT)
     parse_all(engine, settings)
     slug = db.scalar(select(Study.slug))
+    assert "conclusions" not in uploader_client.get(f"/api/studies/{slug}").json()  # not seen yet
+    uploader_client.post(f"/api/studies/{slug}/reveal")
     seen = uploader_client.get(f"/api/studies/{slug}").json()
     blind = uploader_client.get(f"/api/studies/{slug}", params={"blind": 1}).json()
     assert "conclusions" in seen and "review" in seen
@@ -269,6 +273,8 @@ def test_a_malformed_ledger_upload_is_a_warning_on_the_study(
         detail["ledger"] is None
         and detail["warnings"]["ledger"] == "study/ledger.json: must be a JSON object"
     )
+    uploader_client.post(f"/api/studies/{run['study']['slug']}/reveal")
+    detail = uploader_client.get(f"/api/studies/{run['study']['slug']}").json()
     assert detail["warnings"]["proposed"].startswith("study/proposed.json: not valid JSON")
     assert detail["experiments"] == [] and detail["conclusions"].startswith("Scripted L2")
 
