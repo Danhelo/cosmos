@@ -609,6 +609,13 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+inspect = [
+    { name = "cryptography" },
+    { name = "inspect-ai" },
+]
+runner = [
+    { name = "cryptography" },
+]
 s3 = [
     { name = "boto3" },
 ]
@@ -640,9 +647,12 @@ dev = [
 requires-dist = [
     { name = "alembic", marker = "extra == 'server'", specifier = ">=1.13" },
     { name = "boto3", marker = "extra == 's3'", specifier = ">=1.34" },
+    { name = "cryptography", marker = "extra == 'inspect'", specifier = ">=42" },
+    { name = "cryptography", marker = "extra == 'runner'", specifier = ">=42" },
     { name = "cryptography", marker = "extra == 'server'", specifier = ">=42" },
     { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "inspect-ai", marker = "extra == 'inspect'", specifier = ">=0.3.263" },
     { name = "inspect-ai", marker = "extra == 'server'", specifier = "==0.3.286" },
     { name = "jsonschema", marker = "extra == 'server'", specifier = ">=4.20" },
     { name = "mcp", marker = "extra == 'server'", specifier = ">=1.20,<2" },
@@ -655,7 +665,7 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'server'", specifier = ">=0.30" },
     { name = "zipfile-zstd", marker = "python_full_version < '3.14'", specifier = ">=0.0.4" },
 ]
-provides-extras = ["s3", "server"]
+provides-extras = ["inspect", "runner", "s3", "server"]
 
 [package.metadata.requires-dev]
 dev = [
