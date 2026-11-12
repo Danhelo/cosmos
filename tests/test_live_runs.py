@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from cosmos import live_runs, migrations, oauth, worker
 from cosmos.agents import inbox, mentions
 from cosmos.agents.service import agent_caller
+from cosmos.api import live_runs as live_api
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.mcp import registry
@@ -38,6 +39,7 @@ from cosmos.models import (
     GitHubInstallation,
     Intervention,
     Job,
+    LiveEval,
     LiveSample,
     Mention,
     Message,
@@ -329,6 +331,46 @@ def test_samples_refuse_bad_paths_and_secrets(uploader_client: TestClient, clien
     assert "AKIAABCDEFGHIJKLMNOP" not in hit.text
     assert samples(client, run, [{**announce(), "extra": 1}]).status_code == 422
     assert db.scalar(select(func.count()).select_from(LiveSample)) == 0
+
+
+def test_samples_carry_their_logs_header(uploader_client: TestClient, client: TestClient, db: Session):
+    run = opened(uploader_client)
+    header = {"task": "release_team", "model": "mockllm/model", "eval_id": "e1", "metadata": {"n": 1}}
+    assert samples(client, run, [announce(eval=header), announce(sample="s2")]).status_code == 204
+    (row,) = db.scalars(select(LiveEval)).all()
+    assert (row.eval_path, row.header) == (EVAL, header)
+    # a later header for the same log replaces it; another log gets its own
+    other = "release_team/l0/log.eval"
+    newer = {**header, "metadata": {"n": 2}}
+    assert (
+        samples(
+            client, run, [announce("done", eval=newer), {**announce(eval=header), "eval_path": other}]
+        ).status_code
+        == 204
+    )
+    db.expire_all()
+    assert {r.eval_path: r.header["metadata"]["n"] for r in db.scalars(select(LiveEval))} == {
+        EVAL: 2,
+        other: 1,
+    }
+
+
+def test_a_logs_header_is_scanned_and_capped(
+    uploader_client: TestClient, client: TestClient, db: Session, monkeypatch
+):
+    run = opened(uploader_client)
+    hit = samples(client, run, [announce(eval={"task_args": {"key": "AKIAABCDEFGHIJKLMNOP"}})])
+    assert hit.status_code == 422 and "AKIAABCDEFGHIJKLMNOP" not in hit.text
+    big = samples(client, run, [announce(eval={"metadata": {"pad": "x" * live_api.MAX_HEADER_BYTES}})])
+    assert big.status_code == 413 and "eval header" in big.json()["detail"]
+    # a refused call stores nothing of itself, its sample included
+    assert db.scalar(select(func.count()).select_from(LiveEval)) == 0
+    assert db.scalar(select(func.count()).select_from(LiveSample)) == 0
+    monkeypatch.setattr(live_api, "MAX_LIVE_EVALS", 1)
+    assert samples(client, run, [announce(eval={"task": "a"})]).status_code == 204
+    more = samples(client, run, [{**announce(eval={"task": "b"}), "eval_path": "b/c/log.eval"}])
+    assert more.status_code == 413 and "at most 1 logs" in more.json()["detail"]
+    assert samples(client, run, [announce(eval={"task": "a2"})]).status_code == 204  # a known log: replaced
 
 
 # --- events -----------------------------------------------------------------------------------
@@ -924,6 +966,7 @@ def test_a_secret_found_at_parse_forgets_the_live_events(
     uploader_client: TestClient, client: TestClient, db: Session, settings: Settings, monkeypatch
 ):
     run = opened(uploader_client)
+    samples(client, run, [announce(eval={"task": "release_team"})])
     send(client, run, [event(1), event(2)])
     slug = upload(uploader_client, FIXTURES / "rollback", {"live_run": run["run_slug"]})
 
@@ -934,6 +977,7 @@ def test_a_secret_found_at_parse_forgets_the_live_events(
     run_worker(settings, once=True)
     assert run_row(db, slug).status == "failed"
     assert stored(db, slug) == 0 and db.scalar(select(func.count()).select_from(LiveSample)) == 0
+    assert db.scalar(select(func.count()).select_from(LiveEval)) == 0
 
 
 def test_an_abandoned_adoption_is_removed_as_any_abandoned_upload(

@@ -40,7 +40,7 @@ from cosmos.live_runs import (
     refresh_counts,
     set_live,
 )
-from cosmos.models import LiveSample, Run, RunEvent, RunKey
+from cosmos.models import LiveEval, LiveSample, Run, RunEvent, RunKey
 from cosmos.projects import effective_quota, usage_bytes
 from cosmos.ratelimit import RateLimited
 from cosmos.scan import scan_text
@@ -55,6 +55,10 @@ MAX_BATCH_EVENTS = 10_000
 MAX_SAMPLES_PER_CALL = 1_000
 MAX_LIVE_SAMPLES = 100_000
 """Samples one live run may announce."""
+MAX_HEADER_BYTES = 64 * 1024
+"""One log's header (its eval spec as JSON)."""
+MAX_LIVE_EVALS = 1_000
+"""Logs one live run may send a header for."""
 MAX_SEQ = 2**62
 OFF = "live runs are turned off on this server (COSMOS_LIVE_RUNS)"
 
@@ -187,6 +191,9 @@ class SampleIn(BaseModel):
     state: Literal["running", "done", "error", "dropped"]
     error: str | None = Field(None, max_length=20_000)
     """The sample's error in a line; scanned, not stored (the final upload carries it)."""
+    eval: dict[str, Any] | None = None
+    """The header of the sample's log: Inspect's eval spec as JSON. Sent with the first sample of each log;
+    the provisional parse reads it as the log's header. A later one for the same log replaces it."""
 
 
 def _sample_key(eval_path: str, sample_id: str | int) -> tuple[str, str]:
@@ -218,12 +225,26 @@ def _live_sample(db: Session, run: Run, path: str, sample_id: str, epoch: int) -
     return sample
 
 
+def _keep_header(db: Session, run: Run, path: str, header: dict[str, Any]) -> None:
+    """Store a log's header; 413 over MAX_HEADER_BYTES, or past MAX_LIVE_EVALS logs."""
+    if len(json.dumps(header, default=str).encode()) > MAX_HEADER_BYTES:
+        raise HTTPException(413, f"{path}: its eval header is over {MAX_HEADER_BYTES // 1024} KB")
+    known = db.get(LiveEval, (run.id, path))
+    if known is not None:
+        known.header = header
+        return
+    if (db.scalar(select(func.count()).where(LiveEval.run_id == run.id)) or 0) >= MAX_LIVE_EVALS:
+        raise HTTPException(413, f"a live run sends the header of at most {MAX_LIVE_EVALS} logs")
+    db.add(LiveEval(run_id=run.id, eval_path=path, header=header))
+    db.flush()
+
+
 @router.post("/{slug}/samples", status_code=204)
 def post_samples(
     slug: str, body: list[SampleIn], key: RunKeyDep, db: DbSession, settings: SettingsDep
 ) -> Response:
-    """Samples started or ended: `[{eval_path, task, sample_id, epoch, state, error?}]`. A dropped sample
-    stays dropped."""
+    """Samples started or ended: `[{eval_path, task, sample_id, epoch, state, error?, eval?}]`. A dropped
+    sample stays dropped. `eval` is the header of the sample's log, sent with its first sample."""
     if len(body) > MAX_SAMPLES_PER_CALL:
         raise HTTPException(413, f"at most {MAX_SAMPLES_PER_CALL} samples in one call")
     if label := scan_text(json.dumps([s.model_dump() for s in body], default=str)):
@@ -234,6 +255,8 @@ def post_samples(
         path, sample_id = _sample_key(item.eval_path, item.sample_id)
         sample = _live_sample(db, run, path, sample_id, item.epoch)
         sample.task = item.task or sample.task
+        if item.eval is not None:
+            _keep_header(db, run, path, item.eval)
         if sample.state == "dropped":
             continue
         sample.state = item.state

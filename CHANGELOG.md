@@ -330,7 +330,7 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   version 2); until then they keep the timelines they were parsed with and the schedule records stay in their
   `info` timeline. No migration and no new variable.
 - `0032_live_runs` adds the `running` run status, `runs.live`, `runs.partial`, `samples.live_state` and the
-  `run_keys`, `live_samples` and `run_events` tables (live runs). No reindex. New variables, all with defaults:
+  `run_keys`, `live_samples`, `live_evals` and `run_events` tables (live runs). No reindex. New variables, all with defaults:
   `COSMOS_LIVE_RUNS`, `COSMOS_LIVE_MAX_SAMPLE_MB`, `COSMOS_LIVE_MAX_RUN_MB`, `COSMOS_LIVE_STALL_MINUTES`,
   `COSMOS_LIVE_KEEP_DAYS`, `COSMOS_LIVE_PARSE_SECONDS` and `COSMOS_LIVE_RATE_PER_MINUTE`. The reverse proxy must
   accept 4 MB request bodies on `/api/live-runs/*/events`. Its `down_revision` is `0023` on this branch and is

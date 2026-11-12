@@ -19,6 +19,8 @@ src/cosmos/
   jobs.py            Postgres job queue
   worker.py          parse jobs, hourly removal of abandoned uploads, reindex, compact
   logfiles.py        recognise Inspect logs and read their eval spec (stdlib only; parser and CLI)
+  live_runs.py       live runs: run keys, adoption by the upload, the stall and partial sweep (spec 21)
+  livewire.py        a live event's wire form, packed by the sender and unpacked by the server (stdlib only)
   ingest/parse.py    pure parser: .eval logs and results JSON -> dataclasses (no DB, no network)
   ingest/adapters/   one module per framework: orbit, orbit_audit, inspect_swarm, agents
   ingest/load.py     writes the parser's output into Postgres for one run

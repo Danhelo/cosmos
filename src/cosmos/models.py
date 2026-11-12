@@ -560,6 +560,17 @@ class RunEvent(Base):
     data: Mapped[bytes] = mapped_column(LargeBinary)
 
 
+class LiveEval(Base):
+    """The header of one log of a live run: Inspect's eval spec as the sender had it when the log's first
+    sample started. The provisional parse reads it in place of the log file's own header."""
+
+    __tablename__ = "live_evals"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    eval_path: Mapped[str] = mapped_column(Text, primary_key=True)
+    header: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
 class RunComparison(Base):
     """A cached `cosmos.health.compare` of a run with a baseline, under the rules whose digest it keeps.
     Dropped when either run is loaded again; a change of the rules makes it stale."""

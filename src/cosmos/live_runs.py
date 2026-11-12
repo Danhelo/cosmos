@@ -31,7 +31,7 @@ from cosmos.auth import TOKEN_ALPHABET, hash_token, utcnow
 from cosmos.config import Settings
 from cosmos.github_app.installations import ci_link, repo_ci
 from cosmos.health import refresh_run_health
-from cosmos.models import LiveSample, Project, Run, RunEvent, RunKey, Sample, User
+from cosmos.models import LiveEval, LiveSample, Project, Run, RunEvent, RunKey, Sample, User
 from cosmos.projects import Caller, has_role, project_roles
 
 log = logging.getLogger(__name__)
@@ -192,9 +192,10 @@ def mark_adopted(db: Session, run: Run, now: datetime | None = None) -> None:
 
 
 def forget_events(db: Session, run: Run) -> None:
-    """The run's final parse committed: its stored events and live samples go, and its samples are no longer
-    provisional (spec 21 §5.2). Joins the caller's transaction."""
+    """The run's final parse committed: its stored events, live samples and log headers go, and its samples
+    are no longer provisional (spec 21 §5.2). Joins the caller's transaction."""
     db.execute(delete(LiveSample).where(LiveSample.run_id == run.id))
+    db.execute(delete(LiveEval).where(LiveEval.run_id == run.id))
     db.execute(update(Sample).where(Sample.run_id == run.id).values(live_state=None))
 
 

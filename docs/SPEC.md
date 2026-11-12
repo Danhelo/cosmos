@@ -27,6 +27,7 @@ src/cosmos/
     study.py              # PURE: an L2 study's manifest entry and the audit run's study/*.json (v2)
   studies.py              # L2 studies: runs join their study; the study page's data (v2)
   live_runs.py            # live runs: run keys, adoption, the stall and partial sweep (v2, spec 21)
+  livewire.py             # a live event's wire form, shared by sender and server (stdlib only; spec 21 §2.1)
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
   rescan.py               # `cosmos rescan`: stored runs scanned again with the current secret patterns (v2)
@@ -4164,6 +4165,9 @@ of spec 15) and `batch_stored(db, live_sample)` (the provisional parse).
   sample_id, epoch)`. `bytes` is the stored (gzip) size of its events.
 - `run_events(live_sample_id → live_samples on delete cascade, seq bigint, data bytea)`, primary key
   `(live_sample_id, seq)`: one event as received, gzip-compressed.
+- `live_evals(run_id → runs on delete cascade, eval_path text, header jsonb)`, primary key `(run_id,
+  eval_path)`: the header of one log of a live run (Inspect's eval spec as its sender had it), which the
+  provisional parse reads as the log's header. Deleted with the live samples when the final parse commits.
 - It revises `0023_highlight_rejections` (`0024` to `0031` are reserved for the work in flight on other
   branches; `down_revision` is re-pointed when they merge). Its downgrade marks running runs `failed` first.
 
@@ -4182,8 +4186,11 @@ project, or the project is deleted (a CI run: once its repository's link is gone
   run_key}`. The manifest is checked and scanned as at an upload's start (422 naming the pattern on a secret).
   The run is `running`, `live.stream` `on`.
 - `POST /api/live-runs/{slug}/samples` `[{eval_path, task?, sample_id, epoch, state: "running"|"done"|"error"|
-  "dropped", error?}]` (at most 1,000) → 204. Creates or updates each live sample; a `dropped` sample stays
-  dropped. The body is scanned (422); `error` is scanned and not stored. At most 100,000 samples a run (413).
+  "dropped", error?, eval?}]` (at most 1,000) → 204. Creates or updates each live sample; a `dropped` sample
+  stays dropped. The body is scanned (422); `error` is scanned and not stored. At most 100,000 samples a run
+  (413). `eval` is the header of the sample's log: Inspect's eval spec as JSON, sent with the first sample of
+  each log and kept in `live_evals` (a later one for the same log replaces it); 413 over 64 KB, or past the
+  headers of 1,000 logs in one run.
 - `POST /api/live-runs/{slug}/events`, body gzip NDJSON of at most 4 MB (one or more gzip members, 64 MB
   unzipped in all, 10,000 lines; 400 for anything after the last member), one
   `{sample: [eval_path, sample_id, epoch], seq, event}` per line (`seq` from 1) → 200 `{accepted, duplicate,
