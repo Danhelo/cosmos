@@ -77,6 +77,8 @@ class InlineParser {
   /** Backtick runs by length: their positions, and how far each list has been read. */
   private runs = new Map<number, number[]>();
   private runAt = new Map<number, number>();
+  /** Where the last bare URL scan stopped, outside and inside link text (see urlEnd). */
+  private urlEnds = [-1, -1];
 
   constructor(
     private s: string,
@@ -328,7 +330,8 @@ class InlineParser {
       }
       return;
     }
-    const merged = merge(children);
+    // a bare URL inside the link's text is text: no links inside links
+    const merged = merge(unnest(children));
     opener.item.node = { type: "link", href: safe.href, scope: safe.scope, citation: chipFor(safe, merged, dest.href), children: merged };
     depths.set(opener.item.node, depthOf(merged) + 1);
     // no links inside links: earlier link openers stop matching
@@ -435,11 +438,8 @@ class InlineParser {
     if (!head.startsWith("http://") && !head.startsWith("https://")) return false;
     const before = start > 0 ? s[start - 1]! : "";
     if (!(before === "" || /\s/.test(before) || "*_~(".includes(before))) return false;
-    if (this.brackets) return false;
-    let k = start;
-    const limit = Math.min(s.length, start + MAX_DEST + 1);
-    while (k < limit && s[k] !== "<" && !/\s/.test(s[k]!) && s.charCodeAt(k) >= 0x20) k++;
-    if (k === limit && limit < s.length && !/\s/.test(s[k]!)) return false;
+    let k = this.urlEnd(start);
+    if (k - start > MAX_DEST) return false;
     // trailing punctuation and unmatched ")" are not part of the URL
     let opens = 0;
     let closes = 0;
@@ -466,6 +466,20 @@ class InlineParser {
     this.append({ type: "link", href: safe.href, scope: safe.scope, citation: chipFor(safe, [label], url), children: [label] });
     this.i = this.textStart = k;
     return true;
+  }
+
+  /** Where a bare URL starting at `start` stops: at a space, a control character or `<`, and inside link text
+   * at `]`, so the link around it still closes. The end is the same for every start in one run of the text, so
+   * it is kept (one for each case) and a run is read once however many URLs start in it. */
+  private urlEnd(start: number): number {
+    const inBrackets = this.brackets !== null;
+    const known = this.urlEnds[inBrackets ? 1 : 0]!;
+    if (known > start) return known;
+    const s = this.s;
+    let k = start;
+    while (k < s.length && s[k] !== "<" && !(inBrackets && s[k] === "]") && !/\s/.test(s[k]!) && s.charCodeAt(k) >= 0x20) k++;
+    this.urlEnds[inBrackets ? 1 : 0] = k;
+    return k;
   }
 
   // ------------------------------------------------------------------ emphasis (CommonMark's algorithm)
@@ -506,8 +520,13 @@ class InlineParser {
         let depth = 0;
         for (let it = opener.item.next; it && it !== closer.item; it = it.next) depth = Math.max(depth, depths.get(it.node) ?? 0);
         if (depth >= LIMITS.inlineDepth) {
-          // too deep: both runs stay text
-          this.removeDelim(opener);
+          // too deep: both runs stay text, and so does every opener before this one, since any later match of
+          // one would hold this run too (dropping them keeps the scan above from reading it again)
+          for (let d: Delim | null = opener; d && d !== bottom; ) {
+            const prev: Delim | null = d.prev;
+            this.removeDelim(d);
+            d = prev;
+          }
           const next = closer.next;
           this.removeDelim(closer);
           closer = next;
@@ -544,6 +563,21 @@ class InlineParser {
     }
     while (this.delims && this.delims !== bottom) this.removeDelim(this.delims);
   }
+}
+
+/** The nodes with every link in them replaced by its text. */
+function unnest(nodes: Inline[]): Inline[] {
+  if (!nodes.some((n) => n.type === "link" || n.type === "em" || n.type === "strong" || n.type === "del")) return nodes;
+  const out: Inline[] = [];
+  for (const n of nodes) {
+    if (n.type === "link") out.push(...unnest(n.children));
+    else if (n.type === "em" || n.type === "strong" || n.type === "del") {
+      const node: Inline = { type: n.type, children: merge(unnest(n.children)) };
+      depths.set(node, depths.get(n) ?? 1);
+      out.push(node);
+    } else out.push(n);
+  }
+  return out;
 }
 
 /** Neighbouring text nodes that are one run of the source become one node. */

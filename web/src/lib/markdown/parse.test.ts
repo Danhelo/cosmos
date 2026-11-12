@@ -240,6 +240,13 @@ describe("inlines", () => {
     // emphasis inside link text; link text without a destination is text
     expect(inl("[*a*](/b)")).toMatchObject([{ type: "link", children: [{ type: "em" }] }]);
     expect(inl("[a] (/b)")).toEqual([t("[a] (/b)", 0)]);
+    // a "[" that never closes does not stop the URLs after it; a URL in link text is the link's text
+    expect(inl("a [ b https://example.org c")).toMatchObject([t("a [ b ", 0), { type: "link", href: "https://example.org/" }, t(" c", 25)]);
+    expect(inl("[see https://example.org/x](https://example.org/y) z")).toEqual([
+      { type: "link", href: "https://example.org/y", scope: "external", citation: null, children: [t("see https://example.org/x", 1)] },
+      t(" z", 50),
+    ]);
+    expect(inl("[**https://example.org**](/b)")).toMatchObject([{ type: "link", href: "/b", children: [{ type: "strong", children: [t("https://example.org", 3)] }] }]);
   });
 
   it("makes chips of in-app links whose text is the URL or the chip's label", () => {
