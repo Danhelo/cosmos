@@ -31,8 +31,8 @@ from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.github_app.checks import queue_check
 from cosmos.health import NotComparable, comparison, ensure_health
-from cosmos.models import Blob, Commit, Run, RunFile, Sample
-from cosmos.projects import Caller
+from cosmos.models import Blob, Commit, Project, Run, RunFile, Sample
+from cosmos.projects import Caller, project_settings
 from cosmos.results import measures
 from cosmos.scan import MetadataTooLarge, scan_file
 from cosmos.sharing import revoke_run_links
@@ -544,6 +544,19 @@ def restore_run(slug: str, caller: CallerDep, db: DbSession, settings: SettingsD
     return run_summaries(db, [run], settings)[0]
 
 
+# A project that turned its reports' scripts off (`settings.reports.scripts`, docs/specs/16-reports.md 4.2)
+# gets its reports as HTML and CSS alone, here as in the frame, so no URL runs what the project turned off.
+REPORT_CSP_STATIC = (
+    "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; "
+    "base-uri 'none'"
+)
+
+
+def report_csp(project: Project) -> str:
+    """The files endpoint's CSP for a report of the project, by its scripts switch (read on every request)."""
+    return REPORT_CSP if project_settings(project).reports.scripts else REPORT_CSP_STATIC
+
+
 @router.get("/api/runs/{slug}/files/{path:path}")
 def run_file(slug: str, path: str, caller: CallerDep, db: DbSession, store: BlobStoreDep) -> Response:
     run = get_run(db, slug, caller)
@@ -555,7 +568,7 @@ def run_file(slug: str, path: str, caller: CallerDep, db: DbSession, store: Blob
     if row is None:
         raise HTTPException(404, "file not found")
     kind, blob = row
-    return file_response(db, store, path, kind, blob)
+    return file_response(db, store, path, kind, blob, report_csp=report_csp(run.project))
 
 
 def _filename(path: str) -> str:

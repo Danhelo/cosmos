@@ -1,9 +1,174 @@
-"""Frame URLs and the cookie-less frames endpoint (docs/specs/16-reports.md, 4.2)."""
+"""Frame URLs and the cookie-less frames endpoint (docs/specs/16-reports.md, 4.2).
+
+The SPA never frames the files endpoint: it asks `GET /api/runs/{slug}/frame?path=` (or its shared twin) for a
+frame URL, `/api/frames/{token}/{path}`, minted for that view (`cosmos.reports.frames`). The frames endpoint
+reads no cookie and no `Authorization` header. On every request it checks the token's MAC and expiry, that
+the run and its project are live, that the minting user still opens the project or the share link still opens,
+and that the caller still reaches the file (`reports.access.reaches_report_file`); then it serves a `report`
+under the frame CSP, or an `image` of the same run (the report's own figures, resolved against the frame URL).
+Everything else is a 404. The project's `reports.scripts` is read on every request.
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from datetime import UTC, datetime
+from pathlib import PurePosixPath
+from typing import Annotated
+from urllib.parse import quote
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, Response
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload
+
+from cosmos import page_style
+from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
+from cosmos.api.runs import file_response
+from cosmos.api.shared import SharedLink
+from cosmos.config import Settings
+from cosmos.models import Blob, Run, RunFile, ShareLink, User
+from cosmos.projects import Caller, load_caller, project_settings
+from cosmos.reports import frames
+from cosmos.reports.access import reaches_report_file
+from cosmos.sharing import open_row
 
 router = APIRouter(tags=["frames"])
 shared_router = APIRouter(prefix="/api/shared/{token}", tags=["frames"])
 """Its routes for a share link, with `SharedLink` from `api/shared.py`."""
+
+FRAME_KINDS = ("report", "image")
+"""What the frames endpoint serves: the report itself and its run's images."""
+NOT_FOUND = "not found"
+FramePath = Annotated[str, Query(min_length=1, max_length=1024)]
+
+FRAME_CSP = (
+    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "img-src data: {images}; font-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+)
+FRAME_CSP_STATIC = (
+    "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data: {images}; font-src data:; "
+    "form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+)
+FRAME_HEADERS = {
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "private, no-store",
+    "X-Robots-Tag": "noindex",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), usb=(), payment=()",
+}
+EXPIRED_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'"
+EXPIRED_PAGE = page_style.page("Link expired", "<p>Open the page again from cosmos.</p>", icon="link")
+
+
+# --- frame URLs -------------------------------------------------------------------------------
+
+
+def frame_url(
+    db: Session, settings: Settings, caller: Caller, slug: str, path: str, link: ShareLink | None = None
+) -> dict:
+    """`{url, expires_at, scripts}` for a `report` file of the run that the caller reaches; 404 otherwise
+    (the same for a run the caller cannot open, so slugs do not leak)."""
+    if "\x00" in slug or "\x00" in path:  # names no run or file, and a Postgres text value cannot hold it
+        raise HTTPException(404, "report not found")
+    row = db.execute(
+        select(Run, RunFile.kind)
+        .join(RunFile, RunFile.run_id == Run.id)
+        .where(Run.slug == slug, RunFile.path == path)
+        .options(joinedload(Run.project))
+    ).first()
+    if row is None or row[1] != "report" or not reaches_report_file(db, caller, row[0], "report"):
+        raise HTTPException(404, "report not found")
+    run = row[0]
+    token, frame = frames.mint(
+        settings.secret_key,
+        run_id=run.id,
+        project_id=run.project_id,
+        user_id=caller.user.id if caller.share is None and caller.user is not None else None,
+        link_id=caller.share.link_id if caller.share is not None else None,
+        link_expires=link.expires_at if link is not None else None,
+    )
+    return {
+        "url": f"/api/frames/{token}/{quote(path)}",
+        "expires_at": frame.expires_at,
+        "scripts": project_settings(run.project).reports.scripts,
+    }
+
+
+@router.get("/api/runs/{slug}/frame")
+def run_frame(slug: str, path: FramePath, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
+    return frame_url(db, settings, caller, slug, path)
+
+
+@shared_router.get("/runs/{slug}/frame")
+def shared_run_frame(
+    slug: str, path: FramePath, link: SharedLink, db: DbSession, settings: SettingsDep
+) -> dict:
+    """The same, for a link with `include_files` that reaches the file (`reaches_report_file`)."""
+    return frame_url(db, settings, link.caller, slug, path, link.link)
+
+
+# --- the frames endpoint ----------------------------------------------------------------------
+
+
+def _token_caller(db: Session, settings: Settings, frame: frames.FrameToken) -> Caller | None:
+    """Who the token was minted for, as they stand now: the user while they are enabled, or the share link
+    while it opens; None otherwise."""
+    if frame.user_id is not None:
+        user = db.get(User, frame.user_id)
+        if user is None or user.disabled:
+            return None
+        return load_caller(db, settings, user)
+    if frame.link_id is not None:
+        link = db.get(ShareLink, frame.link_id)
+        opened = open_row(db, settings, link) if link is not None else None
+        return opened.caller if opened is not None else None
+    return None
+
+
+def _safe(path: str) -> bool:
+    """A relative path without `..`, `.` or empty parts (as `uploads.check_path` accepts), and no NUL."""
+    return (
+        "\\" not in path
+        and "\x00" not in path
+        and not PurePosixPath(path).is_absolute()
+        and all(part not in ("", ".", "..") for part in path.split("/"))
+    )
+
+
+@router.get("/api/frames/{token}/{path:path}")
+def frame_file(
+    token: str, path: str, request: Request, db: DbSession, settings: SettingsDep, store: BlobStoreDep
+) -> Response:
+    frame = frames.read(settings.secret_key, token)
+    if frame is None:
+        raise HTTPException(404, NOT_FOUND)
+    if frame.expired(datetime.now(UTC)):
+        headers = {**FRAME_HEADERS, "Content-Security-Policy": EXPIRED_CSP}
+        return HTMLResponse(EXPIRED_PAGE, status_code=410, headers=headers)
+    run = db.scalar(select(Run).where(Run.id == frame.run_id).options(joinedload(Run.project)))
+    if (
+        run is None
+        or run.deleted_at is not None
+        or run.project_id != frame.project_id
+        or run.project.deleted_at is not None
+        or not _safe(path)
+    ):
+        raise HTTPException(404, NOT_FOUND)
+    row = db.execute(
+        select(RunFile.kind, Blob)
+        .join(Blob, Blob.sha256 == RunFile.sha256)
+        .where(RunFile.run_id == run.id, RunFile.path == path)
+    ).first()
+    if row is None or row[0] not in FRAME_KINDS:
+        raise HTTPException(404, NOT_FOUND)
+    kind, blob = row
+    caller = _token_caller(db, settings, frame)
+    if caller is None or not reaches_report_file(db, caller, run, kind):
+        raise HTTPException(404, NOT_FOUND)
+    images = f"{request.url.scheme}://{request.url.netloc}/api/frames/{token}/"
+    csp = FRAME_CSP if project_settings(run.project).reports.scripts else FRAME_CSP_STATIC
+    response = file_response(db, store, path, kind, blob, report_csp=csp.format(images=images))
+    if "cross-origin-resource-policy" in response.headers:
+        # an opaque origin is never same-origin: the header would block the report's own images
+        del response.headers["cross-origin-resource-policy"]
+    response.headers.update(FRAME_HEADERS)
+    return response
