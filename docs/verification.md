@@ -918,8 +918,13 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   Inspect saves on a finished sample, its results row, factors, study link and health; its seat (and so
   `off_seat`) is known only from the manifest's `seats` or a seat turn. A log named by its task and model (not
   the ma-auto-evals layout) whose names `keep_evals_apart` changes at the final parse (two evals of one task
-  and model) gets a new sample row then, and threads on the provisional one no longer find their sample. One `live_parse` job parses every changed sample of its run in turn, so a run with many samples
-  streaming at once is parsed a sample at a time.
+  and model) gets a new sample row then, and threads on the provisional one no longer find their sample. One
+  `live_parse` job parses every changed sample of its run in turn, so a run with many samples streaming at
+  once is parsed a sample at a time.
+- Integers the adapters read (`as_int`, such as an `orbit_audit_intervention` record's `sequence`) are not
+  checked against the 32-bit columns they go into: one past 2^31 makes the database refuse the sample's rows.
+  The provisional parse (21-B) turns that into a warning on the one sample; the final parse of an upload
+  fails the run.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.
