@@ -303,7 +303,9 @@ def test_a_range_comment_gives_the_agent_its_range(world: World):
         (item,) = agent.get("/api/agent/inbox").json()["items"]
     assert item["thread"]["target_type"] == "range"
     assert item["thread"]["target_id"] == f"{world.sample}:branch-0:1-3"
-    assert item["thread"]["url"].endswith("?branch=branch-0#msg-1-3")
+    assert item["thread"]["url"].endswith(
+        f"?branch=branch-0&panel=threads&thread=range%3A{world.sample}%3Abranch-0%3A1-3#msg-1-3"
+    )
     assert (item["sample"], item["branch"], item["seq"], item["seq_to"]) == (world.sample, "branch-0", 1, 3)
     assert "on messages #1 to #3 of branch branch-0" in prompt.mention_prompt(item)
 

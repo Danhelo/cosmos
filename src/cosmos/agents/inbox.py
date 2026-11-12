@@ -47,9 +47,10 @@ MAX_NOTE = 500
 
 
 def _anchor(target_type: str, target_id: str) -> dict[str, Any]:
-    """The sample, branch and message a thread is on (None where it is not that deep); a range of messages
-    (`<from>-<to>`, spec 08) is `seq` to `seq_to`."""
-    parts = target_id.split(":") if target_type != "run" else []
+    """The sample, branch and message a thread is on (None where it is not that deep, and for a thread that
+    is not on a sample: a run, a study, a claim); a range of messages (`<from>-<to>`, spec 08) is `seq` to
+    `seq_to`."""
+    parts = target_id.split(":") if target_type in ("sample", "branch", "message", "range") else []
     low, _, high = parts[2].partition("-") if len(parts) > 2 else ("", "", "")
     return {
         "sample": int(parts[0]) if parts else None,

@@ -32,7 +32,8 @@ from sqlalchemy import Select, delete, exists, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from cosmos import jobs, notifications, saved_searches, site_secrets
+from cosmos import jobs, live, notifications, saved_searches, site_secrets
+from cosmos import threads as _threads  # noqa: F401  (registers the live kinds `live.sweep` clears)
 from cosmos.agents import notify as agent_notify
 from cosmos.api.uploads import idle_since
 from cosmos.auth import utcnow
@@ -405,6 +406,9 @@ def run_worker(
             if last_upload_sweep is None or now - last_upload_sweep >= UPLOAD_SWEEP_EVERY:
                 with sessions() as db:
                     remove_stale_uploads(db, settings.stale_upload_hours, now)
+                with sessions() as db:
+                    live.sweep(db, now)  # the live feed's old events (spec 15 §4.7)
+                    db.commit()
                 last_upload_sweep = now
             if settings.mail_enabled and (last_mail is None or now - last_mail >= MAIL_EVERY):
                 with sessions() as db:

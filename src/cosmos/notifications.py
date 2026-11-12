@@ -36,13 +36,13 @@ import socket
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from cosmos import mail
+from cosmos import mail, threads
 from cosmos.agents.notify import Notification as AgentNotification
 from cosmos.auth import recheck_access, utcnow
 from cosmos.config import Settings
@@ -62,6 +62,7 @@ from cosmos.models import (
     ProjectMember,
     Run,
     Sample,
+    Study,
     User,
 )
 from cosmos.projects import is_site_admin, project_roles, project_settings
@@ -225,10 +226,12 @@ def run_label(name: str | None, slug: str) -> str:
     return name if name.lower().startswith("run ") else f"run {name}"
 
 
-def comment_place(db: Session, comment: Comment, run: Run) -> tuple[str, str]:
+def comment_place(db: Session, comment: Comment, run: Run | None) -> tuple[str, str]:
     """(where, path): a short description of what the comment is on, and the page that shows it. A target this
     does not know the shape of (a kind of comment added later) is described by what it can tell: its branch,
-    its sample, or its run."""
+    its sample, its run, or its study."""
+    if run is None:
+        return study_place(db, comment)
     fallback = run_label(run.name, run.slug), run_path(run.slug)
     if comment.target_type == "run":
         return fallback
@@ -256,10 +259,33 @@ def comment_place(db: Session, comment: Comment, run: Run) -> tuple[str, str]:
     return f"{cell} · {branch} {label}", message_path(sample.id, branch, kind, low, agent, seq_to=high)
 
 
-def comment_payload(db: Session, comment: Comment, run: Run) -> tuple[dict[str, Any], str]:
+def study_place(db: Session, comment: Comment) -> tuple[str, str]:
+    """(where, path) of a comment on a study or one of its claims (spec 15 §4.13)."""
+    study = db.get(Study, comment.study_id) if comment.study_id is not None else None
+    if study is None:
+        return "a thread", "/"
+    name, path = study.name or study.slug, f"/studies/{quote(study.slug, safe='')}"
+    if comment.target_type == "claim":
+        idx = comment.target_id.rpartition(":")[2]
+        return f"claim {idx} of {name}", f"{path}?tab=claims#claim-{idx}"
+    return f"study {name}", path
+
+
+def veiled_for(db: Session, user_id: int, comment: Comment) -> bool:
+    """Whether the comment's thread is veiled for the user now (spec 15 §4.12): its notifications then carry
+    no text, only their title and place."""
+    if comment.study_id is None:
+        return False
+    study = db.get(Study, comment.study_id)
+    return threads.veiled(db, user_id, comment.target_type, comment.target_id, study)
+
+
+def comment_payload(db: Session, comment: Comment, run: Run | None) -> tuple[dict[str, Any], str]:
     """(payload, path) of a notification about a comment: who wrote it (`author`, a login or an agent's
-    handle, with `author_kind` user or agent), where it is and the page that shows it."""
+    handle, with `author_kind` user or agent), where it is and the page that shows it, which opens the
+    thread. A comment on a study or a claim has no run (`run_slug`, `run_name` and `pr` null)."""
     where, path = comment_place(db, comment, run)
+    path = threads.with_thread(path, comment.target_type, comment.target_id)
     agent = comment.author_agent
     payload = {
         "comment_id": comment.id,
@@ -267,9 +293,9 @@ def comment_payload(db: Session, comment: Comment, run: Run) -> tuple[dict[str, 
         "author_kind": "agent" if agent is not None else "user",
         "target_type": comment.target_type,
         "target_id": comment.target_id,
-        "run_slug": run.slug,
-        "run_name": run.name or None,
-        "pr": run_pr(run),
+        "run_slug": run.slug if run is not None else None,
+        "run_name": (run.name or None) if run is not None else None,
+        "pr": run_pr(run) if run is not None else None,
         "where": where,
     }
     return payload, path
@@ -285,32 +311,24 @@ def agent_notifier(settings: Settings) -> Callable[[Session, AgentNotification],
         comment = db.get(Comment, note.comment_id)
         user = db.get(User, note.user_id)
         run = db.get(Run, comment.run_id) if comment is not None and comment.run_id is not None else None
-        if (
-            comment is None
-            or run is None
-            or user is None
-            or not can_open(db, settings, user, note.project_id)
-        ):
+        if comment is None or user is None or not can_open(db, settings, user, note.project_id):
             return
         payload, path = comment_payload(db, comment, run)
+        hidden = veiled_for(db, user.id, comment)
         if note.kind == "mention":
-            notify(
-                db,
-                user.id,
-                note.project_id,
-                "mention",
-                {**payload, "body": _cut(comment.body, MAX_BODY)},
-                path,
-            )
+            text = {} if hidden else {"body": _cut(comment.body, MAX_BODY)}
+            notify(db, user.id, note.project_id, "mention", {**payload, **text}, path)
             return
-        payload |= {"excerpt": _excerpt(comment.body, EXCERPT), "mention_id": note.extra.get("mention_id")}
+        if not hidden:
+            payload["excerpt"] = _excerpt(comment.body, EXCERPT)
+        payload["mention_id"] = note.extra.get("mention_id")
         notify(db, user.id, note.project_id, "reply", payload, path)
 
     return record
 
 
 def comment_posted(
-    db: Session, settings: Settings, comment: Comment, run: Run, *, told: Iterable[int] = ()
+    db: Session, settings: Settings, comment: Comment, run: Run | None, *, told: Iterable[int] = ()
 ) -> list[Notification]:
     """Tell everyone who wrote in the new comment's thread (the comments on the same target) that someone
     replied, but its author and the people in `told` (those its mentions told already, and the person an
@@ -337,7 +355,8 @@ def comment_posted(
         if user.id in done or not can_open(db, settings, user, comment.project_id):
             continue
         done.add(user.id)
-        payload = {**base, "excerpt": _excerpt(comment.body, EXCERPT)}
+        hidden = veiled_for(db, user.id, comment)
+        payload = base if hidden else {**base, "excerpt": _excerpt(comment.body, EXCERPT)}
         if row := notify(db, user.id, comment.project_id, "reply", payload, path):
             created.append(row)
     return created
@@ -355,10 +374,10 @@ def comment_changed(db: Session, comment: Comment) -> None:
     if comment.deleted_at is not None:
         db.execute(delete(Notification).where(*about).execution_options(synchronize_session=False))
         return
-    for row in db.scalars(select(Notification).where(*about)):
-        if row.kind == "mention":
+    for row in db.scalars(select(Notification).where(*about)):  # a veiled one was written without text
+        if row.kind == "mention" and "body" in row.payload:
             row.payload = {**row.payload, "body": _cut(comment.body, MAX_BODY)}
-        else:
+        elif row.kind == "reply" and "excerpt" in row.payload:
             row.payload = {**row.payload, "excerpt": _excerpt(comment.body, EXCERPT)}
     db.flush()
 
