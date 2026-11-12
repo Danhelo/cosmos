@@ -61,6 +61,15 @@ describe("a share link's comments", () => {
       await expect(sharedComments("tok-2", { sample: 101 })).rejects.toThrow("down");
       await sharedComments("tok-2", { sample: 101 });
       expect(ask).toHaveBeenCalledTimes(5);
+      // an older ask that fails after Try again does not drop the newer answer
+      let fail!: (e: Error) => void;
+      ask.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+      const old = sharedComments("tok-3", { sample: 101 });
+      const fresh = sharedComments("tok-3", { sample: 101 }, true);
+      fail(new Error("down"));
+      await expect(old).rejects.toThrow("down");
+      expect(sharedComments("tok-3", { sample: 101 })).toBe(fresh);
+      expect(ask).toHaveBeenCalledTimes(7);
     } finally {
       ask.mockRestore();
     }

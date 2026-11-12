@@ -100,9 +100,11 @@ export function sharedComments(token: string, query: { run: string } | { sample:
   const key = `${token}|${JSON.stringify(query)}`;
   let pending = fresh ? undefined : shared.get(key);
   if (!pending) {
-    pending = api.sharedComments(token, query);
-    pending.catch(() => shared.delete(key));
-    shared.set(key, pending);
+    const asked = api.sharedComments(token, query);
+    // a failed answer leaves the cache, unless a newer ask (Try again) has taken its place
+    asked.catch(() => shared.get(key) === asked && shared.delete(key));
+    shared.set(key, asked);
+    pending = asked;
   }
   return pending;
 }
