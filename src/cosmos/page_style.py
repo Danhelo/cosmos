@@ -4,7 +4,7 @@ the sign-in, access and OAuth error pages (`api/auth.py`, `html_page`).
 They look like the app: its colours per theme (web/src/styles/tokens.css), its brand mark and the layout of
 its EmptyState page (an icon in a circle, a title, a muted line and one action button). Everything is
 inline, because these pages' CSP allows inline styles and nothing else: no stylesheet, font, image or script
-is fetched, and the theme follows the system setting. `tests/test_page_style.py` checks the colours against
+is fetched. They are dark, as the app is by default. `tests/test_page_style.py` checks the colours against
 tokens.css.
 """
 
@@ -12,34 +12,21 @@ from __future__ import annotations
 
 import html
 
-# The app's token values (tokens.css), light then dark.
-LIGHT = {
-    "bg": "#f6f7f9",
-    "surface": "#ffffff",
-    "surface-2": "#f0f2f5",
-    "surface-3": "#e6e9ee",
-    "border": "#dde1e7",
-    "border-strong": "#c5cbd4",
-    "fg": "#1c2129",
-    "fg-2": "#4a5361",
-    "fg-muted": "#5f6977",
-    "accent": "#3b5bdb",
-    "accent-fg": "#2459c2",
-    "focus": "#3b6fe0",
-}
+# The app's dark token values (tokens.css): the app is dark first, and these pages cannot know a theme someone
+# picked in it (that lives in the browser's storage, and they run no script), so they are always dark.
 DARK = {
-    "bg": "#111418",
-    "surface": "#171b21",
-    "surface-2": "#1d222a",
-    "surface-3": "#262c35",
-    "border": "#2a313b",
-    "border-strong": "#3a434f",
-    "fg": "#e3e7ed",
-    "fg-2": "#b9c1cc",
-    "fg-muted": "#9099a6",
-    "accent": "#4a67e8",
-    "accent-fg": "#8db1ff",
-    "focus": "#7aa2ff",
+    "bg": "#070a14",
+    "surface": "#0f1528",
+    "surface-2": "#131a30",
+    "surface-3": "#1a2340",
+    "border": "#1e2742",
+    "border-strong": "#313c63",
+    "fg": "#eceffa",
+    "fg-2": "#b7bfd9",
+    "fg-muted": "#8d97b7",
+    "accent": "#e3e9ff",
+    "accent-fg": "#afc3ff",
+    "focus": "#9db1ff",
 }
 
 # The brand mark (decision D7): a ring in the text colour and a dot in the accent.
@@ -70,8 +57,7 @@ def _vars(values: dict[str, str]) -> str:
 
 
 STYLE = f"""
-:root {{ color-scheme: light dark; {_vars(LIGHT)} }}
-@media (prefers-color-scheme: dark) {{ :root {{ {_vars(DARK)} }} }}
+:root {{ color-scheme: dark; {_vars(DARK)} }}
 * {{ box-sizing: border-box; }}
 body {{ margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg);
   font: 14px/1.43 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;

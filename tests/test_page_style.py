@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
@@ -41,12 +40,11 @@ def _fetches(page: str) -> list[str]:
     return found
 
 
-@pytest.mark.parametrize(("theme", "selector"), [("light", ":root"), ("dark", ':root[data-theme="dark"]')])
-def test_colours_are_the_apps_tokens(theme, selector):
-    tokens = _block(TOKENS.read_text(encoding="utf-8"), selector)
-    ours = page_style.LIGHT if theme == "light" else page_style.DARK
-    for name, value in ours.items():
-        assert _hex(tokens[name]) == _hex(value), f"--{name} ({theme}) differs from tokens.css"
+def test_colours_are_the_apps_dark_tokens():
+    """The pages are dark, as the app is by default (they cannot read a theme picked in the app)."""
+    tokens = _block(TOKENS.read_text(encoding="utf-8"), ':root[data-theme="dark"]')
+    for name, value in page_style.DARK.items():
+        assert _hex(tokens[name]) == _hex(value), f"--{name} differs from tokens.css's dark value"
 
 
 def test_gone_page_has_the_brand_and_fetches_nothing():
@@ -55,7 +53,7 @@ def test_gone_page_has_the_brand_and_fetches_nothing():
     assert "<title>Link not available · cosmos</title>" in GONE_PAGE
     assert 'href="/auth/login?next=/">Sign in to cosmos</a>' in GONE_PAGE
     assert '<meta name="robots" content="noindex, nofollow">' in GONE_PAGE
-    assert "prefers-color-scheme: dark" in GONE_PAGE
+    assert "color-scheme: dark;" in GONE_PAGE and "prefers-color-scheme" not in GONE_PAGE
     assert _fetches(GONE_PAGE) == []
 
 
