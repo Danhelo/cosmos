@@ -560,12 +560,6 @@ a.outcome-count:hover {
   margin-bottom: var(--s-8);
   background: var(--surface-raised);
 }
-.sample-sheet .comment-panel {
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  background: none;
-}
 @media (width > 720px) {
   .dialog.sheet.sample-sheet {
     width: min(calc(var(--w-rail) + var(--s-48)), 100vw);
