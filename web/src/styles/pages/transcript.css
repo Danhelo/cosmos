@@ -309,7 +309,8 @@ a.branch-node-link:hover {
 }
 @media (max-width: 720px) {
   /* the current branch alone, then All n branches */
-  .branch-node:not(.branch-node-current) {
+  .branch-node:not(.branch-node-current),
+  .branch-node-current > .branch-edge {
     display: none;
   }
   .branch-fork-words {
