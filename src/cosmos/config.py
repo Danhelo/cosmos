@@ -119,6 +119,9 @@ class Settings(BaseSettings):
     """Let agent webhooks and hosted agents' OpenAI-compatible URLs reach private and loopback addresses (a
     model server on the local network) and use http; off, they must be https and resolve to public addresses
     only."""
+    live: bool = True
+    """Serve the live stream (`/api/live`, Server-Sent Events); off, the web app polls every 4 s (for a proxy
+    that buffers streams)."""
 
     @field_validator("github_auth", "github_app_private_key_file", mode="before")
     @classmethod

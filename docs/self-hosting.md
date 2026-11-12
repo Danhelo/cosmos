@@ -455,6 +455,7 @@ can neither be mentioned nor own agents.
 | --- | --- | --- |
 | `COSMOS_AGENT_MENTION_HOURS` | `24` | a mention no agent answered expires after this many hours (1–720) |
 | `COSMOS_AGENT_PRIVATE_URLS` | `false` | let agent webhooks and OpenAI-compatible model URLs reach private and loopback addresses, over http too (a model server on your network); off, they must be public https addresses |
+| `COSMOS_LIVE` | `true` | serve `/api/live` (Server-Sent Events), so new comments and agent steps appear at once; `false` makes the web app poll every 4 s, for a reverse proxy that buffers streams |
 
 Behind a reverse proxy, do not buffer `/api/agent/events` (Server-Sent Events; the response says
 `X-Accel-Buffering: no`) and allow responses of up to 10 minutes there; `/api/agent/inbox?wait=` long-polls,
