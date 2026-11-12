@@ -478,7 +478,7 @@ def test_now_shows_a_private_question_to_its_asker_only(team: Team):
             assert now["thread"] == {
                 "target_type": "ask",
                 "target_id": str(ask.id),
-                "url": None,  # asks.ask_url, from package 15-F
+                "url": f"http://testserver/p/default?panel=ask&ask={ask.id}",
                 "label": "a private question",
             }
         else:

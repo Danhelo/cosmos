@@ -1026,6 +1026,58 @@ def test_mcp_tools_with_an_agent_token(team: Team, make_token):
     assert "for agents" in refused["tool_error"]
 
 
+def test_a_nul_character_never_reaches_a_comment(team: Team):
+    """A NUL (which a Postgres text value cannot hold) in a comment's body or target, or in an agent's reply
+    over the API or MCP, is refused (400 "holds a NUL character", a tool error over MCP); never a 500, and the
+    mention it answers stays open."""
+    _, token = team.make_agent("runner")
+    assert token is not None
+    agent = team.agent_client(token)
+    nul = {"detail": "holds a NUL character"}
+    posted = team.vera.post(
+        "/api/comments", json={"target_type": "run", "target_id": team.run, "body": "Is\x00 it?"}
+    )
+    assert (posted.status_code, posted.json()) == (400, nul)
+    targets = {
+        "run": (f"{team.run}\x00", 404),
+        "sample": ("1\x00", 400),
+        "branch": ("1:branch\x00-0", 404),
+        "message": ("1:branch-0:\x00", 404),
+        "study": ("drift\x00", 404),
+        "claim": ("drift\x00:1", 404),
+    }
+    for target_type, (target_id, status) in targets.items():
+        response = team.vera.post(
+            "/api/comments", json={"target_type": target_type, "target_id": target_id, "body": "Fine?"}
+        )
+        assert response.status_code == status, (target_type, response.text)
+    question = team.comment(team.vera, "@runner is it fine?")
+    edited = team.vera.patch(f"/api/comments/{question['id']}", json={"body": "is\x00 it?"})
+    assert (edited.status_code, edited.json()) == (400, nul)
+    mention = question["mention_states"][0]["id"]
+    for fields in (
+        {"body": "Yes\x00."},
+        {"body": "Yes.", "model_label": "m\x00"},
+        {"body": "Yes.", "via": "v\x00"},
+    ):
+        response = agent.post(f"/api/agent/mentions/{mention}/reply", json=fields)
+        assert (response.status_code, response.json()) == (400, nul), fields
+
+    async def script(session: ClientSession) -> dict[str, Any]:
+        target = {"target_type": "run", "target_id": team.run}
+        return {
+            "reply": _result(await session.call_tool("reply", {"mention": mention, "body": "Yes\x00."})),
+            "post": _result(await session.call_tool("post_comment", {**target, "body": "fyi\x00"})),
+            "inbox": _result(await session.call_tool("inbox", {})),
+        }
+
+    out = _mcp(team.app, token, script)
+    assert out["reply"] == out["post"] == {"tool_error": "holds a NUL character (HTTP 400)"}
+    assert [(item["id"], item["status"]) for item in out["inbox"]["items"]] == [(mention, "delivered")]
+    team.db.expire_all()
+    assert [c.body for c in team.db.scalars(select(Comment))] == ["@runner is it fine?"]
+
+
 # --- webhooks -------------------------------------------------------------------------------
 
 

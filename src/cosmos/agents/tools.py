@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from cosmos import asks
 from cosmos.agents import inbox as agent_inbox
 from cosmos.agents import steps as agent_steps
 from cosmos.agents.service import AgentAuth
@@ -28,7 +29,7 @@ from cosmos.mcp.registry import (
     param,
     tool,
 )
-from cosmos.models import Agent
+from cosmos.models import Agent, Ask
 
 MENTION = param(NUMBER, "The mention's id (from inbox).")
 ITEM_OUT = obj(
@@ -175,7 +176,11 @@ def reply(
     posted = agent_inbox.reply(
         ctx.db, ctx.settings, _auth(ctx), mention, body, model_label=model_label, usage=tokens
     )
-    url = thread_url(ctx.settings, posted["target_type"], posted["target_id"])
+    ask = ctx.db.get(Ask, int(posted["target_id"])) if posted["target_type"] == "ask" else None
+    if ask is not None:  # an answer in a private question: the ask's page (spec 15 §4.11)
+        url = asks.ask_url(ctx.settings, ask)
+    else:
+        url = thread_url(ctx.settings, posted["target_type"], posted["target_id"])
     return {"comment": {"id": posted["id"], "body": posted["body"], "url": url}}
 
 
