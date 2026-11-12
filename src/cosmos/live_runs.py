@@ -26,7 +26,7 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import HTTPException
-from sqlalchemy import delete, exists, func, select, update
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from cosmos import jobs
@@ -88,22 +88,40 @@ def parse_again(db: Session, live_sample_id: int, seq: Any) -> None:
 
 def parse_logs_again(db: Session, run_id: int, eval_paths: Iterable[str]) -> int:
     """Every live sample of the run's logs at `eval_paths` that has events is read again by the next
-    provisional parse (`parse_again` from its `last_seq`): their names or header changed. One statement;
-    returns how many were marked. The caller queues the parse."""
+    provisional parse (`parse_again` from its `last_seq`): their names or header changed. So is every live
+    sample of the run whose place depends on another log's names or header (`load.load_sample`): one that
+    holds no row (another log's sample of its names is shown instead, and may have left those names now) and
+    one shown under its log's path (`<condition> (<eval_path>)`) until a header told it from the sample that
+    had its names. Two statements; returns how many were marked. The caller queues the parse."""
     paths = list(eval_paths)
     if not paths:
         return 0
-    return db.execute(
+    parsed = (
+        LiveSample.run_id == run_id,
+        LiveSample.last_seq > 0,
+        LiveSample.parsed_seq >= LiveSample.last_seq,
+    )
+    again = {"parsed_seq": LiveSample.last_seq - 1}
+    marked = db.execute(
         update(LiveSample)
-        .where(
-            LiveSample.run_id == run_id,
-            LiveSample.eval_path.in_(paths),
-            LiveSample.last_seq > 0,
-            LiveSample.parsed_seq >= LiveSample.last_seq,
-        )
-        .values(parsed_seq=LiveSample.last_seq - 1)
+        .where(*parsed, LiveSample.eval_path.in_(paths))
+        .values(again)
         .execution_options(synchronize_session=False)
     ).rowcount
+    under_its_path = exists().where(
+        Sample.id == LiveSample.sample_fk,
+        func.right(Sample.condition, func.length(LiveSample.eval_path) + 3)
+        == func.concat(" (", LiveSample.eval_path, ")"),
+    )
+    return (
+        marked
+        + db.execute(
+            update(LiveSample)
+            .where(*parsed, or_(LiveSample.sample_fk.is_(None), under_its_path))
+            .values(again)
+            .execution_options(synchronize_session=False)
+        ).rowcount
+    )
 
 
 def queue_parse(db: Session, settings: Settings, run_id: int, now: datetime | None = None) -> None:

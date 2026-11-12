@@ -224,7 +224,9 @@ As built (21-B), where this section left a choice open:
   rows they had (renamed). Two live samples never share a row. Two logs of one eval (a retry, which keeps
   the `task_id`) are one sample, as at the final parse: the later file's is shown, on the same row, and the
   earlier one's is not loaded (a warning names both). Two that a missing header does not tell apart yet are
-  shown apart by the second one's log path in its condition, with a warning, until the header comes.
+  shown apart by the second one's log path in its condition, with a warning, until the header comes. A
+  header or names that change have the samples placed by these two rules parsed again, so the earlier log's
+  sample shows again when the later log's leaves its names.
 - **Dropped samples** keep `live_state` `running`: their stream ended, the sample did not.
 - **Warnings** go to the run's provisional `summary.warnings` (per live sample), which the final parse replaces.
 - **Health** is not computed for provisional samples; results read their rows; the study link waits for the

@@ -194,7 +194,11 @@ machine", the user page `docs/steering-keys.md`):
   part of it is believed. `cosmos keys` never writes over such a file.
 - **Which project** `cosmos keys trust` asks: the upload's rule (`--project`, `COSMOS_PROJECT`, the config's),
   else the token's, else the only project the caller is in.
-- **Logins** are compared in lower case, as GitHub does.
+- **Logins** are compared in lower case, as GitHub does. The server can hold two accounts whose logins
+  differ only in case (a login renamed away and taken by another account), which would be one person here;
+  so `cosmos keys trust` asks the server for the login as typed, and adds no key for a login while a key
+  trusted here for it is not among the keys the server lists for that account (one removed there, or the
+  other account's): that key is untrusted first.
 - **Question 2 of §11** is taken as proposed: `cosmos keys trust --note TEXT` keeps an optional free-text note
   with the key, shown by `cosmos keys list`.
 - **The Verifier** (`trust.Verifier`) is what 22-B and 23-B check requests with. It reads the file once; every

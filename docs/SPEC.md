@@ -4207,7 +4207,9 @@ project, or the project is deleted (a CI run: once its repository's link is gone
   each log and kept in `live_evals` (a later one for the same log replaces it); 413 over 64 KB, or past the
   headers of 1,000 logs in one run. A header that is new or changed has every live sample of its log with
   events parsed again and queues one provisional parse (which also renames other logs' samples whose names it
-  changes); the same header sent again queues nothing.
+  changes), and with them the run's live samples whose place hangs on another log's names: one that holds no
+  row (another log's sample of its names is shown instead) and one shown under its log's path; the same
+  header sent again queues nothing.
 - `POST /api/live-runs/{slug}/events`, body gzip NDJSON of at most 4 MB (one or more gzip members, 64 MB
   unzipped in all, 10,000 lines; 400 for anything after the last member), one
   `{sample: [eval_path, sample_id, epoch], seq, event}` per line (`seq` from 1) → 200 `{accepted, duplicate,
@@ -4459,7 +4461,9 @@ runs, parsed from the events received so far, and the final upload replaces them
    evals of one task and model with other `task_id`s, the keys of their live samples), so `openai/gpt-4o` and
    `azure/gpt-4o` are two conditions while live too. Each job computes them once for the run (two queries
    whatever its number of logs) and keeps them in the provisional summary (`live_names`); the live samples
-   of a log whose names changed since are parsed again (`live_runs.parse_logs_again`), and only those.
+   of a log whose names changed since are parsed again (`live_runs.parse_logs_again`), and with them only
+   the live samples that hold no row or are shown under their log's path (`load_sample` below), whose place
+   may have changed with those names.
 5. `parse_sample(…, provisional=True)` with the adapters as they are. `ParsedSample.provisional` and
    `SampleContext.provisional` are true. orbit_audit shows the posts of the branch that is still running from
    the store (its `finished` record has not arrived); its `end_messages` stay empty until then. A sample
@@ -4693,7 +4697,11 @@ explains it in plain words.
   fingerprints; a prefix or the short form is refused before the server is asked ("the whole fingerprint is
   needed"). Without FINGERPRINT it lists the keys and, on a terminal only, asks `Trust <fingerprint> (<name>)
   for <login>? [y/N]` for each key not trusted yet; without a terminal it exits 1 naming the command with a
-  fingerprint. There is no `--yes`. Names from the server are printed with control and format characters
+  fingerprint. There is no `--yes`. Before it adds a key, it refuses (exit 1, "nothing was trusted", naming
+  the keys and `cosmos keys untrust`) when a key already trusted here for that login is not among the keys
+  the server listed: that key was removed on the server, or is the key of another account whose login differs
+  only in case, and since trust here goes by the login in lower case a request signed with it would count as
+  this account's. Names from the server are printed with control and format characters
   removed. It prints `trusted …` or `already trusted …`, then that the change applies to runs and runners
   started from now on.
 - `cosmos keys list`: the file's path, then per origin and login each key's fingerprint, name, `trusted_at`

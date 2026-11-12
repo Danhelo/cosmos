@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from support.webauthn_fake import Authenticator
+from test_trust import LIFETIME, NOW, signed
 from typer.testing import CliRunner
 
 from cosmos import MIN_CLI_VERSION, cli, signing, trust
@@ -158,6 +159,78 @@ def test_a_login_is_asked_for_as_it_is_spelled(
     assert "/api/users/Rhea/passkeys" in server.requests
     assert fp(old) not in result.output
     assert stored(isolated_env) == {f"{SERVER} rhea": [fp(current)]}  # filed under the lower-cased login
+
+
+def test_a_login_never_holds_the_keys_of_two_accounts(
+    runner: CliRunner, server: Server, new_client, isolated_env: Path
+) -> None:
+    """Trust here goes by the login in lower case, so the keys of `rhea` and `Rhea` would be one person's: a
+    key is not added beside one the server does not list for the account asked about."""
+    old, current = Authenticator(93), Authenticator(94)
+    enrol(new_client("rhea", "uploader"), old, "the old account's")
+    enrol(new_client("Rhea", "uploader"), current, "Rhea's")
+    assert run_trust(runner, server, "Rhea", fp(current)).exit_code == 0
+    refused = run_trust(runner, server, "rhea", fp(old))
+    assert refused.exit_code == 1
+    assert f"trusted here for rhea, but not among the keys {SERVER} lists for rhea:" in refused.stderr
+    assert fp(current) in refused.stderr and "cosmos keys untrust rhea <fingerprint>" in refused.stderr
+    assert "nothing was trusted" in refused.stderr
+    assert stored(isolated_env) == {f"{SERVER} rhea": [fp(current)]}
+    assert run_trust(runner, server, "Rhea", fp(current)).exit_code == 0  # already trusted: nothing to refuse
+
+    verifier = trust.Verifier(
+        SERVER,
+        {"run": "r-7f3k2q"},
+        owner="Rhea",
+        max_lifetime=LIFETIME,
+        nonce="AAECAwQFBgcICQoLDA0ODw",
+        say=None,
+        clock=lambda: NOW,
+    )
+    assert verifier.check(signed(current, author="Rhea", origin=SERVER)) is None
+    assert verifier.check(signed(old, author="Rhea", origin=SERVER)) is not None
+    assert verifier.check(signed(old, author="rhea", origin=SERVER)) is not None
+
+    assert keys(runner, "untrust", "RHEA", fp(current), "--url", SERVER).exit_code == 0
+    assert run_trust(runner, server, "rhea", fp(old)).exit_code == 0
+    assert stored(isolated_env) == {f"{SERVER} rhea": [fp(old)]}
+
+
+def test_a_key_removed_on_the_server_is_untrusted_before_another_is_trusted(
+    runner: CliRunner, server: Server, new_client, isolated_env: Path
+) -> None:
+    assert run_trust(runner, server, "daniel", fp(server.mac)).exit_code == 0
+    daniel = new_client("daniel")
+    mac = next(k for k in daniel.get("/api/passkeys").json()["items"] if k["name"].startswith("MacBook"))
+    assert daniel.delete(f"/api/passkeys/{mac['id']}").status_code == 204
+    refused = run_trust(runner, server, "daniel", fp(server.yubikey))
+    assert refused.exit_code == 1 and fp(server.mac) in refused.stderr
+    assert stored(isolated_env) == {f"{SERVER} daniel": [fp(server.mac)]}
+    assert keys(runner, "untrust", "daniel", fp(server.mac), "--url", SERVER).exit_code == 0
+    assert run_trust(runner, server, "daniel", fp(server.yubikey)).exit_code == 0
+    assert stored(isolated_env) == {f"{SERVER} daniel": [fp(server.yubikey)]}
+
+
+@pytest.mark.parametrize("login", ["../whoami", "a/b", "rhea%2F..", "rh ea", "..", "rhea?project=x"])
+def test_a_login_that_is_not_one_never_reaches_the_server(
+    runner: CliRunner, server: Server, login: str
+) -> None:
+    result = run_trust(runner, server, login, fp(server.mac))
+    assert result.exit_code != 0
+    assert not any("passkeys" in path for path in server.requests)
+
+
+def test_list_and_untrust_take_the_login_in_any_case(
+    runner: CliRunner, server: Server, new_client, isolated_env: Path
+) -> None:
+    current = Authenticator(95)
+    enrol(new_client("Rhea", "uploader"), current, "Rhea's")
+    assert run_trust(runner, server, "  Rhea ", fp(current)).exit_code == 0
+    assert "/api/users/Rhea/passkeys" in server.requests
+    assert "rhea" in keys(runner, "list").stdout
+    gone = keys(runner, "untrust", "RHEA", fp(current), "--url", SERVER)
+    assert gone.exit_code == 0, gone.output
+    assert stored(isolated_env) == {}
 
 
 def test_a_fingerprint_that_matches_no_key_trusts_nothing(

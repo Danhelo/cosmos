@@ -243,7 +243,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   member's passkey on this machine, for this server, after comparing the fingerprint it computes itself from
   the public key (with the whole fingerprint given, or by asking per key on a terminal; there is no `--yes`);
   `cosmos keys list` and `cosmos keys untrust LOGIN [FINGERPRINT]` (a fingerprint may be typed in its four
-  groups, unquoted); `cosmos doctor` reports the trust file and
+  groups, unquoted); a key is not added for a login while a key trusted here for it is no longer among the
+  keys the server lists (it is untrusted first); `cosmos doctor` reports the trust file and
   its keys. The trust file (`~/.config/cosmos/trusted_keys.json`, or `COSMOS_TRUST_FILE`) is read strictly: a
   loose mode, another owner, a symbolic link or anything cosmos did not write means no key is trusted. These
   commands work in the plain install; `cosmos.trust.Verifier`, which the live-run plugin and the runner will

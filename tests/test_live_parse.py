@@ -963,6 +963,69 @@ def test_a_header_that_lands_while_its_sample_is_parsed_is_applied(
     assert list(_rows(db, run["run_slug"])) == [("capitals-s", "capitals-c")]
 
 
+def _capitals_run(uploader_client: TestClient, client: TestClient):
+    log = next(log for log in fixture_logs("inspect") if "capitals" in log.eval_path)
+    sample = log.samples[0]
+    run = opened(uploader_client, {})
+    post(client, run, "samples", json=[_sample_item(log, sample, "running")])
+    send(client, run, wire(sample, log.eval_path))
+    post(client, run, "samples", json=[_sample_item(log, sample, "done")])
+    return log, sample, run
+
+
+def test_a_header_landing_mid_parse_queues_the_next_job_by_itself(
+    uploader_client: TestClient,
+    client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """No manual re-queue: the job that saw the header land leaves a queued job, and that job applies it."""
+    log, sample, run = _capitals_run(uploader_client, client)
+    slug = run["run_slug"]
+    header = {**log.header, "metadata": {"cosmos": {"scenario": "s2", "condition": "c2"}}}
+    original = live_parse.parse_live_sample
+    sent: list[bool] = []
+
+    def lands(*args: Any, **kwargs: Any) -> Any:
+        if not sent:
+            sent.append(True)
+            post(client, run, "samples", json=[_sample_item(log, sample, "done", eval=header)])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(live_parse, "parse_live_sample", lands)
+    run_worker(settings, once=True)
+    assert len(_jobs(db, slug, "queued")) == 1
+    _due_now(db, slug)
+    run_worker(settings, once=True)
+    assert list(_rows(db, slug)) == [("s2", "c2")]
+    live = _live(db, slug)
+    assert live.parsed_seq == live.last_seq and _jobs(db, slug, "queued") == []
+
+
+def test_the_same_header_resent_mid_parse_in_another_key_order_does_not_loop(
+    uploader_client: TestClient,
+    client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    log, sample, run = _capitals_run(uploader_client, client)
+    slug = run["run_slug"]
+    post(client, run, "samples", json=[_sample_item(log, sample, "done", eval=log.header)])
+    reordered = dict(reversed(list(log.header.items())))
+    original = live_parse.parse_live_sample
+
+    def lands(*args: Any, **kwargs: Any) -> Any:
+        post(client, run, "samples", json=[_sample_item(log, sample, "done", eval=reordered)])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(live_parse, "parse_live_sample", lands)
+    _parse(db, settings)
+    live = _live(db, slug)
+    assert live.parsed_seq == live.last_seq and _jobs(db, slug, "queued") == []
+
+
 @pytest.mark.parametrize("order", ["retry last", "retry first"])
 def test_an_eval_and_its_retry_are_one_sample_as_at_the_final_parse(
     order: str,

@@ -1303,6 +1303,23 @@ def _describe(key: trust.PublicKey | trust.TrustedKey) -> str:
     return f"{key.fingerprint} ({key.name})" if key.name else key.fingerprint
 
 
+def _no_key_beside(unlisted: list[trust.TrustedKey], member: str, asked: str, origin: str) -> None:
+    """Refuse to trust another key for a login that has a key trusted here which the server does not list
+    for the account asked about: that key was removed there, or it is the key of another account whose login
+    differs only in case. Trust on this machine goes by the login in lower case, so a request signed with it
+    would count as this account's; it is untrusted first."""
+    if not unlisted:
+        return
+    _echo_err(f"trusted here for {member}, but not among the keys {origin} lists for {asked}:")
+    for key in unlisted:
+        _echo_err(f"  {_describe(key)}")
+    _fail(
+        "they were removed there, or are the keys of another account whose login differs only in case; a "
+        f"request signed with one would count as {member}'s. Untrust them first (`cosmos keys untrust "
+        f"{member} <fingerprint>`): nothing was trusted"
+    )
+
+
 def do_keys_trust(
     login: str | None,
     fingerprint: str | None,
@@ -1333,9 +1350,12 @@ def do_keys_trust(
     except httpx.HTTPError as exc:
         _fail(f"cannot reach {server}: {exc.__class__.__name__}")
     received = _received_keys(_json_object(response).get("items"))
-    trusted = {key.fingerprint for key in found.keys_for(origin, member)}
+    kept = found.keys_for(origin, member)
+    trusted = {key.fingerprint for key in kept}
     if not received:
         _fail(f"{member} has no passkeys on {origin}: they add one under Account, Keys")
+    listed = {key.fingerprint for key in received}
+    unlisted = [key for key in kept if key.fingerprint not in listed]
 
     if wanted is not None:
         match = next((key for key in received if signing.same_fingerprint(key.fingerprint, wanted)), None)
@@ -1344,6 +1364,8 @@ def do_keys_trust(
             for key in received:
                 _echo_err(f"  {_describe(key)}")
             _fail(f"none of {member}'s keys has the fingerprint {wanted}: nothing was trusted")
+        if match.fingerprint not in trusted:
+            _no_key_beside(unlisted, member, asked, origin)
         chosen = [match]
     else:
         typer.echo(f"the keys of {member} on {origin}, fingerprints computed here:")
@@ -1354,6 +1376,8 @@ def do_keys_trust(
                 "not asking without a terminal: compare the fingerprint, then run "
                 f"`cosmos keys trust {member} <fingerprint>`"
             )
+        if listed - trusted:
+            _no_key_beside(unlisted, member, asked, origin)
         chosen = [
             key
             for key in received

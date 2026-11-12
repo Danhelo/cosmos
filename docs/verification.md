@@ -924,7 +924,9 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   shown under its path in its condition (with a warning). If its header never comes, it keeps that condition
   until the upload, whose final parse makes a new row for it (threads on the provisional row no longer find
   their sample). An eval and its retry, both with headers, are one sample on one row (the later file's), as
-  at the final parse; a thread written on that row while it showed the earlier log's sample stays on the row. One
+  at the final parse; a thread written on that row while it showed the earlier log's sample stays on the row.
+  When both logs of a retried eval streamed without headers and the headers come later, the later log's
+  sample moves from its path row to the one row, and a thread written on the path row loses its sample. One
   `live_parse` job parses every changed sample of its run one after another, so a run with many samples
   streaming at once is parsed a sample at a time.
 - Integers the adapters read (`as_int`, such as an `orbit_audit_intervention` record's `sequence`) are not
@@ -947,7 +949,9 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   one that matches without case, and treat several with none exact as no account
   (`passkeys.user_by_login`). A unique index on `lower(login)` would close it, but needs a migration and a
   decision about existing rows that collide. The trust file files keys under the lower-cased login, so on a
-  machine both accounts' trusted keys sit under one label; each was trusted by its fingerprint.
+  machine the two accounts are one label: `cosmos keys trust` asks the server for the login as typed and
+  adds no key while a key trusted for that label is not among the keys the server lists for the account
+  asked about, so one label never holds both accounts' keys through the CLI.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.

@@ -52,6 +52,8 @@ A live run or a runner reads the trust file once, when it starts. So:
   a key off at once, stop the run (or the runner) and start it again.
 
 Removing a key on your Account page does not untrust it on any machine; `cosmos keys untrust` does.
+`cosmos keys trust` reminds you: it adds no new key for a person while this machine still trusts a key of
+theirs that the server no longer lists, and names the key to untrust first.
 
 ## The trust file
 
