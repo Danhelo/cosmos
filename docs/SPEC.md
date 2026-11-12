@@ -4227,7 +4227,9 @@ The hourly sweep also runs `live_runs.sweep`: a `running` run with no batch, sam
 `COSMOS_LIVE_STALL_MINUTES` gets `live.stream` `stalled`; one quiet for `COSMOS_LIVE_KEEP_DAYS` more is closed:
 `ready`, `partial`, the run warning "partial: this run did not finish uploading" (weighed by the project's
 `parse_warning` health rule), key expiry, and its events deleted unless the run is pinned (then when it is
-unpinned). Runs another request holds are skipped until the next pass.
+unpinned). An adopted run whose parse failed keeps its events for `COSMOS_LIVE_KEEP_DAYS` after its last
+activity (a reindex can still use them), then the sweep deletes them; a parse that finds a secret deletes them at
+once with the run's samples. Runs another request holds are skipped until the next pass.
 
 ### Configuration
 

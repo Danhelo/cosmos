@@ -25,7 +25,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from cosmos import live_runs, migrations, oauth
+from cosmos import live_runs, migrations, oauth, worker
 from cosmos.agents.service import agent_caller
 from cosmos.auth import utcnow
 from cosmos.config import Settings
@@ -812,6 +812,38 @@ def test_stalled_run_can_still_be_adopted(
     assert run_row(db, run["run_slug"]).live["stream"] == "stalled"
     slug = upload(uploader_client, FIXTURES / "rollback", {"live_run": run["run_slug"]})
     assert slug == run["run_slug"] and run_row(db, slug).status == "queued"
+
+
+def test_sweep_drops_the_events_of_a_failed_adopted_run(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    run = opened(uploader_client)
+    send(client, run, [event(1), event(2)])
+    slug = upload(uploader_client, FIXTURES / "rollback", {"live_run": run["run_slug"]})
+    db.execute(update(Run).where(Run.slug == slug).values(status="failed", error="the parse failed"))
+    db.commit()
+    now = utcnow()
+    assert live_runs.sweep(db, settings, now + timedelta(days=6))["events_dropped"] == 0
+    assert stored(db, slug) == 2  # a reindex can still use them
+    assert live_runs.sweep(db, settings, now + timedelta(days=7, minutes=1))["events_dropped"] == 1
+    assert stored(db, slug) == 0
+    assert live_runs.sweep(db, settings, now + timedelta(days=8))["events_dropped"] == 0
+
+
+def test_a_secret_found_at_parse_forgets_the_live_events(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings, monkeypatch
+):
+    run = opened(uploader_client)
+    send(client, run, [event(1), event(2)])
+    slug = upload(uploader_client, FIXTURES / "rollback", {"live_run": run["run_slug"]})
+
+    def leaky(path: str, *args: Any) -> None:
+        raise worker.SecretFound(f"{path}: contains a secret matching pattern sk-ant-; not loaded")
+
+    monkeypatch.setattr(worker, "_check_file", leaky)
+    run_worker(settings, once=True)
+    assert run_row(db, slug).status == "failed"
+    assert stored(db, slug) == 0 and db.scalar(select(func.count()).select_from(LiveSample)) == 0
 
 
 # --- the migration ----------------------------------------------------------------------------

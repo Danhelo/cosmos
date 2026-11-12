@@ -220,6 +220,8 @@ def process_job(
             first_error = run.error is None or job.attempts > 1
             if isinstance(exc, SecretFound):
                 db.execute(delete(Sample).where(Sample.run_id == run_id))
+                if run.live is not None:
+                    forget_events(db, run)  # nothing of the run is kept, its live events neither
                 forget_health(db, run)
                 run.status, run.error = "failed", message[:MAX_ERROR]
             elif was_ready:

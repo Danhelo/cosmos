@@ -239,7 +239,9 @@ def sweep(db: Session, settings: Settings, now: datetime | None = None) -> dict[
 
     - a `running` run quiet for LIVE_STALL_MINUTES (no batch, sample or end) shows as stalled;
     - a stalled run quiet for LIVE_KEEP_DAYS is closed as partial (`close_partial`);
-    - a partial run that is no longer pinned loses the events it kept while it was.
+    - a partial run that is no longer pinned loses the events it kept while it was;
+    - an adopted run whose parse failed loses its events LIVE_KEEP_DAYS after its last activity (its files
+      are the record; until then a reindex can still use them).
 
     Runs another request holds (a batch, an adoption) are skipped until the next pass. Returns the counts."""
     now = now or utcnow()
@@ -278,5 +280,18 @@ def sweep(db: Session, settings: Settings, now: datetime | None = None) -> dict[
     for run_id in unpinned:
         _delete_events(db, run_id)
         done["events_dropped"] += 1
+    failed = db.scalars(
+        select(Run).where(
+            Run.status == "failed",
+            Run.live.is_not(None),
+            Run.deleted_at.is_(None),
+            exists(kept.where(LiveSample.run_id == Run.id)),
+        )
+    ).all()
+    for run in failed:
+        last = _last_activity(run)
+        if last is None or now - last >= keep_for:
+            _delete_events(db, run.id)
+            done["events_dropped"] += 1
     db.commit()
     return done
