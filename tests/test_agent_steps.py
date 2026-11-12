@@ -27,7 +27,7 @@ from test_agents import Team, _events, _result, bare_run
 from test_home import add_audit, add_study
 from test_hosted import KEY, Provider, anthropic, text, use
 
-from cosmos.agents import hosted, service, steps
+from cosmos.agents import hosted, inbox, service, steps
 from cosmos.api import agents as agents_api
 from cosmos.config import Settings
 from cosmos.mcp import registry
@@ -189,6 +189,47 @@ def test_a_label_that_looks_like_a_secret_refuses_the_request(team: Team):
     detail = refused.json()["detail"]
     assert "step k1" in detail and "pattern" in detail and SECRET not in detail
     assert rows(team, mention_id) == []
+
+
+def test_a_long_line_is_scanned_whole_before_it_is_cut(team: Team, settings: Settings):
+    """A secret that the cut would shorten by a character reads as no secret afterwards, and all but that
+    character of it would be stored and shown."""
+    agent, mention_id = woken(team)
+    token = "coa_" + "a1b2c3d4e5" * 4
+    line = "x" * (inbox.MAX_PROGRESS - len(token)) + " " + token  # cut one character short of the token
+    refused = agent.post(f"/api/agent/mentions/{mention_id}/progress", json={"text": line})
+    assert refused.status_code == 422 and "pattern coa_" in refused.json()["detail"]
+    assert rows(team, mention_id) == [] and team.db.scalar(select(AgentProgress)) is None
+    query = "z" * (steps.MAX_QUERY - len(token)) + " " + token
+    assert steps.target_of(settings, "search", {"q": query}, {"items": []}) == {
+        "type": "search",
+        "id": "search",
+        "label": "search",
+    }
+    note = "y" * (inbox.MAX_NOTE - len(token)) + " " + token
+    refused = agent.post(f"/api/agent/mentions/{mention_id}/fail", json={"note": note})
+    assert refused.status_code == 422 and "pattern coa_" in refused.json()["detail"]
+    assert team.mention(mention_id).status == "delivered" and team.mention(mention_id).note is None
+
+
+def test_another_agent_cannot_use_up_a_mentions_step_rate(team: Team, monkeypatch: pytest.MonkeyPatch):
+    agent, mention_id = woken(team)
+    _, token = team.make_agent("other")
+    assert token is not None
+    other = team.agent_client(token)
+    monkeypatch.setattr(steps, "RATE", RateLimiter(5, 1.0, clock=lambda: 0.0))  # no refill
+    codes = [post_steps(other, mention_id, step("s", "note", "x", "done")).status_code for _ in range(8)]
+    assert codes == [404] * 8  # not its mention, however often it asks
+    assert post_steps(agent, mention_id, step("call-1")).status_code == 200
+    assert steps.RATE._buckets.keys() == {mention_id}
+
+
+def test_a_mention_id_no_row_can_have_is_not_found(team: Team):
+    agent, _ = woken(team)
+    for mention_id in (2**31, 10**30):
+        assert post_steps(agent, mention_id, step("call-1")).status_code == 404
+        gone = agent.post(f"/api/agent/mentions/{mention_id}/progress", json={"text": "Reading"})
+        assert gone.status_code == 404
 
 
 def test_a_finished_or_stopped_mention_is_409_with_its_status(team: Team):
@@ -387,8 +428,11 @@ def test_activity_now_and_last_answer(team: Team):
     assert team.vera.get("/api/projects/default/agents/runner").json()["activity"] == "off"
 
 
-def test_now_shows_a_private_question_to_its_asker_only(team: Team):
-    team.make_agent("runner")
+def private_question(team: Team) -> tuple[Ask, Mention, str]:
+    """vera's private question to a bridge agent of uli's, at work on it: the ask, its mention and the
+    agent's token."""
+    _, token = team.make_agent("runner")
+    assert token is not None
     vera = team.db.scalar(select(User).where(User.login == "vera"))
     runner = team.db.scalar(select(Agent).where(Agent.handle == "runner"))
     assert vera is not None and runner is not None
@@ -422,6 +466,11 @@ def test_now_shows_a_private_question_to_its_asker_only(team: Team):
     )
     team.db.add(mention)
     team.db.commit()
+    return ask, mention, token
+
+
+def test_now_shows_a_private_question_to_its_asker_only(team: Team):
+    ask, mention, _ = private_question(team)
     for who, mine in ((team.vera, True), (team.uli, False), (team.pat, False)):
         now = who.get("/api/projects/default/agents/runner").json()["now"]
         assert now["mention_id"] == mention.id and now["private"] is True
@@ -464,6 +513,42 @@ def test_a_veiled_thread_is_redacted_in_now_and_mention_rows(team: Team):
     assert agent.post(f"/api/agent/mentions/{mention_id}/reply", json={"body": "Yes."}).status_code == 201
     assert team.uli.get("/api/projects/default/agents/runner").json()["last_answer"] is not None
     assert team.vera.get("/api/projects/default/agents/runner").json()["last_answer"] is None
+
+
+def test_mention_rows_keep_the_agents_words_on_a_private_question_to_its_asker(team: Team):
+    _, mention, token = private_question(team)
+    agent = team.agent_client(token)
+    line = "Checking the leak vera asked about"
+    assert agent.post(f"/api/agent/mentions/{mention.id}/progress", json={"text": line}).status_code == 200
+    assert team.vera.post(f"/api/mentions/{mention.id}/stop").status_code == 200
+    # the owner of the agent and a project admin see that there was a question: not the agent's words about
+    # it, nor (in who stopped it) who asked
+    for who, mine in ((team.vera, True), (team.uli, False), (team.pat, False)):
+        (row,) = who.get("/api/projects/default/mentions").json()["items"]
+        assert row["private"] is True and row["status"] == "stopped" and row["steps"] == 1
+        assert row["progress"] == (line if mine else None)
+        assert row["note"] == ("stopped by vera" if mine else None)
+        assert row["stopped_by"] == ({"login": "vera"} if mine else None)
+        assert "vera" not in str(row) or mine
+
+
+def test_mention_rows_keep_the_agents_words_on_a_veiled_thread(team: Team):
+    study = add_study(team.db, "drift")
+    add_audit(team.db, study, claims=2)
+    _, token = team.make_agent("runner")
+    assert team.uli.post(f"/api/studies/{study.slug}/reveal").status_code == 200
+    mention_id = team.comment(team.uli, "@runner does claim 2 hold?", ("study", study.slug))[
+        "mention_states"
+    ][0]["id"]
+    agent = team.agent_client(token)
+    assert agent.get("/api/agent/inbox").status_code == 200
+    line, note = "Claim 2 fails in sample 4", "claim 2 does not hold: the recount is 1 of 6"
+    assert agent.post(f"/api/agent/mentions/{mention_id}/progress", json={"text": line}).status_code == 200
+    assert agent.post(f"/api/agent/mentions/{mention_id}/ack", json={"note": note}).status_code == 200
+    for who, hidden in ((team.uli, False), (team.vera, True)):
+        (row,) = who.get("/api/projects/default/mentions").json()["items"]
+        assert row["hidden"] is hidden and row["status"] == "acked"
+        assert (row["progress"], row["note"]) == ((None, None) if hidden else (line, note))
 
 
 # --- reads cosmos records -------------------------------------------------------------------

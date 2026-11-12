@@ -45,6 +45,7 @@ HISTORY_CHARS = 2000
 MAX_PROGRESS = 200
 MAX_REPLY = 12_000
 MAX_NOTE = 500
+MAX_ID = 2**31 - 1
 
 
 FEATURES = ("steps", "stop", "asks")
@@ -190,7 +191,9 @@ def open_mention(db: Session, agent: Agent, mention_id: int) -> Mention:
     Read again: the hosted runner's session holds the mention from before its model call (sessions keep their
     rows across commits), and a mention answered, expired or released meanwhile (its agent disabled, another
     worker answering it) must not be answered a second time."""
-    mention = db.get(Mention, mention_id, with_for_update=True, populate_existing=True)
+    mention = None
+    if 0 < mention_id <= MAX_ID:  # a larger number is no row's id, and the database refuses to look for it
+        mention = db.get(Mention, mention_id, with_for_update=True, populate_existing=True)
     if mention is None or mention.agent_id != agent.id:
         raise HTTPException(404, "mention not found")
     if mention.status not in OPEN_STATUSES:
@@ -200,10 +203,11 @@ def open_mention(db: Session, agent: Agent, mention_id: int) -> Mention:
 
 def progress(db: Session, agent: Agent, mention_id: int, text: str) -> dict[str, Any]:
     """Show `text` (one line, at most 200 characters) under the mention; it is now `working`. Commits."""
-    line = " ".join(text.split())[:MAX_PROGRESS]
+    whole = " ".join(text.split())
+    line = whole[:MAX_PROGRESS]
     if not line:
         raise HTTPException(422, "text: a progress line cannot be empty")
-    if (label := scan_text(line)) is not None:
+    if (label := scan_text(whole)) is not None:  # before the cut, which could leave all but the end of one
         raise HTTPException(422, f"progress refused: it looked like it contained a secret (pattern {label})")
     mention = open_mention(db, agent, mention_id)
     now = utcnow()
@@ -322,10 +326,11 @@ def _fail_and_raise(db: Session, mention: Mention, status: int, note: str) -> An
 
 def finish(db: Session, agent: Agent, mention_id: int, status: str, note: str | None) -> dict[str, Any]:
     """`acked` (done without a reply, e.g. "not for me") or `failed` ("couldn't answer: <note>"). Commits."""
-    text = " ".join((note or "").split())[:MAX_NOTE] or None
+    whole = " ".join((note or "").split())
+    text = whole[:MAX_NOTE] or None
     if status == "failed" and not text:
         raise HTTPException(422, "note: say why the mention could not be answered")
-    if text is not None and (label := scan_note(text)) is not None:  # may quote a refusal's "(pattern X)"
+    if text is not None and (label := scan_note(whole)) is not None:  # may quote a refusal's "(pattern X)"
         raise HTTPException(422, f"note refused: it looked like it contained a secret (pattern {label})")
     mention = open_mention(db, agent, mention_id)
     steps.close(db, mention, status, text)
@@ -338,8 +343,8 @@ def post_steps(db: Session, agent: Agent, mention_id: int, posted: list[steps.St
     changes nothing. 422 for a label that looks like a secret (nothing is stored) or past 200 steps, 429 over
     5 requests a second. Commits; returns `{mention: MentionState}`."""
     checked = steps.check(posted)
-    steps.limit_rate(mention_id)
     mention = open_mention(db, agent, mention_id)
+    steps.limit_rate(mention.id)  # its own mention's rate: another agent's requests never count towards it
     was = mention.status
     steps.upsert(db, mention, checked)
     if was != "working":
