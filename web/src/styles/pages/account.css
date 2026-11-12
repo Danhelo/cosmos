@@ -364,9 +364,9 @@
 .fb-report {
   padding: var(--s-12) var(--s-16);
 }
+/* changed since you last looked: a 2 px bar on the left edge, the hairline kept (no bright frame) */
 .fb-report-updated {
-  border-color: var(--accent);
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .fb-report-head {
   display: flex;

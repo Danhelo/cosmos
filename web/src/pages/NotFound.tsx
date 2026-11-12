@@ -11,9 +11,9 @@ export function NotFound({ inShell = false }: { inShell?: boolean }) {
   const empty = (
     <EmptyState
       variant="page"
-      icon="search"
+      drawing="away"
       heading="h1"
-      title="Nothing at this address."
+      title="Nothing at this address"
       action={
         <ButtonLink to="/" size="sm">
           Back to your projects
@@ -26,14 +26,15 @@ export function NotFound({ inShell = false }: { inShell?: boolean }) {
   return inShell ? empty : <div className="page page-reading">{empty}</div>;
 }
 
-/** A run, a sample or a baseline that is not there, or not for this person: the same calm page for each (a
- * shared page leads back to what its link shows). The caller gives the page frame. */
+/** A run, a sample or a baseline that is not there, or not for this person: the same calm page for each, under
+ * the `away` drawing (spec 19 §2.5; a shared page leads back to what its link shows). The caller gives the page
+ * frame and a title without a full stop. */
 export function ItemNotFound({ title, children }: { title: string; children?: ReactNode }) {
   const shared = useShare() !== null;
   return (
     <EmptyState
       variant="page"
-      icon="search"
+      drawing="away"
       heading="h1"
       title={title}
       action={

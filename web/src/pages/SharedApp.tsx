@@ -96,10 +96,10 @@ function SharedGone({ error, retry }: { error: Error; retry: () => void }) {
       {busy ? (
         <EmptyState
           variant="page"
-          icon="link"
+          drawing="away"
           heading="h1"
           className="shared-gone"
-          title="Too many requests through share links."
+          title="Too many requests through share links"
           action={
             <Button size="sm" onClick={retry}>
               Try again
@@ -111,7 +111,7 @@ function SharedGone({ error, retry }: { error: Error; retry: () => void }) {
       ) : (
         <EmptyState
           variant="page"
-          icon="link"
+          drawing="away"
           heading="h1"
           className="shared-gone"
           title={GONE}
@@ -136,7 +136,7 @@ function OutsideLink() {
     <div className="page page-reading">
       <EmptyState
         variant="page"
-        icon="link"
+        drawing="away"
         heading="h1"
         title="This page is not part of the shared link."
         action={

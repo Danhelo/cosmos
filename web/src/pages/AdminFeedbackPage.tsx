@@ -287,8 +287,8 @@ function InboxList({ inbox, selected, search, filters, set }: { inbox: FeedbackI
         </ul>
       ) : filtered ? (
         <EmptyState
-          icon="filter"
-          title="No report matches these filters."
+          drawing="nomatch"
+          title="No reports match"
           action={
             <Button size="sm" onClick={() => set({ status: undefined, kind: undefined, project: undefined, offset: undefined })}>
               Clear filters
@@ -296,7 +296,7 @@ function InboxList({ inbox, selected, search, filters, set }: { inbox: FeedbackI
           }
         />
       ) : (
-        <EmptyState icon="comment" title="No feedback yet.">
+        <EmptyState drawing="first" title="No feedback yet">
           Reports sent with Send feedback, in the account menu, land here.
         </EmptyState>
       )}

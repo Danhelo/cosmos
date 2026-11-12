@@ -134,8 +134,8 @@ export function MyFeedbackPage() {
             </ul>
           ) : (
             <EmptyState
-              icon="comment"
-              title="No feedback yet."
+              drawing="first"
+              title="No feedback yet"
               action={
                 <Button size="sm" onClick={openFeedback}>
                   Send feedback
