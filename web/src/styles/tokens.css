@@ -641,4 +641,20 @@
   --avatar-fill: hsl(var(--hue) 70% var(--avatar-bg));
   --avatar-line: hsl(var(--hue) 45% var(--avatar-edge));
 }
+
+/* ------------------------------------------------------------------ shell (spec 14) */
+
+/* the sidebar (216px wide, a 56px rail), the side panel's width, and the phone bar: the only top bar of the app
+   (the focused shell and share pages set their own, shell.css) */
+:root {
+  --w-nav: 216px;
+  --w-rail-nav: 56px;
+  --w-panel: clamp(440px, 34vw, 520px);
+  --topbar-h: 0px;
+}
+@media (max-width: 720px) {
+  :root {
+    --topbar-h: 48px;
+  }
+}
 }

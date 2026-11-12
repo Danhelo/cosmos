@@ -6,7 +6,7 @@ import { AccountShell, AdminSectionOrPage, AdminShell, GuideShell } from "./comp
 import { Loading } from "./components/States";
 import { ButtonLink, EmptyState } from "./components/ui";
 import { MeContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject, useDocumentTitle, useEnterProject, useMe } from "./hooks";
-import { loadLastProject, pickProject, projectFromPath, projectPath, roleIn, saveLastProject } from "./lib/projects";
+import { loadLastProject, pickProject, projectFromPath, projectPath, roleIn, runsRedirect, saveLastProject } from "./lib/projects";
 import { AdminFeedbackPage } from "./pages/AdminFeedbackPage";
 import { AdminPage, AdminUsersPage } from "./pages/AdminPage";
 import { AdminProjectsPage } from "./pages/AdminProjectsPage";
@@ -25,9 +25,11 @@ import { MyFeedbackPage } from "./pages/MyFeedbackPage";
 import { NotFound } from "./pages/NotFound";
 import { NotificationSettingsPage } from "./pages/NotificationSettingsPage";
 import { ProjectSettingsPage } from "./pages/ProjectSettingsPage";
+import { ProjectsPage } from "./pages/ProjectsPage";
 import { RequestProjectPage } from "./pages/RequestProjectPage";
 import { RunComparePage } from "./pages/RunComparePage";
 import { RunPage } from "./pages/RunPage";
+import { StudiesPage } from "./pages/StudiesPage";
 import { StudyPage } from "./pages/StudyPage";
 import { StudyReviewPage } from "./pages/StudyReviewPage";
 import { RunsPage } from "./pages/RunsPage";
@@ -58,25 +60,47 @@ function ProjectNotFound() {
   useDocumentTitle("Project not found");
   return (
     <div className="page page-reading">
-      <EmptyState variant="page" icon="search" heading="h1" title="Project not found." action={
+      <EmptyState
+        variant="page"
+        drawing="away"
+        heading="h1"
+        title="Project not found"
+        action={
           <ButtonLink to="/" size="sm">
             Back to your projects
           </ButtonLink>
-        }>
-        It does not exist, or you are not a member. A project admin can invite you.
+        }
+      >
+        It does not exist, or you are not a member.
       </EmptyState>
     </div>
   );
 }
 
-/** `/interventions`, `/search` and `/highlights` without a project: the current project's page, same query. */
-function ToCurrentProject({ page }: { page: "interventions" | "search" | "highlights" }) {
+/** `/p/:project`: Home, unless the query carries a runs filter (a link from before Home, `/p/x?pr=12`), which goes
+ * on to the runs list with the same query. */
+function ProjectHome() {
+  const { project = "" } = useParams();
+  const { search } = useLocation();
+  const runs = runsRedirect(project, search);
+  return runs ? <Navigate to={runs} replace /> : <HomePage />;
+}
+
+/** `/interventions`, `/search`, `/highlights`, `/runs`, `/studies` and `/agents` without a project: the current
+ * project's page, same query. */
+function ToCurrentProject({ page }: { page: "interventions" | "search" | "highlights" | "runs" | "studies" | "agents" }) {
   const me = useMe();
   const location = useLocation();
   const { slug } = useCurrentProject();
   if (!me) return <div className="page"><Loading rows={6} /></div>;
   if (!slug) return <Navigate to="/" replace />;
   return <Navigate to={projectPath(slug, `/${page}${location.search}`)} replace />;
+}
+
+/** `/p/:project/agents` until the Agents pages land (spec 15): the project's agent settings. */
+function ToAgentSettings() {
+  const { project = "" } = useParams();
+  return <Navigate to={projectPath(project, "/settings/agents")} replace />;
 }
 
 /** `/setup` stands alone: it works before anyone can sign in, so it never asks for `/api/me` (whose 401
@@ -106,9 +130,12 @@ function SignedInApp() {
         <ProjectContext.Provider value={project}>
           <Routes>
             <Route element={<Layout />}>
-              <Route index element={<HomePage />} />
+              <Route index element={<ProjectsPage />} />
               <Route path="p/:project" element={<ProjectGate />}>
-                <Route index element={<RunsPage />} />
+                <Route index element={<ProjectHome />} />
+                <Route path="runs" element={<RunsPage />} />
+                <Route path="studies" element={<StudiesPage />} />
+                <Route path="agents" element={<ToAgentSettings />} />
                 <Route path="interventions" element={<InterventionsPage />} />
                 <Route path="search" element={<SearchPage />} />
                 <Route path="highlights" element={<HighlightsPage />} />
@@ -135,6 +162,9 @@ function SignedInApp() {
               <Route path="interventions" element={<ToCurrentProject page="interventions" />} />
               <Route path="search" element={<ToCurrentProject page="search" />} />
               <Route path="highlights" element={<ToCurrentProject page="highlights" />} />
+              <Route path="runs" element={<ToCurrentProject page="runs" />} />
+              <Route path="studies" element={<ToCurrentProject page="studies" />} />
+              <Route path="agents" element={<ToCurrentProject page="agents" />} />
               <Route path="inbox" element={<InboxPage />} />
               <Route path="settings" element={<AccountShell />}>
                 <Route index element={<Navigate to="/settings/notifications" replace />} />
