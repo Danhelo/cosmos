@@ -3724,9 +3724,12 @@ def check_reports(
 ) -> None:
     """Reports (docs/SPEC.md "Redesign: Reports"): image and Markdown uploads, the files endpoint's headers,
     frames, report reads, pages, block threads, the veil and share links. Uploads one small run (deleted again
-    at the end); turns sharing on and off again and sets the scripts switch back."""
+    at the end); turns sharing on and sets it and the scripts switch back as they were."""
     anon = smoke.client()
     project_url = f"/api/projects/{first}"
+    settings = admin.get(project_url).json().get("settings", {})
+    sharing_before = settings.get("sharing") or {"enabled": False, "max_days": 30}
+    scripts_before = settings.get("reports") or {"scripts": True}
     png, jpeg = tiny_png(), tiny_jpeg()
 
     # uploads: the limits, a key in compressed PNG text, a PNG+zip polyglot
@@ -3938,7 +3941,7 @@ def check_reports(
     )
     r = viewer.get(f"/api/runs/{slug}/frame", params={"path": "report.html"})
     smoke.check(r.json().get("scripts") is False, "the frame URL says scripts are off", r.text[:200])
-    admin.patch(project_url, json={"settings": {"reports": {"scripts": True}}})
+    admin.patch(project_url, json={"settings": {"reports": scripts_before}})
 
     # a frame URL stops when its minting user leaves the project
     leaver = smoke.login("e2e-frame-leaver", "viewer", first)
@@ -4019,7 +4022,7 @@ def check_reports(
     smoke.status(anon.get(url), 404, "a frame URL stops when its run is deleted")
 
     check_study_reports(smoke, admin, uploader, first)
-    admin.patch(project_url, json={"settings": {"sharing": {"enabled": False, "max_days": 30}}})
+    admin.patch(project_url, json={"settings": {"sharing": sharing_before}})
 
 
 def check_study_reports(smoke: Smoke, admin: httpx.Client, uploader: httpx.Client, first: str) -> None:
@@ -4143,10 +4146,12 @@ def check_study_reports(smoke: Smoke, admin: httpx.Client, uploader: httpx.Clien
             r.status_code,
         )
     r = anon.get(f"{shared}/runs/{audit}/frame", params={"path": "report.html"})
-    smoke.check(
-        r.status_code == 200 and anon.get(r.json()["url"]).status_code == 200, "and report.html's frame"
-    )
+    audit_frame = r.json()["url"] if r.status_code == 200 else ""
+    smoke.check(bool(audit_frame) and anon.get(audit_frame).status_code == 200, "and report.html's frame")
     log = next(f["path"] for f in admin.get(f"/api/runs/{audit}").json()["files"] if f["kind"] == "eval")
+    if audit_frame:
+        frame_base = audit_frame.rsplit("/", 1)[0]
+        smoke.status(anon.get(f"{frame_base}/{log}"), 404, "the frames endpoint refuses a .eval")
     smoke.status(anon.get(f"{shared}/runs/{audit}/files/{log}"), 404, "but not the audit run's log")
     smoke.status(anon.get(f"{shared}/runs/{audit}/reports/study/claims.json"), 404, "nor its claims.json")
     smoke.status(anon.get(f"{shared}/runs/{audit}/reports/..%2F{log}"), 404, "nor a path out of its reports")

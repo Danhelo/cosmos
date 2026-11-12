@@ -120,7 +120,7 @@ async function shelves(page, T, cfg, fail) {
   else {
     await shelfLabels(rail.first(), "the study's rail", fail);
     const current = await rail.first().locator(".report-item[aria-current=page] .report-item-title").allTextContents();
-    if (current.join("|").replace(/​/g, "") !== "Write-up") fail(`the study's rail marks ${JSON.stringify(current)} as shown, not the write-up`);
+    if (current.join("|") !== "Write-up") fail(`the study's rail marks ${JSON.stringify(current)} as shown, not the write-up`);
   }
 }
 
@@ -239,7 +239,7 @@ async function keyboard(page, T, cfg, fail) {
 }
 
 /** A member who has not seen the study: every door to its write-up and reports shows the veil. */
-async function veil(page, T, cfg, fail) {
+async function veil(page, T, cfg, fail, writeups) {
   await open(page, T, `/p/${T.project}`, ".reports-shelf");
   const shelf = page.locator(".reports-shelf-cards", { has: page.locator(".reports-shelf-heading", { hasText: /^Made by this audit$/ }) }).first();
   const items = await shelfLabels(shelf, "Home before seen", fail);
@@ -261,6 +261,7 @@ async function veil(page, T, cfg, fail) {
 
   await page.goto(`${T.base}/studies/${T.study}?tab=writeup`);
   await veiled(page, "Show the write-up", "the Write-up tab", fail);
+  if (writeups.length) fail(`the write-up was asked for ${writeups.length} times before \`Show the write-up\``);
   await page.getByRole("button", { name: "Show the write-up", exact: true }).click();
   await page.locator("article.writeup .writeup-row").first().waitFor({ timeout: WAIT }).catch(() => fail("`Show the write-up` does not show it"));
 }
@@ -667,7 +668,7 @@ async function runConfig(browser, T, cfg, out) {
     const writeups = [];
     before.on("request", (req) => /\/api\/studies\/[^/]+\/writeup(\?|$)/.test(req.url()) && writeups.push(req.url()));
     try {
-      await veil(before, T, cfg, fail);
+      await veil(before, T, cfg, fail, writeups);
       // the last step pressed `Show the write-up`: only then may the write-up be asked for, once
       if (writeups.length > 1) fail(`the write-up was asked for ${writeups.length} times`);
       await before.screenshot({ animations: "disabled", path: path.join(out, `reports-veil-shown-${name}.png`) });

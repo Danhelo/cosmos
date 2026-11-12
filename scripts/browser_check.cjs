@@ -43,9 +43,10 @@ const { chromium, request } = require("playwright");
 const { checkContext } = require("./browser_checks/theme.cjs");
 
 // The UI refresh's checks: one module per package (A: kit and contrast, B: shell, C: reading; motion: spec 19's
-// movements; reports: spec 16's write-up, report views and pages), each exporting run(page, cfg, ctx). They run once per configuration, after the page tour and
-// before the flows; ctx.pages is the tour's [label, url, selector] list. Every context of this script runs under
-// reduced motion (checkContext); only motion.cjs makes contexts with motion on.
+// movements; reports: spec 16's write-up, report views and pages), each exporting run(page, cfg, ctx). They run
+// once per configuration, after the page tour and before the flows; ctx.pages is the tour's [label, url, selector]
+// list. Every context of this script runs under reduced motion (checkContext); only motion.cjs makes contexts
+// with motion on.
 const REFRESH_CHECKS = ["kit", "shell", "reading", "contrast", "motion", "reports"].map((name) => ({ name, ...require(`./browser_checks/${name}.cjs`) }));
 
 function arg(name, fallback) {
