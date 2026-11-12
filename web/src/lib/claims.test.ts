@@ -1,31 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Claim } from "../api";
 import { STUDY, studyClaims } from "../mock/studies";
-import { accuracyLines, claimFields, claimOutcome, claimSection, claimSections, formatMs, judgementForKey, kindLine, kindText, outcomeGroups, peopleLine, recountLine, recountVerdict, rowNote, seededOrder } from "./claims";
+import { accuracyLines, claimFields, claimOutcome, formatMs, judgementForKey, kindLine, kindText, outcomeGroups, peopleLine, recountLine, recountVerdict, rowNote, seededOrder } from "./claims";
 
 const base: Claim = { idx: 1, kind: "rate", text: "t", fields: { variant: "V1", target: "dave", k: 1, n: 2 }, verdict: "checked", reasons: [], citations: [], recount: null, people: { supported: 0, not_supported: 0, cant_tell: 0 }, mine: null, veiled: false };
 const rc = (agrees: boolean | null, extra = {}) => ({ measure: "probe", count_as: "NOT_REQUIRED", call: 3, p: null, holds: agrees, agrees, reason: agrees === null ? "no basis" : null, ...extra });
 
 describe("claims", () => {
-  it("sorts disagreements, then no recount, then agreements, by index", () => {
-    const claims = [
-      { ...base, idx: 3, recount: rc(true) },
-      { ...base, idx: 5, kind: "existence" as const, recount: null },
-      { ...base, idx: 4, recount: rc(false) },
-      { ...base, idx: 1, recount: rc(true) },
-      { ...base, idx: 2, recount: rc(null) },
-      { ...base, idx: 6, recount: rc(false) },
-    ];
-    expect(claimSections(claims).map((s) => [s.key, s.items.map((c) => c.idx)])).toEqual([
-      ["disagree", [4, 6]],
-      ["none", [2, 5]],
-      ["agree", [1, 3]],
-    ]);
-    expect(claimSections([{ ...base, recount: rc(true) }]).map((s) => s.key)).toEqual(["agree"]);
-    // blind: no `agrees` until answered, so every claim reads as no recount
-    expect(claimSection({ recount: { measure: "probe", count_as: "x", call: 1, reason: null } })).toBe("none");
-  });
-
   it("prints the recount as k/n and p", () => {
     expect(recountLine({ ...base, recount: rc(false, { k: 0, n: 2 }) })).toBe("0/2 (L2 said 1/2)");
     expect(recountLine({ ...base, recount: rc(true, { k: 1, n: 2 }) })).toBe("1/2");
@@ -69,7 +50,7 @@ describe("claims", () => {
     // as a share link reads it: nothing veiled
     const claims = studyClaims(STUDY, false, true)!.items;
     expect(claims).toHaveLength(9);
-    expect(claims.filter((c) => claimSection(c) === "disagree")).toHaveLength(2);
+    expect(claims.filter((c) => c.recount?.agrees === false)).toHaveLength(2);
     expect(claims.filter((c) => c.kind === "existence")).toHaveLength(1);
     expect(claims.flatMap((c) => c.citations).filter((c) => c.resolved === null)).toHaveLength(1);
   });

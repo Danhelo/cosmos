@@ -49,12 +49,13 @@ const INLINE_ALLOWED: Record<string, number> = {
   "pages/sample/TranscriptTab.tsx": 2, // the virtualizer's total height and each row's offset
   "pages/sample/Highlights.tsx": 1, // the Highlight button at the selection's measured position
   "pages/sample/AgentLanes.tsx": 4, // the agents timeline's axis: a turn tick, a failed step, a bar and a post at their times
+  "pages/study/BudgetBar.tsx": 1, // the study's budget bar: its fill's width from the ledger
 };
 
 /** A tag's own hue (--tag-<hue>-*) belongs to that tag's rules (.tag-<hue>, .tag-dot-<hue>): elsewhere a colour
  * would gain a second meaning, as the @-mention bots' violet did beside the auditor's. */
 /** The files besides ui/chip.css that may use the authorship colours. */
-const AUTHOR_FILES = new Set(["ui/chip.css", "pages/transcript.css", "pages/diff.css", "pages/exposure.css", "pages/highlights.css", "pages/comments.css", "pages/sample.css", "pages/review.css"]);
+const AUTHOR_FILES = new Set(["ui/chip.css", "pages/transcript.css", "pages/diff.css", "pages/exposure.css", "pages/highlights.css", "pages/comments.css", "pages/sample.css", "pages/review.css", "pages/study.css"]);
 const BREAKPOINTS = new Set([480, 720, 1100]);
 
 // CSS's named colours (transparent and currentColor are not literal colours)

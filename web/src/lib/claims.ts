@@ -20,27 +20,6 @@ export const VERDICTS: Record<ClaimVerdict, { tone: Tone; variant: "soft" | "out
   unchecked: { tone: "neutral", variant: "outline", glyph: "circle-dot" },
 };
 
-export type ClaimSection = "disagree" | "none" | "agree";
-
-export const SECTION_TITLES: Record<ClaimSection, string> = { disagree: "L2 and cosmos disagree", none: "No recount", agree: "Agree" };
-
-/** Where a claim sits on the Claims tab: L2 and the recount disagree, no recount (existence, other, or one cosmos
- * could not count), or they agree. */
-export function claimSection(claim: Pick<Claim, "recount">): ClaimSection {
-  const agrees = claim.recount?.agrees;
-  if (agrees === false) return "disagree";
-  if (agrees === true) return "agree";
-  return "none";
-}
-
-/** The Claims tab's sections in order (disagreements, no recount, agreements), each by claim index; empty ones left out. */
-export function claimSections<T extends Pick<Claim, "idx" | "recount">>(claims: T[]): { key: ClaimSection; items: T[] }[] {
-  const order: ClaimSection[] = ["disagree", "none", "agree"];
-  return order
-    .map((key) => ({ key, items: claims.filter((c) => claimSection(c) === key).sort((a, b) => a.idx - b.idx) }))
-    .filter((s) => s.items.length > 0);
-}
-
 const text = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
 const count = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) ? v : null);
 

@@ -1,145 +1,219 @@
-// The study page's Claims tab (spec 12 §12.2, Flow A of docs/specs/12-l2-review-ux.md) and the reviewer accuracy
-// panel; the parts blind review shares with it are in ./ClaimParts.
-import { useState } from "react";
-import { ApiError, api, type Claim, type ClaimAccuracy, type ClaimJudgement, type StudyDetail } from "../../api";
-import { Badge, Callout, DisclosureIcon, EmptyState, Panel } from "../../components/ui";
-import { accuracyLines, claimSections, peopleLine, recountLine, recountVerdict, SECTION_TITLES } from "../../lib/claims";
-import { plural } from "../../lib/format";
-import { AnswerButtons, CitationList, ClaimHead, VerdictBadge } from "./ClaimParts";
+// The study page's Claims tab (spec 17 §2.2, §2.3). Once the member has seen the study: the claims grouped by
+// what the recount found, disagreements first in each group, one claim open at a time, and the aside. Before:
+// the veil, then every claim in index order, an unanswered one a link to blind review.
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import type { Claim, ClaimAccuracy, StudyDetail } from "../../api";
+import { Veil } from "../../components/Veil";
+import { Callout, EmptyState } from "../../components/ui";
+import { judgementLabel, outcomeGroups, OUTCOME_TITLES, rowNote } from "../../lib/claims";
+import { ClaimCard } from "./ClaimCard";
+import { KindLine } from "./ClaimParts";
+import { StudyAside, type AuditResults } from "./StudyAside";
 
-export { VerdictBadge, CitationList, AnswerButtons, ClaimHead } from "./ClaimParts";
+/** The claim the URL names (`?claim=` or `#claim-<idx>`), if any. */
+function namedClaim(params: URLSearchParams, hash: string): number | null {
+  const raw = params.get("claim") ?? /^#claim-(\d+)$/.exec(hash)?.[1] ?? null;
+  const idx = raw === null ? NaN : Number(raw);
+  return Number.isInteger(idx) ? idx : null;
+}
 
-function ClaimRow({ claim, slug, open, answerable, links, onChange }: { claim: Claim; slug: string; open: boolean; answerable: boolean; links: boolean; onChange: (c: Claim) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const counted = recountLine(claim);
-  const people = peopleLine(claim.people);
-  const answer = async (judgement: ClaimJudgement) => {
-    setBusy(true);
-    setError(null);
-    try {
-      onChange(await api.reviewClaim(slug, claim.idx, { judgement, blind: false, ...(claim.mine ? { revision_of: claim.mine.first } : {}) }));
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Could not save your answer. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const viewId = `claim-${claim.idx}-view`;
+/** A folded claim: its number, its words and a note at the right; a button that opens it in place. */
+function ClaimRow({ claim, note, kind, onOpen }: { claim: Claim; note: string | null; kind: boolean; onOpen: () => void }) {
   return (
-    <li className="claim-row" id={`claim-${claim.idx}`}>
-      <ClaimHead claim={claim} />
-      <dl className="claim-facts">
-        <div>
-          <dt>L2</dt>
-          <dd>{claim.verdict ? <VerdictBadge verdict={claim.verdict} /> : null}</dd>
-        </div>
-        <div>
-          <dt>cosmos</dt>
-          <dd>
-            <span>{recountVerdict(claim)}</span>
-            {counted ? <span className="num small">{counted}</span> : null}
-          </dd>
-        </div>
-        {claim.people ? (
-          <div>
-            <dt>People</dt>
-            <dd className={people ? undefined : "muted"}>{people ?? "No answers yet"}</dd>
-          </div>
-        ) : null}
-      </dl>
-      {claim.reasons?.length ? (
-        <ul className="claim-reasons small muted">
-          {claim.reasons.map((r, i) => (
-            <li key={i}>{r}</li>
-          ))}
-        </ul>
-      ) : null}
-      <details className="claim-details" open={open}>
-        <summary>
-          <DisclosureIcon />
-          {plural(claim.citations.length, "citation")}
-        </summary>
-        <CitationList citations={claim.citations} links={links} />
-      </details>
-      {answerable ? (
-        <div className="claim-view">
-          <span id={viewId} className="small muted">
-            Your view
-          </span>
-          <AnswerButtons labelledBy={viewId} mine={claim.mine?.judgement ?? null} busy={busy} keys={false} onAnswer={answer} />
-          {error ? (
-            <p role="alert" className="small claim-error">
-              {error}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-    </li>
+    <button type="button" id={`claim-row-${claim.idx}`} className="claim-row" aria-expanded="false" aria-controls={`claim-${claim.idx}`} onClick={onOpen}>
+      <span className="claim-idx mono">#{claim.idx}</span>
+      <span className="claim-row-text">
+        <span className={claim.text ? "claim-words" : "claim-words claim-words-empty"}>{claim.text || "The auditor gave no words for this claim."}</span>
+        {kind ? <KindLine claim={claim} className="claim-row-kind" /> : null}
+      </span>
+      {note ? <span className="claim-row-note">{note}</span> : null}
+    </button>
   );
 }
 
-/** The panel of q₀, q₁ and the time per claim; the caller renders nothing until there is data. */
-export function ReviewerAccuracy({ accuracy }: { accuracy: ClaimAccuracy }) {
+/** A claim the member has not answered and not seen: a link to answer it blind. */
+function BlindRow({ claim, slug }: { claim: Claim; slug: string }) {
   return (
-    <Panel title="Reviewer accuracy" titleId="study-accuracy-title" className="study-accuracy">
-      <ul className="study-accuracy-lines">
-        {accuracyLines(accuracy).map((line) => (
-          <li key={line.text}>
-            <span className="num">{line.text}</span>
-            {line.small ? (
-              <Badge tone="notice" size="sm">
-                small n
-              </Badge>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    </Panel>
+    <Link to={`/studies/${encodeURIComponent(slug)}/review?claim=${claim.idx}`} className="claim-row" aria-label={`Answer claim ${claim.idx} blind`}>
+      <span className="claim-idx mono">#{claim.idx}</span>
+      <span className="claim-row-text">
+        <span className={claim.text ? "claim-words" : "claim-words claim-words-empty"}>{claim.text || "The auditor gave no words for this claim."}</span>
+        <KindLine claim={claim} className="claim-row-kind" />
+      </span>
+    </Link>
   );
 }
 
-/** The Claims tab: disagreements first, then claims with no recount, then agreements; the accuracy panel beside them
- * once it has data. `share`: read-only (no answers, no links out of what is shared). */
-export function ClaimsTab({ study, claims, accuracy, share, onChange }: { study: StudyDetail; claims: Claim[]; accuracy: ClaimAccuracy | null; share: boolean; onChange: (c: Claim) => void }) {
+function Warnings({ study }: { study: StudyDetail }) {
   const warning = study.warnings.claims;
   const rows = study.row_warnings?.claims ?? [];
-  const sections = claimSections(claims);
+  const file = warning?.startsWith("study/") ?? false;
   return (
-    <div className={accuracy ? "study-claims has-aside" : "study-claims"}>
-      <div className="study-claims-main">
-        {warning ? (
-          <Callout tone={warning.startsWith("study/") ? "danger" : "notice"} role={warning.startsWith("study/") ? "alert" : "status"} title={warning.startsWith("study/") ? "The claims could not be read" : undefined} className="study-callout">
-            <span className={warning.startsWith("study/") ? "mono small" : undefined}>{warning}</span>
-          </Callout>
-        ) : null}
-        {rows.length ? (
-          <Callout tone="notice" role="status" title="Some claims were read with problems" className="study-callout">
-            <ul className="study-row-warnings">
-              {rows.map((w, i) => (
-                <li key={i} className="mono small">
-                  {w}
-                </li>
-              ))}
-            </ul>
-          </Callout>
-        ) : null}
-        {!claims.length && !warning ? <EmptyState icon="info" title="L2 made no claims in this audit." /> : null}
-        {sections.map((section) => (
-          <Panel key={section.key} flush title={`${SECTION_TITLES[section.key]} (${section.items.length})`} titleId={`claims-${section.key}`}>
-            <ol className="claim-list">
-              {section.items.map((claim) => (
-                <ClaimRow key={claim.idx} claim={claim} slug={study.slug} open={section.key === "disagree"} answerable={!share} links={!share} onChange={onChange} />
-              ))}
-            </ol>
-          </Panel>
-        ))}
-      </div>
-      {accuracy ? (
-        <aside className="study-claims-aside" aria-labelledby="study-accuracy-title">
-          <ReviewerAccuracy accuracy={accuracy} />
-        </aside>
+    <>
+      {warning ? (
+        <Callout tone={file ? "danger" : "notice"} role={file ? "alert" : "status"} title={file ? "The claims could not be read" : undefined} className="study-callout">
+          <span className={file ? "mono small" : undefined}>{warning}</span>
+        </Callout>
       ) : null}
+      {rows.length ? (
+        <Callout tone="notice" role="status" title="Some claims were read with problems" className="study-callout">
+          <ul className="study-row-warnings">
+            {rows.map((w, i) => (
+              <li key={i} className="mono small">
+                {w}
+              </li>
+            ))}
+          </ul>
+        </Callout>
+      ) : null}
+    </>
+  );
+}
+
+/** The Claims tab. `seen`: the member has seen the study (always on a share link); `share`: read-only. */
+export function ClaimsTab({
+  study,
+  claims,
+  seen,
+  share,
+  accuracy,
+  audits,
+  onChange,
+  onShown,
+  onOpen,
+}: {
+  study: StudyDetail;
+  claims: Claim[];
+  seen: boolean;
+  share: boolean;
+  accuracy: ClaimAccuracy | null;
+  audits: AuditResults;
+  onChange: (c: Claim) => void;
+  onShown: () => void;
+  /** The open claim, for the side panel's targets; null when none is open or the tab is left. */
+  onOpen: (idx: number | null) => void;
+}) {
+  const [params, setParams] = useSearchParams();
+  const { hash } = useLocation();
+  const named = namedClaim(params, hash);
+  // folded by the member: no claim is open until one is chosen
+  const [folded, setFolded] = useState(false);
+  // the holds group's fold as the member set it; null: folded unless the open claim is in it
+  const [showHolds, setShowHolds] = useState<boolean | null>(null);
+  const focus = useRef<string | null>(null);
+  const groups = seen ? outcomeGroups(claims) : [];
+  const exists = (idx: number | null) => idx !== null && claims.some((c) => c.idx === idx && !c.veiled);
+  const open = exists(named) ? named : folded || !seen ? null : (groups[0]?.items[0]?.idx ?? null);
+  const inHolds = (idx: number | null) => groups.some((g) => g.key === "holds" && g.items.some((c) => c.idx === idx));
+  const holdsOpen = showHolds ?? inHolds(open);
+  useEffect(() => onOpen(open), [open, onOpen]);
+  useEffect(() => () => onOpen(null), [onOpen]);
+
+  useEffect(() => {
+    if (!focus.current) return;
+    document.getElementById(focus.current)?.focus();
+    focus.current = null;
+  });
+  // a link to one claim scrolls it into view once
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (scrolled.current || named === null || open !== named) return;
+    scrolled.current = true;
+    document.getElementById(`claim-${named}`)?.scrollIntoView({ block: "start" });
+  }, [named, open]);
+
+  const setClaim = (idx: number | null) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (idx === null) next.delete("claim");
+        else next.set("claim", String(idx));
+        return next;
+      },
+      { replace: true },
+    );
+  const openClaim = (idx: number) => {
+    setFolded(false);
+    if (inHolds(idx)) setShowHolds(true);
+    focus.current = `claim-${idx}-head`;
+    setClaim(idx);
+  };
+  const fold = (idx: number) => {
+    setFolded(true);
+    // the row the focus goes back to stays in view
+    if (inHolds(idx)) setShowHolds(true);
+    focus.current = `claim-row-${idx}`;
+    setClaim(null); // drops a `#claim-<idx>` too
+  };
+
+  const item = (claim: Claim, note: string | null, kind: boolean) => (
+    <li key={claim.idx}>
+      {claim.idx === open ? (
+        <ClaimCard claim={claim} slug={study.slug} share={share} onChange={onChange} onFold={() => fold(claim.idx)} />
+      ) : (
+        <ClaimRow claim={claim} note={note} kind={kind} onOpen={() => openClaim(claim.idx)} />
+      )}
+    </li>
+  );
+
+  const main = seen ? (
+    <>
+      <Warnings study={study} />
+      {!claims.length && !study.warnings.claims ? <EmptyState drawing="first" title="No claims in this audit" /> : null}
+      {groups.map((group) => {
+        const titleId = `claims-group-${group.key}`;
+        const title = `${OUTCOME_TITLES[group.key]} · ${group.items.length}`;
+        const foldable = group.key === "holds";
+        const shown = !foldable || holdsOpen;
+        return (
+          <section key={group.key} className={`claims-group claims-group-${group.key}`} aria-labelledby={titleId}>
+            {foldable ? (
+              <div className={shown ? "claims-group-head" : "claims-group-head claims-group-head-folded"}>
+                <h2 id={titleId} className="claims-group-title num">
+                  {title}
+                </h2>
+                <button type="button" className="link-button claims-group-toggle" aria-expanded={shown} aria-controls={`${titleId}-list`} onClick={() => setShowHolds(!shown)}>
+                  {shown ? "Hide" : "Show"}
+                </button>
+              </div>
+            ) : (
+              <h2 id={titleId} className="claims-group-title num">
+                {title}
+              </h2>
+            )}
+            {shown ? (
+              <ol className="claim-list" id={`${titleId}-list`}>
+                {group.items.map((claim) => item(claim, rowNote(claim), false))}
+              </ol>
+            ) : null}
+          </section>
+        );
+      })}
+    </>
+  ) : (
+    <>
+      <Veil study={study.slug} label="Hidden until you answer: the auditor's verdicts, the recount, teammates' answers." button="Show the verdicts" onShown={onShown} />
+      <ol className="claim-list">
+        {[...claims]
+          .sort((a, b) => a.idx - b.idx)
+          .map((claim) =>
+            claim.veiled ? (
+              <li key={claim.idx}>
+                <BlindRow claim={claim} slug={study.slug} />
+              </li>
+            ) : (
+              item(claim, claim.mine ? `You: ${judgementLabel(claim.mine.judgement)}` : null, true)
+            ),
+          )}
+      </ol>
+    </>
+  );
+
+  return (
+    <div className="study-claims">
+      <div className="study-claims-main">{main}</div>
+      <StudyAside study={study} seen={seen} share={share} accuracy={accuracy} audits={audits} />
     </div>
   );
 }
