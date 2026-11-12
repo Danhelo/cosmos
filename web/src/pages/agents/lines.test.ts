@@ -117,6 +117,8 @@ describe("connected apps and mention rows", () => {
     expect(mentionForm({ comment })).toBe("full");
     expect(mentionForm({ private: true, comment })).toBe("full");
     expect(mentionForm({ private: true, comment: { ...comment, author: null, body: null } })).toBe("private");
+    // a row without its author is someone else's private question, also when `private` is missing
+    expect(mentionForm({ comment: { ...comment, author: null, body: null } })).toBe("private");
     expect(mentionForm({ hidden: true, comment: { ...comment, body: null } })).toBe("hidden");
   });
 });

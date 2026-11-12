@@ -100,18 +100,22 @@ function RecentWork({ project, handle, version }: { project: string; handle: str
   // how many rows are shown, so a reload keeps the pages already opened
   const shown = useRef(0);
   shown.current = rows?.length ?? 0;
+  // the newest request: a reload that starts while "Show more" loads wins, so no page lands on rows it no longer follows
+  const latest = useRef(0);
   const load = useCallback(
     async (offset: number) => {
+      const request = ++latest.current;
       setBusy(true);
       try {
         const page = await api.mentions(project, { agent: handle, limit: offset ? PAGE : Math.max(PAGE, shown.current), offset });
+        if (request !== latest.current) return;
         setRows((prev) => (offset ? [...(prev ?? []), ...page.items] : page.items));
         setTotal(page.total);
         setError(undefined);
       } catch (e) {
-        setError(e instanceof Error ? e : new Error(String(e)));
+        if (request === latest.current) setError(e instanceof Error ? e : new Error(String(e)));
       } finally {
-        setBusy(false);
+        if (request === latest.current) setBusy(false);
       }
     },
     [project, handle],

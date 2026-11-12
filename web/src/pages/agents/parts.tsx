@@ -439,7 +439,7 @@ function MentionItem({ row, detailed }: { row: MentionRow; detailed: boolean }) 
   const text = row.comment.deleted || row.comment.body === null ? null : toPlainText(row.comment.body).slice(0, 300);
   const body = text === null ? <em className="muted">a deleted comment</em> : text;
   const anchor = rowAnchor(row.thread);
-  const who = author ? (author.kind === "agent" ? `@${author.handle}` : author.login) : null;
+  const who = author ? (author.kind === "agent" ? `@${author.handle}` : author.login) : "";
   const tokens = (row.input_tokens ?? 0) + (row.output_tokens ?? 0);
   const facts = detailed
     ? [
@@ -461,7 +461,7 @@ function MentionItem({ row, detailed }: { row: MentionRow; detailed: boolean }) 
           <span className="mention-history-body">{body}</span>
         )}
         <span className="small muted">
-          {detailed ? anchor : `${who ?? "Someone"} → @${row.agent} · ${row.thread.target_type}`} · <When at={row.created_at} />
+          {detailed ? anchor : `${who} → @${row.agent} · ${row.thread.target_type}`} · <When at={row.created_at} />
           {row.note && row.status !== "answered" ? ` · ${row.note}` : ""}
           {facts.length ? <span className="num">{` · ${facts.join(" · ")}`}</span> : null}
         </span>
