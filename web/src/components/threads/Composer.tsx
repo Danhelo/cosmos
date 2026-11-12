@@ -21,6 +21,8 @@ export interface ComposerDestination {
   project?: string;
   /** A class for the box; none here (a later destination brings its own). */
   frame?: string;
+  /** Set while this destination takes nothing: the send button is disabled and carries it as its title. */
+  disabled?: string;
   /** Rejects with the API error; the text stays. */
   send(body: string): Promise<void>;
 }
@@ -157,6 +159,8 @@ export function Composer({
   const setBody = (text: string) => (editing ? setEdited(text) : setDraft(draftKey, text));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  // an error is about what was sent: it goes once the text or the destination changes
+  useEffect(() => setError(undefined), [draftKey, destination.kind, destination.label]);
   const [focused, setFocused] = useState(false);
   const [query, setQuery] = useState<MentionQuery | null>(null);
   const [active, setActive] = useState(0);
@@ -207,13 +211,14 @@ export function Composer({
     const next = applyMention(body, query, item.handle);
     caret.current = next.caret;
     setBody(next.text);
+    setError(undefined);
     setQuery(null);
   };
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     const text = body.trim();
-    if (!text || busy) return;
+    if (!text || busy || destination.disabled) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -277,6 +282,7 @@ export function Composer({
           aria-describedby={focused ? hintId : undefined}
           onChange={(e) => {
             setBody(e.target.value);
+            setError(undefined);
             look(e.target);
           }}
           onKeyDown={onKeyDown}
@@ -296,7 +302,7 @@ export function Composer({
           aria-activedescendant={open ? `${listId}-${chosen}` : undefined}
         />
         {submitLabel ? null : (
-          <button type="submit" className="composer-send" aria-label="Send" disabled={busy || !body.trim()}>
+          <button type="submit" className="composer-send" aria-label="Send" title={destination.disabled} disabled={busy || !body.trim() || !!destination.disabled}>
             <Icon name="arrow-up" />
           </button>
         )}
@@ -337,7 +343,7 @@ export function Composer({
             </Button>
           ) : null}
           {submitLabel ? (
-            <Button type="submit" variant="primary" size="sm" loading={busy} disabled={!body.trim()}>
+            <Button type="submit" variant="primary" size="sm" loading={busy} disabled={!body.trim() || !!destination.disabled} title={destination.disabled}>
               {submitLabel}
             </Button>
           ) : null}

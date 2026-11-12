@@ -76,20 +76,6 @@
   border-top: 1px solid var(--border);
   padding: var(--s-12) var(--s-16);
 }
-.ask-tab .comment {
-  display: flex;
-  gap: var(--s-8);
-  min-width: 0;
-}
-.ask-tab .comment-head {
-  font-size: var(--text-12);
-  color: var(--fg-muted);
-}
-.ask-tab .comment-author {
-  font-size: var(--text-14);
-  font-weight: 600;
-  color: var(--fg);
-}
 
 /* Move to a thread, New conversation, More */
 .ask-actions {
@@ -111,13 +97,6 @@
 .ask-tab > .ask-error + .ask-compose {
   border-top: 0;
   padding-top: 0;
-}
-/* while the agent's turn is open the send waits */
-.ask-compose.is-waiting .composer-send,
-.ask-compose.is-waiting .composer-send:hover {
-  background: var(--surface-2);
-  color: var(--fg-muted);
-  cursor: default;
 }
 .ask-error {
   margin: 0;

@@ -71,6 +71,17 @@ function MarkLine({ mark, draw = false }: { mark: ThreadMark; draw?: boolean }) 
   );
 }
 
+/**
+ * Whether a thread opens as its one line (§1: resolved threads fold to one line): a resolved thread folds, a
+ * share link's never does. Undefined until the loaded comments are this thread's (a load keeps the last
+ * thread's until the next answers; a thread with no comment is not resolved).
+ */
+export function opensFolded(target: Pick<ThreadTarget, "target_type" | "target_id">, comments: readonly Pick<Comment, "target_type" | "target_id">[], resolved: boolean, readOnly: boolean): boolean | undefined {
+  const first = comments[0];
+  if (!first || first.target_type !== target.target_type || first.target_id !== target.target_id) return undefined;
+  return resolved && !readOnly;
+}
+
 export interface ThreadViewProps {
   target: ThreadTarget;
   /** "All threads"; none in a write-up's rail (spec 16's BlockThread). */
@@ -117,6 +128,8 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
   const resolved = status === "resolved";
   // "open": the body shows; "leaving": it fades out after Resolve; "folded": the thread is its one line
   const [phase, setPhase] = useState<"open" | "leaving" | "folded" | "arriving">("open");
+  // the fold's check draws only when this view resolved the thread (M15), not on a thread opened resolved
+  const [drawFold, setDrawFold] = useState(false);
   const [earlier, setEarlier] = useState(false);
   const [busy, setBusy] = useState(false);
   const [highlight, setHighlight] = useState<HighlightDraft | null>(null);
@@ -129,8 +142,18 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
   useEffect(() => {
     setState(null);
     setPhase("open");
+    setDrawFold(false);
     setEarlier(false);
   }, [key]);
+
+  // a thread opened resolved shows its one line, unfolded the same way as after Resolve
+  const settled = useRef<string | null>(null);
+  const folds = opensFolded(target, items, resolved, readOnly);
+  useEffect(() => {
+    if (settled.current === key || folds === undefined) return;
+    settled.current = key;
+    if (folds) setPhase("folded");
+  }, [key, folds]);
 
   const reload = loaded.reload;
   useStream(readOnly ? null : `thread:${key}`, reload, 300);
@@ -178,6 +201,7 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
     };
     setState(optimistic);
     setPhase(to === "resolved" ? "leaving" : "arriving");
+    setDrawFold(to === "resolved");
     setBusy(true);
     try {
       const ref = { target_type: optimistic.target_type, target_id: target.target_id };
@@ -316,7 +340,7 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
         <>
           {phase === "folded" && resolved ? (
             <button type="button" className="thread-fold" aria-expanded={false} onClick={() => setPhase("arriving")}>
-              <DrawnCheck draw />
+              <DrawnCheck draw={drawFold} />
               <span>
                 Resolved
                 {lastMark?.by ? ` · ${lastMark.by.login}` : ""}

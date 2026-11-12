@@ -70,19 +70,25 @@ export function earlierLabel(ask: Pick<AskSummary, "first">, now?: Date): string
   return `${words.length > FIRST_WORDS ? `${head}…` : head} · ${timeAgo(ask.first.created_at, now)}`;
 }
 
-/** A Move choice's label: "This sample", the branch's key, the message or range as the page names it. */
+/** A Move choice's label: "This sample", the branch's key, any other as the page names it (a run's or a
+ * sample's name stays as it is written). */
 export function moveLabel(target: ThreadTarget): string {
   if (target.target_type === "branch") return samplePlace(target)?.branch ?? target.label;
   const label = target.label;
-  return target.target_type === "message" || target.target_type === "range" ? label : label.charAt(0).toUpperCase() + label.slice(1);
+  return label.startsWith("this ") ? `This ${label.slice(5)}` : label;
 }
 
+/** The ask contexts that are a thread's target too (all but "project"). */
+const TARGET_CONTEXTS = new Set(["run", "sample", "branch", "message", "range", "study", "claim", "block"]);
+
 /** The Move dialog's choices, in the page's order, and the one chosen at first: the target the question was
- * asked about when the page lists it, else the first. */
-export function moveChoices(targets: readonly ThreadTarget[] | undefined, context: Pick<AskContext, "type" | "id">): { choices: ThreadTarget[]; chosen: number } {
+ * asked about (`context`, the ask's own), else the first. A conversation opened by its link on another page
+ * still offers its own target first, named as the page it was asked on named it. */
+export function moveChoices(targets: readonly ThreadTarget[] | undefined, context: Pick<AskContext, "type" | "id" | "label">): { choices: ThreadTarget[]; chosen: number } {
   const choices = (targets ?? []).filter((t) => t.target_type !== "ask");
   const at = choices.findIndex((t) => t.target_type === context.type && t.target_id === context.id);
-  return { choices, chosen: Math.max(at, 0) };
+  if (at >= 0 || !TARGET_CONTEXTS.has(context.type)) return { choices, chosen: Math.max(at, 0) };
+  return { choices: [{ target_type: context.type, target_id: context.id, label: context.label }, ...choices], chosen: 0 };
 }
 
 /** "Save as a highlight" on an answer in an ask (§2.11): the message or range the question was asked about,
