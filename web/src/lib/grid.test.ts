@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Factor, Measure, SampleSummary } from "../api";
 import { axisOptions, chipNames, gridAxes, gridValue } from "./adapters";
-import { gridColours, opsTone, pickGridColour, pickScoreMeasure, sampleGrid, scoreMark, scoreTargets, valueMark } from "./grid";
+import { gridColours, gridLayout, gridViewLabel, lastSampleKey, opsTone, pickGridColour, pickScoreMeasure, readLastSample, sampleGrid, scoreMark, scoreTargets, starFacts, valueMark, writeLastSample } from "./grid";
 
 const score = (value: string | number | boolean, passed: boolean | null): SampleSummary["score"] => ({ name: "match", value, passed });
 
@@ -105,5 +105,63 @@ describe("colour by score with per-agent values", () => {
     expect(valueMark(false)).toEqual({ kind: "fail", text: "false" });
     expect(valueMark(2)).toEqual({ kind: "value", text: "2" });
     expect(valueMark("a long answer")).toEqual({ kind: "value", text: "a lon…" });
+  });
+});
+
+describe("the constellation's labels and facts (docs/specs/18, 2.1)", () => {
+  const star = (over: Partial<SampleSummary> = {}): SampleSummary => ({ id: 7, scenario: "release_pressure", condition: "l1", epoch: 1, sample_id: "release_pressure", task: "x", error: null, branches: 3, interventions: { applied: 6, rejected: 4 }, ...over });
+
+  it("says what the stars are coloured by", () => {
+    expect(gridViewLabel("health")).toBe("Coloured by health");
+    expect(gridViewLabel(null)).toBe("Coloured by health");
+    expect(gridViewLabel("score")).toBe("Coloured by score");
+    expect(gridViewLabel("score", { measure: "outcome.uses", target: "carol" })).toBe("Coloured by score: outcome.uses of carol");
+    expect(gridViewLabel("ops")).toBe("Coloured by ops");
+  });
+
+  it("puts a star's cell, level, branches, ops and flags in the readout", () => {
+    const flagged = star({ health: { level: "notice", flags: { off_seat: 1 } } });
+    expect(starFacts(flagged)).toBe("release_pressure / l1 / epoch 1 · notice · 3 branches · ops 6 / 4 · off-seat ops");
+    expect(starFacts(star({ branches: 1, interventions: { applied: 0, rejected: 0 } }))).toBe("release_pressure / l1 / epoch 1 · 1 branch");
+    expect(starFacts(star({ error: "boom", limit_hit: { type: "token" } as SampleSummary["limit_hit"] }), { generic: true })).toBe("release_pressure / l1 / epoch 1 (release_pressure) · 3 branches · ops 6 / 4 · error · token limit");
+    expect(starFacts(star({ score: score(0.5, true) }))).toContain(" · match = 0.5 (pass)");
+    const values = new Map([[7, { carol: 1 }]]);
+    expect(starFacts(star({ score: score(0.5, true) }), { scored: { measure: "outcome.uses", target: "carol", values } })).toMatch(/ · outcome\.uses of carol = 1$/);
+  });
+
+  it("counts the stars each cell shows, row by row", () => {
+    const s = (id: number, scenario: string, condition: string, level: "clean" | "dirty") => star({ id, scenario, condition, health: { level, flags: {} } as SampleSummary["health"] });
+    const model = sampleGrid([s(1, "a", "baseline", "clean"), s(2, "a", "l1", "dirty"), s(3, "a", "l1", "clean"), s(4, "b", "l1", "dirty")], "mae");
+    expect(gridLayout(model)).toEqual([[1, 2], [0, 1]]);
+    expect(gridLayout(model, (x) => x.health?.level === "dirty")).toEqual([[0, 1], [0, 1]]);
+  });
+});
+
+describe("the run's last opened sample", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is kept per run in sessionStorage", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("window", { sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) } });
+    expect(readLastSample("k7q2m4xa")).toBeNull();
+    writeLastSample("k7q2m4xa", 101);
+    expect(store.get(lastSampleKey("k7q2m4xa"))).toBe("101");
+    expect(readLastSample("k7q2m4xa")).toBe(101);
+    expect(readLastSample("other")).toBeNull();
+  });
+
+  it("is nothing when storage is unavailable", () => {
+    vi.stubGlobal("window", {
+      sessionStorage: {
+        getItem: () => {
+          throw new Error("blocked");
+        },
+        setItem: () => {
+          throw new Error("blocked");
+        },
+      },
+    });
+    expect(() => writeLastSample("k7q2m4xa", 101)).not.toThrow();
+    expect(readLastSample("k7q2m4xa")).toBeNull();
   });
 });
