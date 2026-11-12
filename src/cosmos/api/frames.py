@@ -6,7 +6,8 @@ reads no cookie and no `Authorization` header. On every request it checks the to
 the run and its project are live, that the minting user still opens the project or the share link still opens,
 and that the caller still reaches the file (`reports.access.reaches_report_file`); then it serves a `report`
 under the frame CSP, or an `image` of the same run (the report's own figures, resolved against the frame URL).
-Everything else is a 404. The project's `reports.scripts` is read on every request.
+Everything else is a 404. The project's `reports.scripts` is read on every request, and every request
+counts toward a rate limit (`_token_caller`).
 """
 
 from __future__ import annotations
@@ -24,7 +25,8 @@ from sqlalchemy.orm import Session, joinedload
 from cosmos import page_style
 from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
 from cosmos.api.runs import file_response
-from cosmos.api.shared import SharedLink
+from cosmos.api.shared import SharedLink, limit_rate
+from cosmos.auth import count_request, ensure_access
 from cosmos.config import Settings
 from cosmos.models import Blob, Run, RunFile, ShareLink, User
 from cosmos.projects import Caller, load_caller, project_settings
@@ -109,15 +111,29 @@ def shared_run_frame(
 # --- the frames endpoint ----------------------------------------------------------------------
 
 
-def _token_caller(db: Session, settings: Settings, frame: frames.FrameToken) -> Caller | None:
-    """Who the token was minted for, as they stand now: the user while they are enabled, or the share link
-    while it opens; None otherwise."""
+def _token_caller(
+    request: Request, db: Session, settings: Settings, frame: frames.FrameToken
+) -> Caller | None:
+    """Who the token was minted for, as they stand now: the user while they are enabled and their access
+    holds (`cosmos.auth.ensure_access`), or the share link while it opens; None otherwise.
+
+    The request counts as theirs (429 over the limit): toward a rate limit of the user's frames, apart from
+    their own requests, which a report asking for image after image must not use up; or, through a share
+    link, toward the address's shared requests (`COSMOS_SHARE_RATE_PER_MINUTE`)."""
     if frame.user_id is not None:
         user = db.get(User, frame.user_id)
         if user is None or user.disabled:
             return None
+        count_request(request, user, ("frame", user.id))
+        try:
+            # as a request of theirs would: a membership through a linked repo is checked again every
+            # ACCESS_CHECK_MINUTES, so the URL stops once they lost the repo, even if they never come back
+            ensure_access(db, settings, user)
+        except HTTPException:
+            return None
         return load_caller(db, settings, user)
     if frame.link_id is not None:
+        limit_rate(request)
         link = db.get(ShareLink, frame.link_id)
         opened = open_row(db, settings, link) if link is not None else None
         return opened.caller if opened is not None else None
@@ -144,9 +160,11 @@ def frame_file(
     if frame.expired(datetime.now(UTC)):
         headers = {**FRAME_HEADERS, "Content-Security-Policy": EXPIRED_CSP}
         return HTMLResponse(EXPIRED_PAGE, status_code=410, headers=headers)
+    caller = _token_caller(request, db, settings, frame)
     run = db.scalar(select(Run).where(Run.id == frame.run_id).options(joinedload(Run.project)))
     if (
-        run is None
+        caller is None
+        or run is None
         or run.deleted_at is not None
         or run.project_id != frame.project_id
         or run.project.deleted_at is not None
@@ -158,12 +176,9 @@ def frame_file(
         .join(Blob, Blob.sha256 == RunFile.sha256)
         .where(RunFile.run_id == run.id, RunFile.path == path)
     ).first()
-    if row is None or row[0] not in FRAME_KINDS:
+    if row is None or row[0] not in FRAME_KINDS or not reaches_report_file(db, caller, run, row[0]):
         raise HTTPException(404, NOT_FOUND)
     kind, blob = row
-    caller = _token_caller(db, settings, frame)
-    if caller is None or not reaches_report_file(db, caller, run, kind):
-        raise HTTPException(404, NOT_FOUND)
     images = f"{request.url.scheme}://{request.url.netloc}/api/frames/{token}/"
     csp = FRAME_CSP if project_settings(run.project).reports.scripts else FRAME_CSP_STATIC
     response = file_response(db, store, path, kind, blob, report_csp=csp.format(images=images))
