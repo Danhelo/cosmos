@@ -161,7 +161,11 @@ export function Composer({
   const [error, setError] = useState<string>();
   // an error is about what was sent: it goes once the text or the destination changes
   useEffect(() => setError(undefined), [draftKey, destination.kind, destination.label]);
+  // the hint shows while focus is anywhere in the composer; its row also stays while a draft is there: a press
+  // on Send blurs the textarea first (a phone's tap focuses no button), and the row must not move Send before
+  // the click lands
   const [focused, setFocused] = useState(false);
+  const foot = focused || body !== "";
   const [query, setQuery] = useState<MentionQuery | null>(null);
   const [active, setActive] = useState(0);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -267,7 +271,14 @@ export function Composer({
   const combobox = destination.mentions;
 
   return (
-    <form className={cx("composer", editing && "is-editing")} onSubmit={submit}>
+    <form
+      className={cx("composer", editing && "is-editing")}
+      onSubmit={submit}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
+      }}
+    >
       <div ref={boxRef} className={cx("composer-box", destination.frame)}>
         <label htmlFor={id} className="sr-only">
           {destination.label}
@@ -290,11 +301,7 @@ export function Composer({
             if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") onCaret(e);
           }}
           onClick={onCaret}
-          onFocus={() => setFocused(true)}
-          onBlur={() => {
-            setFocused(false);
-            setQuery(null);
-          }}
+          onBlur={() => setQuery(null)}
           role={combobox ? "combobox" : undefined}
           aria-autocomplete={combobox ? "list" : undefined}
           aria-expanded={combobox ? open : undefined}
@@ -332,10 +339,10 @@ export function Composer({
           {error}
         </p>
       ) : null}
-      {focused || onCancel || submitLabel ? (
+      {foot || onCancel || submitLabel ? (
         <div className="composer-foot">
-          <span id={hintId} className="composer-hint">
-            {focused ? `Markdown · ${MAC ? "⌘↵" : "Ctrl ↵"} to send` : null}
+          <span id={hintId} className={cx("composer-hint", !focused && "is-idle")}>
+            {foot ? `Markdown · ${MAC ? "⌘↵" : "Ctrl ↵"} to send` : null}
           </span>
           {onCancel ? (
             <Button variant="ghost" size="sm" onClick={onCancel}>
