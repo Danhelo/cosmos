@@ -18,12 +18,15 @@ export function BrandMark({ size = 22, loading }: { size?: number; loading?: boo
   const on = loading ?? routeLoading;
   const svg = useRef<SVGSVGElement>(null);
   const dot = useRef<SVGCircleElement>(null);
+  const glide = useRef<Animation>();
   // The attribute is set here, not in JSX, so React never removes it from under the animation.
   useLayoutEffect(() => {
     const mark = svg.current;
     const star = dot.current;
     if (!mark || !star) return;
     if (on) {
+      // A turn that starts again while the star glides home ends the glide
+      glide.current?.cancel();
       mark.setAttribute("data-loading", "");
       return;
     }
@@ -36,7 +39,7 @@ export function BrandMark({ size = 22, loading }: { size?: number; loading?: boo
     const tokens = getComputedStyle(document.documentElement);
     const duration = ms(tokens.getPropertyValue("--dur-180"));
     if (duration <= 0) return;
-    star.animate([{ transform: from }, { transform: "none" }], { duration, easing: tokens.getPropertyValue("--ease").trim() || "linear" });
+    glide.current = star.animate([{ transform: from }, { transform: "none" }], { duration, easing: tokens.getPropertyValue("--ease").trim() || "linear" });
   }, [on]);
   return (
     <svg ref={svg} viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" className="brand-mark">
