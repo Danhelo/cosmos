@@ -133,8 +133,16 @@ def check_disk(settings: Settings) -> None:
         raise HTTPException(507, f"server disk is {usage.pct:.0f}% full; uploads are paused")
 
 
-def check_quota(db: Session, settings: Settings, project: Project, sizes: dict[str, int]) -> None:
-    """507 when the project's stored bytes plus the blobs in `sizes` it does not hold yet pass its quota."""
+def check_quota(
+    db: Session,
+    settings: Settings,
+    project: Project,
+    sizes: dict[str, int],
+    adopting: ColumnElement[bool] | None = None,
+) -> None:
+    """507 when the project's stored bytes plus the blobs in `sizes` it does not hold yet pass its quota.
+    `adopting` (a condition on `Run`) picks the live run the upload continues: its stored events are left out,
+    as the upload's files replace them and its final parse deletes them (spec 21 §6)."""
     limit = effective_quota(settings, project)
     if limit is None:
         return
@@ -145,7 +153,7 @@ def check_quota(db: Session, settings: Settings, project: Project, sizes: dict[s
             .where(Run.project_id == project.id, Run.deleted_at.is_(None), RunFile.sha256.in_(sizes))
         )
     )
-    total = usage_bytes(db, [project.id]).get(project.id, 0)
+    total = usage_bytes(db, [project.id], without_events_of=adopting).get(project.id, 0)
     total += sum(size for sha, size in sizes.items() if sha not in held)
     if total > limit:
         raise HTTPException(507, f"project {project.slug} is over its storage quota")
@@ -393,7 +401,7 @@ def create_upload(
             raise HTTPException(400, f"{path}: same sha256 announced with different sizes")
         content_types.setdefault(entry.sha256, CONTENT_TYPES.get(PurePosixPath(path).suffix.lower()))
 
-    check_quota(db, settings, project, sizes)
+    check_quota(db, settings, project, sizes, adopting=Run.slug == live_slug if live_slug else None)
     commit = upsert_commit(db, manifest, project.id, verified=isinstance(caller, CiCaller))
     for sha, size in sizes.items():
         db.execute(
@@ -494,7 +502,8 @@ async def put_blob(
     if blob.storage_key is not None:
         return Response(status_code=204)  # stored already; `finish` scans it if it never was
     await run_in_threadpool(check_disk, settings)
-    await run_in_threadpool(check_quota, db, settings, run.project, {})
+    # an adopted live run's events are left out: these files replace them (a run that never streamed has none)
+    await run_in_threadpool(check_quota, db, settings, run.project, {}, Run.id == run.id)
 
     fd, tmp_name = tempfile.mkstemp(dir=store.staging_dir(), prefix="upload-")
     tmp = Path(tmp_name)

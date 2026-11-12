@@ -108,6 +108,15 @@ def announce(state: str = "running", sample: str = "s1", **extra: Any) -> dict[s
     }
 
 
+def stored_bytes(db: Session, slug: str) -> int:
+    return db.scalar(
+        select(func.sum(func.octet_length(RunEvent.data)))
+        .join(LiveSample, LiveSample.id == RunEvent.live_sample_id)
+        .join(Run, Run.id == LiveSample.run_id)
+        .where(Run.slug == slug)
+    )
+
+
 def run_row(db: Session, slug: str) -> Run:
     db.expire_all()
     found = db.scalar(select(Run).where(Run.slug == slug))
@@ -536,6 +545,36 @@ def test_events_count_toward_the_quota(uploader_client: TestClient, client: Test
     db.execute(update(Project).where(Project.id == pid).values(quota_bytes=held + 10))
     db.commit()
     assert send(client, run, [event(3, blob="x" * 500)]).status_code == 507
+
+
+def test_the_adopting_upload_does_not_pay_for_its_runs_own_events(
+    uploader_client: TestClient, client: TestClient, db: Session
+):
+    """The live events count toward the quota until the final parse deletes them; the upload that adopts the
+    run brings the files that replace them, so its quota checks (at the start and for each blob) leave them
+    out. Any other upload pays for them, and for another live run's events."""
+    ours, theirs = opened(uploader_client), opened(uploader_client)
+    events = lambda: os.urandom(64 * 1024).hex()  # incompressible, matches no scan pattern
+    send(client, ours, [event(1, blob=events())])
+    send(client, theirs, [event(1, blob=events())])
+    pid = project_id(db)
+    ours_bytes, theirs_bytes = stored_bytes(db, ours["run_slug"]), stored_bytes(db, theirs["run_slug"])
+    files = sum(len(data) for data in collect_files(FIXTURES / "rollback").values())
+    assert usage_bytes(db, [pid]) == {pid: ours_bytes + theirs_bytes}
+
+    def quota(size: int) -> None:
+        db.execute(update(Project).where(Project.id == pid).values(quota_bytes=size))
+        db.commit()
+
+    body = _announce(FIXTURES / "rollback", {"live_run": ours["run_slug"]})
+    quota(files + theirs_bytes - 1)  # another live run's events still count
+    refused = uploader_client.post("/api/uploads", json=body)
+    assert refused.status_code == 507, refused.text
+    quota(files + theirs_bytes)  # the files, and the other run's events: ours are left out
+    plain = uploader_client.post("/api/uploads", json=_announce(FIXTURES / "rollback", {}))
+    assert plain.status_code == 507  # an upload that adopts nothing pays for every run's events
+    slug = upload(uploader_client, FIXTURES / "rollback", {"live_run": ours["run_slug"]})  # the blobs too
+    assert slug == ours["run_slug"] and run_row(db, slug).status == "queued"
 
 
 def test_ended_run_takes_no_more_events(uploader_client: TestClient, client: TestClient, db: Session):

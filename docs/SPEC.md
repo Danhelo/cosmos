@@ -4245,7 +4245,10 @@ the inbox and unpushed (no webhook, no hosted reply), until the run is ready (pa
 ### Quota
 
 A live run's stored events count toward its project's usage while they exist (`usage_bytes` adds
-`octet_length(run_events.data)`).
+`octet_length(run_events.data)`). The upload that adopts a live run does not pay for that run's own events:
+its quota checks, where the upload is created and where each blob is stored, leave them out, as its files
+replace them and its final parse deletes them. Any other upload pays for every live run's events, and so does
+an adopting upload for the events of other live runs.
 
 ### Worker
 

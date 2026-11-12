@@ -573,9 +573,12 @@ def has_repo_membership(db: Session, user: User) -> bool:
 # --- usage and quotas -----------------------------------------------------------------------
 
 
-def usage_bytes(db: Session, project_ids: Iterable[int]) -> dict[int, int]:
+def usage_bytes(
+    db: Session, project_ids: Iterable[int], *, without_events_of: ColumnElement[bool] | None = None
+) -> dict[int, int]:
     """Stored bytes per project: each blob counted once per project whose runs (not deleted) reference it,
-    plus the events live runs have stored (spec 21 §6)."""
+    plus the events live runs have stored (spec 21 §6). `without_events_of`, a condition on `Run`, leaves out
+    the events of the run it picks: the live run an upload adopts, whose final parse deletes them."""
     ids = list(project_ids)
     if not ids:
         return {}
@@ -596,7 +599,11 @@ def usage_bytes(db: Session, project_ids: Iterable[int]) -> dict[int, int]:
         select(Run.project_id, func.coalesce(func.sum(func.octet_length(RunEvent.data)), 0))
         .join(LiveSample, LiveSample.id == RunEvent.live_sample_id)
         .join(Run, Run.id == LiveSample.run_id)
-        .where(Run.project_id.in_(ids), Run.deleted_at.is_(None))
+        .where(
+            Run.project_id.in_(ids),
+            Run.deleted_at.is_(None),
+            *([~without_events_of] if without_events_of is not None else []),
+        )
         .group_by(Run.project_id)
     )
     for project_id, total in events:  # a live run's stored events count while they exist
