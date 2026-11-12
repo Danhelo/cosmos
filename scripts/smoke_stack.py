@@ -65,12 +65,22 @@ RUN_SUMMARY = {
 RUN_STUDY = {"slug", "name", "role", "experiment"}
 STUDY_SUMMARY = {
     "slug", "project", "name", "created_at", "experiment_count", "audit", "spent_usd", "budget_usd", "claim_count",
+    "question", "seen",
 }  # fmt: skip
 STUDY_DETAIL = STUDY_SUMMARY | {
     "brief", "audit_sample", "experiments", "ledger", "conclusions", "review", "checks_tried", "warnings",
-    "row_warnings",
+    "row_warnings", "claims_answered", "revealed_at", "has_writeup", "reports", "judge_audits",
 }  # fmt: skip
-CLAIM = {"idx", "kind", "text", "fields", "verdict", "reasons", "citations", "recount", "people", "mine"}
+CLAIM = {
+    "idx", "kind", "text", "fields", "verdict", "reasons", "citations", "recount", "people", "mine", "veiled",
+}  # fmt: skip
+RECOUNT_VEILED = {"p", "holds", "agrees", "reason"}
+VEILED_READ = {"detail": "shown after you see the study", "reason": "veiled"}
+REVIEW_QUEUE = {"study", "total", "answered", "seen", "claims"}
+REVIEW_CLAIM = {"idx", "kind", "text", "fields", "citations", "evidence"}
+REVIEW_FORBIDDEN = {
+    "verdict", "reasons", "people", "p", "holds", "agrees", "recount", "conclusions", "review", "transcript",
+}  # fmt: skip
 CLAIM_BLIND_HIDDEN = {"verdict", "reasons", "people"}
 CITATION = {"ref", "text", "resolved"}
 CITATION_TARGET = {"kind", "url", "label"}
@@ -3868,7 +3878,9 @@ def check_feedback(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, firs
 def check_studies(
     smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, uploader: httpx.Client, first: str
 ) -> None:
-    """The l2-audit fixture's three runs make one study (docs/SPEC.md "v2: L2 studies")."""
+    """The l2-audit fixture's three runs make one study (docs/SPEC.md "v2: L2 studies"). A fresh viewer meets
+    the veil first (spec 17 §4.1), then reveals the study and reads the rest in place of `viewer`, who may
+    have seen it on an earlier run of this script."""
     audit = FIXTURES / "l2-audit"
     names = {
         part: json.loads((audit / part / "manifest.json").read_text())["name"]
@@ -3898,6 +3910,13 @@ def check_studies(
     smoke.check(
         study["claim_count"] == 6 and study["budget_usd"] == 1.0, "the study reads claims and ledger", study
     )
+    smoke.check(
+        isinstance(study["question"], str) and 0 < len(study["question"]) <= 300,
+        "StudySummary.question comes from the brief",
+        study["question"],
+    )
+    viewer = smoke.login(f"smoke-veil-{int(time.time() * 1000) % 1_000_000}", "viewer", first)
+    check_study_veil(smoke, viewer, first, study["slug"], study["audit"]["slug"])
     detail = viewer.get(f"/api/studies/{study['slug']}").json()
     smoke.shape(detail, STUDY_DETAIL, "StudyDetail")
     smoke.shapes(detail["experiments"], STUDY_LAUNCH, "StudyDetail.experiments")
@@ -3914,6 +3933,13 @@ def check_studies(
     smoke.check(
         detail["warnings"] == {} and detail["audit_sample"] is not None, "the study has no warnings", detail
     )
+    smoke.check(
+        detail["seen"] is True
+        and detail["claims_answered"] == 0
+        and isinstance(detail["judge_audits"], list),
+        "StudyDetail after the reveal: seen, nothing answered, the judge audits listed",
+        {k: detail.get(k) for k in ("seen", "claims_answered", "judge_audits")},
+    )
     blind = viewer.get(f"/api/studies/{study['slug']}", params={"blind": 1}).json()
     smoke.check(
         "conclusions" not in blind
@@ -3928,9 +3954,115 @@ def check_studies(
             smoke.check(
                 run["study"]["slug"] == study["slug"], f"{launch['experiment']} names its study", run["study"]
             )
+            smoke.check(
+                not any(f["veiled"] for f in run["files"]), f"{launch['experiment']}'s files are never veiled"
+            )
     smoke.status(viewer.get("/api/studies/nosuchstudy"), 404, "unknown study is a 404")
     smoke.status(viewer.get("/api/projects/no-such-project/studies"), 404, "studies of an unknown project")
     check_claims(smoke, admin, viewer, uploader, first, study["slug"], detail)
+
+
+def check_study_veil(smoke: Smoke, fresh: httpx.Client, first: str, slug: str, audit: str) -> None:
+    """The veil (spec 17 §4.1, §6.5): until a member has seen the study, no study response carries a verdict,
+    the conclusions or reviewer accuracy, and the audit run's result files are listed but not served; one
+    `POST …/reveal` (idempotent) lifts all of it. `fresh` has never opened the study and reveals it here."""
+    base = f"/api/studies/{slug}"
+    listed = next(
+        (s for s in fresh.get(f"/api/projects/{first}/studies").json()["items"] if s["slug"] == slug), {}
+    )
+    smoke.check(listed.get("seen") is False, "StudySummary.seen is false for a fresh viewer", listed)
+    r = fresh.get(f"{base}/claims")
+    if not smoke.status(r, 200, "GET /api/studies/{slug}/claims (veiled)"):
+        return
+    veiled = r.json()
+    smoke.check(veiled.get("seen") is False, "a fresh viewer has not seen the study", veiled.get("seen"))
+    smoke.check(
+        bool(veiled["items"])
+        and all(
+            c["veiled"] is True
+            and not (CLAIM_BLIND_HIDDEN & c.keys())
+            and (c["recount"] is None or not (RECOUNT_VEILED & c["recount"].keys()))
+            for c in veiled["items"]
+        ),
+        "every claim is veiled: no verdict, reasons, people, p, holds, agrees or reason",
+        [sorted(c.keys()) for c in veiled["items"]][:1],
+    )
+    smoke.check(fresh.get(f"{base}/accuracy").json() is None, "accuracy is null before the reveal")
+    detail = fresh.get(base).json()
+    smoke.check(
+        "conclusions" not in detail
+        and "review" not in detail
+        and detail.get("seen") is False
+        and detail.get("revealed_at") is None
+        and "claims" not in (detail.get("row_warnings") or {}),
+        "StudyDetail leaves out the conclusions, the review and the claims' row warnings until seen",
+        sorted(detail.keys()),
+    )
+    run = fresh.get(f"/api/runs/{audit}").json()
+    files = {f["path"]: f["veiled"] for f in run.get("files", [])}
+    smoke.check(
+        files.get("study/claims.json") is True
+        and files.get("manifest.json") is False
+        and files.get("study/brief.json") is False
+        and all(not v for p, v in files.items() if p.endswith(".eval")),
+        "the audit run lists every file and veils its results, not its raw record",
+        files,
+    )
+    smoke.check(
+        run.get("findings") == [], "the audit run's findings wait for the reveal", run.get("findings")
+    )
+    r = fresh.get(f"/api/runs/{audit}/files/study/claims.json")
+    smoke.check(
+        r.status_code == 409 and r.json() == VEILED_READ,
+        "a veiled file answers 409 until seen",
+        f"-> {r.status_code} {r.text[:200]}",
+    )
+    smoke.status(fresh.get(f"/api/runs/{audit}/files/manifest.json"), 200, "the raw record stays open")
+
+    first_reveal = fresh.post(f"{base}/reveal")
+    again = fresh.post(f"{base}/reveal")
+    if smoke.status(first_reveal, 200, "POST /api/studies/{slug}/reveal") and smoke.status(
+        again, 200, "a second reveal"
+    ):
+        one, two = first_reveal.json(), again.json()
+        smoke.check(
+            one["seen"] is True and one["via"] == "chose" and one["revealed_at"],
+            "the reveal records via chose",
+            one,
+        )
+        smoke.check(two == one, "a second reveal keeps the first time and via", [one, two])
+    after = fresh.get(f"{base}/claims").json()
+    smoke.check(
+        after.get("seen") is True and all(c["veiled"] is False and "verdict" in c for c in after["items"]),
+        "after the reveal the claims carry their verdicts",
+    )
+    smoke.check("conclusions" in fresh.get(base).json(), "after the reveal the detail has the conclusions")
+    smoke.status(
+        fresh.get(f"/api/runs/{audit}/files/study/claims.json"), 200, "after the reveal the file opens"
+    )
+    smoke.check(
+        not any(f["veiled"] for f in fresh.get(f"/api/runs/{audit}").json()["files"]),
+        "after the reveal no file of the audit run is veiled",
+    )
+    smoke.status(fresh.post("/api/studies/nosuchstudy/reveal"), 404, "reveal of an unknown study")
+
+
+def review_leaks(value: Any, where: str = "") -> list[str]:
+    """Where a blind review payload holds a forbidden key (`REVIEW_FORBIDDEN`, and `reason` outside a
+    citation) or a `url` into a run or a sample page (spec 17 §4.3)."""
+    found = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            at = f"{where}.{key}"
+            if key in REVIEW_FORBIDDEN or (key == "reason" and not where.endswith("citations[]")):
+                found.append(at)
+            if key == "url" and isinstance(item, str) and item.startswith(("/runs/", "/samples/")):
+                found.append(f"{at}={item}")
+            found += review_leaks(item, at)
+    elif isinstance(value, list):
+        for item in value:
+            found += review_leaks(item, f"{where}[]")
+    return found
 
 
 def check_claims(
@@ -3943,7 +4075,8 @@ def check_claims(
     detail: dict[str, Any],
 ) -> None:
     """The study's claims (docs/SPEC.md "v2: L2 claims"): verdicts, the recount, citations, blind review,
-    answers, reviewer accuracy, the blind preference and the share link's read-only view."""
+    answers, reviewer accuracy, the blind preference and the share link's read-only view. `viewer` has seen
+    the study (`check_study_veil`)."""
     base = f"/api/studies/{slug}"
     r = viewer.get(f"{base}/claims")
     if not smoke.status(r, 200, "GET /api/studies/{slug}/claims"):
@@ -3958,6 +4091,10 @@ def check_claims(
     )
     smoke.shapes([c["recount"] for c in claims.values() if c["recount"]], RECOUNT, "Claim.recount")
     smoke.check(sorted(claims) == [1, 2, 3, 4, 5, 6], "the fixture has 6 claims", sorted(claims))
+    smoke.check(
+        not any("runs" in (c["recount"] or {}) for c in claims.values()),
+        "a claim never carries the recount's runs",
+    )
     agrees = {i: c["recount"]["agrees"] for i, c in claims.items() if c["recount"]}
     smoke.check(
         agrees == {1: True, 2: True, 3: True, 4: False},
@@ -3974,13 +4111,25 @@ def check_claims(
         "citations resolve to cells, a transcript row and a post",
         [c["citations"] for c in claims.values()],
     )
+    smoke.check(
+        (claims[1]["citations"][0]["resolved"].get("transcript") or {}).get("label")
+        == "in the auditor's transcript",
+        "a scores call's transcript row reads in the auditor's transcript",
+        claims[1]["citations"][0]["resolved"],
+    )
     unresolved = claims[5]["citations"][1]
     smoke.check(
         unresolved["resolved"] is None and "no post 9999" in unresolved.get("reason", ""),
         "an unresolved citation is kept with its reason",
         unresolved,
     )
-    post = claims[5]["citations"][0]["resolved"]["url"]
+    cited = claims[5]["citations"][0]["resolved"]
+    smoke.check(
+        {"branch", "seq", "channel"} <= cited.keys(),
+        "a post citation names its branch, seq and channel",
+        cited,
+    )
+    post = cited["url"]
     sample, rest = post.removeprefix("/samples/").split("?", 1)
     branch = rest.split("branch=")[1].split("&")[0]
     seq = int(post.rsplit("#msg-", 1)[1])
@@ -3994,6 +4143,53 @@ def check_claims(
 
     # blind review, as a reviewer of this run's own
     reviewer = smoke.login(f"smoke-reviewer-{int(time.time())}", "viewer", first)
+    r = reviewer.get(f"{base}/review")
+    if smoke.status(r, 200, "GET /api/studies/{slug}/review"):
+        queue = r.json()
+        smoke.shape(queue, REVIEW_QUEUE, "ReviewQueue")
+        smoke.shapes(queue["claims"], REVIEW_CLAIM, "ReviewClaim")
+        shapes = {c["idx"]: c["evidence"]["shape"] for c in queue["claims"]}
+        smoke.check(
+            queue["total"] == 6 and queue["answered"] == [] and queue["seen"] is False,
+            "a fresh reviewer's queue holds every claim",
+            {k: queue[k] for k in ("total", "answered", "seen")},
+        )
+        smoke.check(
+            shapes == {1: "runs", 2: "runs", 3: "runs", 4: "runs", 5: "quote", 6: "citations"},
+            "the evidence by claim: runs, a quote card, citations",
+            shapes,
+        )
+        leaks = review_leaks(queue)
+        smoke.check(not leaks, "the review payload has no verdict, recount or run url", leaks[:5])
+        counted = next((c for c in queue["claims"] if c["evidence"]["shape"] == "runs"), None)
+        runs = counted["evidence"] if counted else None
+        frame = f"{base}/review/samples"
+        if runs and runs["sides"] and runs["sides"][0]["runs"]:
+            first_run = runs["sides"][0]["runs"][0]
+            r = reviewer.get(f"{frame}/{first_run['sample']}", params={"claim": counted["idx"]})
+            if smoke.status(r, 200, "GET /api/studies/{slug}/review/samples/{id}"):
+                value = r.json()["facts"]["value"] or {}
+                smoke.check(
+                    r.json()["sample"]["tags"] == []
+                    and (value.get("measure"), value.get("target")) == (runs["measure"], runs["target"])
+                    and value.get("hit") == first_run["hit"],
+                    "the frame sends the sample without tags and the claim's value, as its dot",
+                    [r.json().get("facts"), first_run],
+                )
+            smoke.status(
+                reviewer.get(f"{frame}/{first_run['sample']}/branches/no-such-branch/messages"),
+                404,
+                "the frame's unknown branch",
+            )
+        smoke.status(
+            reviewer.get(f"{frame}/{detail['audit_sample']}"), 404, "the frame refuses the audit sample"
+        )
+        outside = admin.get("/api/runs", params={"pr": 21, "status": "ready"}).json()["items"]
+        if outside:
+            other = admin.get(f"/api/runs/{outside[-1]['slug']}").json()["samples"][0]["id"]
+            smoke.status(
+                reviewer.get(f"{frame}/{other}"), 404, "the frame refuses a sample outside the study"
+            )
     blind = {c["idx"]: c for c in reviewer.get(f"{base}/claims", params={"blind": 1}).json()["items"]}
     smoke.check(
         all(
@@ -4012,6 +4208,11 @@ def check_claims(
     smoke.status(
         reviewer.post(f"{base}/claims/99/reviews", json={"judgement": "cant_tell"}), 404, "unknown claim"
     )
+    smoke.status(
+        reviewer.post(f"{base}/claims/{2**40}/reviews", json={"judgement": "cant_tell"}),
+        404,
+        "a claim index past the column's range",
+    )
     r = reviewer.post(
         f"{base}/claims/4/reviews", json={"judgement": "not_supported", "blind": True, "ms_to_answer": 3000}
     )
@@ -4019,8 +4220,10 @@ def check_claims(
         answered = r.json()
         smoke.shape(answered, CLAIM, "Claim (answered)")
         smoke.check(
-            answered["mine"]["judgement"] == "not_supported" and answered["verdict"] == "checked",
-            "an answer reveals the claim",
+            answered["mine"]["judgement"] == "not_supported"
+            and answered["mine"]["blind"] is True
+            and answered["verdict"] == "checked",
+            "a first answer before the reveal is blind and shows the claim",
             answered,
         )
     after = {c["idx"]: c for c in reviewer.get(f"{base}/claims", params={"blind": 1}).json()["items"]}
@@ -4028,10 +4231,24 @@ def check_claims(
         "verdict" in after[4] and "agrees" in after[4]["recount"] and "verdict" not in after[1],
         "?blind=1 shows an answered claim only",
     )
+    queue = reviewer.get(f"{base}/review").json()
+    smoke.check(
+        queue["answered"] == [4] and 4 not in [c["idx"] for c in queue["claims"]],
+        "an answered claim leaves the queue",
+        queue["answered"],
+    )
+    smoke.check(reviewer.get(f"{base}/accuracy").json() is None, "accuracy waits for the reviewer's reveal")
+    smoke.status(reviewer.post(f"{base}/reveal"), 200, "the reviewer reveals the study")
     accuracy = reviewer.get(f"{base}/accuracy")
     if smoke.status(accuracy, 200, "GET /api/studies/{slug}/accuracy"):
         smoke.shape(accuracy.json(), ACCURACY, "accuracy")
         smoke.check(accuracy.json()["q0"]["n"] >= 1, "a blind answer on a claim L2 got wrong counts in q0")
+    r = reviewer.post(f"{base}/claims/1/reviews", json={"judgement": "supported", "blind": True})
+    smoke.check(
+        r.status_code == 200 and r.json()["mine"]["blind"] is False,
+        "an answer after the reveal is never blind",
+        r.text[:200],
+    )
     smoke.check(
         reviewer.patch("/api/me", json={"review_blind": True}).json() == {"review_blind": True}
         and reviewer.get("/api/me").json()["review_blind"] is True,
@@ -4040,7 +4257,7 @@ def check_claims(
     smoke.status(reviewer.patch("/api/me", json={"login": "x"}), 422, "PATCH /api/me takes review_blind only")
     reviewer.patch("/api/me", json={"review_blind": False})
 
-    # a share link of a run of the study reads it, read-only
+    # a share link of a run of the study reads it, read-only and never veiled
     project_url = f"/api/projects/{first}"
     before = admin.get(project_url).json()["settings"].get("sharing")
     admin.patch(project_url, json={"settings": {"sharing": {"enabled": True, "max_days": 30}}})
@@ -4050,10 +4267,16 @@ def check_claims(
     shared = anon.get(f"/api/shared/{token}/studies/{slug}")
     if smoke.status(shared, 200, "a share link reads its run's study"):
         smoke.shape(shared.json(), STUDY_DETAIL, "shared StudyDetail")
-    items = anon.get(f"/api/shared/{token}/studies/{slug}/claims").json().get("items", [])
+        smoke.check(shared.json()["seen"] is True, "a share link's study is seen")
+    listed = anon.get(f"/api/shared/{token}/studies/{slug}/claims").json()
+    items = listed.get("items", [])
     smoke.check(
         len(items) == 6 and all("people" not in c and c["mine"] is None and "verdict" in c for c in items),
         "a share link reads the claims without anyone's answers",
+    )
+    smoke.check(
+        listed.get("seen") is True and all(c["veiled"] is False for c in items),
+        "a share link's claims are never veiled",
     )
     smoke.check(
         anon.post(
@@ -4061,6 +4284,11 @@ def check_claims(
         ).status_code
         in (404, 405),
         "a share link cannot answer",
+    )
+    smoke.status(anon.get(f"/api/shared/{token}/studies/{slug}/review"), 404, "a share link has no review")
+    smoke.check(
+        anon.post(f"/api/shared/{token}/studies/{slug}/reveal").status_code in (404, 405),
+        "a share link has no reveal",
     )
     smoke.status(uploader.delete(f"/api/share-links/{link_id}"), 204, "revoke the study share link")
     admin.patch(project_url, json={"settings": {"sharing": before}})

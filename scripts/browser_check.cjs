@@ -694,7 +694,7 @@ function pages(ids) {
     ["guide", "/guide", ".guide-step"],
     ["guide-agents", "/guide/agents", ".guide-step"],
     ["study", `/studies/${ids.study}`, ".claim-row"],
-    ["study-timeline", `/studies/${ids.study}?tab=timeline`, ".study-launch"],
+    ["study-timeline", `/studies/${ids.study}?tab=search`, ".study-launch"],
     ["study-review", `/studies/${ids.study}/review`, ".review-claim"],
     ["study-ledger", `/studies/${ids.study}?tab=ledger`, ".study-ledger table tbody tr"],
     ["study-transcript", `/studies/${ids.study}?tab=transcript`, "[id^=msg-]"],
@@ -709,74 +709,159 @@ function pages(ids) {
   ];
 }
 
-// The L2 study (spec 12 §12.1 and §12.2): its run's crumb leads back to it, the Claims tab comes first with the
-// disagreement first and open, unresolved citations badged and the accuracy panel only when the API has data;
-// blind review hides the verdicts until an answer (a key) and then reveals them; the runs list groups the
-// study's runs under it, the timeline links each experiment to its run, the L2 transcript links each
-// run_experiment call to its run, and the brief labels L2's conclusions as unchecked; no page scrolls sideways.
+// The L2 study (spec 12 §12.1 and §12.2, spec 17): its run's crumb leads back to it. A fresh viewer meets the
+// veil (the Claims tab, the held side panel, the audit run's result file listed but refused) and lifts it with
+// Show the verdicts: the groups by recount outcome, the first claim open, unresolved citations badged, the
+// accuracy section only when the API has data, the brief's conclusions labelled unchecked. A reviewer of its
+// own answers blind: dots for a count claim, the run frame and back, a mark filled per answer, a claim set
+// aside, the results at the end of the pass, and no request outside spec 17 §7.2. As the admin, the search
+// timeline (the old ?tab=timeline lands there), the runs list's group and the transcript's run_experiment
+// links; no page scrolls sideways.
 async function studyFlow(page, ids, timings, name) {
   const t0 = Date.now();
+  const slug = ids.study;
+  const VERDICT_WORDS = /holds on recount|doesn't hold|\bchecked\b|\bcontradicted\b/i;
   await page.goto(`${BASE}/runs/${ids.studyRun}`);
-  await page.locator(`.crumbs a[href="/studies/${ids.study}"]`).first().click();
-  await page.waitForURL(`**/studies/${ids.study}`);
+  await page.locator(`.crumbs a[href="/studies/${slug}"]`).first().click();
+  await page.waitForURL(`**/studies/${slug}`);
   await settle(page, ".claim-row");
-  const titles = await page.locator(".study-claims-main .panel-title").allTextContents();
-  if (!titles.length || !titles[0].startsWith("L2 and cosmos disagree")) throw new Error(`the claims do not start with the disagreements: ${titles.join(" | ")}`);
-  if (!(await page.locator(".claim-row").first().locator("details[open]").count())) throw new Error("the disagreeing claim's citations are not open");
-  if (!(await page.locator(".claim-citation .badge", { hasText: "unresolved" }).count())) throw new Error("no unresolved citation is badged");
-  const accuracy = await getJson(page.context(), `/api/studies/${ids.study}/accuracy`);
-  const panels = await page.locator(".study-accuracy").count();
-  if ((accuracy === null) !== (panels === 0)) throw new Error(`the accuracy panel is ${panels ? "shown" : "absent"} while the API says ${JSON.stringify(accuracy)}`);
-  await noSideways(page, "the study's claims");
-  await page.screenshot({ animations: "disabled", path: path.join(OUT, `study-claims-${name}.png`), fullPage: true });
+  const audit = (await getJson(page.context(), `/api/studies/${slug}`)).audit.slug;
+  const dark = await page.evaluate(() => document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches));
+  const as = async (login) => {
+    const context = await checkContext(page.context().browser(), { viewport: page.viewportSize(), colorScheme: dark ? "dark" : "light", hasTouch: page.viewportSize().width < 500 });
+    const r = await context.request.get(`${BASE}/auth/dev-login?login=${login}&role=viewer&project=${encodeURIComponent(ids.project)}`);
+    if (!r.ok()) throw new Error(`${login} dev-login -> ${r.status()}`);
+    const p = await context.newPage();
+    watch(p, login);
+    return { context, page: p };
+  };
+
+  // the veil, as a viewer who has never opened the study (a new one each time: a reveal is for good)
+  const stamp = Date.now() % 1000000;
+  const veil = await as(`veil-${name}-${stamp}`);
+  const v = veil.page;
+  await v.goto(`${BASE}/studies/${slug}`);
+  await settle(v, ".study-veil");
+  if (!(await v.locator(".claim-row").count())) throw new Error("the veiled Claims tab lists no claims");
+  if (await v.locator(".claims-group-title").count()) throw new Error("the veiled Claims tab groups the claims by outcome");
+  // the claims' own words are the auditor's (the fixture's claim 4 says "L2 says checked"): the rest of the page
+  const veiled = await v.evaluate(() => {
+    const main = document.querySelector("main").cloneNode(true);
+    main.querySelectorAll(".claim-words").forEach((el) => el.remove());
+    return main.textContent;
+  });
+  if (VERDICT_WORDS.test(veiled)) throw new Error(`the veiled Claims tab shows a verdict word: ${veiled.match(VERDICT_WORDS)[0]}`);
+  if (await v.locator(".study-aside .study-ask-label").count()) throw new Error("the study offers Ask before it is seen");
+  await noSideways(v, "the veiled study");
+  await v.screenshot({ animations: "disabled", path: path.join(OUT, `study-veil-${name}.png`), fullPage: true });
+  await v.goto(`${BASE}/studies/${slug}?panel=threads`);
+  await settle(v, ".side-panel .study-veil, .panel-sheet .study-veil");
+  await v.goto(`${BASE}/runs/${audit}?tab=files`);
+  await settle(v, ".file-table");
+  if (!(await v.locator(".file-path", { hasText: "study/claims.json" }).count())) throw new Error("the audit run's Files tab does not list study/claims.json");
+  const file = await veil.context.request.get(`${BASE}/api/runs/${audit}/files/study/claims.json`);
+  if (file.status() !== 409) throw new Error(`study/claims.json before the reveal -> ${file.status()}, not 409`);
+  await v.goto(`${BASE}/studies/${slug}`);
+  await settle(v, ".study-claims-main .study-veil");
+  await v.locator(".study-claims-main .study-veil button").click();
+  await v.locator(".claims-group-title").first().waitFor({ timeout: 10000 });
+  const titles = await v.locator(".claims-group-title").allTextContents();
+  if (!titles[0].startsWith("Doesn't hold on recount")) throw new Error(`the claims do not start with the failed recounts: ${titles.join(" | ")}`);
+  if ((await v.locator(".claim-card").count()) !== 1) throw new Error(`${await v.locator(".claim-card").count()} claims are open, not 1`);
+  if (!(await v.evaluate(() => !!document.querySelector(".claims-group .claim-list > li:first-child > .claim-card")))) throw new Error("the open claim is not the first row of the first group");
+  await v.locator("#claim-row-5").click();
+  await v.locator(".claim-card .claim-citation .badge", { hasText: "unresolved" }).waitFor({ timeout: 10000 });
+  const accuracy = await getJson(veil.context, `/api/studies/${slug}/accuracy`);
+  const sections = await v.locator(".study-accuracy").count();
+  if ((accuracy === null) !== (sections === 0)) throw new Error(`the accuracy section is ${sections ? "shown" : "absent"} while the API says ${JSON.stringify(accuracy)}`);
+  await noSideways(v, "the study's claims");
+  await v.screenshot({ animations: "disabled", path: path.join(OUT, `study-claims-${name}.png`), fullPage: true });
+  await v.goto(`${BASE}/studies/${slug}?tab=brief`);
+  await settle(v, ".study-text");
+  if (!(await v.getByText("interpretation, unchecked").count())) throw new Error("the auditor's conclusions are not labelled unchecked");
+  await noSideways(v, "the study brief");
+  await v.screenshot({ animations: "disabled", path: path.join(OUT, `study-brief-full-${name}.png`), fullPage: true });
+  await veil.context.close();
 
   // blind review, as a reviewer of its own so every configuration has claims to answer
-  const dark = await page.evaluate(() => document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches));
-  const reviewer = await checkContext(page.context().browser(), { viewport: page.viewportSize(), colorScheme: dark ? "dark" : "light", hasTouch: page.viewportSize().width < 500 });
-  const as = await reviewer.request.get(`${BASE}/auth/dev-login?login=reviewer-${name}&role=viewer&project=${encodeURIComponent(ids.project)}`);
-  if (!as.ok()) throw new Error(`reviewer dev-login -> ${as.status()}`);
-  const review = await reviewer.newPage();
-  await review.goto(`${BASE}/studies/${ids.study}/review`);
-  await settle(review, ".review-claim");
+  const reviewer = await as(`reviewer-${name}-${stamp}`);
+  const review = reviewer.page;
+  const asked = [];
+  const ALLOWED = [
+    new RegExp(`^GET /api/studies/${slug}/review$`),
+    new RegExp(`^GET /api/studies/${slug}/review/samples/\\d+(/branches/[^/]+/(messages|events))?$`),
+    new RegExp(`^POST /api/studies/${slug}/claims/\\d+/reviews$`),
+    new RegExp(`^GET /api/studies/${slug}/claims$`),
+    /^GET \/api\/me$/,
+  ];
+  review.on("request", (req) => {
+    const url = new URL(req.url());
+    if (url.origin === new URL(BASE).origin && url.pathname.startsWith("/api/")) asked.push(`${req.method()} ${url.pathname}`);
+  });
+  await review.goto(`${BASE}/studies/${slug}/review?claim=3`);
+  await settle(review, ".review-claim .evidence-dot");
   const before = await review.locator("main").innerText();
-  if (/cosmos (agrees|disagrees)|How others read it|interpretation, unchecked/.test(before)) throw new Error("blind review shows a verdict before the answer");
-  if (await review.locator(".review .badge-ok, .review .badge-danger").count()) throw new Error("blind review shows L2's verdict badge before the answer");
+  if (/cosmos (agrees|disagrees)|How others read it|interpretation, unchecked|holds on recount|doesn't hold/i.test(before)) throw new Error("blind review shows a verdict before the answer");
+  if (await review.locator(".review .badge-ok, .review .badge-danger").count()) throw new Error("blind review shows a verdict badge before the answer");
   await noSideways(review, "blind review");
+  if (name.endsWith("390") && (await review.locator(".review-ask").evaluate((el) => getComputedStyle(el).position)) !== "sticky") throw new Error("the answers are not in the sticky footer on a phone");
   await review.screenshot({ animations: "disabled", path: path.join(OUT, `study-review-before-${name}.png`), fullPage: true });
+  const words = () => review.locator("#review-claim-words").innerText();
+  const claim3 = await words();
+  await review.locator(".evidence-dot").first().click();
+  await review.waitForURL(/\/review\/samples\/\d+/);
+  await settle(review, "[id^=msg-]");
+  if (await review.locator(".comment, .tag-chip, .msg-hl").count()) throw new Error("the run frame shows comments, tags or highlights");
+  await noSideways(review, "the run frame");
+  await review.screenshot({ animations: "disabled", path: path.join(OUT, `study-review-frame-${name}.png`), fullPage: true });
+  await review.getByRole("link", { name: "Back to the claim" }).first().click();
+  await settle(review, ".review-claim");
+  if ((await words()) !== claim3) throw new Error("Back to the claim does not return to the claim");
+  const done = await review.locator(".review-mark-done").count();
   await review.locator("body").press("3");
-  await review.waitForSelector(".review-reveal", { timeout: 10000 });
-  const after = await review.locator(".review-reveal").innerText();
-  if (!/You\s+Can't tell/.test(after) || !/cosmos/.test(after)) throw new Error(`the reveal does not show the answer and the verdicts: ${after}`);
-  if ((await review.evaluate(() => document.activeElement?.className)) !== "review-reveal-title") throw new Error("focus did not move to the reveal");
+  await review.waitForFunction((n) => document.querySelectorAll(".review-mark-done").length === n + 1, done, { timeout: 10000 });
+  await review.waitForFunction(() => document.activeElement?.id === "review-claim-words", null, { timeout: 10000 });
+  if ((await words()) === claim3) throw new Error("the answer did not move to the next claim");
+  const progress = await review.locator(".review-progress").innerText();
+  const next = await words();
+  await review.locator("body").press("e");
+  await review.waitForFunction((w) => document.querySelector("#review-claim-words")?.innerText !== w, next, { timeout: 10000 });
+  if ((await review.locator(".review-progress").innerText()) !== progress) throw new Error("setting a claim aside changed the progress");
   await noSideways(review, "blind review after an answer");
   await review.screenshot({ animations: "disabled", path: path.join(OUT, `study-review-after-${name}.png`), fullPage: true });
-  await review.locator("body").press("e");
-  await review.waitForSelector("main h1:has-text('claim 2 of')", { timeout: 10000 });
-  await reviewer.close();
+  for (let i = 0; i < 12 && !(await review.locator(".review-results").count()); i++) {
+    const shown = await words().catch(() => null);
+    await review.locator("body").press("3");
+    await review.waitForFunction((w) => !!document.querySelector(".review-results") || document.querySelector("#review-claim-words")?.innerText !== w, shown, { timeout: 10000 });
+  }
+  await review.locator(".review-results").waitFor({ timeout: 10000 });
+  await review.waitForFunction(() => document.activeElement?.id === "review-results-title", null, { timeout: 10000 });
+  await noSideways(review, "blind review's results");
+  await review.screenshot({ animations: "disabled", path: path.join(OUT, `study-review-results-${name}.png`), fullPage: true });
+  const outside = [...new Set(asked.filter((r) => !ALLOWED.some((re) => re.test(r))))];
+  if (outside.length) throw new Error(`blind review asked for ${outside.join(", ")}`);
+  await reviewer.context.close();
 
-  await page.goto(`${BASE}/studies/${ids.study}?tab=timeline`);
+  // as the admin: the search timeline, the runs list's group and the transcript's links
+  await page.goto(`${BASE}/studies/${slug}?tab=timeline`);
   await settle(page, ".study-launch");
+  if (new URL(page.url()).searchParams.get("tab") !== "search") throw new Error(`?tab=timeline lands on ${page.url()}`);
   await noSideways(page, "the study page");
   const launches = await page.locator(".study-launch").count();
   if (launches !== 3) throw new Error(`the search timeline shows ${launches} launches, not 3`);
   if (!(await page.locator(".study-launch .badge", { hasText: "rejected" }).count())) throw new Error("no rejected launch on the timeline");
   await page.locator(".study-launch a.study-launch-name").first().click();
   await page.waitForURL(/\/runs\//);
-  await page.goto(`${BASE}/p/${ids.project}`);
+  await page.goto(`${BASE}/p/${ids.project}/runs`);
   await settle(page, "table.table tbody tr");
   const group = page.locator(".runs-study-row a", { hasText: "mfa-fixture-audit" });
   if ((await group.count()) !== 1) throw new Error("the runs list does not group the study's runs under one row");
-  await page.goto(`${BASE}/studies/${ids.study}?tab=transcript`);
+  await page.goto(`${BASE}/studies/${slug}?tab=transcript`);
   await settle(page, "[id^=msg-]");
   const links = page.locator("a.tool-call-link");
   await links.first().waitFor({ timeout: 15000 });
-  if ((await links.count()) !== 2) throw new Error(`L2's transcript links ${await links.count()} run_experiment calls, not 2`);
+  if ((await links.count()) !== 2) throw new Error(`the auditor's transcript links ${await links.count()} run_experiment calls, not 2`);
   await noSideways(page, "the study transcript");
-  await page.goto(`${BASE}/studies/${ids.study}?tab=brief`);
-  await settle(page, ".study-text");
-  if (!(await page.getByText("interpretation, unchecked").count())) throw new Error("L2's conclusions are not labelled unchecked");
-  await noSideways(page, "the study brief");
-  await page.screenshot({ animations: "disabled", path: path.join(OUT, `study-brief-full-${name}.png`), fullPage: true });
   timings[`study@${name}`] = Date.now() - t0;
 }
 

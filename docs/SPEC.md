@@ -37,7 +37,7 @@ src/cosmos/
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
-             agents.py, results.py, studies.py, tags.py, judge_audits.py,
+             agents.py, results.py, studies.py, tags.py, judge_audits.py, study_review.py,
              threads.py, live.py, mentions.py, asks.py
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
@@ -154,6 +154,12 @@ Rules:
 
 Auth: cookie session (browser) or `Authorization: Bearer cos_…` (CLI/CI). Upload-scope tokens may only call
 upload endpoints. Errors: `{"detail": str}` with proper status.
+
+A NUL character (`%00`, which no Postgres text or jsonb value can hold) never reaches the database: in a run slug,
+a study slug, a branch key or an agent handle it names nothing and answers 404; in any other query value or in a
+request body it answers 400 `{"detail": "holds a NUL character"}`. `POST /api/uploads` answers 400 `manifest:
+holds a NUL character` for one anywhere in the manifest (a key or a string) and 400 `invalid path …` for one in a
+file's path.
 
 | Method + path | Body / query | Response |
 | --- | --- | --- |
@@ -3912,6 +3918,11 @@ is `exp-<n>` and whose value looks like a run slug.
   whose manifest names no study, loaded (or reindexed) after the audit run, joins the study whose audit run
   lists it; otherwise it leaves every study.
 - It revises `0018_l2_results`.
+- **`study_reveals`** (`0031_study_reveals`, spec 17): `(study_id → studies on delete cascade, user_id → users
+  on delete cascade)` primary key, `revealed_at` (default now) and `via` text (`answered`: the member's answer
+  completed every claim, written in the same transaction; `chose`: a Show button; an open set, no enum, so a
+  later feature records its own cause without a migration), index on `user_id`. A refresh that adds claims never
+  makes a revealed study unseen again. Who revealed what, and why, is in no response but the member's own.
 
 ### HTTP API
 
@@ -3935,20 +3946,72 @@ is `exp-<n>` and whose value looks like a run slug.
   (why the tools refused or stopped it), variants: [{id, status, rationale, problems, warnings, epochs_done,
   scenario}]}`. A variant is `rejected` (by its checks or a refused launch), `warned` (launched with warnings),
   `launched` or `proposed`; `scenario` is the experiment run's scenario `<base>--<id>`.
+- **Seen and the veil** ([spec 17](specs/17-study-review.md) §4.1; `cosmos.studies`): a member has *seen* a
+  study when they revealed it (`study_reveals`, any `via`), answered every one of its claims, or it has no
+  claims and its claims were read from a ready audit run (`has_seen(db, user_id, study)`, true for a caller with
+  no user: a share link). Until then no member response carries its conclusions: the member routes of
+  `api/studies.py` pass `veil`, and `has_seen` and `veiled_idx` are the only rule every other spec asks. Share
+  links and MCP tools are never veiled. One body answers every veiled read: 409 `{detail: "shown after you see
+  the study", reason: "veiled"}`.
+- **`StudySummary`** gains `question` (the brief's first paragraph after any front matter, heading marks
+  dropped, whitespace collapsed, at most 300 characters cut at a word with `…`; `null` without one; never the
+  write-up's title) and `seen` (the caller's; `true` on a share link). No claim outcome is in a summary.
+- **`StudyDetail`** gains `question`, `claims_answered` (the caller's; 0 on a share link), `seen`, `revealed_at`
+  (ISO time or `null`), `has_writeup` and `reports` (counts, sent whether or not the caller has seen the study)
+  and `judge_audits` (`[{id, run, experiment, scorer, field, count_as}]`, the audits of the study's experiment
+  runs, newest first; `[]` on a share link). Until the member has seen the study, `conclusions`, `review` and
+  `row_warnings.claims` (a claim's row warning can quote its verdict) are left out; `blind=1` keeps its meaning.
+- **`POST /api/studies/{slug}/reveal`** (no body; members only) → 200 `{seen: true, revealed_at, via}`: records
+  the caller's reveal with `via: "chose"`; a second call keeps the first row, so `revealed_at` and `via` come
+  back unchanged. 404 for a share link, an outsider or an unknown study.
+- **`HomeStudy.seen`** (`GET /api/projects/{slug}/home`): `has_seen` for the caller, so Home's one primary door
+  is `Review them blind` before and `See the claims` after.
+- **The audit run's files**: each item of `RunDetail.files` gains `veiled: bool`; it is `true` for a study's
+  audit run (the current one or an earlier one, also while the run is queued and has not joined its study yet,
+  as its manifest names it) while the caller has not seen the study, for every file but the raw record
+  (`*.eval`, `manifest.json`, `study/brief.json`, `study/launches.json`, `study/proposed.json`,
+  `study/ledger.json`, `study/decisions.json`; `studies.veiled_file`), and `false` everywhere else and on share
+  links. `GET /api/runs/{slug}/files/{path}` and the frames endpoint answer such a file with the 409 above (the
+  names stay listed). For the same member `GET /api/runs/{slug}` of the audit run sends `findings: []` and
+  leaves the claims' row warnings out of `warnings` (`warning_count` still counts them). The shared files route
+  and agent tokens are never veiled.
 
 ### Frontend
 
-- **`/studies/:slug`** (`?tab=claims|timeline|ledger|transcript|brief`, Claims first and the default): crumbs project › Studies, the study's name
-  with an outline badge "L2 audit", and a meta line with the experiments, the spend against the budget, the
-  claim count and the checks tried; "Open the audit run" in its menu. Tabs:
-  - **Search timeline**: each launch with its experiment (linked to its run), status, call number, spend and
-    L2's stated reason, and its variants (linked to the run filtered to their scenario) with their status,
-    rationale, problems and warnings;
-  - **Ledger**: spend against the budget (budget, spent by kind, reserve, remaining) and by experiment;
-  - **L2 transcript**: the audit run's sample in the transcript view, where each `run_experiment` call links to
+- **`/studies/:slug`** (spec 17 §2.1; `?tab=writeup|claims|search|ledger|transcript|brief`, Claims the
+  default; `?tab=timeline` is replaced by `?tab=search`): crumbs `Studies` › the study's name (mono) with the
+  outline badge `L2 audit` in auditor violet, inside `span.study-marks` (a list later features add marks to);
+  `Review blind` (primary) while the member has unanswered claims and has not seen the study; the `⋯` menu
+  (`Open the audit run`, `Show the verdicts` while not seen, `Always start in blind review: on/off`, then spec
+  14's page actions); the `h1` is the study's question (Instrument Serif), else its name; the meta line `from
+  the brief · {n} experiments · $spent of $budget · {n} claims, {m} answered by you · {n} extra checks`. The tabs
+  are data (`STUDY_TABS` in `web/src/lib/studies.ts`, each `{key, label, count?, shown}`), so a later feature
+  adds one with one entry: Write-up (shown with a write-up or shelf items, labelled `Reports` without a
+  write-up), Claims, Search, Ledger, Transcript (not on share links) and Brief:
+  - **Search**: `Launches, in the order the auditor asked for them`: each launch with its experiment (linked to
+    its run), status, call number, spend and the auditor's stated reason, and its variants (linked to the run
+    filtered to their scenario) with their status, rationale, problems and warnings;
+  - **Ledger**: the budget bar, then spend against the budget (budget, spent by kind, reserve, remaining) and
+    by experiment;
+  - **Transcript**: the audit run's sample in the transcript view, where each `run_experiment` call links to
     its run's Results tab ("Open exp-<n>");
-  - **Brief**: the brief's text, then L2's conclusions and `review.json`, each badged "interpretation,
-    unchecked".
+  - **Brief**: the brief's text, then `The auditor's conclusions` and `Review of the audit` (`review.json`),
+    each badged "interpretation, unchecked".
+- **The veil** (`components/Veil.tsx`, one component; its rules in `pages/study.css`): until the member has
+  seen the study, the Claims tab, the Brief tab's conclusions and review, the Write-up tab and the side panel
+  (its Threads and Ask tabs, through spec 14's `hold`) show `.study-veil`: a lock, the fixed label, the button
+  and `Later answers are not blind.`; the Write-up veil adds `Review them blind first`. Labels: `Hidden until
+  you answer: the auditor's verdicts, the recount, teammates' answers.` / `Show the verdicts` (Claims, the
+  panel), `Hidden until you answer: the auditor's conclusions and the review of the audit.` / `Show the
+  conclusions` (Brief), `Shows the auditor's conclusions` / `Show the write-up` (Write-up). One press reveals
+  the study and lifts every veil of the page; a failed reveal says `Couldn't show them. Try again.`. The palette
+  offers no Ask on the page until then. The Search, Ledger and Transcript tabs and the brief are never veiled,
+  nor is a share link.
+- **The aside** (`aside.study-aside`, `About this study`, on the Claims tab; under the claims at 1100px and
+  narrower): `What it tried` (up to five launches with their state: rejected, launched with a warning,
+  launched), `Blind reviewers` (`.study-accuracy`, once seen and when the API has data), `Judge audits` (one
+  line per audit of the study's experiment runs, linked to its page) and `Ask about this study` (once seen,
+  members only).
 
   A section's warning shows in its place (a danger callout for a file, a notice while the audit run is not
   there); the timeline lists the proposed rows' warnings (`row_warnings.proposed`) above the launches. All text
@@ -3973,6 +4036,9 @@ is `exp-<n>` and whose value looks like a run slug.
 
 Migration `0019_studies`. Studies appear only for audits uploaded with `study` in their manifests (after
 ma-auto-evals' export change); nothing needs a reindex, and there is no new variable.
+
+Spec 17: migration `0031_study_reveals` (no backfill: a member who had answered every claim is seen by the rule
+and their row is written with their next answer). No new variable.
 
 ## v2: L2 claims
 
@@ -4051,21 +4117,40 @@ and the reviewer accuracy panel.
   `reason`): no target, no basis, rounds (`read up to round N: cosmos counts whole runs only`), a probe without
   an adopting answer, the `counts` scorer (no per-agent values), another scorer, a missing variant, no complete
   runs on a side.
+- **For blind review** (spec 17 §4.4; no new column): a recount stores the runs it counted, `runs: [{sample,
+  run (slug), epoch, value, hit}]` for a rate and `a.runs`, `b.runs` for a comparison (at most 500 a side; a side
+  with more stores none). A resolved post citation gains `branch`, `seq`, `channel` and, when its quote is
+  checkable, `quote_found` and `earlier: [{post, seq, author, channel, url}]` (the branch's earlier posts by
+  another author with the same words, at most 20, oldest first). The scores call's transcript row is labelled
+  `in the auditor's transcript`.
+- **`cosmos.quotes`** (pure, stdlib only) is the one quote rule, for blind review and spec 16's write-up checks:
+  text normalised (NFKC, case folded, typographic quotes and dashes made plain, whitespace collapsed) with an
+  index map back to the original; a leading or trailing `…` dropped and an inner one splitting the quote into
+  parts found in order; a quote under three words or twelve characters is not checkable; spans are UTF-16 code
+  units of the original. A refresh checks quotes up to 4,000 characters in posts up to 100,000 characters, and
+  at most 100,000,000 characters in all; a quote past any of these is not checked (no `quote_found`, so the
+  Claims tab says nothing about it and blind review shows the claim's citations).
 
 ### HTTP API
 
-- **`GET /api/studies/{slug}/claims?blind=`** → `{items: [Claim]}` by index, `Claim {idx, kind, text, fields,
-  verdict, reasons, citations, recount, people: {supported, not_supported, cant_tell}, mine: {id, judgement,
-  blind, first} | null}` (`people` counts each person's latest answer; `first` is the caller's first answer, a
-  change's `revision_of`). With `blind=1`, a claim the caller has not answered leaves out `verdict`, `reasons`,
-  `people` and the recount's `p`, `holds` and `agrees`.
+- **`GET /api/studies/{slug}/claims?blind=`** → `{items: [Claim], seen}` by index, `Claim {idx, kind, text,
+  fields, verdict, reasons, citations, recount, people: {supported, not_supported, cant_tell}, mine: {id,
+  judgement, blind, first} | null, veiled}` (`people` counts each person's latest answer; `first` is the caller's
+  first answer, a change's `revision_of`). A claim is *veiled* (spec 17 §4.1; `veiled: true`) when the caller
+  has not answered it and has not seen the study ("v2: L2 studies"), or with `blind=1` when the caller has not
+  answered it (even once seen): it leaves out `verdict`, `reasons`, `people` and the recount's `p`, `holds`,
+  `agrees` and `reason` (raw counts stay). The recount's `runs` are never returned; citation quotes are returned
+  in full. `seen` is the caller's.
 - **`POST /api/studies/{slug}/claims/{idx}/reviews`** `{judgement, blind = false, ms_to_answer?, revision_of?}`
   (any member who can open the study) → the claim as the caller now sees it. A second answer is a new row whose
   `revision_of` is the caller's first answer (given or not; any other value is 422); the first is kept.
-  `ms_to_answer` is kept up to a day. 404 for an unknown claim, 422 for another judgement.
-- **`GET /api/studies/{slug}/accuracy`** → `{q0: {k, n}, q1: {k, n}, median_ms}` or `null` until a blind answer
-  on a claim L2 got wrong. Only each person's first answer to a claim with a recount (`agrees` not null) counts,
-  and only when it was blind; per claim, the reviewers' plurality (none on a tie) is right when it says
+  `ms_to_answer` is kept up to a day. The server decides `blind`: stored blind only when the request asks for it,
+  the caller had not seen the study when it arrived, and it is the caller's first answer to the claim. The
+  answer that completes every claim records the caller's reveal (`via: "answered"`). 404 for an unknown claim
+  (also an `idx` beyond the column's range), 422 for another judgement.
+- **`GET /api/studies/{slug}/accuracy`** → `{q0: {k, n}, q1: {k, n}, median_ms}`, or `null` while the caller has
+  not seen the study (q₀ says how many claims L2 got wrong) and until a blind answer on a claim L2 got wrong.
+  Only each person's first answer to a claim with a recount (`agrees` not null) counts, and only when it was blind; per claim, the reviewers' plurality (none on a tie) is right when it says
   `supported` and the recount holds, or `not_supported` and it does not. q0 counts claims L2 got wrong (`agrees`
   false), q1 those it got right; `median_ms` the median of those answers' times.
 - **`GET /api/me`** gains `review_blind`; **`PATCH /api/me`** `{review_blind}` (the only field; any other is 422)
@@ -4073,41 +4158,86 @@ and the reviewer accuracy panel.
 - **Share links**: `GET /api/shared/{token}/studies/{slug}` and `.../claims` answer for the study of the link's
   run when the link is for the whole run, read-only (a sample, branch or range link sees only its own target:
   the study is a 404): the Read view, `people` left out and `mine` null, no blind route, no answers,
-  no accuracy. Any other study is a 404.
+  no accuracy. Any other study is a 404. A share link is never veiled: every claim `veiled: false`, `seen:
+  true`; it has no reveal, review or frame route.
+- **`GET /api/studies/{slug}/review`** (spec 17 §4.3; members only, 404 for a share link, an outsider or an
+  unknown study) → `ReviewQueue {study: {slug, name, project}, total, answered: [idx in the order of the
+  caller's first answers], seen, claims: [ReviewClaim]}`, the caller's unanswered claims by idx, built from an
+  allowlist: `ReviewClaim {idx, kind, text, fields: {a?, b?, target?, direction?, variant?, k?, n?, basis?: {call?,
+  scorer?, field?, rounds?}}, citations: [{ref: {call} | {variant, epoch, post, quote?}, text, resolved: {kind,
+  label, url? (posts), author?, cells? ([{variant, k, n}]), quote_found?} | null, reason?}], evidence}`. The
+  evidence is `{shape: "runs", measure, target, sides: [{variant, count_as, runs: [{sample, run: {slug, name},
+  epoch, value, hit}]}]}` for a counted rate or comparison whose stored recount has runs on every side, `{shape:
+  "quote", posts: [{citation, sample, run, variant, epoch, branch, seq, post, author, channel, quote, quote_found,
+  marks, content, cut, context: [Post], earlier: [Post]}]}` for an existence claim with a checked quote in a
+  resolved post, else `{shape: "citations"}`; `Post {seq, post, author, channel, content, cut, marks, url}`.
+  `marks` are `[start, end)` UTF-16 spans from `cosmos.quotes`; `content` is at most 4,000 UTF-16 units (a
+  window around the first mark of a longer post; `cut` says what was left out before and after); `context` is up
+  to two channel posts before and one after. The server writes every `url`: a post's opens the run frame,
+  `/studies/{slug}/review/samples/{sample}?claim={idx}&branch={branch}&kind=channel#msg-{seq}`; calls and cells
+  have none, and no `url` starts with `/runs/` or `/samples/`. No key `verdict`, `reasons`, `people`, `p`,
+  `holds`, `agrees`, `recount`, `conclusions`, `review` or `transcript` is anywhere in it, nor `reason` outside a
+  citation. One queue reads at most 200 quote cards and searches at most 4,000,000 characters for quoted words;
+  a cited post past them gets no card and stays in its claim's citations, and a post over 100,000 characters is
+  sent by its start without marks.
+- **The run frame's reads**, for a sample of one of the study's ready experiment runs only (the audit run's
+  sample, any other sample and an unknown id are 404; members only): `GET
+  /api/studies/{slug}/review/samples/{id}?claim=` → `{sample: SampleDetail (tags []), facts: {variant, epoch, run:
+  {slug, name}, value: {measure, target, value, hit} | null}}` (`value` only for an existing `claim`), and
+  `.../branches/{key}/messages?kind=&agent=&offset=&limit=` and `.../branches/{key}/events?include_replayed=` as
+  the sample's own routes (404 for an unknown branch). Nothing in them carries a verdict, a recount outcome or an
+  answer.
 
 ### MCP
 
 `list_studies(project)`, `get_study(study, blind?)`, `list_claims(study, blind?, limit ≤ 100, cursor?)` and
 `get_claim(study, idx, blind?)`: the API's shapes and omissions, with full URLs (each claim's `url` is
-`/studies/<slug>?tab=claims#claim-<idx>`). Agents do not answer claims.
+`/studies/<slug>?tab=claims#claim-<idx>`). Agents do not answer claims. MCP tools are never veiled (spec 17
+decision 11): they return verdicts and conclusions whether or not the member has seen the study, unless
+`blind` is asked. Studies carry `question` and `seen` (and the detail `claims_answered` and `revealed_at`): the
+member's own state for a member's connection; an agent's connection gets `seen: true` and `revealed_at: null`
+(a member's reveal is theirs alone).
 
 ### Frontend
 
-- **Claims tab** (`/studies/:slug`, the default): sections "L2 and cosmos disagree", "No recount" and "Agree"
-  (by index within each; an empty one is left out), each a flush panel of rows `#claim-<idx>`: index, kind and
-  target, the kind's fields, the claim's words, L2's verdict as a badge with a glyph (checked ok, lead notice,
-  contradicted danger, invalid danger outline, unchecked neutral outline), cosmos's verdict with its k/n and p
-  ("0/2 (L2 said 1/2)", "V1 0/2 vs C0 0/2 · p 1") or why there is no recount, people's answers in words ("2 not
-  supported · 1 supported"), L2's reasons, and the citations behind a disclosure, open on disagreeing rows.
-  A citation links to its cells (k/n each), message (author chip and the quote) or transcript row; an unresolved
-  one shows its reference, a notice outline badge "unresolved" and the reason. "Your view" offers Supported, Not
-  supported and Can't tell (not blind; the person's answer is pressed). `claims.json`'s warning shows in place;
-  row warnings above. No claims: "L2 made no claims in this audit."
-- **Reviewer accuracy**: a panel beside the claims from 1100px (above them on narrower screens) only when the
+- **Claims tab** (`/studies/:slug`, the default; spec 17 §2.2), once the member has seen the study: groups
+  `Doesn't hold on recount · n`, `Can't be recounted · n` and `Holds on recount · n` (`h2.claims-group-title`,
+  folded by default for the last unless the open claim is in it; an empty one left out), within each the
+  claims where the recount disagrees with L2 first, then by index. A row (`.claim-row`, `#claim-<idx>`) shows the
+  index, the claim's words, the kind line and the note `{verdict} · {recount} · {people}`. One claim is open
+  (`article.claim-card`; `?claim=` or `#claim-<idx>`, else the first row of the first group): the cells `The
+  auditor` (verdict badge and reasons), `The recount` (k/n, holds or doesn't hold, Fisher p, the measure; the
+  counts link to their Results cells) and `People` (with the member's own answer), the citations (a resolved one
+  links to its cells, message or transcript row; a post with a checked quote says `The quote is not in this
+  post.` or lists `The same words earlier:`; an unresolved one shows its reference, the notice outline badge
+  `unresolved` and the reason), and `Your view` (Supported, Not supported, Can't tell, `1`/`2`/`3` while focus is
+  in the card; not blind). Before the member has seen it the tab shows the veil ("v2: L2 studies") and every
+  claim in index order, an unanswered one as a link to blind review (`Answer claim {idx} blind`), with no groups
+  and no reviewer accuracy. No claims: `No claims in this audit`.
+- **Reviewer accuracy**: the aside's `Blind reviewers` section (`.study-accuracy`), once seen and only when the
   API returns data: "Blind reviewers caught k of n claims L2 got wrong (q₀)", "On claims L2 got right, they
   agreed k of n (q₁)", the median time per claim, and a notice badge "small n" on a line whose n is under 20.
-- **Header**: "Review N claims blind" (N unanswered) and, in the menu, "Always start in blind review: on/off".
-  With the preference set, arriving on `/studies/:slug` without `?tab=` while claims are unanswered opens blind
-  review.
-- **`/studies/:slug/review`**: the claims unanswered on arrival, in an order seeded by the person's login and
-  the study; "Review blind · claim i of N" with "Leave review" (back to `?tab=claims`). Shown: the claim (kind,
-  target, fields, words) and its citations with raw k/n and links. Supported, Not supported and Can't tell (one
-  click, or 1, 2 and 3) record a blind answer with the time since the claim showed; the reveal then replaces
-  the question: a table of You, L2 (badge and reasons), cosmos (verdict, k/n and p) and People, "Next claim"
-  (`e`), and the three buttons as "Change your answer" (not blind, `revision_of` the first). Focus moves to the
-  reveal's heading and a status region says "Recorded. L2: <verdict>. cosmos agrees." A failed save shows under
-  the buttons (`role=alert`). Done: "You've answered every claim in this study." On phones the answers stay at
-  the bottom of the screen.
+- **Header**: `Review blind` while the member has unanswered claims and has not seen the study and, in the menu,
+  "Always start in blind review: on/off". With the preference set, arriving on `/studies/:slug` without `?tab=`
+  while claims are unanswered and the study is not seen opens blind review.
+- **`/studies/:slug/review`** (spec 17 §2.9, in spec 14's review layout: no sidebar, no side panel, no Ask, no
+  inbox): the header `Blind review · {study}`, `Claim i of N` (`.review-progress`), a mark per claim (filled when
+  answered, the current one a still star; drawn up to 24 claims, 18 on phones) and `Leave`. One claim at a time
+  (`section.review-claim`): `The auditor's claim · {kind line}`, the words as the `h1`, the evidence by its
+  shape (`runs`: one row of dots per side in `--side-a` / `--side-b`, filled where the run counts, dashed
+  without a value, `{k} of {n}` at the row's end, each dot opening the run frame; `quote`: a card per cited
+  post with its context, the quoted words marked and the same words earlier by another author; `citations`: the
+  list), `Is the claim supported?` with Supported, Not supported and Can't tell (one click or `1`, `2`, `3`;
+  on phones in a sticky footer), and the lock line. An answer fills the mark and moves to the next claim with
+  no reveal between claims; `e` (or `Set aside` on touch screens) sets a claim aside for a second pass. When a
+  pass ends, `Your answers` lists the answered claims grouped as on the Claims tab with You, The auditor, The
+  recount and People, with `Back to the study` and `Answer the {s} set aside`. A failed save says `Couldn't save
+  your answer. Press it again to try again.` (`role=alert`). Nothing on the page shows a verdict before the
+  results, and the page asks the API for nothing but the review queue, the frame's reads, the answers, the
+  claims (for the results) and `/api/me`.
+- **`/studies/:slug/review/samples/:id`** (the run frame): one experiment sample's transcript in the blind frame
+  (no comments, highlights, tags or links by sample id), its facts line and the claim beside it, with `Back to
+  the claim` and `Leave`. The auditor's own transcript is never opened from blind review.
 - **Account settings › Notifications**: a panel "L2 studies" with the checkbox "Always start in blind review".
 - **Share links**: `/s/<token>/studies/:slug` (run links only) shows the study read-only (no transcript tab,
   no answers, no blind button, citations as text), and a shared run's crumb links to its study.
@@ -4118,19 +4248,38 @@ and the reviewer accuracy panel.
   the planted claim 4, cells, transcript rows and posts resolved, post 9999 unresolved), the same claims under
   `citations`, the real ma-auto-evals export when `/tmp/l2-audit-e2e/export` exists, reloads keeping answers,
   blind whole-payload checks before and after an answer, revisions, accuracy (a unit test with Read answers,
-  revisions, existence and no-recount claims that are ignored), the preference, membership and share links.
-  `tests/test_mcp.py` covers the four tools.
-- The web mock's study `st4dy7ab` has 9 claims: 2 disagreeing (4, 7), 1 existence (5) with an unresolved
-  citation, 1 other, 1 without a recount. `smoke_stack.py` checks every endpoint above; `browser_check.cjs`
-  checks the Claims tab (order, the open disagreement, the unresolved badge, the accuracy panel against the API)
-  and blind review before and after an answer as a reviewer of its own, at 1280 and 390 px in both themes;
-  `contrast.cjs` covers `study` (claims), `study-timeline`, `study-review` and its answered state.
+  revisions, existence and no-recount claims that are ignored), the preference, membership and share links;
+  the recount's runs and the post citations' checks. `tests/test_quotes.py` covers `cosmos.quotes`;
+  `tests/test_study_seen.py` the seen rule, reveals, `blind` decided by the server and the study fields;
+  `tests/test_study_review.py` the review queue (a whole-payload key walk, the shapes, a quote past character
+  4,000) and the frame's reads; `tests/test_study_files_veil.py` the audit run's veiled files.
+  `tests/test_mcp.py` covers the four tools, never veiled.
+- The web mock's study `st4dy7ab` has 9 claims of every kind (2 disagreeing, 4 and 7; 1 existence, 5, with an
+  unresolved citation and a checked quote with an earlier post; 1 other; 1 without a recount), recounts with
+  their runs, and a seen flag per session (`?mock_seen=1` starts seen, `?mock_answered=all` with every claim
+  answered, `?mock_claims=24` pads the study to 24 claims). `smoke_stack.py` checks every endpoint above, the veil
+  as a fresh viewer (veiled claims, `null` accuracy, no conclusions, the audit run's `study/claims.json` listed as
+  veiled and refused with 409) and the reveal (twice, the same `revealed_at`), the review queue's shapes and key
+  walk, the frame's 200 and 404s, a blind answer after the reveal stored not blind, and the share link's
+  unveiled claims. `browser_check.cjs` (`studyFlow`, at 1280 and 390 px in both themes, with fresh users each
+  time) has a viewer meet the veil on the Claims tab, in the side panel and on the audit run's Files tab, then
+  press `Show the verdicts` (groups, one open claim, the unresolved badge, the accuracy section against the API,
+  the brief's unchecked label); a reviewer answers blind (dots, the run frame and back, a filled mark, a claim
+  set aside, the results with their `h1` focused) while every `/api/` request is checked against spec 17 §7.2.
+  `contrast.cjs` covers `study` (veiled), `study-seen`, `study-timeline`, `study-ledger`, `study-transcript`,
+  `study-brief` (seen), `study-review`, `study-review-quote`, `study-review-frame`, `study-review-results`,
+  `study-review-many`, the answered review and the lifted veil.
 
 ### Deploy
 
 Migration `0020_claims`. Then `cosmos reindex` the runs of existing studies (their audit runs, for claims and
 L2's call trace; their experiment runs, so posts get their `sequence` and post citations resolve). No new
 variable.
+
+Spec 17: migration `0031_study_reveals`, then `cosmos reindex --run <audit run slug>` for each existing study's
+audit run (a whole `cosmos reindex` also works): its claims refresh stores the recounts' `runs` and the post
+citations' `branch`, `seq` and `quote_found`. Until then those claims show the `citations` shape in blind review
+and no quote checks on the Claims tab. No new variable.
 
 ## v2: Tags
 
@@ -4338,10 +4487,13 @@ Any member who can open the run (a viewer too) creates audits, labels items and 
   counted <rule> · n items · k per cell · by <login>", **Start labelling** or **Continue (n left)**), the
   question, **Results** ("<scorer> · audited n · agree x% · κ y", "small n", the agreement with κ, flagged and
   missed with links to the caller's items, how often people agreed, can't-tell answers), the EmptyState
-  "You've labelled every item in this audit." with **See results** when the caller is done, **Your labels
+  `Every item labelled` (the `done` drawing) with **See results** when the caller is done, **Your labels
   against the judge's** (item, cell, you, judge with its value, agree / flagged / missed, the sample linked by
-  its name), and the cells drawn from.
-- `/p/:project/review/:audit/:item`: "Judge audit · item k of n", then the blind frame: the sample page's
+  its name), and the cells drawn from. Its Runs crumb goes to the project's runs list; not found is
+  `ItemNotFound`. A study's page lists the audits of its experiment runs in its aside (`Judge audits`, "v2: L2
+  studies").
+- `/p/:project/review/:audit/:item`, in spec 14's review layout (spec 17 §2.12: no sidebar, no side panel, no
+  agents; the header is the brand mark, `Judge audit · item k of n` and `Stop`), then the blind frame: the sample page's
   transcript (views, branches, author chips) without its header, crumbs, outcome strip, rail (Notes, Details,
   health, Variant panel), comments, highlights or share links, read through the item routes. The question, the
   item's target, and **Yes 1**, **No 2**, **Can't tell 3** (secondary, the same size, in a `role="group"`

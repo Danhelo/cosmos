@@ -1207,6 +1207,22 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   Gemini CLI (`stream-json`) are tested against hand-written event fixtures that follow each CLI's documented
   format, not against recorded output of the real CLIs (see "Real agent CLIs" above).
 
+- Study review (v2, spec 17): `blind` means "had not seen the study before this answer", not "saw nothing".
+  Before answering, without recording a reveal, a member can read the raw record: the raw counts of a count
+  claim (and whether a claim shows dots or citations, which says whether cosmos could count it), the Brief,
+  Search, Ledger and Transcript tabs, the audit run's own page (but its Findings block) and file names, its
+  `.eval` log and sample page (L2's `request_review` call holds its draft claims and the checker's reading of
+  them, `end_audit` the final claims and the conclusions), and the experiment runs and their samples. MCP tools
+  are never veiled, so a member who asks an agent reads the verdicts with no reveal recorded, and a member who
+  opens a share link of a study's run reads them too (a share link is never veiled). These are accepted (spec 17
+  §7.2, decision 11).
+- Study review (v2): the checks do not cover the Write-up tab's veil and Home's two doors in a browser (the
+  l2-audit fixture has no write-up; Home is spec 14's), the review layout's palette state, an agent
+  connection's `seen: true` over MCP (pytest only), or the review queue's caps (200 quote cards and 4,000,000
+  characters searched per queue; quotes up to 4,000 characters in posts up to 100,000 and 100,000,000 characters
+  per claims refresh) and the 404 and 400 answers to a NUL character, which only pytest exercises. A share link's
+  `POST …/studies/{slug}/reveal` answers 405, not 404 (no route takes a POST there).
+
 ## How to repeat
 
 ```bash
