@@ -151,7 +151,7 @@ export function ShortcutsProvider({ children, shared = false }: { children: Reac
   );
 }
 
-const GROUPS: ShortcutGroup[] = ["Transcript", "Samples", "Run grid", "Go to", "Help"];
+const GROUPS: ShortcutGroup[] = ["Transcript", "Samples", "Run grid", "Blind review", "Go to", "Help"];
 
 /** One key, or a chord (`Shift+J`: two keys with a plus between them). */
 function Key({ name }: { name: string }) {

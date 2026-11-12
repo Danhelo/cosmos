@@ -54,7 +54,7 @@ const INLINE_ALLOWED: Record<string, number> = {
 /** A tag's own hue (--tag-<hue>-*) belongs to that tag's rules (.tag-<hue>, .tag-dot-<hue>): elsewhere a colour
  * would gain a second meaning, as the @-mention bots' violet did beside the auditor's. */
 /** The files besides ui/chip.css that may use the authorship colours. */
-const AUTHOR_FILES = new Set(["ui/chip.css", "pages/transcript.css", "pages/diff.css", "pages/exposure.css", "pages/highlights.css", "pages/comments.css", "pages/sample.css"]);
+const AUTHOR_FILES = new Set(["ui/chip.css", "pages/transcript.css", "pages/diff.css", "pages/exposure.css", "pages/highlights.css", "pages/comments.css", "pages/sample.css", "pages/review.css"]);
 const BREAKPOINTS = new Set([480, 720, 1100]);
 
 // CSS's named colours (transparent and currentColor are not literal colours)
