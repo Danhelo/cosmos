@@ -4245,7 +4245,8 @@ and `COSMOS_LIVE_RATE_PER_MINUTE` (120). The scanner recognises run keys (`cosk_
 
 `tests/test_live_runs.py`: opening, the key and its rate limit, samples, events (idempotence, caps, the scan,
 the quota), end, adoption and its refusals, `after`, R15 for members, apps, hosted agents, the toggle and share
-links, the sweep (pinned runs too) and the migration's round trip. `smoke_stack.py` opens a live run, sends a
+links, the sweep (pinned runs too) and the migration's round trip. `tests/test_steering_rules.py`: one test for each rule
+of spec 20 this package implements (R9, R10, R13, R15, R16). `smoke_stack.py` opens a live run, sends a
 sample, a batch and the end, and checks the key's refusals. The web mock exports a `liveRun` fixture.
 
 ### Deploy
