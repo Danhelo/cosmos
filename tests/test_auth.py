@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import re
 from datetime import timedelta
 from pathlib import Path
@@ -418,6 +419,11 @@ def test_report_routers_mounted_private_and_shared():
         assert name in ROUTERS and f"{name}:shared_router" in ROUTERS
         assert isinstance(module.router, APIRouter)
         assert module.shared_router.prefix == "/api/shared/{token}"
+    # every entry, `module` or `module:name`, names a router `_include` can mount
+    for entry in ROUTERS:
+        module_name, _, attribute = entry.partition(":")
+        module = importlib.import_module(f"cosmos.api.{module_name}")
+        assert isinstance(getattr(module, attribute or "router"), APIRouter), entry
 
 
 def test_spa_served_with_fallback(make_app, settings: Settings, tmp_path):
