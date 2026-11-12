@@ -609,7 +609,9 @@ runs, read through the review endpoints (§4.3). The auditor's own transcript is
 Judge audits keep their routes and their content (§3.3). What changes:
 
 - `/p/:project/review/:audit/:item` (the item frame) uses spec 14's review layout, as blind review does: no
-  sidebar, no side panel, no agents. Its transcript is spec 18's blind frame. Its header: the brand mark, `Judge audit · item {i} of {N}` (tabular), `Stop` (secondary).
+  sidebar, no side panel, no agents. Its transcript is spec 18's blind frame. Its header: the brand mark, `Judge audit · item {i} of {N}` (tabular), `Stop` (secondary), and under them one
+  muted line `Blind: the sample's name, condition, scores and notes are hidden until you stop.` (as today,
+  `.audit-item-note`).
   The question panel and the three buttons stay as today (`JudgeAuditPage.tsx:305-345`), restyled like the
   blind review's answer buttons (48px, `--r-6`).
 - `/p/:project/review/:audit` (the audit page) stays a reading page in the shell; the sidebar marks `Runs`.

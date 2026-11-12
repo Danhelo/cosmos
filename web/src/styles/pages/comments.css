@@ -565,6 +565,8 @@
 }
 .comment:hover .comment-more,
 .comment:focus-within .comment-more,
+.agent-turn:hover .comment-more,
+.agent-turn:focus-within .comment-more,
 .comment-more[open] {
   opacity: 1;
 }
@@ -660,6 +662,10 @@
   margin-left: auto;
   font-family: var(--mono);
   color: var(--fg-muted);
+}
+/* an answer's More menu sits after its token count */
+.agent-turn-tokens + .comment-more-wrap {
+  margin-left: 0;
 }
 .agent-turn-error {
   margin: 0;

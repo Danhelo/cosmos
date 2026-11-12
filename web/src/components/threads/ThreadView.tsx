@@ -285,7 +285,9 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
                 answer={answer}
                 project={project}
                 readOnly={readOnly}
+                link={answer ? commentLink(summary, key, answer.id) : undefined}
                 onChanged={reload}
+                onDeleted={() => reloadList.current?.()}
                 onCitation={onCitation}
                 onHighlight={draft && project ? () => setHighlight(draft) : undefined}
               />

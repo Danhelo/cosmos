@@ -6,10 +6,10 @@ import { formatDate, timeAgo } from "../../lib/format";
 import type { LiveSignal } from "../../lib/liveStream";
 import { useStream } from "../../lib/liveStream";
 import { parseMarkdown, type Block, type Citation, type Inline } from "../../lib/markdown";
-import { OPEN_MENTION, turnLine } from "../../lib/threads";
+import { canChangeComment, OPEN_MENTION, turnLine } from "../../lib/threads";
 import { tokenTotal } from "../../lib/trace";
-import { Avatar, Markdown, Satellite } from "../ui";
-import { Fold } from "./CommentItem";
+import { Avatar, Markdown, Satellite, type MenuEntry } from "../ui";
+import { CommentMore, Fold, useCommentActions } from "./CommentItem";
 import { Trace } from "./Trace";
 import { useProjectAgents } from "./store";
 
@@ -52,7 +52,11 @@ export interface TurnProps {
   answer: Comment | undefined;
   project: string | undefined;
   readOnly?: boolean;
+  /** The answer's own link (Copy link). */
+  link?: string;
   onChanged: () => void;
+  /** After the answer is deleted (the thread list's counts move too). */
+  onDeleted?: (id: number) => void;
   onCitation?: (c: Citation) => boolean;
   /** "Save as a highlight" for this answer, when the thread or the answer names messages. */
   onHighlight?: (answer: Comment) => void;
@@ -61,11 +65,12 @@ export interface TurnProps {
 /**
  * One mention of an agent, from the moment it is woken to its answer (docs/specs/15 §2.6): its head with the
  * satellite (the turn's one live indicator), the state line while there is no answer, the trace, the answer as
- * Markdown with a serif lead, and Stop, Ask again and Save as a highlight. While the mention is open it follows
+ * Markdown with a serif lead, Stop, Ask again and Save as a highlight, and the answer's "More" menu (Copy link,
+ * Delete…) for the agent's owner and admins. While the mention is open it follows
  * the `mention:<id>` stream: steps and the status apply as they arrive. On a share link (`readOnly`) it asks the
  * server nothing: the steps and the stream are members' endpoints, so the trace is its counted label.
  */
-export function AgentTurn({ state: given, answer, project, readOnly = false, onChanged, onCitation, onHighlight }: TurnProps) {
+export function AgentTurn({ state: given, answer, project, readOnly = false, link, onChanged, onDeleted, onCitation, onHighlight }: TurnProps) {
   const me = useMe();
   const agents = useProjectAgents(readOnly ? undefined : project);
   const [live, setLive] = useState<Partial<MentionState>>({});
@@ -186,6 +191,9 @@ export function AgentTurn({ state: given, answer, project, readOnly = false, onC
   const tokens = tokenTotal(facts.input_tokens, facts.output_tokens);
   const deleted = state.status === "answered" && state.answer_id !== null && !answer;
   const canHighlight = !readOnly && !!answer && !!onHighlight;
+  const actions = useCommentActions({ id: answer?.id ?? 0 }, onChanged, onDeleted);
+  // only those who may delete the answer get its menu: the agent's owner and admins
+  const more: MenuEntry[] = answer && !readOnly && canChangeComment(me, answer, project) ? [...(link ? [{ label: "Copy link", icon: "link" as const, onSelect: () => void actions.copy(link) }] : []), actions.deleteEntry] : [];
 
   return (
     <article className="agent-turn" aria-label={`${name}'s turn`} data-status={state.status}>
@@ -217,6 +225,14 @@ export function AgentTurn({ state: given, answer, project, readOnly = false, onC
         <p className="mention-state" role="status">
           {line.text}
           {line.muted ? <span className="mention-state-note"> {line.muted}</span> : null}
+          {state.status === "working" && state.progress_at ? (
+            <>
+              {" "}
+              <time className="mention-state-note" dateTime={state.progress_at} title={formatDate(state.progress_at)}>
+                {timeAgo(state.progress_at)}
+              </time>
+            </>
+          ) : null}
         </p>
       ) : null}
       {stepCount > 0 ? <Trace facts={facts} working={open} open={expanded} onToggle={readOnly ? undefined : toggle} steps={steps} error={stepsError} arrived={arrived} onCitation={onCitation} /> : null}
@@ -252,6 +268,7 @@ export function AgentTurn({ state: given, answer, project, readOnly = false, onC
             </>
           )}
           {!open && tokens !== null ? <span className="agent-turn-tokens num">{compactCount(tokens)} tokens</span> : null}
+          <CommentMore items={more} name={name} />
         </div>
       )}
       {error ? (

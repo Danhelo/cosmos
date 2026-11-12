@@ -1112,6 +1112,11 @@ a.outcome-count:hover {
 }
 
 /* ------------------------------------------------------------------ highlights in the side panel */
+/* "Highlights here" and its count */
+.sample-highlights-head {
+  display: flex;
+  align-items: center;
+}
 /* HighlightsBlock's list (Highlights here, and the rail's Notes) in the thread rows' language: no card, a
    hairline between items, the quote as a quiet quote with a 2px rule in its author's colour, the note in body
    text, small tags, the byline and place in 12px --fg-2, the actions as text buttons. The board's cards

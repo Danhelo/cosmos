@@ -2,7 +2,7 @@ import { Fragment, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, type CompareCell, type Comparison, type Regression, type RunSummary, type SampleCounts } from "../api";
 import { DebouncedInput } from "../components/DebouncedInput";
-import { HealthCounts, HealthIcon } from "../components/Health";
+import { HealthBadge, HealthCounts, HealthIcon } from "../components/Health";
 import { StarStrip } from "../components/Stars";
 import { Async } from "../components/States";
 import { ButtonLink, Callout, cx, EmptyState, PageHeader, useArrival } from "../components/ui";
@@ -13,6 +13,7 @@ import {
   cellHref,
   cellKey,
   comparisonTitle,
+  CONCLUSION_LABEL,
   conclusionLevel,
   deltaTone,
   formatDelta,
@@ -56,7 +57,9 @@ function RunCard({ run, side, auto }: { run: RunSummary | null; side: "base" | "
       <div className="versus-card versus-empty">
         <p className="versus-role">Base</p>
         <p className="versus-name">No baseline</p>
-        <p className="small muted">{auto ? "No comparable baseline" : "Pick a baseline"}</p>
+        <p className="small muted">
+          {auto ? "No earlier ready run on the default branch shares a scenario and condition with this run (and its name, when it has one). Pick a run above." : "Pick a run above."}
+        </p>
       </div>
     );
   }
@@ -79,6 +82,7 @@ function RunCard({ run, side, auto }: { run: RunSummary | null; side: "base" | "
       </p>
       {run.health ? (
         <div className="versus-health">
+          <HealthBadge level={run.health.level} />
           <StarStrip counts={run.health.samples} level={run.health.level} total />
           <HealthCounts counts={run.health.samples} />
         </div>
@@ -91,7 +95,9 @@ function Verdict({ cmp }: { cmp: Comparison }) {
   // no baseline is information, not a health level: the kit's info callout
   if (!cmp.base)
     return (
-      <Callout tone="info" role="status" title={comparisonTitle(cmp)} className="verdict verdict-none" />
+      <Callout tone="info" role="status" title={comparisonTitle(cmp)} className="verdict verdict-none">
+        <p className="verdict-sub small">Without a baseline the table shows the head run&apos;s values only.</p>
+      </Callout>
     );
   const level = conclusionLevel(cmp.conclusion);
   const fails = cmp.regressions.filter((r) => r.level === "fail").length;
@@ -101,6 +107,7 @@ function Verdict({ cmp }: { cmp: Comparison }) {
   return (
     <div className={`verdict verdict-${level}`} role="status">
       <HealthIcon level={level} size={16} />
+      <span className="verdict-word">{CONCLUSION_LABEL[cmp.conclusion]}</span>
       <div>
         <p className="verdict-title">{comparisonTitle(cmp)}</p>
         <p className="verdict-sub small">

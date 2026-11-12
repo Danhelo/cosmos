@@ -10,7 +10,7 @@ import { AccountWho, accountItems, THEME_OPTIONS, useTheme, Version } from "./Ac
 import { Bell } from "./Bell";
 import { useOpenFeedback } from "./Feedback";
 import { BrandMark } from "./BrandMark";
-import { PINNED_SHOWN, ProjectSwitcher, useActivePlace, type SidebarScope } from "./Sidebar";
+import { MockBadge, PINNED_SHOWN, ProjectSwitcher, useActivePlace, type SidebarScope } from "./Sidebar";
 import { Icon, Segmented, Sheet, type MenuItem } from "./ui";
 
 /** One item of the Menu sheet: a link, a link out (a new tab) or a button; choosing it closes the sheet. */
@@ -136,6 +136,7 @@ export function PhoneBar({ me, scope, shell }: { me: Me | undefined; scope: Side
     <header className="topbar topbar-phone">
       <Link to={project ? projectPath(project) : "/"} className="brand" aria-label="cosmos home">
         <BrandMark size={18} />
+        <MockBadge />
       </Link>
       {me && !pending ? <ProjectSwitcher project={project} variant="phone" /> : <span className="switcher-placeholder" aria-hidden="true" />}
       <span className="push" />

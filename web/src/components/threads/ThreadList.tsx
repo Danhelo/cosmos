@@ -3,10 +3,12 @@ import { useLocation } from "react-router-dom";
 import { api, type Comment, type ThreadPage, type ThreadSummary } from "../../api";
 import { useShare } from "../../hooks";
 import type { LiveSignal } from "../../lib/liveStream";
+import { branchHref } from "../../lib/links";
 import { useStream } from "../../lib/liveStream";
 import { knownProject, subscribeScope } from "../../lib/scope";
 import type { PanelScope, ThreadTarget, TranscriptFacts } from "../../lib/sidePanel";
 import { anchorLabel, asTarget, reduceRows, rowKey, sampleGroups, samplePlace, scopeKey, scopeQuery, threadKey, type RowChange } from "../../lib/threads";
+import { ScopedLink } from "../ScopedLink";
 import { Button, Callout, EmptyState, Skeleton } from "../ui";
 import { hasDraft, sharedComments, useDrafts } from "./store";
 import { ThreadRow } from "./ThreadRow";
@@ -207,7 +209,14 @@ function PanelThreadList({ scope, branch = null, transcript, after, onOpen, onRo
             {groups.elsewhere.map(([b, n], i) => (
               <Fragment key={b}>
                 {i ? ", " : ""}
-                {b} <span className="num">{n}</span>
+                {"sample" in scope ? (
+                  <ScopedLink to={branchHref(scope.sample, b)} className="mono">
+                    {b}
+                  </ScopedLink>
+                ) : (
+                  b
+                )}{" "}
+                <span className="num">{n}</span>
               </Fragment>
             ))}
           </p>

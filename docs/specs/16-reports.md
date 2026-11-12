@@ -1200,7 +1200,8 @@ run or study. The frame URL is fetched when the frame view mounts and never refr
 lives in the URL hash. The editor's draft lives in component state only. Nothing is kept in local storage.
 
 **Palette and keys.** `ReportPage` registers its actions with `usePaletteActions` (ids `report.*`): `Open in a
-new tab` and `Download` (HTML page), `Open the original` and `Download` (image), `Change in settings` (HTML page,
+new tab` and `Download` (HTML page), `Open the original` and `Download` (image), `Download` (a Markdown file's
+raw text; not a page), `Change in settings` (HTML page,
 project admins), `Comment on this block` and `Copy link to this block` (a block selected, may comment), `Add a
 page` (uploaders and admins), `Edit page` and `Delete page` (a page, as §2.6 allows). `StudyWriteup` registers
 the two block actions while it shows a document. None sets `overflow`. The `?` overlay gains the group

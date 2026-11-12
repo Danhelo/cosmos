@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AskConversation, AskSummary, Comment, LiveRead, MentionRow, MentionState, MentionSteps, ProjectAgent, ShellData, ThreadPage, ThreadState } from "../api";
 import { mockRequest } from "./server";
-import { tick } from "./threads";
+import { splitBlockTarget, tick } from "./threads";
 
 describe("mock threads (spec 15 §4.1)", () => {
   it("lists a sample's threads in the server's order, open by default, with counts", async () => {
@@ -157,5 +157,12 @@ describe("mock live stream (spec 15 §4.7)", () => {
     const thread = await mockRequest<LiveRead>("GET", "/api/live/thread/sample%3A101");
     expect(thread).toMatchObject({ stream: { kind: "thread", key: "sample:101" }, reset: false });
     await expect(mockRequest("GET", "/api/live/nope/1")).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("a block target id (the server's rpartition)", () => {
+  it("splits at the last #, so a document path may hold one", () => {
+    expect(splitBlockTarget("run:abc:notes#1.md#p-3")).toEqual(["run:abc:notes#1.md", "p-3"]);
+    expect(splitBlockTarget("study:st4dy7ab:writeup.md#h-2")).toEqual(["study:st4dy7ab:writeup.md", "h-2"]);
   });
 });
