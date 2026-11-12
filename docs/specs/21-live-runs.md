@@ -1,0 +1,245 @@
+# 21 Live runs
+
+Status: proposed 2026-11-12 · Depends on: [20](20-live-steering-security.md) (rules), [03](03-inspect-ingest.md)
+(parser and adapters), spec 15 of the redesign (the live stream: `live_events`, `/api/live`, `useLive`),
+spec 18 of the redesign (run and sample pages) · Migration: `0032_live_runs`
+
+## Goal
+
+A run appears in cosmos when it starts, with a link printed in the terminal. Its samples fill in as they
+start and finish, and a running sample's transcript, branches and interventions appear a few seconds after
+they happen. When the run ends, the normal upload replaces everything live with the parsed files. A run that
+never streams works exactly as today.
+
+One rule shapes the whole spec: **live data is provisional, the finished upload is the record.**
+
+## 1. What you see
+
+Built on the redesign's pages; nothing here adds a page or a navigation entry.
+
+- **Terminal**: `cosmos: live at https://…/runs/<slug>` once, when the run starts.
+- **Home**: live runs head the "latest runs" list, each with its star strip and a count ("7 of 36").
+- **Runs list**: status mark "running" in aurora teal. The star strip shows samples not started as dim
+  outlines, running in teal, finished in their health colour.
+- **Run page**: the constellation fills in the same three states. The counted header reads "12 of 18
+  samples" while the total is known and "12 samples" while it is not. Numbers change in place, never count
+  up. Results, health and the baseline line show "after the run" until it is `ready`.
+- **Sample page**: messages are appended whole, in order. At the bottom of the transcript the page follows;
+  scrolled up, nothing moves and a "12 new" marker sits at the bottom edge. The branch line gains a node
+  when the auditor forks; interventions appear in place; the Timeline tab's lanes extend. Scores, the Diff
+  and Exposure tabs read "after the sample ends". Details (side panel) shows elapsed time, tokens so far
+  and whose turn it is.
+- **Threads**: while a sample is live, threads attach to the sample or the run. Message and range anchors
+  open when the run is `ready` (provisional message rows are rebuilt on every parse, so an anchor to one
+  could be lost; see §5.4).
+- **Stalled and partial**: a run whose stream went quiet shows "stalled" and keeps what arrived, marked
+  "partial: this run did not finish uploading".
+- **Motion**: a new star fades in once (the brief's arrival rule). The run's teal mark is the page's one
+  live indicator. Everything stops under reduced motion and the state still changes.
+
+## 2. The sender: an Inspect hook
+
+Lives in the `inspect` extra of `cosmos-evals` (`src/cosmos/inspect_plugin/`, registered under the
+`inspect_ai` entry point group). It imports `inspect_ai` and the CLI's modules only (`httpx`, `cosmos.scan`),
+never a server dependency. `tests/test_distribution.py` covers it.
+
+- **Switch**: active only with `COSMOS_STREAM=1`, `COSMOS_URL` and a token (`COSMOS_TOKEN`, or the stored
+  login). Otherwise `enabled()` is false and Inspect never calls it (rule R16).
+- **Calls used** (present in inspect-ai 0.3.263 and 0.3.286): `on_run_start`, `on_task_start`,
+  `on_sample_start`, `on_sample_event`, `on_sample_end`, `on_task_end`, `on_run_end`.
+- **One live run for one invocation.** The first process opens the live run and exports `COSMOS_LIVE_RUN`
+  (the slug) and `COSMOS_RUN_KEY`. A process that finds them set joins that run. ma-auto-evals'
+  `experiments/run.py` passes its environment to its per-condition subprocesses already, so the parent only
+  has to open the run before it spawns: a helper `cosmos live open --manifest manifest.json` prints the two
+  variables, and `experiments/run.py` calls it through `subprocess` when `COSMOS_STREAM=1` (ma-auto-evals
+  still imports nothing from cosmos).
+- **Never in the way.** `on_sample_event` only puts the event on a bounded queue (10,000 events or 64 MB).
+  A background task sends a batch every 2 seconds or 500 events. When the queue is full, cosmos is down,
+  or a request takes longer than 10 seconds, that sample's stream is dropped with one warning line; the
+  eval continues and the sample is complete after the final upload. No retry storm: 3 tries with backoff,
+  then the run's stream is off until the next sample.
+- **Messages once.** A model event repeats the whole conversation in its input. The sender keeps the ids
+  of messages it has sent for the sample and replaces those in later events with `{"$ref": id}`.
+  Attachments are sent once the same way.
+- **Scan first.** Each event's JSON text is scanned (`cosmos.scan.scan_text`) before it is queued; a hit
+  ends that sample's stream (R9).
+- **End.** `on_run_end` posts the end state. `cosmos upload` (or the upload action) then sends the files
+  with `manifest.live_run = <slug>`, and the same run moves on to `queued`.
+
+## 3. Contract
+
+### 3.1 Database (`0032_live_runs`)
+
+- `run_status` gains `running` (before `uploading`).
+- `runs.live` jsonb null: `{opened_at, ended_at, end_state, last_event_at, samples_total, client:
+  {inspect, plugin}, stream: on|off|stalled, steer: {…}}` (`steer` is filled by spec 22).
+- `runs.partial` boolean default false: set when a stalled live run is closed without an upload.
+- `run_keys(id, run_id → runs ON DELETE CASCADE, prefix, key_hash, created_at, expires_at)`.
+- `live_samples(id, run_id → runs ON DELETE CASCADE, eval_path text, task text, sample_id text, epoch int,
+  state enum live_sample_state (running, done, error, dropped), started_at, ended_at, last_seq bigint,
+  bytes bigint, parsed_seq bigint, sample_fk → samples null ON DELETE SET NULL)`, unique `(run_id,
+  eval_path, sample_id, epoch)`.
+- `run_events(live_sample_id → live_samples ON DELETE CASCADE, seq bigint, data bytea)` primary key
+  `(live_sample_id, seq)`: one row per batch, `data` the gzip NDJSON as received. Deleted when the run's
+  final parse commits.
+- `samples.live_state` enum null (`running`, `done`, `error`): NULL once parsed from files.
+- Downgrade: runs that are `running` become `failed` with an error saying why; the tables and columns go.
+
+### 3.2 API
+
+| Method + path | Who | Body or query | Response |
+| --- | --- | --- | --- |
+| POST `/api/live-runs` | an upload caller (token, session, CI OIDC) with the uploader role | `{manifest, client: {inspect, plugin}, samples_total?}` | 201 `{run_slug, url, run_key}`; 403 without the role; 409 `{detail}` when live runs are off; 422 a manifest that fails the secret scan |
+| POST `/api/live-runs/{slug}/samples` | the run key | `[{eval_path, task, sample_id, epoch, state, error?}]` | 204 |
+| POST `/api/live-runs/{slug}/events` | the run key | gzip NDJSON, one object per line: `{sample: [eval_path, sample_id, epoch], seq, event}`; `Content-Length` ≤ 4 MB | 200 `{accepted, duplicate}`; 413 over a cap (the body says which); 422 `{detail}` on a secret pattern (the pattern's label only); 409 the run is not `running` |
+| POST `/api/live-runs/{slug}/end` | the run key | `{state: finished or cancelled or error}` | 200 `{status}` |
+| POST `/api/uploads` | as today | `manifest.live_run` may name a `running` run of the same project opened by the same user | the upload continues that run (status `uploading`), not a new one |
+| GET `/api/samples/{id}/branches/{key}/messages` | as today | new `after=<seq>` | the messages with a sequence greater than `after` |
+| GET `/api/runs`, `/api/runs/{slug}`, `/api/samples/{id}` | as today | | new fields: run `live` (without `steer` secrets; none exist), `partial`; sample `live_state` |
+
+- Rate limit: the live-run endpoints are counted per run key (their own bucket, `COSMOS_LIVE_RATE_PER_MINUTE`,
+  default 120), not toward the user's limit.
+- `seq` is the sender's, per sample, starting at 1. A batch whose `seq` exists is counted as `duplicate`
+  and ignored, so a retried request is safe.
+- Share-link and agent or OAuth callers get 404 for a `running` run and its samples (R15), unless the
+  project setting `live.visible_to_agents` is on.
+
+### 3.3 Live stream events (through spec 15's `cosmos.live.emit`)
+
+| Event | Data | Scopes |
+| --- | --- | --- |
+| `run_live` | `{run, status, counts: {total, running, done, error}}` | project, run |
+| `sample_live` | `{sample, live_state, message_seq, branches, interventions}` (ids and counts only) | run, sample |
+
+The pump sends no transcript text. The page reacts by fetching `messages?after=`.
+
+### 3.4 Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_LIVE_RUNS` | `true` | Site switch for this spec's endpoints |
+| `COSMOS_LIVE_MAX_SAMPLE_MB` | `64` | Stored event bytes per sample before its stream is dropped |
+| `COSMOS_LIVE_MAX_RUN_MB` | `1024` | The same per run |
+| `COSMOS_LIVE_STALL_MINUTES` | `30` | Quiet time after which a `running` run shows as stalled |
+| `COSMOS_LIVE_KEEP_DAYS` | `7` | A stalled run with no upload is closed as partial; after this many more days its events are deleted and only the parsed rows stay |
+| `COSMOS_LIVE_PARSE_SECONDS` | `3` | Least time between two provisional parses of one sample |
+| `COSMOS_LIVE_RATE_PER_MINUTE` | `120` | Requests per run key |
+
+Client: `COSMOS_STREAM`, `COSMOS_LIVE_RUN`, `COSMOS_RUN_KEY` (set by the plugin for its children).
+Spec 15 owns `COSMOS_LIVE` (the SSE switch); this spec does not reuse that name.
+
+## 4. CLI
+
+- `cosmos live open --manifest PATH [--samples-total N]`: opens a live run and prints two `export` lines.
+  For runners that spawn subprocesses.
+- `cosmos live end [--state …]`: for a wrapper that opened the run itself.
+- `cosmos upload` reads `COSMOS_LIVE_RUN` (or `--live-run SLUG`) and sets `manifest.live_run`.
+- `cosmos doctor` reports whether the plugin is installed and what would switch it on.
+
+## 5. Behaviour
+
+### 5.1 Provisional parse
+
+A job `live_parse(live_sample_id)` is queued when a batch lands and no such job is queued or ran in the
+last `COSMOS_LIVE_PARSE_SECONDS`. The worker:
+
+1. reads the sample's batches in order, resolves `$ref`s, and validates each event with Inspect's event
+   types; an event that does not validate is skipped with a warning (the parser rule: never raise);
+2. builds an `EvalSample` from them: `events` as received; `messages` from the newest completed model
+   event of the run's default conversation (its input plus its output); `store` by applying the store
+   events' changes in order; `scores`, `output` and `error` empty until the sample ends;
+3. calls `parse_sample` with the eval header that `on_task_start` sent, and the adapters as they are;
+4. replaces that one sample's rows (`load_sample`, a new function beside `load_run` that shares its row
+   builders), sets `samples.live_state`, and emits `sample_live`.
+
+Adapters must cope with a sample that has no final store or scores. Where one cannot tell yet (Orbit's
+channel posts come from the final store; orbit_audit's finished-branch event has not arrived), it returns
+what the events show and nothing else. `ParsedSample` gains `provisional: bool`; panels that need the end
+of the sample are omitted while it is true.
+
+### 5.2 The end of a run
+
+`end` sets `live.end_state`. The upload that follows adopts the run. The parse job runs `load_run` as
+today, which replaces every sample row, then deletes the run's `run_events` and `live_samples` and clears
+`samples.live_state`. Comments, tags and highlights on a sample survive because `load_run` keeps the
+sample row of the same `(scenario, condition, epoch, sample_id)`.
+
+### 5.3 Stalls and crashes
+
+The worker's hourly sweep marks a `running` run stalled after `COSMOS_LIVE_STALL_MINUTES` without a batch
+or an `end`. A stalled run that gets an upload continues normally. After `COSMOS_LIVE_KEEP_DAYS` without
+one it becomes `ready` with `partial = true` and a health notice, its provisional rows kept, its events
+deleted. A pinned run keeps its events until unpinned.
+
+### 5.4 Threads while live
+
+Sample and run threads work from the first event. Message-level and range anchors are refused (409, "after
+the sample ends") while `samples.live_state` is set, and the web app does not offer them. Reason: a
+provisional parse rebuilds message rows, and their sequence numbers may differ from the final parse's
+(for example when a rollback reorders branches).
+
+## 6. Security
+
+Implements rules R9 (scan on both sides, per batch), R10 (run key: `cosk_<prefix8>_<secret32>`, hash
+stored, pattern added to `scan.py`, never logged, dies at `end` plus 24 hours), R13 (caps), R15 (members
+only) and R16 (off unless switched on) of spec 20. Also:
+
+- The run key authorises exactly one run. `eval_path` goes through `check_path` as upload paths do.
+- Event JSON is data. It is parsed with Inspect's types and rendered as transcript text is today: as text.
+- Stored batches count toward the project's quota while they exist.
+- A batch for a run that is not `running` is refused, so a key cannot rewrite a finished run.
+- The `manifest.live_run` adoption checks project and user, so one person cannot attach files to another's
+  live run.
+
+## 7. Web
+
+- `web/src/lib/live.ts` (spec 15) gains the two event kinds; `lib/liveRun.ts` (new, pure) merges them into
+  loaded run and sample data and decides follow or hold for the transcript (tested in `liveRun.test.ts`).
+- Run page, sample page, runs list and Home read `live`, `partial` and `live_state`. The status mark and
+  sample star get the `running` and `not-started` variants (kit: `RunStatusBadge`, the star component of
+  spec 18). Tokens: aurora teal only; no new colours.
+- The mock gets one scripted live run that advances on a timer in `server.ts`.
+- Class names that the browser checks rely on are listed in the build PR; the contrast check covers the
+  new states in both themes at 1280 and 390.
+
+## 8. Tests
+
+- `tests/test_live_runs.py`: open, samples, events (order, duplicates, caps, secret hit, wrong key, ended
+  run), end, adoption by upload, the provisional parse on the `rollback` and `schedule` fixtures cut at
+  several points (every prefix parses without raising and never shows a later message), stall and partial,
+  the rules of §6.
+- `tests/test_inspect_plugin.py`: a scripted `mockllm` eval with the hook pointed at the test server:
+  events arrive, the eval's result is identical with the server down, the queue cap drops the stream and
+  not the eval, a planted fake key never leaves.
+- `scripts/smoke_stack.py`: the new endpoints against the SPEC shapes. `scripts/browser_check.cjs`: the
+  mock live run on the run and sample pages, reduced motion, follow and hold.
+- A fixture `tests/fixtures/live`: the event batches of one `release_pressure` l1 sample, recorded with
+  the plugin in an ma-auto-evals checkout (its README gives the command).
+
+## 9. Work packages
+
+| # | Package | Depends on | Size |
+| --- | --- | --- | --- |
+| 21-A | Migration, live-run endpoints, run key, caps, scan | spec 15-B (the `emit` helper) | M |
+| 21-B | Provisional parse: sample builder, `load_sample`, adapters' provisional mode, sweep | 21-A | L |
+| 21-C | The Inspect plugin, `cosmos live`, upload adoption, doctor | 21-A | M |
+| 21-D | Web: states, follow and hold, mock, checks | 21-A, redesign spec 18 | M |
+| 21-E | ma-auto-evals: `experiments/run.py` opens the live run for its subprocesses; docs | 21-C | S |
+
+## 10. Deploy notes
+
+Migration `0032`. New variables in `config.py`, `deploy/.env.example`, the compose `environment:` list,
+`docs/self-hosting.md` and `docs/deploy-helos.md`. The proxy must pass request bodies up to 4 MB on
+`/api/live-runs/`. No reindex.
+
+## 11. Out of scope
+
+Requests to a running program (22), launching (23), watches (24), streaming from CI (works once the GitHub
+App's OIDC upload is set up; nothing more is needed here), a `cosmos://` log directory.
+
+## 12. Open questions
+
+1. Message anchors while live (§5.4): hold them back, as specified, or anchor by Inspect's message id and
+   prove with a test that the final parse keeps them? Proposed: hold back first, lift in a follow-up.
+2. Should the plugin also stream when only `cosmos upload` credentials are stored and `COSMOS_STREAM` is
+   unset? Proposed: no (R16).

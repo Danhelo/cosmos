@@ -1,0 +1,214 @@
+# 20 Live runs and steering: overview, permissions and threat model
+
+Status: proposed 2026-11-12 · Depends on: nothing (it is rules, not code) · Migration: none
+
+Specs 21 to 25 make cosmos two-way: a run is visible while it runs (21), people can talk to the L2 auditor
+and control a run (22), launch new runs from cosmos (23), keep hypotheses and watches (24), and fork a
+transcript or sit in the auditor's seat (25). This spec holds what all five share: the words, who may do
+what, the threats and the rules that answer them. A spec in this group may not weaken a rule here; a
+reviewer checks each of them against the "Rules" section.
+
+## Why this needs its own spec
+
+Until now cosmos only received files. The worst a break-in could do was read transcripts. After 22 and 23,
+something typed into a web page can change what a program does on a researcher's machine, with the
+researcher's API keys and money. Three facts make that sharper than it sounds:
+
+1. **A note to the L2 auditor is close to shell access.** L2 has `run_python` and `write_scenario`
+   (`experiments/l2/tools.py` in ma-auto-evals): it writes and runs code on the machine the audit runs on.
+   Whoever may write to L2 can ask it to. So the permission to steer is granted like access to that machine,
+   not like the permission to comment.
+2. **Uploaded content is attacker-controlled text.** Transcripts are model output; manifests are uploaded
+   JSON. Today cosmos turns a manifest's `argv` into the "Reproduce" command for a person to read
+   (`src/cosmos/reproduce.py`). If a runner executed such a line, an uploader could run commands on a
+   teammate's machine. Nothing a runner executes may be built from uploaded text.
+3. **Agents read transcripts.** A project agent that reads a transcript can be told by that transcript to
+   act. If an agent could steer or launch, a target model's output would be one hop from spending money.
+
+## Words
+
+- **Live run**: a run cosmos knows about before its files are uploaded. Its status is `running`.
+- **The stream** (up): events a running eval sends to cosmos (21).
+- **Request** (down): one typed message from a person to a running program: a note, a control, an answer,
+  a launch. Requests are the only thing that travels down (22, 23).
+- **Owner**: the person whose token opened the live run or registered the runner. Their keys pay.
+- **Steward**: a person the owner named, when the run started, as allowed to steer it.
+- **Runner**: `cosmos runner`, a process a researcher starts in their checkout that takes launch requests (23).
+- **The auditor**: the L1 or L2 auditor of the run. Never called an agent in the UI: "agent" already means
+  the models in a transcript, project agents and connected apps (the redesign brief keeps these apart).
+
+## Who may do what
+
+| Action | Viewer | Uploader | Project admin | Steward of that run | Owner |
+| --- | --- | --- | --- | --- | --- |
+| See a live run | yes | yes | yes | yes | yes |
+| Comment on it (sample-level threads while live) | yes | yes | yes | yes | yes |
+| Open a live run, send its events | no | yes | yes | n/a | yes |
+| Stop a run (graceful) | no | no | yes | yes | yes |
+| Send a note, answer the auditor, pause, raise budget | no | no | no | yes | yes |
+| Ask a runner to launch | no | yes (waits for the runner's owner) | yes (waits) | n/a | yes (runs within the local caps) |
+| Approve someone else's launch request | no | no | no | no | yes |
+
+- A project admin can stop, because stopping only costs the owner the rest of the run. An admin cannot
+  steer or launch on someone else's keys.
+- Stewards are named by the owner on the machine, when the run starts (`COSMOS_STEER_STEWARDS`, or the
+  runner's config). They cannot be added from the web. An empty list means the owner alone.
+- Share links, OAuth apps (MCP), agent tokens and API tokens can never send a request. Requests need a
+  signed-in browser session of a person.
+
+## Threats and the rules that answer them
+
+| # | Threat | Rule |
+| --- | --- | --- |
+| T1 | A stolen session or a compromised cosmos server sends requests | R1, R2, R3, R4 |
+| T2 | A transcript or an upload instructs an agent, which then steers or launches | R5 |
+| T3 | An uploaded manifest or a web form smuggles a command to a runner | R6, R7 |
+| T4 | A teammate with comment rights reaches code execution through L2 | R2, R8 |
+| T5 | Secrets leave the machine in live events before any whole-file scan | R9 |
+| T6 | A leaked upload token reads another run's notes or injects events | R10 |
+| T7 | Steering silently changes results that are later read as untouched | R11, R12 |
+| T8 | Floods: events that fill the disk, notes that burn budget | R13 |
+| T9 | A note written at 10:00 lands at 15:00 in a different situation | R14 |
+| T10 | A live run leaks through a share link, the MCP server or the SSE stream | R15 |
+| T11 | Installing the plugin turns streaming or steering on by accident | R16 |
+
+## Rules
+
+**R1 Requests are typed.** A request is one of a fixed list of kinds with a schema (22 §4, 23 §4). No kind
+carries code, a shell line, a path outside the run folder, an environment variable or a URL to fetch. Free
+text exists only in `note`, `answer` and a recipe parameter declared as text, and is capped (2,000
+characters).
+
+**R2 The machine decides.** What a run or a runner accepts is declared locally when it starts: the kinds,
+the stewards, the caps (budget, launches a day, notes an hour). Cosmos stores a copy to show and to refuse
+early, but the program checks every request against its own copy and refuses what does not fit. Nothing
+sent from cosmos can widen it.
+
+**R3 Caps are enforced in code, not in prompts.** A note is advice to the auditor. The brief's
+`allowed_changes`, the budget ledger and the tool refusals stay exactly as they are; a note cannot raise a
+budget, add an allowed change or switch a tool on. Raising the budget is its own request kind, bounded by a
+local maximum.
+
+**R4 Spending other people's money needs their yes.** A launch asked by anyone but the runner's owner waits
+for the owner. The runner can also be started with `--confirm terminal`, where every launch waits for a
+keypress on the machine: the setting for anyone who does not want to trust the server at all.
+
+**R5 People send requests; agents propose.** The request endpoints accept a session cookie only, with the
+same-origin check cosmos already applies to cookie writes (`auth.check_same_origin`). A project agent or a
+connected app may post a *proposal* (a draft request shown in a thread). It becomes a request only when a
+person with the right to send it presses the button, and the dialog shows the exact text and cost that will
+be sent. The MCP server gets no steering or launch tool.
+
+**R6 Runners run recipes, never commands.** A recipe is a named argv template in a file committed to the
+researcher's repository (`cosmos-runner.toml`). A request names a recipe and gives values for its declared
+parameters. Each value is checked against its declared type (an enum, an integer range, a pattern-limited
+word, capped text) and substituted as one argv element. There is no shell. `reproduce.py` stays what it
+is: text for a person to read and copy.
+
+**R7 Runners run the code that is checked out.** By default a launch runs the runner's current `HEAD` and
+refuses a dirty tree. A request may name a commit only when the runner's config allows it, and only a
+commit that is an ancestor of a configured remote branch (default `origin/main`), run in a fresh git
+worktree. A runner never fetches a ref it is told to, and never applies a patch.
+
+**R8 Steering is granted like machine access.** The permission to send notes is the owner's and the
+stewards', named on the machine (R2). The UI says so where stewards are shown: "can direct the auditor,
+which runs code on <owner>'s machine".
+
+**R9 Both sides scan every batch.** The plugin scans each event before it leaves; the server scans each
+batch it receives (`cosmos.scan`, the same patterns as uploads). A hit drops the batch, ends that sample's
+stream, and names the file and the pattern, never the match. Notes, answers and recipe text parameters are
+scanned the same way in the browser's request and again on the machine. The whole-file scan of the final
+upload is unchanged.
+
+**R10 A live run has its own key.** Opening a live run returns a run key (`cosk_…`) that can append events
+to that run and read that run's requests, nothing else, and stops working when the run ends. An upload
+token alone cannot read requests. The key is added to `scan.py`, is never logged, and lives only in the
+environment of the run's processes. Runners have their own token kind (`cosr_…`), bound to one user and
+one project, revocable in the web app.
+
+**R11 Everything a person sends becomes evidence.** A request that is applied is written into the run's own
+Inspect log by the program that applied it (who, when, kind, text), so the record survives without cosmos.
+Cosmos shows it in the transcript with the person's name.
+
+**R12 Steered is a visible fact.** A run that applied any request other than `stop` carries a `steered`
+mark with a count, shown wherever the run or its study is listed and in every table that counts its
+samples. Filters default to showing the mark, never to hiding it. A person who steered an audit, or opened
+it while it was live, is not blind to its claims: blind review records that, and reviewer accuracy leaves
+their answers on that study out (spec 12's q₀ and q₁ count only blind answers).
+
+**R13 Everything has a ceiling.** Events: bytes per sample and per run, counted against the project quota
+while live. Notes: per run per hour, and each note's model call is charged to the same budget ledger.
+Launches: per runner per day, and a cost ceiling per launch, both local. Watches: per person. The numbers
+are in the specs and all are configurable down.
+
+**R14 Requests expire and say where they are.** Each request has a state the sender can see: queued,
+delivered to the machine, applied (with the step it was read at), refused (with the reason), expired. A
+request not delivered within its lifetime (default 15 minutes; launches 24 hours) expires and is never
+applied late. Delivery is idempotent by request id.
+
+**R15 Live is members-only.** A live run is not reachable through share links (they start working when the
+run is `ready`), and its provisional data is not served to OAuth apps or agent tokens until then, unless
+the project admin turns `live for agents` on. `/api/live` takes only a session (spec 15). Requests are
+never part of any shared or agent-visible payload.
+
+**R16 Off until switched on, twice.** Streaming needs `COSMOS_STREAM=1` on the machine. Steering needs
+`COSMOS_STEER=1` on the machine *and* the project setting `steering.enabled` (default off). Launching
+needs a runner someone started *and* `launches.enabled` (default off). A site admin can switch each off for
+the whole server (`COSMOS_LIVE_RUNS`, `COSMOS_STEERING`, `COSMOS_LAUNCHES`). A run that did not opt in
+shows "watch only" where the composer would be.
+
+## What is deliberately not protected
+
+- The owner against themselves: a note they write is applied.
+- A steward who turns hostile: R8 says what a steward is. Stopping the process ends it.
+- A compromised machine: cosmos cannot help there.
+- A compromised server reading live events: the same exposure as uploads have today.
+- A compromised server *sending* requests is bounded, not prevented: by R1 (typed), R2 and R3 (local caps),
+  R6 and R7 (recipes on checked-out code), and for launches by R4's terminal confirmation. The honest
+  summary for a self-hoster: steering trusts the cosmos server about as much as it trusts the stewards.
+
+## Fit with the redesign (specs 14 to 19)
+
+The redesign's rules apply to every page in specs 21 to 25. The points that need care:
+
+1. **Fewer controls.** No new page-level buttons. Steering lives in the thread composer of a live run and
+   in the command palette ("Stop this run", "Raise the budget", "Re-run with a change"). A launch is a
+   palette action and one item in the overflow menu.
+2. **Talking to the auditor must not look like commenting.** The composer has two destinations, chosen by
+   a segmented control above the text: "Thread" (default) and "To the auditor". The second frames the
+   composer in the auditor's violet, names who runs the audit and what is left of the budget, and carries
+   one fixed line: "Recorded in the run. May change its results." It never sends on Enter alone
+   (⌘/Ctrl+Enter). `@` does not address the auditor.
+3. **Cosmos never writes sentences.** Live status is counts and marks. The auditor's replies and questions
+   are authored text: serif, with its byline. A person's note in the transcript carries their name.
+   Request states are fixed labels ("delivered", "read at step 14", "expired").
+4. **Honest latency.** The auditor may be inside a 20-minute experiment. A note shows its state (R14) until
+   it is read; nothing animates while it waits; no "typing" indicator exists because none would be true.
+5. **One live indicator.** A live run's teal mark is the page's one moving thing. An auditor waiting for an
+   answer is shown by the Inbox count and a notice-coloured row, not by motion.
+6. **Human first.** R12's blind-review consequence is stated before a person opens a live audit they have
+   been asked to review blind: a dialog with "Review first" and "Open anyway".
+7. **Nothing optimistic.** A control is enabled only when the machine is connected and accepts that kind.
+   Otherwise it is absent and Details says why ("watch only", "runner offline since 14:02").
+8. **Money is shown as the ledger's numbers** in every confirmation: spent, budget, the request's ceiling.
+9. **Phone.** Watching and notes work at 390 px. Launch dialogs work but default to "ask me on the machine"
+   when the runner is in terminal-confirm mode.
+10. **Mock mode and share links** show live pages read-only with a scripted run; no composer.
+
+## Acceptance for the group
+
+- Each of specs 21 to 25 has a "Security" section that names the rules it implements, and a test for each.
+- A test suite `tests/test_steering_rules.py` holds one test per rule that is checkable on the server (R1,
+  R5, R9, R10, R13, R14, R15, R16), and the plugin's and runner's tests hold the rest (R2, R3, R4, R6, R7).
+- `scripts/smoke_stack.py` proves that every request endpoint refuses an API token, an agent token, an
+  OAuth token and a share token.
+
+## Open questions
+
+1. Should a project admin be able to see the text of notes on a run they do not steward? Proposed: yes.
+   Notes are part of the run's record (R11), and the record is the project's.
+2. Should requests be signed by the sender's browser (a passkey) so that a compromised server cannot forge
+   them? Proposed: not now. It is the one measure that would remove the server from the trust base, and it
+   can be added to the request schema later without changing the rest.
+3. Stewards from the web: is naming them only on the machine too strict for a team that shares one audit
+   box? Proposed: keep it strict for the first release and revisit with use.

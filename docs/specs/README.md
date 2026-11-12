@@ -36,6 +36,22 @@ cosmos started as the team's place to share ma-auto-evals runs. Three things cha
 These change three decisions in `docs/design.md` (audience, login, privacy). The amendment is listed at the end
 of design.md and takes effect when this PR is approved.
 
+## Decisions taken on 2026-11-12 (specs 20 to 25)
+
+Asked for by Daniel in the thread "Plan live run streaming to Cosmos": runs visible while they run, and
+cosmos two-way, so researchers can steer an L2 audit, launch alternate hypotheses and fork runs. He agreed
+to the feature set and asked for the security to be worked through first; spec 20 is that.
+
+| Topic | Decision | Spec |
+| --- | --- | --- |
+| The record | Live data is provisional; the finished upload stays the record | [21](21-live-runs.md) |
+| Direction down | cosmos carries typed requests; the program on the researcher's machine decides | [20](20-live-steering-security.md) |
+| Who may steer | The run's owner and the stewards the owner names on the machine; never agents, apps or tokens | [20](20-live-steering-security.md), [22](22-steering.md) |
+| Launching | Recipes committed to the repository, typed parameters, no shell; other people's launches wait for the runner's owner | [23](23-runner-launches.md) |
+| Evidence | Every applied request is written into the run's own log; a steered run is marked everywhere | [20](20-live-steering-security.md) |
+| Pages | Built on the redesign (specs 14 to 19) only; one shared live stream with agent traces (spec 15) | [21](21-live-runs.md) |
+| Forking mid-sample, the auditor's seat | Outline only until agreed in ma-auto-evals | [25](25-forks-auditor-seat.md) |
+
 ## Decisions taken on 2026-11-06 (specs 11 to 13)
 
 Informed by Shi, Christ et al., "Towards Human-AI Complementarity for AI Safety" (arXiv 2610.24969), which found
@@ -71,6 +87,15 @@ that showing raters the AI's answer made them catch fewer of its mistakes. The w
 | 11 | [L2 studies](11-l2-studies.md) | Per-target results, factor grids and chance checks for ma-auto-evals L2 experiments |
 | 12 | [L2 review](12-l2-review.md) | Study page, L2's claims with citations and a recount, opt-in blind review, judge audits, "Not right" on proposals |
 | 13 | [Tags](13-tags.md) | Tags on runs, samples, branches and messages, tag filters, and L2's annotations imported |
+| 20 | [Live and steering: rules](20-live-steering-security.md) | Permissions, threat model and the sixteen rules that specs 21 to 25 must keep |
+| 21 | [Live runs](21-live-runs.md) | A run shows while it runs: an Inspect hook streams events, a provisional parse, live pages |
+| 22 | [Steering](22-steering.md) | Notes to the L2 auditor, questions from it, pause, stop and budget, all recorded in the run |
+| 23 | [Runner and launches](23-runner-launches.md) | `cosmos runner`: re-run with a change, follow-up audits and re-judging, from recipes on the researcher's machine |
+| 24 | [Hypotheses and watches](24-hypotheses-watches.md) | Hypotheses with the runs and claims that test them, predictions before results; watches on live runs |
+| 25 | [Forks and the auditor's seat](25-forks-auditor-seat.md) | Outline: branch a finished transcript from a chosen point; a person as the L1 auditor |
+
+14 to 19 are the "night sky" redesign (shell and Home, threads and agent traces, reports, study and review,
+run and sample pages, motion). They are written on the redesign branch and land with it.
 
 ## Build order
 
@@ -125,6 +150,11 @@ renumber its migration (and `down_revision`) before merging.
 | `0021_tags` | 13 |
 | `0022_judge_audits` | 12, R10 |
 | `0023_highlight_rejections` | 12, R12 |
+| `0024` to `0031` | 14 to 17 (the redesign; its specs name them) |
+| `0032_live_runs` | 21 |
+| `0033_run_requests` | 22 |
+| `0034_runners` | 23 |
+| `0035_hypotheses`, `0036_watches` | 24 |
 
 `0005` to `0017` are final; `0018` to `0023` are reserved, in build order. Each revision's `down_revision` is the one above it: `0005` to `0017` are
 merged, one unbroken chain (`0007_github_app` revises `0006`, `0008_oauth_mcp` revises `0007`,
@@ -132,6 +162,18 @@ merged, one unbroken chain (`0007_github_app` revises `0006`, `0008_oauth_mcp` r
 `0014`, `0016_agents` revises `0015` and `0017_highlight_message_author` revises `0016`). Spec 10 was renumbered from `0014` and 08a from `0015` when they
 merged; `0015` went to the retry delay of jobs that the cross-feature review added, and 05 was renumbered to
 `0016` when it merged (its branch used `0012`).
+
+### Specs 20 to 25
+
+```
+redesign 15 (live stream) ──> 21 live runs ──> 22 steering ──┐
+                                   │                          ├──> 24 hypotheses and watches
+                                   └──────────> 23 runner ────┘         25 (after agreement in ma-auto-evals)
+```
+
+20 is rules and is read with each of the others. 21's server and plugin packages can be built on `main`;
+every page waits for the redesign branch. 22 and 23 are independent of each other. 22-C, 23-D and 25 change
+ma-auto-evals and need its maintainers.
 
 ## Rules for whoever builds these
 
