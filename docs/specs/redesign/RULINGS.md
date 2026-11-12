@@ -1,0 +1,152 @@
+# Rulings across specs 14 to 19
+
+Decisions by the design owner where two specs disagreed or left a question open. A ruling wins over any spec
+text. Each spec is edited to agree; this file stays as the record until the build ends.
+
+## Who owns what (the owner's definition wins; the others follow it word for word)
+
+| Thing | Owner | Others |
+|---|---|---|
+| Shell, routes, sidebar, palette, action registry, side panel frame, `web/src/lib/sidePanel.ts` (`usePanel`, `openPanel`) | 14 | 15 to 18 call it exactly as 14 §5.5 writes it |
+| Threads, the Markdown parser and `<Markdown>`, citation chips, agent step events, the live feed (`cosmos.live`, `/api/live`, the web client `web/src/lib/liveStream.ts`), Ask, Agents page | 15 | |
+| Reports shelf (`ReportsShelf`, prop `density`), images, frames, write-up page, report docs, pages, block anchors | 16 | 14 and 18 place the shelf; they write `ReportsShelf density="cards" limit={n}` |
+| The veil (`studies.has_seen`, `study_reveals`, the `Veil` component), claims, blind review, `--side-a` / `--side-b`, `cosmos.quotes` | 17 | 14, 16, 18 ask the veil; they never decide it |
+| Run, sample, list pages, `StarStrip`, the constellation grid | 18 | |
+| Motion and type tokens, shared keyframes and utility classes, `BrandMark`, `Satellite`, `EmptyState` drawings, `useArrival`, `useSlidingMarker`, `switchTheme`, the reduced-motion check | 19 | every spec uses 19's names |
+
+Names settled:
+- The component is `ReportsShelf` with `density` (`"cards"` or `"list"`) and `limit`. Not `ReportShelf`, not `variant`.
+- The panel hook lives in `web/src/lib/sidePanel.ts`. `usePanel` takes a `hold?: ReactNode` field (17 needs it):
+  when set it replaces the Threads and Ask content and removes the palette's Ask row for that page.
+  `openPanel(tab, target?, opts?)`: `target` is a Details section id or a thread key; 18 uses that, not
+  separate `section` and `thread` arguments.
+- The live feed's web client is 15's `web/src/lib/liveStream.ts`. 19's `useLiveSlot` (the one-live-thing rule)
+  stays in `web/src/lib/live.ts`, as 15 and 19 both already write.
+- The sidebar's sliding marker is `.nav-marker` (the element is in 14's shell.css; the hook is 19's).
+- The glow token is `--glow-star`. Panel slide is `--dur-180`.
+- Spec 18's file is `18-run-sample-pages.md`.
+- `cosmos.quotes` is created once, by package 17-B's author, with the interface of 17 §4.4 and 16's detection
+  rules folded in; 16 imports it.
+
+## The veil (human first)
+
+One rule everywhere: **before a person has seen a study's conclusions, Cosmos does not show them; one press
+shows them, and that press is recorded.** A person has "seen" a study when they have answered every claim
+blind, or pressed a reveal. `study_reveals` records it per person and study, with a `via` column
+(`answered`, `chose`, and room for later causes such as opening a live audit) so features built later can
+record a reveal for their own reasons.
+
+- Veiled until seen: claim outcomes (the auditor's verdict, the recount, teammates' answers), the Write-up
+  tab and write-up page, report views of the study's audit run (HTML reports, figures, Markdown), and on any
+  shelf the facts that give results away (cards show kind, title and author only; figure thumbnails are a
+  fixed glyph).
+- Not veiled: the Brief, Search, Ledger and Transcript tabs, the audit run's own page and its file list (names
+  only), experiment runs and their samples. These are the raw record. 17 lists this under "Known and accepted".
+- Home keeps both doors. "Review them blind" is the primary button. "Read the write-up" is second and opens the
+  write-up page, which shows the veil in place: the fixed line "Shows the auditor's conclusions", the button
+  "Show the write-up" and the link "Review them blind first". After seen, Home's first door reads "See the
+  claims".
+- The veil is one component (17's `Veil`, label passed in) and one server rule (`studies.has_seen`). The server
+  enforces it: no response sends veiled facts to a member who has not seen the study. Share links follow 16's
+  reach rule and are never veiled (a share link is a deliberate showing).
+- Threads and Ask on a study are held (14's `hold`) until seen. Agents stay out of blind review entirely.
+
+## Open questions settled
+
+- Sidebar shows Studies always, also for a project with none (the list page has an empty state). Navigation
+  does not change shape between projects.
+- Sample stars: a clean sample is starlight (the neutral star colour), not green. Notice is amber, dirty is
+  red. Not started is a dim outline; running is aurora teal (for live runs, later). The sky reads as white stars
+  with the few that need a look in colour. Counted labels ("11 clean") are plain text in `--fg-2`; green stays
+  for explicit marks (checked, supported, applied).
+- Run aside thread card: the newest open thread that mentions the viewer if there is one, else the newest open
+  thread.
+- "Open in a new tab" on a framed report keeps the 8-hour frame URL (16's default).
+- Pages are edited in place with a version number and no history, for now.
+- Private Ask conversations are kept until the person deletes them. Project admins see nothing of a private
+  ask beyond what 15 already shows the agent's owner.
+- The veil's server names are 17's: whatever 17 §4 calls the function (`studies.has_seen`) and the flag on
+  API shapes (`seen`). 15's `veiled_claims` and any other spelling change to 17's.
+- Dark `--agent-1` moves away from aurora teal (19's parity pass picks the hue; AA holds).
+
+## Schema and shared files
+
+- The migration chain is linear: 0024 (14), 0025 to 0027 (15), 0028 to 0030 (16), 0031 (17). One build
+  package, `00-schema`, writes `src/cosmos/models.py` and all eight migrations from the specs, with the
+  migration test passing, before any backend package starts. No other package edits `models.py` or adds a
+  migration. Each spec's own schema package shrinks to nothing or to its non-schema files.
+- Live runs and steering (cosmos PR #18) take 0032 and up.
+- Files many packages add to (`web/src/api.ts`, `web/src/mock/server.ts`, `web/src/App.tsx`,
+  `web/src/styles/index.css`, `web/src/styles/tokens.css`, `web/src/components/ui/index.ts`,
+  `src/cosmos/api/app.py`, `docs/SPEC.md`, the browser check scripts, `CHANGELOG.md`): the build plan gives
+  each a single owner per wave, or a scaffold package that lands the shared lines first. A spec's package list
+  names its hunks in those files; it does not claim the file.
+
+## Room for features built later (from the brief's "Live runs" section)
+
+- 15: the thread composer takes its destination as a prop (today always the thread). Stream kinds for
+  `cosmos.live.emit` are an open set; the write path accepts writer-sent sequence numbers so a retried batch
+  is safe; payloads are opaque JSON; the secret scan runs on every batch; SSE only says a stream moved.
+- 14: the palette's action registry and the overflow menu accept actions registered by any feature; status
+  rows in lists take extra marks after the status (a later "steered · n").
+- 17: the study page's tab list is data (a later "Hypotheses" tab after Claims); reveals carry `via`.
+- 18: run status and sample stars allow not started, running and done; counted headers read correctly while a
+  run is in progress ("12 of 18 samples").
+- Project settings sections are a list a later feature can add to ("Runners").
+
+## Second round (after the first integration pass)
+
+- The veil's server function is exactly 17's: `has_seen(db, user_id, study)`. 15 and 16 use that argument
+  order. Nothing is named `veiled_claims`.
+- 15 §5.3 and §5.4 follow 14 §5.5 (scope, context, targets, threadsLead, threadsAfter, transcript, hold;
+  positional `openPanel`; `takeAsk`). No `PanelSubject`, no `subject`, no `components/threads/AgentsBlock.tsx`.
+  14's `usePanel` code block shows every field its prose names, `hold` included.
+- Markdown renderer: 15 offers `parseMarkdown` and `renderBlocks` with the overrides `renderText`,
+  `renderLink` and `renderImage`, which 16 uses. The `spans` option, the `span` node and `renderSpan` are
+  removed from 15 (nobody uses them).
+- Home after seen: "See the claims" is the primary button and "Read the write-up" stays second. Before seen,
+  "Review them blind" is primary. One primary button on the card at any time. 14 and 17 write it so.
+- Sample page: "Highlights here" sits under the thread list through 14's `threadsAfter`. It is not in Details.
+  18 follows.
+- Satellite sizes are 19's: 20 beside a turn, 28 in a list row (Home's Agents block), 40 on a card or page.
+- Overflow menus: every page that has a ⋯ menu (16, 17, 18) renders 14's `usePageOverflowActions()` after its
+  own items.
+- A study's Threads and Ask before seen show 17's `Veil` through 14's `hold`, and nothing of 15's mounts.
+  15's "Agents are off until you see the verdicts" empty state is dropped. The blind review page has no panel.
+- Audit run files: 17-H stands. For a member who has not seen the study the server refuses the content of the
+  audit run's result files (claims.json, review.json, the write-up, figures, reports) and keeps the raw record
+  open (.eval logs, manifest.json, brief, launches, proposed, ledger, decisions). 16's veil on the kinds it
+  owns uses the same rule and the same 409 shape. The Findings block of a study's audit run page shows the
+  `Veil` until seen (18).
+- Brief tab: open, except the sections that state conclusions ("The auditor's conclusions", "Review of the
+  audit"), which 17 veils.
+- Pages on a study are veiled until seen (16's reading stands). Pages on a run are not.
+- MCP tools stay outside the veil (17's decision 11): the veil protects a person's own reading in the app.
+  Listed under "Known and accepted"; the owner can change it.
+- Check scripts and contract docs are edited in one order, at the end, by one package after another:
+  19-D (the context and reduced-motion harness), 14-F, 18-J, 15-L, 16-K, 17-F, 19-E. A page package never
+  edits `scripts/browser_check.cjs`, `scripts/browser_checks/*.cjs`, `scripts/smoke_stack.py`, `docs/SPEC.md`
+  or `CHANGELOG.md`; it lists what its checks package must change. Each web package still runs the existing
+  checks it can and says which ones it knowingly breaks until its checks package lands.
+- Names that the steering specs (20 to 26, PR #18) point at: the focused page layout is 14's "review layout"
+  (`shellLayout === "review"`), account settings sections are a list in 14, the composer destination prop is
+  15's `ComposerDestination`, the drawn check is 19's `.check-draw` (M15).
+
+## Third round: last fixes (builders follow these where a spec still says otherwise)
+
+- Findings of a study's audit run are veiled on the server too. `run_detail` sends `findings: []` for a
+  study's audit run to a member for whom `has_seen` is false (package 17-H), and 14's find endpoint leaves
+  the findings of such runs out of its results for that member (package 14-A; until 17-A lands it uses the
+  same interim rule as `HomeStudy.seen`).
+- A document key's access check is `cosmos.reports.access.reaches_doc(db, caller, doc_key) -> bool` (package
+  16-L). 16's `GET /api/comments?doc=` and 15's `GET /api/threads?doc=` both call it; 15-B imports it inside
+  the doc branch so it can land first, and its doc-scope tests skip until 16-E lands.
+- 16 §2.3: the veil covers report views of any audit run of the study, not only the current one (as 16 §2.8
+  and 17 §4.1 say).
+- 14 §4.2: the current audit run is `studies.current_audit`, spec 16 §4.10.
+- 18 §12: the two "asks of 14" are met (`openPanel("details", "run-findings")` and `transcript`); ignore them.
+- `web/src/styles/ui/overlay.css` is edited by 14-K and then 15-A only. `web/src/App.tsx` rows: 14-B first,
+  then 15-I, 16-F and 17-D. `web/src/pages/DevKitPage.tsx`: 19-B first, then 14-K, then 15-A, 17-E and 18-I
+  each in its own section, in any order.
+- The thread card on the run page uses `turnSatellite(live[0].status)` from 15's `lib/agents.ts` (it has a
+  mention status, not an agent activity).
