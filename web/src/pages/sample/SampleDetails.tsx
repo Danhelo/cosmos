@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import type { Message, SampleDetail } from "../../api";
 import { AgentDot } from "../../components/AgentDot";
 import { AuthorLegend } from "../../components/AuthorLegend";
-import { Counts } from "../../components/Badges";
+import { Counts, StatusDot } from "../../components/Badges";
 import { Details, Facts } from "../../components/panel/Details";
 import { Badge, DisclosureIcon } from "../../components/ui";
 import { adapterBadges, adapterLabel, metricGroups } from "../../lib/adapters";
@@ -17,7 +17,6 @@ import type { DetailsSection } from "../../lib/sidePanel";
 import { HealthBody } from "./HealthBlock";
 import { HighlightsBlock, type HighlightsBlockProps } from "./Highlights";
 import { MetricsBody, PanelBody, StoreBody } from "./SideBlocks";
-import { StatusDot } from "./SideRail";
 
 /** The branch being read: what the branch path over the transcript says of it (phones leave that out). */
 export interface BranchFacts {

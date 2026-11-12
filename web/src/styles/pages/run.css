@@ -270,6 +270,20 @@ a.run-count {
 .run-tab-panel {
   min-width: 0;
 }
+/* a share link's comments: under the tab panel, at the reading width, headed like the aside's sections */
+.run-comments {
+  max-width: 760px;
+  margin-top: var(--s-48);
+}
+.run-comments .thread-list-title {
+  margin-bottom: var(--s-4);
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
 .tab-empty {
   margin: var(--s-12) 0;
 }

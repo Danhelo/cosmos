@@ -11,13 +11,6 @@ export const rangeTarget = (sampleId: number, branch: string, range: MessageRang
 /** A comment thread of the transcript's panel. */
 export type Thread = { type: "sample" } | { type: "branch" } | { type: "message"; seq: number } | ({ type: "range" } & MessageRange);
 
-const threadKey = (thread: Thread) =>
-  thread.type === "message" ? `message ${thread.seq}` : thread.type === "range" ? `range ${thread.from}-${thread.to}` : thread.type;
-
-export function sameThread(a: Thread | null, b: Thread | null): boolean {
-  return a !== null && b !== null && threadKey(a) === threadKey(b);
-}
-
 export function threadTarget(thread: Thread, sampleId: number, branch: string): Pick<Comment, "target_type" | "target_id"> {
   if (thread.type === "sample") return { target_type: "sample", target_id: sampleTarget(sampleId) };
   if (thread.type === "branch") return { target_type: "branch", target_id: branchTarget(sampleId, branch) };
@@ -83,28 +76,6 @@ export function threadCount(threads: BranchThreads): number {
   for (const list of threads.messages.values()) n += list.length;
   for (const thread of threads.ranges.values()) n += thread.comments.length;
   return n;
-}
-
-/** The ranges of this branch's messages with unposted text in `drafts` (keyed by comment target id). */
-export function draftRanges(drafts: Record<string, string>, sampleId: number, branch: string): MessageRange[] {
-  const prefix = `${branchTarget(sampleId, branch)}:`;
-  const ranges: MessageRange[] = [];
-  for (const [id, body] of Object.entries(drafts)) {
-    const range = body && id.startsWith(prefix) ? parseRangeId(id.slice(prefix.length)) : null;
-    if (range) ranges.push(range);
-  }
-  return ranges;
-}
-
-/** The seqs of this branch's messages with unposted text in `drafts` (keyed by comment target id). */
-export function draftSeqs(drafts: Record<string, string>, sampleId: number, branch: string): number[] {
-  const prefix = `${branchTarget(sampleId, branch)}:`;
-  const seqs: number[] = [];
-  for (const [id, body] of Object.entries(drafts)) {
-    const seq = id.slice(prefix.length);
-    if (body && id.startsWith(prefix) && /^\d+$/.test(seq)) seqs.push(Number(seq));
-  }
-  return seqs;
 }
 
 const VIEW_NAMES: Record<MessageKind, string> = { channel: "channel posts", chat: "model chat", agent: "an agent's conversation" };

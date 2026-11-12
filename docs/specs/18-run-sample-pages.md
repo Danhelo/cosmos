@@ -518,12 +518,15 @@ inline:
 - the aside (wide) or the sections after the tab panel (narrow and phone): Needs a look, Findings, **Made by
   this run** only when the link has `include_files` (spec 16's same `ReportsShelf density="cards"
   heading="Made by this run" limit={3}` with the link's `/s/{token}` URLs, under spec 16's reach rule; share
-  links are never veiled), then, only when the link includes comments, spec 15's read-only list
-  `<ThreadList readOnly scope={{run: slug}} />` (`components/threads/ThreadList.tsx`, 15 §2.14: it renders
-  `section.thread-list.is-readonly` with `aria-label="Comments"`, the `h2` "Comments" and
-  `section.thread-view.is-readonly` items, from `GET /api/shared/{token}/comments`; no composer, no avatars),
-  placed here by this spec; then **Details** (`div.details-run`): the five Details sections above as closed
+  links are never veiled), then **Details** (`div.details-run`): the five Details sections above as closed
   disclosures with the same ids, so `#run-warnings` and `#finding-<i>` open their disclosure in place;
+- only when the link includes comments, spec 15's read-only list `<ThreadList readOnly scope={{run: slug}} />`
+  (`components/threads/ThreadList.tsx`, 15 §2.14: it renders `section.thread-list.is-readonly` with
+  `aria-label="Comments"`, the `h2` "Comments" and `section.thread-view.is-readonly` items, from
+  `GET /api/shared/{token}/comments`; no composer, no avatars) in the main column, placed here by this spec:
+  under the tab panel (whichever tab is shown) on wide screens and after the aside's sections on narrow ones
+  and phones, at the reading width (`div.run-comments`, at most 760px), its heading drawn like the aside's
+  headings (`.aside-title`), so a long thread never stretches the narrow aside;
 - no newest thread card. Until spec 15's list lands, today's `Comments` with `readOnly` stands in its place
   (package 18-K swaps it).
 
@@ -1114,7 +1117,7 @@ inbox is spec 14's.
 | Readout at rest, ops | `Ops: ◉ a rejected op · ● applied only · dim none · caption: applied / rejected` |
 | Grid caption (hidden) | `<n> samples by <rows> and <columns>. Arrow keys move between samples; Enter opens one.` |
 | Pick bar | `Tick two samples to compare (1 of 2)`, `Compare`, `Cancel` |
-| Aside headings | `Needs a look`, `Health rules`, `Finding · from the run's files`, `Findings · <n> · from the run's files`, `Made by this run` (spec 16), `Comments` (share links, spec 15's list) |
+| Aside headings | `Needs a look`, `Health rules`, `Finding · from the run's files`, `Findings · <n> · from the run's files`, `Made by this run` (spec 16), `Comments` (share links, spec 15's list; drawn under the tab panel) |
 | Study door | `<study name>`, `Review them blind` |
 | Needs a look | `<n> sample(s)`, `<n> warning(s)`, `parse warnings`, `+<n>`, `Show fewer`, `Step through ›`, `Show them`, `Show <n> more`, `Ignored by rules: …`, `Nothing flagged`, `Checked: errors, limits, incomplete scores, parse warnings, rejected and off-seat ops.` |
 | Findings overflow | `+<n> more in Details`, `more`, `less` |

@@ -7,9 +7,6 @@ import { Tabs, tabId } from "../../components/ui";
 import type { RailTab } from "./rail";
 import { SampleDetails, type SampleDetailsInput } from "./SampleDetails";
 
-// moved to components/Badges.tsx; kept here for the files that still import it from the rail
-export { StatusDot } from "../../components/Badges";
-
 /** Details: `sampleDetails`' sections, as the side panel shows them. `onLeave` closes the sheet it is in before
  * one of its links shows something on the page. */
 export function DetailsPanel(props: SampleDetailsInput) {

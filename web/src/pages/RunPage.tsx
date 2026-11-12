@@ -7,6 +7,7 @@ import { ScopedLink } from "../components/ScopedLink";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { LevelStar } from "../components/Stars";
 import { Async, ErrorBox } from "../components/States";
+import { ThreadList } from "../components/threads/ThreadList";
 import { AddTagDialog, TargetTags, useTags } from "../components/Tags";
 import { Veil } from "../components/Veil";
 import { useProjectTags } from "../components/Highlights";
@@ -195,6 +196,15 @@ function RunPanel({ run, details }: { run: RunDetail; details: ReturnType<typeof
     details,
   });
   return null;
+}
+
+/** A share link's comments (spec 15's read-only list), under the tab panel at the reading width. */
+function SharedComments({ run }: { run: RunDetail }) {
+  return (
+    <div className="run-comments">
+      <ThreadList readOnly scope={{ run: run.slug }} />
+    </div>
+  );
 }
 
 /** The run's tags in Details › Run: removable chips, or `None`. */
@@ -472,6 +482,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const aside = (part: "all" | "look" | "rest", flow = false) => (
     <RunAside run={run} part={part} flow={flow} studies={audit ? studies.data : null} findings={findings} veil={veil} rulesHref={rulesHref} details={share ? details : undefined} />
   );
+  const comments = share?.info.include_comments ? <SharedComments run={run} /> : null;
   const panelId = "run-tab";
   return (
     <>
@@ -550,55 +561,60 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
         ) : null}
       </div>
       <div className="run-layout">
-        <section className="run-main" aria-label="Samples, results, interventions and files">
-          <div className="run-tab-panel" role="tabpanel" id={`${panelId}-${tab}`} aria-labelledby={tabId(panelId, tab)}>
-            {tab === "samples" ? (
-              <>
-                {ready ? (
-                  project.loading && !project.data ? (
-                    <GridSkeleton />
-                  ) : tag && tagged.error ? (
-                    <ErrorBox error={tagged.error} onRetry={tagged.reload} />
-                  ) : tag && !tagged.data ? (
-                    <GridSkeleton />
-                  ) : !run.samples.length ? (
-                    <EmptyState drawing="first" title="No samples in this run" />
-                  ) : tag && !samples.length ? (
-                    <p className="muted small tab-empty">
-                      No sample carries the tag <span className="mono">{tag}</span>.{" "}
-                      <button type="button" className="link-button" onClick={() => setParam("tag", null)}>
-                        Show every sample
-                      </button>
-                    </p>
-                  ) : narrowed && !samples.length ? (
-                    <p className="muted small tab-empty">
-                      No samples in <span className="mono">{narrowLabel}</span>.{" "}
-                      <button type="button" className="link-button" onClick={widen}>
-                        Show every sample
-                      </button>
-                    </p>
+        <div className="run-main">
+          <section className="run-tab-section" aria-label="Samples, results, interventions and files">
+            <div className="run-tab-panel" role="tabpanel" id={`${panelId}-${tab}`} aria-labelledby={tabId(panelId, tab)}>
+              {tab === "samples" ? (
+                <>
+                  {ready ? (
+                    project.loading && !project.data ? (
+                      <GridSkeleton />
+                    ) : tag && tagged.error ? (
+                      <ErrorBox error={tagged.error} onRetry={tagged.reload} />
+                    ) : tag && !tagged.data ? (
+                      <GridSkeleton />
+                    ) : !run.samples.length ? (
+                      <EmptyState drawing="first" title="No samples in this run" />
+                    ) : tag && !samples.length ? (
+                      <p className="muted small tab-empty">
+                        No sample carries the tag <span className="mono">{tag}</span>.{" "}
+                        <button type="button" className="link-button" onClick={() => setParam("tag", null)}>
+                          Show every sample
+                        </button>
+                      </p>
+                    ) : narrowed && !samples.length ? (
+                      <p className="muted small tab-empty">
+                        No samples in <span className="mono">{narrowLabel}</span>.{" "}
+                        <button type="button" className="link-button" onClick={widen}>
+                          Show every sample
+                        </button>
+                      </p>
+                    ) : (
+                      <StarGrid key={run.slug} samples={samples} layout={run.layout} grid={grid} choice={choice} level={level} narrowed={Boolean(narrowed)} pick={pick} colour={colour} scored={scored} tag={tag && tagged.data ? tag : null} selected={selected} arrival={arrival} onReadout={readout.onReadout} />
+                    )
                   ) : (
-                    <StarGrid key={run.slug} samples={samples} layout={run.layout} grid={grid} choice={choice} level={level} narrowed={Boolean(narrowed)} pick={pick} colour={colour} scored={scored} tag={tag && tagged.data ? tag : null} selected={selected} arrival={arrival} onReadout={readout.onReadout} />
-                  )
-                ) : (
-                  <p className="muted small tab-empty">
-                    {run.status === "failed" ? "No samples: the run could not be parsed. The uploaded files are kept." : stalled ? "No samples: the upload never finished." : "Samples appear once parsing finishes."}
-                  </p>
-                )}
-                {ready && factors.length ? <FactorNote factors={factors} /> : null}
-              </>
-            ) : tab === "results" ? (
-              <ResultsTab run={run} />
-            ) : tab === "interventions" ? (
-              <RunInterventions run={run} />
-            ) : (
-              <Files run={run} />
-            )}
-          </div>
-        </section>
+                    <p className="muted small tab-empty">
+                      {run.status === "failed" ? "No samples: the run could not be parsed. The uploaded files are kept." : stalled ? "No samples: the upload never finished." : "Samples appear once parsing finishes."}
+                    </p>
+                  )}
+                  {ready && factors.length ? <FactorNote factors={factors} /> : null}
+                </>
+              ) : tab === "results" ? (
+                <ResultsTab run={run} />
+              ) : tab === "interventions" ? (
+                <RunInterventions run={run} />
+              ) : (
+                <Files run={run} />
+              )}
+            </div>
+          </section>
+          {/* a share link's comments: under the tab panel (wide), after the aside's sections (narrower) */}
+          {wide ? comments : null}
+        </div>
         {wide ? aside("all") : null}
       </div>
       {!wide ? (phone && !share ? aside("rest") : share ? aside("all", !phone) : null) : null}
+      {!wide ? comments : null}
     </>
   );
 }

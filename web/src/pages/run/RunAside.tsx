@@ -1,14 +1,14 @@
 // The run page's aside (docs/specs/18 §2.1, "Aside"): the study door, Needs a look, the run's findings (spec 17's
 // Veil in their place on a study's audit run until seen), the reports it made (spec 16's shelf) and the newest
-// thread. On a share link, which has no side panel, it also holds the link's comments and the Details sections
-// as closed disclosures. Wide screens draw it beside the tab panel; narrow ones above the tab row, its sections
-// side by side when there is room; phones split it around the tab panel (`part`).
+// thread. On a share link, which has no side panel, it also holds the Details sections as closed disclosures
+// (the link's comments go under the tab panel, RunPage's `SharedComments`). Wide screens draw it beside the tab
+// panel; narrow ones above the tab row, its sections side by side when there is room; phones split it around the
+// tab panel (`part`).
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type Finding, type RunDetail, type StudySummary, type ThreadSummary } from "../../api";
 import { Details } from "../../components/panel/Details";
 import { ReportsShelf, useReportsShelf } from "../../components/reports/ReportsShelf";
-import { ThreadList } from "../../components/threads/ThreadList";
 import { Avatar, cx, Satellite, usePhone } from "../../components/ui";
 import { useAsync, useShare } from "../../hooks";
 import { turnSatellite } from "../../lib/agents";
@@ -189,7 +189,6 @@ export function RunAside({ run, part, studies, findings, veil, rulesHref, detail
     rest && findings !== "wait" ? <RunFindings key="findings" run={run} veil={findings === "veiled" ? veil : null} /> : null,
     rest && ready && (!share || share.info.include_files) ? <RunShelf key="shelf" run={run} /> : null,
     rest && !share ? <ThreadCard key="thread" slug={run.slug} /> : null,
-    rest && share?.info.include_comments ? <ThreadList key="comments" readOnly scope={{ run: run.slug }} /> : null,
     rest && details?.length ? (
       <div key="details" className="details-run">
         <Details sections={details} />
