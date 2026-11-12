@@ -235,8 +235,15 @@ class Sender:
                     kept.append(item)
             self._items = kept
             if announce and not self.off:
+                # a `running` still queued is not sent now: the log's header it may carry goes with the drop
+                headers = {
+                    item.name: item.body["eval"]
+                    for item in kept
+                    if isinstance(item, State) and item.name in names and "eval" in item.body
+                }
                 for name in names:
-                    self._items.append(State(name, _state(name, "dropped")))
+                    extra = {"eval": headers[name]} if name in headers else {}
+                    self._items.append(State(name, _state(name, "dropped", **extra)))
         for name in names:
             if self.on_drop is not None:
                 self.on_drop(name)

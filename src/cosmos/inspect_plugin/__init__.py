@@ -62,6 +62,9 @@ class CosmosLive(Hooks):
     async def on_sample_start(self, data: Any) -> None:
         await _live().on_sample_start(data)
 
+    async def on_sample_attempt_start(self, data: Any) -> None:
+        await _live().on_sample_attempt_start(data)
+
     async def on_sample_event(self, data: Any) -> None:
         await _live().on_sample_event(data)
 

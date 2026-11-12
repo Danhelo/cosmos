@@ -437,6 +437,22 @@ class Live:
             self._queue(self.sender, sample, event)
 
     @_guarded
+    async def on_sample_attempt_start(self, data: Any) -> None:
+        """A sample tried again (`retry_on_error`) keeps its uuid, and its log holds the last try only. The
+        server keeps every event it got, so the stream cannot become that log: it ends here, and the upload
+        carries the sample."""
+        attempt = getattr(data, "attempt", 1)
+        sample = self.samples.get(str(getattr(data, "sample_id", "")))
+        if self.sender is None or sample is None or sample.dropped or not isinstance(attempt, int) or attempt < 2:
+            return
+        self.sender.drop(
+            [sample.name],
+            "retry",
+            f"{where(sample.name)} is tried again (retry_on_error); its live stream ends here, the eval goes on "
+            "and the upload will carry the try that counts",
+        )
+
+    @_guarded
     async def on_sample_event(self, data: Any) -> None:
         sender = self.sender
         if sender is None or sender.off:

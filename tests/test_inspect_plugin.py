@@ -487,6 +487,41 @@ def test_a_stuck_or_failing_server_costs_the_eval_one_bounded_wait_at_its_end(
     assert KEY not in capfd.readouterr().err
 
 
+def test_a_retried_sample_drops_its_stream_and_the_others_match_their_log(
+    fake: FakeCosmos, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`retry_on_error`: Inspect keeps the sample's uuid and logs only the last try, which the stream cannot
+    show without the failed try's events (the server keeps every seq), so the retried sample's stream ends."""
+    tries: dict[str, int] = {}
+
+    @solver
+    def flaky() -> Solver:
+        async def solve(state: TaskState, generate: Generate) -> TaskState:
+            tries[str(state.sample_id)] = tries.get(str(state.sample_id), 0) + 1
+            transcript().info({"try": tries[str(state.sample_id)]})
+            if state.sample_id == "again" and tries["again"] == 1:
+                raise RuntimeError("the first try fails")
+            return state
+
+        return solve
+
+    stream_to(monkeypatch, fake.url)
+    task = Task(name="retry", dataset=[Sample(id="again", input="x"), Sample(id="once", input="y")], solver=[flaky()])
+    [log] = eval(
+        task, model="mockllm/model", log_dir=str(tmp_path), display="none", max_samples=1, retry_on_error=1
+    )
+    assert log.status == "success" and tries == {"again": 2, "once": 1}
+    states = {(s["sample_id"], s["state"]) for s in fake.samples}
+    # `running` may not have left yet when the drop came: the drop is what the server hears then
+    assert states - {("again", "running")} == {("again", "dropped"), ("once", "running"), ("once", "done")}
+    logged = logged_events(log.location)
+    assert_same_events(unpacked(fake.by_sample()[("once", 1)]), logged[("once", 1)])
+    headers = [s for s in fake.samples if "eval" in s]
+    assert len(headers) == 1 and headers[0]["eval"]["task"] == "retry"  # the log's header, whatever was sent
+    [warning] = cosmos_lines(capfd.readouterr().err)
+    assert "again" in warning and "tried again" in warning
+
+
 def test_a_run_that_is_no_longer_running_ends_the_whole_stream(
     fake: FakeCosmos, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:

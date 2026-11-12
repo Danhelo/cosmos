@@ -4306,6 +4306,9 @@ the same uuid and the same JSON (Inspect 0.3.263 to 0.3.286 hand each model even
 An event that changed under the same uuid is sent again with a new `seq`: the later one is the event. On the
 wire a tool event follows the `span_end` of its own span (the hook sees it when it completes, the log keeps it
 where it began). `on_sample_end` sends `done` or `error` (with the error's message when it is not secret-like).
+A sample tried again (`retry_on_error`; `on_sample_attempt_start` with `attempt` 2 or more) keeps its uuid and
+its log holds only the last try, which the stream cannot become (the server keeps every `seq` it got): its
+stream is dropped (announced `dropped`, one warning line) and the upload carries it.
 
 **The sender.** A daemon thread with a blocking `httpx.Client` (not an asyncio task: Inspect may run several
 event loops over a process's life, and ma-auto-evals runs one condition per process), fed by a bounded queue
