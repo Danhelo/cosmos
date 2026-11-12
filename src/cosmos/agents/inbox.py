@@ -135,7 +135,8 @@ def take(
     db: Session, settings: Settings, agent: Agent, *, after: int | None = None, limit: int = 50
 ) -> list[dict[str, Any]]:
     """The agent's open mentions, oldest first (after the mention id `after`); pending ones are marked
-    delivered (commits). Overdue ones expire first; those whose comment or run is gone are dropped."""
+    delivered (commits). Overdue ones expire first; those whose comment or run is gone are dropped; those on
+    a live run agents do not see yet wait (`mentions.held_run`)."""
     mentions.expire_overdue(db, settings, agent.id)
     query = (
         select(Mention)
@@ -153,6 +154,8 @@ def take(
         if (why := gone(db, mention)) is not None:
             mention.status, mention.note = "expired", f"not answered: {why}"
             continue
+        if mentions.held_run(db, mention.comment) is not None:
+            continue  # on a live run agents do not see yet: handed out once it is ready (R15)
         items.append(item_json(db, settings, mention))
         if mention.status == "pending":
             mention.status, mention.delivered_at = "delivered", now

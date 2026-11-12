@@ -29,8 +29,8 @@ from sqlalchemy.orm import Session
 
 from cosmos.auth import TOKEN_ALPHABET, hash_token, utcnow
 from cosmos.config import Settings
-from cosmos.health import refresh_run_health
 from cosmos.github_app.installations import ci_link, repo_ci
+from cosmos.health import refresh_run_health
 from cosmos.models import LiveSample, Project, Run, RunEvent, RunKey, Sample, User
 from cosmos.projects import Caller, has_role, project_roles
 
@@ -222,6 +222,9 @@ def close_partial(db: Session, run: Run, now: datetime | None = None) -> None:
     expire_keys(db, run.id, now)
     if not run.pinned:
         _delete_events(db, run.id)
+    from cosmos.agents.mentions import release_held  # the agents import much of the server
+
+    release_held(db, run)  # mentions held while it was live (R15) go out now
     announce(db, "run_live", run=run)
 
 

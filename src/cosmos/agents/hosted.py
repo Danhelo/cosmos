@@ -37,7 +37,7 @@ from fastapi import HTTPException
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from cosmos.agents import inbox, prompt
+from cosmos.agents import inbox, mentions, prompt
 from cosmos.agents.service import (
     OPEN_STATUSES,
     AgentAuth,
@@ -431,6 +431,8 @@ def answer(
         return "skipped"
     if (why := inbox.gone(db, mention)) is not None:  # what its writer deleted never goes to the provider
         return _expire(db, mention_id, f"not answered: {why}")
+    if mentions.held_run(db, mention.comment) is not None:
+        return "skipped"  # a live run agents do not see yet: queued again when it is ready (R15)
     agent = mention.agent
     key = db.get(AgentKey, agent.id)
     if key is None:

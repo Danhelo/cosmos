@@ -42,7 +42,7 @@ from cosmos.agents.service import OPEN_STATUSES, SYSTEM_VIA, agent_settings, fin
 from cosmos.config import Settings
 from cosmos.models import Agent, AgentProgress, Comment, Mention, Run, User
 from cosmos.notifications import is_ci_user
-from cosmos.projects import project_roles, project_settings
+from cosmos.projects import live_until_ready, project_roles, project_settings
 
 log = logging.getLogger(__name__)
 
@@ -238,15 +238,50 @@ def open_mentions(db: Session, agent_id: int) -> int:
     )
 
 
+def held_run(db: Session, comment: Comment) -> Run | None:
+    """The live run the comment is on, while agents do not see it (spec 20, rule R15: until it is ready,
+    unless the project's `live.visible_to_agents` is on). A mention on it stays `pending`, neither handed out
+    nor pushed, until `release_held` runs when the run is ready."""
+    run = db.get(Run, comment.run_id) if comment.run_id is not None else None
+    if run is None or not live_until_ready(run) or project_settings(run.project).live.visible_to_agents:
+        return None
+    return run
+
+
+def _wake(db: Session, agent: Agent, mention_id: int) -> None:
+    """Queue a hosted agent's reply and a webhook push for a pending mention."""
+    if agent.runner == "hosted":
+        jobs.enqueue(db, AGENT_REPLY, mention_id=mention_id)
+    if agent_settings(agent).webhook_url and agent.webhook_secret_enc:
+        jobs.enqueue(db, AGENT_WEBHOOK, mention_id=mention_id)
+
+
+def release_held(db: Session, run: Run) -> int:
+    """The run is ready: wake the agents of the pending mentions held on it (`held_run`). Flushes; returns
+    how many."""
+    pending = db.scalars(
+        select(Mention)
+        .join(Comment, Comment.id == Mention.comment_id)
+        .where(Comment.run_id == run.id, Mention.status == "pending")
+        .order_by(Mention.id)
+    ).all()
+    for mention in pending:
+        _wake(db, mention.agent, mention.id)
+    db.flush()
+    return len(pending)
+
+
 def create_mentions(
     db: Session, comment: Comment, resolved: list[Resolved], *, author: Agent | None, depth: int
 ) -> list[Mention]:
     """A mention row for each agent the (flushed) comment wakes, applying the loop guards; queues a hosted
-    agent's reply and a webhook push for each pending one. Flushes."""
+    agent's reply and a webhook push for each pending one, unless the comment is on a live run agents do not
+    see yet (`held_run`). Flushes."""
     thread_full = (
         agent_comments_in_thread(db, comment.project_id, comment.target_type, comment.target_id)
         >= THREAD_AGENT_COMMENTS_PER_HOUR
     )
+    held = held_run(db, comment) is not None
     rows: list[Mention] = []
     seen: set[int] = set()
     for item in resolved:
@@ -274,11 +309,8 @@ def create_mentions(
         db.add(row)
         db.flush()
         rows.append(row)
-        if row.status == "pending":
-            if agent.runner == "hosted":
-                jobs.enqueue(db, AGENT_REPLY, mention_id=row.id)
-            if agent_settings(agent).webhook_url and agent.webhook_secret_enc:
-                jobs.enqueue(db, AGENT_WEBHOOK, mention_id=row.id)
+        if row.status == "pending" and not held:
+            _wake(db, agent, row.id)
     return rows
 
 

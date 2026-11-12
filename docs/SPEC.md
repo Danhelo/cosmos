@@ -4215,7 +4215,8 @@ A run is live until ready while it is `running`, or has `live` set and is not `r
 any run. Agent tokens, hosted agents and every MCP caller (an API token on `/mcp` too) do not, unless the
 project's `live.visible_to_agents` is on: the run is left out of lists, search, interventions and highlights,
 and its routes answer 404. A share link never opens it, whatever the setting (spec 20 is stricter than spec 21
-here).
+here). An agent mentioned in a thread of such a run is not told: the mention stays `pending`, out of
+the inbox and unpushed (no webhook, no hosted reply), until the run is ready (parsed, or closed as partial).
 
 ### Quota
 

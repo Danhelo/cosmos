@@ -26,6 +26,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from cosmos import live_runs, migrations, oauth, worker
+from cosmos.agents import inbox, mentions
 from cosmos.agents.service import agent_caller
 from cosmos.auth import utcnow
 from cosmos.config import Settings
@@ -36,7 +37,9 @@ from cosmos.models import (
     Branch,
     GitHubInstallation,
     Intervention,
+    Job,
     LiveSample,
+    Mention,
     Message,
     Project,
     ProjectMember,
@@ -708,6 +711,32 @@ def test_apps_do_not_see_a_live_run(live: Live, app: FastAPI, db: Session, admin
         assert tool(app, principal, "get_sample", sample=sample)["sample"]["live_state"] == "running", name
         assert [r["slug"] for r in tool(app, principal, "list_runs")["items"]] == [slug], name
         assert tool(app, principal, "search", q="zebra")["total"] == 3, name
+
+
+def test_agents_get_mentions_on_a_live_run_once_it_is_ready(
+    live: Live, uploader_client: TestClient, db: Session, settings: Settings
+):
+    hook = {"webhook_url": "https://hooks.example.org/cosmos"}
+    patched = uploader_client.patch("/api/projects/default/agents/triage", json={"settings": hook})
+    assert patched.status_code == 200, patched.text
+    slug = live.run["run_slug"]
+    posted = uploader_client.post(
+        "/api/comments", json={"target_type": "run", "target_id": slug, "body": "@triage look at this"}
+    )
+    assert posted.status_code == 201, posted.text
+    agent = db.get(Agent, live.agent_id)
+    webhooks = select(func.count()).select_from(Job).where(Job.kind == mentions.AGENT_WEBHOOK)
+    assert db.scalar(webhooks) == 0  # not pushed
+    assert inbox.take(db, settings, agent) == []  # not handed out: no slug, no thread text
+    assert db.scalar(select(Mention.status)) == "pending"
+
+    run = run_row(db, slug)
+    run.status = "ready"
+    db.commit()
+    worker._on_run_ready(db, settings, run)
+    assert db.scalar(webhooks) == 1
+    items = inbox.take(db, settings, agent)
+    assert [item["run"] for item in items] == [slug]
 
 
 def test_apps_see_the_run_once_it_is_ready(live: Live, app: FastAPI, db: Session):

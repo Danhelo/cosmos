@@ -344,11 +344,13 @@ def send_mail(db: Session, settings: Settings) -> int:
 
 
 def _on_run_ready(db: Session, settings: Settings, run: Run) -> None:
-    """Wake the project's auto-triage agent; a failure here never fails the run."""
-    from cosmos.agents.mentions import on_run_ready
+    """Wake the agents mentioned while the run was live (`release_held`) and the project's auto-triage agent;
+    a failure here never fails the run."""
+    from cosmos.agents.mentions import on_run_ready, release_held
 
     try:
-        if on_run_ready(db, settings, run) is not None:
+        released = release_held(db, run)
+        if on_run_ready(db, settings, run) is not None or released:
             db.commit()
     except Exception:
         db.rollback()
