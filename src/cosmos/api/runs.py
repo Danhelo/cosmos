@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
@@ -557,6 +558,15 @@ def run_file(slug: str, path: str, caller: CallerDep, db: DbSession, store: Blob
     return file_response(db, store, path, kind, blob)
 
 
+def _filename(path: str) -> str:
+    """The `filename` of a run file's Content-Disposition: its name in quotes, or, for a name a header cannot
+    carry as it is (a character outside printable Latin-1), percent-encoded UTF-8 (RFC 6266)."""
+    name = path.rsplit("/", 1)[-1].replace('"', "")
+    if all(" " <= ch <= "~" or "\xa0" <= ch <= "\xff" for ch in name):
+        return f'filename="{name}"'
+    return f"filename*=utf-8''{quote(name)}"
+
+
 def file_response(
     db: Session, store: BlobStore, path: str, kind: str, blob: Blob, *, report_csp: str = REPORT_CSP
 ) -> StreamingResponse:
@@ -578,18 +588,18 @@ def file_response(
             raise HTTPException(403, f"{path}: contains a secret matching {hit.describe()}; not served")
         blob.scanned_at = utcnow()
         db.commit()
-    name = path.rsplit("/", 1)[-1].replace('"', "")
+    filename = _filename(path)
     headers = {"Content-Length": str(size)}
     media_type = MEDIA_TYPES.get(kind, "application/octet-stream")
     if kind == "image" and blob.image_type in filetypes.IMAGE_TYPES:
         media_type = filetypes.IMAGE_TYPES[blob.image_type]
-        headers["Content-Disposition"] = f'inline; filename="{name}"'
+        headers["Content-Disposition"] = f"inline; {filename}"
         headers["Cache-Control"] = "private, max-age=86400"
         headers["Cross-Origin-Resource-Policy"] = "same-origin"
     elif kind == "markdown":
-        headers["Content-Disposition"] = f'inline; filename="{name}"'
+        headers["Content-Disposition"] = f"inline; {filename}"
     elif kind == "report":
         headers["Content-Security-Policy"] = report_csp
     elif kind in ("eval", "other", "image"):  # an image here was never validated: a download
-        headers["Content-Disposition"] = f'attachment; filename="{name}"'
+        headers["Content-Disposition"] = f"attachment; {filename}"
     return StreamingResponse(store.iter_chunks(storage_key), media_type=media_type, headers=headers)
