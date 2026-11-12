@@ -325,7 +325,7 @@ function Review({ queue }: { queue: ReviewQueue }) {
                 </Button>
               ) : (
                 <span className="review-lock-hint">
-                  <span className="mono">e</span> to set aside
+                  <Kbd>e</Kbd> to set aside
                 </span>
               )}
             </div>

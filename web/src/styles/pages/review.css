@@ -175,16 +175,19 @@
   color: var(--fg-muted);
   overflow-wrap: anywhere;
 }
+/* the rows share their columns (subgrid): both sides' dots start and wrap at the same place whatever their
+   counts say, twenty to a line where there is room; the variant and the count sit on the dots' first line */
 .evidence-rows {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-12);
+  display: grid;
+  grid-template-columns: minmax(28px, max-content) minmax(0, calc(20 * var(--dot-size) + 19 * var(--s-8))) minmax(min-content, 1fr);
+  gap: var(--s-12) var(--s-16);
+  --dot-size: 20px;
 }
 .evidence-row {
   display: grid;
-  grid-template-columns: minmax(28px, max-content) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--s-16);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: start;
   --dot: var(--side-a);
 }
 .evidence-row-b {
@@ -196,6 +199,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.evidence-variant,
+.evidence-count {
+  line-height: var(--dot-size);
+}
 .evidence-dots {
   display: flex;
   flex-wrap: wrap;
@@ -206,8 +213,8 @@
   display: block;
   flex: none;
   box-sizing: border-box;
-  width: 20px;
-  height: 20px;
+  width: var(--dot-size);
+  height: var(--dot-size);
   border: 1.5px solid var(--dot);
   border-radius: 50%;
 }
@@ -218,10 +225,18 @@
   border-style: dashed;
   border-color: var(--fg-muted);
 }
+/* its pieces wrap like the dots, so a second line sits on the dots' second line */
 .evidence-count {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-8);
+  justify-self: end;
   font-size: var(--text-13);
-  line-height: var(--lh-13);
   color: var(--fg-muted);
+  text-align: right;
+}
+.evidence-count-part {
   white-space: nowrap;
 }
 /* the hovered or focused dot's facts; one line tall when empty, so nothing moves */
@@ -255,9 +270,8 @@
   padding: 0;
 }
 @media (hover: none) {
-  .evidence-dot {
-    width: 24px;
-    height: 24px;
+  .evidence-rows {
+    --dot-size: 24px;
   }
 }
 @media (width <= 720px) {
@@ -266,9 +280,12 @@
     padding: var(--s-16);
   }
   /* the variant and its count on one line, the dots under them */
-  .evidence-row {
+  .evidence-rows {
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--s-8) var(--s-12);
+    gap: var(--s-12);
+  }
+  .evidence-row {
+    row-gap: var(--s-8);
   }
   .evidence-dots {
     grid-column: 1 / -1;
@@ -429,9 +446,14 @@
 .review-lock-text {
   margin: 0;
 }
+/* on the text's first line (20px); the key's box fits inside it */
 .review-lock-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  min-height: var(--lh-14);
   font-size: var(--text-13);
-  line-height: var(--lh-20);
+  line-height: var(--lh-13);
   color: var(--fg-muted);
   white-space: nowrap;
 }
