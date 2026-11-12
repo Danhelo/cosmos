@@ -10,6 +10,8 @@ import {
   followPanelParam,
   loadPanelChoice,
   openPanel,
+  pageRegistered,
+  panelDecides,
   panelView,
   providePanelTabs,
   readPanelParams,
@@ -52,6 +54,24 @@ function fakeWindow(width: number, opts: { throws?: boolean; search?: string } =
 
 beforeEach(() => resetPanel());
 afterEach(() => vi.unstubAllGlobals());
+
+describe("panelDecides", () => {
+  it("decides on a new page and when the page's own registration arrives, not when it changes kind", () => {
+    expect(panelDecides({ pathname: "", registered: false }, "/studies/s", false)).toBe(true);
+    expect(panelDecides({ pathname: "/studies/s", registered: false }, "/studies/s", true)).toBe(true);
+    // the study's Transcript tab registers a sample on the same page: the panel stays as it is
+    expect(panelDecides({ pathname: "/studies/s", registered: true }, "/studies/s", true)).toBe(false);
+    expect(panelDecides({ pathname: "/studies/s", registered: true }, "/studies/s", false)).toBe(false);
+    expect(panelDecides({ pathname: "/studies/s", registered: true }, "/samples/1", true)).toBe(true);
+  });
+  it("counts the project's default as no page registration", () => {
+    setPanelFallback("p");
+    expect(pageRegistered()).toBe(false);
+    registerPanel(run());
+    expect(pageRegistered()).toBe(true);
+    setPanelFallback(undefined);
+  });
+});
 
 describe("defaultOpen", () => {
   it("never opens by itself at 1100px and under", () => {
