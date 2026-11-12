@@ -199,6 +199,24 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   API: `POST`/`GET /api/runs/{slug}/judge-audits`, `GET /api/judge-audits/{id}`, `.../next`,
   `.../items/{position}` (and its branches' messages and events), `POST .../items/{position}/label`,
   `.../reveal`; MCP tool `get_judge_audit`. Share links reach no audits.
+- **Study page and blind review** ([spec 17](docs/specs/17-study-review.md)): a study's page leads with its
+  question (from the brief) and its claims grouped by recount outcome (`Doesn't hold on recount`, `Can't be
+  recounted`, `Holds on recount`), one claim open with the auditor's verdict, the recount and people's answers
+  side by side; an aside with what the audit tried, the blind reviewers, the judge audits and Ask. **The veil**:
+  until a member has seen a study (answered every claim, or pressed a Show button), the server sends them no
+  verdict, recount outcome, teammate's answer, reviewer accuracy, conclusion or review, and none of the audit
+  run's result files (listed by name, `files[].veiled`, 409 `{detail: "shown after you see the study", reason:
+  "veiled"}` on read, also while the run is queued) or findings; the page shows the veil in their place and
+  holds the side panel. One press records the reveal (`POST /api/studies/{slug}/reveal`, table `study_reveals`
+  with its cause, `via`). **Blind review** (`/studies/<slug>/review`) shows one claim at a time with the
+  evidence it rests on: a dot per run of each side (`--side-a`, `--side-b`), each opening the run's transcript
+  in a blind frame (`/studies/<slug>/review/samples/<id>`), or the cited post with the quoted words marked and
+  the same words posted earlier by someone else (`cosmos.quotes`), or the citations; `1`, `2`, `3` answer, `e`
+  sets a claim aside for a second pass, and the verdicts arrive with the results at the end of a pass. The
+  server decides whether an answer is blind. API: `GET /api/studies/{slug}/review` and the frame's three reads;
+  `StudySummary` gains `question` and `seen`, `StudyDetail` `question`, `claims_answered`, `seen`,
+  `revealed_at`, `has_writeup`, `reports` and `judge_audits`, `Claim` `veiled` and `GET …/claims` `seen`,
+  `HomeStudy` `seen`. MCP tools and share links are never veiled; an agent's connection reads `seen: true`.
 
 ### Changed
 
@@ -306,6 +324,19 @@ v2 turns cosmos from one team's server into something any lab can install and ru
     skip link, and on text drawn in its background's colour after a theme switch; CI builds the mock mode too.
 - `COSMOS_SESSION_DAYS` (how long a sign-in lasts, default 30) is now in `deploy/.env.example` and passed by
   `deploy/docker-compose.yml`, so a compose deploy can set it.
+- A NUL character in a request no longer reaches the database as a server error: in a run slug, a study slug,
+  a branch key or an agent handle it answers 404; in any other query value or a request body, 400 `holds a NUL
+  character`; `POST /api/uploads` answers 400 `manifest: holds a NUL character`, and 400 `invalid path` for one
+  in a file's path. The production image no longer ships the mock mode's `/mock/` files.
+- Studies (spec 17): `GET /api/studies/{slug}/accuracy` is `null` until the caller has seen the study; a
+  `blind: true` answer is stored blind only for a first answer before the caller has seen the study; a claim
+  index past the column's range answers 404. A member who has not seen a study gets no `row_warnings.claims` in
+  its detail, and the study's audit run reaches them with `findings: []` and without the claims' row warnings
+  (`warning_count` still counts them). Blind review's queue reads at most 200 quote cards and searches at most
+  4,000,000 characters; a claims refresh checks quotes up to 4,000 characters in posts up to 100,000 characters
+  and 100,000,000 characters in all (a quote past them is not checked, and its claim shows its citations in
+  blind review); `GET …/claims` returns quotes in full. A scores call's transcript row reads "in the auditor's
+  transcript".
 - Per-agent values no longer warn about score keys starting with `seat_`: ma-auto-evals' `counts` score names
   the auditor's seat (`seat_mentions`) next to the agents, and each such sample warned "names agents outside the
   roster (seat_mentions)", which made its run dirty.
@@ -350,6 +381,11 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   experiment runs, so their posts get their Orbit sequence and post citations resolve. No new variable.
 - `0022_judge_audits` adds the tables `judge_audits`, `judge_audit_items` and `judge_audit_labels` (and the
   enum `judge_audit_label`). Nothing existing changes: no reindex, no backfill, no new variable.
+- `0031_study_reveals` adds the `study_reveals` table (no backfill: a member who had answered every claim is
+  seen by the rule). Then run `cosmos reindex --run <audit run slug>` for each existing study's audit run (or a
+  whole `cosmos reindex`): its claims refresh stores the recounts' runs and the post citations' `branch`, `seq`
+  and `quote_found`; until then those claims show their citations in blind review and no quote checks on the
+  Claims tab. No new variable.
 - Run `cosmos rescan` once after upgrading: runs stored before were scanned by patterns that missed a key at
   the start of a line, and their blobs are never scanned again by themselves. It prints what hit per run and file
   and exits 1 if anything did; then rotate those keys and run `cosmos rescan --quarantine` to hide those runs
