@@ -14,6 +14,7 @@ import { MessageCard } from "../../components/MessageCard";
 import { AddTag, TargetTags, useTags } from "../../components/Tags";
 import { useShortcuts } from "../../components/Shortcuts";
 import { ErrorBox } from "../../components/States";
+import { sharedComments } from "../../components/threads/store";
 import { Button, COLUMNS_QUERY, cx, EmptyState, FilterChip, Icon, Popover, Segmented, Sheet, Skeleton, useMediaQuery, usePhone, useToast, type SegmentedOption } from "../../components/ui";
 import { useAsync, useMe, useReader, useShare } from "../../hooks";
 import { hasChannelPosts, isAudited, pickView, transcriptViews, type TranscriptView } from "../../lib/adapters";
@@ -588,7 +589,7 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
 
   const token = share?.token;
   const comments = useAsync(
-    (): Promise<SharedComments> => (showComments && token ? api.sharedComments(token, { sample: sample.id }) : Promise.resolve({ items: [], threads: [] })),
+    (): Promise<SharedComments> => (showComments && token ? sharedComments(token, { sample: sample.id }) : Promise.resolve({ items: [], threads: [] })),
     [sample.id, showComments, token],
   );
   const threads = useMemo(() => branchThreads(comments.data?.items ?? [], sample.id, branchKey), [comments.data, sample.id, branchKey]);

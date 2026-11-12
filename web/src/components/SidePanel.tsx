@@ -9,10 +9,11 @@ import { knownProject, subscribeScope } from "../lib/scope";
 import { shellScope } from "../lib/shell";
 import {
   closePanel,
-  currentRegistration,
   decidePanel,
   endPanelExit,
   followPanelParam,
+  pageRegistered,
+  panelDecides,
   panelVersion,
   panelView,
   providePanelTabs,
@@ -67,13 +68,12 @@ export function PanelProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => () => setPanelFallback(undefined), []);
 
   // after the page's own registration (a child's layout effect runs first): a new page, or a page whose kind
-  // became known, decides once
-  const decided = useRef("");
+  // became known, decides once (`panelDecides`)
+  const decided = useRef({ pathname: "", registered: false });
   useLayoutEffect(() => {
-    const reg = currentRegistration();
-    const key = `${pathname}|${reg?.kind ?? ""}|${String(reg?.defaultOpen)}`;
-    if (decided.current === key) return;
-    decided.current = key;
+    const registered = pageRegistered();
+    if (!panelDecides(decided.current, pathname, registered)) return;
+    decided.current = { pathname, registered };
     decidePanel(window.location.search, window.innerWidth);
   });
   useLayoutEffect(() => followPanelParam(search), [search]);

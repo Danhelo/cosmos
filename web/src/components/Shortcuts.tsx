@@ -233,7 +233,7 @@ function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolea
             Shortcuts are off while you type in a text box
             {!shared ? (
               <>
-                ; there <kbd>Ctrl</kbd> + <kbd>Enter</kbd> (<kbd>⌘</kbd> + <kbd>Enter</kbd> on a Mac) saves the comment, highlight or feedback
+                ; there <Key name={chord("Enter")} /> saves the comment, highlight or feedback
               </>
             ) : null}
             .

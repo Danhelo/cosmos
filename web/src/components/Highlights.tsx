@@ -7,11 +7,12 @@ import { api, type Highlight, type HighlightCreate, type ProjectTag, type TagCol
 import { useAsync, useMe } from "../hooks";
 import { parseAuthor, type AgentMark } from "../lib/authors";
 import { formatDate, timeAgo } from "../lib/format";
+import { chord } from "../lib/palette";
 import { canEditHighlight, highlightHref, MAX_NOTE, MAX_TAGS, normalizeTag, placeLabel, seqLabel, tagColor, tagSuggestions } from "../lib/highlights";
 import { useCloseThen } from "./closing";
 import { errorMessage } from "./Forms";
 import { AuthorChip } from "./MessageCard";
-import { Badge, Button, Dialog, focusAfterRemoval, useConfirm, useToast } from "./ui";
+import { Badge, Button, Dialog, focusAfterRemoval, Kbd, useConfirm, useToast } from "./ui";
 
 /** A marker pen: the highlight icon wherever highlights are offered. */
 export function HighlighterIcon({ size = 14 }: { size?: number }) {
@@ -409,7 +410,11 @@ export function HighlightDialog({ project, draft, editing, onClose, onSaved }: {
       subtitle={<PlaceLabel place={place} />}
       icon="highlighter"
       className="hl-dialog"
-      hint={<span className="hide-sm">Ctrl+Enter to save</span>}
+      hint={
+        <span className="hide-sm">
+          <Kbd>{chord("Enter")}</Kbd> to save
+        </span>
+      }
       footer={
         <>
           <Button variant="ghost" onClick={() => done.close(null)}>

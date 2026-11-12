@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import type { Citation, Claim, ClaimJudgement, ClaimKind, ReviewCitation } from "../../api";
 import { Badge, Button, cx, IdentityChip, Kbd, useTouch, type AuthorTone as ChipTone } from "../../components/ui";
 import { parseAuthor, type AuthorTone } from "../../lib/authors";
-import { claimFields, claimOutcome, claimTarget, JUDGEMENTS, judgementLabel, kindLine, OUTCOME_LABELS, VERDICTS } from "../../lib/claims";
+import { claimOutcome, JUDGEMENTS, judgementLabel, kindLine, OUTCOME_LABELS, VERDICTS } from "../../lib/claims";
 
 const CHIP_TONE: Record<AuthorTone, ChipTone> = { neutral: "agent", amber: "as", violet: "auditor", muted: "harness" };
 
@@ -230,29 +230,6 @@ export function KindLine({ claim, lead, className }: { claim: { kind: ClaimKind;
         ),
       )}
     </p>
-  );
-}
-
-/** The claim's head: its index, kind and target, then its words. */
-export function ClaimHead({ claim, as: Heading = "h3" }: { claim: Claim; as?: "h2" | "h3" }) {
-  const target = claimTarget(claim);
-  const fields = claimFields(claim);
-  return (
-    <>
-      <div className="claim-meta">
-        <IdentityChip kind="code">#{claim.idx}</IdentityChip>
-        <Badge variant="outline" size="sm">
-          {claim.kind.replace("_", " ")}
-        </Badge>
-        {target ? (
-          <Badge variant="outline" size="sm">
-            {target}
-          </Badge>
-        ) : null}
-        {fields ? <span className="small muted mono">{fields}</span> : null}
-      </div>
-      <Heading className="claim-text">{claim.text || <span className="muted">L2 gave no words for this claim.</span>}</Heading>
-    </>
   );
 }
 

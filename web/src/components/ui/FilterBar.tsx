@@ -11,8 +11,9 @@ export type ActiveFilter = { key: string; label: ReactNode; onRemove: () => void
 
 /**
  * The filters of a list page: the text query, up to four inline controls, "More filters (n)" for the rest, the
- * active filters as removable chips, and Clear in the same place every time. Under 720px only the query stays
- * in the page, beside a "Filters (n)" button that opens a sheet with the controls, the rest and Clear.
+ * active filters as removable chips, and Clear at the end of the row, shown only while a filter is set (pass
+ * `onClear` only then). Under 720px only the query stays in the page, beside a "Filters (n)" button that opens
+ * a sheet with the controls, the rest and Clear.
  */
 export function FilterBar({ query, controls, more, moreCount = 0, active = [], onClear, label = "Filters", count, className }: {
   /** The text query control (stays visible on phones). */

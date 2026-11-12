@@ -18,7 +18,8 @@ import {
   type Environment,
 } from "../lib/feedback";
 import { formatBytes } from "../lib/format";
-import { Button, Dialog, Icon, type IconName } from "./ui";
+import { chord } from "../lib/palette";
+import { Button, Dialog, Icon, type IconName, Kbd } from "./ui";
 
 /** Dispatched on `window` after a report is sent, so a page listing reports can reload. */
 export const FEEDBACK_SENT = "cosmos:feedback-sent";
@@ -229,7 +230,9 @@ function FeedbackDialog({ open, opened, onClose }: { open: boolean; opened: numb
             {error}
           </span>
         ) : (
-          <span className="fb-hint">Ctrl+Enter sends</span>
+          <span className="fb-hint">
+            <Kbd>{chord("Enter")}</Kbd> sends
+          </span>
         )
       }
       footer={

@@ -2,7 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, ty
 import { api, type AskContextType, type AskConversation, type Comment, type Mentionable } from "../../api";
 import { applyMention, filterMentionables, mentionQuery, type MentionQuery } from "../../lib/mentions";
 import type { AskContext, ThreadTarget } from "../../lib/sidePanel";
-import { Avatar, Button, cx, Icon } from "../ui";
+import { chord } from "../../lib/palette";
+import { Avatar, Button, cx, Icon, Kbd } from "../ui";
 import { getDraft, setDraft, useDrafts } from "./store";
 
 /**
@@ -117,7 +118,6 @@ function MentionOption({ item }: { item: Mentionable }) {
   );
 }
 
-const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 /** The textarea grows with its text: `field-sizing: content` where the browser has it, else `rows`. */
 const MAX_ROWS = 12;
 /** The room the `@` list wants under the box (its max-height and gap). */
@@ -342,7 +342,11 @@ export function Composer({
       {foot || onCancel || submitLabel ? (
         <div className="composer-foot">
           <span id={hintId} className={cx("composer-hint", !focused && "is-idle")}>
-            {foot ? `Markdown · ${MAC ? "⌘↵" : "Ctrl ↵"} to send` : null}
+            {foot ? (
+              <>
+                Markdown · <Kbd>{chord("↵")}</Kbd> to send
+              </>
+            ) : null}
           </span>
           {onCancel ? (
             <Button variant="ghost" size="sm" onClick={onCancel}>

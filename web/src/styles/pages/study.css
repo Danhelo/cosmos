@@ -876,21 +876,6 @@
   }
 }
 
-/* ------------------------------------------------------------------ ClaimParts' ClaimHead */
-
-.claim-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-6);
-}
-.claim-text {
-  font-size: var(--text-14);
-  line-height: var(--lh-14);
-  font-weight: 500;
-  max-width: var(--w-reading);
-  overflow-wrap: anywhere;
-}
 }
 
 

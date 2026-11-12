@@ -203,10 +203,6 @@
   .home .first-run > .welcome-callout {
     margin-top: var(--s-16);
   }
-  /* a command that wraps keeps its copy button at the start of the line, under the code */
-  .home .first-run .command {
-    justify-content: flex-start;
-  }
 
   /* ---------------------------------------------------------------- runs */
   .home-runs {
@@ -315,11 +311,6 @@
     .home-study-main,
     .home .first-run {
       padding: var(--s-16);
-    }
-    /* the install command's long URL breaks inside itself rather than run past the block */
-    .home .first-run .command .nowrap {
-      white-space: normal;
-      overflow-wrap: anywhere;
     }
     .home-tested-text {
       font-size: var(--text-20);
