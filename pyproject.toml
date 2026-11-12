@@ -54,6 +54,10 @@ Issues = "https://github.com/Danhelo/cosmos/issues"
 [project.scripts]
 cosmos = "cosmos.cli:app"
 
+# The live-run hook (spec 21): Inspect imports it in every eval; it stays off without COSMOS_STREAM=1.
+[project.entry-points.inspect_ai]
+cosmos = "cosmos.inspect_plugin"
+
 [dependency-groups]
 # `uv sync` installs the default groups, so development, CI and the e2e harness get the server too.
 dev = ["cosmos-evals[server]", "pytest>=8", "ruff>=0.5", "respx>=0.21", "inspect-swarm==0.2.1"]
