@@ -607,13 +607,15 @@
   font-weight: 600;
 }
 
-/* a comment in a thread */
-.thread-view .comment {
+/* a comment in a thread, and in an ask (its questions and the agent's turns are drawn as a thread's) */
+.thread-view .comment,
+.ask-tab .comment {
   display: flex;
   gap: var(--s-8);
   min-width: 0;
 }
-.thread-view .comment-agent {
+.thread-view .comment-agent,
+.ask-tab .comment-agent {
   border-left: 0;
   padding-left: 0;
 }
@@ -627,16 +629,19 @@
   flex-direction: column;
   gap: var(--s-2);
 }
-.thread-view .comment-head {
+.thread-view .comment-head,
+.ask-tab .comment-head {
   font-size: var(--text-12);
   color: var(--fg-muted);
 }
-.thread-view .comment-author {
+.thread-view .comment-author,
+.ask-tab .comment-author {
   font-size: var(--text-14);
   font-weight: 600;
   color: var(--fg);
 }
-.thread-view .comment-via {
+.thread-view .comment-via,
+.ask-tab .comment-via {
   background: none;
   color: var(--fg-muted);
   line-height: inherit;
@@ -949,13 +954,13 @@
   .composer-box textarea {
     font-size: var(--text-16);
   }
-  /* the composer sticks to the sheet's bottom, above the safe-area inset */
+  /* the composer sticks to the sheet's bottom, above the safe-area inset, on the sheet's own surface */
   .thread-compose {
     position: sticky;
     bottom: calc(-1 * var(--s-16));
     margin-bottom: calc(-1 * var(--s-16));
     padding-bottom: calc(var(--s-12) + env(safe-area-inset-bottom));
-    background: var(--surface);
+    background: var(--surface-raised);
   }
 }
 /* touch screens: what shows on hover is always there, at touch size */
