@@ -75,6 +75,8 @@ def read_stream(
     """A stream's events after `after`, oldest first: `{stream: {kind, key, seq}, events: [{seq, at, data}],
     reset}`. `reset` is true when events after the cursor were swept (the client reloads what it shows). 404
     for a stream the caller may not read, that does not exist, or whose kind is not registered."""
+    if "\x00" in kind or "\x00" in key:  # names no stream, and a Postgres text value cannot hold it
+        raise HTTPException(404, "stream not found")
     stream = db.scalar(select(LiveStream).where(LiveStream.kind == kind, LiveStream.key == key))
     if stream is None or not live_stream.may_read(db, caller, stream):
         raise HTTPException(404, "stream not found")
