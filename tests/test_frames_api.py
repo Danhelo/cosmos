@@ -256,6 +256,44 @@ def test_minting_user_lost_the_repo(
     assert db.get(ProjectMember, (1, vera.id)) is None
 
 
+def test_frame_requests_are_rate_limited(
+    slug: str,
+    viewer_client: TestClient,
+    uploader_client: TestClient,
+    admin_client: TestClient,
+    db: Session,
+    settings: Settings,
+    make_app,
+    make_token,
+    bearer,
+):
+    """A frame URL is not a way around the limits: its requests count toward a limit of the minting user's,
+    apart from their own requests (a report asks for as many images as it likes), or, through a share link,
+    toward the address's shared requests."""
+    url = mint(viewer_client, slug)["url"]
+    on = admin_client.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
+    assert on.status_code == 200
+    link = uploader_client.post(
+        "/api/share-links", json={"target_type": "run", "target_id": slug, "include_files": True}
+    ).json()
+    shared_url = mint(viewer_client, slug, prefix=f"/api/shared/{link['token']}")["url"]
+    vera = bearer(make_token(db.scalar(select(User).where(User.login == "vera"))))
+
+    limited = make_app(settings.model_copy(update={"rate_limit_per_minute": 2, "share_rate_per_minute": 2}))
+    with TestClient(limited) as one, TestClient(limited, client=("203.0.113.7", 1)) as two:
+        assert [one.get(url).status_code for _ in range(2)] == [200, 200]
+        over = one.get(f"{folder(url)}/figures/a.png")
+        assert over.status_code == 429 and int(over.headers["retry-after"]) >= 1
+        assert two.get(url).status_code == 429  # the minting user's, whoever holds the URL
+        assert one.get(f"/api/runs/{slug}", headers=vera).status_code == 200  # not their own requests'
+
+        assert [one.get(shared_url).status_code for _ in range(2)] == [200, 200]
+        over = one.get(shared_url)
+        assert over.status_code == 429 and int(over.headers["retry-after"]) >= 1
+        assert one.get(f"/api/shared/{link['token']}").status_code == 429  # one count for the address
+        assert two.get(shared_url).status_code == 200
+
+
 def test_share_link_frames(
     slug: str, uploader_client: TestClient, admin_client: TestClient, client: TestClient
 ):
