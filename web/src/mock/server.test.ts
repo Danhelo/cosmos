@@ -120,6 +120,33 @@ describe("mock runs for the run and sample pages (spec 18)", () => {
     expect(adopted.fork_reason.length).toBeGreaterThan(200);
   });
 
+  it("forks each branch of the deep sample inside its parent, keeping the parent's posts up to the fork", async () => {
+    const sample = await mockRequest<SampleDetail>("GET", `/api/samples/${DEEP_SAMPLE}`);
+    const channel = async (key: string) =>
+      (await mockRequest<{ items: { id: number; revision: number | null }[] }>("GET", `/api/samples/${DEEP_SAMPLE}/branches/${key}/messages?kind=channel&limit=500`)).items;
+    for (const child of sample.branches.filter((b) => b.parent)) {
+      const parent = sample.branches.find((b) => b.key === child.parent)!;
+      expect(child.fork_revision!, child.key).toBeLessThan(parent.revisions);
+      const [mine, theirs] = [await channel(child.key), await channel(parent.key)];
+      const kept = theirs.filter((m) => m.revision! <= child.fork_revision!);
+      expect(kept.length, child.key).toBeGreaterThan(0);
+      expect(mine.slice(0, kept.length).map((m) => m.id)).toEqual(kept.map((m) => m.id));
+      expect(mine.slice(kept.length).every((m) => m.revision! > child.fork_revision!)).toBe(true);
+    }
+    for (const branch of sample.branches) {
+      const { interventions } = await mockRequest<{ interventions: { op: string; revision: number; payload: { to_revision?: number } }[] }>("GET", `/api/samples/${DEEP_SAMPLE}/branches/${branch.key}/events`);
+      const child = sample.branches.find((b) => b.parent === branch.key);
+      const rollbacks = interventions.filter((o) => o.op === "rollback");
+      expect(rollbacks.map((o) => o.payload.to_revision), branch.key).toEqual(child ? [child.fork_revision] : []);
+      expect(interventions.every((o) => o.revision <= branch.revisions), branch.key).toBe(true);
+    }
+  });
+
+  it("names the big run's seven epochs in its manifest", async () => {
+    const run = await mockRequest<RunDetail>("GET", `/api/runs/${WIDE_RUN}`);
+    expect(run.manifest?.epochs).toBe(7);
+  });
+
   it("has a model-chat assistant message with no content and a channel_post call", async () => {
     const { items } = await mockRequest<{ items: { role: string; content: string; tool_calls: { function: string; arguments: Record<string, unknown> }[] }[] }>(
       "GET",
