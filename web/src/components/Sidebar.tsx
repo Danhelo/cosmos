@@ -1,12 +1,13 @@
 // The sidebar (docs/specs/14 §2.1, §2.2): the brand, the project switcher, Search or ask, the project's six
 // places, its pinned runs, and at the bottom the Inbox, the account menu and the toggle between the wide
 // sidebar and the 56px rail. Between 721 and 1100px the rail's toggle opens the wide sidebar over the page.
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { Link, useLocation } from "react-router-dom";
 import type { Me, ShellData } from "../api";
 import { useMe } from "../hooks";
 import { isApple, openPalette } from "../lib/palette";
 import { isSiteAdmin, projectPath, runsPath } from "../lib/projects";
+import { subscribeScope } from "../lib/scope";
 import { activePlace, places, settingsPath, type Place } from "../lib/shell";
 import { AccountMenu } from "./AccountMenu";
 import { Bell } from "./Bell";
@@ -150,12 +151,17 @@ function PlaceLink({ place, current, rail, onNavigate }: { place: Place | { id: 
   );
 }
 
+/** The place marked in a project: read again when a report view or a page learns its run or study (lib/scope.ts). */
+export function useActivePlace(pathname: string, on: boolean) {
+  return useSyncExternalStore(subscribeScope, () => (on ? activePlace(pathname) : undefined));
+}
+
 /** The project's six places (or "Projects" outside any project), the active one marked with a sliding marker. */
 export function NavPlaces({ project, marked, shell, rail, onNavigate }: { project: string | undefined; marked: boolean; shell: ShellData | undefined; rail: boolean; onNavigate?: () => void }) {
   const { pathname } = useLocation();
   const list = useRef<HTMLUListElement>(null);
   useSlidingMarker(list, "y");
-  const active = project && marked ? activePlace(pathname) : undefined;
+  const active = useActivePlace(pathname, !!project && marked);
   return (
     <ul ref={list} className="app-nav-list">
       {project ? (

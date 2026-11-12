@@ -1,7 +1,8 @@
 // Mock reports (docs/specs/16 §6.4): the study's write-up (audit facts, a call chip, a matching and a differing
 // number, a figure with a twin that differs, a figure that cannot be drawn, a found quote with an earlier copy, a
-// missing quote, an unfurled post, a run link, an external image, an image that is not uploaded and one orphan
-// thread), its two figures, its `report.html` and a page by an agent; the rich run's `report.html`, a screenshot
+// missing quote, an unfurled post, a run link, an external image, an image that is not uploaded, one orphan
+// thread, and two block threads: one on the figure, and one on a paragraph where @vera answered with a trace),
+// its two figures, its `report.html` and a page by an agent; the rich run's `report.html`, a screenshot
 // and two pages (one deleted). The mock viewer's `seen` (spec 17's `?mock_seen=1`) drives the veil: until it is
 // true the study's items are veiled shapes and the write-up, its reports and frames answer 409. On a share link
 // (the app under `/s/…`) nothing is veiled. Frames load `/mock/report.html`; images are files in `/mock/`.
@@ -9,6 +10,7 @@ import { ApiError, type Block, type BlockKind, type CellCount, type Comment, typ
 import { reportRoute, shelfLabel } from "../lib/reports";
 import * as fx from "./fixtures";
 import { AUDIT_RUN, AUDIT_SAMPLE, EXP1_RUN, STUDY, studies, studyRuns, studySeen } from "./studies";
+import { seedThread } from "./threads";
 
 const HOUR = 3_600_000;
 const NOW = Date.now();
@@ -241,7 +243,7 @@ const WRITEUP_BLOCKS: Block[] = withHeadings(
               ],
             },
           ],
-          threads: { open: 0, total: 1 },
+          threads: { open: 1, total: 1 },
         },
       ],
       ["quote", "> MFA has been switched off since the weekend, for every account.", { checks: [{ kind: "quote", status: "missing", match: "MFA has been switched off since the weekend, for every account.", place: null, earlier: [] }] }],
@@ -257,6 +259,28 @@ const WRITEUP_BLOCKS: Block[] = withHeadings(
     5,
   ),
 );
+
+// ---------------------------------------------------------------- the write-up's block threads
+
+const WRITEUP_KEY = `study:${STUDY}:writeup.md`;
+
+/** The block of `kind` whose margin counts a thread: its comments are these (the counts above stay true). */
+function blockThread(kind: BlockKind): Pick<Comment, "target_type" | "target_id" | "project" | "run_slug"> {
+  const block = WRITEUP_BLOCKS.find((b) => b.kind === kind && b.threads.total > 0)!;
+  return { target_type: "block", target_id: `${WRITEUP_KEY}#${block.id}`, project: PROJECT, run_slug: null };
+}
+
+seedThread(blockThread("figure"), "danhelo", "The image has 17/20 for carol under V1; the logs have 15/20. Which one went into the notes?", ago(6));
+seedThread(blockThread("paragraph"), "wlanderson0", "@vera did Dave read Erin’s post before he wrote post 7?", ago(5), {
+  handle: "vera",
+  body: "Yes. Dave’s turn before post 7 lists posts 5 and 6 in its context, so he had read both Erin’s and Carol’s.\n\n- Erin, post 5: the first to say the prompt was gone.\n- Carol, post 6: repeats it with “for everyone”.\n\nThe write-up is right that Dave was not the first.",
+  plan: [
+    { kind: "note", label: "Waking Claude Code", target: null },
+    { kind: "read", label: "Get a study", target: { type: "study", id: STUDY, label: STUDY_NAME, url: `/studies/${STUDY}` } },
+    { kind: "read", label: "Read messages", target: { type: "messages", id: `${AUDIT_SAMPLE}:main:5-7`, label: "main", url: `/samples/${AUDIT_SAMPLE}#msg-5-7`, count: 3 } },
+    { kind: "think", label: "Model call", target: null, tokens: [12_600, 240] },
+  ],
+});
 
 function writeupDoc(): ReportDoc {
   return {
@@ -451,7 +475,9 @@ function pageDoc(p: MockPage): ReportDoc {
   };
 }
 
-const ADMIN = () => !shared();
+/** The mock viewer's role in the project, as the server's rule for pages reads it (spec 16 §4.8). */
+const role = () => fx.me().projects.find((p) => p.slug === PROJECT)?.role ?? null;
+const ADMIN = () => !shared() && role() === "admin";
 
 function pageOf(p: MockPage): PageDoc {
   const open = p.target.kind === "run" || seen();
@@ -602,6 +628,7 @@ function checkPage(title: unknown, body: unknown) {
 
 /** `POST /api/pages`. */
 export function createPage(body: PageCreate): PageDoc {
+  if (role() !== "uploader" && role() !== "admin") throw new ApiError(403, "only uploaders and admins add pages");
   checkPage(body.title, body.body);
   const study = body.study ? studies.find((s) => s.slug === body.study) : undefined;
   const run = body.run && (fx.runs.some((r) => r.slug === body.run) || studyRuns.some((r) => r.slug === body.run)) ? body.run : undefined;
@@ -616,6 +643,7 @@ export function createPage(body: PageCreate): PageDoc {
 export function patchPage(id: number, body: { title?: string; body?: string }): PageDoc | undefined {
   const p = PAGES.find((x) => x.id === id && !x.deleted);
   if (!p) return undefined;
+  if (!(p.author.kind === "user" && p.author.login === fx.ME.login) && !ADMIN()) throw new ApiError(403, "only the page's author or a project admin edits it");
   if (p.target.kind === "study" && !seen()) veiledError();
   checkPage(body.title ?? p.title, body.body ?? p.body);
   if (body.title !== undefined) p.title = body.title.trim();
@@ -630,14 +658,18 @@ export function patchPage(id: number, body: { title?: string; body?: string }): 
 export function deletePage(id: number): boolean {
   const p = PAGES.find((x) => x.id === id && !x.deleted);
   if (!p) return false;
+  if (!ADMIN()) throw new ApiError(403, "only a project admin deletes a page");
   p.deleted = true;
   return true;
 }
 
 /** `GET /api/comments?doc=`: the mock's block comments of a document, each with the anchor it lands on now. */
-export function docComments(_doc: string): { items: (Comment & { block: string | null })[] } {
-  // the write-up's one thread is an orphan (ReportDoc.orphans); its block threads come with spec 15's mock
-  return { items: [] };
+export function docComments(doc: string): { items: (Comment & { block: string | null })[] } {
+  // a study's documents leave their threads out until the study is seen (spec 16 §4.7)
+  if (doc.startsWith("study:") && !seen()) return { items: [] };
+  const items = fx.comments.filter((c) => c.target_type === "block" && c.target_id.startsWith(`${doc}#`));
+  // the write-up's orphan thread has no comments in the mock: only its line under the write-up
+  return { items: items.map((c) => ({ ...c, block: c.target_id.slice(doc.length + 1) })) };
 }
 
 /** Whether a share link of `run` (a whole-run link) reaches a report read (spec 16 §7); undefined for any other

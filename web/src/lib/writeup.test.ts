@@ -68,7 +68,8 @@ describe("cutSpans", () => {
     let pieces = 0;
     for (let i = 0; i < 20_000; i++) pieces += cutSpans("call 1 ", i * 10, many)?.length ?? 0;
     expect(pieces).toBe(40_000);
-    expect(performance.now() - started).toBeLessThan(1000);
+    // the quadratic reading took about 7 s here; the bound leaves a slow runner room
+    expect(performance.now() - started).toBeLessThan(5000);
   });
   it("puts spans in order of their start, the first of two that overlap winning", () => {
     const mixed = [{ start: 19, end: 24 }, { start: 8, end: 12 }, { start: 6, end: 14 }];
@@ -128,7 +129,8 @@ describe("margin notes", () => {
     const started = performance.now();
     expect(figureParts(`Logs: 15/20 · ${name} · V1`)).toEqual(["Logs: ", "15/20", ` · ${name} · V1`]);
     expect(figureParts(`${name}/${name}`)).toEqual(["", `${name}/${name}`, ""]);
-    expect(performance.now() - started).toBeLessThan(1000);
+    // reading from each digit took about 100 s here; the bound leaves a slow runner room
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 
   it("shows four notes and keeps the rest behind the disclosure", () => {

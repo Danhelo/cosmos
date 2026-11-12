@@ -6,11 +6,12 @@ import type { Me } from "../api";
 import { isSiteAdmin, projectFromPath, projectPath, roleIn } from "./projects";
 import { scopeKey } from "./scope";
 
-/** Pages about one project: its own pages (`/p/<slug>/...`) and its runs', samples' and studies' pages.
+/** Pages about one project: its own pages (`/p/<slug>/...`), its runs', samples' and studies' pages and their
+ * report views and pages.
  * Everywhere else (the projects page, inbox, account settings, site admin, transcript compare) the sidebar
  * shows the current project with no place marked, or "Projects". */
 export function inProjectScope(pathname: string): boolean {
-  return /^\/(p|runs|samples|studies)\/./.test(pathname);
+  return /^\/(p|runs|samples|studies|pages)\/./.test(pathname);
 }
 
 export interface ShellScope {
@@ -109,10 +110,15 @@ export function places(slug: string, counts?: PlaceCounts): Place[] {
 }
 
 /** The place `pathname` is in, in a project's scope: Runs also on a run's and a sample's page and on a judge
- * audit's page, Studies on a study's page. Undefined on a project page that is no place (settings, search) and
- * outside a project's scope. */
+ * audit's page, Studies on a study's page, and on a report view or a page the place of its run or study.
+ * Undefined on a project page that is no place (settings, search) and outside a project's scope. */
 export function activePlace(pathname: string): PlaceId | undefined {
   const path = pathname.replace(/\/+$/, "") || "/";
+  // a report view and a page: the place of the run or study they belong to (lib/scope.ts)
+  if (/^\/(runs\/[^/]+\/reports|pages)\//.test(path)) {
+    const parent = scopeKey(pathname);
+    return parent?.startsWith("study:") ? "studies" : parent?.startsWith("run:") ? "runs" : undefined;
+  }
   if (/^\/(runs|samples)\//.test(path)) return "runs";
   if (/^\/studies\/[^/]+$/.test(path)) return "studies";
   const rest = /^\/p\/[^/]+(\/.*)?$/.exec(path);

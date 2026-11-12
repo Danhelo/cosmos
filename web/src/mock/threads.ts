@@ -428,6 +428,21 @@ const WORKING_PLAN: Plan[] = [
   fx.mentions.sort((a, b) => b.created_at.localeCompare(a.created_at));
 })();
 
+/** A thread of another mock (spec 16's block threads, mock/reports.ts): a person's comment and, when `answer` is
+ * given, the agent's answer with the finished trace of its plan. Its comments go into `fx.comments`. */
+export function seedThread(on: Pick<Comment, "target_type" | "target_id" | "project" | "run_slug">, asker: string, body: string, at: string, answer?: { handle: string; body: string; plan: Plan[] }): Comment[] {
+  const asked = comment({ ...on, author: user(asker), body, created_at: at });
+  fx.comments.push(asked);
+  if (!answer) return [asked];
+  const state = mention(asked, answer.handle, { status: "answered", created_at: at });
+  const started = Date.parse(at) + 3000;
+  const reply = comment({ ...on, author: fx.agentAuthor(agentNamed(answer.handle)), parent_id: asked.id, via: "Claude Code", body: answer.body, created_at: new Date(started + answer.plan.length * 7000).toISOString() });
+  Object.assign(state, { answer_id: reply.id, finished_at: reply.created_at });
+  steps.set(state.id, finished(state.id, answer.plan, new Date(started).toISOString(), 7));
+  fx.comments.push(reply);
+  return [asked, reply];
+}
+
 // ---------------------------------------------------------------- targets, labels, the veil
 
 function studyName(slug: string): string {
@@ -440,16 +455,18 @@ function seen(slug: string): boolean {
   return studySeen(slug) ?? false;
 }
 
+/** The study a thread is on: a study's, a claim's, or a block's of a study's document (`study:{slug}:{path}#…`). */
 function studyOf(t: ThreadRef): string | null {
+  if (t.target_type === "block") return t.target_id.startsWith("study:") ? t.target_id.slice(6).split(/[#:]/)[0]! : null;
   return t.target_type === "study" ? t.target_id : t.target_type === "claim" ? t.target_id.split(":")[0]! : null;
 }
 
-/** Spec 15 §4.12: a study's own thread until seen; before that, a claim's until the viewer answered it. */
+/** Spec 15 §4.12: a study's own thread and a block's of its documents until seen; before that, a claim's until the viewer answered it. */
 function veiled(t: ThreadRef): boolean {
   const study = studyOf(t);
   if (!study) return false;
   if (seen(study)) return false;
-  if (t.target_type === "study") return true;
+  if (t.target_type === "study" || t.target_type === "block") return true;
   const idx = Number(t.target_id.split(":")[1]);
   return !studyClaims(study, false)?.items.find((c) => c.idx === idx)?.mine;
 }
@@ -467,7 +484,8 @@ function threadUrl(t: ThreadRef): string {
   const parts = t.target_id.split(":");
   let path = `/samples/${parts[0]}`;
   let fragment = "";
-  if (t.target_type === "run") path = `/runs/${t.target_id}`;
+  if (t.target_type === "block") [path, fragment] = blockRoute(t.target_id);
+  else if (t.target_type === "run") path = `/runs/${t.target_id}`;
   else if (t.target_type === "study") path = `/studies/${t.target_id}`;
   else if (t.target_type === "claim") [path, fragment] = [`/studies/${parts[0]}?tab=claims`, `#claim-${parts[1]}`];
   else if (t.target_type === "branch" || t.target_type === "message" || t.target_type === "range") {
@@ -476,6 +494,15 @@ function threadUrl(t: ThreadRef): string {
   }
   const panel = new URLSearchParams({ panel: "threads", thread: keyOf(t) }).toString();
   return `${SITE}${path}${path.includes("?") ? "&" : "?"}${panel}${fragment}`;
+}
+
+/** The server's `block_route`: a block's document route and its `#b-{anchor}`. */
+function blockRoute(target_id: string): [string, string] {
+  const [key, anchor] = target_id.split("#") as [string, string];
+  const [kind, slug, ...path] = key.split(":");
+  if (kind === "page") return [`/pages/${slug}`, `#b-${anchor}`];
+  if (kind === "run") return [`/runs/${encodeURIComponent(slug!)}/reports/${path.join(":")}`, `#b-${anchor}`];
+  return [`/studies/${encodeURIComponent(slug!)}?tab=writeup`, `#b-${anchor}`];
 }
 
 /** The server's `thread_label`. */
@@ -500,8 +527,14 @@ function threadLabel(t: ThreadRef): string {
       return `claim ${parts[1]} of ${studyName(parts[0]!)}`;
     case "ask":
       return "a private question";
-    case "block":
-      return t.target_id;
+    case "block": {
+      // the server's `block_name`: `{document} · {block kind}`
+      const [key, anchor] = t.target_id.split("#") as [string, string];
+      const [kind, rest, ...path] = key.split(":");
+      const file = path.join(":");
+      const title = kind === "page" ? `page ${rest}` : kind === "study" && file === "writeup.md" ? "Write-up" : file.split("/").pop();
+      return `${title} · ${anchor.split("-")[0] || "block"}`;
+    }
   }
 }
 

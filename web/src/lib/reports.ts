@@ -1,8 +1,9 @@
 // Reports (docs/specs/16): where a run file opens, the shelf's labels and thumbnails, the reason a figure is not
 // drawn from the logs, the write-up's checks line and a report's byline. Pure: the server sends the same labels,
 // and the mock builds its answers with these.
-import type { FigureTwin, ReportAuthor, ReportDoc, ReportItem, RunFile } from "../api";
+import type { FigureTwin, PageDoc, ReportAuthor, ReportDoc, ReportItem, Role, RunFile } from "../api";
 import { plural } from "./format";
+import { hasRole } from "./projects";
 
 const REPORT_KINDS: ReadonlySet<RunFile["kind"]> = new Set(["report", "image", "markdown"]);
 
@@ -16,6 +17,13 @@ function routePath(path: string): string {
  * a browser would resolve such a read to another API path, so no path of this kind is ever asked for. */
 export function isFilePath(path: string): boolean {
   return !path.includes("\\") && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}
+
+/** Whether a run's or a study's slug from the address names one: no slash, backslash, `.` or `..`, NUL or
+ * whitespace. Each would leave its path segment once encoded, or be resolved away by the browser (`..%2F` and
+ * `.` reach a route as themselves), so a read with such a slug is never sent. */
+export function isSlug(slug: string): boolean {
+  return slug !== "" && slug !== "." && slug !== ".." && !/[/\\\0\s]/.test(slug);
 }
 
 /** Where a run file opens in the app: its report view for an HTML page, an image or a Markdown file, else null
@@ -180,4 +188,15 @@ export function fileState({
   if (view.error !== null || (run.error !== null && !runless && !waiting)) return "error";
   if (runless) return "runless";
   return view.ready && run.ready ? "ready" : "loading";
+}
+
+/** What the page editor opens (spec 16 §2.6), by the server's rule for pages: the editor for a new page to
+ * uploaders and admins of the project, and for an existing one to its author or a project admin (`can_edit`) once
+ * the study is seen, when the server sent it whole. Else `away`: the page itself, or a new page's study or run (a
+ * role that may not write there, a page not seen yet, or one past the blocks the server sends whole, which an
+ * edit would cut). */
+export function editorState(role: Role | null, page?: Pick<PageDoc, "can_edit" | "seen" | "doc">): "editor" | "away" {
+  if (!page) return hasRole(role, "uploader") ? "editor" : "away";
+  if (!page.seen || !page.can_edit) return "away";
+  return !page.doc || page.doc.total_blocks > page.doc.blocks.length ? "away" : "editor";
 }

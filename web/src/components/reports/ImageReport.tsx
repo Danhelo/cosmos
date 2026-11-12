@@ -93,9 +93,11 @@ export function ImageReport({ view, selection, canComment, onComment }: { view: 
       {src ? (
         // the one action, under the byline: the API's file URL, outside the router (and a share link's basename)
         <p className="report-image-actions">
-          <a className={buttonClass()} href={src} download={name}>
-            Download
-          </a>
+          <span className="report-image-action">
+            <a className={buttonClass()} href={src} download={name}>
+              Download
+            </a>
+          </span>
         </p>
       ) : null}
     </div>
