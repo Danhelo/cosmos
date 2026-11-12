@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EvidenceRun, RunsEvidence } from "../api";
 import { seededOrder } from "./claims";
-import { answered, dotFacts, dotLabel, firstPass, legend, markedPieces, marksShown, nextPass, passEnded, progressText, reviewMarks, rowCount, setAside, type Piece } from "./review";
+import { answered, dotFacts, dotLabel, firstPass, keptAside, legend, markedPieces, marksShown, nextPass, passEnded, progressText, reviewMarks, rowCount, setAside, type Piece } from "./review";
 
 const text = (pieces: Piece[]) => pieces.map((p) => p.text).join("");
 const run = (epoch: number, value: EvidenceRun["value"], hit: boolean | null, name: string | null = "exp-1"): EvidenceRun => ({ sample: 100 + epoch, run: { slug: "e1x7p4qa", name }, epoch, value, hit });
@@ -43,6 +43,21 @@ describe("passes", () => {
     pass = setAside(setAside(setAside(pass)));
     expect(passEnded(pass)).toBe(true);
     expect(pass.aside).toEqual(order);
+  });
+
+  it("keep the claims set aside on an earlier visit on the session's list until they are answered", () => {
+    const earlier = [3, 1];
+    let pass = firstPass(all, seed, earlier);
+    // arriving does not forget them: a visit cut short still puts them last next time
+    expect(keptAside(earlier, pass)).toEqual([3, 1]);
+    expect(firstPass(all, seed, keptAside(earlier, pass)).queue.slice(-2)).toEqual([3, 1]);
+    // answered: off the list; set aside again: once, in its new place
+    while (pass.queue[0] !== 3) pass = answered(pass);
+    pass = answered(pass);
+    expect(keptAside(earlier, pass)).toEqual([1]);
+    pass = setAside(pass);
+    expect(keptAside(earlier, pass)).toEqual([1]);
+    expect(keptAside([], setAside(firstPass([5, 6], seed)))).toHaveLength(1);
   });
 
   it("go again over the set-aside claims only, and setting one aside there puts it on the new list", () => {

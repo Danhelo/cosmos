@@ -21,6 +21,15 @@ export function firstPass(unanswered: number[], seed: string, aside: number[] = 
   return { queue: [claim, ...queue.filter((idx) => idx !== claim)], aside: [] };
 }
 
+/** The set-aside list kept for this browser session: the claims set aside on an earlier visit (`earlier`) that
+ * still wait at the end of this pass, then the ones set aside in it. Kept so that a visit that ends before those
+ * claims come round (a run opened from a claim, then `Back to the claim`) still puts them last next time. */
+export function keptAside(earlier: number[], state: PassState): number[] {
+  const waiting = new Set(state.queue);
+  const now = new Set(state.aside);
+  return [...earlier.filter((idx, i) => waiting.has(idx) && !now.has(idx) && earlier.indexOf(idx) === i), ...state.aside];
+}
+
 /** The current claim was answered: it leaves the pass. */
 export function answered(state: PassState): PassState {
   return { queue: state.queue.slice(1), aside: state.aside };

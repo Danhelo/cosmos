@@ -10,7 +10,7 @@ import { ErrorBox } from "../components/States";
 import { Button, ButtonLink, cx, EmptyState, Icon, Kbd, Skeleton, useArrival, useTouch } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { JUDGEMENTS, judgementLabel } from "../lib/claims";
-import { answered, firstPass, nextPass, passEnded, progressText, setAside, type PassState } from "../lib/review";
+import { answered, firstPass, keptAside, nextPass, passEnded, progressText, setAside, type PassState } from "../lib/review";
 import { ItemNotFound } from "./NotFound";
 import { KindLine } from "./study/ClaimParts";
 import { Evidence } from "./study/Evidence";
@@ -126,13 +126,17 @@ function Review({ queue }: { queue: ReviewQueue }) {
   const total = queue.total;
   const byIdx = useMemo(() => new Map(queue.claims.map((c) => [c.idx, c])), [queue.claims]);
   const initialDone = queue.answered.length;
+  // the claims set aside on an earlier visit in this browser session
+  const [earlier, setEarlier] = useState<number[]>(() => {
+    const stored = readSession<unknown>(asideKey(slug), []);
+    return Array.isArray(stored) ? stored.filter((x): x is number => typeof x === "number") : [];
+  });
   const [pass, setPass] = useState<PassState>(() => {
     const param = params.get("claim");
-    const stored = readSession<number[]>(asideKey(slug), []);
     return firstPass(
       queue.claims.map((c) => c.idx),
       `${me?.login ?? ""}:${slug}`,
-      Array.isArray(stored) ? stored.filter((x) => typeof x === "number") : [],
+      earlier,
       param !== null && /^\d+$/.test(param) ? Number(param) : null,
     );
   });
@@ -153,7 +157,7 @@ function Review({ queue }: { queue: ReviewQueue }) {
   const nothingLeft = queue.claims.length === 0;
   useDocumentTitle(ended && !nothingLeft && total > 0 ? `Your answers · ${name}` : `Blind review · ${name}`);
 
-  useEffect(() => writeSession(asideKey(slug), pass.aside), [slug, pass.aside]);
+  useEffect(() => writeSession(asideKey(slug), keptAside(earlier, pass)), [slug, earlier, pass]);
   useEffect(() => {
     if (currentIdx !== undefined) markShown(slug, currentIdx);
   }, [slug, currentIdx]);
@@ -215,6 +219,7 @@ function Review({ queue }: { queue: ReviewQueue }) {
   }, [currentIdx, busy, leaving, total, done, pass]);
 
   const again = useCallback(() => {
+    setEarlier([]);
     setPass((p) => nextPass(p));
     setMoved(true);
     setStatus("");
