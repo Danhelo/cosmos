@@ -3,7 +3,7 @@
 Status: outline, proposed 2026-11-12. Not ready to build: it changes specified behaviour of `orbit_audit`
 (ma-auto-evals `docs/spec.md` §3.6 and §4, `docs/auditor-tests.md`), so William, John and Sarah shape it
 first · Depends on: [20](20-live-steering-security.md), [21](21-live-runs.md), [22](22-steering.md) (the
-mailbox), [23](23-runner-launches.md) (recipes) · Migration: none expected in cosmos beyond 21 to 23
+mailbox), [23](23-runner-launches.md) (recipes), [26](26-signed-requests.md) (signatures) · Migration: none expected in cosmos beyond 21 to 23
 
 ## Goal
 
@@ -104,8 +104,8 @@ All of spec 20 applies. The points that are specific:
 - The text of an injected or rewritten message is seen by target models, not by a program with tools on
   the owner's machine, so it is less dangerous than a note to L2. It still spends the owner's money and is
   recorded with the person's name (R11).
-- "Branch from here" is a launch (R4, R6, R7): recipes, typed parameters, the owner's yes.
-- The seat is steering (R8): owner and stewards only, named on the machine.
+- "Branch from here" is a launch (R4, R6, R7, R17): recipes, typed parameters, the owner's signature.
+- The seat is steering (R8, R17): owner and stewards only, named on the machine, each answer signed.
 
 ## Before this becomes a build spec
 

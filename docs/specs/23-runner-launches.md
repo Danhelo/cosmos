@@ -1,8 +1,9 @@
 # 23 The runner: launching runs from cosmos
 
 Status: proposed 2026-11-12 · Depends on: [20](20-live-steering-security.md) (rules), [21](21-live-runs.md)
-(a launched run is a live run), [08](08-researcher-ux.md) (compare, reproduce), spec 15 of the redesign
-(threads, Inbox) · Migration: `0034_runners`
+(a launched run is a live run), [26](26-signed-requests.md) (a launch is signed by the runner's owner),
+[08](08-researcher-ux.md) (compare, reproduce), spec 15 of the redesign
+(threads, Inbox) · Migration: `0035_runners`
 
 ## Goal
 
@@ -82,14 +83,18 @@ parent's logs with `{judge:model}`), and later `fork` (spec 25).
 
 ## 3. How a launch travels
 
-1. The web app posts a launch: recipe, parameters, the parent, the runner.
+1. The web app posts a launch: recipe, parameters, the parent, the runner. When the sender owns the
+   runner, the browser signs it with their passkey before posting (spec 26 §5.1: the envelope's payload is
+   `{recipe, params, parent, commit}` and its target the runner).
 2. Cosmos checks the session and same origin, the role (uploader), the recipe and parameters against what
    the runner advertised, the secret scan, the project's `launches.enabled`, and stores it: `approved`
-   when the sender owns the runner and the runner's mode is `owner`, else `requested`.
-3. The owner approves in the Inbox (their session), or declines.
-4. The runner long-polls `GET /api/runners/me/launches` with its token. It validates everything again
-   against its own file (R2), checks its caps, the commit rule (§5) and, in terminal mode, asks for a
-   keypress. It acks `running` or `refused` with a reason.
+   when the sender owns the runner, signed it and the runner's mode is `owner`, else `requested`.
+3. The owner approves in the Inbox (their session) by signing exactly what will run, or declines. A
+   launch reaches `approved` only with the owner's signature on it.
+4. The runner long-polls `GET /api/runners/me/launches` with its token. It verifies the owner's signature
+   against the keys trusted on the machine (spec 26 §5.2; a runner whose owner has no trusted key does not
+   start), validates everything again against its own file (R2), checks its caps, the commit rule (§5)
+   and, in terminal mode, asks for a keypress. It acks `running` or `refused` with a reason.
 5. It runs the argv in the checkout (or a fresh worktree), with `COSMOS_STREAM=1` and
    `COSMOS_LAUNCH=<id>` set. The plugin opens the live run with `manifest.launch = <id>`, which links the
    new run to the launch and its parent.
@@ -101,7 +106,7 @@ parent's logs with `{judge:model}`), and later `fork` (spec 25).
 
 ## 4. Contract
 
-### 4.1 Database (`0034_runners`)
+### 4.1 Database (`0035_runners`)
 
 - `runners(id, project_id → projects ON DELETE CASCADE, owner_id → users ON DELETE CASCADE, name text,
   prefix, token_hash, declared jsonb, last_seen_at, revoked_at, created_at)`.
@@ -109,7 +114,9 @@ parent's logs with `{judge:model}`), and later `fork` (spec 25).
   NULL, approved_by → users null, recipe text, params jsonb, parent_type enum (run, sample, study),
   parent_id text, state enum launch_state (requested, approved, running, done, failed, refused, declined,
   expired, cancelled), reason text null, commit_sha text null, run_id → runs null ON DELETE SET NULL,
-  proposal_comment_id → comments null, created_at, state_at, expires_at)`.
+  proposal_comment_id → comments null, envelope jsonb null, signature jsonb null, key_fingerprint text
+  null, created_at, state_at, expires_at)`. `envelope` is the signed envelope of spec 26 §5.1, stored as
+  sent (its `id`, `created_at` and `expires_at` are the owner's, made when they signed).
 - `runs.parent_launch_id → launches null`; `runs.parent_run_id → runs null ON DELETE SET NULL` (filled from
   the launch's parent, for lineage queries).
 - Project settings gain `launches: {enabled: false}`.
@@ -121,11 +128,12 @@ parent's logs with `{judge:model}`), and later `fork` (spec 25).
 | POST `/api/runners` | a session with the uploader role | `{project, name}` | 201 `{id, token}` (`cosr_<prefix8>_<secret32>`, shown once) |
 | GET `/api/projects/{slug}/runners` | members | | runners with `declared`, state, owner; never tokens |
 | DELETE `/api/runners/{id}` | its owner, a project admin | | revokes |
-| PUT `/api/runners/me` | the runner token | `{declared: {recipes, caps, confirm, commit, version}}` | 204; sets `last_seen_at` |
+| PUT `/api/runners/me` | the runner token | `{declared: {recipes, caps, confirm, commit, version, keys: [fingerprints], nonce}}` | 204; sets `last_seen_at` |
 | GET `/api/runners/me/launches` | the runner token | long poll ≤ 25 s | `{launches: [...], cancels: [ids]}` |
 | POST `/api/runners/me/launches/{id}/ack` | the runner token | `{state, reason?, commit_sha?, tail?}` | 204 |
-| POST `/api/launches` | a **session** with the uploader role | `{runner, recipe, params, parent: {type, id}, proposal?}` | 201 `Launch`; 403 any token, app or agent; 409 launches off, runner revoked or offline for over a day; 422 parameters that do not fit the declaration, or a secret pattern |
-| POST `/api/launches/{id}/approve`, `/decline` | a **session** of the runner's owner | | 200 `Launch` |
+| POST `/api/launches` | a **session** with the uploader role | `{runner, recipe, params, parent: {type, id}, commit?, proposal?, envelope?, signature?}` (the last two when the sender owns the runner) | 201 `Launch`; 403 any token, app or agent; 409 launches off, runner revoked or offline for over a day; 422 parameters that do not fit the declaration, a secret pattern, or a signature refused with a reason of spec 26 §5.2 |
+| POST `/api/launches/{id}/approve` | a **session** of the runner's owner | `{envelope, signature}` over the launch as stored | 200 `Launch`; 422 when the envelope's payload differs from the stored launch or the signature is refused |
+| POST `/api/launches/{id}/decline` | a **session** of the runner's owner | | 200 `Launch` |
 | POST `/api/launches/{id}/cancel` | the requester, the runner's owner, a project admin (session) | | 200 `Launch` |
 | GET `/api/launches?project=&parent_type=&parent_id=` | members | | the launches |
 | POST `/api/agent/proposals` | an agent token, inside a mention it is answering | `{mention, recipe, params, parent}` | 201: a proposal attached to the agent's answer; validated like a launch but never sent to a runner |
@@ -157,7 +165,9 @@ sees exactly what can run). Client-side only: no server dependency (`tests/test_
 ## 6. Security
 
 Implements R1 and R6 (recipes and typed parameters, no shell), R2 (the file on the machine is the
-authority; cosmos' copy is for the dialog), R4 (owner's yes; terminal mode), R5 (sessions only; agents
+authority; cosmos' copy is for the dialog), R4 (owner's yes, given as a signature; terminal mode), R17 (the
+runner runs nothing the owner's trusted key did not sign; cancel is unsigned when the requester or the
+owner asks, since it only ends work), R5 (sessions only; agents
 propose), R7 (§5), R9 (text parameters and the stderr tail scanned), R10 (`cosr_` tokens: hash stored,
 bound to user and project, revocable, in `scan.py`), R13 (caps per launch, per day, concurrency), R14
 (states, expiry) and R16 (`launches.enabled`, and a runner must be started by a person).
@@ -190,9 +200,9 @@ launch dialog and the Inbox approval in both themes, and the mock (a scripted ru
 
 | # | Package | Depends on | Size |
 | --- | --- | --- | --- |
-| 23-A | Migration, runner and launch endpoints, long poll, notifications, lineage | 21-A | M |
-| 23-B | `cosmos runner`: config, validation, worktrees, caps, confirm, upload | 23-A, 21-C | L |
-| 23-C | Web: Runners section, launch dialog from declarations, Inbox approval, lineage, compare-with-parent | 23-A, redesign 14, 15, 18 | M |
+| 23-A | Migration, runner and launch endpoints, long poll, notifications, lineage | 21-A, 26-A | M |
+| 23-B | `cosmos runner`: config, signature check, validation, worktrees, caps, confirm, upload | 23-A, 21-C, 26-B | L |
+| 23-C | Web: Runners section, launch dialog from declarations ("Sign and launch"), Inbox approval, lineage, compare-with-parent | 23-A, 26-C, redesign 14, 15, 18 | M |
 | 23-D | ma-auto-evals: `cosmos-runner.toml` with `rerun`, `l2-followup`, `rejudge`; docs | 23-B | S |
 | 23-E | Agent proposals: endpoint, MCP-side tool for hosted and bridge agents, proposal card | 23-C, spec 05 | S |
 
