@@ -336,9 +336,9 @@ def test_events_are_stored_once_by_sample_and_seq(
     run = opened(uploader_client)
     samples(client, run, [announce()])
     first = send(client, run, [event(1), event(2), event(1, sample="s2")])
-    assert first.status_code == 200 and first.json() == {"accepted": 3, "duplicate": 0}
+    assert first.status_code == 200 and first.json() == {"accepted": 3, "duplicate": 0, "ignored": 0}
     retried = send(client, run, [event(1), event(2), event(3), event(3)])
-    assert retried.json() == {"accepted": 1, "duplicate": 3}
+    assert retried.json() == {"accepted": 1, "duplicate": 3, "ignored": 0}
     assert stored(db, run["run_slug"]) == 4
     s1 = db.scalar(select(LiveSample).where(LiveSample.sample_id == "s1"))
     assert s1.last_seq == 3 and s1.bytes > 0
@@ -391,7 +391,7 @@ def test_events_read_every_gzip_member(uploader_client: TestClient, client: Test
     response = client.post(
         f"/api/live-runs/{run['run_slug']}/events", content=body, headers=bearer(run["run_key"])
     )
-    assert response.json() == {"accepted": 3, "duplicate": 0}
+    assert response.json() == {"accepted": 3, "duplicate": 0, "ignored": 0}
     assert stored(db, run["run_slug"]) == 3
     # the cap holds across members
     half = gzip.compress(b" " * (33 * 1024 * 1024))
@@ -429,7 +429,11 @@ def test_secret_in_an_event_refuses_the_batch_and_drops_the_sample(
     states = dict(db.execute(select(LiveSample.sample_id, LiveSample.state)).all())
     assert states == {"s1": "running", "s2": "dropped"}
     # the dropped sample's stream is over; the other one goes on
-    assert send(client, run, [event(1), event(2, sample="s2")]).json() == {"accepted": 1, "duplicate": 0}
+    assert send(client, run, [event(1), event(2, sample="s2")]).json() == {
+        "accepted": 1,
+        "duplicate": 0,
+        "ignored": 1,
+    }
     assert samples(client, run, [announce(sample="s2")]).status_code == 204
     assert (
         db.scalar(

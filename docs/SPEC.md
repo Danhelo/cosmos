@@ -4186,10 +4186,11 @@ project, or the project is deleted (a CI run: once its repository's link is gone
   dropped. The body is scanned (422); `error` is scanned and not stored. At most 100,000 samples a run (413).
 - `POST /api/live-runs/{slug}/events`, body gzip NDJSON of at most 4 MB (one or more gzip members, 64 MB
   unzipped in all, 10,000 lines; 400 for anything after the last member), one
-  `{sample: [eval_path, sample_id, epoch], seq, event}` per line (`seq` from 1) → 200 `{accepted, duplicate}`.
+  `{sample: [eval_path, sample_id, epoch], seq, event}` per line (`seq` from 1) → 200 `{accepted, duplicate,
+  ignored}`.
   Idempotent by `(sample, seq)`: a seq stored already, or twice in the batch, counts as `duplicate`. Every line
   is scanned before anything is stored: a hit refuses the whole batch with 422 naming the pattern and drops that
-  sample (its later events are ignored). A secret in a line's sample key (`eval_path` or `sample_id`) refuses
+  sample (its later events are not stored and count as `ignored`). A secret in a line's sample key (`eval_path` or `sample_id`) refuses
   the batch with 422 naming the line and the pattern, and nothing is stored, not even the sample. Past `COSMOS_LIVE_MAX_SAMPLE_MB` of stored events the sample is dropped
   (413); past `COSMOS_LIVE_MAX_RUN_MB` for the run, 413; over the project's quota, 507. An event for a sample
   not announced creates it as `running`. 400 for a body that is not gzip or a line of another shape.

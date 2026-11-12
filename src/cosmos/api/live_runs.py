@@ -355,10 +355,12 @@ def store_events(db: Session, settings: Settings, key: RunKey, slug: str, body: 
     samples = {sample_key: _live_sample(db, run, *sample_key) for sample_key in by_sample}
 
     new: dict[tuple[str, str, int], dict[int, bytes]] = {}
+    ignored = 0
     for sample_key, events in by_sample.items():
         sample = samples[sample_key]
         if sample.state == "dropped":
-            continue  # its stream ended: what still comes for it is not stored
+            ignored += len(events)  # its stream ended: what still comes for it is not stored
+            continue
         stored = set(
             db.scalars(
                 select(RunEvent.seq).where(RunEvent.live_sample_id == sample.id, RunEvent.seq.in_(events))
@@ -411,7 +413,7 @@ def store_events(db: Session, settings: Settings, key: RunKey, slug: str, body: 
     set_live(run, last_event_at=iso(utcnow()), stream="on")
     refresh_counts(db, run)
     db.commit()
-    return {"accepted": accepted, "duplicate": duplicate}
+    return {"accepted": accepted, "duplicate": duplicate, "ignored": ignored}
 
 
 @router.post("/{slug}/events")
@@ -419,7 +421,8 @@ async def post_events(
     slug: str, request: Request, key: RunKeyDep, db: DbSession, settings: SettingsDep
 ) -> dict:
     """A batch of events: gzip NDJSON, one `{sample: [eval_path, sample_id, epoch], seq, event}` per line, at
-    most 4 MB. Idempotent by (sample, seq): a seq stored already counts as `duplicate`."""
+    most 4 MB. Idempotent by (sample, seq): a seq stored already counts as `duplicate`; an event of a dropped
+    sample is not stored and counts as `ignored`."""
     declared = request.headers.get("content-length")
     if declared is not None and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
         raise HTTPException(413, f"a batch is at most {MAX_BODY_BYTES // 1024 // 1024} MB (Content-Length)")

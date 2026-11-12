@@ -1173,9 +1173,13 @@ def check_live_runs(
     headers = {"Content-Type": "application/x-ndjson"}
     r = keyed.post(f"/api/live-runs/{slug}/events", content=batch, headers=headers)
     smoke.status(r, 200, "POST /api/live-runs/{slug}/events")
-    smoke.check(r.json() == {"accepted": 1, "duplicate": 0}, "a batch is stored", r.text[:200])
+    smoke.check(r.json() == {"accepted": 1, "duplicate": 0, "ignored": 0}, "a batch is stored", r.text[:200])
     r = keyed.post(f"/api/live-runs/{slug}/events", content=batch, headers=headers)
-    smoke.check(r.json() == {"accepted": 0, "duplicate": 1}, "the same batch again is a duplicate", r.text)
+    smoke.check(
+        r.json() == {"accepted": 0, "duplicate": 1, "ignored": 0},
+        "the same batch again is a duplicate",
+        r.text,
+    )
     smoke.status(
         keyed.post(f"/api/live-runs/{slug}/events", content=b"not gzip", headers=headers),
         400,
