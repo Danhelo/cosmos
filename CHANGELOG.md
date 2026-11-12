@@ -199,6 +199,18 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   API: `POST`/`GET /api/runs/{slug}/judge-audits`, `GET /api/judge-audits/{id}`, `.../next`,
   `.../items/{position}` (and its branches' messages and events), `POST .../items/{position}/label`,
   `.../reveal`; MCP tool `get_judge_audit`. Share links reach no audits.
+- **Reports** ([spec 16](docs/specs/16-reports.md)): `cosmos upload` takes PNG, JPEG and WebP images and
+  Markdown files (validated on both sides, their metadata text scanned; an invalid image or one past a limit is
+  left out with a line, never a failed upload; `/healthz` lists the suffixes a server takes). A run and a study
+  each get a reports shelf ("Made by this run", "Made by this audit") on Home, the run page and the study. An
+  uploaded HTML report opens inside cosmos in a sandboxed frame with no network, from the cookie-less frames
+  endpoint, and its own images now load; a project admin can turn its scripts off (`Uploaded pages run their
+  scripts`). The auditor's `writeup.md` becomes the study's Write-up tab: its figures beside a twin drawn from
+  the logs, its numbers and quotes checked in the margin, its references to calls, claims, posts, runs and
+  samples unfurled. People and agents add pages to a run or a study (edited in place, a version number, no
+  history; deletes stay admin-only), and any block of a document carries a thread. Everything an audit
+  concluded stays behind spec 17's veil until the member has seen the study; share links reach a run's reports
+  with `Include files`. MCP tools `list_reports`, `get_report`, `get_writeup`, `add_page`, `update_page`.
 
 ### Changed
 
@@ -403,6 +415,11 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - The image now installs `cosmos-evals[server,s3]`; a custom image that runs `uv sync` needs `--extra server`.
 - Releases: PyPI trusted publishing must be configured once for `cosmos-evals` (publisher `Danhelo/cosmos`,
   workflow `release.yml`, environment `pypi`) before the first `v2.0.0` tag.
+- Reports (spec 16): migrations `0028_report_files`, `0029_report_docs` and `0030_pages` run on start. No new
+  variable (frame tokens are signed with a key derived from `COSMOS_SECRET_KEY`, so changing it ends the open
+  frame URLs) and no reindex: existing runs show their `.html` reports on the shelf at once; images and
+  write-ups arrive with new uploads. A reverse proxy must pass `/api/frames/` like the rest of `/api` (no
+  cookie is needed there).
 
 ## [0.1.0] - v1, never tagged
 

@@ -135,8 +135,9 @@ The package is published to PyPI as `cosmos-evals`. Its plain install is the CLI
 dev group and the image installs with `--extra server`. So:
 
 - `cli.py`'s client commands (`upload`, `import-drive`, `login`, `doctor`) and the modules they import
-  (`cosmos.scan`, `cosmos.logfiles`, `cosmos/__init__.py`) must not import a server dependency at module level.
-  Server commands are registered with `@server_command()` and import the server inside the function.
+  (`cosmos.scan`, `cosmos.logfiles`, `cosmos.filetypes`, `cosmos.images`, `cosmos/__init__.py`) must not import a
+  server dependency at module level. Server commands are registered with `@server_command()` and import the
+  server inside the function.
   `tests/test_distribution.py` runs the CLI with the server's modules blocked, and CI's `cli` job installs the
   wheel alone.
 - A new server dependency goes into `[project.optional-dependencies] server`, a new CLI one into
@@ -259,8 +260,9 @@ variable, a reindex), say so in your report.
 - Render transcript text and any uploaded text as text. Comments, agent answers and write-ups render the safe
   Markdown subset of spec 15 through `web/src/lib/markdown` and the kit's `Markdown` component: our own parser to
   React elements, links http(s) and in-app only, no raw HTML, no `dangerouslySetInnerHTML`, no Markdown-to-HTML
-  library. An uploaded `report.html` is served only through the files endpoint, under its sandbox CSP.
-  `web/index.html` has no inline scripts: the app's CSP is `script-src 'self'`, and a test checks it.
+  library. An uploaded `report.html` is served only through the files endpoint and the frames endpoint, each
+  under its sandbox CSP. `web/index.html` has no inline scripts: the app's CSP is `script-src 'self'`, and a
+  test checks it.
 - Never log, print, echo or return tokens, secrets, session cookies or API keys: not in log lines, error
   messages, test output, docs or PR text. A secret-scan hit names the file and the pattern, never the match.
   Use obviously fake values in tests. `deploy/.env` is gitignored; keep it that way.

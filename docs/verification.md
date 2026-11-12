@@ -1151,6 +1151,15 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   cosmos does not limit what a bridge's CLI does on its owner's machine beyond the tools and sandbox flags it
   passes (Claude Code: cosmos's tools only; Codex: a read-only sandbox; Gemini CLI: no shell tool; ACP: edit,
   delete, move, execute and fetch permissions refused).
+- Reports (spec 16): the pixels of uploaded images are not scanned for secrets (their bytes and PNG metadata
+  text are); a key visible in a screenshot is uploaded. The CLI says so on every upload with images.
+- Reports (spec 16): a sandboxed report can still navigate its own frame to another site, and CSP has no
+  directive that stops it. What it could carry out is what it can read: its own content, its run's images and
+  its frame URL.
+- Reports (spec 16): a frame URL opens its report and that run's images for 8 hours to whoever holds it (the
+  owner's ruling: "Open in a new tab" keeps it), and only while its minting user still opens the project or its
+  share link still opens. Frame responses send `Referrer-Policy: no-referrer`, and access logs blank the token.
+- Reports (spec 16): MCP report tools are outside the veil, as spec 17's other MCP tools are.
 
 ## How to repeat
 

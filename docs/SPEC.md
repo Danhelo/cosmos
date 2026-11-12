@@ -34,7 +34,8 @@ src/cosmos/
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
-             agents.py, results.py, studies.py, tags.py, judge_audits.py
+             agents.py, results.py, studies.py, tags.py, judge_audits.py;
+             redesign (spec 16): reports.py, frames.py, pages.py
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
                           # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
@@ -86,6 +87,7 @@ otherwise `read:user`. Never store the GitHub token in plaintext beyond the sess
 - `commits(id, sha text unique (full or short as given), short_sha, branch, pr int null, message, authored_at null)`
 - `runs(id, slug unique (8-char base32), commit_id null, uploader_id, name, status enum uploading|queued|parsing|ready|failed, error text, manifest jsonb, created_at, ready_at, pinned bool, deleted_at, bytes bigint)`
 - `blobs(sha256 pk, size, content_type, storage_key, created_at)`; `run_files(run_id, path text, sha256 fk, kind enum eval|results|findings|report|manifest|other)` unique(run_id, path)
+  (`0028`: `file_kind` gains `image` and `markdown`, `blobs` gains `image_type`, `image_width`, `image_height`; see "Redesign: Reports")
 - `samples(id, run_id, scenario, condition, epoch, sample_id text, task, models jsonb, error, scores jsonb, results jsonb (matching results row), agents jsonb (roster: name, role, model), eval_file text, compacted bool)` unique(run_id, scenario, condition, epoch, sample_id)
 - `branches(id, sample_id fk, branch_key text e.g. 'branch-0', idx, parent_key, fork_revision, fork_reason, status, reason, revisions, output, end_messages jsonb)` unique(sample_id, branch_key)
 - `messages(id, sample_fk, branch_key, seq, kind enum chat|channel|agent (v2), role, agent, channel, sender, recipients jsonb, author text, content text, tool_calls jsonb, tool_call_id, source_id text, revision int null, tsv tsvector generated)`; GIN index on tsv.
@@ -164,7 +166,7 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | GET `/api/runs/{slug}` | | `RunDetail` = RunSummary + `{manifest, files:[{path,kind,size}], samples:[SampleSummary], error}` |
 | POST `/api/runs/{slug}/pin` / DELETE same | | RunSummary |
 | DELETE `/api/runs/{slug}` (admin) | | 204 (soft delete) |
-| GET `/api/runs/{slug}/files/{path}` | | raw blob; `report` kind served with `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:` |
+| GET `/api/runs/{slug}/files/{path}` | | raw blob; the headers per kind (images, Markdown, `report` under `REPORT_CSP` or, with the project's scripts off, `REPORT_CSP_STATIC`) and the veil's 409 are in "Redesign: Reports", "Serving files" |
 | GET `/api/samples/{id}` | | `SampleDetail` = SampleSummary + `{agents, models, scores, results, branches:[BranchSummary]}` |
 | GET `/api/samples/{id}/branches/{key}/messages` | `?kind=chat|channel|agent&agent=&offset=&limit=` | `{items:[Message], total}` (no `kind`: the transcript; v2) |
 | GET `/api/samples/{id}/store` | `?key=` | one Inspect store value, raw JSON (v2) |
@@ -200,7 +202,8 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
 - `cosmos login --url URL` stores `{url, token}` in `~/.config/cosmos/config.json` (0600); token prompted (hidden) or `--token`/`COSMOS_TOKEN` env.
 - `cosmos upload RUN_DIR [--pr N] [--sha S] [--branch B] [--name NAME] [--url URL] [--token T] [--dry-run] [--comment-pr]`
   (`RUN_DIR` may also be a single `.eval`/`.json` log, v2)
-  reads `RUN_DIR/manifest.json` if present, else the logs' `eval.revision`, then git in cwd for sha/branch; allowlist `.eval .json .html`;
+  reads `RUN_DIR/manifest.json` if present, else the logs' `eval.revision`, then git in cwd for sha/branch; allowlist `.eval .json .html`
+  (and `.png .jpg .jpeg .webp .md` since spec 16, with images validated first and files past a limit left out: see "Redesign: Reports", "Uploads");
   refuses files named `.env*`, `*.pem`, or with `key`/`keys`/`apikey` as a word in a non-`.json`, non-`.eval` name
   (`cosmos.scan.secret_like_name`, shared with the server); scans every file's content (`.eval` members too, see
   "Review fixes") for `sk-[A-Za-z0-9_-]{20,}`, `sk-or-v1-`, `sk-ant-`, `AKIA[0-9A-Z]{16}`, `ghp_`, `github_pat_`;
@@ -1749,6 +1752,10 @@ This changes design.md's v1 "no public share links".
 | GET `/api/shared/{token}/samples/{id}/timelines`, `.../diff` | anyone | as the private endpoints | the same shapes (not for branch links) |
 | GET `/api/shared/{token}/samples/{id}/store?key=` | anyone | | as the private endpoint, with `include_files` (not in spec 09: the store values come from the sample's log, so they are shared with the files) |
 | GET `/api/shared/{token}/comments` | anyone | `?run=`, `?sample=` or `?target_type=&target_id=` | `{items:[Comment]}` with `include_comments`, avatars null |
+| GET `/api/shared/{token}/runs/{slug}/reports`, `/api/shared/{token}/studies/{slug}/reports` | anyone | `?limit=` | the shelf, as the private reads ("Redesign: Reports"), with `include_files` |
+| GET `/api/shared/{token}/runs/{slug}/reports/{path}`, `/api/shared/{token}/studies/{slug}/writeup` | anyone | `?raw=1` on a report | `ReportView`, the file, or `ReportDoc`, with `include_files`; never veiled |
+| GET `/api/shared/{token}/runs/{slug}/frame?path=` | anyone | | `{url, expires_at, scripts}`, with `include_files` |
+| GET `/api/shared/{token}/pages/{id}` | anyone | | `Page`, with `include_comments` |
 
 - `ShareLink {id, project, target_type, target_id, run_slug, run_name, sample ({id, scenario, condition,
   epoch, sample_id} or null for run links), prefix, created_by ({login, avatar_url} or null), created_at,
@@ -3641,7 +3648,14 @@ layout and stands in for the export until it lands):
 - the audit run's folder holds `manifest.json` with `study: {id, name, role: "audit", runs?}`, L2's own `.eval` log
   (under `l2/`) and, under `study/`: `claims.json` (an array), `ledger.json` (an object), `brief.json`
   (`{"text": <the brief>}`), `decisions.json`, `proposed.json` and `launches.json` (the JSONL files as arrays of
-  objects) and, when there is one, `review.json`.
+  objects) and, when there is one, `review.json`;
+- since spec 16 (all optional, so older audits still load): `writeup.md` at its root, the images under
+  `figures/` and any other image the write-up embeds (at their paths in the audit), `report.html` (the audit's
+  `report.md`), `study/writeup.json` (`{final, body_line, facts, embeds, missing}`) and `study/figures.json`
+  (per comparison figure: `path`, `a`, `b`, `scorer`, `field`, `rounds`, `measure`, `call`, `targets`); a
+  malformed one is a warning naming it. A study's claims, write-up, shelf, name and brief all come from its
+  **current audit run**: the newest ready run with `study_role = audit` (by `ready_at`, then id;
+  `studies.current_audit`). Older audit runs stay linked to the study ("Redesign: Reports").
 
 `cosmos.ingest.study.study_ref` reads `manifest.study`: no `study`, or one without a text `id` (at most 300
 characters), names no study; `name` defaults to the id (cut at 200); a `role` other than `audit` is
@@ -4141,3 +4155,247 @@ Any member who can open the run (a viewer too) creates audits, labels items and 
 ### Deploy
 
 `0022_judge_audits` (revises `0021_tags`) only: no reindex, no new variable.
+
+## Redesign: Reports
+
+Built from [`specs/16-reports.md`](specs/16-reports.md) (the night sky redesign; `specs/redesign/RULINGS.md`
+wins over it). What an L2 audit makes reaches cosmos whole and reads as a page: images and Markdown upload, a
+run and a study each have a **reports shelf**, an uploaded HTML page opens inside cosmos in a sandboxed frame,
+the auditor's `writeup.md` becomes the **write-up page** (figures beside a twin drawn from the logs, numbers
+and quotes checked in the margin, references unfurled), people and agents add **pages** to a run or a study,
+and any block of a document carries a **thread**. Spec 16 §4 is the full contract; this section states it.
+
+### Uploads
+
+| Suffix | Kind | Limit |
+| --- | --- | --- |
+| `.png`, `.jpg`, `.jpeg`, `.webp` | `image` | 10 MB each, 400 per run |
+| `.md` | `markdown` | 1 MB each, 50 per run |
+| `.gif`, `.svg` | refused | |
+
+`.eval`, `.json` and `.html` are unchanged. The limits are constants in `cosmos.filetypes` (stdlib, imported by
+the CLI), not variables.
+
+- **Validation** (`cosmos.images`, stdlib only, on both sides): the suffix and the signature agree; PNG chunks
+  with their CRCs, `IHDR` first and `IEND` last, no `acTL`; JPEG marker segments with the entropy-coded data
+  skipped, one `SOF0`-`SOF2` before the first `SOS`; WebP's RIFF size and first chunk, no animation; width and
+  height at most 12,000 px and their product at most 40,000,000; after `IEND` or `EOI` only `0x00` bytes. It
+  never decodes pixels and raises only `ImageError` with a short fixed reason.
+- **CLI.** `cosmos upload` reads `/healthz` `uploads` first: files whose suffix the server does not list are
+  left out with `skipped {n} files this server does not take ({suffixes}); a newer cosmos server shows them` (a
+  server without `uploads` takes `.eval .json .html`). An invalid image, one over 10 MB, a `.md` over 1 MB and
+  the files past 400 images or 50 `.md` (by path) are left out with one line each (`{path}: not a valid PNG:
+  data after IEND; left out`, `{path}: an image over 10 MB; left out`, `{path}: a Markdown file over 1 MB; left
+  out`, `left out {n} images past 400 per run`, `left out {n} Markdown files past 50 per run`), and the rest
+  uploads. Only a secret fails the upload. After the file count: `{n} images: their pixels are not scanned for
+  secrets`. `--dry-run` lists images with `image` after their size and the same lines. No new command or option;
+  `MIN_CLI_VERSION` does not change (an older CLI skips the new suffixes).
+- **Server.** `POST /api/uploads` answers 413 for an image over 10 MB or a `.md` over 1 MB and 422 for more than
+  400 images or 50 `.md`. `finish` validates every `image` run file whose blob has no `image_type` yet (a blob is
+  deduplicated by sha256, so it may have arrived under another name), records `image_type`, `image_width` and
+  `image_height`, and refuses with 422 `{path}: not a valid PNG: …`, also for a blob validated as one image type
+  and announced under another suffix. The content type is the sniffed one; Markdown is `text/markdown;
+  charset=utf-8`.
+- **Secret scan.** Images are scanned as raw bytes like every file; PNG `zTXt` and compressed `iTXt` chunks are
+  also inflated (at most 1 MB per chunk and 8 MB per file, else `TooLarge`) and scanned, by `scan_file` and
+  `scan_all` on both sides. Pixels are not scanned. Markdown is scanned as raw text. Frame tokens (`cosf_…`) are
+  a pattern. `cosmos rescan` covers images through `scan_all`.
+- `/healthz` gains `uploads: [".eval", ".json", ".html", ".png", ".jpg", ".jpeg", ".webp", ".md"]`.
+
+### Serving files
+
+`GET /api/runs/{slug}/files/{path}` and its shared twin:
+
+| Kind | `Content-Type` | Other headers |
+| --- | --- | --- |
+| `image` | the blob's sniffed `image_type`, never the suffix's | `Content-Disposition: inline; filename="{name}"`, `Cache-Control: private, max-age=86400`, `Cross-Origin-Resource-Policy: same-origin` |
+| `markdown` | `text/plain; charset=utf-8` (never `text/html`) | `Content-Disposition: inline; filename="{name}"` |
+| `report` | `text/html; charset=utf-8` | `Content-Security-Policy`: `REPORT_CSP` (`sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'`) while the project's `reports.scripts` is true, else `REPORT_CSP_STATIC` (`sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'`) |
+
+`X-Content-Type-Options: nosniff` stays on everything. The switch is read on every request, so no URL runs
+scripts a project turned off. **The veil**: a file of one of a study's audit runs (the current one or an earlier
+one) that is not on spec 17's open list (`*.eval`, `manifest.json`, the brief, launches, proposed, ledger and
+decisions JSON) answers 409 `{detail: "shown after you see the study", reason: "veiled"}` to a member who has not
+seen the study (`studies.veiled_file`, through `reports.access.veiled_run_file`; a run that has not joined its
+study yet is held by its manifest's `study`). Share links and agent tokens pass no user and are never veiled.
+
+### Frames
+
+| Method + path | Who | Response |
+| --- | --- | --- |
+| GET `/api/runs/{slug}/frame?path=` | anyone who can open the run | 200 `{url, expires_at, scripts: bool}`; 404 when the path is not a `report` file the caller reaches; 409 (the veil) |
+| GET `/api/shared/{token}/runs/{slug}/frame?path=` | a link with `include_files` that reaches the file | the same; never veiled |
+| GET `/api/frames/{frame token}/{path}` | anyone holding the frame token | the report under the frame CSP, or an `image` of the same run |
+
+- **Frame token** `cosf_{payload}.{mac}` (base64url): run id, project id, user id or 0, share link id or 0 and
+  the expiry; MAC HMAC-SHA256 with a key derived from `COSMOS_SECRET_KEY`, cut to 22 characters. It lives 8
+  hours and never past its share link's expiry. Nothing is stored; each view mints its own, and nothing
+  refreshes a frame that is open. "Open in a new tab" opens the same URL.
+- **`/api/frames/`** reads no cookie and no `Authorization` header. On every request: the MAC (404) and the
+  expiry (410, the server page `Link expired` with `Open the page again from cosmos.`); the run and its project
+  live (404); for a user's token, that the user exists, is not disabled and still opens the project, with their
+  repository access re-checked as on any request of theirs (404), and that the file is not veiled for them (409);
+  for a share link's token, that the link still opens and reaches the file (404). Only `report` and `image`
+  files; `..`, `.`, empty parts, a backslash, a NUL and absolute paths name nothing (404, so `..%2F` names no
+  file). Every request counts toward a rate limit and answers 429 past it: a user's frame requests have their own
+  bucket of `COSMOS_RATE_LIMIT_PER_MINUTE` (a report asking for image after image does not use up their API
+  requests); a share link's count toward the address's `COSMOS_SHARE_RATE_PER_MINUTE`.
+- **HTML response headers**: `Content-Type: text/html; charset=utf-8`, `Referrer-Policy: no-referrer`,
+  `Cache-Control: private, no-store`, `X-Frame-Options: SAMEORIGIN` (`/api/frames/` joins the frameable paths),
+  `X-Robots-Tag: noindex`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=()` and,
+  with `{base}` the request's scheme and host:
+  - scripts on: `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src
+    'unsafe-inline'; img-src data: {base}/api/frames/{token}/; font-src data:; form-action 'none'; base-uri
+    'none'; frame-ancestors 'self'`;
+  - scripts off: `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:
+    {base}/api/frames/{token}/; font-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`.
+
+  Images under `/api/frames/` carry `Cache-Control: private, no-store` and no `Cross-Origin-Resource-Policy` (an
+  opaque origin is never same-origin). The SPA frames the URL as `<iframe sandbox="allow-scripts">` (`sandbox=""`
+  with scripts off) and never listens for its messages.
+- **The scripts switch**: `ProjectSettings.reports = {scripts: bool = true}`, changed by project admins through
+  `PATCH /api/projects/{slug}` (replaced as a whole, like `sharing`) and shown to every member. In project
+  settings, General: the checkbox `Uploaded pages run their scripts`.
+
+### Report reads
+
+| Method + path | Who | Response |
+| --- | --- | --- |
+| GET `/api/runs/{slug}/reports?limit=` | run viewers | `{items: [ReportItem], total}`: the run's shelf (`limit` 1 to 500, default 500) |
+| GET `/api/studies/{slug}/reports?limit=` | study viewers | the study's shelf: the current audit run's reports and the pages on the study |
+| GET `/api/runs/{slug}/reports/{path}` | run viewers | `ReportView` of a `markdown`, `image` or `report` file |
+| GET `/api/runs/{slug}/reports/{path}?raw=1` | run viewers | the file, with the files endpoint's headers and veil |
+| GET `/api/studies/{slug}/writeup` | study viewers | `ReportDoc` of the current audit run's `writeup.md`; 404 `{detail: "this study has no write-up"}`; 409 (the veil) |
+| the five under `/api/shared/{token}/…` | a link that reaches the file, with `include_files` | the same, read-only, never veiled |
+
+404 for anything the caller cannot open and for any path that is not a report file of the run (an existing file
+of another kind is not told apart from a missing one); 422 for `limit` out of range; 403 for a report read of a
+file that no longer passes the secret scan (as the files endpoint answers). For a member who has not seen the
+study, a shelf item of its audit runs or a page on it carries `kind`, `title`, `label` (`by the auditor · text`
+for the write-up: no counts), `run`, `path`, `page_id`, `url`, `author`, `created_at`, `updated_at` and `veiled:
+true`, every other field null, and a `ReportView` of such a file is `{kind, study, veiled: true}`.
+
+`ReportItem`, `ReportView`, `StudyLink`, `ReportDoc`, `Block`, `Check`, `FigureTwin`, `Cell`, `Ref` and
+`Author` are spec 16 §4.3's shapes. In short: a shelf item is `{kind: writeup|markdown|image|html|page, title,
+label, run, path, page_id, url, file_url, author, size, created_at, updated_at, counts, figure: {twin}, image:
+{width, height}, scripts, threads: {open, total}, veiled}`, ordered write-up, other Markdown, images (the
+write-up's order, then by path), HTML (`report.html` first), then pages (newest first); its `label` is the
+shelf's text exactly (`by the auditor · 2 figures, 1 table`, `uploaded · image`, `{author} · page`). Figure
+items never carry a counted rate. `StudyLink {slug, name, seen, url}` sets `url` to the write-up route a
+client redirects to (the write-up and the images it embeds). `ReportDoc {key, source, title, author,
+created_at, updated_at, final, facts, blocks, total_blocks, refs, summary, pending, orphans, warnings,
+computed_at}`; each `Block {id, kind, level, part: harness|body, source, lines, heading, spans, links, checks,
+image, figure, unfurl, threads}`.
+
+How a document is read (`cosmos.reports`, pure but for `service.py`):
+- **Blocks** follow spec 15's block grammar; a paragraph that is only an image is an `image` block (`figure` with a
+  twin), one that is only a recognised reference an `unfurl` block. With `writeup.json`, the blocks before
+  `body_line` are `part: "harness"`, never checked and not rendered (the byline and `Audit facts` replace them).
+  At most 5,000 blocks per document (the rest are counted in `total_blocks`).
+- **References**: `[call N]`/`call N`, `claim N`, `post S · V · epoch E` (a study's documents only), and links to
+  `/runs/{slug}`, `/samples/{id}` (a message with `?branch=…#msg-{seq}`) and `/studies/{slug}` of the document's
+  project (at most 200 resolved per read, since they show live state).
+- **Numbers** (`{k}/{n}`, `{k} of {n}`, at most 500 per document) are checked only when the sentence or table
+  cell names one target and its variants and the measure is known (an explicit `call` or `claim`, or the study's
+  one measure); counted as a claim's recount is. A matching number links to its runs; a differing one gets the
+  note. **Quotes** (a quote block, text in `“…”` or `"…"`; at most 50 per document) are looked for through
+  `cosmos.quotes` in the channel posts and chat of the study's experiment runs; a quote over 4,000 characters is
+  not checked; compacted samples are not searched (`warnings`). **Figure twins**: an image listed in
+  `study/figures.json` is counted again from the logs (at most 50 targets per twin and 400 twins per document)
+  with 95% Wilson intervals (`stats.wilson`), or `drawable: false` with `reason.code` `rounds`, `adoption`,
+  `counts`, `scorer` or `no_runs`.
+- **Cache**: `report_docs` keeps each document's blocks, spans, checks, twins and study refs, keyed by the
+  source's sha256 and the study's version (its runs' ids, statuses and `ready_at`). The worker recomputes a
+  study's documents after one of its runs becomes ready, after the parse commits, in its own transaction (a
+  failure is logged and leaves the cache stale); a read that finds it missing or stale computes it inline; saving
+  a page computes the page.
+- Write-up images: a relative path that resolves to an uploaded image of the same document's run (a page: its
+  run, or the study's current audit run) loads; anything else, external images included, never loads (a link
+  with `External image`, or `Image not uploaded:` and the path).
+
+### Pages
+
+| Method + path | Who | Body | Response |
+| --- | --- | --- | --- |
+| POST `/api/pages` | uploader or admin of the project; an agent token of the project | `{study?, run?, title (1 to 200), body (1 to 100,000 characters)}`, exactly one of `study` and `run` | 201 `Page`; 422 `this study already has 200 pages` (or `run`) |
+| GET `/api/pages/{id}` | viewers of the project | | `Page`; 410 `{detail: "page deleted", target}` |
+| PATCH `/api/pages/{id}` | its author (user or agent) or a project admin | `{title?, body?}` | `Page`; 409 (the veil) for a page on a study the caller has not seen |
+| DELETE `/api/pages/{id}` | project admins | | 204 (soft delete) |
+| GET `/api/shared/{token}/pages/{id}` | a link that reaches the page, with `include_comments` | | `Page` |
+
+`Page {id, project, title, target: {kind: study|run, slug, name}, author, edited_by: {login} | null, via,
+version, created_at, updated_at, can_edit, can_delete, seen, doc: ReportDoc | null}`; while `seen` is false (a page
+on a study the member has not seen) `doc` is null and `can_edit` false. Title and body are secret-scanned (422
+naming the pattern); a heading is at most 300 characters. 30 pages created or edited per user per hour, 10 per
+agent (429). At most 200 live pages per run or study. Each save replaces the body and adds 1 to `version`;
+there is no history. Deletes stay admin-only.
+
+### Threads on blocks
+
+- Document keys: `study:{study slug}:{path}` (a file of a study's audit run, so threads outlive a new audit
+  upload), `run:{run slug}:{path}`, `page:{id}`. A block's anchor is `{kind}-{h}` (`h`: 8 characters of the
+  base32 SHA-1 of its normalised text; repeats `-2`, `-3`); the page fragment is `#b-{anchor}`.
+- `target_type = "block"`, `target_id = "{doc key}#{anchor}"` (at most 1,100 characters), through
+  `POST /api/comments`. A study document's comments set `study_id` and no `run_id`. An anchor that is not a block
+  of the current version is 422 `no such block`; a deleted page's threads stay readable and new ones are 422 `the
+  page was deleted`. `comments.anchor` keeps `{doc, key, kind, heading, excerpt}`.
+- `GET /api/comments?doc={doc key}` lists a document's block comments, each with `block`: the anchor it
+  re-attaches to now (the same key; else a block of the same kind under the same heading at word-trigram Jaccard
+  0.5 or more; else any block of the kind at 0.7; else null, an orphan). 404 for a document the caller does not
+  reach (`reports.access.reaches_doc`); spec 15's `GET /api/threads?doc=` uses the same check.
+- Block threads on a study's documents are left out of every listing for a member who has not seen the study,
+  and posting, resolving or reopening one is 404 for them.
+
+### Who reaches what
+
+Project members reach every report of the projects they open. A share link reaches, with `include_files`, its
+own run's report files (whole-run links only) and, for a whole-run link to any run of a study, the study's
+write-up, shelf and the **current** audit run's `markdown`, `image` and `report` files (not its logs, samples or
+other files, and no earlier audit run's); with `include_comments`, the pages of its run or of that study. Sample,
+branch and range links reach no report. `reports.access.reaches_report_file` and `reaches_page` decide it for
+every report, frame and page route, and the frames endpoint asks again on each request.
+
+### MCP
+
+`list_reports` (`run` or `study`), `get_report` (`run`, `path`, `offset`, `limit` 1 to 500, default 200) and
+`get_writeup` (`study`, `offset`, `limit`) read with `cosmos:read`; `add_page` and `update_page` need
+`cosmos:comment` (users with the rights above; agent tokens). The reads return blocks from `offset` until `limit`
+blocks or 20,000 characters of `source`, with `next` (null at the end), so a result never reaches
+`MAX_RESULT_CHARS`; an HTML page answers with its `ReportItem` and no content. MCP tools stay outside the veil
+(the veil protects a person's own reading in the app).
+
+### Database
+
+`0028_report_files` (`file_kind` gains `image` and `markdown`; `blobs.image_type` (`png`, `jpeg`, `webp`,
+checked), `image_width`, `image_height`), `0029_report_docs` (the `report_docs` cache: `doc_key` unique,
+`project_id`, `run_id` or `page_id`, `study_id`, `source_sha256`, `study_version`, `data`, `computed_at`) and
+`0030_pages` (`comment_target` gains `block`; table `pages`: `project_id`, `study_id` or `run_id`, `title`,
+`body`, `author_id` or `author_agent_id`, `edited_by_id`, `via`, `version`, `created_at`, `updated_at`,
+`deleted_at`; `comments.anchor jsonb`). Spec 16 §4.5 has every column, constraint and downgrade.
+
+### Configuration
+
+No new variable. The frame token key derives from `COSMOS_SECRET_KEY`.
+
+### Frontend routes
+
+`/runs/:slug/reports/*` (a Markdown file, an image or an HTML page in its frame), `/pages/:id`, `/pages/new?study=`
+or `?run=`, `/pages/:id/edit`, the study's Write-up tab `/studies/:slug?tab=writeup`, and under `/s/:token` the
+report and page views read-only. A run link's app also opens `/runs/{slug}/reports/…` and `/pages/{id}`; the API
+decides what they reach. The write-up and the images it embeds redirect to the study's Write-up tab, which
+shows spec 17's veil until the member has seen the study; other report views of its audit runs and pages on the
+study show the same veil (`Show the report`, `Show the page`) and fetch nothing until then.
+
+### Fixtures and checks
+
+`tests/fixtures/l2-audit/audit/` carries `writeup.md`, figures, `report.html`, `study/writeup.json` and
+`study/figures.json` with one planted difference. `smoke_stack.py` uploads a run with a PNG, a JPEG, a Markdown
+file and an HTML report and checks the uploads, files, frames, reads, pages, block threads and the veil
+("Redesign: Reports" above); `browser_check.cjs` runs `browser_checks/reports.cjs`, which also runs alone
+(`node scripts/browser_checks/reports.cjs [--url URL]`, against a mock build without `--url`); `contrast.cjs`
+audits the write-up, the image and frame views, a page and the page editor.
+
+### Deploy
+
+Migrations `0028_report_files`, `0029_report_docs` and `0030_pages`. No new variable and no reindex: existing
+runs show their `.html` reports on the shelf at once; images and write-ups arrive with new uploads.

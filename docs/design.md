@@ -80,7 +80,8 @@ use a virtualised list.
 
 Nothing readable without login. Roles: viewer (read, comment), uploader (+ upload, pin), admin (+ users,
 tokens, deletes). Tokens shown once, stored hashed, revocable. Transcript text always rendered as escaped
-text; comments and agent answers as the safe Markdown subset (spec 15); stored HTML reports served in a sandboxed iframe with strict CSP. Deletes are admin-only and soft for
+text; comments and agent answers as the safe Markdown subset (spec 15); stored HTML reports served in a sandboxed iframe with strict CSP, from the cookie-less frames endpoint
+(`/api/frames/`, `sandbox allow-scripts` and `default-src 'none'`: no network, an opaque origin). Deletes are admin-only and soft for
 30 days.
 
 ## Storage and retention

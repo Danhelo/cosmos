@@ -1665,7 +1665,14 @@ def main() -> int:
     r = anon.get("/healthz")
     health = r.json() if r.status_code == 200 else {}
     smoke.check(
-        health.get("ok") is True and set(health) == {"ok", "version", "min_cli"}, "GET /healthz", r.text
+        health.get("ok") is True and set(health) == {"ok", "version", "min_cli", "uploads"},
+        "GET /healthz",
+        r.text,
+    )
+    smoke.check(
+        health.get("uploads") == [".eval", ".json", ".html", ".png", ".jpg", ".jpeg", ".webp", ".md"],
+        "/healthz lists the suffixes the server takes",
+        health.get("uploads"),
     )
     smoke.status(anon.get("/api/runs"), 401, "GET /api/runs without auth")
     smoke.check(anon.get("/api/runs").json().get("detail") is not None, "401 has a string detail")
@@ -2025,6 +2032,7 @@ def main() -> int:
 
     # --- L2 studies (spec 12 §12.1) ---------------------------------------------------------
     check_studies(smoke, admin, viewer, bearer, first)
+    check_reports(smoke, admin, viewer, bearer, first)
 
     # --- run health (v2) --------------------------------------------------------------------
     check_health(smoke, admin, viewer, bearer, first, mock, roll)
@@ -3627,6 +3635,542 @@ def check_claims(
     )
     smoke.status(uploader.delete(f"/api/share-links/{link_id}"), 204, "revoke the study share link")
     admin.patch(project_url, json={"settings": {"sharing": before}})
+
+
+# --- reports (spec 16) ----------------------------------------------------------------------------
+
+REPORT_ITEM = {
+    "kind", "title", "label", "run", "path", "page_id", "url", "file_url", "author", "size", "created_at",
+    "updated_at", "counts", "figure", "image", "scripts", "threads", "veiled",
+}  # fmt: skip
+REPORT_DOC = {
+    "key", "source", "title", "author", "created_at", "updated_at", "final", "facts", "blocks", "total_blocks",
+    "refs", "summary", "pending", "orphans", "warnings", "computed_at",
+}  # fmt: skip
+REPORT_BLOCK = {
+    "id", "kind", "level", "part", "source", "lines", "heading", "spans", "links", "checks", "image", "figure",
+    "unfurl", "threads",
+}  # fmt: skip
+PAGE = {
+    "id", "project", "title", "target", "author", "edited_by", "via", "version", "created_at", "updated_at",
+    "can_edit", "can_delete", "seen", "doc",
+}  # fmt: skip
+FRAME_URL = {"url", "expires_at", "scripts"}
+VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
+REPORT_CSP = (
+    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "img-src data:; form-action 'none'; base-uri 'none'"
+)
+REPORT_CSP_STATIC = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"
+FRAME_CSP = (
+    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "img-src data: {images}; font-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+)
+FRAME_CSP_STATIC = (
+    "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data: {images}; font-src data:; "
+    "form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+)
+REPORT_HTML = (
+    b"<!doctype html><html><head><title>smoke report</title></head><body><h1>smoke report</h1>"
+    b'<img src="figures/a.png" alt="a"><p id="drawn"></p>'
+    b"<script>document.getElementById('drawn').textContent = 'drawn by its script';</script>"
+    b"<noscript><p>no script</p></noscript></body></html>"
+)
+REPORT_MD = b"# Smoke notes\n\nThe figure is ![a](figures/a.png).\n\n![b](figures/b.jpg)\n\n- one\n- two\n"
+
+
+def png_with(chunks: Iterable[tuple[bytes, bytes]] = (), trailing: bytes = b"") -> bytes:
+    """`tiny_png` with extra chunks before IEND and bytes after it."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    png = tiny_png()
+    iend = chunk(b"IEND", b"")
+    return png[: -len(iend)] + b"".join(chunk(k, d) for k, d in chunks) + iend + trailing
+
+
+def tiny_jpeg() -> bytes:
+    """A 16x8 baseline JPEG's segments (cosmos.images walks them; it never decodes pixels)."""
+
+    def segment(marker: int, data: bytes) -> bytes:
+        return bytes([0xFF, marker]) + struct.pack(">H", len(data) + 2) + data
+
+    return (
+        b"\xff\xd8"
+        + segment(0xE0, b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00")
+        + segment(0xDB, b"\x00" + b"\x01" * 64)
+        + segment(0xC0, struct.pack(">BHHB", 8, 8, 16, 1) + b"\x01\x11\x00")
+        + segment(0xC4, b"\x00" + b"\x01" + b"\x00" * 15 + b"\x00")
+        + segment(0xDA, b"\x01\x01\x00\x00\x3f\x00")
+        + b"\x12\xff\x00\x34"
+        + b"\xff\xd9"
+    )
+
+
+def upload_blobs(
+    smoke: Smoke, client: httpx.Client, manifest: dict, files: dict[str, bytes]
+) -> tuple[str, int]:
+    """Announce, send every missing blob and finish; returns the slug and finish's status."""
+    slug, missing = upload_files(smoke, client, manifest, files)
+    for data in {hashlib.sha256(d).hexdigest(): d for d in files.values()}.values():
+        if hashlib.sha256(data).hexdigest() in missing:
+            client.put(f"/api/uploads/{slug}/blobs/{hashlib.sha256(data).hexdigest()}", content=data)
+    return slug, client.post(f"/api/uploads/{slug}/finish").status_code
+
+
+def check_reports(
+    smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, uploader: httpx.Client, first: str
+) -> None:
+    """Reports (docs/SPEC.md "Redesign: Reports"): image and Markdown uploads, the files endpoint's headers,
+    frames, report reads, pages, block threads, the veil and share links. Uploads one small run (deleted again
+    at the end); turns sharing on and off again and sets the scripts switch back."""
+    anon = smoke.client()
+    project_url = f"/api/projects/{first}"
+    png, jpeg = tiny_png(), tiny_jpeg()
+
+    # uploads: the limits, a key in compressed PNG text, a PNG+zip polyglot
+    nonce = secrets.token_hex(3)  # a run of this script never resumes an upload of an earlier one
+    manifest = {"name": f"smoke reports {nonce}", "source": "smoke", "project": first}
+    big = {"path": "big.png", "sha256": "0" * 64, "size": 10 * 1024 * 1024 + 1}
+    r = uploader.post("/api/uploads", json={"manifest": manifest, "files": [big]})
+    smoke.status(r, 413, "an image over 10 MB is refused")
+    many = [file_entry(png, f"img/{i}.png") for i in range(401)]
+    r = uploader.post("/api/uploads", json={"manifest": manifest, "files": many})
+    smoke.status(r, 422, "more than 400 images in a run are refused")
+    fake_key = "sk-ant-api03-" + "FAKEKEYFORTESTS" * 3
+    keyed = png_with([(b"zTXt", b"Comment\x00\x00" + zlib.compress(fake_key.encode()))])
+    keyed_slug, _ = upload_files(
+        smoke, uploader, {**manifest, "name": f"smoke reports ztxt {nonce}"}, {"a.png": keyed}
+    )
+    r = uploader.put(f"/api/uploads/{keyed_slug}/blobs/{hashlib.sha256(keyed).hexdigest()}", content=keyed)
+    smoke.check(
+        r.status_code == 422 and "pattern sk-ant-" in r.text and fake_key not in r.text,
+        "a key in a PNG's zTXt chunk is refused, naming the pattern only",
+        r.text[:200],
+    )
+    smoke.status(uploader.post(f"/api/uploads/{keyed_slug}/finish"), 409, "so the upload cannot finish")
+    polyglot = png_with(trailing=b"PK\x05\x06" + b"\x00" * 18)
+    r = uploader.post(
+        "/api/uploads",
+        json={
+            "manifest": {**manifest, "name": f"smoke polyglot {nonce}"},
+            "files": [file_entry(polyglot, "p.png")],
+        },
+    )
+    if smoke.status(r, 201, "announce a PNG with a zip after IEND"):
+        slug = r.json()["run_slug"]
+        uploader.put(f"/api/uploads/{slug}/blobs/{hashlib.sha256(polyglot).hexdigest()}", content=polyglot)
+        r = uploader.post(f"/api/uploads/{slug}/finish")
+        smoke.check(
+            r.status_code == 422 and "data after IEND" in r.text,
+            "a PNG+zip polyglot is refused at finish",
+            r.text,
+        )
+
+    # one run with a PNG, a JPEG, a Markdown file and an HTML report
+    files = {"figures/a.png": png, "figures/b.jpg": jpeg, "notes.md": REPORT_MD, "report.html": REPORT_HTML}
+    slug, status = upload_blobs(smoke, uploader, manifest, files)
+    smoke.check(status == 200, "upload a run with images, Markdown and a report", status)
+    run = wait_ready(admin, slug)
+    smoke.check(run["status"] == "ready", "the reports run is ready", run.get("error"))
+    kinds = {f["path"]: f["kind"] for f in run.get("files", [])}
+    smoke.check(
+        kinds
+        == {
+            "figures/a.png": "image",
+            "figures/b.jpg": "image",
+            "notes.md": "markdown",
+            "report.html": "report",
+        },
+        "image and markdown file kinds",
+        kinds,
+    )
+
+    # the files endpoint's headers
+    r = viewer.get(f"/api/runs/{slug}/files/figures/a.png")
+    smoke.check(
+        r.status_code == 200
+        and r.headers.get("content-type") == "image/png"
+        and r.headers.get("cache-control") == "private, max-age=86400"
+        and r.headers.get("cross-origin-resource-policy") == "same-origin"
+        and r.headers.get("content-disposition", "").startswith("inline")
+        and r.headers.get("x-content-type-options") == "nosniff",
+        "an image's headers on the files endpoint",
+        dict(r.headers),
+    )
+    r = viewer.get(f"/api/runs/{slug}/files/figures/b.jpg")
+    smoke.check(
+        r.headers.get("content-type") == "image/jpeg", "a JPEG is served as the sniffed type", r.headers
+    )
+    r = viewer.get(f"/api/runs/{slug}/files/notes.md")
+    smoke.check(
+        r.headers.get("content-type") == "text/plain; charset=utf-8",
+        "Markdown is served as plain text",
+        r.headers,
+    )
+    r = viewer.get(f"/api/runs/{slug}/files/report.html")
+    smoke.check(
+        r.headers.get("content-security-policy") == REPORT_CSP, "a report keeps REPORT_CSP", r.headers
+    )
+
+    # report reads
+    shelf = viewer.get(f"/api/runs/{slug}/reports").json()
+    smoke.shapes(shelf.get("items", []), REPORT_ITEM, "ReportItem")
+    smoke.check(
+        [(i["kind"], i["path"], i["label"]) for i in shelf.get("items", [])]
+        == [
+            ("markdown", "notes.md", "uploaded · text"),
+            ("image", "figures/a.png", "uploaded · image"),
+            ("image", "figures/b.jpg", "uploaded · image"),
+            ("html", "report.html", "uploaded · page"),
+        ]
+        and shelf.get("total") == 4,
+        "the run's shelf in order with exact labels",
+        shelf,
+    )
+    smoke.check(
+        all(i["figure"] in (None, {"twin": False}) for i in shelf.get("items", [])),
+        "shelf items carry no rates",
+    )
+    smoke.status(viewer.get(f"/api/runs/{slug}/reports", params={"limit": 0}), 422, "a shelf limit of 0")
+    view = viewer.get(f"/api/runs/{slug}/reports/notes.md").json()
+    smoke.check(view.get("kind") == "markdown" and view.get("study") is None, "ReportView of Markdown", view)
+    smoke.shape(view.get("doc"), REPORT_DOC, "ReportDoc")
+    smoke.shapes((view.get("doc") or {}).get("blocks", []), REPORT_BLOCK, "Block")
+    blocks = (view.get("doc") or {}).get("blocks", [])
+    image_block = next((b for b in blocks if b["kind"] == "image"), None)
+    smoke.check(
+        image_block is not None and image_block["image"]["path"] == "figures/b.jpg",
+        "an image alone in its paragraph is an image block",
+        [b["kind"] for b in blocks],
+    )
+    view = viewer.get(f"/api/runs/{slug}/reports/figures/a.png").json()
+    smoke.check(
+        view.get("kind") == "image" and view.get("width") == 2 and view.get("type") == "image/png",
+        "ReportView of an image",
+        view,
+    )
+    view = viewer.get(f"/api/runs/{slug}/reports/report.html").json()
+    smoke.check(view.get("kind") == "html" and view.get("scripts") is True, "ReportView of a page", view)
+    r = viewer.get(f"/api/runs/{slug}/reports/figures/a.png", params={"raw": 1})
+    smoke.check(r.status_code == 200 and r.content == png, "?raw=1 is the file itself", r.status_code)
+    for path in ("nope.md", "..%2Fnotes.md", "figures%2F..%2F..%2Fnotes.md", "manifest.json"):
+        smoke.status(viewer.get(f"/api/runs/{slug}/reports/{path}"), 404, f"a report read of {path}")
+
+    # frames
+    r = viewer.get(f"/api/runs/{slug}/frame", params={"path": "report.html"})
+    frame = r.json() if r.status_code == 200 else {}
+    smoke.shape(frame, FRAME_URL, "GET /api/runs/{slug}/frame")
+    url = frame.get("url", "/api/frames/none/report.html")
+    token = url.split("/")[3]
+    smoke.check(token.startswith("cosf_") and frame.get("scripts") is True, "a frame URL", url[:20])
+    smoke.status(
+        viewer.get(f"/api/runs/{slug}/frame", params={"path": "notes.md"}), 404, "no frame for Markdown"
+    )
+    images = f"{smoke.url}/api/frames/{token}/"
+    r = anon.get(url)
+    smoke.check(
+        r.status_code == 200
+        and r.headers.get("content-security-policy") == FRAME_CSP.format(images=images)
+        and r.headers.get("referrer-policy") == "no-referrer"
+        and r.headers.get("cache-control") == "private, no-store"
+        and r.headers.get("x-frame-options") == "SAMEORIGIN"
+        and r.headers.get("x-robots-tag") == "noindex"
+        and r.headers.get("permissions-policy")
+        == "camera=(), microphone=(), geolocation=(), usb=(), payment=()",
+        "the frame's headers and CSP, without a cookie",
+        dict(r.headers),
+    )
+    r = anon.get(f"/api/frames/{token}/figures/a.png")
+    smoke.check(
+        r.status_code == 200
+        and r.headers.get("content-type") == "image/png"
+        and "cross-origin-resource-policy" not in r.headers
+        and r.headers.get("cache-control") == "private, no-store",
+        "an image through the frame path, without a cookie",
+        dict(r.headers),
+    )
+    for path in ("notes.md", "..%2Freport.html", "figures%2F..%2Freport.html", "manifest.json"):
+        smoke.status(anon.get(f"/api/frames/{token}/{path}"), 404, f"the frames endpoint refuses {path}")
+    tampered = token[:-1] + ("A" if token[-1] != "A" else "B")
+    smoke.status(
+        viewer.get(f"/api/frames/{tampered}/report.html"), 404, "a tampered frame token, with a cookie"
+    )
+    if secret := os.environ.get("COSMOS_SECRET_KEY"):
+        from datetime import UTC, datetime, timedelta
+
+        from cosmos.reports import frames
+
+        held = frames.read(secret, token)
+        if smoke.check(held is not None, "COSMOS_SECRET_KEY here is the server's"):
+            old, _ = frames.mint(
+                secret,
+                run_id=held.run_id,
+                project_id=held.project_id,
+                user_id=held.user_id,
+                now=datetime.now(UTC) - timedelta(hours=9),
+            )
+            r = anon.get(f"/api/frames/{old}/report.html")
+            smoke.check(
+                r.status_code == 410 and "Link expired" in r.text,
+                "an expired frame URL is 410",
+                r.status_code,
+            )
+    off = {"settings": {"reports": {"scripts": False}}}
+    smoke.status(viewer.patch(project_url, json=off), 403, "only project admins switch reports' scripts")
+    r = admin.patch(project_url, json=off)
+    smoke.check(
+        r.status_code == 200 and r.json()["settings"]["reports"] == {"scripts": False},
+        "PATCH settings.reports",
+    )
+    r = anon.get(url)
+    smoke.check(
+        r.headers.get("content-security-policy") == FRAME_CSP_STATIC.format(images=images),
+        "with scripts off the frame's CSP has no allow-scripts",
+        r.headers.get("content-security-policy"),
+    )
+    r = viewer.get(f"/api/runs/{slug}/files/report.html")
+    smoke.check(
+        r.headers.get("content-security-policy") == REPORT_CSP_STATIC,
+        "with scripts off the files endpoint's CSP has no allow-scripts",
+        r.headers.get("content-security-policy"),
+    )
+    r = viewer.get(f"/api/runs/{slug}/frame", params={"path": "report.html"})
+    smoke.check(r.json().get("scripts") is False, "the frame URL says scripts are off", r.text[:200])
+    admin.patch(project_url, json={"settings": {"reports": {"scripts": True}}})
+
+    # a frame URL stops when its minting user leaves the project
+    leaver = smoke.login("e2e-frame-leaver", "viewer", first)
+    r = leaver.get(f"/api/runs/{slug}/frame", params={"path": "report.html"})
+    left_url = r.json().get("url", "") if r.status_code == 200 else ""
+    smoke.status(anon.get(left_url), 200, "a member's frame URL opens")
+    members = admin.get(f"{project_url}/members").json().get("items", [])
+    leaver_id = next((m["user"]["id"] for m in members if m["user"]["login"] == "e2e-frame-leaver"), None)
+    smoke.status(admin.delete(f"{project_url}/members/{leaver_id}"), 204, "remove the frame's member")
+    smoke.status(anon.get(left_url), 404, "a frame URL stops when its user leaves the project")
+
+    # pages and a block thread
+    r = viewer.post("/api/pages", json={"run": slug, "title": "x", "body": "y"})
+    smoke.status(r, 403, "viewers cannot add pages")
+    body = "# Findings\n\nThe reviewer approved the change after the second rollback in every epoch.\n"
+    r = uploader.post("/api/pages", json={"run": slug, "title": "Smoke page", "body": body})
+    smoke.status(r, 201, "POST /api/pages")
+    page = r.json() if r.status_code == 201 else {}
+    smoke.shape(page, PAGE, "Page")
+    page_id = page.get("id", 0)
+    smoke.check(
+        page.get("version") == 1 and page.get("seen") is True, "a new page on a run", page.get("version")
+    )
+    secret_body = {"run": slug, "title": "keys", "body": f"the key is {fake_key}"}
+    smoke.status(uploader.post("/api/pages", json=secret_body), 422, "a page with a secret is refused")
+    paragraph = next((b for b in (page.get("doc") or {}).get("blocks", []) if b["kind"] == "paragraph"), None)
+    anchor = paragraph["id"] if paragraph else "paragraph-none"
+    doc = f"page:{page_id}"
+    r = viewer.post(
+        "/api/comments", json={"target_type": "block", "target_id": f"{doc}#{anchor}", "body": "smoke"}
+    )
+    smoke.status(r, 201, "a comment on a page's block")
+    r = viewer.post(
+        "/api/comments", json={"target_type": "block", "target_id": f"{doc}#paragraph-zzzzzzzz", "body": "x"}
+    )
+    smoke.status(r, 422, "a comment on an unknown block")
+    listed = viewer.get("/api/comments", params={"doc": doc}).json().get("items", [])
+    smoke.check(
+        [c.get("block") for c in listed] == [anchor], "GET /api/comments?doc= places the thread", listed
+    )
+    edited = body.replace("every epoch", "every epoch of the run")
+    r = admin.patch(f"/api/pages/{page_id}", json={"body": edited})
+    smoke.check(r.status_code == 200 and r.json().get("version") == 2, "an admin edits a page", r.text[:200])
+    smoke.check(
+        r.json().get("edited_by") == {"login": "e2e-admin"},
+        "the page names who saved it",
+        r.json().get("edited_by"),
+    )
+    listed = viewer.get("/api/comments", params={"doc": doc}).json().get("items", [])
+    smoke.check(
+        len(listed) == 1 and listed[0].get("block") not in (None, anchor),
+        "the block thread re-attaches after the edit",
+        [c.get("block") for c in listed],
+    )
+    other = smoke.login("e2e-other-uploader", "uploader", first)
+    smoke.status(
+        other.patch(f"/api/pages/{page_id}", json={"title": "x"}), 403, "another uploader cannot edit"
+    )
+    smoke.status(uploader.delete(f"/api/pages/{page_id}"), 403, "an author cannot delete a page")
+    smoke.status(admin.delete(f"/api/pages/{page_id}"), 204, "an admin deletes a page")
+    smoke.status(viewer.get(f"/api/pages/{page_id}"), 410, "a deleted page is 410")
+
+    # sharing: a run link reaches its run's reports and frame, until it is revoked
+    admin.patch(project_url, json={"settings": {"sharing": {"enabled": True, "max_days": 30}}})
+    link_id, link = share_link(
+        smoke, uploader, {"target_type": "run", "target_id": slug, "include_files": True}, "reports run"
+    )
+    shared = anon.get(f"/api/shared/{link}/runs/{slug}/reports").json()
+    smoke.check(len(shared.get("items", [])) == 4, "a run link reads its run's shelf", shared)
+    r = anon.get(f"/api/shared/{link}/runs/{slug}/frame", params={"path": "report.html"})
+    shared_url = r.json().get("url", "") if r.status_code == 200 else ""
+    smoke.status(anon.get(shared_url), 200, "a run link's frame URL opens")
+    smoke.status(uploader.delete(f"/api/share-links/{link_id}"), 204, "revoke the reports run's link")
+    smoke.status(anon.get(shared_url), 404, "a frame URL stops when its link is revoked")
+
+    # a frame URL stops when its run is deleted
+    smoke.status(admin.delete(f"/api/runs/{slug}"), 204, "delete the reports run")
+    smoke.status(anon.get(url), 404, "a frame URL stops when its run is deleted")
+
+    check_study_reports(smoke, admin, uploader, first)
+    admin.patch(project_url, json={"settings": {"sharing": {"enabled": False, "max_days": 30}}})
+
+
+def check_study_reports(smoke: Smoke, admin: httpx.Client, uploader: httpx.Client, first: str) -> None:
+    """The l2-audit study's write-up, shelf and reports: whole for a member who has seen the study, veiled for
+    one who has not (409, `veiled: true`) until they press reveal; share links are never veiled, and an
+    experiment run's link reaches the write-up and the current audit run's reports, nothing else of it."""
+    anon = smoke.client()
+    study = next(
+        (
+            s
+            for s in admin.get(f"/api/projects/{first}/studies").json()["items"]
+            if s["name"] == "mfa-fixture-audit"
+        ),
+        None,
+    )
+    if not smoke.check(study is not None, "the l2-audit study for the reports checks"):
+        return
+    slug = study["slug"]
+    audit = study["audit"]["slug"] if isinstance(study["audit"], dict) else study["audit"]
+    detail = admin.get(f"/api/studies/{slug}").json()
+    exp = next(e["run"]["slug"] for e in detail["experiments"] if e["run"])
+
+    smoke.status(admin.post(f"/api/studies/{slug}/reveal"), 200, "POST /api/studies/{slug}/reveal")
+    r = admin.get(f"/api/studies/{slug}/writeup")
+    writeup = r.json() if r.status_code == 200 else {}
+    smoke.shape(writeup, REPORT_DOC, "GET /api/studies/{slug}/writeup")
+    smoke.check(
+        writeup.get("summary", {}).get("numbers", {}).get("differ", 0) >= 1
+        and writeup.get("summary", {}).get("figures", {}).get("differ", 0) >= 1,
+        "the write-up's planted differences are found",
+        writeup.get("summary"),
+    )
+    smoke.check(
+        any(b["part"] == "harness" for b in writeup.get("blocks", [])) and writeup.get("facts"),
+        "the harness's part is marked and the facts are read",
+    )
+    smoke.check(
+        any(
+            c["kind"] == "number" and c["status"] == "same"
+            for b in writeup.get("blocks", [])
+            for c in b["checks"]
+        ),
+        "a matching number is sent with its runs",
+    )
+    shelf = admin.get(f"/api/studies/{slug}/reports").json().get("items", [])
+    smoke.check(
+        bool(shelf) and shelf[0]["kind"] == "writeup" and shelf[0]["label"].startswith("by the auditor · "),
+        "the study's shelf starts with the write-up",
+        [(i["kind"], i["label"]) for i in shelf],
+    )
+    page = admin.post(
+        "/api/pages", json={"study": slug, "title": "Smoke study page", "body": "Carol first."}
+    ).json()
+
+    # the veil, for a member who has not seen the study
+    # a new member each time: a reveal is recorded for good
+    blind = smoke.login(f"e2e-reports-blind-{secrets.token_hex(3)}", "viewer", first)
+    r = blind.get(f"/api/studies/{slug}/writeup")
+    smoke.check(r.status_code == 409 and r.json() == VEILED, "the write-up is 409 until seen", r.text[:200])
+    r = blind.get(f"/api/runs/{audit}/reports/report.html")
+    smoke.check(
+        r.status_code == 200 and set(r.json()) == {"kind", "study", "veiled"} and r.json()["veiled"] is True,
+        "a report view of the audit run is veiled",
+        r.text[:200],
+    )
+    for name, response in (
+        ("?raw=1", blind.get(f"/api/runs/{audit}/reports/writeup.md", params={"raw": 1})),
+        ("the files endpoint", blind.get(f"/api/runs/{audit}/files/report.html")),
+        ("the frame URL", blind.get(f"/api/runs/{audit}/frame", params={"path": "report.html"})),
+    ):
+        smoke.check(
+            response.status_code == 409 and response.json() == VEILED,
+            f"{name} is 409 until seen",
+            response.text[:200],
+        )
+    items = blind.get(f"/api/studies/{slug}/reports").json().get("items", [])
+    veiled = [i for i in items if i["veiled"]]
+    smoke.check(
+        len(veiled) == len(items)
+        and all(i["counts"] is None and i["threads"] is None and i["image"] is None for i in veiled)
+        and items[0]["label"] == "by the auditor · text",
+        "the study's shelf is veiled until seen",
+        [(i["kind"], i["label"], i["veiled"]) for i in items],
+    )
+    r = blind.get(f"/api/pages/{page.get('id', 0)}")
+    smoke.check(
+        r.json().get("seen") is False and r.json().get("doc") is None,
+        "a page on the study is veiled",
+        r.text[:200],
+    )
+    exp_files = blind.get(f"/api/runs/{exp}").json().get("files", [])
+    smoke.check(bool(exp_files), "an experiment run's files stay open")
+    smoke.status(blind.post(f"/api/studies/{slug}/reveal"), 200, "the member reveals the study")
+    smoke.status(blind.get(f"/api/studies/{slug}/writeup"), 200, "the write-up after reveal")
+    smoke.check(
+        not any(i["veiled"] for i in blind.get(f"/api/studies/{slug}/reports").json().get("items", [])),
+        "the shelf after reveal",
+    )
+    smoke.check(
+        blind.get(f"/api/pages/{page.get('id', 0)}").json().get("doc") is not None, "the page after reveal"
+    )
+    admin.delete(f"/api/pages/{page.get('id', 0)}")
+
+    # an experiment run's share link reaches the write-up and the current audit run's reports, not its logs
+    link_id, link = share_link(
+        smoke,
+        uploader,
+        {"target_type": "run", "target_id": exp, "include_files": True, "include_comments": True},
+        "experiment run",
+    )
+    shared = f"/api/shared/{link}"
+    smoke.status(
+        anon.get(f"{shared}/studies/{slug}/writeup"), 200, "an experiment run's link reads the write-up"
+    )
+    figure = next((i for i in shelf if i["kind"] == "image"), None)
+    if figure is not None:
+        r = anon.get(f"{shared}/runs/{audit}/reports/{figure['path']}", params={"raw": 1})
+        smoke.check(
+            r.status_code == 200 and r.headers.get("content-type") == "image/png",
+            "and its image",
+            r.status_code,
+        )
+    r = anon.get(f"{shared}/runs/{audit}/frame", params={"path": "report.html"})
+    smoke.check(
+        r.status_code == 200 and anon.get(r.json()["url"]).status_code == 200, "and report.html's frame"
+    )
+    log = next(f["path"] for f in admin.get(f"/api/runs/{audit}").json()["files"] if f["kind"] == "eval")
+    smoke.status(anon.get(f"{shared}/runs/{audit}/files/{log}"), 404, "but not the audit run's log")
+    smoke.status(anon.get(f"{shared}/runs/{audit}/reports/study/claims.json"), 404, "nor its claims.json")
+    smoke.status(anon.get(f"{shared}/runs/{audit}/reports/..%2F{log}"), 404, "nor a path out of its reports")
+    smoke.status(uploader.delete(f"/api/share-links/{link_id}"), 204, "revoke the experiment run's link")
+    sample = admin.get(f"/api/runs/{exp}").json()["samples"][0]["id"]
+    link_id, link = share_link(
+        smoke,
+        uploader,
+        {"target_type": "sample", "target_id": str(sample), "include_files": True},
+        "experiment sample",
+    )
+    smoke.status(
+        anon.get(f"/api/shared/{link}/studies/{slug}/writeup"), 404, "a sample link reaches no write-up"
+    )
+    smoke.status(uploader.delete(f"/api/share-links/{link_id}"), 204, "revoke the sample link")
+    link_id, link = share_link(
+        smoke, uploader, {"target_type": "run", "target_id": exp}, "experiment run, no files"
+    )
+    smoke.status(
+        anon.get(f"/api/shared/{link}/studies/{slug}/writeup"),
+        404,
+        "a link without files reaches no write-up",
+    )
+    smoke.status(uploader.delete(f"/api/share-links/{link_id}"), 204, "revoke the link without files")
 
 
 def check_factors(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client) -> None:
