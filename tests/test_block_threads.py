@@ -16,8 +16,8 @@ from test_home import add_audit, add_run, add_study
 
 from cosmos.api.comments import thread_label, thread_url
 from cosmos.config import Settings
-from cosmos.models import Blob, Comment, ReportDoc, RunFile
-from cosmos.reports import block_label, place_blocks, threads
+from cosmos.models import Blob, Comment, ReportDoc, RunFile, Study
+from cosmos.reports import anchors, block_label, place_blocks, threads
 
 TEXT = "# Results\n\nThe first finding holds for every agent we looked at today.\n\nA second paragraph here."
 
@@ -172,6 +172,80 @@ def test_a_study_document_is_veiled_until_seen(world: World, db: Session):
     assert world.vera.post(f"/api/studies/{world.study}/reveal").status_code == 200
     assert len(listed(world.vera, doc)) == 1 and len(listed(world.vera, f"page:{page['id']}")) == 1
     assert place_blocks(db, doc, [made["target_id"]]) == {made["target_id"]: ("paragraph-abcdefgh", 0)}
+
+
+def test_an_unseen_member_cannot_tell_which_blocks_a_study_document_has(world: World, db: Session):
+    """A block's anchor is a hash of its text, so "no such block" for one anchor and "not found" for another
+    would let a member who has not seen the study check a guess at what its documents say."""
+    page = make_page(world.uli, body="# Verdict\n\nThe claim is supported.", study=world.study)
+    there, guess = anchors.anchors([("paragraph", "The claim is supported."), ("paragraph", "It is not.")])
+    writeup = f"study:{world.study}:writeup.md"
+    add_writeup(db, world.audit, writeup)
+    targets = [
+        (f"page:{page['id']}#{there}", f"page:{page['id']}#{guess}"),
+        (f"{writeup}#paragraph-abcdefgh", f"{writeup}#paragraph-zzzzzzzz"),
+    ]
+
+    agent = {"handle": "scribe", "runner": "bridge"}
+    assert world.uli.post("/api/projects/default/agents", json=agent).status_code == 201
+
+    def answers(client: TestClient, target_id: str) -> list[tuple[int, str]]:
+        target = {"target_type": "block", "target_id": target_id}
+        ask = {"project": "default", "agent": "scribe", "context_url": "/", "body": "is it?"}
+        responses = [
+            client.get("/api/comments", params=target),
+            client.get("/api/threads", params=target),
+            client.post("/api/comments", json={**target, "body": "is it?"}),
+            client.post("/api/threads/reopen", json=target),
+            client.post("/api/asks", json={**ask, "context_type": "block", "context_id": target_id}),
+        ]
+        return [(r.status_code, r.json().get("detail")) for r in responses]
+
+    hidden = [(404, "thread not found")] * 4 + [(409, "shown after you see the study")]
+    for real, made_up in targets:
+        assert answers(world.vera, real) == answers(world.vera, made_up) == hidden
+    assert world.vera.post(f"/api/studies/{world.study}/reveal").status_code == 200
+    for real, made_up in targets:
+        assert {status for status, _ in answers(world.vera, real)} <= {200, 201}
+        assert answers(world.vera, made_up) == [(422, "no such block")] * 5
+
+
+def test_a_run_awaiting_its_study_takes_no_block_threads(world: World, db: Session):
+    """An audit run joins its study when it is parsed. Until then, and after a parse that failed, its files are
+    veiled like the study's (`access.awaited_veil`) and keyed by the run: a thread there would show its block's
+    text to a member who has not seen the study, and be lost under the study's key once the run joins."""
+    study = db.scalar(select(Study).where(Study.slug == world.study))
+    run = add_run(db, status="failed", manifest={"study": {"id": study.external_id, "role": "audit"}})
+    doc = f"run:{run.slug}:writeup.md"
+    add_writeup(db, run.slug, doc, sha="d" * 64)
+    assert world.vera.get(f"/api/runs/{run.slug}/reports/writeup.md").json()["veiled"] is True
+    post(world.uli, f"{doc}#paragraph-abcdefgh", 404)
+    post(world.vera, f"{doc}#paragraph-abcdefgh", 404)
+    post(world.vera, f"{doc}#paragraph-zzzzzzzz", 404)
+    listed(world.vera, doc, 404)
+    assert world.vera.get("/api/threads", params={"doc": doc}).json()["items"] == []
+
+
+def test_a_documents_blocks_are_read_once_for_all_its_threads(world: World, monkeypatch: pytest.MonkeyPatch):
+    """A list of threads asks for each block thread's place and label: with up to 500 threads on a document of
+    up to 5,000 blocks, reading the document again for each one would let any member make a page's list cost
+    the server most of a minute."""
+    page = make_page(world.uli, run=world.run)
+    doc = f"page:{page['id']}"
+    for block in blocks_of(world.uli, page["id"]):
+        post(world.vera, f"{doc}#{block['id']}")
+    edited = TEXT.replace("today.", "yesterday.")
+    assert world.uli.patch(f"/api/pages/{page['id']}", json={"body": edited}).status_code == 200
+    reads: list[int] = []
+    read = threads._page_blocks
+    monkeypatch.setattr(threads, "_page_blocks", lambda db, page: reads.append(page.id) or read(db, page))
+    for scope in ({"doc": doc}, {"run": world.run}, {"project": "default"}):
+        reads.clear()
+        items = world.vera.get("/api/threads", params=scope).json()["items"]
+        assert len(items) == 3 and len(reads) == 1, (scope, reads)
+        assert sorted(t["url"].rpartition("#b-")[2] for t in items) == sorted(
+            b["id"] for b in blocks_of(world.uli, page["id"])
+        )
 
 
 def add_writeup(
