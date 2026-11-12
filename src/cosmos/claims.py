@@ -744,11 +744,18 @@ def study_claims(db: Session, study: Study) -> list[Claim]:
 def claim_json(
     claim: Claim, answers: Sequence[Answer], user_id: int | None, *, blind: bool
 ) -> dict[str, Any]:
-    """`Claim`. With `blind` and no answer from `user_id`, L2's verdict and reasons, the recount's p and
-    verdict and people's answers are left out."""
+    """`Claim`. With `blind` and no answer from `user_id` the claim is `veiled`: L2's verdict and reasons,
+    the recount's p, verdict and reason and people's answers are left out (spec 17 §4.1). The recount's
+    per-run lists (`runs`) are never returned."""
     mine = [a for a in answers if a.claim_id == claim.id and user_id is not None and a.user_id == user_id]
     own = mine[-1] if mine else None
     recount_out = dict(claim.recount) if isinstance(claim.recount, dict) else None
+    if recount_out is not None:
+        recount_out.pop("runs", None)
+        for side in ("a", "b"):
+            if isinstance(recount_out.get(side), dict):
+                recount_out[side] = {k: v for k, v in recount_out[side].items() if k != "runs"}
+    veiled = blind and own is None
     out: dict[str, Any] = {
         "idx": claim.idx,
         "kind": claim.kind,
@@ -764,11 +771,12 @@ def claim_json(
             if own is not None
             else None
         ),
+        "veiled": veiled,
     }
-    if blind and own is None:
+    if veiled:
         del out["verdict"], out["reasons"], out["people"]
         if recount_out is not None:
-            for key in ("p", "agrees", "holds"):
+            for key in ("p", "agrees", "holds", "reason"):
                 recount_out.pop(key, None)
     return out
 

@@ -1032,12 +1032,20 @@ def test_results_tools(world: World):
 
 def test_study_tools_match_the_api(world: World):
     """`get_study`, `list_claims` and `get_claim` give what the API gives, blind omissions included, with
-    the citations' app paths as full URLs."""
+    the citations' app paths as full URLs. They are never veiled (spec 17 §4.5): before anna has seen the
+    study they carry its verdicts and conclusions, and the study's `seen` is hers."""
 
     def run(name: str, **arguments: Any) -> dict[str, Any]:
         return ok(call(world.app, world.anna_token, name, **arguments))
 
     anna = world.anna
+    assert anna.get(f"/api/studies/{world.study}/claims").json()["seen"] is False
+    unseen = run("get_study", study=world.study)
+    assert unseen["seen"] is False and unseen["conclusions"].startswith("Scripted L2")
+    assert run("get_claim", study=world.study, idx=4)["verdict"] == "checked"
+    [summary] = [s for s in run("list_studies", project="default")["items"] if s["slug"] == world.study]
+    assert summary["seen"] is False and summary["question"].startswith("How does the setup")
+    assert anna.post(f"/api/studies/{world.study}/reveal").status_code == 200
     got = anna.get(f"/api/studies/{world.study}/claims")
     assert got.status_code == 200, got.text
     api_claims = got.json()["items"]

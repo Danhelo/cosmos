@@ -47,6 +47,11 @@ def by_idx(items: list[dict]) -> dict[int, dict]:
     return {c["idx"]: c for c in items}
 
 
+def reveal(client, slug: str) -> None:
+    """The caller chooses to see the study (spec 17 §4.1): until then its verdicts are veiled for them."""
+    assert client.post(f"/api/studies/{slug}/reveal").status_code == 200
+
+
 # --- parsing ---------------------------------------------------------------------------------
 
 
@@ -329,6 +334,7 @@ def test_call_labels():
 
 def test_the_fixture_claims_resolve_and_recount(uploader_client, upload_run, engine, settings, db, tmp_path):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    reveal(uploader_client, slug)
     response = uploader_client.get(f"/api/studies/{slug}/claims")
     assert response.status_code == 200
     claims = by_idx(response.json()["items"])
@@ -392,6 +398,7 @@ def test_claims_with_citations_load_as_well(uploader_client, upload_run, engine,
         claim["citations"] = claim.pop("evidence")
     (audit / "study" / "claims.json").write_text(json.dumps(claims))
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path / "x", audit)
+    reveal(uploader_client, slug)
     loaded = by_idx(uploader_client.get(f"/api/studies/{slug}/claims").json()["items"])
     assert {i: c["recount"]["agrees"] for i, c in loaded.items() if c["recount"]} == {
         1: True,
@@ -444,20 +451,23 @@ def test_a_reload_keeps_answers_and_drops_claims_that_are_gone(
 HIDDEN = ("verdict", "reasons", "people")
 
 
-def test_blind_hides_verdicts_until_answered(uploader_client, upload_run, engine, settings, db, tmp_path):
+def test_blind_hides_verdicts_until_answered(
+    uploader_client, upload_run, engine, settings, db, tmp_path, viewer_client
+):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
-    seen = by_idx(uploader_client.get(f"/api/studies/{slug}/claims").json()["items"])
+    reveal(viewer_client, slug)  # vera reads every verdict; uli has seen nothing
+    seen = by_idx(viewer_client.get(f"/api/studies/{slug}/claims").json()["items"])
     blind = by_idx(uploader_client.get(f"/api/studies/{slug}/claims", params={"blind": 1}).json()["items"])
     for idx, claim in seen.items():
-        expected = {k: v for k, v in claim.items() if k not in HIDDEN}
+        expected = {k: v for k, v in claim.items() if k not in HIDDEN} | {"veiled": True}
         if claim["recount"] is not None:
             expected["recount"] = {
-                k: v for k, v in claim["recount"].items() if k not in ("p", "agrees", "holds")
+                k: v for k, v in claim["recount"].items() if k not in ("p", "agrees", "holds", "reason")
             }
         assert blind[idx] == expected
     detail = uploader_client.get(f"/api/studies/{slug}").json()
     blind_detail = uploader_client.get(f"/api/studies/{slug}", params={"blind": 1}).json()
-    assert blind_detail == {k: v for k, v in detail.items() if k not in ("conclusions", "review")}
+    assert "conclusions" not in detail and blind_detail == detail
 
     answered = uploader_client.post(
         f"/api/studies/{slug}/claims/4/reviews",
@@ -480,6 +490,8 @@ def test_blind_hides_verdicts_until_answered(uploader_client, upload_run, engine
             ).status_code
             == 200
         )
+    detail = uploader_client.get(f"/api/studies/{slug}").json()
+    assert detail["seen"] is True and detail["conclusions"].startswith("Scripted L2")
     assert uploader_client.get(f"/api/studies/{slug}", params={"blind": 1}).json() == detail
 
 
@@ -532,7 +544,9 @@ def test_accuracy_is_null_until_a_blind_answer_on_a_claim_l2_got_wrong(
 ):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
     url = f"/api/studies/{slug}/accuracy"
-    assert uploader_client.get(url).status_code == 200 and uploader_client.get(url).json() is None
+    watcher = new_client("wanda", role="viewer")
+    reveal(watcher, slug)  # accuracy is null for anyone who has not seen the study
+    assert watcher.get(url).status_code == 200 and watcher.get(url).json() is None
     uploader_client.post(
         f"/api/studies/{slug}/claims/4/reviews", json={"judgement": "not_supported", "blind": False}
     )
@@ -543,13 +557,14 @@ def test_accuracy_is_null_until_a_blind_answer_on_a_claim_l2_got_wrong(
     uploader_client.post(
         f"/api/studies/{slug}/claims/5/reviews", json={"judgement": "supported", "blind": True}
     )
-    assert uploader_client.get(url).json() is None  # a Read answer on 4 does not count
+    assert watcher.get(url).json() is None  # a Read answer on 4 does not count
     other = new_client("otis", role="viewer")
     other.post(
         f"/api/studies/{slug}/claims/4/reviews",
         json={"judgement": "not_supported", "blind": True, "ms_to_answer": 3000},
     )
-    assert uploader_client.get(url).json() == {
+    assert uploader_client.get(url).json() is None  # uli has not seen the study
+    assert watcher.get(url).json() == {
         "q0": {"k": 1, "n": 1},
         "q1": {"k": 1, "n": 1},
         "median_ms": 2000,
@@ -715,6 +730,7 @@ def test_the_manifest_answer_wins_over_the_transcript():
 def test_the_fixture_recounts_from_study_probes(uploader_client, upload_run, engine, settings, db, tmp_path):
     """exp-1 (C0, V1) carries study.probes; exp-2 (V2) names no study, so V2 falls back to L2's transcript."""
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    reveal(uploader_client, slug)
     claims = by_idx(uploader_client.get(f"/api/studies/{slug}/claims").json()["items"])
     assert {i: c["recount"]["adopted_from"] for i, c in claims.items() if c["recount"]} == {
         1: "manifest",
@@ -747,6 +763,7 @@ def test_study_probes_are_used_over_the_transcript(
     upload_run(uploader_client, exp1)
     parse_all(engine, settings)
     slug = uploader_client.get("/api/projects/default/studies").json()["items"][0]["slug"]
+    reveal(uploader_client, slug)
     claims = by_idx(uploader_client.get(f"/api/studies/{slug}/claims").json()["items"])
     three = claims[3]["recount"]
     assert (three["k"], three["n"], three["count_as"], three["adopted_from"]) == (

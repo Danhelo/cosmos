@@ -1,5 +1,9 @@
 """L2 studies (docs/SPEC.md "v2: L2 studies"): a project's studies, one study's page, its claims, people's
-answers to them and the reviewers' accuracy (spec 12 §12.1 and §12.2)."""
+answers to them and the reviewers' accuracy (spec 12 §12.1 and §12.2).
+
+The member routes apply the veil (spec 17 §4.1): until a member has seen a study (`studies.has_seen`), its
+claims they have not answered, its conclusions and review and the reviewers' accuracy are left out. Share
+links and MCP tools call `claims_json` and `detail_json` without `veil`."""
 
 from __future__ import annotations
 
@@ -15,7 +19,16 @@ from cosmos.api.home import list_fields
 from cosmos.claims import accuracy, answers_of, claim_json, recounts_of, study_claims
 from cosmos.models import Claim, ClaimReview, Project, Run, Study
 from cosmos.projects import Caller
-from cosmos.studies import study_detail, study_runs, study_summary
+from cosmos.studies import (
+    answered_idx,
+    has_seen,
+    judge_audits,
+    record_reveal,
+    reveal_of,
+    study_detail,
+    study_runs,
+    study_summary,
+)
 
 router = APIRouter(tags=["studies"])
 
@@ -47,11 +60,13 @@ def _user_id(caller: Caller) -> int | None:
     return caller.user.id if caller.user is not None and caller.share is None else None
 
 
-def claims_json(db: Session, study: Study, caller: Caller, *, blind: bool) -> list[dict]:
-    """The study's claims as the caller may see them; a share link sees no one's answers."""
+def claims_json(db: Session, study: Study, caller: Caller, *, blind: bool, veil: bool = False) -> list[dict]:
+    """The study's claims as the caller may see them; a share link sees no one's answers. With `blind` or
+    `veil`, each claim the caller has not answered is veiled."""
     claims = study_claims(db, study)
     answers = [] if caller.share is not None else answers_of(db, [c.id for c in claims])
-    out = [claim_json(c, answers, _user_id(caller), blind=blind and caller.share is None) for c in claims]
+    hide = (blind or veil) and caller.share is None
+    out = [claim_json(c, answers, _user_id(caller), blind=hide) for c in claims]
     if caller.share is not None:
         for item in out:
             item.pop("people", None)
@@ -90,25 +105,64 @@ def list_studies(slug: str, caller: CallerDep, db: DbSession) -> dict:
     items = []
     for study in studies:
         runs = study_runs(db, study)
-        items.append({**study_summary(db, study, runs), **list_fields(db, caller.user.id, study, runs)})
+        items.append(
+            {
+                **study_summary(db, study, runs),
+                **list_fields(db, caller.user.id, study, runs),
+                "seen": has_seen(db, caller.user.id, study),
+            }
+        )
     return {"items": items}
 
 
-def detail_json(db: Session, study: Study, caller: Caller, *, blind: bool) -> dict:
+def detail_json(db: Session, study: Study, caller: Caller, *, blind: bool, veil: bool = False) -> dict:
+    """`StudyDetail` with the caller's own fields: `claims_answered`, `seen`, `revealed_at` and, for members,
+    `judge_audits`. With `veil` the conclusions and review are left out."""
     blind = blind and caller.share is None
-    return study_detail(db, study, blind=blind, unanswered=unanswered(db, study, caller) if blind else 0)
+    user = _user_id(caller)
+    detail = study_detail(
+        db,
+        study,
+        blind=blind,
+        unanswered=unanswered(db, study, caller) if blind else 0,
+        veil=veil and caller.share is None,
+    )
+    reveal = reveal_of(db, user, study)
+    return {
+        **detail,
+        "claims_answered": len(answered_idx(db, user, study)) if user is not None else 0,
+        "seen": has_seen(db, user, study),
+        "revealed_at": reveal.revealed_at if reveal is not None else None,
+        "judge_audits": judge_audits(db, study_runs(db, study)) if caller.share is None else [],
+    }
 
 
 @router.get("/api/studies/{slug}")
 def get_study_detail(slug: str, caller: CallerDep, db: DbSession, blind: Blind = False) -> dict:
-    return detail_json(db, get_study(db, slug, caller), caller, blind=blind)
+    study = get_study(db, slug, caller)
+    return detail_json(db, study, caller, blind=blind, veil=not has_seen(db, _user_id(caller), study))
 
 
 @router.get("/api/studies/{slug}/claims")
 def list_claims(slug: str, caller: CallerDep, db: DbSession, blind: Blind = False) -> dict:
     """The study's claims, by index: each with L2's verdict, cosmos's recount, its citations resolved and
-    people's answers."""
-    return {"items": claims_json(db, get_study(db, slug, caller), caller, blind=blind)}
+    people's answers; those the caller has not answered are veiled until they have seen the study."""
+    study = get_study(db, slug, caller)
+    seen = has_seen(db, _user_id(caller), study)
+    return {"items": claims_json(db, study, caller, blind=blind, veil=not seen), "seen": seen}
+
+
+@router.post("/api/studies/{slug}/reveal")
+def post_reveal(slug: str, caller: CallerDep, db: DbSession) -> dict:
+    """Record that the caller chose to see the study's conclusions. A second call keeps the first reveal."""
+    study = get_study(db, slug, caller)
+    if caller.user is None or caller.share is not None:
+        raise HTTPException(404, "study not found")
+    record_reveal(db, caller.user.id, study, "chose")
+    db.commit()
+    reveal = reveal_of(db, caller.user.id, study)
+    assert reveal is not None
+    return {"seen": True, "revealed_at": reveal.revealed_at, "via": reveal.via}
 
 
 class ReviewBody(BaseModel):
@@ -123,10 +177,13 @@ class ReviewBody(BaseModel):
 @router.post("/api/studies/{slug}/claims/{idx}/reviews")
 def post_review(slug: str, idx: int, body: ReviewBody, caller: CallerDep, db: DbSession) -> dict:
     """Record the caller's answer to a claim. Answering again adds a row whose `revision_of` is the
-    caller's first answer, which is kept. Returns the claim, as the caller now sees it."""
+    caller's first answer, which is kept. The answer is stored blind only when the caller asked so, had not
+    seen the study and had not answered the claim before; the answer that completes every claim records a
+    reveal (`answered`). Returns the claim, as the caller now sees it."""
     study = get_study(db, slug, caller)
     if caller.user is None or caller.share is not None:
         raise HTTPException(404, "study not found")
+    seen = has_seen(db, caller.user.id, study)
     claim = db.scalar(select(Claim).where(Claim.study_id == study.id, Claim.idx == idx).with_for_update())
     if claim is None:
         raise HTTPException(404, "claim not found")
@@ -143,11 +200,14 @@ def post_review(slug: str, idx: int, body: ReviewBody, caller: CallerDep, db: Db
             claim_id=claim.id,
             user_id=caller.user.id,
             judgement=body.judgement,
-            blind=body.blind,
+            blind=body.blind and not seen and first is None,
             ms_to_answer=min(body.ms_to_answer, MAX_MS) if body.ms_to_answer is not None else None,
             revision_of=first,
         )
     )
+    db.flush()
+    if {c.idx for c in study_claims(db, study)} <= answered_idx(db, caller.user.id, study):
+        record_reveal(db, caller.user.id, study, "answered")  # kept if the caller revealed earlier
     db.commit()
     return claim_json(claim, answers_of(db, [claim.id]), caller.user.id, blind=False)
 
@@ -155,9 +215,9 @@ def post_review(slug: str, idx: int, body: ReviewBody, caller: CallerDep, db: Db
 @router.get("/api/studies/{slug}/accuracy")
 def get_accuracy(slug: str, caller: CallerDep, db: DbSession) -> dict | None:
     """q0, q1 and the median time per claim from blind answers on recounted claims; null until there is a
-    blind answer on a claim L2 got wrong."""
+    blind answer on a claim L2 got wrong, and null while the caller has not seen the study."""
     study = get_study(db, slug, caller)
-    if caller.share is not None:
+    if caller.share is not None or not has_seen(db, _user_id(caller), study):
         return None
     claims = study_claims(db, study)
     return accuracy(recounts_of(claims), answers_of(db, [c.id for c in claims]))

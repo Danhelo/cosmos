@@ -2080,6 +2080,7 @@ CLAIM_OUT = obj(
     recount=ANY,
     people=ANY,
     mine=ANY,
+    veiled=BOOL,
     url=URL,
 )
 
@@ -2109,8 +2110,9 @@ def _claim_out(ctx: ToolContext, slug: str, claim: dict[str, Any]) -> dict[str, 
 @tool(
     "list_studies",
     title="List L2 studies",
-    description="A project's L2 studies (spec 12): each L2 audit with its experiment count, its audit run, the "
-    "spend against the budget and how many claims L2 made, newest first.",
+    description="A project's L2 studies (spec 12): each L2 audit with its question (from the brief), its "
+    "experiment count, its audit run, the spend against the budget, how many claims L2 made and whether you "
+    "have seen its conclusions in the app (seen), newest first.",
     params={"project": param(STR, "Project slug (from list_projects).")},
     required=("project",),
     output=_list_of(ANY),
@@ -2125,7 +2127,8 @@ def list_studies(ctx: ToolContext, project: str) -> dict[str, Any]:
     title="Get an L2 study",
     description="One L2 study: the brief, the search timeline (each experiment L2 launched, why, what it "
     "cost, its variants and run), the ledger, L2's prose conclusions and any review of the audit (both "
-    "interpretation, unchecked), and the chance checks tried across its runs. " + UNTRUSTED,
+    "interpretation, unchecked), the chance checks tried across its runs, the judge audits of its experiment "
+    "runs, and your own state: claims_answered, seen and revealed_at. " + UNTRUSTED,
     params={"study": STUDY, "blind": BLIND},
     required=("study",),
     output=obj("slug", "name", "url", slug=STR, name=STR, url=URL),
