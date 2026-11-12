@@ -60,7 +60,7 @@ WRITE_HINTS = {  # (destructiveHint, idempotentHint): tagging twice changes noth
     "tag": (False, True),
     "untag": (True, True),
     "add_page": (False, False),
-    "update_page": (False, False),
+    "update_page": (True, False),
     "compare_cells": (False, False),
 }
 """The tools that need the cosmos:comment scope."""
