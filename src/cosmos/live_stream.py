@@ -145,6 +145,8 @@ def access_for(
     found: dict[str, set[int]] = {name: set() for name in SCOPES}
     projects: set[int] = set()
     for name, value in scopes:
+        if "\x00" in value:  # names nothing, and a Postgres text value cannot hold it
+            raise HTTPException(404, "not found")
         if name == "project":
             project = caller.project(value)
             found[name].add(project.id)
