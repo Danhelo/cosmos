@@ -1,6 +1,7 @@
 // Highlights on the transcript (docs/specs/08-researcher-ux.md "Highlights board"): the floating Highlight
 // button over a text selection (also opened by the `h` key, which dispatches `cosmos:highlight`), each
-// message's highlight button and margin mark, and the side column's list of the sample's highlights.
+// message's highlight button and its margin mark in the row's gutter, and the list of the branch's highlights
+// (Highlights here under the Threads tab's list, docs/specs/18 §2.2; the rail's Notes elsewhere).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router-dom";
 import type { Highlight, MessageKind, ProjectTag } from "../../api";
@@ -171,10 +172,13 @@ export interface HighlightsBlockProps {
   onChanged: () => void;
   /** Who wrote a highlight's first message, for the chip on its quote. */
   quoteBy?: (h: Highlight) => { author: string; mark?: AgentMark | null } | undefined;
+  /** Under a heading of its own (Highlights here): the list without the block's disclosure. */
+  bare?: boolean;
 }
 
-/** The Notes tab's list: the highlights on this view of the transcript, and how many are elsewhere. */
-export function HighlightsBlock({ project, items, error, branchKey, kind, agent, vocabulary, onJump, onEdit, onChanged, quoteBy }: HighlightsBlockProps) {
+/** The highlights on this view of the transcript, and how many are elsewhere: a disclosure of its own, or `bare`
+ * under the Highlights here heading. */
+export function HighlightsBlock({ project, items, error, branchKey, kind, agent, vocabulary, onJump, onEdit, onChanged, quoteBy, bare = false }: HighlightsBlockProps) {
   const here = (items ?? []).filter((h) => inView(h, branchKey, kind, agent)).sort((a, b) => a.seq_from - b.seq_from || a.id - b.id);
   const elsewhere = (items ?? []).length - here.length;
   const ref = useRef<HTMLDetailsElement>(null);
@@ -185,12 +189,8 @@ export function HighlightsBlock({ project, items, error, branchKey, kind, agent,
     if (count > seen.current && ref.current) ref.current.open = true;
     seen.current = count;
   }, [count]);
-  return (
-    <details ref={ref} open className="side-block hl-block" id="sample-highlights">
-      <summary>
-        <DisclosureIcon />
-        Highlights{items ? ` (${here.length})` : ""}
-      </summary>
+  const list = (
+    <>
       {error ? <p className="error-text small">{error.message}</p> : null}
       {items && !here.length ? (
         <p className="muted small hl-empty">
@@ -210,6 +210,16 @@ export function HighlightsBlock({ project, items, error, branchKey, kind, agent,
         {elsewhere ? <span className="muted">{plural(elsewhere, "more highlight")} on other branches or views of this sample. </span> : null}
         {project ? <Link to={projectPath(project, `/highlights`)}>Open the board</Link> : null}
       </p>
+    </>
+  );
+  if (bare) return <div className="hl-block hl-block-bare">{list}</div>;
+  return (
+    <details ref={ref} open className="side-block hl-block">
+      <summary>
+        <DisclosureIcon />
+        Highlights{items ? ` (${here.length})` : ""}
+      </summary>
+      {list}
     </details>
   );
 }
