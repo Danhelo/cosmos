@@ -113,6 +113,11 @@ never a server dependency. `tests/test_distribution.py` covers it.
 
 The pump sends no transcript text. The page reacts by fetching `messages?after=`.
 
+The two kinds are registered with `live.register_kind` (spec 15 §4.7) and written with `cosmos.live.emit(db,
+kind, key, events, *, scope)`. Until spec 15's `cosmos.live` is on the branch this is built on, the server
+calls one seam, `cosmos.live_runs.announce`, which does nothing; pages then poll, as the run page does
+today.
+
 ### 3.4 Configuration
 
 | Variable | Default | Meaning |
@@ -130,10 +135,16 @@ Spec 15 owns `COSMOS_LIVE` (the SSE switch); this spec does not reuse that name.
 
 ## 4. CLI
 
-- `cosmos live open --manifest PATH [--samples-total N]`: opens a live run and prints two `export` lines.
-  For runners that spawn subprocesses.
-- `cosmos live end [--state …]`: for a wrapper that opened the run itself.
-- `cosmos upload` reads `COSMOS_LIVE_RUN` (or `--live-run SLUG`) and sets `manifest.live_run`.
+- `cosmos live open --manifest PATH [--samples-total N]`: opens a live run and prints exactly two lines on
+  stdout, `export COSMOS_LIVE_RUN=<slug>` and `export COSMOS_RUN_KEY=<key>` (unquoted; both values match
+  `[A-Za-z0-9_-]+`); everything else goes to stderr. For runners that spawn subprocesses: they parse the
+  two lines or `eval` them. This is the only place the run key is ever printed.
+- `cosmos live end [--state finished|cancelled|error]` (default `finished`): for a wrapper that opened the
+  run itself; reads `COSMOS_LIVE_RUN` and `COSMOS_RUN_KEY`. A process that joined a run through those
+  variables never ends it; only the opener does.
+- `cosmos upload` continues a live run when the folder's `manifest.json` has `live_run` (a runner that
+  opened the run writes it there, as ma-auto-evals' `experiments.run` does), else when `COSMOS_LIVE_RUN`
+  is set or `--live-run SLUG` is given, in which case it sets `manifest.live_run` in what it sends.
 - `cosmos doctor` reports whether the plugin is installed and what would switch it on.
 
 ## 5. Behaviour

@@ -1,8 +1,9 @@
 # 22 Steering a running audit
 
 Status: proposed 2026-11-12 · Depends on: [20](20-live-steering-security.md) (rules), [21](21-live-runs.md)
-(live runs, the run key), spec 15 of the redesign (threads, composer, Inbox, live stream) · Migration:
-`0033_run_requests` · Needs a change in ma-auto-evals (§6), to be agreed with Sarah and John
+(live runs, the run key), [26](26-signed-requests.md) (passkeys: every request but `stop` is signed), spec
+15 of the redesign (threads, composer, Inbox, live stream) · Migration:
+`0034_run_requests` · Needs a change in ma-auto-evals (§6), to be agreed with Sarah and John
 
 ## Goal
 
@@ -19,8 +20,11 @@ It works for any Inspect agent that reads the mailbox (§5); ma-auto-evals' L2 i
   text: "Thread" and "To the auditor". The second appears only for the owner and stewards of a run that
   accepts notes. Chosen, the composer takes the auditor's violet frame and shows one line of facts:
   `run by <owner> · $3.10 of $10.00 · 4 notes left this hour` and one fixed line: "Recorded in the run.
-  May change its results." Send is ⌘/Ctrl+Enter. Everyone else sees "watch only" or nothing.
-- **A note in the thread** carries the sender's name, a small "to the auditor" label, and its state:
+  May change its results." The send button reads "Sign and send" (⌘/Ctrl+Enter) and opens the browser's
+  passkey sheet (spec 26 §2.3); a person without a usable key is offered the setup walkthrough instead.
+  Everyone else sees "watch only" or nothing.
+- **A note in the thread** carries the sender's name, a small "to the auditor" label, "signed" with the
+  key's short fingerprint, and its state:
   `queued`, `delivered`, `read at step 14`, `refused: <reason>`, `expired`. The state is a fixed label and
   does not animate.
 - **The auditor's words** (a reply, a question) are authored text: serif, with the auditor's byline, in
@@ -38,18 +42,23 @@ It works for any Inspect agent that reads the mailbox (§5); ma-auto-evals' L2 i
   status, everywhere it is listed (rule R12).
 - **Blind review**: a person about to open a live audit they were asked to review blind gets "Review
   first" or "Open anyway"; choosing the second, or sending any request, records them as not blind for that
-  study.
+  study (a reveal of spec 17, §4.1 below).
 
 ## 2. How a request travels
 
 1. The run starts with `COSMOS_STEER=1`. The plugin declares, when it opens the live run, what it accepts:
-   `steer: {kinds: [...], stewards: [logins], limits: {notes_per_hour, note_chars, max_budget_usd}}`,
-   taken from the environment on the machine (rule R2). Cosmos stores it in `runs.live.steer`.
-2. A person sends a request from the web app. Cosmos checks the session, the same origin, the person
-   (owner or steward; admin for `stop`), the kind, the limits and the secret scan, and stores it `queued`.
+   `steer: {kinds: [...], stewards: [logins], keys: {login: [fingerprints]}, nonce, limits:
+   {notes_per_hour, note_chars, max_budget_usd}}`, taken from the environment and the trust file on the
+   machine (rule R2, spec 26 §4.3). Cosmos stores it in `runs.live.steer`. An owner without a trusted key
+   gets no steering for the run, with one line that names the command.
+2. A person sends a request from the web app. The browser builds the envelope of spec 26 §5.1 (it makes
+   the request's `id`) and signs it with the person's passkey. Cosmos checks the session, the same origin,
+   the person (owner or steward; admin for `stop`), the kind, the limits, the secret scan and the
+   signature (a courtesy: spec 26 §5.3), and stores it `queued`.
 3. The plugin's background task long-polls `GET /api/live-runs/{slug}/requests?after=<seq>` with the run
-   key (25 s). For each new request it checks everything again against its own declaration, writes the
-   request to the mailbox's `inbox.jsonl`, and acks `delivered` or `refused`.
+   key (25 s). For each new request it verifies the signature against the keys trusted on the machine
+   (spec 26 §5.2), then checks everything else again against its own declaration, writes the request to
+   the mailbox's `inbox.jsonl`, and acks `delivered` or `refused`.
 4. The audit reads the mailbox at its next step, applies the request, writes it into its Inspect log, and
    appends an entry to `outbox.jsonl`: `applied` with the step, or `refused` with a reason.
 5. The plugin posts those acks. Cosmos updates the state and emits a live event.
@@ -68,28 +77,35 @@ It works for any Inspect agent that reads the mailbox (§5); ma-auto-evals' L2 i
 | `budget` | `{usd}` (the new total) | owner | the budget is raised to `usd`, at most the local `max_budget_usd`; never lowered below what is spent |
 
 No other kind exists (R1). A second `stop` is not a harder stop: killing a run is done on the machine.
+Every kind but `stop` is signed (R17); `stop` can only end a run early and must work from any device.
 
 ## 4. Contract
 
-### 4.1 Database (`0033_run_requests`)
+### 4.1 Database (`0034_run_requests`)
 
-- `run_requests(id, run_id → runs ON DELETE CASCADE, seq bigint, kind enum run_request_kind, payload jsonb,
-  author_id → users ON DELETE SET NULL, in_reply_to → run_asks null, state enum run_request_state (queued,
-  delivered, applied, refused, expired, withdrawn), state_at, expires_at, result jsonb null, comment_id →
-  comments null ON DELETE SET NULL, created_at)`, unique `(run_id, seq)`.
+- `run_requests(id uuid (made by the sender's browser and signed: spec 26 §5.1), run_id → runs ON DELETE
+  CASCADE, seq bigint, kind enum run_request_kind, payload jsonb, author_id → users ON DELETE SET NULL,
+  in_reply_to → run_asks null, state enum run_request_state (queued, delivered, applied, refused, expired,
+  withdrawn), state_at, expires_at, result jsonb null, signature jsonb null (null only for `stop`),
+  key_fingerprint text null, comment_id → comments null ON DELETE SET NULL, created_at)`, unique `(run_id,
+  seq)`. `created_at` and `expires_at` are the signed values; the server refuses a `created_at` more than
+  two minutes from its own clock and a lifetime over the configured one.
 - `run_asks(id, run_id → runs ON DELETE CASCADE, ask_key text, text text, choices jsonb, allow_text bool,
   default_choice text null, cost jsonb null, deadline timestamptz null, state enum (open, answered,
   timed_out, withdrawn), answered_by → run_requests null, comment_id → comments null, created_at)`, unique
   `(run_id, ask_key)`.
 - `runs.steered` integer default 0: applied requests other than `stop`.
-- `study_viewers(study_id, user_id, first_live_view_at, steered bool)`: who is not blind (R12).
+- Who is not blind (R12) is recorded in spec 17's `study_reveals`, not in a table of this spec:
+  `studies.record_reveal(db, user_id, study, via="live")` when a member opens a live audit of the study
+  after "Open anyway", and the same call with `via="steered"` when they send a request (a no-op when a
+  row exists; `has_seen` treats every `via` alike, and who steered is in `run_requests.author_id`).
 - Project settings gain `steering: {enabled: false}`.
 
 ### 4.2 API
 
 | Method + path | Who | Body | Response |
 | --- | --- | --- | --- |
-| POST `/api/runs/{slug}/requests` | a **session** of the owner or a steward (admin for `stop`) | `{kind, payload, in_reply_to?}` | 201 `RunRequest`; 403 not allowed, or any token, app or agent; 409 the run is not live, does not accept the kind, or the question is closed; 422 over a length, or a secret pattern; 429 over the note limit |
+| POST `/api/runs/{slug}/requests` | a **session** of the owner or a steward (admin for `stop`) | `{id, kind, payload, in_reply_to?, created_at, expires_at, signature}` (`signature` absent only for `stop`) | 201 `RunRequest`; 403 not allowed, or any token, app or agent; 409 the run is not live, does not accept the kind, the question is closed, or the `id` exists; 422 over a length, a secret pattern, or a signature refused with a reason of spec 26 §5.2; 429 over the note limit |
 | DELETE `/api/runs/{slug}/requests/{id}` | its author | | withdraws a `queued` request; 409 once delivered |
 | GET `/api/runs/{slug}/requests` | project members | | the run's requests and questions, newest last |
 | GET `/api/live-runs/{slug}/requests?after=` | the run key | | long poll, at most 25 s: `{requests: [...]}` |
@@ -100,7 +116,9 @@ No other kind exists (R1). A second `stop` is not a harder stop: killing a run i
 
 - A note and a question each create a comment in the run's (or its study's) thread, so they are part of
   the thread people already read. The comment is not editable.
-- `RunRequest`: `{id, seq, kind, payload, author, state, state_at, expires_at, result, in_reply_to}`.
+- `RunRequest`: `{id, seq, kind, payload, author, state, state_at, created_at, expires_at, result,
+  in_reply_to, signature, key_fingerprint}`. The long poll returns the signature whole; other readers get
+  `key_fingerprint` only.
 - Live events (spec 15's stream): `run_request` and `run_ask`, to the run and study scopes; a new question
   also notifies the owner and stewards (Inbox and bell, the existing notification kinds plus `run_ask`).
 - Configuration: `COSMOS_STEERING` (default `true`: the site switch; the project setting is the real
@@ -113,7 +131,9 @@ ma-auto-evals never imports cosmos. So the plugin and the audit meet in a direct
 `COSMOS_STEER_DIR` (the plugin sets it for the run; default `<log_dir>/.cosmos-steer/`).
 
 - `inbox.jsonl`: one line per delivered request: `{"schema": "cosmos.steer/1", "id", "seq", "kind",
-  "payload", "author": {"login"}, "sent_at", "expires_at"}`. Appended by the plugin only.
+  "payload", "author": {"login", "key": "<fingerprint>"}, "sent_at", "expires_at"}`. Appended by the plugin
+  only, and only after the signature verified: the program that reads the mailbox does not verify again
+  (it runs as the same user as the plugin).
 - `outbox.jsonl`: one line per result or question, appended by the program:
   `{"schema": "cosmos.steer/1", "type": "ack", "id", "state": "applied"|"refused", "at_step", "reason"}` or
   `{"type": "ask", "ask_key", "text", "choices", "allow_text", "default_choice", "cost", "timeout_s"}` or
@@ -163,7 +183,8 @@ Sarah and John own L2: the frame's wording, where `ask_researcher` is offered an
 Implements R1 (the six kinds), R2 and R8 (declared on the machine, checked on the machine, stewards named
 there), R3 (limits in code), R5 (session only: the request endpoint refuses every token type, with a test
 per type), R9 (text scanned in the server and again by the plugin before it reaches the mailbox), R11,
-R12, R13 (notes per hour, charged to the ledger), R14 (states, expiry, idempotent by id) and R16.
+R12, R13 (notes per hour, charged to the ledger), R14 (states, expiry, idempotent by id), R16 and R17 (the
+plugin verifies each request's signature before anything else; spec 26).
 
 Specific to this spec:
 
@@ -174,6 +195,9 @@ Specific to this spec:
   auditor" on a transcript message or an agent's answer (R5).
 - **The mailbox is local.** Any process of the same user can write to it; that user can already do
   anything the audit can. Other users cannot (0700).
+- **The auditor's code is not sandboxed** (spec 20, "The auditor's code runs unsandboxed"). A signed note
+  from a steward is still an instruction to a program that runs code as the owner. The applied text is
+  printed in the owner's terminal as well as logged.
 - **Questions are untrusted text** from a model: shown as text, scanned, capped, never rendered as
   Markdown with links that leave the app.
 - **The long poll** holds no database connection while idle (the same pump pattern as spec 15), and is
@@ -185,17 +209,18 @@ Specific to this spec:
 `tests/test_run_requests.py` (every row of §4.2, the permission table of spec 20, expiry, idempotent acks,
 the steered count, blind-review bookkeeping, each token type refused), `tests/test_steer_mailbox.py` (the
 plugin against a temp directory: re-check against the declaration, refusal of a kind not declared, an
-expired request, a planted fake key), the ma-auto-evals tests of §6, a browser check of the composer's two
+expired request, a planted fake key, and each signature refusal of spec 26 §5.2 before the mailbox is
+touched), the ma-auto-evals tests of §6, a browser check of the composer's two
 destinations in both themes and at 390 px, and the mock (a scripted audit that answers a note).
 
 ## 9. Work packages
 
 | # | Package | Depends on | Size |
 | --- | --- | --- | --- |
-| 22-A | Migration, request and ask endpoints, long poll, notifications, live events | 21-A, 15 | M |
-| 22-B | Plugin: declaration, long poll, mailbox, acks | 21-C, 22-A | M |
+| 22-A | Migration, request and ask endpoints, long poll, notifications, live events | 21-A, 26-A, 15 | M |
+| 22-B | Plugin: declaration, long poll, signature check, mailbox, acks | 21-C, 22-A, 26-B | M |
 | 22-C | ma-auto-evals: mailbox reader, notes, controls, `ask_researcher`, record | 22-B's file format only | M |
-| 22-D | Web: composer destination, request states, question card, controls, steered mark, blind-review dialog | 22-A, redesign 15 and 17 | M |
+| 22-D | Web: composer destination, "Sign and send", request states, question card, controls, steered mark, blind-review dialog | 22-A, 26-C, redesign 15 and 17 | M |
 
 ## 10. Out of scope
 

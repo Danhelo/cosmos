@@ -1,0 +1,308 @@
+# 26 Signed requests: passkeys, trusted keys and the setup walkthrough
+
+Status: proposed 2026-11-12; Daniel decided the same day that signing ships with the first release of
+steering · Depends on: [20](20-live-steering-security.md) (rule R17), [22](22-steering.md) and
+[23](23-runner-launches.md) (what is signed), specs 14, 15 and 17 of the redesign (account settings, the
+composer, the focused "review" layout) · Migration: `0033_passkeys`
+
+## Goal
+
+A request that changes what a program does on a researcher's machine carries a signature made in the
+sender's browser with a passkey (Touch ID, Windows Hello, a phone, a security key). The machine checks the
+signature against keys its owner trusted *on that machine*. The cosmos server never holds a key that can
+sign, so a stolen session, a tampered database or a forged request in transit is refused where it matters.
+
+Signing in to cosmos stays GitHub (OAuth or the App). A passkey here is not a login method. OAuth cannot do
+this job: it proves to the server who is calling, and the server is the party the machine must not have to
+believe.
+
+## 1. What signing does and does not give
+
+It stops:
+
+- a stolen or replayed session cookie sending a note or a launch;
+- anyone who can write to the database or sit between server and machine inventing or altering a request;
+- a site admin, or the server's operator, sending a request in someone's name;
+- a genuine request being replayed in another run, or after it expired.
+
+It does not stop:
+
+- **A server that serves altered page code.** The passkey prompt names the site, not the text. Page code
+  that has been tampered with could change a note between what the person typed and what they sign. The
+  defences are outside the browser: the machine prints every applied request in the terminal, every
+  applied request is in the run's log (rule R11), launches can require a keypress on the machine (R4), and
+  the auditor's code execution should be sandboxed (§9).
+- A person approving with their own key something they should not.
+- A compromised browser or machine.
+- A server that withholds, delays (within the lifetime) or reorders requests.
+- A key trusted by mistake: trust is the owner's act, on the machine (§4).
+
+`stop` needs no signature: it can only end a run early, and it must work from any device in a hurry.
+
+## 2. What you see
+
+The redesign owns how these look (it proposed the shape below); this spec fixes what they must contain.
+
+Names on the redesign branch (`claude/project-thread-c42a5f`), as its specs give them:
+
+- the focused page: spec 14's review layout (`shellLayout === "review"`, chosen from the path in
+  `Layout.tsx`; 14 §2.12), with the progress marks of spec 17's review header;
+- "Keys" in account settings: an entry in `ACCOUNT_SECTIONS` (`web/src/lib/shell.ts`, 14 §3);
+- palette and overflow actions: `registerPaletteActions` and `usePageOverflowActions`
+  (`web/src/lib/palette.ts`, 14 §5.5);
+- "Accepts requests from": a Details section registered for the page (`web/src/lib/sidePanel.ts`);
+- "To the auditor": a `ComposerDestination` passed to `Composer` (15 §2.8);
+- the drawn check: `.check-draw`, and overlays at `--dur-140` (`web/src/styles/motion.css`, 19 §2.2);
+- `steered · n` in list rows: the empty `span.row-marks` after each status.
+
+### 2.1 The setup walkthrough
+
+A focused page in the redesign's review layout (no sidebar, one step at a time, a row of marks for
+progress, fixed labels only): `/account/steering`. Reached from the account menu's settings, from the first
+attempt to use "To the auditor" or a launch dialog without a usable key, and from the palette ("Set up
+steering"). Each step shows its real state, read from cosmos; a step that is already true is marked done
+and the page opens on the first one that is not.
+
+| # | Step | What the page shows | Done when |
+| --- | --- | --- | --- |
+| 1 | Name this device | a text field, prefilled from the browser and OS ("MacBook · Safari") | a name is entered |
+| 2 | Create the key | one button; the browser's own passkey sheet does the rest | cosmos holds the new public key |
+| 3 | Its fingerprint | the fingerprint in mono (`K7QM-2XPA-9RTD-HW4C`), a copy control, and one fixed line: "This is the public half. Your machine will ask you to compare it." | shown |
+| 4 | Trust it on your machine | one command with a copy control: `cosmos keys trust` and, under it, what the terminal will print (the same fingerprint) | a machine reports the key as trusted (§4.3; informational) or the person presses "I did this" |
+| 5 | Switch steering on for the project | the project's current setting; for an admin a switch, for others the admins' names; one fixed line: "The auditor runs code on the owner's machine without a sandbox." (spec 20) | `steering.enabled` (and, for launching, `launches.enabled`) |
+| 6 | Start a run that accepts requests | the command for their project with the two variables, copyable: `COSMOS_STREAM=1 COSMOS_STEER=1 …`; for launching: `cosmos runner` | a live run or a runner of theirs declares this key |
+
+- Steps 5 and 6 can be skipped ("Later"); the page then ends on a still summary of what is set up.
+- No prose written by cosmos, no celebration. Done marks are the drawn check the redesign uses elsewhere.
+- At 390 px the steps stack; the command blocks scroll sideways inside themselves.
+- A second device repeats steps 1 to 4. A passkey synced by the platform (iCloud Keychain, Google Password
+  Manager) already works on the person's other devices and the page says which kind was created, from what
+  the browser reports (`backup eligible`).
+
+### 2.2 Adding a steward (the owner's side)
+
+From Details on a live run ("Accepts requests from") or the palette ("Add a steward"): pick a project
+member; the page lists that member's keys with fingerprints and one fixed line: "Ask them to read theirs to
+you. It is on their Account page." Then the command `cosmos keys trust <login> <fingerprint>` with a copy
+control, and the note that it takes effect for runs started after it. Nothing on this page changes who may
+steer: only the command on the machine does (rule R2).
+
+### 2.3 The signing moment
+
+- In the "To the auditor" composer the send button reads "Sign and send". Pressing it (or ⌘/Ctrl+Enter)
+  opens the browser's passkey sheet. No extra dialog.
+- The sent note shows a drawn check, "signed", and the key's short fingerprint in mono (`K7QM`), then its
+  delivery state (spec 22).
+- Controls and launches sign the same way from their confirmation dialog, whose button reads "Sign and
+  pause", "Sign and launch", and so on. The dialog shows exactly what is signed: kind, text or parameters,
+  run or runner, expiry.
+- Approving someone else's launch is the owner signing that launch.
+
+### 2.4 When it cannot work, and what it says
+
+Fixed labels, each with the one action that fixes it:
+
+| Situation | Label | Action offered |
+| --- | --- | --- |
+| No key on this device | "No key on this device" | "Set up steering" (the walkthrough at step 1) |
+| The browser has no passkey support, or the page is not on HTTPS | "This browser cannot sign" | none; Details explains |
+| The person cancelled the sheet | nothing is sent; the text stays in the composer | |
+| The key is not trusted by this run's machine | before sending: "<machine> does not trust this key yet" | the `cosmos keys trust` command |
+| The machine refused the signature | `refused: signature did not match`, in the danger colour, with "Tell your admin: this should not happen" | none |
+| The request expired before delivery | `expired` | "Send again" (signs again) |
+
+### 2.5 Where keys are listed
+
+- Account settings, "Keys": each key's name, fingerprint, kind (synced or this device only), created, last
+  used, and Remove. Removing a key does not untrust it on machines; the page says so and shows `cosmos keys
+  untrust`.
+- Details on a live run or a runner: "Accepts requests from" with each person and the fingerprints the
+  machine declared. This list comes from the machine, not from project roles.
+
+## 3. Keys in cosmos
+
+### 3.1 Database (`0033_passkeys`)
+
+`user_passkeys(id, user_id → users ON DELETE CASCADE, credential_id bytea unique, public_key bytea (SPKI
+DER), alg integer, name text, fingerprint text, backup_eligible bool, created_at, last_used_at null,
+revoked_at null)`, index `(user_id)`.
+
+### 3.2 API
+
+| Method + path | Who | Body | Response |
+| --- | --- | --- | --- |
+| POST `/api/passkeys/options` | a session | `{}` | WebAuthn creation options: a random challenge kept 5 minutes, `rp.id` = the public host, `user.id` = an opaque per-user handle, `pubKeyCredParams` = ES256 only, `residentKey: preferred`, `userVerification: required`, `attestation: none`, `excludeCredentials` = the person's keys |
+| POST `/api/passkeys` | a session | `{name, response}` (the browser's attestation response) | 201 `Passkey`; 422 when the challenge, origin, RP id hash, the user-verified flag or the algorithm does not check out |
+| GET `/api/passkeys` | a session | | the caller's keys |
+| DELETE `/api/passkeys/{id}` | a session, the key's owner | | 204 |
+| GET `/api/users/{login}/passkeys?project=` | a member of that project (session, API token, run key, runner token) | | `[{fingerprint, public_key, alg, name, created_at}]` of that member's unrevoked keys: public halves only |
+| POST `/api/passkeys/trusted` | a run key or runner token | `{fingerprints: [...], machine}` | 204; records that this machine declared these keys (informational: it ticks step 4 and fills "Accepts requests from") |
+
+- `Passkey`: `{id, name, fingerprint, backup_eligible, created_at, last_used_at}`.
+- Passkeys are never accepted for signing in, and enrolling one needs no re-authentication: a key enrolled
+  through a stolen session is trusted by no machine until someone runs `cosmos keys trust` on it.
+- At most 10 keys per person.
+
+### 3.3 Fingerprint
+
+The first 80 bits of SHA-256 over the key's SPKI DER bytes, in Crockford base32, as four groups of four:
+`K7QM-2XPA-9RTD-HW4C`. The short form is the first group. The web app and the CLI compute it themselves
+from the public key; neither shows one it was handed.
+
+## 4. Trust on the machine
+
+### 4.1 The trust file
+
+`~/.config/cosmos/trusted_keys.json` (mode 0600; `COSMOS_TRUST_FILE` overrides):
+`{"schema": "cosmos.trust/1", "servers": {"<origin>": {"<login>": [{"fingerprint", "public_key", "alg",
+"name", "trusted_at"}]}}}`. Trust is per server origin, so a key trusted for one cosmos server means
+nothing for another.
+
+### 4.2 CLI (client-side; needs the `inspect` or `runner` extra for verification)
+
+- `cosmos keys trust [LOGIN] [FINGERPRINT]`: without arguments, the caller's own keys. It fetches the
+  member's public keys, computes each fingerprint locally, and prints them. With a `FINGERPRINT` argument
+  it trusts that key if one matches exactly and refuses otherwise. Without one it asks, per key, "Trust
+  K7QM-2XPA-9RTD-HW4C (MacBook · Safari) for daniel? [y/N]". It never trusts without a fingerprint the
+  person typed, pasted or confirmed.
+- `cosmos keys list`, `cosmos keys untrust LOGIN [FINGERPRINT]`.
+- `cosmos doctor` reports the trust file's keys per server.
+
+### 4.3 What a run or a runner declares
+
+At start the plugin (spec 22) and the runner (spec 23) read the trust file and declare
+`steer.keys: {login: [fingerprints]}` for the owner and the stewards named for this run. A steward without
+a trusted key is left out with one warning line. An owner without a trusted key gets steering switched off
+for the run with one line that names the command. The declaration is fixed for the life of the run or the
+runner process.
+
+## 5. What is signed
+
+### 5.1 The envelope
+
+The browser builds, for each request, the canonical bytes: UTF-8 JSON with sorted keys and no insignificant
+whitespace of
+
+```
+{"v": 1, "origin": "<https origin of this cosmos>", "target": {"run": "<slug>"} or {"runner": <id>},
+ "nonce": "<the target's nonce>", "id": "<uuid made by the browser>", "kind": "<kind>",
+ "payload": {...}, "author": "<login>", "created_at": "<RFC 3339, seconds, Z>",
+ "expires_at": "<RFC 3339, seconds, Z>"}
+```
+
+- `nonce`: 16 random bytes (base64url) the machine chose when the run or the runner started, sent in its
+  declaration and shown to the browser. It ties a signature to one run or one runner process.
+- `id` is the request's identity from now on (spec 22's and 23's rows key on it); the server's `seq` only
+  orders delivery and is not signed.
+- For a launch, `payload` is `{recipe, params, parent, commit}`: the owner signs exactly what will run.
+
+The browser calls `navigator.credentials.get` with `challenge` = SHA-256 of the canonical bytes,
+`rpId` = the host, `allowCredentials` = the person's keys that the target declared, `userVerification:
+required`. The request then carries `signature: {credential_id, authenticator_data, client_data_json,
+signature}` (base64url) next to the envelope's fields.
+
+### 5.2 Verification on the machine (the one that counts)
+
+The plugin or runner, for each request it receives:
+
+1. rebuilds the canonical bytes from the fields it received and its own `origin`, target and `nonce`;
+2. takes the keys it trusts for `author` on this server (at most 10; the trust file holds public keys, so
+   the request's `credential_id` is not used to choose one);
+3. checks the ES256 signature over `authenticator_data || SHA-256(client_data_json)` against each of them
+   until one verifies;
+4. checks in `client_data_json`: `type` is `webauthn.get`, `origin` equals its configured cosmos origin,
+   `challenge` equals base64url(SHA-256(canonical bytes));
+5. checks in `authenticator_data`: the RP id hash equals SHA-256(host), and the user-present and
+   user-verified flags are set;
+6. checks `author` is the owner or a declared steward (for a launch: the runner's owner), `expires_at` is
+   in the future and at most the allowed lifetime after `created_at`, and `id` has not been seen in this
+   run or runner process (ids are kept until they expire);
+7. only then applies the declaration's other limits (kinds, caps) as specs 22 and 23 say.
+
+Any failure refuses the request with a fixed reason (`signature did not match`, `key not trusted`,
+`expired`, `replayed`), prints one line in the terminal, and never falls back to accepting it unsigned.
+The signature counter is ignored (synced passkeys do not keep one).
+
+### 5.3 Verification on the server (a courtesy)
+
+`POST /api/runs/{slug}/requests`, `POST /api/launches` and `POST /api/launches/{id}/approve` run the same
+checks against `user_passkeys` and the stored declaration, and refuse early with the same reasons, so a
+person learns at once that a key is unknown or not declared. A request the server accepts can still be
+refused by the machine; the machine's answer is the one shown.
+
+### 5.4 Unsigned kinds
+
+`stop`, withdrawing one's own queued request, and cancelling a launch (asked by its requester, the
+runner's owner or a project admin): each can only end work early. Everything else in specs 22 and 23 that
+travels to a machine is signed, including `answer`.
+
+## 6. Dependencies
+
+- Client: ES256 verification needs `cryptography`. It goes into the `inspect` extra and a new `runner`
+  extra of `cosmos-evals`, never into the plain CLI install; `cosmos keys trust` and `list` work without it
+  (fingerprints need only `hashlib`), verification does not. `tests/test_distribution.py` checks both.
+- Server: `cryptography` is already in the `server` extra. Attestation parsing (CBOR, COSE) is small and
+  written here, with `attestation: none` and ES256 only; no new dependency unless a review finds the
+  hand-written parser wanting, in which case `webauthn` (py_webauthn) goes into the `server` extra.
+- Web: the WebAuthn browser API, no package. `web/src/lib/passkeys.ts` holds the canonical-JSON encoder,
+  the fingerprint and the calls; its tests pin the canonical bytes against vectors shared with the Python
+  tests (`tests/fixtures/signing/vectors.json`), so the three implementations cannot drift.
+
+## 7. Security notes for the builder
+
+- **Canonicalisation is the contract.** Browser, server and machine must produce identical bytes. Numbers
+  in payloads are integers or strings (a budget is sent as a decimal string); floats are refused. Strings
+  are NFC-normalised before signing and compared as sent. The shared vectors include non-ASCII text.
+- **Origin and RP id come from the machine's own configuration** (`COSMOS_URL`), never from the request.
+- **The trust file is the root.** Nothing the server returns is trusted without a fingerprint a person
+  confirmed. `cosmos keys trust` never has a `--yes`.
+- **Passkey responses are untrusted input** on the server: sizes capped (credential id ≤ 1,023 bytes,
+  each field ≤ 8 KB), strict CBOR, unknown extensions ignored.
+- **No key material is logged**; fingerprints may be.
+- Public keys are visible to project members only. They are not secret, but they are not listed publicly.
+- Mock mode fakes the browser sheet and signs with a fixed test key; share links never show the composer.
+
+## 8. Tests
+
+- `tests/test_passkeys.py`: enrolment (good, wrong origin, wrong challenge, replayed challenge, wrong
+  algorithm, user not verified, too many keys), listing and removal, the members-only public list.
+- `tests/test_signing.py`: the shared vectors; every refusal of §5.2 one by one (a changed byte in each
+  field, another run's nonce, an expired envelope, a repeated id, an untrusted key, a declared steward
+  without a key, a float in a payload); `stop` works unsigned and nothing else does.
+- `tests/test_keys_cli.py`: trust with and without a fingerprint, refusal on mismatch, per-origin
+  separation, file mode, `untrust`.
+- Web: `passkeys.test.ts` (vectors, fingerprint), a browser check of the walkthrough's steps and of
+  "Sign and send" in both themes at 1280 and 390 using Chromium's virtual authenticator.
+- Rule tests of spec 20 gain R17.
+
+## 9. Sandboxing the auditor's code (ma-auto-evals; recommended whatever else is built)
+
+Signing narrows who can reach the auditor; it does not change what the auditor can do. L2's `run_python`
+runs model-written code with `python -I` as the researcher's user, with API keys blanked from its
+environment and nothing else held back (`experiments/l2/workspace.py`): it can read the home directory,
+reach the network and write anywhere the user can. That is a risk today, with no cosmos involved, because
+the auditor reads transcripts written by the models it audits.
+
+Recommended, to Sarah and John: run `run_python` and the scenario checks of `write_scenario` in a sandbox
+with no network, a read-only view of the audit's sources and a writable scratch directory only (Inspect's
+sandbox environments, or `bwrap`/`sandbox-exec` where there is no Docker), and say in the audit's report
+which was used. Until then spec 22 keeps steering to the owner and named stewards, and the project's
+steering setting and step 5 of the walkthrough carry the fixed line of spec 20.
+
+## 10. Work packages
+
+| # | Package | Depends on | Size |
+| --- | --- | --- | --- |
+| 26-A | Server: migration, enrolment and listing, envelope verification helper, vectors | none | M |
+| 26-B | Client: trust file, `cosmos keys`, verification in the `inspect` and `runner` extras | 26-A's vectors | M |
+| 26-C | Web: `lib/passkeys.ts`, Keys in account settings, the walkthrough, signing in composer and dialogs | 26-A, redesign 14, 15, 17 | M |
+| 26-D | Wiring into requests (22-A, 22-B) and launches (23-A, 23-B) | those packages | S |
+
+## 11. Open questions
+
+1. A short-lived signing session (one touch, then notes for ten minutes without one)? Proposed: no. Notes
+   are rare, and it would let altered page code sign silently for those minutes.
+2. Should `cosmos keys trust` for a steward also record who the owner checked the fingerprint with and
+   how? Proposed: a free-text note field in the trust file, optional.
+3. Hardware-bound keys only for runner owners (`backup_eligible` false)? Proposed: no; show the kind and
+   let the owner decide what to trust.

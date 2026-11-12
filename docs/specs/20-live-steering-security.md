@@ -2,11 +2,11 @@
 
 Status: proposed 2026-11-12 · Depends on: nothing (it is rules, not code) · Migration: none
 
-Specs 21 to 25 make cosmos two-way: a run is visible while it runs (21), people can talk to the L2 auditor
-and control a run (22), launch new runs from cosmos (23), keep hypotheses and watches (24), and fork a
-transcript or sit in the auditor's seat (25). This spec holds what all five share: the words, who may do
-what, the threats and the rules that answer them. A spec in this group may not weaken a rule here; a
-reviewer checks each of them against the "Rules" section.
+Specs 21 to 26 make cosmos two-way: a run is visible while it runs (21), people can talk to the L2 auditor
+and control a run (22), launch new runs from cosmos (23), keep hypotheses and watches (24), fork a
+transcript or sit in the auditor's seat (25), and sign what they send with a passkey (26). This spec holds
+what they share: the words, who may do what, the threats and the rules that answer them. A spec in this
+group may not weaken a rule here; a reviewer checks each of them against the "Rules" section.
 
 ## Why this needs its own spec
 
@@ -54,13 +54,14 @@ researcher's API keys and money. Three facts make that sharper than it sounds:
 - Stewards are named by the owner on the machine, when the run starts (`COSMOS_STEER_STEWARDS`, or the
   runner's config). They cannot be added from the web. An empty list means the owner alone.
 - Share links, OAuth apps (MCP), agent tokens and API tokens can never send a request. Requests need a
-  signed-in browser session of a person.
+  signed-in browser session of a person and, for every kind but `stop`, a signature made with that
+  person's passkey, which the machine checks against keys its owner trusted there (R17, spec 26).
 
 ## Threats and the rules that answer them
 
 | # | Threat | Rule |
 | --- | --- | --- |
-| T1 | A stolen session or a compromised cosmos server sends requests | R1, R2, R3, R4 |
+| T1 | A stolen session or a compromised cosmos server sends requests | R17, then R1, R2, R3, R4 |
 | T2 | A transcript or an upload instructs an agent, which then steers or launches | R5 |
 | T3 | An uploaded manifest or a web form smuggles a command to a runner | R6, R7 |
 | T4 | A teammate with comment rights reaches code execution through L2 | R2, R8 |
@@ -71,6 +72,8 @@ researcher's API keys and money. Three facts make that sharper than it sounds:
 | T9 | A note written at 10:00 lands at 15:00 in a different situation | R14 |
 | T10 | A live run leaks through a share link, the MCP server or the SSE stream | R15 |
 | T11 | Installing the plugin turns streaming or steering on by accident | R16 |
+| T12 | A server serving altered page code changes a note between typing and signing | R11, R4 (terminal mode), and the sandbox below |
+| T13 | The auditor runs model-written code unsandboxed, whoever prompted it | outside cosmos: "The auditor's code runs unsandboxed" below |
 
 ## Rules
 
@@ -157,19 +160,49 @@ needs a runner someone started *and* `launches.enabled` (default off). A site ad
 the whole server (`COSMOS_LIVE_RUNS`, `COSMOS_STEERING`, `COSMOS_LAUNCHES`). A run that did not opt in
 shows "watch only" where the composer would be.
 
+**R17 Requests are signed by a person's passkey and checked on the machine.** Every request that travels
+to a machine, except `stop`, carries a WebAuthn signature over its exact content, its target, the target's
+nonce and its expiry, made in the sender's browser. The plugin or runner verifies it against public keys
+the machine's owner trusted on that machine (`cosmos keys trust`, comparing a fingerprint), and refuses
+anything else; there is no unsigned fallback and no setting that turns verification off while steering or
+launching is on. The server holds public keys only. Approving another person's launch is the runner's
+owner signing that launch. Spec 26 is the contract.
+
+## The auditor's code runs unsandboxed
+
+This is a property of ma-auto-evals today, with or without cosmos, and it sets how much every rule above
+has to carry. L2's `run_python` runs model-written code as the researcher's user (`python -I`, API keys
+blanked from its environment, nothing else held back: `experiments/l2/workspace.py`), and `write_scenario`
+writes code that is then imported. The auditor also reads transcripts written by the models it audits, so
+text from a target model can already reach a program that executes code.
+
+- Recommended to ma-auto-evals' maintainers (Sarah, John), independent of this group of specs: run both in
+  a sandbox with no network, a read-only view of the audit's sources and one writable scratch directory
+  (an Inspect sandbox environment, or `bwrap` / `sandbox-exec` where there is no Docker), and record in the
+  audit's report which was used.
+- Until that exists, R8 and R17 are the only things between a note and the owner's machine. Steering stays
+  with the owner and named stewards, and the project's steering setting and the walkthrough (spec 26 §2.1)
+  carry one fixed line: "The auditor runs code on the owner's machine without a sandbox."
+- With a sandbox, T12's worst case drops from "code as the owner" to "a misled audit that the log shows".
+  Widening who may steer (open question 3) should wait for it.
+
 ## What is deliberately not protected
 
 - The owner against themselves: a note they write is applied.
 - A steward who turns hostile: R8 says what a steward is. Stopping the process ends it.
 - A compromised machine: cosmos cannot help there.
 - A compromised server reading live events: the same exposure as uploads have today.
-- A compromised server *sending* requests is bounded, not prevented: by R1 (typed), R2 and R3 (local caps),
-  R6 and R7 (recipes on checked-out code), and for launches by R4's terminal confirmation. The honest
-  summary for a self-hoster: steering trusts the cosmos server about as much as it trusts the stewards.
+- A compromised server cannot forge, alter or replay a request (R17). What it can still do: withhold,
+  delay within the lifetime or reorder requests; send `stop`; and serve altered page code that changes
+  what a person signs (T12). The last is bounded by R1 (typed), R2 and R3 (local caps), R6 and R7 (recipes
+  on checked-out code), R11 (the applied text is printed on the machine and written to the log) and, for
+  launches, R4's terminal confirmation. The honest summary for a self-hoster: forging a request needs the
+  person's device or a page they loaded from a server that was changed, not a database row or a cookie.
+- A key trusted by mistake. Trust is the owner's act on the machine; nothing in cosmos can undo or check it.
 
 ## Fit with the redesign (specs 14 to 19)
 
-The redesign's rules apply to every page in specs 21 to 25. The points that need care:
+The redesign's rules apply to every page in specs 21 to 26. The points that need care:
 
 1. **Fewer controls.** No new page-level buttons. Steering lives in the thread composer of a live run and
    in the command palette ("Stop this run", "Raise the budget", "Re-run with a change"). A launch is a
@@ -197,9 +230,11 @@ The redesign's rules apply to every page in specs 21 to 25. The points that need
 
 ## Acceptance for the group
 
-- Each of specs 21 to 25 has a "Security" section that names the rules it implements, and a test for each.
+- Each of specs 21 to 26 has a "Security" section that names the rules it implements, and a test for each.
 - A test suite `tests/test_steering_rules.py` holds one test per rule that is checkable on the server (R1,
-  R5, R9, R10, R13, R14, R15, R16), and the plugin's and runner's tests hold the rest (R2, R3, R4, R6, R7).
+  R5, R9, R10, R13, R14, R15, R16), and the plugin's and runner's tests hold the rest (R2, R3, R4, R6, R7,
+  R17: an unsigned, altered, replayed, expired or untrusted-key request is refused by the machine even when
+  the test server accepted it).
 - `scripts/smoke_stack.py` proves that every request endpoint refuses an API token, an agent token, an
   OAuth token and a share token.
 
@@ -207,8 +242,7 @@ The redesign's rules apply to every page in specs 21 to 25. The points that need
 
 1. Should a project admin be able to see the text of notes on a run they do not steward? Proposed: yes.
    Notes are part of the run's record (R11), and the record is the project's.
-2. Should requests be signed by the sender's browser (a passkey) so that a compromised server cannot forge
-   them? Proposed: not now. It is the one measure that would remove the server from the trust base, and it
-   can be added to the request schema later without changing the rest.
+2. Resolved 2026-11-12 (Daniel): requests are signed with a passkey from the first release of steering.
+   R17 and spec 26.
 3. Stewards from the web: is naming them only on the machine too strict for a team that shares one audit
    box? Proposed: keep it strict for the first release and revisit with use.

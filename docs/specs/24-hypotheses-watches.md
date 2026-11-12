@@ -3,7 +3,7 @@
 Status: proposed 2026-11-12 · Depends on: [20](20-live-steering-security.md) (rules), [21](21-live-runs.md)
 (watches read live samples), [22](22-steering.md) (handing a hypothesis to a running auditor),
 [23](23-runner-launches.md) (launching a test), [12](12-l2-review.md) (studies, claims, blind review), spec 17
-of the redesign (study page) · Migration: `0035_hypotheses`, `0036_watches`
+of the redesign (study page) · Migration: `0036_hypotheses`, `0037_watches`
 
 ## Goal
 
@@ -48,7 +48,7 @@ Two small things that give the two-way work a home.
 
 ### 1.3 Contract
 
-Database (`0035_hypotheses`):
+Database (`0036_hypotheses`):
 
 - `hypotheses(id, project_id → projects ON DELETE CASCADE, study_id → studies null ON DELETE SET NULL,
   key text null, text text, author_id → users null, author_kind enum (person, auditor), status enum
@@ -99,7 +99,7 @@ agent may suggest a hypothesis as a proposal in a thread; a person adds it.
 
 ### 2.2 Contract
 
-Database (`0036_watches`): `watches(id, project_id, user_id → users ON DELETE CASCADE, name, scope_type
+Database (`0037_watches`): `watches(id, project_id, user_id → users ON DELETE CASCADE, name, scope_type
 enum (project, study, run), scope_id text, sources enum (live, new, both), speaker jsonb null, terms
 jsonb, whole_words bool, paused bool, created_at)`; `watch_hits(watch_id → watches ON DELETE CASCADE,
 sample_id → samples ON DELETE CASCADE, message_seq int, branch_key text, term text, created_at)`, unique
