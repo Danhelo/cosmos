@@ -132,10 +132,10 @@ def eval_path(location: str, root: str | None) -> str:
     name = PurePosixPath(path.replace("\\", "/")).name or path
     if not root:
         return name
-    try:
-        return Path(os.path.abspath(path)).relative_to(Path(os.path.abspath(root))).as_posix()
-    except ValueError:
-        return name
+    for resolve in (os.path.abspath, os.path.realpath):  # Inspect resolves a relative log_dir's symlinks
+        with contextlib.suppress(ValueError):
+            return Path(resolve(path)).relative_to(Path(resolve(root))).as_posix()
+    return name
 
 
 def _active() -> Any:

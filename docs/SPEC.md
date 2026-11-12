@@ -4296,7 +4296,8 @@ cannot be opened (cosmos down, slower than 10 seconds, refused) is one warning l
 **What is sent.** `on_sample_start` announces the sample (`running`) with its log's header (`eval`: the
 `EvalSpec` from `on_task_start` as JSON, `exclude_none`) with the first sample of each log, left out over 64 KB
 or when it matches a secret pattern. A sample's name is `[eval_path, sample_id, epoch]`: `eval_path` is the log's
-path under `COSMOS_LIVE_ROOT`, else its file name; the log's location comes from Inspect's active sample
+path under `COSMOS_LIVE_ROOT` (as written, else with symlinks resolved on both sides, as Inspect resolves a
+relative log dir), else its file name; the log's location comes from Inspect's active sample
 (`inspect_ai.log._samples.sample_active().log_location`, set in the sample hooks; a private module, guarded),
 else `<task>_<eval_id>.eval` with one warning. Each event: `model_dump_json(exclude_none=True)`, packed with
 `livewire.pack` (the sample's own digest set), scanned with `scan.scan_text` (a hit ends that sample's stream,

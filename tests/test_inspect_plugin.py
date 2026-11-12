@@ -729,6 +729,16 @@ def test_eval_path_is_the_logs_path_under_the_run_folder(tmp_path: Path) -> None
     assert live.eval_path("s3://bucket/logs/c.eval", str(root)) == "c.eval"
 
 
+def test_eval_path_through_a_symlinked_root(tmp_path: Path) -> None:
+    """Inspect resolves a relative log_dir (symlinks followed); COSMOS_LIVE_ROOT may name the link."""
+    (tmp_path / "real" / "run" / "scen" / "cond").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    resolved = tmp_path / "real" / "run" / "scen" / "cond" / "x.eval"
+    assert live.eval_path(str(resolved), str(tmp_path / "link" / "run")) == "scen/cond/x.eval"
+    linked = tmp_path / "link" / "run" / "scen" / "cond" / "x.eval"
+    assert live.eval_path(str(linked), str(tmp_path / "real" / "run")) == "scen/cond/x.eval"
+
+
 def test_without_inspects_active_sample_the_log_gets_a_fallback_name(
     fake: FakeCosmos, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
