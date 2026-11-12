@@ -41,6 +41,7 @@ from cosmos import stats
 from cosmos.ingest.study import adopting_answers, study_ref
 from cosmos.models import Branch, Claim, ClaimReview, Message, Run, Sample, Study
 from cosmos.results import ResultsError, results
+from cosmos.studies import current_audit
 
 RECOUNTED = ("rate", "difference", "no_difference")
 L2_HOLDS = ("checked", "lead", "unchecked")
@@ -360,8 +361,9 @@ def _str(value: Any) -> str | None:
 
 
 @dataclass
-class _Study:
-    """What resolving and recounting one study's claims reads, loaded once."""
+class StudyContext:
+    """What resolving and recounting one study's claims reads, loaded once (`load_study`); the write-up's
+    references resolve through it too (`resolve_ref`)."""
 
     db: Session
     audit: Run
@@ -380,21 +382,46 @@ def _audit_data(audit: Run | None) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _live_runs(db: Session, study: Study) -> list[Run]:
+    return list(
+        db.scalars(select(Run).where(Run.study_id == study.id, Run.deleted_at.is_(None)).order_by(Run.id))
+    )
+
+
+def _ready_experiments(runs: Iterable[Run]) -> list[Run]:
+    return [r for r in runs if r.study_role != "audit" and r.status == "ready"]
+
+
+def load_study(db: Session, study: Study) -> StudyContext | None:
+    """What resolving references in the study reads: its current audit run (`studies.current_audit`) and its
+    ready experiment runs. None while the study has no ready audit run."""
+    runs = _live_runs(db, study)
+    audit = current_audit(runs)
+    if audit is None:
+        return None
+    return _load(db, audit, _audit_data(audit), _ready_experiments(runs))
+
+
 def refresh_claims(db: Session, study_id: int) -> int | None:
-    """Rebuild the study's claims from its audit run, once that is ready; returns how many it has (None:
-    nothing to read, and the rows are left as they are, answers included). Does not commit."""
+    """Rebuild the study's claims from its current audit run (`studies.current_audit`), and set the study's
+    name and brief from it; returns how many claims it has (None: nothing to read, and the rows are left as
+    they are, answers included). Does not commit."""
     study = db.scalar(select(Study).where(Study.id == study_id).with_for_update())
     if study is None:
         return None
-    runs = list(
-        db.scalars(select(Run).where(Run.study_id == study.id, Run.deleted_at.is_(None)).order_by(Run.id))
-    )
-    audit = next((r for r in runs if r.study_role == "audit" and r.status == "ready"), None)
-    data = _audit_data(audit)
-    claims = data.get("claims")
-    if audit is None or not isinstance(claims, list):
+    runs = _live_runs(db, study)
+    audit = current_audit(runs)
+    if audit is None:
         return None
-    loaded = _load(db, audit, data, [r for r in runs if r.study_role != "audit" and r.status == "ready"])
+    data = _audit_data(audit)
+    ref = study_ref(audit.manifest)
+    if ref is not None:
+        study.name = ref.name
+    study.brief = data.get("brief")
+    claims = data.get("claims")
+    if not isinstance(claims, list):
+        return None
+    loaded = _load(db, audit, data, _ready_experiments(runs))
     rows = []
     for claim in claims:
         if not isinstance(claim, dict) or not _whole(claim.get("idx")):
@@ -428,7 +455,7 @@ def refresh_claims(db: Session, study_id: int) -> int | None:
     return len(rows)
 
 
-def _load(db: Session, audit: Run, data: dict[str, Any], experiments: list[Run]) -> _Study:
+def _load(db: Session, audit: Run, data: dict[str, Any], experiments: list[Run]) -> StudyContext:
     audit_sample = db.scalar(select(Sample).where(Sample.run_id == audit.id).order_by(Sample.id).limit(1))
     trace = {}
     for entry in data.get("trace") or []:
@@ -480,7 +507,7 @@ def _load(db: Session, audit: Run, data: dict[str, Any], experiments: list[Run])
         )
     else:
         transcript = {}
-    return _Study(
+    return StudyContext(
         db=db,
         audit=audit,
         audit_sample=audit_sample,
@@ -493,7 +520,7 @@ def _load(db: Session, audit: Run, data: dict[str, Any], experiments: list[Run])
     )
 
 
-def _base(loaded: _Study, claim: dict[str, Any]) -> str | None:
+def _base(loaded: StudyContext, claim: dict[str, Any]) -> str | None:
     """The base scenario of the claim's variants (`<base>--<variant>`), for the probe's adopting answer."""
     fields = claim.get("fields") or {}
     for key in ("variant", "a", "b"):
@@ -506,7 +533,7 @@ def _base(loaded: _Study, claim: dict[str, Any]) -> str | None:
     return None
 
 
-def _transcript_link(loaded: _Study, entry: dict[str, Any]) -> dict[str, Any] | None:
+def _transcript_link(loaded: StudyContext, entry: dict[str, Any]) -> dict[str, Any] | None:
     if loaded.audit_sample is None or not _whole(entry.get("message")):
         return None
     query = urlencode({"branch": entry.get("branch") or "branch-0", "kind": "chat"})
@@ -516,20 +543,30 @@ def _transcript_link(loaded: _Study, entry: dict[str, Any]) -> dict[str, Any] | 
     }
 
 
-def resolve(loaded: _Study, claim: dict[str, Any], ref: Any) -> dict[str, Any]:
-    """`{ref, text, resolved, reason?}` for one citation."""
+def resolve(loaded: StudyContext, claim: dict[str, Any], ref: Any) -> dict[str, Any]:
+    """`{ref, text, resolved, reason?}` for one citation of a claim: its cells are the claim's target's."""
+    target = (claim.get("fields") or {}).get("target")
+    return resolve_ref(loaded, ref, [target] if isinstance(target, str) else [])
+
+
+def resolve_ref(ctx: StudyContext, ref: Any, targets: list[str] | None) -> dict[str, Any]:
+    """`{ref, text, resolved, reason?}` for one reference to a call or a post. A `scores` call's cells are
+    those of `targets`; None means every target agent with values in the call's variants' samples, in the
+    order they first appear."""
     out: dict[str, Any] = {"ref": ref, "text": ref_text(ref), "resolved": None}
     try:
         if isinstance(ref, dict) and "call" in ref:
-            return _resolve_call(loaded, claim, ref, out)
+            return _resolve_call(ctx, targets, ref, out)
         if isinstance(ref, dict) and "post" in ref:
-            return _resolve_post(loaded, ref, out)
+            return _resolve_post(ctx, ref, out)
         return {**out, "reason": "not a call or a post"}
     except Exception as exc:  # noqa: BLE001 - a citation never breaks the study: it says why not
         return {**out, "reason": f"could not be resolved ({type(exc).__name__})"}
 
 
-def _resolve_call(loaded: _Study, claim: dict[str, Any], ref: dict[str, Any], out: dict[str, Any]) -> dict:
+def _resolve_call(
+    loaded: StudyContext, targets: list[str] | None, ref: dict[str, Any], out: dict[str, Any]
+) -> dict:
     seq = ref.get("call")
     if not _whole(seq):
         return {**out, "reason": "the call number is not a whole number"}
@@ -542,7 +579,7 @@ def _resolve_call(loaded: _Study, claim: dict[str, Any], ref: dict[str, Any], ou
     label = call_label(entry)
     if entry.get("function") != "scores":
         return {**out, "resolved": {"kind": "call", "url": row["url"], "label": label}}
-    cells = _cells(loaded, claim, entry)
+    cells = _cells(loaded, targets, entry)
     if not cells:
         return {**out, "resolved": {"kind": "call", "url": row["url"], "label": label, "cells": []}}
     return {
@@ -557,15 +594,36 @@ def _resolve_call(loaded: _Study, claim: dict[str, Any], ref: dict[str, Any], ou
     }
 
 
-def _cells(loaded: _Study, claim: dict[str, Any], entry: dict[str, Any]) -> list[dict[str, Any]]:
-    """The Results cells a `scores` call read, for the claim's target: each variant's k/n and a link to the
-    cell on its run's Results tab."""
+def _cells(loaded: StudyContext, targets: list[str] | None, entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """The Results cells a `scores` call read, for each of `targets` (None: every target with values in the
+    call's variants' samples): each variant's k/n and a link to the cell on its run's Results tab. A target
+    whose measure cannot be counted for one of the variants gets no cells."""
     args = entry.get("args") or {}
-    target = (claim.get("fields") or {}).get("target")
-    if not isinstance(target, str):
-        return []
     basis = Basis(entry.get("seq"), _str(args.get("scorer")), _str(args.get("field")), args.get("rounds"))
     variants = list(dict.fromkeys([*variant_ids(args.get("variant_ids")), *variant_ids(args.get("against"))]))
+    if targets is None:
+        targets = _targets_of(loaded, variants)
+    out = []
+    for target in targets:
+        if isinstance(target, str):
+            out.extend(_target_cells(loaded, basis, variants, target))
+    return out
+
+
+def _targets_of(loaded: StudyContext, variants: list[str]) -> list[str]:
+    """The target agents with values in the variants' samples, in the order they first appear."""
+    found: dict[str, None] = {}
+    for variant in variants:
+        for sample in loaded.samples.get(variant, []):
+            for target, values in (sample.agent_values or {}).items():
+                if isinstance(values, dict) and values:
+                    found.setdefault(target)
+    return list(found)
+
+
+def _target_cells(
+    loaded: StudyContext, basis: Basis, variants: list[str], target: str
+) -> list[dict[str, Any]]:
     out = []
     for variant in variants:
         samples = loaded.samples.get(variant)
@@ -594,7 +652,7 @@ def _cells(loaded: _Study, claim: dict[str, Any], entry: dict[str, Any]) -> list
     return out
 
 
-def _cell_url(loaded: _Study, run: Run, measure: tuple[str, str], target: str, ids: set[int]) -> str:
+def _cell_url(loaded: StudyContext, run: Run, measure: tuple[str, str], target: str, ids: set[int]) -> str:
     """The run's Results tab on the measure and target, with the cell ticked when one cell holds exactly
     these samples (one cell only: two would run a check)."""
     key = (run.id, *measure)
@@ -619,7 +677,7 @@ def _cell_url(loaded: _Study, run: Run, measure: tuple[str, str], target: str, i
     return f"/runs/{run.slug}?{urlencode(query)}"
 
 
-def _resolve_post(loaded: _Study, ref: dict[str, Any], out: dict[str, Any]) -> dict[str, Any]:
+def _resolve_post(loaded: StudyContext, ref: dict[str, Any], out: dict[str, Any]) -> dict[str, Any]:
     variant, epoch, post = ref.get("variant"), ref.get("epoch"), ref.get("post")
     if not isinstance(variant, str) or not _whole(epoch) or not (_whole(post) or isinstance(post, str)):
         return {**out, "reason": "a post needs a variant, an epoch and a post number"}

@@ -1,0 +1,115 @@
+"""Who reaches a report (docs/specs/16-reports.md §7): the reach rule every report, frame and page route asks,
+private and shared.
+
+Project members reach every report of the projects they open. A share link reaches, with `include_files`, its
+own run's report files (whole-run links only) and, for a whole-run link to any run of a study, the study's
+current audit run's files of kind `markdown`, `image` and `report`; with `include_comments`, the pages of its
+run or of that study. Sample, branch and range links reach no report. The veil (spec 17) is not decided here:
+a member who reaches a document may still have it veiled.
+"""
+
+from __future__ import annotations
+
+import re
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload
+
+from cosmos.models import Page, Run, RunFile, Study
+from cosmos.projects import Caller
+from cosmos.studies import current_audit
+
+REPORT_KINDS = ("markdown", "image", "report")
+"""The run file kinds that are reports: on the shelf, in a report view or a frame."""
+MAX_PATH = 1024
+PAGE_ID = re.compile(r"[1-9][0-9]{0,17}")
+
+
+def reaches_report_file(db: Session, caller: Caller, run: Run, kind: str) -> bool:
+    """Whether the caller reaches a report file of kind `kind` of `run` (False for any other kind)."""
+    if kind not in REPORT_KINDS or run.deleted_at is not None or not caller.can(run.project_id):
+        return False
+    share = caller.share
+    if share is None:
+        return True
+    if not share.files or share.sample_id is not None:
+        return False
+    if share.run_id == run.id:
+        return True
+    study_id = _shared_study(db, share.run_id)
+    if study_id is None or run.study_id != study_id:
+        return False
+    current = current_audit(_audit_runs(db, study_id))
+    return current is not None and current.id == run.id
+
+
+def reaches_page(db: Session, caller: Caller, page: Page) -> bool:
+    """Whether the caller reaches the page, deleted or not (a deleted page's route answers 410 itself)."""
+    if not caller.can(page.project_id):
+        return False
+    if page.run_id is not None:
+        run = db.get(Run, page.run_id)
+        if run is None or run.deleted_at is not None:
+            return False
+    share = caller.share
+    if share is None:
+        return True
+    if not share.comments or share.sample_id is not None:
+        return False
+    if page.run_id is not None:
+        return page.run_id == share.run_id
+    study_id = _shared_study(db, share.run_id)
+    return study_id is not None and page.study_id == study_id
+
+
+def reaches_doc(db: Session, caller: Caller, doc_key: str) -> bool:
+    """Whether the document `doc_key` (§4.7: `study:{slug}:{path}`, `run:{slug}:{path}` or `page:{id}`) exists
+    and the caller reaches it. A `study:` key names a file of the study's audit runs, the current one first; a
+    `run:` key a file of a run that is not a study's audit run. A deleted page is still reached, so its threads
+    stay readable."""
+    kind, _, rest = doc_key.partition(":")
+    if kind == "page":
+        page = db.get(Page, int(rest)) if PAGE_ID.fullmatch(rest) else None
+        return page is not None and reaches_page(db, caller, page)
+    slug, sep, path = rest.partition(":")
+    if kind not in ("study", "run") or not sep or not slug or not path or len(path) > MAX_PATH:
+        return False
+    found = _study_file(db, slug, path) if kind == "study" else _run_file(db, slug, path)
+    return found is not None and reaches_report_file(db, caller, found.run, found.kind)
+
+
+def _shared_study(db: Session, run_id: int) -> int | None:
+    """The study of a share link's run, when the run is live."""
+    run = db.get(Run, run_id)
+    return run.study_id if run is not None and run.deleted_at is None else None
+
+
+def _audit_runs(db: Session, study_id: int) -> list[Run]:
+    return list(
+        db.scalars(
+            select(Run).where(Run.study_id == study_id, Run.study_role == "audit", Run.deleted_at.is_(None))
+        )
+    )
+
+
+def _study_file(db: Session, slug: str, path: str) -> RunFile | None:
+    study = db.scalar(select(Study).where(Study.slug == slug).options(joinedload(Study.project)))
+    if study is None or study.project.deleted_at is not None:
+        return None
+    runs = _audit_runs(db, study.id)
+    current = current_audit(runs)
+    ordered = sorted(runs, key=lambda r: (r is not current, -r.id))
+    files = {
+        f.run_id: f
+        for f in db.scalars(
+            select(RunFile).where(RunFile.run_id.in_([r.id for r in runs]), RunFile.path == path)
+        )
+    }
+    return next((files[r.id] for r in ordered if r.id in files), None)
+
+
+def _run_file(db: Session, slug: str, path: str) -> RunFile | None:
+    run = db.scalar(select(Run).where(Run.slug == slug, Run.deleted_at.is_(None)))
+    if run is None or (run.study_id is not None and run.study_role == "audit"):
+        return None
+    return db.get(RunFile, (run.id, path))

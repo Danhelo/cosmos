@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import secrets
 from base64 import b32encode
+from collections.abc import Iterable
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, select
@@ -29,7 +31,8 @@ def new_slug() -> str:
 
 def link_study(db: Session, run: Run, data: dict[str, Any] | None) -> list[str]:
     """Join `run` to the study its manifest names, and an audit run's `study.runs` too; returns the warnings
-    for the audit run. The audit run sets the study's name and brief; an experiment run names a study that has
+    for the audit run. An audit run sets the study's name and brief while the study has no other ready audit
+    run (after that, `refresh_claims` sets them from the current one); an experiment run names a study that has
     none yet. A run whose manifest names no study stays in (or joins) a study whose audit run lists it, else it
     leaves every study. Does not commit."""
     ref = study_ref(run.manifest)
@@ -50,13 +53,30 @@ def link_study(db: Session, run: Run, data: dict[str, Any] | None) -> list[str]:
         select(Study).where(Study.project_id == run.project_id, Study.external_id == ref.id).with_for_update()
     )
     assert study is not None
-    if ref.role == "audit":
+    if ref.role == "audit" and not _has_ready_audit(db, study, run):
         study.name = ref.name
         study.brief = (data or {}).get("brief")
-    elif not study.name:
+    elif ref.role != "audit" and not study.name:
         study.name = ref.name
     run.study_id, run.study_role, run.study_experiment = study.id, ref.role, ref.experiment
     return [warning for key, slug in ref.runs if (warning := _link_listed(db, run, study, key, slug))]
+
+
+def _has_ready_audit(db: Session, study: Study, run: Run) -> bool:
+    """Whether the study has a ready audit run other than `run`: the current audit run (`current_audit`) then
+    sets the name and the brief, in `cosmos.claims.refresh_claims`."""
+    found = db.scalar(
+        select(Run.id)
+        .where(
+            Run.study_id == study.id,
+            Run.study_role == "audit",
+            Run.status == "ready",
+            Run.deleted_at.is_(None),
+            Run.id != run.id,
+        )
+        .limit(1)
+    )
+    return found is not None
 
 
 def _link_listed(db: Session, audit: Run, study: Study, key: str, slug: str) -> str | None:
@@ -127,6 +147,22 @@ def study_runs(db: Session, study: Study) -> list[Run]:
     return sorted(runs, key=lambda r: (r.study_role == "audit", _exp_number(r.study_experiment)))
 
 
+def current_audit(runs: Iterable[Run]) -> Run | None:
+    """The study's audit run (spec 16 §4.10): the newest ready run with `study_role = audit`, by `ready_at`, then
+    id. The claims, the write-up, the shelf, the name and the brief all come from it."""
+    ready = [r for r in runs if r.study_role == "audit" and r.status == "ready" and r.deleted_at is None]
+    return max(ready, key=lambda r: (r.ready_at or datetime.min.replace(tzinfo=UTC), r.id), default=None)
+
+
+def _shown_audit(runs: list[Run]) -> Run | None:
+    """The current audit run, else the newest audit run still uploading or parsing (for its status and the "not
+    ready" warnings)."""
+    newest = max(
+        (r for r in runs if r.study_role == "audit"), key=lambda r: (r.created_at, r.id), default=None
+    )
+    return current_audit(runs) or newest
+
+
 def run_ref(run: Run) -> dict[str, Any]:
     return {"slug": run.slug, "name": run.name, "status": run.status}
 
@@ -134,7 +170,7 @@ def run_ref(run: Run) -> dict[str, Any]:
 def study_summary(db: Session, study: Study, runs: list[Run] | None = None) -> dict[str, Any]:
     """`StudySummary`."""
     runs = study_runs(db, study) if runs is None else runs
-    audit = next((r for r in runs if r.study_role == "audit"), None)
+    audit = _shown_audit(runs)
     data = _data(audit)
     ledger = data.get("ledger") if isinstance(data.get("ledger"), dict) else {}
     return {
@@ -156,7 +192,7 @@ def study_detail(db: Session, study: Study, *, blind: bool = False, unanswered: 
     warnings. With `blind` and `unanswered` claims (the caller's), `conclusions` and `review` are left out
     (spec 12 "Blind review")."""
     runs = study_runs(db, study)
-    audit = next((r for r in runs if r.study_role == "audit"), None)
+    audit = _shown_audit(runs)
     data = _data(audit)
     sample = None
     if audit is not None and audit.status == "ready":
