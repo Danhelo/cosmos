@@ -1,0 +1,155 @@
+import { describe, expect, it } from "vitest";
+import type { Block, FigureTwin, ReportCheck } from "../api";
+import { shortcutPage, shownShortcuts } from "./keys";
+import { blockNotes, cutSpans, docBase, hashBlock, hasMargin, imagePlan, isAppPath, refLabel, resolveRelative, splitNotes, stepBlock, threadHeading, threadNote } from "./writeup";
+
+const image = (path: string, file_url = `/api/runs/a/files/${path}`, url = `/runs/a/reports/${path}`) => ({ path, url, file_url, width: 640, height: 400, alt: "a" });
+
+describe("isAppPath", () => {
+  it("takes paths of this app only", () => {
+    expect(isAppPath("/api/runs/a/files/x.png")).toBe(true);
+    expect(isAppPath("/studies/s?tab=writeup#b-p-1")).toBe(true);
+    for (const bad of ["", "//evil.example/x", "https://evil.example/x", "javascript:alert(1)", "/a\\b", "/a b", "x.png", "/\t/evil", null, undefined]) {
+      expect(isAppPath(bad as string)).toBe(false);
+    }
+  });
+});
+
+describe("the image policy", () => {
+  it("resolves relative paths against the document's folder and refuses the rest", () => {
+    expect(resolveRelative("figures/a.png", "")).toBe("figures/a.png");
+    expect(resolveRelative("./a.png", "notes")).toBe("notes/a.png");
+    expect(resolveRelative("../figures/a.png", "notes")).toBe("figures/a.png");
+    expect(resolveRelative("a%20b.png", "")).toBe("a b.png");
+    for (const bad of ["../a.png", "/etc/passwd", "//host/a.png", "data:image/png;base64,AA", "javascript:x", "a\\b.png", "a.png?x=1", "a.png#f", "%ZZ.png", "a%0A.png", ""]) {
+      expect(resolveRelative(bad, "")).toBeNull();
+    }
+    expect(docBase({ source: { run: { slug: "a", name: null }, path: "notes/x.md", sha256: "", size: 1 } })).toBe("notes");
+    expect(docBase({ source: { page: 3 } })).toBe("");
+  });
+
+  it("loads only the block's own uploaded image, through the server's file URL", () => {
+    expect(imagePlan({ alt: "x", href: "figures/a.png" }, image("figures/a.png"), "")).toEqual({ kind: "uploaded", image: image("figures/a.png"), alt: "x" });
+    // another path than the block's image: not uploaded, never guessed
+    expect(imagePlan({ alt: "x", href: "figures/b.png" }, image("figures/a.png"), "")).toEqual({ kind: "missing", path: "figures/b.png", alt: "x" });
+    expect(imagePlan({ alt: "x", href: "figures/b.png" }, null, "")).toEqual({ kind: "missing", path: "figures/b.png", alt: "x" });
+    // a file URL that is not this app's is refused: the image does not load
+    expect(imagePlan({ alt: "x", href: "a.png" }, image("a.png", "https://evil.example/a.png"), "").kind).toBe("missing");
+    expect(imagePlan({ alt: "x", href: "a.png" }, image("a.png", "/api/x", "//evil.example"), "").kind).toBe("missing");
+  });
+
+  it("never loads an external image, and shows anything else as its alt text", () => {
+    expect(imagePlan({ alt: "sketch", href: "https://example.com/s.png" }, null, "")).toEqual({ kind: "external", href: "https://example.com/s.png", alt: "sketch" });
+    expect(imagePlan({ alt: "x", href: "https://user:pw@example.com/s.png" }, null, "").kind).toBe("text");
+    expect(imagePlan({ alt: "x", href: "javascript:alert(1)" }, null, "").kind).toBe("text");
+    expect(imagePlan({ alt: "x", href: "data:image/png;base64,AA" }, null, "").kind).toBe("text");
+    expect(imagePlan({ alt: "x", href: "/api/runs/a/files/a.png" }, image("a.png"), "").kind).toBe("text");
+  });
+});
+
+describe("cutSpans", () => {
+  const spans = [
+    { start: 6, end: 14, kind: "ref" },
+    { start: 19, end: 24, kind: "number" },
+  ];
+  it("cuts the spans inside a text node, in code points", () => {
+    expect(cutSpans("Under [call 4] has 17/20 runs", 0, spans)).toEqual([{ text: "Under " }, { span: spans[0], text: "[call 4]" }, { text: " has " }, { span: spans[1], text: "17/20" }, { text: " runs" }]);
+    // an emoji before the reference counts as one code point
+    expect(cutSpans("🙂 call 4", 0, [{ start: 2, end: 8 }])).toEqual([{ text: "🙂 " }, { span: { start: 2, end: 8 }, text: "call 4" }]);
+  });
+  it("leaves a span that crosses the node's edge, and a node with none, alone", () => {
+    expect(cutSpans("[call", 6, spans)).toBeNull();
+    expect(cutSpans("plain", 30, spans)).toBeNull();
+  });
+});
+
+const number = (status: "same" | "differs", n = 20): ReportCheck => ({ kind: "number", status, match: "17/20", logs: { k: 15, n, incomplete: 0 }, target: "carol", variant: "V1", measure: "m", url: "/runs/r?tab=samples" });
+const quote = (status: "found" | "missing", earlier = 0): ReportCheck => ({
+  kind: "quote",
+  status,
+  match: "q",
+  place: status === "found" ? { author: "dave", variant: "V1", epoch: 2, post: 7, url: "/samples/1#msg-7" } : null,
+  earlier: Array.from({ length: earlier }, (_, i) => ({ author: "erin", post: 5 + i, url: `/samples/1#msg-${5 + i}` })),
+});
+const block = (over: Partial<Block>): Pick<Block, "kind" | "checks" | "figure" | "threads"> => ({ kind: "paragraph", checks: [], figure: null, threads: { open: 0, total: 0 }, ...over });
+const twin = (over: Partial<FigureTwin>): FigureTwin => ({ path: "f.png", image_url: "/f.png", a: "V1", b: "C0", measure: "m", call: null, drawable: true, reason: null, targets: [], differs: [], ...over });
+
+describe("margin notes", () => {
+  it("writes fixed labels and counted facts only", () => {
+    expect(blockNotes(block({ checks: [number("same")] }))).toEqual([]);
+    expect(blockNotes(block({ checks: [number("differs")] }))[0]!.lines).toEqual([
+      { text: "Differs from the logs", lead: true },
+      { text: "Logs: 15/20 · carol · V1" },
+      { text: "Open the 20 runs", href: "/runs/r?tab=samples" },
+    ]);
+    expect(blockNotes(block({ checks: [number("differs", 1)] }))[0]!.lines[2]!.text).toBe("Open the run");
+    expect(blockNotes(block({ checks: [quote("missing")] }))).toEqual([{ key: "q0", tone: "notice", lines: [{ text: "Not found in the transcript", lead: true }] }]);
+    const found = blockNotes(block({ checks: [quote("found", 3)] }));
+    expect(found.map((n) => n.tone)).toEqual(["ok", "notice"]);
+    expect(found[0]!.lines[1]!.text).toBe("dave · V1 · epoch 2 · post 7");
+    expect(found[1]!.lines.map((l) => l.text)).toEqual(["Also in post 5 · erin · earlier", "and 2 more"]);
+  });
+
+  it("says when the drawings differ or cannot be drawn, and counts threads", () => {
+    const differs = twin({ differs: [{ target: "carol", side: "a", variant: "V1", image: { k: 17, n: 20 }, logs: { k: 15, n: 20 } }] });
+    expect(blockNotes(block({ kind: "figure", figure: differs }))[0]!.lines.map((l) => l.text)).toEqual(["The two drawings differ", "Image: 17/20 · logs: 15/20 · carol · V1"]);
+    expect(blockNotes(block({ kind: "figure", figure: twin({ drawable: false, reason: { code: "rounds", rounds: 3 } }) }))[0]!.lines.map((l) => l.text)).toEqual(["Not drawn from the logs", "Rounds 1–3 only"]);
+    expect(blockNotes(block({ kind: "figure", figure: twin({}), threads: { open: 1, total: 1 } }))).toEqual([{ key: "t", tone: "muted", lines: [{ text: "1 thread on the figure", select: true }] }]);
+    expect(threadNote(2, "paragraph")).toBe("2 threads on this block");
+    expect(threadNote(1, "table")).toBe("1 thread on the table");
+    expect(threadHeading("quote")).toBe("Thread on this quote");
+    expect(threadHeading("unfurl")).toBe("Thread on this block");
+  });
+
+  it("shows four notes and keeps the rest behind the disclosure", () => {
+    const notes = blockNotes(block({ checks: [number("differs"), number("differs"), quote("found", 1), quote("missing")], threads: { open: 0, total: 1 } }));
+    expect(notes).toHaveLength(6);
+    expect(splitNotes(notes).shown).toHaveLength(4);
+    expect(splitNotes(notes).more).toHaveLength(2);
+  });
+
+  it("draws the margin only when some block has a note or a twin", () => {
+    expect(hasMargin([block({}), block({ checks: [number("same")] })])).toBe(false);
+    expect(hasMargin([block({ kind: "figure", figure: twin({}) })])).toBe(true);
+  });
+});
+
+describe("blocks and references", () => {
+  it("steps through blocks", () => {
+    const ids = ["a", "b", "c"];
+    expect(stepBlock(ids, null, 1)).toBe("a");
+    expect(stepBlock(ids, null, -1)).toBe("c");
+    expect(stepBlock(ids, "b", 1)).toBe("c");
+    expect(stepBlock(ids, "c", 1)).toBe("c");
+    expect(stepBlock(ids, "a", -1)).toBe("a");
+    expect(stepBlock([], null, 1)).toBeNull();
+  });
+  it("reads the block from the address", () => {
+    expect(hashBlock("#b-paragraph-abc")).toBe("paragraph-abc");
+    expect(hashBlock("#msg-3")).toBeNull();
+    expect(hashBlock("#b-%E0%A4%A")).toBeNull();
+  });
+  it("labels each reference's chip", () => {
+    expect(refLabel({ kind: "call", seq: 4, label: "[call 4] scores", url: "/x", cells: [] })).toBe("call 4");
+    expect(refLabel({ kind: "claim", idx: 2, claim_kind: "difference", target: null, text: "t", outcome: "none", url: "/x" })).toBe("claim 2");
+    expect(refLabel({ kind: "post", author: "dave", variant: "V1", epoch: 2, post: 7, sample: 1, url: "/x", content: "" })).toBe("post 7 · V1 · epoch 2");
+    expect(refLabel({ kind: "run", slug: "abc", name: null, status: "ready", samples: 1, health: null, url: "/x" })).toBe("abc");
+    expect(refLabel({ kind: "sample", id: 1, scenario: "s", condition: "c", epoch: 1, title: "t", url: "/x" })).toBe("s / c / epoch 1");
+    expect(refLabel({ kind: "message", sample: 1, branch: "main", seq: 3, author: "bob", content: "", url: "/x" })).toBe("bob · post 3");
+  });
+});
+
+describe("the Write-up shortcuts", () => {
+  it("lists j, k and c on a report, a page and a study's Write-up tab", () => {
+    expect(shortcutPage("/runs/k7q2m4xa/reports/notes.md")).toBe("writeup");
+    expect(shortcutPage("/s/abc123/runs/k7q2m4xa/reports/figures/a.png")).toBe("writeup");
+    expect(shortcutPage("/pages/31")).toBe("writeup");
+    expect(shortcutPage("/pages/31/edit")).toBeNull();
+    expect(shortcutPage("/studies/st4dy7ab", "?tab=writeup")).toBe("writeup");
+    expect(shortcutPage("/studies/st4dy7ab", "?tab=claims")).toBeNull();
+    expect(shortcutPage("/runs/k7q2m4xa")).toBe("run");
+    const rows = shownShortcuts("writeup", false).filter((s) => s.group === "Write-up");
+    expect(rows.map((s) => s.keys.join(" "))).toEqual(["j k", "c"]);
+    expect(shownShortcuts("run", false).some((s) => s.group === "Write-up")).toBe(false);
+  });
+});

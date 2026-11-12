@@ -10,6 +10,7 @@ import { ScopedLink as Link } from "../components/ScopedLink";
 import { PanelToggle } from "../components/SidePanel";
 import { ErrorBox } from "../components/States";
 import { ToolCallLinks } from "../components/toolCallLinks";
+import { StudyWriteup } from "../components/reports/StudyWriteup";
 import { Veil } from "../components/Veil";
 import { Badge, ButtonLink, Callout, cx, EmptyState, OverflowMenu, PageHeader, Panel, Skeleton, Tabs, tabId, useArrival, useToast, type MenuEntry, type TabItem } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useReloadMe, useShare } from "../hooks";
@@ -276,9 +277,9 @@ function Brief({ study, seen, onShown }: { study: StudyDetail; seen: boolean; on
 
 // ---------------------------------------------------------------- the page
 
-/** The tabs shown. The Write-up tab waits for spec 16's StudyWriteup (16-G): until it lands it is not shown. */
+/** The tabs shown. */
 function shownTabs(study: StudyDetail, share: boolean) {
-  return STUDY_TABS.filter((t) => t.key !== "writeup" && t.shown(study, share));
+  return STUDY_TABS.filter((t) => t.shown(study, share));
 }
 
 /** The results of the study's judge audits, one read per run that has audits, after the page has drawn. */
@@ -528,7 +529,14 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
         meta={meta}
       />
       <Tabs items={items} value={tab} onChange={setTab} label="Study" panelId={panelId} className="study-tabs" />
-      <div id={`${panelId}-${tab}`} role="tabpanel" aria-labelledby={tabId(panelId, tab)} className={cx("study-panel", `study-panel-${tab}`)}>
+      <div id={`${panelId}-${tab}`} role="tabpanel" aria-labelledby={tabId(panelId, tab)} className={cx("study-panel", `study-panel-${tab}`)} data-reading={tab === "writeup" ? "" : undefined}>
+        {tab === "writeup" ? (
+          // spec 16's write-up behind the Write-up veil until seen (spec 17 §2.4); it fetches nothing while veiled
+          <>
+            {!seen ? <Veil study={slug} label="Shows the auditor's conclusions" button={study.has_writeup || !study.reports ? "Show the write-up" : "Show the reports"} blindLink onShown={onReload} /> : null}
+            <StudyWriteup slug={slug} veiled={!seen} share={share} />
+          </>
+        ) : null}
         {tab === "claims" ? (
           <ClaimsTab study={study} claims={claims} seen={seen} share={share} accuracy={accuracy.data ?? null} audits={audits} onChange={onChange} onShown={onReload} onOpen={setOpenClaim} />
         ) : null}

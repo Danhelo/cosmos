@@ -1,3 +1,766 @@
-/* The write-up page (docs/specs/16). */
+/* The write-up (docs/specs/16 §2.3), the image view (§2.4) and the page editor (§2.6): rows of a block and its
+   margin, the figure panel with its twin, unfurled references, the block's thread in the rail. */
 @layer pages {
+  /* ------------------------------------------------------------------ the article: rows of block and margin */
+
+  .writeup.prose {
+    /* the row holds the measure: the text keeps 68ch inside its block */
+    max-width: 900px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-24);
+  }
+  .writeup.prose > * + * {
+    margin-top: 0;
+  }
+  .writeup-row {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-24);
+    scroll-margin-top: calc(var(--topbar-h) + var(--s-24));
+  }
+  .writeup-row:focus {
+    outline: none;
+  }
+  .writeup-row:focus-visible::before,
+  .writeup-selected::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(-1 * var(--s-12));
+    width: 2px;
+    border-radius: var(--r-full);
+    background: var(--accent);
+  }
+  .writeup-block {
+    flex: 999 1 420px;
+    min-width: 0;
+    max-width: 68ch;
+    overflow-wrap: break-word;
+  }
+  .writeup-block > * {
+    margin-block: 0;
+  }
+  .writeup-block > * + * {
+    margin-top: var(--s-16);
+  }
+  .writeup-margin {
+    flex: 1 0 190px;
+    max-width: 220px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: var(--s-8);
+    font-size: var(--text-13);
+    line-height: var(--lh-13);
+  }
+  .writeup-margin-figure {
+    justify-content: center;
+  }
+  /* a document with no notes and no figures draws no margin */
+  .writeup-no-margin .writeup-margin {
+    flex: 0 0 auto;
+    max-width: none;
+  }
+  .writeup-no-margin .writeup-margin:not(:has(.writeup-controls)) {
+    display: none;
+  }
+
+  /* headings are authored (the renderer starts at h2: `#` is the page's second level) */
+  .writeup :is(h2, h3, h4) {
+    font-family: var(--serif);
+    font-weight: 400;
+    font-synthesis: none;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+  .writeup h2 {
+    font-size: var(--text-32);
+    line-height: var(--lh-40);
+  }
+  .writeup h3 {
+    font-size: var(--text-24);
+    line-height: var(--lh-32);
+  }
+  .writeup h4 {
+    font-size: var(--text-20);
+    line-height: var(--lh-24);
+  }
+  .writeup :is(h5, h6) {
+    font-size: var(--text-16);
+    line-height: var(--lh-24);
+    font-weight: 600;
+    color: var(--fg);
+  }
+  .writeup-row-heading:not(:first-child) {
+    padding-top: var(--s-8);
+  }
+  .writeup pre {
+    overflow-x: auto;
+  }
+
+  /* ------------------------------------------------------------------ block controls: Comment and the link */
+
+  .writeup-controls {
+    display: flex;
+    align-items: center;
+    gap: var(--s-4);
+    order: -1;
+    margin-bottom: auto;
+    visibility: hidden;
+  }
+  .writeup-row:hover .writeup-controls,
+  .writeup-row:focus-within .writeup-controls,
+  .writeup-selected .writeup-controls {
+    visibility: visible;
+  }
+  .writeup-control {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-4);
+    min-height: 28px;
+    padding: 0 var(--s-6);
+    border: 0;
+    border-radius: var(--r-6);
+    background: none;
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: var(--text-13);
+    cursor: pointer;
+  }
+  .writeup-control:hover {
+    background: var(--surface-hover);
+    color: var(--fg);
+  }
+  .writeup-control-icon {
+    width: 28px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  /* ------------------------------------------------------------------ byline, checks and audit facts */
+
+  .writeup-byline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-6) var(--s-8);
+    font-size: var(--text-13);
+    line-height: var(--lh-20);
+    color: var(--fg-muted);
+  }
+  .writeup-byline-who {
+    color: var(--fg-2);
+    font-weight: 500;
+  }
+  .writeup-byline-agent {
+    color: var(--fg);
+  }
+  .writeup-checks {
+    flex-basis: 100%;
+    color: var(--fg-2);
+  }
+  .writeup-auditor-mark {
+    display: inline-grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: var(--r-6);
+    border: 1px solid var(--author-auditor-edge);
+    background: var(--author-auditor-bg);
+    color: var(--author-auditor-fg);
+    font-size: var(--text-11);
+    font-weight: 600;
+  }
+  .writeup-warnings {
+    font-size: var(--text-13);
+    color: var(--notice-fg);
+  }
+  .writeup-facts {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-8);
+    max-width: 68ch;
+  }
+  .writeup-facts-head {
+    margin: 0;
+    font-size: var(--text-13);
+    line-height: var(--lh-20);
+    color: var(--fg-muted);
+  }
+  .writeup-facts-label {
+    color: var(--fg);
+    font-weight: 600;
+    margin-right: var(--s-8);
+  }
+  .writeup-facts-table {
+    font-size: var(--text-13);
+    line-height: var(--lh-20);
+  }
+  .writeup-facts-table th {
+    width: 1%;
+    white-space: nowrap;
+    color: var(--fg-2);
+    font-weight: 500;
+  }
+
+  /* ------------------------------------------------------------------ numbers, images and margin notes */
+
+  .num-link {
+    color: inherit;
+    text-decoration: none;
+  }
+  .num-link:is(:hover, :focus-visible) {
+    text-decoration: underline;
+  }
+  .num-differs {
+    text-decoration: underline dashed var(--danger-fg) 1px;
+    text-underline-offset: 3px;
+  }
+  .writeup-image {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-8);
+  }
+  .writeup-image-link {
+    align-self: flex-start;
+    max-width: 100%;
+  }
+  .writeup-image img {
+    display: block;
+    max-width: 100%;
+    max-height: 80vh;
+    height: auto;
+    width: auto;
+    border-radius: var(--r-10);
+    background: var(--report-paper);
+  }
+  .writeup-image figcaption,
+  .writeup-image-note {
+    font-size: var(--text-13);
+    line-height: var(--lh-20);
+    color: var(--fg-muted);
+  }
+  .writeup-image-mark {
+    margin-left: var(--s-8);
+  }
+
+  .margin-notes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-4);
+  }
+  .margin-note {
+    display: flex;
+    flex-direction: column;
+  }
+  .margin-note + .margin-note {
+    margin-top: var(--s-6);
+  }
+  .margin-note-line {
+    color: var(--fg-2);
+    overflow-wrap: anywhere;
+  }
+  .margin-note-lead {
+    font-weight: 500;
+  }
+  .margin-note-danger .margin-note-lead {
+    color: var(--danger-fg);
+  }
+  .margin-note-ok .margin-note-lead {
+    color: var(--ok-fg);
+  }
+  .margin-note-notice .margin-note-lead {
+    color: var(--notice-fg);
+  }
+  .margin-note-muted .margin-note-lead {
+    color: var(--fg-muted);
+  }
+  .margin-note-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    text-align: left;
+    color: var(--accent);
+    cursor: pointer;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .margin-note-link:is(:hover, :focus-visible) {
+    text-decoration: underline;
+  }
+  .margin-note-link.margin-note-lead {
+    color: var(--notice-fg);
+  }
+  .margin-notes-more > summary {
+    color: var(--fg-muted);
+    cursor: pointer;
+  }
+  .margin-notes-more[open] > summary {
+    margin-bottom: var(--s-6);
+  }
+
+  /* ------------------------------------------------------------------ the figure and its twin (board 70-105) */
+
+  .figure-twin {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-12);
+    padding: var(--s-16) var(--s-20);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-14);
+    background: var(--surface);
+    min-width: 0;
+  }
+  .figure-twin-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-8) var(--s-16);
+  }
+  .figure-twin-caption {
+    font-weight: 600;
+    font-size: var(--text-14);
+    line-height: var(--lh-20);
+    overflow-wrap: anywhere;
+  }
+  .figure-twin-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-4) var(--s-16);
+    font-size: var(--text-13);
+    line-height: var(--lh-20);
+    color: var(--fg-2);
+  }
+  .figure-twin-key {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-6);
+  }
+  .figure-twin-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: var(--r-3);
+  }
+  .figure-twin-swatch.figure-side-a {
+    background: var(--side-a);
+  }
+  .figure-twin-swatch.figure-side-b {
+    background: var(--side-b);
+  }
+  .figure-twin-plot {
+    overflow-x: auto;
+  }
+  .figure-twin-plot svg {
+    display: block;
+    max-width: none;
+  }
+  .figure-bar.figure-side-a {
+    fill: var(--side-a);
+  }
+  .figure-bar.figure-side-b {
+    fill: var(--side-b);
+  }
+  .figure-interval {
+    stroke: var(--fg);
+    stroke-width: 1;
+  }
+  .figure-baseline {
+    stroke: var(--border-strong);
+    stroke-width: 1;
+    shape-rendering: crispEdges;
+  }
+  .figure-label,
+  .figure-name {
+    font-family: var(--mono);
+    font-size: var(--text-12);
+  }
+  .figure-label {
+    fill: var(--fg);
+  }
+  .figure-name {
+    fill: var(--fg-2);
+  }
+  .figure-bar-link:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .figure-bar-link:hover .figure-bar {
+    stroke: var(--fg);
+    stroke-width: 1;
+  }
+  .figure-twin-foot {
+    margin: 0;
+    font-size: var(--text-13);
+    line-height: var(--lh-20);
+    color: var(--fg-muted);
+  }
+  .figure-twin-image {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    border-radius: var(--r-10);
+    background: var(--report-paper);
+  }
+
+  /* ------------------------------------------------------------------ references unfurled */
+
+  .unfurl {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-8);
+  }
+  .unfurl-post {
+    color: inherit;
+    text-decoration: none;
+  }
+  .unfurl-post-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 6;
+    line-clamp: 6;
+    overflow: hidden;
+    padding: var(--s-12) var(--s-16);
+    border-radius: var(--r-10);
+    background: var(--accent-soft);
+    font-family: var(--mono);
+    font-size: var(--text-14);
+    line-height: var(--lh-20);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  a.unfurl-post:hover .unfurl-post-text {
+    background: var(--surface-selected);
+  }
+  .unfurl-facts {
+    font-size: var(--text-13);
+    line-height: var(--lh-20);
+    color: var(--fg-muted);
+  }
+  .unfurl-cells {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-4) var(--s-16);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--text-14);
+  }
+  .unfurl-cells > li + li {
+    margin-top: 0;
+  }
+  .unfurl-claim-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-8);
+    font-size: var(--text-13);
+  }
+  .unfurl-claim-text {
+    margin: 0;
+    font-size: var(--text-20);
+    line-height: var(--lh-32);
+  }
+  .unfurl-run {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-8) var(--s-12);
+  }
+  .unfurl-run-name {
+    font-weight: 500;
+  }
+  .unfurl-run-facts {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-8);
+    font-size: var(--text-13);
+    color: var(--fg-muted);
+  }
+  .unfurl-sample {
+    gap: var(--s-2);
+  }
+
+  /* ------------------------------------------------------------------ threads on removed blocks */
+
+  .orphan-threads {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-12);
+    max-width: 68ch;
+    padding-top: var(--s-24);
+    border-top: 1px solid var(--border);
+  }
+  .orphan-threads-label {
+    font-size: var(--text-11);
+    line-height: var(--lh-16);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+  }
+  .orphan-threads > ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-12);
+  }
+  .orphan-thread {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-4);
+  }
+  .orphan-thread > blockquote {
+    margin: 0;
+    color: var(--fg-2);
+  }
+  .orphan-thread-link {
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: var(--text-13);
+    color: var(--accent);
+    cursor: pointer;
+  }
+  .orphan-thread-link:is(:hover, :focus-visible) {
+    text-decoration: underline;
+  }
+
+  /* ------------------------------------------------------------------ the block's thread in the rail */
+
+  .block-thread {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-12);
+    padding-top: var(--s-20);
+    border-top: 1px solid var(--border);
+  }
+  .block-thread-heading {
+    margin: 0;
+    font-size: var(--text-11);
+    line-height: var(--lh-16);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+  }
+  /* the rail's heading names the block; the thread's own title stays for the screen reader */
+  .block-thread .thread-view-head {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* ------------------------------------------------------------------ the study's Write-up tab */
+
+  .writeup-layout {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s-32);
+  }
+  .writeup-main {
+    flex: 999 1 560px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-24);
+  }
+  .writeup-rail.report-rail {
+    position: sticky;
+    top: calc(var(--topbar-h) + var(--s-16));
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .writeup-loading {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-24);
+    max-width: 68ch;
+  }
+  .writeup-loading-byline {
+    max-width: 280px;
+  }
+
+  /* ------------------------------------------------------------------ the image view (§2.4) */
+
+  .report-image-view {
+    margin-top: var(--s-16);
+  }
+  .report-image-view .writeup-block {
+    max-width: none;
+  }
+  .report-image {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--s-8);
+  }
+  .report-image-paper {
+    max-width: 100%;
+    border-radius: var(--r-14);
+    background: var(--report-paper);
+    overflow: hidden;
+    line-height: 0;
+  }
+  .report-image-paper img,
+  .report-image-placeholder {
+    display: block;
+    max-width: 100%;
+    height: auto;
+  }
+  .report-image-failed {
+    display: flex;
+    align-items: center;
+    gap: var(--s-12);
+    margin: 0;
+    font-size: var(--text-13);
+    color: var(--fg-muted);
+  }
+  .report-image-caption {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--s-4) var(--s-12);
+    font-size: var(--text-13);
+    line-height: var(--lh-20);
+    color: var(--fg-muted);
+  }
+  .report-image-facts {
+    margin: 0;
+  }
+
+  /* ------------------------------------------------------------------ the page editor (§2.6) */
+
+  .page-editor {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s-32);
+  }
+  .page-editor-form {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-16);
+  }
+  .page-editor-text {
+    min-height: 360px;
+    resize: vertical;
+    font-size: var(--text-code);
+    line-height: var(--lh-20);
+  }
+  .page-editor-actions {
+    display: flex;
+    gap: var(--s-8);
+  }
+  .page-editor-error {
+    margin: 0;
+  }
+  .page-editor-preview {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-12);
+    padding-left: var(--s-32);
+    border-left: 1px solid var(--border);
+    min-height: 200px;
+  }
+  .page-editor-preview-label {
+    margin: 0;
+    font-size: var(--text-11);
+    line-height: var(--lh-16);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+  }
+  .page-editor-preview .prose :is(h2, h3, h4) {
+    font-family: var(--serif);
+    font-weight: 400;
+  }
+  .page-editor-preview .prose h2 {
+    font-size: var(--text-32);
+    line-height: var(--lh-40);
+  }
+  .page-editor-preview .prose h3 {
+    font-size: var(--text-24);
+    line-height: var(--lh-32);
+  }
+
+  @media (max-width: 1100px) {
+    .writeup-layout {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .writeup-rail.report-rail {
+      position: static;
+      padding-top: var(--s-24);
+    }
+    .page-editor {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .page-editor-preview {
+      padding-left: 0;
+      padding-top: var(--s-24);
+      border-left: 0;
+      border-top: 1px solid var(--border);
+    }
+  }
+  @media (max-width: 720px) {
+    .writeup.prose {
+      gap: var(--s-20);
+    }
+    .writeup-row {
+      gap: var(--s-8);
+    }
+    /* the notes follow their block, set in under a rule */
+    .writeup-margin {
+      flex-basis: 100%;
+      max-width: none;
+      justify-content: flex-start;
+    }
+    /* a row without notes keeps no margin until it is selected */
+    .writeup-row:not(.has-notes, .writeup-selected, :focus-within) .writeup-margin {
+      display: none;
+    }
+    .writeup-row.has-notes .writeup-margin {
+      padding-left: var(--s-12);
+      border-left: 2px solid var(--border);
+    }
+    .writeup-selected::before,
+    .writeup-row:focus-visible::before {
+      left: calc(-1 * var(--s-8));
+    }
+    .writeup h2 {
+      font-size: var(--text-24);
+      line-height: var(--lh-32);
+    }
+    .writeup h3 {
+      font-size: var(--text-20);
+      line-height: var(--lh-24);
+    }
+    .figure-twin {
+      padding: var(--s-12);
+    }
+    .page-editor-actions > .btn {
+      flex: 1;
+    }
+  }
 }
