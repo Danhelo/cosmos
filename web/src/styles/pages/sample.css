@@ -188,6 +188,18 @@
     grid-row: 2;
     margin-top: var(--s-8);
   }
+  /* a share link to one sample (no crumbs, no panel toggle): the title keeps the first row, Copy link at its
+     right edge */
+  .sample-head-shared .page-header-main:not(:has(> .crumbs)) > .page-header-title > .head-actions {
+    grid-column: 2;
+    justify-self: end;
+    align-self: start;
+  }
+  .sample-head-shared .page-header-main:not(:has(> .crumbs)) > .page-header-title > h1 {
+    grid-column: 1;
+    grid-row: 1;
+    margin-top: 0;
+  }
   /* the triage bar keeps to one row: the level, "k/M", the steps and the back icon; a long label truncates */
   .triage-bar {
     flex-wrap: nowrap;
