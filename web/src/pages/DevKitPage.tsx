@@ -3,6 +3,7 @@ import { useLocation } from "react-router-dom";
 import type { BranchStatus as BranchStatusValue, RunStatus, TagColor } from "../api";
 import { BranchStatus, BranchStatusBadge, CountBadge, Counts, MetaBadge, OutcomeBadge, RunStatusBadge } from "../components/Badges";
 import { Command } from "../components/Command";
+import { BrandMark } from "../components/BrandMark";
 import { CopyButton, copyFailed } from "../components/CopyButton";
 import { ConclusionBadge, HealthBadge, HealthBar, HealthCounts, HealthGlyph } from "../components/Health";
 import { Pager } from "../components/Pager";
@@ -781,12 +782,12 @@ function Kit() {
           {(["text", "rows", "table", "card", "transcript"] as const).map((variant) => (
             <div key={variant}>
               <h3 className="side-heading">{variant}</h3>
-              <Skeleton variant={variant} rows={3} />
+              <Skeleton variant={variant} rows={3} specimen />
             </div>
           ))}
           <div>
             <h3 className="side-heading">Loading</h3>
-            <Loading rows={3} />
+            <Loading rows={3} specimen />
           </div>
         </div>
       </Section>
@@ -804,13 +805,7 @@ function Kit() {
             <ProjectAvatar key={slug} slug={slug} name={slug} />
           ))}
           <Avatar kind="project" slug="orbit" name="Orbit" size={40} />
-          <span className="brand devkit-brand">
-            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" className="brand-mark">
-              <circle className="brand-ring" cx="8" cy="8" r="5.5" fill="none" strokeWidth="1.6" />
-              <circle className="brand-dot" cx="8" cy="8" r="1.8" />
-            </svg>
-            <span className="brand-name">cosmos</span>
-          </span>
+          <BrandSample />
           <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true" className="hero-mark">
             <circle className="brand-ring" cx="24" cy="24" r="17" fill="none" strokeWidth="2.5" />
             <circle className="brand-dot" cx="24" cy="24" r="5" />
@@ -912,11 +907,25 @@ function MotionSection() {
         {["bg", "surface", "surface-2"].map((ground) => (
           <div key={ground} className={`devkit-ground devkit-ground-${ground}`}>
             <span className="small muted mono">--{ground}</span>
-            <Skeleton variant="text" rows={2} />
+            <Skeleton variant="text" rows={2} specimen />
           </div>
         ))}
       </div>
     </Section>
+  );
+}
+
+/** The brand mark with a toggle that forces its loading turn (M7). */
+function BrandSample() {
+  const [loading, setLoading] = useState(false);
+  return (
+    <>
+      <span className="brand devkit-brand">
+        <BrandMark loading={loading || undefined} />
+        <span className="brand-name">cosmos</span>
+      </span>
+      <IconToggle icon="clock" label="Loading" pressed={loading} onToggle={setLoading} />
+    </>
   );
 }
 

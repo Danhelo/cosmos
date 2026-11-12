@@ -24,6 +24,17 @@ export function applyTheme(choice: ThemeChoice): void {
   }
 }
 
+/** Applies a theme with a cross-fade where the browser has view transitions and motion is allowed. */
+export function switchTheme(choice: ThemeChoice): void {
+  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  if (still || typeof document.startViewTransition !== "function") return applyTheme(choice);
+  const root = document.documentElement;
+  // No control eases its colours a second time inside the cross-fade (motion.css)
+  root.setAttribute("data-theme-switching", "");
+  const done = () => root.removeAttribute("data-theme-switching");
+  document.startViewTransition(() => applyTheme(choice)).finished.then(done, done);
+}
+
 export function nextTheme(choice: ThemeChoice): ThemeChoice {
   return choice === "system" ? "light" : choice === "light" ? "dark" : "system";
 }
