@@ -4174,7 +4174,9 @@ the uploader role in the manifest's project. The three other routes take the run
 Bearer cosk_…`), which reaches that one run and nothing else; they are limited per key to
 `COSMOS_LIVE_RATE_PER_MINUTE` requests a minute (429 with `Retry-After`), not toward the user's limit. All four
 answer 409 while `COSMOS_LIVE_RUNS` is off. A key that is missing, unknown or expired gets 401, a key of another
-run 403, a deleted run 404, and a run that is no longer `running` 409 (except `end`).
+run 403, a deleted run 404, and a run that is no longer `running` 409 (except `end`). A key is worth no more
+than its opener's access: 403 once the user who opened the run is disabled or no longer an uploader in its
+project, or the project is deleted (a CI run: once its repository's link is gone, inactive or takes no uploads).
 
 - `POST /api/live-runs` `{manifest, client?: {inspect?, plugin?}, samples_total?}` → 201 `{run_slug, url,
   run_key}`. The manifest is checked and scanned as at an upload's start (422 naming the pattern on a secret).

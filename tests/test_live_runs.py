@@ -20,7 +20,7 @@ import pytest
 from conftest import bearer, collect_files, dev_login, project_id, upload
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, create_engine, func, select, text, update
+from sqlalchemy import Engine, create_engine, delete, func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
@@ -34,10 +34,13 @@ from cosmos.mcp.server import Principal, run_tool
 from cosmos.models import (
     Agent,
     Branch,
+    GitHubInstallation,
     Intervention,
     LiveSample,
     Message,
     Project,
+    ProjectMember,
+    ProjectRepo,
     Run,
     RunEvent,
     RunKey,
@@ -218,6 +221,54 @@ def test_key_expires_24_hours_after_the_end(uploader_client: TestClient, client:
     db.execute(update(RunKey).where(RunKey.id == key.id).values(expires_at=utcnow() - timedelta(seconds=1)))
     db.commit()
     assert send(client, run, [event(2)]).status_code == 401
+
+
+@pytest.mark.parametrize("loss", ["disabled", "removed", "viewer", "project deleted"])
+def test_key_dies_with_its_openers_access(
+    uploader_client: TestClient, client: TestClient, db: Session, loss: str
+):
+    run = opened(uploader_client)
+    assert send(client, run, [event(1)]).status_code == 200
+    row = run_row(db, run["run_slug"])
+    if loss == "disabled":
+        db.execute(update(User).where(User.id == row.uploader_id).values(disabled=True))
+    elif loss == "removed":
+        db.execute(delete(ProjectMember).where(ProjectMember.user_id == row.uploader_id))
+    elif loss == "viewer":
+        db.execute(
+            update(ProjectMember).where(ProjectMember.user_id == row.uploader_id).values(role="viewer")
+        )
+    else:
+        db.execute(update(Project).where(Project.id == row.project_id).values(deleted_at=utcnow()))
+    db.commit()
+    refused = send(client, run, [event(2)])
+    assert refused.status_code == 403 and "can no longer upload" in refused.json()["detail"]
+    assert samples(client, run, [announce()]).status_code == 403
+    end = client.post(
+        f"/api/live-runs/{run['run_slug']}/end", json={"state": "finished"}, headers=bearer(run["run_key"])
+    )
+    assert end.status_code == 403
+    assert stored(db, run["run_slug"]) == 1
+
+
+def test_a_ci_runs_key_needs_its_repository_link(
+    uploader_client: TestClient, db: Session, settings: Settings
+):
+    run = run_row(db, opened(uploader_client)["run_slug"])
+    run.source = {"via": "ci", "repository_id": 4242}
+    db.add(GitHubInstallation(id=77, account_login="org", account_type="Organization"))
+    link = ProjectRepo(
+        project_id=run.project_id, full_name="org/evals", github_repo_id=4242, installation_id=77
+    )
+    db.add(link)
+    db.commit()
+    assert live_runs.opener_may_upload(db, settings, run)
+    link.ci = {"upload": False}  # the repository no longer takes uploads from its workflows
+    db.commit()
+    assert not live_runs.opener_may_upload(db, settings, run)
+    link.ci, link.active = {}, False
+    db.commit()
+    assert not live_runs.opener_may_upload(db, settings, run)
 
 
 def test_key_is_never_logged(

@@ -36,6 +36,7 @@ from cosmos.live_runs import (
     expire_keys,
     iso,
     lookup_run_key,
+    opener_may_upload,
     refresh_counts,
     set_live,
 )
@@ -153,14 +154,19 @@ def run_key(request: Request, db: DbSession, settings: SettingsDep) -> RunKey:
 RunKeyDep = Annotated[RunKey, Depends(run_key)]
 
 
-def _keyed_run(db: Session, key: RunKey, slug: str, *, running: bool = True) -> Run:
-    """The run `slug`, locked, when `key` is its key (403 otherwise; 404 once deleted). With `running`, 409
-    when it is not `running`: a key cannot rewrite a run that ended (spec 21 §6)."""
+def _keyed_run(db: Session, settings: Settings, key: RunKey, slug: str, *, running: bool = True) -> Run:
+    """The run `slug`, locked, when `key` is its key (403 otherwise; 404 once deleted). 403 when whoever
+    opened it can no longer upload to its project (disabled, removed, the project deleted). With `running`,
+    409 when it is not `running`: a key cannot rewrite a run that ended (spec 21 §6)."""
     run = db.scalar(select(Run).where(Run.id == key.run_id).with_for_update())
     if run is None or run.slug != slug:
         raise HTTPException(403, f"this run key does not open run {slug}")
     if run.deleted_at is not None:
         raise HTTPException(404, "run not found")
+    if not opener_may_upload(db, settings, run):
+        raise HTTPException(
+            403, f"whoever opened run {slug} can no longer upload to its project; its run key is refused"
+        )
     if running and run.status != "running":
         raise HTTPException(
             409, f"run {slug} is {run.status}, not running: it takes no more samples or events"
@@ -213,14 +219,16 @@ def _live_sample(db: Session, run: Run, path: str, sample_id: str, epoch: int) -
 
 
 @router.post("/{slug}/samples", status_code=204)
-def post_samples(slug: str, body: list[SampleIn], key: RunKeyDep, db: DbSession) -> Response:
+def post_samples(
+    slug: str, body: list[SampleIn], key: RunKeyDep, db: DbSession, settings: SettingsDep
+) -> Response:
     """Samples started or ended: `[{eval_path, task, sample_id, epoch, state, error?}]`. A dropped sample
     stays dropped."""
     if len(body) > MAX_SAMPLES_PER_CALL:
         raise HTTPException(413, f"at most {MAX_SAMPLES_PER_CALL} samples in one call")
     if label := scan_text(json.dumps([s.model_dump() for s in body], default=str)):
         raise HTTPException(422, f"samples: contain a secret matching pattern {label}; refused")
-    run = _keyed_run(db, key, slug)
+    run = _keyed_run(db, settings, key, slug)
     now = utcnow()
     for item in body:
         path, sample_id = _sample_key(item.eval_path, item.sample_id)
@@ -317,7 +325,7 @@ def _where(key: tuple[str, str, int]) -> str:
 def store_events(db: Session, settings: Settings, key: RunKey, slug: str, body: bytes) -> dict:
     """Store a batch (see `post_events`); runs in a worker thread."""
     lines = _parse_lines(_unzip(body))
-    run = _keyed_run(db, key, slug)
+    run = _keyed_run(db, settings, key, slug)
     # R9: the whole batch is scanned before any of it is stored; a hit ends that sample's stream
     for sample_key, _seq, raw in lines:
         if label := scan_text(raw):
@@ -427,10 +435,10 @@ class LiveRunEnd(BaseModel):
 
 
 @router.post("/{slug}/end")
-def end_live_run(slug: str, body: LiveRunEnd, key: RunKeyDep, db: DbSession) -> dict:
+def end_live_run(slug: str, body: LiveRunEnd, key: RunKeyDep, db: DbSession, settings: SettingsDep) -> dict:
     """The run ended (its files are still to be uploaded): `live.end_state` is set and the key works for 24
     more hours. A run that is no longer `running` is left as it is."""
-    run = _keyed_run(db, key, slug, running=False)
+    run = _keyed_run(db, settings, key, slug, running=False)
     if run.status == "running" and not (run.live or {}).get("end_state"):
         now = utcnow()
         set_live(run, end_state=body.state, ended_at=iso(now))

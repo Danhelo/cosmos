@@ -30,8 +30,9 @@ from sqlalchemy.orm import Session
 from cosmos.auth import TOKEN_ALPHABET, hash_token, utcnow
 from cosmos.config import Settings
 from cosmos.health import refresh_run_health
-from cosmos.models import LiveSample, Project, Run, RunEvent, RunKey, Sample
-from cosmos.projects import Caller
+from cosmos.github_app.installations import ci_link, repo_ci
+from cosmos.models import LiveSample, Project, Run, RunEvent, RunKey, Sample, User
+from cosmos.projects import Caller, has_role, project_roles
 
 log = logging.getLogger(__name__)
 
@@ -109,6 +110,23 @@ def expire_keys(db: Session, run_id: int, now: datetime | None = None) -> None:
         .where(RunKey.run_id == run_id, (RunKey.expires_at.is_(None)) | (RunKey.expires_at > until))
         .values(expires_at=until)
     )
+
+
+def opener_may_upload(db: Session, settings: Settings, run: Run) -> bool:
+    """Whether the person (or CI link) that opened `run` could still upload to its project: the project is
+    live, the user is not disabled, and they are an uploader there (a CI run: its repository's link is still
+    active, in that project, and takes uploads). A run key is worth no more than its opener's access."""
+    project = db.get(Project, run.project_id)
+    user = db.get(User, run.uploader_id) if run.uploader_id is not None else None
+    if project is None or project.deleted_at is not None or user is None or user.disabled:
+        return False
+    source = run.source or {}
+    if source.get("via") == "ci":
+        repository_id = source.get("repository_id")
+        link = ci_link(db, repository_id) if isinstance(repository_id, int) else None
+        return link is not None and link.project_id == run.project_id and repo_ci(link).upload
+    opened = project_roles(db, settings, user).get(run.project_id)
+    return opened is not None and has_role(opened.role, "uploader")
 
 
 # --- state ------------------------------------------------------------------------------------
