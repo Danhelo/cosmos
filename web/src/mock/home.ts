@@ -5,6 +5,7 @@
 // are switched on, one working.
 import type { AgentActivity, FindResult, HomeStudy, ProjectHome, RunSummary, ShellData, StudyDetail, StudySummary } from "../api";
 import * as fx from "./fixtures";
+import { studyShelf } from "./reports";
 import { listHighlights } from "./researcher";
 import { STUDY, studies, studyClaims, studyDetail, studySeen } from "./studies";
 
@@ -140,7 +141,7 @@ function homeStudy(summary: StudySummary, since: string | null): HomeStudy {
     claims: { total: marks.length, answered_by_you: marks.filter(Boolean).length },
     marks,
     seen: seenOf(summary.slug),
-    has_writeup: false,
+    has_writeup: Boolean(studyShelf(summary.slug)?.items.some((i) => i.kind === "writeup")),
     new: since !== null && summary.created_at > since,
   };
 }
