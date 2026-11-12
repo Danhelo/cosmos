@@ -550,9 +550,11 @@
   display: flex;
   align-items: center;
   gap: var(--s-6);
-  width: 100%;
+  /* runs to the panel's edges and keeps the head's indent, as the thread's body does */
+  width: calc(100% + 2 * var(--s-16));
   min-height: var(--h-md);
-  padding: 0 var(--s-8);
+  margin: 0 calc(-1 * var(--s-16));
+  padding: 0 var(--s-16);
   border: 0;
   border-top: 1px solid var(--border);
   background: none;
