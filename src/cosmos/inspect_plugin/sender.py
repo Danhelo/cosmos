@@ -12,6 +12,10 @@ for its Retry-After); then the stream of every sample in it is dropped with one 
 on: the final upload carries those samples whole. 409, 413 and 422 are not retried: they end the stream of the
 sample they name (a 409 that says the run is not running ends the run's stream).
 
+The hooks never wait for the thread, except at the run's end (and at exit): the last flush and `POST …/end`
+together wait at most END_SECONDS, and every request and backoff of the thread gives up at that deadline, so a
+stuck or failing server costs the eval that one bounded wait and nothing per sample.
+
 The run key is a secret. It is held in `_key` and the client's headers only: never printed, logged, put in an
 exception message or a repr (spec 20, R10).
 """
@@ -49,8 +53,10 @@ TIMEOUT_SECONDS = 10.0
 TRIES = 3
 BACKOFF_SECONDS = (1.0, 2.0)
 MAX_RETRY_AFTER = 60.0
-FLUSH_SECONDS = 10.0
-"""How long a flush (at a sample's, a task's or the run's end, and at exit) waits for the queue to empty."""
+END_SECONDS = 10.0
+"""The most the run's end (or exit) waits for the server in all: the last flush, then `POST …/end`."""
+END_RESERVE_SECONDS = 2.0
+"""Of END_SECONDS, what the last flush leaves for `POST …/end`."""
 
 
 def warn(message: str) -> None:
@@ -156,6 +162,8 @@ class Sender:
         self.dropped: set[SampleName] = set()
         self._warned: set[str] = set()
         self._client: httpx.Client | None = None
+        self._deadline: float | None = None
+        """Set at the run's end: every request and backoff gives up at this `time.monotonic()`."""
 
     def __repr__(self) -> str:
         return f"Sender(url={self.url!r}, slug={self.slug!r}, off={self.off})"
@@ -245,11 +253,17 @@ class Sender:
             self._cond.notify_all()
         warn(message)
 
-    def flush(self, timeout: float | None = None) -> bool:
-        """Wait at most `timeout` seconds (default FLUSH_SECONDS) for everything queued to be sent (or given up); True when it was."""
+    def wake(self) -> None:
+        """Send what is queued now rather than at the next batch (never waits)."""
+        self._wake.set()
+
+    def flush(self, until: float) -> bool:
+        """Wait until `until` (a `time.monotonic()`) at most for everything queued to be sent (or given up); True
+        when it was. From then on the thread's requests and backoffs give up at `until`: only the run's end
+        flushes."""
         if self._thread is None:
             return True
-        deadline = time.monotonic() + (FLUSH_SECONDS if timeout is None else timeout)
+        self._deadline = deadline = until
         self._wake.set()
         with self._cond:
             while self._items or self._busy:
@@ -261,12 +275,13 @@ class Sender:
                     self._wake.set()
         return True
 
-    def close(self) -> None:
-        """Stop the thread once the queue is empty (call `flush` first) and close the client."""
+    def close(self, wait: float = 1.0) -> None:
+        """Stop the thread once the queue is empty (call `flush` first), waiting for it at most `wait` seconds,
+        and close the client."""
         self._closing = True
         self._wake.set()
         if self._thread is not None and self._thread is not threading.current_thread():
-            self._thread.join(timeout=1.0)
+            self._thread.join(timeout=max(wait, 0.0))
         if self._client is not None and (self._thread is None or not self._thread.is_alive()):
             self._client.close()
 
@@ -392,8 +407,13 @@ class Sender:
         problem = ""
         for attempt in range(TRIES):
             wait = BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)]
+            left = self._left()
+            if left is not None and left <= 0:
+                problem = problem or "no time left at the run's end"
+                break
+            timeout = self.timeout if left is None else min(self.timeout, left)
             try:
-                response = self._client.post(path, **kwargs)
+                response = self._client.post(path, timeout=timeout, **kwargs)
             except httpx.HTTPError as exc:
                 problem = f"{exc.__class__.__name__}: {exc}" if str(exc) else exc.__class__.__name__
             else:
@@ -405,13 +425,22 @@ class Sender:
                 else:
                     return _Answer(response)
             if attempt + 1 < TRIES and not self.off:
+                left = self._left()
+                if left is not None and wait >= left:
+                    break
                 time.sleep(wait)
         return _Answer(None, problem)
 
-    def end(self, state: str) -> str | None:
-        """Tell the server the run ended (`finished`, `cancelled` or `error`): its status, or None."""
+    def _left(self) -> float | None:
+        """The seconds left before the run's end's deadline; None before the run's end."""
+        return None if self._deadline is None else self._deadline - time.monotonic()
+
+    def end(self, state: str, until: float) -> str | None:
+        """Tell the server the run ended (`finished`, `cancelled` or `error`), giving up at `until`: its status,
+        or None."""
         if self._client is None:
             return None
+        self._deadline = until
         answer = self._post(f"/api/live-runs/{self.slug}/end", json={"state": state})
         if answer.response is None:
             warn(f"could not tell {self.url} that the run ended ({answer.problem}); the upload will")

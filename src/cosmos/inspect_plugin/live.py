@@ -31,6 +31,7 @@ import json
 import os
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -317,16 +318,19 @@ class Live:
 
     def end(self, state: str) -> None:
         """The opener's end of the run: flush, `POST …/end`, and the variables go from the environment, so that a
-        later run in this process opens its own. A process that joined only flushes."""
+        later run in this process opens its own. A process that joined only flushes. All of it waits at most
+        `sender.END_SECONDS`."""
         sender = self.sender
         if sender is None:
             return
-        sender.flush()
+        deadline = time.monotonic() + sending.END_SECONDS
+        reserve = sending.END_RESERVE_SECONDS if self.opener and not self.ended else 0.0
+        sender.flush(until=deadline - reserve)
         if self.opener and not self.ended:
             self.ended = True
             if not sender.off:  # off: the server refused the key, or the run is no longer running
-                sender.end(state)
-        sender.close()
+                sender.end(state, until=deadline)
+        sender.close(wait=min(1.0, deadline - time.monotonic()))
         if self._exported is not None:
             slug, key = self._exported
             if os.environ.get(LIVE_RUN) == slug:
@@ -481,12 +485,12 @@ class Live:
             if isinstance(message, str) and message and not scan_text(message):
                 body["error"] = message[:MAX_ERROR_CHARS]
             sender.put_state(sample.name, body)
-        await anyio.to_thread.run_sync(sender.flush)
+        # no wait: the state rides on the next batch (a slow server must not slow every sample's end)
 
     @_guarded
     async def on_task_end(self, data: Any) -> None:
         if self.sender is not None:
-            await anyio.to_thread.run_sync(self.sender.flush)
+            self.sender.wake()
 
     @_guarded
     async def on_run_end(self, data: Any) -> None:
@@ -495,7 +499,7 @@ class Live:
                 self.failed = False  # the next run in this process tries again
             return
         if self.in_eval_set and self.opener:
-            await anyio.to_thread.run_sync(self.sender.flush)
+            self.sender.wake()  # the run ends at on_eval_set_end
             return
         await anyio.to_thread.run_sync(self.end, end_state(getattr(data, "exception", None)))
 

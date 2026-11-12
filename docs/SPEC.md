@@ -4316,9 +4316,11 @@ that ended. A request has 10 seconds and 3 tries (backoff 1 s, 2 s; a 429 waits 
 60 s), then the stream of every sample in it is dropped with one warning line. 409 that says the run is not
 running (or that live runs are off), 401 and 403 end the run's stream; 413 and 422 for one sample end its
 stream (for a body of several samples, each sample's events are sent again on their own first); nothing of
-those is retried. Hooks never wait for the network except the flushes at `on_sample_end`, `on_task_end`,
-`on_run_end` and exit, each at most 10 seconds and in a worker thread; every hook body is wrapped, so the eval
-never sees a failure of the stream. The run key lives in the sender and the environment only: never printed,
+those is retried. Hooks never wait for the network: a sample's end and a task's end only queue (the state goes
+with the next batch). The one wait is at the run's end (`on_run_end`, `on_eval_set_end`, or exit): the last
+flush and `POST …/end` together take at most 10 seconds, in a worker thread, and every request and backoff of
+the sender gives up at that deadline; so a stuck or failing server costs the eval those 10 seconds once, never
+anything per sample. Every hook body is wrapped, so the eval never sees a failure of the stream. The run key lives in the sender and the environment only: never printed,
 logged, put in an exception message or a repr.
 
 **CLI.**

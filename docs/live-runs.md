@@ -72,7 +72,8 @@ Nothing changes for the eval. The plugin never blocks it and never raises into i
   with one warning line. Samples that start later try again.
 - If too much waits to be sent (10,000 events or 64 MB), the stream of the sample whose event does not fit
   ends, with one warning line.
-- At the end of a sample, a task and the run, the plugin waits at most 10 seconds for what is queued.
+- The plugin never waits for cosmos at a sample's or a task's end. At the run's end it waits at most 10
+  seconds in all for what is queued and for telling cosmos the run ended.
 
 The run page then shows what arrived, and the upload at the end replaces it with the whole run. A live run
 that never gets its upload is marked stalled, and closed as partial after a week.

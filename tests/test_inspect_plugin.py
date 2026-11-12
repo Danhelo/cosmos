@@ -33,7 +33,7 @@ pytest.importorskip("inspect_ai")
 
 from inspect_ai import Task, eval
 from inspect_ai.dataset import Sample
-from inspect_ai.log import EvalLog, read_eval_log
+from inspect_ai.log import EvalLog, read_eval_log, transcript
 from inspect_ai.model import ModelOutput, ModelUsage, get_model
 from inspect_ai.scorer import match
 from inspect_ai.solver import Generate, Solver, TaskState, generate, solver, use_tools
@@ -50,6 +50,12 @@ SLUG = "fakerun1"
 SECRET = "sk-ant-" + "x" * 40
 """An obviously fake provider key that a tool answers with in `secret_task`."""
 ENV = ("COSMOS_STREAM", "COSMOS_URL", "COSMOS_TOKEN", "COSMOS_LIVE_RUN", "COSMOS_RUN_KEY", "COSMOS_LIVE_ROOT")
+REAL_TIMINGS = {
+    name: getattr(sender, name)
+    for name in ("BATCH_SECONDS", "BACKOFF_SECONDS", "TIMEOUT_SECONDS", "END_SECONDS")
+    if hasattr(sender, name)
+}
+"""The sender's own timings, before `plugin_env` shortens them."""
 
 
 # --- the eval ---------------------------------------------------------------------------------
@@ -172,6 +178,10 @@ class FakeCosmos:
     events: str = "ok"
     """How POST …/events answers: `ok`, `500`, `slow` (waits `delay` seconds), `409`, `422`."""
     delay: float = 0.0
+    keyed: str = "ok"
+    """How every request with the run key answers first: `ok` (as above), `500`, or `hang` (no answer until
+    the test ends)."""
+    release: threading.Event = field(default_factory=threading.Event)
     requests: list[tuple[str, str, dict[str, str], bytes]] = field(default_factory=list)
     opened: list[dict[str, Any]] = field(default_factory=list)
     samples: list[dict[str, Any]] = field(default_factory=list)
@@ -196,6 +206,10 @@ class FakeCosmos:
             return 201, {"run_slug": SLUG, "url": f"{self.url}/runs/{SLUG}", "run_key": KEY}
         if handler.headers.get("authorization") != f"Bearer {KEY}":
             return 401, {"detail": "a live run's endpoints need its run key"}
+        if self.keyed == "500":
+            return 500, {"detail": "boom"}
+        if self.keyed == "hang":
+            self.release.wait(300)
         if path == f"/api/live-runs/{SLUG}/samples":
             self.samples.extend(json.loads(body))
             return 204, None
@@ -240,6 +254,7 @@ def _serve(fake: FakeCosmos) -> Iterator[FakeCosmos]:
     try:
         yield fake
     finally:
+        fake.release.set()
         server.shutdown()
         server.server_close()
 
@@ -265,7 +280,6 @@ def plugin_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None
     monkeypatch.setenv("COSMOS_CONFIG", str(tmp_path / "no-config.json"))
     monkeypatch.setattr(sender, "BATCH_SECONDS", 0.2)
     monkeypatch.setattr(sender, "BACKOFF_SECONDS", (0.05, 0.1))
-    monkeypatch.setattr(sender, "FLUSH_SECONDS", 5.0)
     live.LIVE.reset()
     live._config.cache_clear()
     yield
@@ -424,6 +438,53 @@ def test_a_failing_or_slow_server_drops_the_stream_and_not_the_eval(
     # three tries for each batch that held a sample not dropped yet; never a retry storm
     assert 3 <= len(events) <= 3 * 4
     assert KEY not in err
+
+
+@solver
+def busy() -> Solver:
+    """A few quick transcript events a sample, no model."""
+
+    async def solve(state: TaskState, generate: Generate) -> TaskState:
+        for step in range(5):
+            transcript().info({"step": step})
+            await anyio.sleep(0.01)
+        return state
+
+    return solve
+
+
+def busy_task(samples: int) -> Task:
+    return Task(
+        name="busy", dataset=[Sample(id=f"s{i}", input="go") for i in range(samples)], solver=[busy()]
+    )
+
+
+def timed_eval(log_dir: Path, task: Task, max_samples: int = 1) -> tuple[EvalLog, float]:
+    started = time.monotonic()
+    [log] = eval(task, model="mockllm/model", log_dir=str(log_dir), display="none", max_samples=max_samples)
+    return log, time.monotonic() - started
+
+
+@pytest.mark.parametrize("mode", ["hang", "500"])
+def test_a_stuck_or_failing_server_costs_the_eval_one_bounded_wait_at_its_end(
+    mode: str,
+    fake: FakeCosmos,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """With the sender's real timings: a server that opens the run and then never answers, or answers 500, adds
+    no wait to any sample's end, only the run's end's (at most END_SECONDS for the last flush and `/end`)."""
+    for name, value in REAL_TIMINGS.items():
+        monkeypatch.setattr(sender, name, value)
+    plain, without = timed_eval(tmp_path / "plain", busy_task(6))
+    fake.keyed = mode
+    stream_to(monkeypatch, fake.url)
+    log, took = timed_eval(tmp_path / "live", busy_task(6))
+    assert log.status == plain.status == "success"
+    assert len(fake.opened) == 1
+    assert took - without < sender.END_SECONDS + 3
+    assert KEY not in capfd.readouterr().err
 
 
 def test_a_run_that_is_no_longer_running_ends_the_whole_stream(
