@@ -128,3 +128,14 @@ def test_earlier_takes_earlier_posts_by_another_author() -> None:
     # Not the post itself, not later ones, not the same author.
     assert all(p.seq < 5 and p.author != "agent:alice" for p in found)
     assert earlier(posts, "skip", before_seq=5, author="agent:alice") == []
+
+
+def test_a_long_run_of_marks_is_folded_in_pieces() -> None:
+    # A post of nothing but combining marks is read in linear time: no cluster grows past MAX_CLUSTER.
+    marks = "a" + "́" * 100
+    assert sorted(set(normalise(marks)[1])) == [0, 32, 64, 96]
+    post = marks + " then the build is green"
+    spans = find(post, "the build is green")
+    assert spans is not None and utf16_slice(post, *spans[0]) == "the build is green"
+    # The same run folds the same way in a post and in a quote of it.
+    assert contains("so " + marks + " it is", marks + " it is")
