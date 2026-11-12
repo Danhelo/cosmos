@@ -7,7 +7,7 @@
 import { useMemo, type ReactNode } from "react";
 import type { Block, ReportCheck, ReportRef } from "../../api";
 import { parseMarkdown, renderBlocks, type Block as MdBlock, type ImageNode, type Inline } from "../../lib/markdown";
-import { cutSpans, imagePlan, isAppPath, type ImagePlan } from "../../lib/writeup";
+import { cutSpans, imagePlan, isAppPath, orderSpans, type ImagePlan } from "../../lib/writeup";
 import { ScopedLink, useInScope } from "../ScopedLink";
 import { cx } from "../ui";
 import { FigureTwin } from "./FigureTwin";
@@ -96,6 +96,7 @@ function ImageBlock({ plan }: { plan: ImagePlan }) {
 
 export function ReportBlock({ block, ctx }: { block: Block; ctx: BlockContext }) {
   const root = useMemo(() => parseMarkdown(block.source, { origin: typeof window !== "undefined" ? window.location.origin : "" }), [block.source]);
+  const spans = useMemo(() => orderSpans(block.spans), [block.spans]);
 
   const unfurl = block.kind === "unfurl" && block.unfurl ? ctx.refs[block.unfurl] : undefined;
   if (unfurl) return <UnfurlBlock of={unfurl} />;
@@ -113,7 +114,7 @@ export function ReportBlock({ block, ctx }: { block: Block; ctx: BlockContext })
   }
 
   const renderText = (value: string, offset: number): ReactNode | undefined => {
-    const pieces = cutSpans(value, offset, block.spans);
+    const pieces = cutSpans(value, offset, spans);
     if (!pieces) return undefined;
     return pieces.map((p, i) => {
       if (!("span" in p)) return p.text;
