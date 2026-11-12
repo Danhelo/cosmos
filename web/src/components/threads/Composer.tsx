@@ -161,10 +161,11 @@ export function Composer({
   const [error, setError] = useState<string>();
   // an error is about what was sent: it goes once the text or the destination changes
   useEffect(() => setError(undefined), [draftKey, destination.kind, destination.label]);
-  // the foot (the hint's row) is keyed to focus anywhere in the composer, and stays while a draft is there:
-  // a press on Send blurs the textarea first, and the foot must not move Send before the click lands
-  const [within, setWithin] = useState(false);
-  const focused = within || body !== "";
+  // the hint shows while focus is anywhere in the composer; its row also stays while a draft is there: a press
+  // on Send blurs the textarea first (a phone's tap focuses no button), and the row must not move Send before
+  // the click lands
+  const [focused, setFocused] = useState(false);
+  const foot = focused || body !== "";
   const [query, setQuery] = useState<MentionQuery | null>(null);
   const [active, setActive] = useState(0);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -273,9 +274,9 @@ export function Composer({
     <form
       className={cx("composer", editing && "is-editing")}
       onSubmit={submit}
-      onFocus={() => setWithin(true)}
+      onFocus={() => setFocused(true)}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setWithin(false);
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
       }}
     >
       <div ref={boxRef} className={cx("composer-box", destination.frame)}>
@@ -338,10 +339,10 @@ export function Composer({
           {error}
         </p>
       ) : null}
-      {focused || onCancel || submitLabel ? (
+      {foot || onCancel || submitLabel ? (
         <div className="composer-foot">
-          <span id={hintId} className="composer-hint">
-            {focused ? `Markdown · ${MAC ? "⌘↵" : "Ctrl ↵"} to send` : null}
+          <span id={hintId} className={cx("composer-hint", !focused && "is-idle")}>
+            {foot ? `Markdown · ${MAC ? "⌘↵" : "Ctrl ↵"} to send` : null}
           </span>
           {onCancel ? (
             <Button variant="ghost" size="sm" onClick={onCancel}>

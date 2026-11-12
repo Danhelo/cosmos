@@ -49,11 +49,12 @@ describe("the composer's foot", () => {
   const destination: ComposerDestination = { kind: "thread", label: "Reply in this thread", placeholder: "Reply, or @ an agent", mentions: true, send: () => Promise.resolve() };
   const foot = (html: string) => html.match(/<div class="composer-foot">.*<\/div><\/form>$/)?.[0] ?? "";
 
-  it("stays while a draft is there, so a press on Send never moves Send", () => {
+  it("keeps its row while a draft is there, so a press on Send never moves Send, and shows the hint only with focus", () => {
     setDraft("test:foot", "Looks like branch-2");
     const html = renderToStaticMarkup(createElement(Composer, { destination, draftKey: "test:foot" }));
-    expect(foot(html)).toContain('class="composer-hint"');
+    expect(foot(html)).toContain('class="composer-hint is-idle"');
     expect(foot(html)).toContain("Markdown · ");
+    expect(html).not.toContain("aria-describedby");
   });
 
   it("is not there in an empty composer at rest", () => {

@@ -334,7 +334,7 @@ function PageReport() {
  * the app does not know it yet), so the sidebar shows the project as it does for a live page. */
 function noteGone(id: string, gone: PageGone | undefined): void {
   const target = gone?.target;
-  if (!target) return notePage(id, null);
+  if ((target?.kind !== "run" && target?.kind !== "study") || typeof target.slug !== "string" || !target.slug) return notePage(id, null);
   noteParent(`page:${id}`, `${target.kind}:${target.slug}`);
   if (knownProject(targetPath(target)) !== undefined) return;
   void (target.kind === "study" ? api.study(target.slug) : api.run(target.slug)).catch(() => undefined);

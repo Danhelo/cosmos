@@ -951,6 +951,10 @@
   font-size: var(--text-12);
   color: var(--fg-muted);
 }
+/* a draft keeps the row (and Send) in place after a blur; the hint itself shows only with focus */
+.composer-hint.is-idle {
+  visibility: hidden;
+}
 
 @media (max-width: 720px) {
   .composer-box textarea {

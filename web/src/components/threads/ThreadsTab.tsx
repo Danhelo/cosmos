@@ -7,7 +7,7 @@ import { anchorLabel, asTarget, liveScopes, parseThreadKey, samplePlace, scopeQu
 import { Button, Menu, Popover } from "../ui";
 import { keepEscape } from "./CommentItem";
 import { openThread } from "./store";
-import { ThreadList } from "./ThreadList";
+import { ThreadList, useListProject } from "./ThreadList";
 import { ThreadView } from "./ThreadView";
 
 /** Whether the app has rendered a Threads tab before: a thread named in the URL of a fresh page load does not
@@ -56,7 +56,9 @@ export function ThreadsTab({ scope, targets, lead, after, transcript }: { scope:
   const firstKey = useRef(key);
   if (key !== firstKey.current) opened.current = true;
 
-  useLiveStream(liveScopes(scope));
+  // the project's stream too, for threads that begin (the list follows it)
+  const home = useListProject(scope, [...rows.values()]);
+  useLiveStream(home ? { ...liveScopes(scope), project: home } : liveScopes(scope));
   useEffect(() => () => setTabCount("threads", null), []);
   const onCount = useCallback((n: number | null) => setTabCount("threads", n), []);
   // while one thread is open the list is not drawn: the tab's count comes from a count of its own
