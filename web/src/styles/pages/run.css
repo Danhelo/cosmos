@@ -1,19 +1,72 @@
-/* Run page: the header, the Health panel, the tabs (the sample grid, the Results tab, the run's interventions, its
-   files), the side column (findings, comments) and the grid's picker. */
+/* Run page (docs/specs/18 §2.1): the header band (the crumb and title row, the counted header, the tags, meta and
+   baseline lines, the callouts), the layout, the sticky tab row, the aside (study door, Needs a look, findings,
+   the thread card; a share link's Details), the Results, Interventions and Files tabs, and the pick bar. The
+   constellation itself is pages/grid.css, its marks pages/stars.css. */
 @layer pages {
-/* ------------------------------------------------------------------ header */
+/* ------------------------------------------------------------------ the header band */
 
-.run-head .page-header-meta {
+.run-band {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+  margin-bottom: var(--s-24);
+}
+/* the crumbs, then the h1 and the actions on the same row; on a narrow row the header wraps under the crumbs */
+.run-title-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: var(--s-4);
+  align-items: center;
+  column-gap: var(--s-8);
+  row-gap: var(--s-4);
 }
-.run-meta-branch {
-  overflow-wrap: anywhere;
+.run-crumbs {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-8);
+  margin: 0;
+  font-size: var(--text-14);
+  line-height: var(--lh-16);
+}
+.run-crumbs .crumb-sep {
+  color: var(--fg-muted);
+}
+.run-title-row > .run-head {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin-bottom: 0;
+}
+.run-head h1 {
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  font-weight: 600;
+}
+.run-head h1 .run-pr {
+  margin-left: var(--s-8);
+}
+/* the PR as an outline chip after the name */
+.run-pr {
+  display: inline-flex;
+  align-items: center;
+  height: var(--s-20);
+  padding: 0 var(--s-8);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-full);
+  color: var(--fg-2);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 400;
+  vertical-align: 1px;
+}
+a.run-pr:hover {
+  border-color: var(--border-field);
+  color: var(--fg);
+  text-decoration: none;
+}
+.run-marks:empty {
+  display: none;
 }
 .run-callout {
-  margin-bottom: var(--s-16);
+  margin: 0;
 }
 .manifest-code {
   margin: 0;
@@ -21,25 +74,201 @@
   overflow: auto;
 }
 
+/* the counted header: the number above its label; a level's cell is the grid's health filter, its whole cell the
+   button's target */
+.run-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8) var(--s-32);
+  margin: 0;
+}
+.run-count-cell {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.run-count-cell dt {
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.run-count-cell dd {
+  margin: 0;
+  font-size: var(--text-24);
+  line-height: var(--lh-24);
+  font-weight: 500;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.run-count-clean dd {
+  color: var(--fg-2);
+}
+.run-count-notice dd {
+  color: var(--notice-fg);
+}
+.run-count-dirty dd {
+  color: var(--danger-fg);
+}
+.run-count-cell.is-zero dd {
+  color: var(--fg-muted);
+}
+.run-count-slash {
+  color: var(--fg-muted);
+}
+.run-count {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+a.run-count {
+  text-decoration: none;
+}
+.run-count::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--s-4) * -1) calc(var(--s-8) * -1);
+  z-index: -1;
+  border-radius: var(--r-6);
+  transition: background-color var(--dur-120) var(--ease);
+}
+.run-count:hover::after {
+  background: var(--surface-hover);
+}
+.run-count-cell.is-pressed .run-count::after {
+  background: var(--surface-selected);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.run-count:focus-visible {
+  outline: none;
+}
+.run-count:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+.run-counts-skeleton {
+  gap: var(--s-32);
+}
+.run-count-placeholder {
+  width: 56px;
+  height: calc(var(--lh-24) + var(--lh-12) + var(--s-2));
+  border-radius: var(--r-4);
+  background: var(--skeleton);
+}
+.run-count-placeholder:first-child {
+  width: 40px;
+}
+
+/* the tags and the meta line */
+.run-tags {
+  margin: 0;
+}
+.run-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin: 0;
+  color: var(--fg-2);
+}
+.run-meta-sep {
+  color: var(--fg-muted);
+  white-space: pre;
+}
+.run-meta-branch {
+  overflow-wrap: anywhere;
+}
+.run-meta-dirty {
+  color: var(--notice-fg);
+}
+
+/* the baseline line: one row of one height in every state, so nothing jumps when it lands */
+.baseline-line {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  height: calc(var(--lh-13) + var(--s-8));
+  margin: 0;
+  padding: var(--s-4) 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg);
+  white-space: nowrap;
+}
+.baseline-line > * {
+  flex: none;
+}
+.baseline-line > .baseline-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.baseline-loading {
+  width: 40%;
+  height: var(--s-8);
+  border-radius: var(--r-4);
+  background: var(--skeleton);
+}
+.baseline-ok {
+  color: var(--ok-fg);
+}
+
+/* still shapes of the band while the run loads */
+.run-band-skeleton {
+  gap: var(--s-16);
+}
+.run-skeleton-title {
+  width: min(360px, 60%);
+  height: var(--s-20);
+}
+.run-skeleton-meta {
+  width: min(480px, 80%);
+}
+.run-skeleton-tabs {
+  width: min(320px, 70%);
+  height: var(--s-20);
+  margin: var(--s-6) 0;
+}
+
 /* ------------------------------------------------------------------ layout */
 
+/* wide: the tab panel and the aside side by side; narrower, the page draws the aside elsewhere */
 .run-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--w-rail);
-  gap: var(--s-24);
-  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s-32);
 }
 .run-main {
+  flex: 999 1 480px;
   min-width: 0;
 }
-.run-side {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-16);
-  min-width: 0;
+.run-layout > .run-aside {
+  flex: 1 0 300px;
+  max-width: 360px;
 }
-.run-tabs {
-  margin-bottom: var(--s-12);
+/* the tab row and, on the Samples tab, the grid toolbar stay at the top while the page scrolls */
+.run-sticky {
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: calc(var(--z-topbar) - 1);
+  padding-bottom: var(--s-12);
+  background: var(--bg);
+}
+.run-sticky .grid-tab-row {
+  margin-bottom: 0;
+}
+.run-sticky .grid-toolbar {
+  margin: var(--s-8) 0 0;
+}
+.run-tab-panel {
+  min-width: 0;
 }
 .tab-empty {
   margin: var(--s-12) 0;
@@ -47,229 +276,314 @@
 .tab-foot {
   margin: var(--s-8) 0 0;
 }
-@media (max-width: 1100px) {
-  .run-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 
-/* ------------------------------------------------------------------ the sample grid */
+/* ------------------------------------------------------------------ the aside */
 
-.grid-toolbar {
+.run-aside {
   display: flex;
+  flex-direction: column;
+  gap: var(--s-24);
+  min-width: 0;
+}
+/* narrow: the sections in a wrapping flow above the tab row, side by side when there is room */
+.run-aside.is-flow {
+  flex-direction: row;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-8) var(--s-16);
-  margin-bottom: var(--s-12);
-  min-height: var(--h-md);
+  align-items: flex-start;
+  margin-bottom: var(--s-24);
 }
-.grid-legend {
-  margin-left: auto;
+.run-aside.is-flow > * {
+  flex: 1 1 320px;
+  min-width: 0;
 }
-.grid-legend .icon {
-  vertical-align: -2px;
+.run-aside-look {
+  margin-bottom: var(--s-24);
 }
-.grid-legend .legend-pass {
-  color: var(--ok-fg);
+.run-aside-rest {
+  margin-top: var(--s-32);
 }
-.grid-legend .legend-fail {
-  color: var(--danger-fg);
-}
-/* Colour by ops: a swatch of each edge */
-.legend-edge {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  vertical-align: -2px;
-  border: 2px solid var(--border);
-  border-radius: var(--r-3);
-  background: var(--surface-2);
-}
-.legend-edge-rejected {
-  border-color: var(--op-rejected);
-}
-.legend-edge-applied {
-  border-color: var(--op-applied);
-}
-.health-chips {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-4);
-}
-.health-chip .health-icon {
-  flex: none;
-}
-.health-chip .filter-chip-label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-4);
-}
-.grid-table th[scope="row"] {
-  white-space: nowrap;
+.aside-title {
+  margin: 0;
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
   font-weight: 500;
-  font-size: var(--text-13);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
 }
-.grid-table td {
-  min-width: 120px;
-}
-.grid-corner {
-  white-space: nowrap;
-}
-.sample-chips {
+.aside-head {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-4);
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-8);
+  margin-bottom: var(--s-8);
 }
-/* a chip: "e1 · 2 br · 4/1" in tabular figures; one glyph when it is not clean, and its level's edge */
-.sample-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-4);
-  min-height: 24px;
-  padding: 0 var(--s-8);
-  border: 1px solid var(--border);
-  border-radius: var(--r-4);
-  background: var(--surface-2);
-  color: var(--fg);
+.aside-head-link {
   font-size: var(--text-12);
   line-height: var(--lh-12);
-  white-space: nowrap;
-}
-a.sample-chip:hover {
-  border-color: var(--accent);
-  background: var(--surface);
-  text-decoration: none;
-}
-.chip-sep {
   color: var(--fg-muted);
 }
-.chip-names,
-.chip-epoch {
-  color: var(--fg-muted);
+.aside-head-link:hover {
+  color: var(--accent-fg);
 }
-.chip-health {
-  display: inline-flex;
+
+/* the study door: the study and its blind review, first */
+.run-study-door {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-4) var(--s-12);
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
 }
-.chip-branches {
-  color: var(--fg-2);
-}
-.chip-err {
-  color: var(--danger-fg);
-  font-weight: 600;
-}
-/* the stop reason is a fact: the glyph and the edge carry its level */
-.chip-limit {
-  color: var(--fg-2);
+.run-study-name {
+  color: var(--fg);
   font-weight: 500;
 }
-.sample-chip.chip-notice,
-.sample-limit {
-  border-color: color-mix(in srgb, var(--health-notice) 70%, var(--border));
+.run-study-blind {
+  font-weight: 500;
 }
-.sample-chip.chip-dirty,
-.sample-error {
-  border-color: color-mix(in srgb, var(--health-dirty) 60%, var(--border));
+
+/* Needs a look: a row per flag, its samples under it */
+.needs-look {
+  /* `#health` (a CI check's details) lands under the phone bar */
+  scroll-margin-top: calc(var(--topbar-h) + var(--s-16));
 }
-/* coloured by score: a bare check or cross and a bar under the chip (the octagon, the ring and the edge stay
-   health's); a graded score shows its value */
-.chip-score {
-  display: inline-flex;
+.look-row {
+  padding: var(--s-8) 0;
+  border-top: 1px solid var(--border);
 }
-.chip-score-pass {
-  box-shadow: inset 0 -2px 0 var(--ok-solid);
+.look-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
 }
-.chip-score-pass .chip-score {
-  color: var(--ok-fg);
+.look-head .level-star {
+  flex: none;
 }
-.chip-score-fail {
-  box-shadow: inset 0 -2px 0 var(--danger-solid);
-}
-.chip-score-fail .chip-score {
-  color: var(--danger-fg);
-}
-.chip-score-value {
-  font-weight: 600;
+.look-label {
+  font-weight: 500;
   color: var(--fg);
 }
-/* coloured by ops: the edge of rejected ops, else of applied ones (the op outcome colours) */
-.chip-ops-rejected {
-  border-color: var(--op-rejected);
+.look-severity {
+  color: var(--fg-muted);
 }
-.chip-ops-applied {
-  border-color: var(--op-applied);
+.look-count {
+  margin-left: auto;
+  padding-left: var(--s-8);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-2);
+  white-space: nowrap;
 }
-.grid-colour {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-8);
-}
-/* the score's measure and target, and the axes of a run with factors */
-.grid-pickers {
-  display: inline-flex;
+.look-samples {
+  display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-8);
+  align-items: baseline;
+  gap: var(--s-2) var(--s-12);
+  margin: var(--s-4) 0 0;
+  padding-left: calc(var(--star-1) + var(--s-8));
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
 }
-.grid-pickers select {
-  max-width: 220px;
+.look-sample {
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
 }
-/* which factors the run's variants vary, and where each came from */
-.grid-factors {
-  margin: 0 0 var(--s-8);
+.look-sample:hover {
+  color: var(--accent-fg);
 }
-/* a cell with a dirty sample: a rail, whatever the filter shows */
-.grid-table td.cell-dirty {
-  box-shadow: inset 3px 0 0 var(--health-dirty);
-  background: color-mix(in srgb, var(--danger-bg) 45%, transparent);
+.look-samples .link-button {
+  font-size: inherit;
+  line-height: inherit;
+}
+.look-unfold {
+  margin-top: var(--s-8);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.look-ignored {
+  margin: var(--s-8) 0 0;
+}
+.look-clear {
+  padding: var(--s-12) 0 0;
+  border-top: 1px solid var(--border);
+}
+.look-clear .empty-state {
+  padding: 0;
+  align-items: flex-start;
+  text-align: left;
+}
+.look-clear p {
+  margin: var(--s-8) 0 0;
 }
 @media (hover: none) {
-  .sample-chip {
+  .look-samples a,
+  .look-samples button {
+    display: inline-flex;
+    align-items: center;
     min-height: var(--h-touch-sm);
   }
 }
-@media (max-width: 720px) {
-  .grid-legend {
-    margin-left: 0;
-  }
-  .grid-table td {
-    min-width: 0;
-  }
-  /* a chip fits its cell: no dots between its parts, and it wraps (between parts) before the grid scrolls */
-  .sample-chip {
-    flex-wrap: wrap;
-    column-gap: var(--s-6);
-    row-gap: 0;
-    padding: 0 var(--s-6);
-  }
-  .sample-chip > * {
-    white-space: nowrap;
-  }
-  .chip-sep {
-    display: none;
-  }
-  .grid-table th[scope="row"] {
-    white-space: normal;
-    /* Wrap at the <wbr>s after _ - / (lib/wrap). `anywhere` would let the table squeeze the column
-       below one segment and break mid-word; `break-word` keeps a segment whole unless it alone is
-       wider than the max-width. */
-    overflow-wrap: break-word;
-    max-width: 30vw;
-    font-size: var(--text-12);
-  }
-  .grid-table thead th {
-    /* The condition headers wrap at their <wbr>s too: `nowrap` (from .table thead th) suppresses them. */
-    white-space: normal;
-    overflow-wrap: break-word;
-  }
-  .grid-table th,
-  .grid-table td {
-    padding: var(--s-6);
-  }
+
+/* the run's findings, as their file wrote them */
+.run-findings,
+.run-details-findings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+.finding {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-4);
+  min-width: 0;
+  scroll-margin-top: calc(var(--topbar-h) + var(--s-16));
+}
+.finding-title {
+  margin: 0;
+  font-size: var(--text-20);
+  line-height: var(--lh-20);
+  color: var(--fg);
+}
+.finding-body {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.finding .code {
+  max-width: 100%;
+}
+.finding-clamp.is-clamped .finding-body {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.finding-more,
+.run-findings-more {
+  align-self: flex-start;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
 }
 
-/* "Two samples of this run…": the chips become tick boxes and a bar says what is picked */
+/* the newest thread, as a card that opens it in the side panel */
+.run-thread-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  padding: var(--s-16);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-14);
+  background: var(--surface);
+  color: var(--fg);
+  text-decoration: none;
+  transition: background-color var(--dur-120) var(--ease);
+}
+.run-thread-card:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+.thread-card-by {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-width: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.thread-card-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.thread-card-on {
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  overflow-wrap: anywhere;
+}
+.thread-card-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+.thread-card-open {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--accent-fg);
+}
+
+/* a share link's Details: the side panel's sections as closed disclosures */
+.details-run dl.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s-6) var(--s-16);
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.details-run dl.facts > div {
+  display: contents;
+}
+.details-run dl.facts dt {
+  color: var(--fg-muted);
+}
+.details-run dl.facts dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.run-details-level {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8);
+  margin: 0 0 var(--s-8);
+}
+.run-details-level .health-badge {
+  margin-left: 0;
+}
+.run-details-link {
+  margin: var(--s-8) 0 0;
+}
+.run-details-slug {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+.run-warnings-lead {
+  margin: 0 0 var(--s-8);
+  color: var(--fg-2);
+}
+.run-warnings-list {
+  margin: 0;
+  padding-left: var(--s-20);
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------------ the Samples tab's toolbar and pick bar */
+
+.grid-toolbar {
+  display: flex;
+  align-items: center;
+  margin-bottom: var(--s-12);
+}
+/* "Compare two samples…": the stars become tick boxes and a bar says what is picked */
 .pick-bar {
   display: flex;
   flex-wrap: wrap;
@@ -285,120 +599,21 @@ a.sample-chip:hover {
   flex: 1 1 auto;
   min-width: 0;
 }
-.chip-pick {
-  cursor: pointer;
-  user-select: none;
-}
-.chip-pick input {
-  margin: 0;
-}
-.chip-pick:has(input:disabled) {
-  cursor: not-allowed;
-  border-style: dashed;
-}
-.chip-picked {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
 
-/* ------------------------------------------------------------------ files, findings, warnings */
+/* ------------------------------------------------------------------ files */
 
 .file-table .file-path {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.file-table .file-path a {
+.file-table .file-path a,
+.file-table .file-path > span {
   display: inline-block;
   padding: var(--s-2) 0;
 }
-.findings {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-12);
-}
-.findings p {
-  margin: var(--s-2) 0 0;
-  color: var(--fg-2);
-  white-space: pre-wrap;
-}
-.run-warnings > summary {
-  cursor: pointer;
-}
-.run-warnings ul {
-  margin: var(--s-6) 0 0;
-  padding-left: var(--s-20);
-  color: var(--fg);
-  overflow-wrap: anywhere;
-}
 
-/* ------------------------------------------------------------------ the Health panel */
+/* ------------------------------------------------------------------ health flags (Details › Health, the sample's Health block) */
 
-.health-panel {
-  margin-bottom: var(--s-24);
-  box-shadow: inset 3px 0 0 var(--level-edge, var(--border));
-  /* `#health` (a CI check's details) lands below the sticky top bar */
-  scroll-margin-top: calc(var(--topbar-h) + var(--s-16));
-}
-.health-panel-clean {
-  --level-edge: var(--health-clean);
-}
-.health-panel-notice {
-  --level-edge: var(--health-notice);
-}
-.health-panel-dirty {
-  --level-edge: var(--health-dirty);
-}
-.health-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-8) var(--s-24);
-  margin-bottom: var(--s-12);
-}
-.health-title {
-  margin: 0;
-  font-size: var(--text-13);
-  line-height: var(--lh-13);
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: var(--s-8);
-}
-.health-line {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--s-2) var(--s-12);
-  font-size: var(--text-13);
-  line-height: var(--lh-13);
-}
-.health-total {
-  font-weight: 600;
-}
-/* a level with no sample: plain muted text (no opacity: it stays readable) */
-.health-count-zero {
-  color: var(--fg-muted);
-}
-.health-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-8);
-  margin-left: auto;
-}
-.health-allclear {
-  margin: var(--s-12) 0 0;
-  display: flex;
-  align-items: center;
-  gap: var(--s-8);
-  color: var(--fg-2);
-}
-.health-ignored {
-  margin: var(--s-8) 0 0;
-}
 .flag-list {
   list-style: none;
   margin: var(--s-12) 0 0;
@@ -474,25 +689,20 @@ a.sample-chip:hover {
 .flag-more {
   min-height: 24px;
 }
+.health-count-zero {
+  color: var(--fg-muted);
+}
+.health-ignored {
+  margin: var(--s-8) 0 0;
+}
 @media (hover: none) {
   .flag-sample,
   .flag-more {
     min-height: var(--h-touch-sm);
   }
 }
-@media (max-width: 720px) {
-  .health-actions {
-    margin-left: 0;
-  }
-  .flag-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .flag-samples {
-    grid-column: 1 / -1;
-  }
-}
 
-/* ------------------------------------------------------------------ the run's crumb (run page, Compare runs) */
+/* ------------------------------------------------------------------ the run's crumb (Compare runs, report views) */
 
 /* its name, cut short on one line (the title below has it in full), then its PR as a chip, as on a sample's page */
 .run-crumb-name {
@@ -502,11 +712,6 @@ a.sample-chip:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: bottom;
-}
-@media (max-width: 720px) {
-  .run-crumb-name {
-    max-width: 40vw;
-  }
 }
 
 /* ------------------------------------------------------------------ the Results tab (spec 11) */
@@ -524,9 +729,14 @@ a.sample-chip:hover {
   align-items: center;
   gap: var(--s-4) var(--s-16);
   margin: var(--s-8) 0 var(--s-12);
+  color: var(--fg-2);
 }
+/* the table on the surface, hairlines between its cells, no box of its own */
 .results-scroll {
   overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-14);
+  background: var(--surface);
 }
 .results-table {
   width: auto;
@@ -603,7 +813,63 @@ a.sample-chip:hover {
   font-size: var(--text-14);
   line-height: var(--lh-14);
 }
+
+/* ------------------------------------------------------------------ phones */
+
 @media (max-width: 720px) {
+  .run-band {
+    gap: var(--s-8);
+  }
+  /* the actions share the crumb row and the name takes the row under it, so the band keeps its fold budget
+     (#health within 300px): the header's own boxes give their parts to the row */
+  .run-title-row > .run-head,
+  .run-title-row .page-header-main,
+  .run-title-row .page-header-title {
+    display: contents;
+  }
+  .run-crumbs {
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: var(--text-13);
+  }
+  /* a long study name is cut short (its title has it whole) */
+  .run-crumb-study {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .run-crumbs > .crumb-sep:last-child {
+    display: none;
+  }
+  .run-title-row .head-actions,
+  .run-title-row .head-aside {
+    order: 1;
+    flex: none;
+    margin-left: 0;
+  }
+  .run-title-row h1 {
+    order: 2;
+    flex-basis: 100%;
+  }
+  .run-counts {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: var(--s-8);
+  }
+  .run-count-cell dd {
+    font-size: var(--text-20);
+    line-height: var(--lh-20);
+  }
+  .run-crumb-name {
+    max-width: 40vw;
+  }
+  /* the Results table becomes cards: no box around them */
+  .results-scroll {
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
   .results-table {
     min-width: 0;
   }
@@ -621,24 +887,11 @@ a.sample-chip:hover {
   .results-table td[data-label]::before {
     color: var(--fg);
   }
-}
-/* ------------------------------------------------------------------ tags */
-
-/* the run's own tags, under its header */
-.run-tags {
-  margin: 0 0 var(--s-12);
-}
-/* a sample chip's tag: its own first one, or the one the grid is filtered by ("inside" when a branch or
-   message of it carries the tag) */
-.chip-tag {
-  color: var(--fg-2);
-  font-weight: 500;
-}
-.chip-tag-where {
-  color: var(--fg-muted);
-  font-weight: 400;
-}
-.grid-tag-select {
-  width: auto;
+  .flag-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .flag-samples {
+    grid-column: 1 / -1;
+  }
 }
 }
