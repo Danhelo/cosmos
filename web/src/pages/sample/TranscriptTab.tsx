@@ -383,11 +383,16 @@ function sharedMarker(comments: Comment[] | undefined, states: SharedComments["t
   return { status: states?.find((t) => threadKey(t) === key)?.status ?? "open", comments: comments.length, participants: participants.slice(0, 5), live: [] };
 }
 
-/** A share link's thread in Notes: scrolled to, with focus on its heading, once spec 15's list has drawn it. */
-function focusSharedThread(key: string, tries = 10): void {
+/** The share link's thread Notes was last asked to show: a later ask drops an earlier one still waiting. */
+let sharedFocus = 0;
+
+/** A share link's thread in Notes: scrolled to, with focus on its heading, once spec 15's list has drawn it (it
+ * loads the link's comments itself, so this waits for it, up to about five seconds). */
+function focusSharedThread(key: string, ask = ++sharedFocus, tries = 80): void {
   window.setTimeout(() => {
+    if (ask !== sharedFocus) return;
     const view = document.querySelector<HTMLElement>(`#transcript-comments [data-target="${CSS.escape(key)}"]`);
-    if (!view) return void (tries > 1 && focusSharedThread(key, tries - 1));
+    if (!view) return void (tries > 1 && focusSharedThread(key, ask, tries - 1));
     view.scrollIntoView({ block: "nearest" });
     view.querySelector<HTMLElement>(".thread-view-title")?.focus({ preventScroll: true });
   }, 60);
