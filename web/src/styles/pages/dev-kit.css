@@ -213,7 +213,64 @@
   font-weight: 500;
 }
 
+/* Motion (spec 19): the six drawings in a grid of hairline cells, satellites with their state, the selected
+   star, and a skeleton on each ground it must read on */
+.devkit-drawings {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--s-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.devkit-drawings > li {
+  border: 1px solid var(--border);
+  border-radius: var(--r-14);
+  background: var(--surface);
+}
+.devkit-satellites {
+  gap: var(--s-16);
+}
+.devkit-satellite {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-4);
+}
+.devkit-star {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--fg);
+}
+.devkit-grounds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-8);
+}
+.devkit-ground {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  padding: var(--s-12);
+  border: 1px solid var(--border);
+  border-radius: var(--r-14);
+}
+.devkit-ground-bg {
+  background: var(--bg);
+}
+.devkit-ground-surface {
+  background: var(--surface);
+}
+.devkit-ground-surface-2 {
+  background: var(--surface-2);
+}
+
 @media (max-width: 720px) {
+  .devkit-grounds {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .devkit-columns {
     grid-template-columns: minmax(0, 1fr);
   }

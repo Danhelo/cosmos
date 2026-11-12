@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import { cx } from "./cx";
+import { useSlidingMarker } from "./marker";
 
 export type TabItem<T extends string = string> = {
   id: T;
@@ -20,12 +21,14 @@ export function tabId(panelId: string, id: string): string {
 /**
  * Underline tabs, as links (items with `to`) or as buttons (a tablist: `value` and `onChange`, arrow keys move
  * between tabs). On overflow they scroll sideways behind an edge fade and keep the active tab in view. A button tab's id is
- * `tabId(panelId, id)` (with no panelId, a prefix unique to this list), so two lists never share an id.
+ * `tabId(panelId, id)` (with no panelId, a prefix unique to this list), so two lists never share an id. A marker
+ * under the active tab slides to the new one (M9).
  */
 export function Tabs<T extends string>({ items, value, onChange, label, panelId, className }: { items: TabItem<T>[]; value?: T; onChange?: (id: T) => void; /** The list's accessible name. */ label: string; /** Button tabs: the id prefix of their panels (`${panelId}-${id}`) and of the tabs themselves (`tabId`). */ panelId?: string; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const ownId = useId();
   const idOf = (id: T) => tabId(panelId ?? ownId, id);
+  useSlidingMarker(ref, "x");
   useEffect(() => {
     // scroll the strip only, never the page (scrollIntoView would move every scrolling ancestor)
     const strip = ref.current;
@@ -77,6 +80,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, panelId,
             {count(t.count)}
           </NavLink>
         ))}
+        <span className="tabs-marker" aria-hidden="true" />
       </nav>
     );
   }
@@ -98,6 +102,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, panelId,
           {count(t.count)}
         </button>
       ))}
+      <span className="tabs-marker" aria-hidden="true" />
     </div>
   );
 }

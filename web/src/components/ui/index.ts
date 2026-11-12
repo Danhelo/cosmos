@@ -6,6 +6,12 @@ export { Callout } from "./Callout";
 export { cx } from "./cx";
 export { ConfirmDialog, Dialog, Sheet, type ConfirmOptions, type DialogProps, type DialogSize } from "./Dialog";
 export { EmptyState } from "./EmptyState";
+// Motion (spec 19)
+export { EMPTY_DRAWINGS, EmptyDrawing, type EmptyDrawingName } from "./EmptyDrawing";
+export { Satellite, satellitePhase, type SatelliteState } from "./Satellite";
+export { useSlidingMarker } from "./marker";
+export { nextArrival, useArrival } from "./arrival";
+export { useLiveSlot } from "../../lib/live";
 export { FacetList, type Facet, type SavedFacet } from "./FacetList";
 export { Checkbox, Field, Input, Select, Textarea, type ControlSize } from "./Field";
 export { FilterBar, type ActiveFilter } from "./FilterBar";
