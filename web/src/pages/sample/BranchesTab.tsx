@@ -20,9 +20,8 @@ import { TargetTags, useTags } from "../../components/Tags";
 import { useShare } from "../../hooks";
 import { byTarget, targetKey } from "../../lib/tags";
 import type { BranchSummary, SampleDetail } from "../../api";
-import { BRANCH_STATUS_LABEL, BranchStatusBadge } from "../../components/Badges";
-import { Empty } from "../../components/States";
-import { Button, ButtonLink, usePhone } from "../../components/ui";
+import { BRANCH_STATUS_LABEL, BranchStatusBadge, branchStatusLabel } from "../../components/Badges";
+import { Button, ButtonLink, cx, EmptyState, usePhone } from "../../components/ui";
 import { branchHref } from "../../lib/links";
 import { edgeLabel, layoutTree } from "../../lib/tree";
 
@@ -38,8 +37,9 @@ type ForkEdgeType = Edge<{ short: string; full: string }, "fork">;
 
 function BranchNode({ data }: NodeProps<BranchNodeType>) {
   const { branch, selected, vertical, onToggle } = data;
+  const adopted = branch.status === "completed";
   return (
-    <div className={`flow-node status-${branch.status ?? "unknown"}${selected ? " flow-selected" : ""}`} title="Open this branch's transcript">
+    <div className={cx("flow-node", `status-${branch.status ?? "unknown"}`, adopted && "flow-adopted", selected && "flow-selected")} title="Open this branch's transcript">
       <Handle type="target" position={vertical ? Position.Top : Position.Left} isConnectable={false} />
       <div className="flow-node-head">
         <span className="mono">{branch.key}</span>
@@ -48,9 +48,10 @@ function BranchNode({ data }: NodeProps<BranchNodeType>) {
         </label>
       </div>
       <div className="flow-node-body small">
-        <span className={`dot status-dot-${branch.status ?? "unknown"}`} aria-hidden="true" />
-        {branch.status ? BRANCH_STATUS_LABEL[branch.status] : "running"}
-        <span className="muted"> · {branch.revisions} rev</span>
+        {/* the adopted branch reads as the branch path's current node does: a --fg dot and "adopted" */}
+        <span className={cx("dot", adopted ? "flow-dot-adopted" : `status-dot-${branch.status ?? "unknown"}`)} aria-hidden="true" />
+        <span className="flow-node-status">{adopted ? "adopted" : branchStatusLabel(branch.status)}</span>
+        <span className="flow-node-rev">· {branch.revisions} rev</span>
       </div>
       <Handle type="source" position={vertical ? Position.Bottom : Position.Right} isConnectable={false} />
     </div>
@@ -146,7 +147,7 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
     [branches],
   );
 
-  if (!branches.length) return <Empty title="No branches recorded for this sample." />;
+  if (!branches.length) return <EmptyState drawing="first" title="No branches recorded" />;
   const leaves = Math.max(1, ...positions.map((p) => p.slot + 1));
   const depth = Math.max(1, ...positions.map((p) => p.depth + 1));
   // the canvas fits the tree: from 160px (one row of branches) to 420px, beyond which fitView scales it down
@@ -159,17 +160,20 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
 
   return (
     <div className="branches">
-      <div className="toolbar">
-        <span className="small muted">Click a branch (or focus it and press Enter) to open its transcript. Tick two to compare them.</span>
-        <span className="push" />
-        <span className="small">{selected.length ? `Selected: ${selected.join(", ")}` : null}</span>
+      <div className="toolbar branches-bar">
         {selected.length ? (
-          <Button variant="ghost" size="sm" onClick={() => setSelected([])}>
-            Clear
-          </Button>
+          <>
+            <span className="small branches-picked">
+              <span className="muted">Selected</span> <span className="mono">{selected.join(", ")}</span>
+            </span>
+            <Button variant="ghost" size="sm" onClick={() => setSelected([])}>
+              Clear
+            </Button>
+          </>
         ) : null}
-        <Button variant="primary" size="sm" disabled={!diffHref} onClick={() => diffHref && navigate(diffHref)}>
-          Diff{pair.length === 2 ? ` ${pair[0]} ↔ ${pair[1]}` : ""}
+        <span className="push" />
+        <Button variant="primary" size="sm" disabled={!diffHref} onClick={() => diffHref && navigate(diffHref)} title={pair.length === 2 ? `Diff ${pair[0]} with ${pair[1]}` : undefined}>
+          Show diff
         </Button>
       </div>
       <div className="flow-wrap" style={{ height }} onKeyDown={onKeyDown}>
@@ -197,7 +201,7 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
       <div className="flow-legend small" aria-label="Branch status colours">
         {(Object.keys(BRANCH_STATUS_LABEL) as (keyof typeof BRANCH_STATUS_LABEL)[]).map((s) => (
           <span key={s}>
-            <span className={`dot status-dot-${s}`} aria-hidden="true" /> {BRANCH_STATUS_LABEL[s]}
+            <span className={cx("dot", s === "completed" ? "flow-dot-adopted" : `status-dot-${s}`)} aria-hidden="true" /> {s === "completed" ? "adopted" : BRANCH_STATUS_LABEL[s]}
           </span>
         ))}
       </div>
@@ -258,7 +262,7 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
                     <BranchStatusBadge status={b.status} />
                     {b.reason ? <div className="muted small">{b.reason}</div> : null}
                   </td>
-                  <td className="mono small hide-sm">{b.parent ?? "–"}</td>
+                  <td className="mono small nowrap hide-sm">{b.parent ?? "–"}</td>
                   {/* the whole fork reason, as the edge's tooltip has it */}
                   <td className="small fork-cell">{b.parent ? <ForkReason text={edgeLabel(b).full} /> : <span className="muted">root</span>}</td>
                   <td className="num hide-sm">{b.revisions}</td>
