@@ -28,7 +28,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from sqlalchemy import delete, insert, select, update
@@ -369,7 +369,8 @@ def load_sample(
     previous: int | None = None,
     live_sample: int | None = None,
     moves: Callable[[LiveSample, Sample], tuple[str, str] | None] | None = None,
-) -> tuple[Sample, LoadResult]:
+    settled: Callable[[LiveSample], bool] | None = None,
+) -> tuple[Sample | None, LoadResult]:
     """Replace the rows of one sample of `run` with `parsed` and leave its other samples alone: the
     provisional parse of a live sample (`cosmos.live_parse`, docs/specs/21-live-runs.md §5.1). The row of
     the same (scenario, condition, epoch, sample_id) is kept, as `load_run` keeps it, so the comments, tags
@@ -382,8 +383,11 @@ def load_sample(
 
     Two live samples never share a row. When the row of these names is held by another live sample whose
     next parse names it otherwise (`moves` gives its new names), that row is renamed ahead of that parse and
-    goes with it. Otherwise the two are not told apart by the headers known so far (two logs without a
-    header, or a retry of one eval): this sample takes its log's path into its condition, with a warning.
+    goes with it. Otherwise, when both logs' headers are known (`settled`), the two are one sample to the
+    final parse too (a retry of one eval, most often), which keeps the later file's (`_dedupe`): so does
+    this, on the same row, and the earlier log's sample is not loaded (the returned sample is None). When a
+    header is still missing, nothing says yet whether they are one sample: this one takes its log's path
+    into its condition, with a warning, until the headers tell.
 
     Sets `samples.live_state`. The run's summary, factors and health are left to the caller and to the final
     parse (`load_run`). Does not commit; the caller holds the run's row lock."""
@@ -396,6 +400,18 @@ def load_sample(
             row.scenario, row.condition = moved  # the holder's row goes with it to its new names
             db.flush()
             row = None
+        elif holder is not None and settled is not None and settled(holder):
+            later = PurePosixPath(parsed.eval_file) > PurePosixPath(holder.eval_path)
+            kept, left = (
+                (parsed.eval_file, holder.eval_path) if later else (holder.eval_path, parsed.eval_file)
+            )
+            warnings.append(
+                f"{kept}: duplicate sample {parsed.sample_id} epoch {parsed.epoch} of {parsed.scenario}/"
+                f"{parsed.condition} (also in {left}); keeping this one"
+            )
+            if not later:
+                return None, LoadResult(0, 0, 0, 0, warnings)
+            holder.sample_fk = None  # the row and its threads stay; it shows the later log's sample now
         elif holder is not None:
             named = f"{parsed.scenario}, {parsed.condition}"
             parsed.condition = f"{parsed.condition} ({parsed.eval_file})"

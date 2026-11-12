@@ -925,6 +925,111 @@ def test_two_logs_no_header_tells_apart_never_share_a_row(
     }
 
 
+def test_a_header_that_lands_while_its_sample_is_parsed_is_applied(
+    uploader_client: TestClient,
+    client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The header arrives after the job read the old one and before it loads the sample: the re-mark finds
+    the sample not yet parsed and leaves it, so the job must not mark it parsed under the old header."""
+    log = next(log for log in fixture_logs("inspect") if "capitals" in log.eval_path)
+    sample = log.samples[0]
+    run = opened(uploader_client, {})
+    post(client, run, "samples", json=[_sample_item(log, sample, "running")])
+    send(client, run, wire(sample, log.eval_path))
+    post(client, run, "samples", json=[_sample_item(log, sample, "done")])
+
+    header = {**log.header, "metadata": {"cosmos": {"scenario": "capitals-s", "condition": "capitals-c"}}}
+    original = live_parse.parse_live_sample
+    sent = []
+
+    def header_lands_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        if not sent:
+            sent.append(True)
+            post(client, run, "samples", json=[_sample_item(log, sample, "done", eval=header)])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(live_parse, "parse_live_sample", header_lands_meanwhile)
+    run_worker(settings, once=True)
+    assert sent and list(_rows(db, run["run_slug"])) != [("capitals-s", "capitals-c")]  # the old header's
+    live = _live(db, run["run_slug"])
+    assert live.parsed_seq < live.last_seq  # still to parse
+    monkeypatch.setattr(live_parse, "parse_live_sample", original)
+    _parse(db, settings)
+    live = _live(db, run["run_slug"])
+    assert live.parsed_seq == live.last_seq
+    assert list(_rows(db, run["run_slug"])) == [("capitals-s", "capitals-c")]
+
+
+@pytest.mark.parametrize("order", ["retry last", "retry first"])
+def test_an_eval_and_its_retry_are_one_sample_as_at_the_final_parse(
+    order: str,
+    uploader_client: TestClient,
+    client: TestClient,
+    db: Session,
+    settings: Settings,
+    tmp_path: Path,
+):
+    """Two logs of one eval (a retry keeps the `task_id`) have the same names whatever their headers say. The
+    final parse keeps the later file's sample; so does the provisional one, on one row, in whichever order
+    the two arrive, and a thread on that row is still on its sample after the upload."""
+    source = next(p for p in sorted((FIXTURES / "inspect").glob("*.eval")) if "capitals" in p.name)
+    root = tmp_path / "run"
+    root.mkdir()
+    (root / "a.eval").write_bytes(source.read_bytes())
+    (root / "b.eval").write_bytes(source.read_bytes())
+    first, retry = logs_under(root)
+    assert first.header["task_id"] == retry.header["task_id"]
+    sample = first.samples[0]
+    run = opened(uploader_client, {})
+    slug = run["run_slug"]
+
+    def held() -> dict[str, int | None]:
+        db.expire_all()
+        rows = db.execute(
+            select(LiveSample.eval_path, LiveSample.sample_fk).where(
+                LiveSample.run_id == run_id(db, slug), LiveSample.sample_id == str(sample.id)
+            )
+        )
+        return dict(rows.all())
+
+    for log in (first, retry) if order == "retry last" else (retry, first):
+        post(client, run, "samples", json=[_sample_item(log, sample, "running", eval=log.header)])
+        send(client, run, wire(sample, log.eval_path))
+        post(client, run, "samples", json=[_sample_item(log, sample, "done")])
+        _parse(db, settings)
+    rows = _rows(db, slug)
+    assert [names for names in rows if names[0] == "capitals"] == [("capitals", "beta")], rows
+    row = rows[("capitals", "beta")]
+    assert held() == {"a.eval": None, "b.eval": row}  # the later file's sample is the one shown
+    summary = db.scalar(select(Run.summary).where(Run.slug == slug))
+    assert any("b.eval: duplicate sample" in w and "also in a.eval" in w for w in summary["warnings"])
+
+    # the earlier log's sample, parsed again, does not take the row back
+    db.execute(update(LiveSample).where(LiveSample.eval_path == "a.eval").values(parsed_seq=0))
+    queue_parse(db, settings, run_id(db, slug))
+    db.commit()
+    _parse(db, settings)
+    assert held() == {"a.eval": None, "b.eval": row} and _rows(db, slug) == rows
+
+    posted = uploader_client.post(
+        "/api/comments", json={"target_type": "sample", "target_id": str(row), "body": "on the retry"}
+    )
+    assert posted.status_code == 201, posted.text
+    post(client, run, "end", json={"state": "finished"})
+    upload(uploader_client, root, {"live_run": slug})
+    run_worker(settings, once=True)
+    assert db.scalar(select(Run.status).where(Run.slug == slug)) == "ready"
+    final = _keyed_rows(db, slug)  # the log's other sample was never streamed: the upload brings it
+    assert final[("capitals", "beta", sample.epoch, str(sample.id))] == row  # the same row, the same names
+    assert {names[:2] for names in final} == {("capitals", "beta")}
+    assert db.scalar(select(Sample.eval_file).where(Sample.id == row)) == "b.eval"
+    target = db.scalars(select(Comment.target_id)).one()
+    assert int(target) == row and db.get(Sample, row) is not None
+
+
 def test_names_across_logs_follow_the_final_parses_rule():
     """`renamed_logs` gives only the names that differ from a log's own, as `keep_evals_apart` does for the
     parse of the folder; the samples' keys are read only for evals of one task and model with other ids."""

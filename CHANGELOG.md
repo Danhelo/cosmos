@@ -212,8 +212,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   parses a live sample from the events received so far (a `live_parse` job per run, at most one every
   `COSMOS_LIVE_PARSE_SECONDS`, always followed by another when more arrived) and loads its rows with
   `samples.live_state` set, named as the final parse will name them (evals it keeps apart, such as two
-  models with one short name, are kept apart while live too; a log's header that comes late renames its
-  samples on the same rows); the upload's final parse keeps the same sample rows, so threads, tags and
+  models with one short name, are kept apart while live too; an eval and its retry are one sample, the
+  later file's, while live too; a log's header that comes late renames its samples on the same rows); the upload's final parse keeps the same sample rows, so threads, tags and
   highlights on them stay. Events that cannot be read are skipped with a warning on the run. Message and range
   threads, message tags and highlights on a live sample answer 409 until its run is ready.
 - **Live runs: the Inspect plugin and `cosmos live`** ([spec 21](docs/specs/21-live-runs.md), package 21-C;

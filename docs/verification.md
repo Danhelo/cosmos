@@ -920,10 +920,11 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   auditor timeline), its solver, its results row, factors, study link and health; its seat (and so `off_seat`)
   is known only from the manifest's `seats` or a seat turn. Logs named by their task and model are
   kept apart as the final parse keeps them (`keep_evals_apart`) only by the headers and samples known so far:
-  a log streamed without a header can share names with another until a header tells them apart, and is then
-  shown under its path in its condition (with a warning). If its header never comes, or that sample gets no
-  further events after the header that tells it apart, it keeps that condition until the upload, whose
-  final parse makes a new row for it (threads on the provisional row no longer find their sample). One
+  a log streamed without a header can share names with another until its header comes, and is until then
+  shown under its path in its condition (with a warning). If its header never comes, it keeps that condition
+  until the upload, whose final parse makes a new row for it (threads on the provisional row no longer find
+  their sample). An eval and its retry, both with headers, are one sample on one row (the later file's), as
+  at the final parse; a thread written on that row while it showed the earlier log's sample stays on the row. One
   `live_parse` job parses every changed sample of its run one after another, so a run with many samples
   streaming at once is parsed a sample at a time.
 - Integers the adapters read (`as_int`, such as an `orbit_audit_intervention` record's `sequence`) are not

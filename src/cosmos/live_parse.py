@@ -288,6 +288,7 @@ def parse_one(
                     previous=live.sample_fk,
                     live_sample=live.id,
                     moves=_moves(db, run_id, names, results),
+                    settled=_settled(db, run_id, header),
                 )
         except Exception as error:  # noqa: BLE001 - what a sender sent never fails the job
             sample = None
@@ -295,14 +296,19 @@ def parse_one(
             warnings.append(f"{where}: could not load its rows: {type(error).__name__}")
         else:
             warnings.extend(result.warnings)
-            if live.sample_fk is not None and live.sample_fk != sample.id and released is not None:
+            held = sample.id if sample is not None else None  # None: a later log's sample is shown instead
+            if live.sample_fk is not None and live.sample_fk != held and released is not None:
                 released.append(live.sample_fk)
-            live.sample_fk = sample.id
+            live.sample_fk = held
     seen = db.scalar(select(func.count()).where(RunEvent.live_sample_id == live_id, RunEvent.seq <= upto))
-    if seen == len(rows) and live.state == state:
+    header_now = db.scalar(
+        select(LiveEval.header).where(LiveEval.run_id == run_id, LiveEval.eval_path == eval_path)
+    )
+    if seen == len(rows) and live.state == state and header_now == header:
         live.parsed_seq = max(live.parsed_seq, upto)
-    # else a batch below `upto` or the sample's end landed while it parsed: the mark stays where they put it
-    # (`live_runs.parse_again`), so the next parse reads them
+    # else a batch below `upto`, the sample's end or its log's header landed while it parsed: the mark stays
+    # where it is (`live_runs.parse_again` lowered it, or `parse_logs_again` found the sample not yet parsed
+    # and left it), so the next parse reads them
     _summarize(db, run, live_id, warnings)
     if sample is not None and parsed is not None:
         announce(
@@ -347,6 +353,21 @@ def _moves(
         return scenario, condition
 
     return moves
+
+
+def _settled(db: Session, run_id: int, header: Any) -> Callable[[LiveSample], bool]:
+    """Whether a live sample that holds the row of the parsed sample's names is the same sample to the final
+    parse: both logs' headers are known, so the names across the run's logs are what they will be."""
+
+    def settled(holder: LiveSample) -> bool:
+        if header is None:
+            return False
+        known = select(LiveEval.eval_path).where(
+            LiveEval.run_id == run_id, LiveEval.eval_path == holder.eval_path
+        )
+        return db.scalar(known) is not None
+
+    return settled
 
 
 def _summarize(db: Session, run: Run, live_id: int, warnings: list[str]) -> None:

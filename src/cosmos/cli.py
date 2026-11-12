@@ -1324,9 +1324,10 @@ def do_keys_trust(
     try:
         with _client(server, token) as client:
             who = _json_object(_check(client.get("/api/whoami"), "asking whose token this is"))
-            member = _login(login) if login else _login(str(who.get("login") or ""))
+            asked = (login if login else str(who.get("login") or "")).strip()
+            member = _login(asked)  # the label the keys are filed under here; the server gets it as spelled
             response = client.get(
-                f"/api/users/{member}/passkeys", params={"project": _member_project(project, who)}
+                f"/api/users/{asked}/passkeys", params={"project": _member_project(project, who)}
             )
             _check(response, f"listing {member}'s keys")
     except httpx.HTTPError as exc:

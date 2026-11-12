@@ -4481,13 +4481,16 @@ names changed (its log's header came, or another log's header changed the names 
 row it had, renamed, when no row has its new names yet, so threads on it stay; else the row it had is deleted
 at the end of the job unless another live sample of the job took it under its names. Two live samples never
 share a row (`live_samples.sample_fk`): when the row of a sample's names is held by another live sample whose
-next parse names it otherwise, that row is renamed to those names first and goes with it; when the headers
-known so far do not tell the two apart (two logs without a header, or a retry of one eval), the second takes
-its log's path into its condition (`<condition> (<eval_path>)`) with a warning, until a header tells them
-apart. It sets `samples.live_state`
+next parse names it otherwise, that row is renamed to those names first and goes with it. Otherwise, when
+both logs' headers are known, the two are one sample to the final parse too (a retry of one eval keeps its
+`task_id`), which keeps the later file's: so does this one, on the same row, with the final parse's warning
+(`<kept>: duplicate sample … (also in <other>); keeping this one`), in whichever order the two arrive, and
+the earlier log's sample is not loaded (its `live_samples.sample_fk` is null). While a header is still
+missing, nothing says whether they are one sample: the second takes its log's path into its condition
+(`<condition> (<eval_path>)`) with a warning, until the header comes. It sets `samples.live_state`
 (`running`, `done`, `error`; a `dropped` sample stays `running`), `live_samples.sample_fk` and `parsed_seq`
-(the highest `seq` read, unless a batch below it or the sample's end landed while it parsed: then the mark
-stays where those put it). The run's `summary` becomes provisional (`provisional: true`): its samples'
+(the highest `seq` read, unless a batch below it, the sample's end or its log's header landed while it
+parsed: then the mark stays where those put it, and the next job parses it again). The run's `summary` becomes provisional (`provisional: true`): its samples'
 scenarios, conditions, intervention counts and adapters so far, its `layout` by the rule of the final parse
 applied to the logs that have a sample so far (`mae`, `single` or `inspect`, so the run page and the commands
 to run it again are the finished run's), and each live sample's parse warnings (at most 50 each); the final
@@ -4681,8 +4684,9 @@ explains it in plain words.
   in the same directory created with mode 0600, fsync, rename, fsync of the directory (created 0700).
 - `cosmos keys trust [LOGIN] [FINGERPRINT] [--note TEXT] [--url] [--token] [--project]`: LOGIN defaults to the
   token's own (`GET /api/whoami`); the project is `--project`, `COSMOS_PROJECT` or the config's, else the
-  token's, else the only one the caller is a member of. It reads `GET /api/users/{login}/passkeys?project=`,
-  ignores each item's `fingerprint`, and computes the fingerprint from `public_key` (an item that is not a
+  token's, else the only one the caller is a member of. It reads `GET /api/users/{login}/passkeys?project=`
+  with LOGIN as it was typed (the server tells two accounts whose logins differ only in case apart by the
+  spelling; the trust file keeps the login in lower case), ignores each item's `fingerprint`, and computes the fingerprint from `public_key` (an item that is not a
   P-256 key is left out with one warning line). With FINGERPRINT (any case, dashes and spaces optional, I and
   L as 1, O as 0; the words after LOGIN are joined, so its four groups may be typed apart unquoted) it trusts
   the one key whose computed fingerprint is that, or exits 1 with "nothing was trusted" and the computed

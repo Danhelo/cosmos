@@ -145,6 +145,21 @@ def test_trust_another_member_and_a_note(runner: CliRunner, server: Server, isol
     assert entry["public_key"] == b64url(server.phone.spki)
 
 
+def test_a_login_is_asked_for_as_it_is_spelled(
+    runner: CliRunner, server: Server, new_client, isolated_env: Path
+) -> None:
+    """Two accounts whose logins differ only in case (an old account and its renamed successor): the server
+    tells them apart by the spelling, so the CLI sends the login as typed and never shows the other's keys."""
+    old, current = Authenticator(91), Authenticator(92)
+    enrol(new_client("rhea", "uploader"), old, "the old account's")
+    enrol(new_client("Rhea", "uploader"), current, "Rhea's")
+    result = run_trust(runner, server, "Rhea", fp(current))
+    assert result.exit_code == 0, result.output
+    assert "/api/users/Rhea/passkeys" in server.requests
+    assert fp(old) not in result.output
+    assert stored(isolated_env) == {f"{SERVER} rhea": [fp(current)]}  # filed under the lower-cased login
+
+
 def test_a_fingerprint_that_matches_no_key_trusts_nothing(
     runner: CliRunner, server: Server, isolated_env: Path
 ) -> None:
