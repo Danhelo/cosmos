@@ -89,7 +89,11 @@ def _config(environ: tuple[str | None, ...]) -> Config | None:
     if not url:
         return None
     if slug and key:
-        return Config(url, slug=slug.strip(), key=key.strip())
+        slug, key = slug.strip(), key.strip()
+        if not (NAME.fullmatch(slug) and NAME.fullmatch(key)):  # never quoted: it may be most of a key
+            warn(f"{LIVE_RUN} or {RUN_KEY} is not a live run's slug or key; not streaming")
+            return None
+        return Config(url, slug=slug, key=key)
     token = token or stored.get("token")
     if stream == "1" and token:
         return Config(url, token=token.strip())

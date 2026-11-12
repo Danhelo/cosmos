@@ -640,6 +640,31 @@ def test_enabled_needs_a_url_and_a_token_found_as_the_cli_finds_them(
     assert settings is not None and settings.joins and KEY not in repr(settings)
 
 
+@pytest.mark.parametrize("tail", ["\nx", "\ty"])  # os.environ refuses a NUL itself
+def test_a_malformed_run_key_switches_the_stream_off_and_is_never_shown(
+    tail: str, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("COSMOS_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("COSMOS_LIVE_RUN", SLUG)
+    monkeypatch.setenv("COSMOS_RUN_KEY", KEY + tail)
+    assert live.config() is None and live.LIVE.enabled() is False
+    assert live.LIVE.ensure_open(None) is None
+    assert "k" * 32 not in capfd.readouterr().err
+
+
+def test_a_network_error_is_named_by_its_class_only() -> None:
+    """httpx quotes a bad header value whole in its message: the sender's warning never carries it (R10)."""
+    import httpx
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.LocalProtocolError(f"Illegal header value b'Bearer {KEY}'")
+
+    queue = sender.Sender("http://127.0.0.1:9", SLUG, KEY)
+    queue._client = httpx.Client(transport=httpx.MockTransport(refuse), base_url="http://127.0.0.1:9")
+    answer = queue._post("/x", json={})
+    assert answer.response is None and answer.problem == "LocalProtocolError"
+
+
 def test_a_process_that_joins_neither_opens_nor_ends(
     fake: FakeCosmos, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:

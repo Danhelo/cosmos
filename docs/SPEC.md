@@ -4330,7 +4330,9 @@ with the next batch). The one wait is at the run's end (`on_run_end`, `on_eval_s
 flush and `POST …/end` together take at most 10 seconds, in a worker thread, and every request and backoff of
 the sender gives up at that deadline; so a stuck or failing server costs the eval those 10 seconds once, never
 anything per sample. Every hook body is wrapped, so the eval never sees a failure of the stream. The run key lives in the sender and the environment only: never printed,
-logged, put in an exception message or a repr.
+logged, put in an exception message or a repr: a network error is named by its class only, and a
+`COSMOS_LIVE_RUN` or `COSMOS_RUN_KEY` that does not match `[A-Za-z0-9_-]+` switches the stream off with one
+warning line that does not quote it.
 
 **CLI.**
 
@@ -4341,7 +4343,9 @@ logged, put in an exception message or a repr.
   stderr. Any failure: `error: ...` on stderr, nothing on stdout, exit 1. The only place a run key is printed.
 - `cosmos live end [--state finished|cancelled|error] [--url]` (default `finished`): `POST
   /api/live-runs/{COSMOS_LIVE_RUN}/end` with `COSMOS_RUN_KEY`; prints `run <slug> ended (<state>); it is
-  <status> until its files are uploaded`. Exit 1 without both variables.
+  <status> until its files are uploaded`. Exit 1 without both variables, or when either does not match
+  `[A-Za-z0-9_-]+` (the key is never shown). A network error is named by its class only, here and in `live
+  open` (httpx quotes a bad header value, which holds the key or the token, in its message).
 - `cosmos upload ... [--live-run SLUG]`: `manifest.live_run` is the folder's `manifest.json`'s when it has one,
   else `--live-run`, else `COSMOS_LIVE_RUN` (stderr says `continuing live run <slug>`); a value that is not a
   slug is refused.

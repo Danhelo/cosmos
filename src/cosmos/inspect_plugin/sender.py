@@ -444,7 +444,7 @@ class Sender:
             try:
                 response = self._client.post(path, timeout=timeout, **kwargs)
             except httpx.HTTPError as exc:
-                problem = f"{exc.__class__.__name__}: {exc}" if str(exc) else exc.__class__.__name__
+                problem = exc.__class__.__name__  # never its message: httpx quotes a bad header value (R10)
             else:
                 if response.status_code == 429:
                     problem = "HTTP 429"

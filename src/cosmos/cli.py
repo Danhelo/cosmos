@@ -1057,7 +1057,7 @@ def do_live_open(
         with _client(server, api_token) as client:
             opened = _check(client.post("/api/live-runs", json=body), "opening a live run").json()
     except httpx.HTTPError as exc:
-        _fail(f"cannot reach {server}: {exc.__class__.__name__}: {exc}")
+        _fail(f"cannot reach {server}: {exc.__class__.__name__}")  # its message may quote the token
     except ValueError:
         _fail("the server's answer is not JSON")
     slug, key = opened.get("run_slug"), opened.get("run_key")
@@ -1081,6 +1081,8 @@ def do_live_end(state: str, url: str | None) -> None:
         _fail("COSMOS_LIVE_RUN and COSMOS_RUN_KEY must be set (from `cosmos live open`)")
     if not LIVE_NAME.fullmatch(slug):
         _fail(f"COSMOS_LIVE_RUN: {slug!r} is not a run slug")
+    if not LIVE_NAME.fullmatch(key):
+        _fail("COSMOS_RUN_KEY is not a run key (from `cosmos live open`)")  # never quoted (R10)
     server = resolve_url(url)
     try:
         with _client(server, key) as client:
@@ -1088,7 +1090,7 @@ def do_live_end(state: str, url: str | None) -> None:
                 client.post(f"/api/live-runs/{slug}/end", json={"state": state}), "ending the run"
             )
     except httpx.HTTPError as exc:
-        _fail(f"cannot reach {server}: {exc.__class__.__name__}: {exc}")
+        _fail(f"cannot reach {server}: {exc.__class__.__name__}")  # its message may quote the key
     status = _json_object(response).get("status", "?")
     typer.echo(f"run {slug} ended ({state}); it is {status} until its files are uploaded")
 

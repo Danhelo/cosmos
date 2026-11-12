@@ -213,6 +213,36 @@ def test_live_end_refused(runner: CliRunner, monkeypatch: pytest.MonkeyPatch) ->
     assert result.exit_code == 1 and "HTTP 401" in result.stderr and KEY not in result.output
 
 
+@pytest.mark.parametrize("tail", ["\nx", " y"])  # os.environ refuses a NUL itself
+def test_live_end_refuses_a_malformed_key_without_showing_it(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tail: str
+) -> None:
+    """A run key that is not `[A-Za-z0-9_-]+` (one an httpx header error would quote whole) is refused before
+    anything is sent, and never shown (spec 20, R10)."""
+    monkeypatch.setenv("COSMOS_LIVE_RUN", SLUG)
+    monkeypatch.setenv("COSMOS_RUN_KEY", KEY + tail)
+    with respx.mock(assert_all_called=False) as router:
+        route = router.post(f"{SERVER}/api/live-runs/{SLUG}/end").respond(200, json={"status": "running"})
+        result = runner.invoke(cli.app, ["live", "end", "--url", SERVER])
+    assert result.exit_code == 1 and "COSMOS_RUN_KEY is not a run key" in result.stderr
+    assert not route.called
+    assert KEY not in result.output and "k" * 32 not in result.output
+
+
+def test_live_end_names_a_network_error_by_its_class_only(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COSMOS_LIVE_RUN", SLUG)
+    monkeypatch.setenv("COSMOS_RUN_KEY", KEY)
+    with respx.mock() as router:
+        router.post(f"{SERVER}/api/live-runs/{SLUG}/end").mock(
+            side_effect=httpx.LocalProtocolError(f"Illegal header value b'Bearer {KEY}'")
+        )
+        result = runner.invoke(cli.app, ["live", "end", "--url", SERVER])
+    assert result.exit_code == 1 and "cannot reach https://cosmos.test: LocalProtocolError" in result.stderr
+    assert "k" * 32 not in result.output
+
+
 # --- upload continues a live run ------------------------------------------------------------------
 
 
