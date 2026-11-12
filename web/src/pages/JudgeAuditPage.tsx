@@ -1,23 +1,25 @@
 // A judge audit (spec 12 §12.3; design: docs/specs/12-l2-review-ux.md, Flow D): `/p/:project/review/:audit` is
 // the audit's page (the question, start or continue labelling, the results, and the caller's labels against
-// the judge's once they stop or finish); `/p/:project/review/:audit/:item` is one item in the blind frame.
+// the judge's once they stop or finish); `/p/:project/review/:audit/:item` is one item in the blind frame, in
+// the review layout (spec 17 §2.12: no sidebar, no side panel, no agents; this page draws its own header).
 //
 // The blind frame is the sample page's transcript (TranscriptTab, `blind`), read through the item's own
 // endpoints (`blindReader`): no title, crumbs or sample id (the route has the item's number), no scenario,
 // condition, factor chips, Variant panel, scores, outcome strip, health, comments or highlights. Author chips
 // stay: who wrote a post is evidence. 11.2's factor chips live in the sample page's header (SampleHeader and
 // OutcomeStrip), which this frame never renders.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, blindReader, type JudgeAudit, type JudgeAuditItem, type JudgeAuditResults, type JudgeAuditReveal, type JudgeLabel } from "../api";
+import { BrandMark } from "../components/BrandMark";
 import { ScopedLink } from "../components/ScopedLink";
 import { useShortcuts } from "../components/Shortcuts";
-import { Async, ErrorBox } from "../components/States";
+import { Async, ErrorBox, Loading } from "../components/States";
 import { Badge, Button, ButtonLink, Callout, COLUMNS_QUERY, EmptyState, Kbd, OverflowMenu, PageHeader, Panel, useMediaQuery, usePhone } from "../components/ui";
 import { ReaderContext, useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { plural } from "../lib/format";
 import { auditLine, formatKappa, itemReady, LABELS, labelName } from "../lib/judgeAudits";
-import { projectPath } from "../lib/projects";
+import { projectPath, runsPath } from "../lib/projects";
 import { countLabel } from "../lib/results";
 import { ItemNotFound } from "./NotFound";
 import { TranscriptTab, type BlindFrame } from "./sample/TranscriptTab";
@@ -36,7 +38,7 @@ export function JudgeAuditPage() {
   if (audit.error instanceof ApiError && audit.error.status === 404) {
     return (
       <div className="page page-reading">
-        <ItemNotFound title="Judge audit not found." />
+        <ItemNotFound title="Judge audit not found" />
       </div>
     );
   }
@@ -46,7 +48,7 @@ export function JudgeAuditPage() {
         {(data) => (
           <>
             <PageHeader
-              crumbs={[{ label: projectName, to: projectPath(project) }, { label: "Runs", to: projectPath(project) }, { label: <span className="crumb-run">{data.run}</span>, to: `/runs/${data.run}?tab=results&measure=${encodeURIComponent(data.field)}` }, { label: "Judge audit" }]}
+              crumbs={[{ label: projectName, to: projectPath(project) }, { label: "Runs", to: runsPath(project) }, { label: <span className="crumb-run">{data.run}</span>, to: `/runs/${data.run}?tab=results&measure=${encodeURIComponent(data.field)}` }, { label: "Judge audit" }]}
               title="Judge audit"
               badges={
                 <Badge variant="outline" className="mono">
@@ -71,13 +73,15 @@ export function JudgeAuditPage() {
               </p>
             </Panel>
             {data.labelled === data.total ? (
-              <EmptyState icon="check" title="You've labelled every item in this audit." action={
+              <EmptyState
+                drawing="done"
+                title="Every item labelled"
+                action={
                   <Button size="sm" variant="secondary" onClick={() => document.getElementById("audit-results")?.scrollIntoView({ block: "start" })}>
                     See results
                   </Button>
-                }>
-                Your labels against the judge&apos;s are below.
-              </EmptyState>
+                }
+              />
             ) : null}
             <Results audit={data} />
             {reveal.data?.items.length ? <Reveal audit={data} reveal={reveal.data} /> : reveal.error ? <ErrorBox error={reveal.error} onRetry={reveal.reload} title="Couldn't load your labels." /> : null}
@@ -243,27 +247,51 @@ export function JudgeAuditItemPage() {
   useDocumentTitle("Judge audit item");
   const state = useAsync(() => api.judgeAuditItem(id, position), [id, position]);
   const reader = useMemo(() => blindReader(id, position), [id, position]);
-  if (state.error instanceof ApiError && state.error.status === 404) {
+  const navigate = useNavigate();
+  const back = reviewPath(project, id);
+  const stop = useCallback(() => navigate(back), [navigate, back]);
+  const data = state.data;
+  if (data && !state.error) {
     return (
-      <div className="page page-reading">
-        <ItemNotFound title="Item not found." />
-      </div>
+      <ReaderContext.Provider value={reader}>
+        <Frame key={`${id}/${data.item.position}`} project={project} data={data} ready={itemReady(state.loading, position, data.item.position)} stop={stop} />
+      </ReaderContext.Provider>
     );
   }
+  const missing = state.error instanceof ApiError && state.error.status === 404;
   return (
-    <div className="page sample-page blind-page">
-      <Async state={state} rows={8}>
-        {(data) => (
-          <ReaderContext.Provider value={reader}>
-            <Frame key={`${id}/${data.item.position}`} project={project} data={data} ready={itemReady(state.loading, position, data.item.position)} />
-          </ReaderContext.Provider>
-        )}
-      </Async>
-    </div>
+    <>
+      <ItemHead project={project} stop={stop} />
+      <div className={missing ? "page page-reading" : "page sample-page blind-page"}>
+        {missing ? <ItemNotFound title="Item not found" /> : state.error ? <ErrorBox error={state.error} onRetry={state.reload} /> : <Loading rows={8} />}
+      </div>
+    </>
   );
 }
 
-function Frame({ project, data, ready }: { project: string; data: JudgeAuditItem; ready: boolean }) {
+/** The review layout's header (spec 17 §2.12): the brand mark, `Judge audit · item {i} of {N}` once the item
+ * has loaded, `Stop`, and on phones the ⋯ with Skip and Stop. */
+function ItemHead({ project, stop, step, total, more }: { project: string; stop: () => void; step?: number; total?: number; more?: ReactNode }) {
+  return (
+    <header className="audit-item-head">
+      <Link to={projectPath(project)} className="brand" aria-label="cosmos home">
+        <BrandMark />
+      </Link>
+      <span className="audit-item-title num">
+        <span className="audit-item-name">Judge audit</span>
+        {step !== undefined && total !== undefined ? <span className="audit-item-step"> · item {Math.min(step, total)} of {total}</span> : null}
+      </span>
+      <div className="audit-item-end">
+        <Button size="sm" variant="secondary" onClick={stop}>
+          Stop
+        </Button>
+        {more}
+      </div>
+    </header>
+  );
+}
+
+function Frame({ project, data, ready, stop }: { project: string; data: JudgeAuditItem; ready: boolean; stop: () => void }) {
   const navigate = useNavigate();
   const wide = useMediaQuery(COLUMNS_QUERY);
   const phone = usePhone();
@@ -297,7 +325,6 @@ function Frame({ project, data, ready }: { project: string; data: JudgeAuditItem
     if (!ready) return;
     void api.judgeAuditNext(audit.id, item.position).then((res) => navigate(res.item && res.item.position !== item.position ? reviewPath(project, audit.id, res.item.position) : back));
   }, [ready, audit.id, item.position, navigate, project, back]);
-  const stop = useCallback(() => navigate(back), [navigate, back]);
   useShortcuts({ "tab.1": () => label("yes"), "tab.2": () => label("no"), "tab.3": () => label("cant_tell"), "sample.next": skip });
   useEffect(() => {
     started.current = Date.now();
@@ -346,22 +373,12 @@ function Frame({ project, data, ready }: { project: string; data: JudgeAuditItem
   const blind: BlindFrame = useMemo(() => ({ aside: question }), [question]);
   return (
     <>
-      <PageHeader
-        className="blind-head"
-        title={
-          <span className="num">
-            Judge audit · item {Math.min(step, audit.total)} of {audit.total}
-          </span>
-        }
-        meta={[<span key="blind">Blind: the sample&apos;s name, condition, scores and notes are hidden until you stop.</span>]}
-        actions={
-          phone ? undefined : (
-            <Button size="sm" variant="secondary" onClick={stop}>
-              Stop
-            </Button>
-          )
-        }
-        overflow={
+      <ItemHead
+        project={project}
+        stop={stop}
+        step={step}
+        total={audit.total}
+        more={
           phone ? (
             <OverflowMenu
               label="More audit actions"
@@ -373,13 +390,15 @@ function Frame({ project, data, ready }: { project: string; data: JudgeAuditItem
           ) : undefined
         }
       />
-      {done ? (
-        <Callout tone="info" role="status" className="blind-done">
-          You have labelled this item. <ScopedLink to={back}>Back to the audit</ScopedLink>
-        </Callout>
-      ) : null}
-      <TranscriptTab sample={data.sample} blind={blind} />
-      {!wide ? question : null}
+      <div className="page sample-page blind-page">
+        {done ? (
+          <Callout tone="info" role="status" className="blind-done">
+            You have labelled this item. <ScopedLink to={back}>Back to the audit</ScopedLink>
+          </Callout>
+        ) : null}
+        <TranscriptTab sample={data.sample} blind={blind} />
+        {!wide ? question : null}
+      </div>
     </>
   );
 }

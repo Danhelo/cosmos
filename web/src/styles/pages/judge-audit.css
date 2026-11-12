@@ -1,5 +1,6 @@
 /* Judge audits (spec 12 §12.3): the audit page, and the blind frame's question beside the transcript (over
-   1100px) or in a bar that floats at the bottom of the screen (narrower). */
+   1100px) or in a bar that floats at the bottom of the screen (narrower). The item page is in the review
+   layout (spec 17 §2.12) and draws its own header, as blind review does. */
 @layer pages {
 .judge-audit-page {
   display: flex;
@@ -54,10 +55,38 @@
   gap: var(--s-4) var(--s-6);
 }
 
-/* the blind frame */
-.blind-head .page-title {
-  font-size: var(--text-20);
+/* the blind frame's header: the brand mark, the item's progress and Stop, a hairline under it; its ends line up
+   with the page's content under it (.page: --w-wide, centred, --s-20 at the sides) */
+.audit-item-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-16);
+  padding: var(--s-16) max(var(--s-20), calc((100% - var(--w-wide)) / 2 + var(--s-20)));
+  border-bottom: 1px solid var(--border);
 }
+.audit-item-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--fg-2);
+}
+.audit-item-name {
+  color: var(--fg);
+  font-weight: 600;
+}
+.audit-item-end {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  margin-left: auto;
+}
+@media (width <= 720px) {
+  .audit-item-head {
+    gap: var(--s-12);
+    padding: var(--s-12) var(--s-16);
+  }
+}
+
+/* the blind frame */
 .blind-done {
   margin: 0 0 var(--s-12);
 }
@@ -81,14 +110,26 @@
 .audit-target {
   color: var(--fg);
 }
+/* the three answers, like blind review's (spec 17 §2.9): 48px, the label at the left and its key at the right */
 .audit-ask-buttons {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--s-6);
+  gap: var(--s-8);
+}
+/* beside the transcript the column is narrow: the three answers stack */
+.audit-ask-side .audit-ask-buttons {
+  grid-template-columns: minmax(0, 1fr);
 }
 .audit-ask-buttons .btn {
-  justify-content: center;
+  justify-content: space-between;
   gap: var(--s-6);
+  height: var(--s-48);
+  padding: 0 var(--s-12);
+  border-radius: var(--r-6);
+  background: var(--surface);
+  border-color: var(--border-strong);
+  font-size: var(--text-16);
+  font-weight: 500;
 }
 .audit-ask-more {
   display: flex;
@@ -113,12 +154,9 @@
     gap: var(--s-6);
     padding: var(--s-8);
   }
-  .audit-ask-buttons {
-    grid-template-columns: minmax(0, 1fr);
-  }
   html:has(.audit-ask-footer) {
-    scroll-padding-bottom: calc(3 * var(--h-touch) + 160px);
-    --toast-lift: calc(3 * var(--h-touch) + 140px);
+    scroll-padding-bottom: calc(var(--s-48) + 160px);
+    --toast-lift: calc(var(--s-48) + 140px);
   }
 }
 @media (hover: none) {
