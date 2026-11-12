@@ -30,6 +30,20 @@ describe("createKeyReader", () => {
     expect(read(["g", "s"])).toEqual([null, "go.search"]);
     expect(read(["g", "i"])).toEqual([null, "go.interventions"]);
   });
+  it("reads g h as Home, and lists it in the overlay's Go to group", () => {
+    expect(read(["g", "h"])).toEqual([null, "go.home"]);
+    expect(read(["g", "h"], 2000)).toEqual([null, "highlight"]);
+    expect(SHORTCUTS.find((s) => s.action === "go.home")).toMatchObject({ keys: ["g h"], label: "Go to Home", group: "Go to" });
+    expect(SHARED_ACTIONS.has("go.home")).toBe(false);
+  });
+  it("leaves the palette's and the panel's chords to the palette: a modified K or J reads as nothing", () => {
+    const reader = createKeyReader();
+    expect(reader({ key: "k", metaKey: true }, 0)).toBeNull();
+    expect(reader({ key: "k", ctrlKey: true }, 10)).toBeNull();
+    expect(reader({ key: "j", metaKey: true }, 20)).toBeNull();
+    expect(SHORTCUTS.filter((s) => s.group === "Go to").map((s) => s.keys[0])).toEqual(["⌘K", "/", "⌘J", "g h", "g r", "g s", "g i"]);
+    expect(SHORTCUTS.find((s) => s.action === "search")!.label).toBe("Search: the page's search box, else the palette");
+  });
   it("forgets a g after the timeout, and reads a second key that completes no sequence on its own", () => {
     expect(read(["g", "r"], 2000)).toEqual([null, null]);
     expect(read(["g", "s"], 2000)).toEqual([null, "share"]);
