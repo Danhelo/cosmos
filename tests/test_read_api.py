@@ -7,6 +7,7 @@ state they change.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from collections.abc import Iterator
@@ -17,7 +18,8 @@ from pathlib import Path
 import pytest
 from conftest import _truncate, dev_login, upload
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
+from support import images
 
 from cosmos.api.app import create_app
 from cosmos.api.runs import REPORT_CSP
@@ -422,6 +424,49 @@ def test_files(world: World):
     assert (
         world.vera.get(f"/api/runs/{world.report}/files/../{world.rollback}/results.json").status_code == 404
     )
+
+
+def _send(client: TestClient, files: dict[str, bytes]) -> str:
+    """Upload `files` as a run of their own (announce, PUT, finish); its slug."""
+    entries = [{"path": p, "sha256": hashlib.sha256(d).hexdigest(), "size": len(d)} for p, d in files.items()]
+    created = client.post("/api/uploads", json={"manifest": {"name": "images"}, "files": entries})
+    assert created.status_code == 201, created.text
+    slug = created.json()["run_slug"]
+    for data in files.values():
+        if (digest := hashlib.sha256(data).hexdigest()) in created.json()["missing"]:
+            assert client.put(f"/api/uploads/{slug}/blobs/{digest}", content=data).status_code == 204
+    assert client.post(f"/api/uploads/{slug}/finish").status_code == 200
+    return slug
+
+
+def test_files_images_and_markdown(world: World, engine: Engine):
+    """Images are served as their bytes' type, never the suffix's; Markdown as plain text (spec 16 §4.2)."""
+    jpeg = images.jpeg()
+    files = {
+        "figures/a.png": images.png(),
+        "b.jpeg": jpeg,
+        "writeup.md": b"# Write-up\n\n<script>x</script>\n",
+    }
+    slug = _send(world.uli, files)
+    try:
+        png = world.vera.get(f"/api/runs/{slug}/files/figures/a.png")
+        assert png.status_code == 200 and png.content == files["figures/a.png"]
+        assert png.headers["content-type"] == "image/png"
+        assert png.headers["content-disposition"] == 'inline; filename="a.png"'
+        assert png.headers["cache-control"] == "private, max-age=86400"
+        assert png.headers["cross-origin-resource-policy"] == "same-origin"
+        assert png.headers["x-content-type-options"] == "nosniff"
+        photo = world.vera.get(f"/api/runs/{slug}/files/b.jpeg")
+        assert photo.headers["content-type"] == "image/jpeg" and photo.content == jpeg
+
+        markdown = world.vera.get(f"/api/runs/{slug}/files/writeup.md")
+        assert markdown.status_code == 200 and markdown.content == files["writeup.md"]
+        assert markdown.headers["content-type"] == "text/plain; charset=utf-8"
+        assert markdown.headers["content-disposition"] == 'inline; filename="writeup.md"'
+        assert markdown.headers["x-content-type-options"] == "nosniff"
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM runs WHERE slug = :slug"), {"slug": slug})
 
 
 # --- samples --------------------------------------------------------------------------------

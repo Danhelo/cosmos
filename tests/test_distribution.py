@@ -135,6 +135,22 @@ def test_cli_works_without_the_server_modules(tmp_path: Path) -> None:
     assert "doctor" in text and "Server commands" in text
 
 
+def test_file_types_and_images_import_without_the_server_modules() -> None:
+    """The CLI validates images before it uploads (docs/specs/16-reports.md, 4.1): `cosmos.filetypes` and
+    `cosmos.images` are standard library only."""
+    code = (
+        "import sys\n"
+        f"for name in {BLOCKED!r}:\n"
+        "    sys.modules[name] = None\n"
+        "from cosmos import filetypes, images, scan\n"
+        "assert '.png' in filetypes.UPLOAD_SUFFIXES and images.sniff(images.PNG_SIGNATURE) == 'png'\n"
+    )
+    imported = subprocess.run(
+        [sys.executable, "-c", code], check=False, capture_output=True, text=True, timeout=60
+    )
+    assert imported.returncode == 0, imported.stderr
+
+
 def test_the_agent_bridge_works_without_the_server_modules(tmp_path: Path) -> None:
     """`cosmos agent run` (docs/specs/05-agents.md) is a client command: the bridge, its ACP client and the
     templates import no server module, so it runs from the CLI-only install."""

@@ -398,7 +398,7 @@ def test_healthz_and_security_headers(client: TestClient):
         "min_cli": MIN_CLI_VERSION,
         "uploads": list(filetypes.UPLOAD_SUFFIXES),
     }
-    assert filetypes.UPLOAD_SUFFIXES == (".eval", ".json", ".html")
+    assert filetypes.UPLOAD_SUFFIXES == (".eval", ".json", ".html", ".png", ".jpg", ".jpeg", ".webp", ".md")
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["referrer-policy"] == "same-origin"
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]

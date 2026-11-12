@@ -7,11 +7,14 @@ import json
 import zipfile
 
 import pytest
+from support import images
 
 from cosmos import scan
 from cosmos.scan import MEMBER_NAME, Hit, scan_all, scan_file, scan_text, secret_like_name
 
 KEY = "0123456789abcdefABCDEF0123456789"
+FRAME_TOKEN = "cosf_AAAAAQAAAAIAAAAAAAAAAGlnZ0A." + "Mac0" * 5 + "_-"
+"""A frame token's shape (spec 16 §4.2): base64url payload, a dot, a 22-character MAC. Not a real one."""
 
 
 @pytest.mark.parametrize(
@@ -32,6 +35,7 @@ KEY = "0123456789abcdefABCDEF0123456789"
         ("COSMOS_TOKEN=cos_up_eyJyIjoiYWJjZCIsInJlcG8iOjF9.Zm9vYmFyYmF6cXV4", "cos_"),
         ("Authorization: Bearer cosa_ab12cd34_" + "x7" * 16, "cosa_"),
         ("signed with cosw_" + "q4" * 20, "cosw_"),
+        ("/api/frames/" + FRAME_TOKEN + "/report.html", "cosf_"),
     ],
 )
 def test_finds_each_pattern(text: str, label: str) -> None:
@@ -49,6 +53,7 @@ ESCAPED_SECRETS = [
     ("cor_" + "9z" * 20, "cor_"),
     ("cos_abcd1234_0123456789abcdefghijklmnopqrstuv", "cos_"),
     ("cos_up_eyJyIjoiYWJjZCIsInJlcG8iOjF9.Zm9vYmFyYmF6cXV4", "cos_"),
+    (FRAME_TOKEN, "cosf_"),
 ]
 
 
@@ -94,6 +99,8 @@ def test_finds_secrets_in_json(secret: str, label: str, before: str, ascii_only:
         "\\nask-ant-x and the\\ntask-0123456789abcdefABCDEF0123456789",  # a word after an escape
         "cosa_ab12cd34",  # an agent token's prefix alone, as the Agents page lists it
         "mycosa_ab12cd34_" + "x7" * 16,  # 'cosa_' inside a word
+        "cosf_short.mac",  # too short for a frame token
+        "xcosf_AAAAAQAAAAIAAAAAAAAAAGlnZ0A." + "Mac0" * 5 + "_-",  # 'cosf_' inside a word
         "",
     ],
 )
@@ -174,3 +181,69 @@ def test_stream_labels_reads_in_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
     assert scan.stream_labels(io.BytesIO(data)) == {"sk-ant-", "hf_"}
     assert scan.labels_in(data) == {"sk-ant-", "hf_"}
     assert scan.stream_labels(io.BytesIO(b"nothing here " * 10)) == set()
+
+
+# --- images (spec 16 §4.1): raw bytes, and the decompressed text of PNG metadata --------------------
+
+
+def _image_with(where: str, secret: bytes) -> bytes:
+    if where == "tEXt":
+        return images.png(extra=((b"tEXt", b"Comment\x00" + secret),))
+    if where == "zTXt":
+        return images.png(extra=(images.ztxt(b"Comment", secret),))
+    if where == "iTXt":
+        return images.png(extra=(images.itxt(b"XML:com.adobe.xmp", secret),))
+    exif = b"Exif\x00\x00" + secret  # an APP1 segment before the comment
+    return images.jpeg().replace(
+        b"\xff\xfe", b"\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif + b"\xff\xfe"
+    )
+
+
+@pytest.mark.parametrize("where", ["tEXt", "zTXt", "iTXt", "APP1"])
+def test_a_key_in_image_metadata_is_found(tmp_path, where: str) -> None:
+    secret = f"sk-ant-api03-{KEY}".encode()
+    data = _image_with(where, secret)
+    assert secret not in data or where in ("tEXt", "APP1")  # compressed: not in the raw bytes
+    path = tmp_path / ("a.jpg" if where == "APP1" else "a.png")
+    path.write_bytes(data)
+    assert scan_file(path) == Hit("sk-ant-")
+    assert scan_all(io.BytesIO(data)) == [Hit("sk-ant-")]
+
+
+def test_an_image_is_scanned_as_an_image_even_when_it_reads_as_a_zip(tmp_path) -> None:
+    """A PNG+zip polyglot is scanned on upload (`scan_file`) as an image: its PNG text too, not only the zip."""
+    archive = _zip({"a.json": "{}"}).getvalue()
+    data = images.png(extra=(images.ztxt(b"k", f"hf_{KEY}".encode()),), trailing=archive)
+    path = tmp_path / "a.png"
+    path.write_bytes(data)
+    assert zipfile.is_zipfile(path)
+    assert scan_file(path) == Hit("hf_")
+
+
+def test_a_log_that_starts_as_an_image_is_still_read_as_a_zip(tmp_path) -> None:
+    """A zip behind an image's signature is still a zip: its deflated members are scanned and bounded, so a
+    `.eval` that starts with a PNG cannot carry a key or a zip bomb past the scan."""
+    archive = _zip({"samples/1_epoch_1.json": json.dumps({"output": f"sk-ant-api03-{KEY}"})}).getvalue()
+    assert b"sk-ant-" not in archive
+    path = tmp_path / "a.eval"
+    path.write_bytes(images.png() + archive)
+    assert zipfile.is_zipfile(path)
+    assert scan_file(path) == Hit("sk-ant-", "samples/1_epoch_1.json")
+    with pytest.raises(scan.TooLarge):
+        scan_file(path, max_unzipped=10)
+
+
+def test_metadata_text_past_8_mb_is_too_large(tmp_path) -> None:
+    nine = tuple(images.ztxt(b"k", b"a" * (1024 * 1024)) for _ in range(9))
+    path = tmp_path / "a.png"
+    path.write_bytes(images.png(extra=nine))
+    with pytest.raises(scan.MetadataTooLarge, match="metadata text expands to more than 8 MB"):
+        scan_file(path)
+    with pytest.raises(scan.TooLarge):
+        scan_all(io.BytesIO(path.read_bytes()))
+
+
+def test_pixels_are_not_text(tmp_path) -> None:
+    path = tmp_path / "a.png"
+    path.write_bytes(images.png(40, 4))
+    assert scan_file(path) is None and scan_all(io.BytesIO(path.read_bytes())) == []
