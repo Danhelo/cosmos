@@ -321,7 +321,7 @@ def test_comment_ranges_migration_round_trip(engine: Engine, pg_url: str):
                     {"type": target_type, "id": target_id},
                 )
 
-        migrations.upgrade(url)
+        migrations.upgrade(url, "0014")
         assert targets() == ["run", "sample", "branch", "message", "range"]
         add("range", "1:branch-0:2-4")
         add("message", "1:branch-0:3")
@@ -330,7 +330,7 @@ def test_comment_ranges_migration_round_trip(engine: Engine, pg_url: str):
         with scratch.connect() as conn:
             left = conn.execute(text("SELECT target_type::text, target_id FROM comments")).all()
         assert [tuple(row) for row in left] == [("message", "1:branch-0:3")]
-        migrations.upgrade(url)
+        migrations.upgrade(url, "0014")
         assert targets()[-1] == "range"
 
 
@@ -432,3 +432,166 @@ def test_highlight_message_author_migration_fills_existing_highlights(engine: En
                 text("SELECT column_name FROM information_schema.columns WHERE table_name = 'highlights'")
             ).scalars()
             assert "message_author" not in set(columns)
+
+
+def test_redesign_migrations_round_trip(engine: Engine, pg_url: str):
+    """0024 to 0031 (docs/specs 14 to 17): the downgrade to 0023 deletes what is on the new targets, kinds
+    and statuses, keeps the rest and takes the tables, columns and enum values away; the upgrade after it
+    matches the models again."""
+    tables = {
+        "project_visits",
+        "thread_states",
+        "thread_marks",
+        "live_streams",
+        "live_events",
+        "agent_steps",
+        "asks",
+        "report_docs",
+        "pages",
+        "study_reveals",
+    }
+    new_targets = ("study", "claim", "ask", "block")
+    old_targets = ["run", "sample", "branch", "message", "range"]
+    with scratch_database(engine, pg_url, "cosmos_migration_0031") as scratch:
+        url = scratch.url.render_as_string(hide_password=False)
+
+        def enum(name: str) -> list[str]:
+            with scratch.connect() as conn:
+                return list(conn.execute(text(f"SELECT unnest(enum_range(NULL::{name}))::text")).scalars())
+
+        def found() -> set[str]:
+            with scratch.connect() as conn:
+                query = text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+                return set(conn.execute(query).scalars()) & tables
+
+        migrations.upgrade(url)
+        assert found() == tables
+        assert enum("comment_target") == [*old_targets, *new_targets]
+        assert enum("mention_status")[-1] == "stopped"
+        assert enum("file_kind")[-2:] == ["image", "markdown"]
+        with scratch.begin() as conn:
+
+            def one(sql: str, **params: object) -> int:
+                return conn.execute(text(sql + " RETURNING id"), params).scalar()
+
+            user = one("INSERT INTO users (login) VALUES ('ada')")
+            agent = one(
+                "INSERT INTO agents (project_id, handle, display_name, owner_id, runner) "
+                "VALUES (1, 'codex-ada', 'Codex', :u, 'bridge')",
+                u=user,
+            )
+            run = one("INSERT INTO runs (slug, project_id) VALUES ('run00001', 1)")
+            study = one("INSERT INTO studies (slug, project_id, external_id) VALUES ('st000001', 1, 'x')")
+            ask = one(
+                "INSERT INTO asks (project_id, user_id, agent_id, context_type, context_id, context_url, "
+                "moved_target_type, moved_target_id) VALUES (1, :u, :a, 'block', 'page:1#p-x', '/pages/1', "
+                "'block', 'page:1#p-x')",
+                u=user,
+                a=agent,
+            )
+            for target in [*old_targets, *new_targets]:
+                comment = one(
+                    "INSERT INTO comments (project_id, target_type, target_id, body, author_id, study_id, "
+                    "ask_id) VALUES (1, :t, 'x', 'text', :u, :s, :ask)",
+                    t=target,
+                    u=user,
+                    s=study if target in ("study", "claim") else None,
+                    ask=ask if target == "ask" else None,
+                )
+                mention = one(
+                    "INSERT INTO mentions (project_id, comment_id, agent_id, status) "
+                    "VALUES (1, :c, :a, 'stopped')",
+                    c=comment,
+                    a=agent,
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO agent_steps (mention_id, idx, key, kind, source, label, status) "
+                        "VALUES (:m, 1, 'k', 'read', 'cosmos', 'Read', 'done')"
+                    ),
+                    {"m": mention},
+                )
+                if target != "range":
+                    conn.execute(
+                        text(
+                            "INSERT INTO tags (project_id, run_id, target_type, target_id, tag, author_id) "
+                            "VALUES (1, :r, :t, 'x', 'odd', :u)"
+                        ),
+                        {"r": run, "t": target, "u": user},
+                    )
+                for table, extra in (("thread_states", "status"), ("thread_marks", "action")):
+                    conn.execute(
+                        text(
+                            f"INSERT INTO {table} (project_id, target_type, target_id, {extra}) "
+                            "VALUES (1, :t, 'x', 'resolved')"
+                        ),
+                        {"t": target},
+                    )
+            page = one(
+                "INSERT INTO pages (project_id, study_id, title, body, author_agent_id) "
+                "VALUES (1, :s, 'Notes', 'Body', :a)",
+                s=study,
+                a=agent,
+            )
+            for key, run_id, page_id in (("run:run00001:a.md", run, None), ("page:1", None, page)):
+                conn.execute(
+                    text(
+                        "INSERT INTO report_docs (doc_key, project_id, run_id, page_id, source_sha256, "
+                        "study_version, data) VALUES (:k, 1, :r, :p, 'sha', 'none', '{}')"
+                    ),
+                    {"k": key, "r": run_id, "p": page_id},
+                )
+            conn.execute(
+                text(
+                    "INSERT INTO blobs (sha256, size, image_type, image_width, image_height) "
+                    "VALUES ('b1', 1, 'png', 2, 3), ('b2', 1, NULL, NULL, NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO run_files (run_id, path, sha256, kind) "
+                    "VALUES (:r, 'fig.png', 'b1', 'image'), (:r, 'a.eval', 'b2', 'eval')"
+                ),
+                {"r": run},
+            )
+            conn.execute(
+                text("INSERT INTO study_reveals (study_id, user_id, via) VALUES (:s, :u, 'chose')"),
+                {"s": study, "u": user},
+            )
+            conn.execute(
+                text("INSERT INTO project_visits (user_id, project_id, seen_at) VALUES (:u, 1, now())"),
+                {"u": user},
+            )
+            stream = one("INSERT INTO live_streams (kind, key, project_id) VALUES ('agent', 'm1', 1)")
+            conn.execute(
+                text("INSERT INTO live_events (stream_id, seq, data) VALUES (:s, 1, '{}')"), {"s": stream}
+            )
+
+        migrations.downgrade(url, "0023")
+        assert found() == set()
+        assert enum("comment_target") == old_targets
+        assert enum("mention_status")[-1] == "expired"
+        assert enum("file_kind")[-1] == "other"
+        with scratch.connect() as conn:
+            comments = conn.execute(text("SELECT target_type::text FROM comments ORDER BY id")).scalars()
+            assert list(comments) == old_targets
+            tagged = conn.execute(text("SELECT target_type::text FROM tags ORDER BY id")).scalars()
+            assert list(tagged) == ["run", "sample", "branch", "message"]
+            statuses = conn.execute(text("SELECT DISTINCT status::text FROM mentions")).scalars()
+            assert list(statuses) == ["failed"]
+            files = conn.execute(text("SELECT path FROM run_files")).scalars()
+            assert list(files) == ["a.eval"]
+            types = conn.execute(
+                text(
+                    "SELECT typname FROM pg_type WHERE typname IN ('thread_status', 'thread_mark', "
+                    "'agent_step_kind', 'agent_step_source', 'agent_step_status', 'ask_context') "
+                    "OR typname LIKE '%\\_old'"
+                )
+            ).scalars()
+            assert list(types) == []
+
+        migrations.upgrade(url)
+        assert found() == tables
+        assert enum("comment_target") == [*old_targets, *new_targets]
+        with scratch.connect() as conn:
+            assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
