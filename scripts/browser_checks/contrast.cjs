@@ -13,7 +13,8 @@
 // Every failure is a problem, whoever owns it (CONTRAST_GATE, default "all": A, B, C and a rule no list names;
 // a comma-separated list such as "A" narrows it, one owned by B and C together is gated by either), and so is
 // a page or part of the list that cannot be audited (it does not load or open, or the tour has no such page),
-// so coverage cannot shrink unseen.
+// so coverage cannot shrink unseen. In the dark configurations it also checks the sky's budget (skyBudget, spec
+// 19 §2.3), which is what makes auditing text against the solid --bg right; a failure there is owned by A.
 // kit.cjs runs the same audit on /dev/kit, where every failure is a problem.
 //
 // Without a server, against a mock build (`npm run build:mock`):
@@ -25,7 +26,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { REPO, mockDist, serve } = require("./mock.cjs");
-const { followSystemTheme } = require("./theme.cjs");
+const { checkContext } = require("./theme.cjs");
 
 const STYLES = path.join(REPO, "web", "src", "styles");
 
@@ -232,7 +233,7 @@ const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 
 const OWNERS = { A: "tokens and kit", B: "shell, lists, run, settings, admin, account", C: "reading" };
 const OWNED = {
-  A: ["tokens.css", "base.css", "index.css", "ui/", "pages/dev-kit.css"],
+  A: ["tokens.css", "base.css", "index.css", "motion.css", "ui/", "pages/dev-kit.css"],
   B: ["shell.css", ...["home", "runs", "run", "run-compare", "interventions", "search", "inbox", "settings", "admin", "account", "setup", "guide"].map((p) => `pages/${p}.css`)],
   C: [...["sample", "transcript", "diff", "branches", "timeline", "exposure", "highlights", "share", "comments", "judge-audit"].map((p) => `pages/${p}.css`), "vendor/"],
 };
@@ -903,6 +904,82 @@ function summarise(dir, configs) {
   fs.writeFileSync(path.join(dir, "contrast-summary.txt"), out.join("\n"));
 }
 
+// ------------------------------------------------------------------ the sky's budget (spec 19 §2.3)
+
+// Text over the sky is audited against the solid --bg (the sky is no ancestor of any text), which is right only
+// while the sky stays faint: every star of --sky-image at most 40 % alpha, every glow (an ellipse) at most 8 %
+// and never in the aurora's hue, and --fg-muted on --bg under the brightest glow still 4.5:1.
+const SKY = { star: 40, glow: 8, text: 4.5 };
+
+/** rgb(r g b / a%), rgb(r, g, b, a) and the like as { r, g, b, a } (a from 0 to 1), or null. */
+function rgbOf(text) {
+  const m = /rgba?\(([^)]*)\)/.exec(text || "");
+  if (!m) return null;
+  const [r, g, b, a] = m[1].split(/[\s,/]+/).filter(Boolean);
+  const alpha = a === undefined ? 1 : a.endsWith("%") ? parseFloat(a) / 100 : parseFloat(a);
+  const out = { r: parseFloat(r), g: parseFloat(g), b: parseFloat(b), a: alpha };
+  return Object.values(out).every(Number.isFinite) ? out : null;
+}
+
+/** WCAG contrast of two opaque colours. */
+function contrastOf(x, y) {
+  const lum = ({ r, g, b }) =>
+    [r, g, b].map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const [hi, lo] = [lum(x), lum(y)].sort((a, b) => b - a);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/**
+ * What breaks the sky's budget, as contrast failures owned by A (tokens): `sky` is the computed --sky-image of
+ * a dark theme, `colours` the computed --fg-muted, --bg and --aurora (rgb() strings). [] when it holds.
+ */
+function skyBudget(sky, colours) {
+  const out = [];
+  const fail = (ratio, need, text) => out.push({ kind: "sky", selector: "--sky-image", ratio, need, text, owner: "A", causes: [{ what: "token", file: "tokens.css", selector: "--sky-image" }] });
+  const [muted, bg, aurora] = [colours.fgMuted, colours.bg, colours.aurora].map(rgbOf);
+  if (!sky || sky.trim() === "none") return fail(0, "a sky", "no --sky-image in the dark theme"), out;
+  if (!muted || !bg || !aurora) return fail(0, "colours", `unreadable --fg-muted, --bg or --aurora: ${JSON.stringify(colours)}`), out;
+  let worst = contrastOf(muted, bg);
+  for (const layer of parts(sky)) {
+    const colour = rgbOf(layer);
+    const glow = /\bellipse\b/.test(layer);
+    if (!colour) {
+      fail(0, "an rgb() colour", `a layer whose colour cannot be read: ${layer.slice(0, 60)}`);
+      continue;
+    }
+    const pct = Math.round(colour.a * 1000) / 10;
+    if (pct > (glow ? SKY.glow : SKY.star)) fail(pct, `≤ ${glow ? SKY.glow : SKY.star}%`, `${glow ? "a glow" : "a star"} at ${pct}%: ${layer.slice(0, 60)}`);
+    if (!glow) continue;
+    if (colour.r === aurora.r && colour.g === aurora.g && colour.b === aurora.b) fail(pct, "not the aurora", `a glow in the aurora's hue: ${layer.slice(0, 60)}`);
+    const under = { r: colour.r * colour.a + bg.r * (1 - colour.a), g: colour.g * colour.a + bg.g * (1 - colour.a), b: colour.b * colour.a + bg.b * (1 - colour.a) };
+    worst = Math.min(worst, contrastOf(muted, under));
+  }
+  worst = Math.round(worst * 100) / 100;
+  if (worst + 0.005 < SKY.text) fail(worst, SKY.text, "--fg-muted on --bg under the brightest glow");
+  return out;
+}
+
+/** Reads the sky and the colours it is measured with on `page` and adds the budget to `report` (dark only). */
+async function auditSky(page, cfg, report) {
+  if (cfg.colorScheme !== "dark") return;
+  try {
+    const read = await page.evaluate(() => {
+      const probe = document.createElement("span");
+      document.body.append(probe);
+      const colour = (token) => {
+        probe.style.color = `var(${token})`;
+        return getComputedStyle(probe).color;
+      };
+      const out = { sky: getComputedStyle(document.documentElement).getPropertyValue("--sky-image"), fgMuted: colour("--fg-muted"), bg: colour("--bg"), aurora: colour("--aurora") };
+      probe.remove();
+      return out;
+    });
+    report.add("sky-budget", skyBudget(read.sky, read));
+  } catch (err) {
+    report.miss("sky-budget", err.message.split("\n")[0]);
+  }
+}
+
 const fits = (part, cfg) => !part.only || cfg.name.includes(part.only);
 
 /** Runs a part's steps. */
@@ -914,7 +991,6 @@ async function open(page, part, cfg) {
     else if (step.eval) await page.evaluate(step.eval);
     else if (step.wait) await page.locator(step.wait).first().waitFor({ timeout: 10000 });
   }
-  await page.waitForTimeout(250); // the opening animation
 }
 
 async function load(page, url, selector) {
@@ -949,7 +1025,7 @@ async function auditPages(page, cfg, pages, report) {
 /** The shared sample, signed out, in a context of the configuration's own. */
 async function auditShared(browser, cfg, url, report) {
   const { name, ...options } = cfg;
-  const context = await followSystemTheme(await browser.newContext(options));
+  const context = await checkContext(browser, options);
   try {
     const page = await context.newPage();
     try {
@@ -999,6 +1075,7 @@ async function run(page, cfg, ctx) {
     ctx.pages.map(([label, url, selector]) => [label, `${ctx.base}${url}`, selector]),
     report,
   );
+  await auditSky(page, cfg, report);
   const token = ctx.ids && ctx.ids.share && ctx.ids.share.sample && ctx.ids.share.sample.token;
   if (token) await auditShared(page.context().browser(), cfg, `${ctx.base}/s/${token}`, report);
   else report.miss("shared-sample", "the tour made no share link for the sample");
@@ -1042,6 +1119,18 @@ function selfTest() {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+  // the sky's budget: today's dark sky holds; a bright star, a strong glow, a teal glow and a glow that drowns
+  // the muted text are each caught
+  const colours = { fgMuted: "rgb(141, 151, 183)", bg: "rgb(7, 10, 20)", aurora: "rgb(111, 231, 221)" };
+  const star = (a) => `radial-gradient(circle at 6% 38%, rgb(236 239 250 / ${a}%) 0 1px, transparent 1.6px)`;
+  const glow = (rgb, a) => `radial-gradient(ellipse 55% 45% at 92% 4%, rgb(${rgb} / ${a}%), transparent 70%)`;
+  const sky = (...layers) => skyBudget(layers.join(", "), colours).map((f) => f.need);
+  expect(sky(star(40), glow("199 214 255", 6), glow("157 177 255", 6)).length === 0, `the dark sky breaks its own budget: ${sky(star(40), glow("199 214 255", 6)).join(", ")}`);
+  expect(sky(star(45)).join() === "≤ 40%", `a star at 45 % is not caught (${sky(star(45))})`);
+  expect(sky(glow("199 214 255", 10)).join() === "≤ 8%", `a glow at 10 % is not caught (${sky(glow("199 214 255", 10))})`);
+  expect(sky(glow("111 231 221", 6)).join() === "not the aurora", `a teal glow is not caught (${sky(glow("111 231 221", 6))})`);
+  expect(skyBudget(glow("236 239 250", 8), { ...colours, fgMuted: "rgb(80, 88, 112)" }).some((f) => f.need === SKY.text), "muted text under the brightest glow is not measured");
+  expect(skyBudget("none", colours).length === 1, "a dark theme without a sky passes");
   return wrong;
 }
 
@@ -1077,13 +1166,14 @@ async function main(argv) {
   try {
     for (const cfg of CONFIGS.filter((c) => names.includes(c.name))) {
       const { name, ...options } = cfg;
-      const context = await followSystemTheme(await browser.newContext(options));
+      const context = await checkContext(browser, options);
       const page = await context.newPage();
       page.on("pageerror", (err) => console.log(`  ${name}: page error: ${err.message}`));
       const report = new Report(name, gated);
       if (!only) absent(MOCK_PAGES.map(([label]) => label), report);
       const pages = MOCK_PAGES.filter(([label]) => !only || only.test(label)).map(([label, url, selector]) => [label, `${base}${url}`, selector]);
       await auditPages(page, cfg, pages, report);
+      if (!only || only.test("sky-budget")) await auditSky(page, cfg, report);
       if (!only || only.test("shared-sample")) await auditShared(browser, cfg, `${base}${MOCK_SHARED}`, report);
       await context.close();
       report.write(out);
@@ -1112,4 +1202,4 @@ if (require.main === module) {
   );
 }
 
-module.exports = { run, audit, lines, why, ownerOf, gate, gatedOwner, Report, summarise, selfTest, sourceIndex, PAGES, OPENED, MOCK_PAGES };
+module.exports = { run, audit, lines, why, ownerOf, gate, gatedOwner, Report, summarise, selfTest, sourceIndex, skyBudget, PAGES, MOCK_ONLY, OPENED, MOCK_PAGES };

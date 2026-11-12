@@ -6,7 +6,7 @@
 "use strict";
 
 const path = require("node:path");
-const { followSystemTheme } = require("./theme.cjs");
+const { checkContext } = require("./theme.cjs");
 
 /** On phones the transcript's first message starts within this many pixels of the top of the page (plan 7.2:
  * the auditor's scaffolding before it folds onto the messages it wrote, so the message itself is measured). */
@@ -89,7 +89,7 @@ async function roundTrip(page, { what, selector, open, trigger, problems, name, 
     const s = getComputedStyle(d);
     return `${s.borderTopLeftRadius} | ${s.boxShadow}`;
   });
-  if (shot) await page.screenshot({ path: shot });
+  if (shot) await page.screenshot({ animations: "disabled", path: shot });
   await page.keyboard.press("Escape");
   await page.locator(`${selector}[open]`).waitFor({ state: "detached", timeout: 10000 });
   if (trigger && !(await trigger.evaluate((el) => el === document.activeElement))) {
@@ -142,7 +142,7 @@ async function run(page, cfg, ctx) {
     // the shared page, as someone without an account sees it
     if (ids.share?.sample?.token) {
       const { name: _name, ...options } = cfg;
-      const context = await followSystemTheme(await page.context().browser().newContext(options));
+      const context = await checkContext(page.context().browser(), options);
       try {
         const shared = await context.newPage();
         await shared.goto(`${base}/s/${ids.share.sample.token}`);
@@ -249,7 +249,7 @@ async function run(page, cfg, ctx) {
     await sheet.locator(".rail-details .side-block").first().waitFor({ timeout: 10000 });
     const tabs = await sheet.locator(".rail-tabs [role=tab]").allInnerTexts();
     if (!tabs.some((t) => t.startsWith("Notes")) || !tabs.some((t) => t.startsWith("Details"))) problems.push(`reading@${name}: the sheet's tabs are ${tabs.join(", ")}`);
-    await page.screenshot({ path: path.join(out, `sample-sheet-details-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(out, `sample-sheet-details-${name}.png`) });
     await page.keyboard.press("Escape");
     await sheet.waitFor({ state: "detached", timeout: 10000 });
     // the toolbar stays under the top while the transcript scrolls
@@ -421,7 +421,7 @@ async function run(page, cfg, ctx) {
     await page.locator(".toolbar-options > summary").click();
     await page.locator(".toolbar-options-body .check").first().waitFor({ timeout: 10000 });
     if ((await sideways(page)) > 0) problems.push(`reading@${name}: the Options menu pushes the page sideways`);
-    await page.screenshot({ path: path.join(out, `transcript-options-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(out, `transcript-options-${name}.png`) });
     await page.keyboard.press("Escape");
   }
   await page.goto(`${base}/samples/${ids.swarmSample}?kind=agent&agent=react-2`);
@@ -437,7 +437,7 @@ async function run(page, cfg, ctx) {
   const pressed = chips.filter((c) => c.pressed === "true").map((c) => c.text);
   if (chips.length !== 3 || pressed.length !== 1 || !pressed[0].startsWith("react-2")) problems.push(`reading@${name}: the agent chips are ${JSON.stringify(chips)}`);
   if ((await sideways(page)) > 0) problems.push(`reading@${name}: the agent chips push the page sideways`);
-  await page.screenshot({ path: path.join(out, `transcript-agent-chips-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(out, `transcript-agent-chips-${name}.png`) });
   await agentLanes(page, cfg, { url: `${base}/samples/${ids.rollPlain}?tab=timeline`, out, problems });
 }
 
@@ -554,7 +554,7 @@ async function agentLanes(page, cfg, { url, out, problems }) {
       const shown = await page.locator(".lanes-picked .lanes-post-text").first().textContent().catch(() => "");
       if (!said || !shown || !shown.replace(/\s+/g, " ").startsWith(said.trim())) fail(`a post's dot opens ${JSON.stringify(shown)}, not its text`);
     } else fail("no post dots");
-    await page.screenshot({ path: path.join(out, `timeline-agents-${name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(out, `timeline-agents-${name}.png`), fullPage: true });
     // the List view: the same rows as on phones
     await page.locator(".agent-lanes .segmented button", { hasText: "List" }).click();
     await page.locator(".lanes-list .lanes-list-toggle").first().waitFor({ timeout: 5000 }).catch(() => fail("the List view shows no rows"));
@@ -562,7 +562,7 @@ async function agentLanes(page, cfg, { url, out, problems }) {
     if ((await sideways(page)) > 0) fail("the List view pushes the page sideways");
     return;
   }
-  await page.screenshot({ path: path.join(out, `timeline-agents-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(out, `timeline-agents-${name}.png`), fullPage: true });
 }
 
 module.exports = { run, agentLanes };
