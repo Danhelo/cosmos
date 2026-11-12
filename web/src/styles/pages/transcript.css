@@ -1075,6 +1075,9 @@ a.branch-node-link:hover {
 .msg-prov-body .event {
   padding: var(--s-4) 0;
 }
+.msg-prov-body .event-compact {
+  padding: var(--s-6) var(--s-12) var(--s-8);
+}
 /* quiet wakes: one muted 30px row in the text column */
 .event-quiet {
   display: flex;
