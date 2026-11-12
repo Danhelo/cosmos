@@ -161,7 +161,10 @@ export function Composer({
   const [error, setError] = useState<string>();
   // an error is about what was sent: it goes once the text or the destination changes
   useEffect(() => setError(undefined), [draftKey, destination.kind, destination.label]);
-  const [focused, setFocused] = useState(false);
+  // the foot (the hint's row) is keyed to focus anywhere in the composer, and stays while a draft is there:
+  // a press on Send blurs the textarea first, and the foot must not move Send before the click lands
+  const [within, setWithin] = useState(false);
+  const focused = within || body !== "";
   const [query, setQuery] = useState<MentionQuery | null>(null);
   const [active, setActive] = useState(0);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -267,7 +270,14 @@ export function Composer({
   const combobox = destination.mentions;
 
   return (
-    <form className={cx("composer", editing && "is-editing")} onSubmit={submit}>
+    <form
+      className={cx("composer", editing && "is-editing")}
+      onSubmit={submit}
+      onFocus={() => setWithin(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setWithin(false);
+      }}
+    >
       <div ref={boxRef} className={cx("composer-box", destination.frame)}>
         <label htmlFor={id} className="sr-only">
           {destination.label}
@@ -290,11 +300,7 @@ export function Composer({
             if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") onCaret(e);
           }}
           onClick={onCaret}
-          onFocus={() => setFocused(true)}
-          onBlur={() => {
-            setFocused(false);
-            setQuery(null);
-          }}
+          onBlur={() => setQuery(null)}
           role={combobox ? "combobox" : undefined}
           aria-autocomplete={combobox ? "list" : undefined}
           aria-expanded={combobox ? open : undefined}

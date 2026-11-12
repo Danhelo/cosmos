@@ -25,7 +25,7 @@ import { formatBytes, formatDate } from "../lib/format";
 import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
 import { hasRole, projectName, projectPath, roleIn } from "../lib/projects";
 import { authorName, fileName, fileState, isFilePath, isSlug, reportRoute, shelfHeading } from "../lib/reports";
-import { notePage, noteStudyReport } from "../lib/scope";
+import { knownProject, notePage, noteParent, noteStudyReport } from "../lib/scope";
 import { usePanel, usePanelState, type DetailsSection, type PanelScope } from "../lib/sidePanel";
 import { breakable } from "../lib/wrap";
 import { hashBlock, isAppPath } from "../lib/writeup";
@@ -312,6 +312,7 @@ function PageReport() {
   useEffect(() => {
     if (share || !/^\d+$/.test(id)) return;
     if (page.data && String(page.data.id) === id) notePage(id, page.data);
+    else if (isStatus(page.error, 410)) noteGone(id, (page.error as ApiError).body as PageGone | undefined);
     else if (page.error) notePage(id, null);
   }, [share, id, page.data, page.error]);
   if (!/^\d+$/.test(id) || isStatus(page.error, 404)) return <NotFound />;
@@ -327,6 +328,16 @@ function PageReport() {
   }
   if (!page.data || String(page.data.id) !== id) return <ReportLoading />;
   return <PageBody key={id} page={page.data} reload={page.reload} />;
+}
+
+/** A deleted page's run or study, from its 410: the page belongs to it, and reading it notes its project (once
+ * the app does not know it yet), so the sidebar shows the project as it does for a live page. */
+function noteGone(id: string, gone: PageGone | undefined): void {
+  const target = gone?.target;
+  if (!target) return notePage(id, null);
+  noteParent(`page:${id}`, `${target.kind}:${target.slug}`);
+  if (knownProject(targetPath(target)) !== undefined) return;
+  void (target.kind === "study" ? api.study(target.slug) : api.run(target.slug)).catch(() => undefined);
 }
 
 function targetPath(target: PageDoc["target"]): string {

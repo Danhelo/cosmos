@@ -31,7 +31,8 @@
   border-color: transparent;
   border-radius: var(--r-full);
   background: var(--aurora-soft);
-  color: var(--aurora);
+  /* aurora alone is 4.26:1 on its soft fill in the light theme: a touch of --fg brings it over AA in both */
+  color: color-mix(in srgb, var(--aurora) 85%, var(--fg));
   font-size: var(--text-12);
   line-height: var(--h-sm);
   font-weight: 500;

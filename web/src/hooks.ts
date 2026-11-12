@@ -11,9 +11,15 @@ export interface AsyncState<T> {
   reload: () => void;
 }
 
-/** Run `load` whenever `deps` change; stale responses are dropped. */
+/** Whether two dependency lists are the same (as React compares them). */
+export function sameDeps(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
+}
+
+/** Run `load` whenever `deps` change; stale responses are dropped. Data is kept while the next loads; an error
+ * is not: on the render where `deps` change it is already gone (a page must not act on the last one's error). */
 export function useAsync<T>(load: () => Promise<T>, deps: readonly unknown[]): AsyncState<T> {
-  const [state, setState] = useState<{ data?: T; error?: Error; loading: boolean }>({ loading: true });
+  const [state, setState] = useState<{ data?: T; error?: Error; loading: boolean; deps?: readonly unknown[] }>({ loading: true });
   const [tick, setTick] = useState(0);
   const loadRef = useRef(load);
   loadRef.current = load;
@@ -23,7 +29,7 @@ export function useAsync<T>(load: () => Promise<T>, deps: readonly unknown[]): A
     setState((s) => ({ data: s.data, loading: true }));
     loadRef.current().then(
       (data) => live && setState({ data, loading: false }),
-      (error: unknown) => live && setState({ error: error instanceof Error ? error : new Error(String(error)), loading: false }),
+      (error: unknown) => live && setState({ error: error instanceof Error ? error : new Error(String(error)), loading: false, deps }),
     );
     return () => {
       live = false;
@@ -31,7 +37,8 @@ export function useAsync<T>(load: () => Promise<T>, deps: readonly unknown[]): A
   }, [...deps, tick]);
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
-  return { data: state.data, error: state.error, loading: state.loading, reload };
+  const stale = state.deps !== undefined && !sameDeps(state.deps, deps);
+  return { data: state.data, error: stale ? undefined : state.error, loading: stale || state.loading, reload };
 }
 
 export const MeContext = createContext<Me | undefined>(undefined);
