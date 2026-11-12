@@ -464,6 +464,72 @@ def test_debounce_never_leaves_the_tail_unparsed(
     assert calls == [1]  # the end of the run found nothing left to parse
 
 
+def test_a_parse_that_raises_counts_as_parsed(
+    uploader_client: TestClient,
+    client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A sample whose events make the parse raise is not parsed again until something new arrives: no
+    `live_parse` job queues the next one for ever."""
+    log = fixture_logs("inspect")[0]
+    sample = log.samples[0]
+    items = wire(sample, log.eval_path)
+    calls: list[int] = []
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        raise TypeError("cannot")
+
+    monkeypatch.setattr(live_parse, "parse_live_sample", broken)
+    run = opened(uploader_client, {})
+    slug = run["run_slug"]
+    announce(client, run, log, sample, "running", header=True)
+    send(client, run, items)
+    run_worker(settings, once=True)
+    assert calls == [1] and _live(db, slug).sample_fk is None
+    assert _jobs(db, slug, "queued") == []
+    summary = db.scalar(select(Run.summary).where(Run.slug == slug)) or {}
+    assert any("could not parse its events: TypeError" in w for w in summary["warnings"])
+
+    announce(client, run, log, sample, "done")  # its end is new: one more parse, and no more
+    post(client, run, "end", json={"state": "finished"})
+    for _ in range(3):
+        _due_now(db, slug)
+        run_worker(settings, once=True)
+    assert calls == [1, 1]
+    assert _jobs(db, slug, "queued") == []
+
+
+def test_a_late_batch_below_the_parsed_seq_is_parsed(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    """A batch that fills a gap below what the last parse read (a retried request, sent late) brings
+    another parse, which shows its events."""
+    log = fixture_logs("inspect")[0]
+    sample = log.samples[0]
+    items = wire(sample, log.eval_path)
+    n = len(items)
+    run = opened(uploader_client, {})
+    slug = run["run_slug"]
+    announce(client, run, log, sample, "running", header=True)
+    send(client, run, items[:2] + items[n - 2 :])
+    run_worker(settings, once=True)
+    live = _live(db, slug)
+    assert (live.parsed_seq, live.last_seq) == (n, n)
+    before = db.scalar(select(func.count()).where(Message.sample_fk == live.sample_fk))
+
+    send(client, run, items[2 : n - 2])
+    assert _live(db, slug).parsed_seq == 2
+    _due_now(db, slug)
+    run_worker(settings, once=True)
+    live = _live(db, slug)
+    assert live.parsed_seq == n
+    after = db.scalar(select(func.count()).where(Message.sample_fk == live.sample_fk))
+    assert after == len(sample.messages) > before
+
+
 def test_a_parse_of_a_few_thousand_events(
     uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
 ):

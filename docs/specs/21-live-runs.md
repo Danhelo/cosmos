@@ -199,8 +199,9 @@ of the sample are omitted while it is true.
 As built (21-B), where this section left a choice open:
 
 - **One job per run.** `live_parse` is keyed by the run (`jobs.run_id`), not the live sample, so it needs no
-  migration: it parses each sample of the run that changed (events after `parsed_seq`, no row yet, or ended
-  since its last parse) and skips the rest. The debounce is the run's: a queued job takes new batches in
+  migration: it parses each sample of the run that changed (events after `parsed_seq`, the mark below which
+  its last parse saw every event, which a late batch below it and the sample's end lower) and skips the
+  rest. A parse that raised counts as parsed. The debounce is the run's: a queued job takes new batches in
   (locked until their request commits), and a new one is due `COSMOS_LIVE_PARSE_SECONDS` after the last one
   started, so no sample is parsed more often and the tail always gets a parse. A sample announced `done` or
   `error` and the run's `end` queue one too.

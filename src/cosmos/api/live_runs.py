@@ -37,6 +37,7 @@ from cosmos.live_runs import (
     iso,
     lookup_run_key,
     opener_may_upload,
+    parse_again,
     queue_parse,
     refresh_counts,
     set_live,
@@ -264,7 +265,8 @@ def post_samples(
         sample.state = item.state
         sample.ended_at = None if item.state == "running" else (sample.ended_at or now)
         if ended and sample.last_seq:
-            queue_parse(db, settings, run.id)  # its last provisional parse reads its scores and output
+            parse_again(db, sample.id, LiveSample.last_seq)  # its last parse reads its scores and output
+            queue_parse(db, settings, run.id)
     set_live(run, last_event_at=iso(now), stream="on")
     refresh_counts(db, run)
     announce(db, "run_live", run=run)
@@ -436,6 +438,8 @@ def store_events(db: Session, settings: Settings, key: RunKey, slug: str, body: 
         duplicate += len(rows) - len(inserted)
         sample.bytes += sum(len(rows[seq]) for seq in inserted)
         sample.last_seq = max(sample.last_seq, *inserted) if inserted else sample.last_seq
+        if inserted:
+            parse_again(db, sample.id, min(inserted))  # a late batch, below what was parsed, is parsed too
         batch_stored(db, settings, sample)
     set_live(run, last_event_at=iso(utcnow()), stream="on")
     refresh_counts(db, run)

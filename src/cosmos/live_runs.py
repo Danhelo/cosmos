@@ -70,6 +70,20 @@ def batch_stored(db: Session, settings: Settings, live_sample: LiveSample) -> No
     queue_parse(db, settings, live_sample.run_id)
 
 
+def parse_again(db: Session, live_sample_id: int, seq: Any) -> None:
+    """The live sample's next provisional parse reads it again from `seq` (an int, or a column such as
+    `LiveSample.last_seq`): its `parsed_seq` is lowered below `seq` when it is not already. For events stored
+    below what the last parse read (a retried batch that arrives late) and for a sample that ended (its last
+    parse reads its scores and output). Done in SQL, on the row as it is now, so that a parse committing
+    meanwhile cannot raise it back (`cosmos.live_parse.parse_one` holds the same row lock)."""
+    db.execute(
+        update(LiveSample)
+        .where(LiveSample.id == live_sample_id, LiveSample.parsed_seq >= seq)
+        .values(parsed_seq=seq - 1)
+        .execution_options(synchronize_session=False)
+    )
+
+
 def queue_parse(db: Session, settings: Settings, run_id: int, now: datetime | None = None) -> None:
     """Queue the provisional parse of the run's samples that changed (spec 21 §5.1: a `live_parse` job), at
     most one every LIVE_PARSE_SECONDS. Joins the caller's transaction.

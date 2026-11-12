@@ -3,13 +3,17 @@ job.
 
 `cosmos.live_runs.queue_parse` queues one job per run, at most one every COSMOS_LIVE_PARSE_SECONDS, whenever a
 batch of events is stored, a sample is announced ended, or the run ends. The job parses each live sample of
-the run that changed since its last parse: events stored after `parsed_seq`, no provisional row yet, or a
-sample that ended since (its last parse reads its scores and output). Nothing changed, nothing is read: a
-parse reads the whole sample again, so it is skipped when it would not show anything new.
+the run that changed since its last parse: one whose `last_seq` is past its `parsed_seq`, the mark below which
+the last parse saw every event. A batch stored below the mark (a retried request that arrives late) and the
+end of the sample (its last parse reads its scores and output) lower the mark (`live_runs.parse_again`).
+Nothing changed, nothing is read: a parse reads the whole sample again, so it is skipped when it would not
+show anything new. A parse that raises counts as parsed too (its warning says so): the same events would
+raise again.
 
 Each sample: its stored lines in `seq` order are parsed by `cosmos.ingest.live` (pure), then, under the run's
 row lock, `cosmos.ingest.load.load_sample` replaces that sample's rows, `samples.live_state`,
-`live_samples.sample_fk` and `parsed_seq` are set, the run's provisional summary (its parse warnings) is
+`live_samples.sample_fk` and `parsed_seq` are set (not past events stored, or an end announced, while it
+parsed), the run's provisional summary (its parse warnings) is
 brought up to date and `sample_live` is announced with ids and counts only. A run whose final parse has
 started (`parsing`, `ready`, `failed`) or that was deleted is left alone: its files are the record.
 
@@ -24,7 +28,7 @@ import gzip
 import logging
 from typing import Any
 
-from sqlalchemy import Text, delete, func, or_, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from cosmos import jobs
@@ -73,20 +77,10 @@ def process_live_parse(db: Session, settings: Settings, job: Job) -> bool:
 
 def changed(db: Session, run_id: int) -> list[int]:
     """The live samples of the run that a parse would show something new of (see the module's docstring)."""
-    ended = LiveSample.state.in_(("done", "error"))
     return list(
         db.scalars(
             select(LiveSample.id)
-            .outerjoin(Sample, Sample.id == LiveSample.sample_fk)
-            .where(
-                LiveSample.run_id == run_id,
-                LiveSample.last_seq > 0,
-                or_(
-                    LiveSample.last_seq > LiveSample.parsed_seq,
-                    LiveSample.sample_fk.is_(None),
-                    ended & Sample.live_state.cast(Text).is_distinct_from(LiveSample.state.cast(Text)),
-                ),
-            )
+            .where(LiveSample.run_id == run_id, LiveSample.last_seq > LiveSample.parsed_seq)
             .order_by(LiveSample.id)
         )
     )
@@ -173,7 +167,13 @@ def parse_one(db: Session, run_id: int, live_id: int, *, results: bool) -> bool:
         )
         warnings.extend(result.warnings)
         live.sample_fk = sample.id
-    live.parsed_seq = max(live.parsed_seq, upto)
+    seen = db.scalar(
+        select(func.count()).where(RunEvent.live_sample_id == live_id, RunEvent.seq <= upto)
+    )
+    if seen == len(rows) and live.state == state:
+        live.parsed_seq = max(live.parsed_seq, upto)
+    # else a batch below `upto` or the sample's end landed while it parsed: the mark stays where they put it
+    # (`live_runs.parse_again`), so the next parse reads them
     _summarize(db, run, live_id, warnings)
     if sample is not None and parsed is not None:
         announce(

@@ -918,9 +918,7 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   Inspect saves on a finished sample, its results row, factors, study link and health; its seat (and so
   `off_seat`) is known only from the manifest's `seats` or a seat turn. A log named by its task and model (not
   the ma-auto-evals layout) whose names `keep_evals_apart` changes at the final parse (two evals of one task
-  and model) gets a new sample row then, and threads on the provisional one no longer find their sample. An event stored
-  out of order below `parsed_seq` (a retried batch overtaken by a later one) waits for the next change of its
-  sample. One `live_parse` job parses every changed sample of its run in turn, so a run with many samples
+  and model) gets a new sample row then, and threads on the provisional one no longer find their sample. One `live_parse` job parses every changed sample of its run in turn, so a run with many samples
   streaming at once is parsed a sample at a time.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by

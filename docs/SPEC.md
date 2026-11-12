@@ -4280,9 +4280,12 @@ runs, parsed from the events received so far, and the final upload replaces them
   that, and events that land while a parse runs are always followed by another parse: the tail is never left
   unparsed.
 - The worker claims `live_parse` jobs with the parse and GitHub jobs (`cosmos.live_parse`). The job parses each
-  live sample of the run that changed: `last_seq > parsed_seq`, no provisional row yet (`sample_fk` null), or
-  announced `done`/`error` since its last parse. A sample with nothing new is not read (a parse reads the
-  whole sample again). When more arrived during the job, it queues the next one. A finished job deletes the
+  live sample of the run that changed: `last_seq > parsed_seq`. `parsed_seq` is the mark below which the last
+  parse saw every event: a batch stored below it (a retried request that arrives late) lowers it below that
+  batch, and a sample announced `done`/`error` lowers it below `last_seq` (its last parse reads its scores and
+  output), in SQL on the row as it is now (`live_runs.parse_again`). A sample with nothing new is not read (a
+  parse reads the whole sample again), and a parse that raised counts as parsed (its warning says so), so the
+  same events are not parsed again until something changes. When more arrived during the job, it queues the next one. A finished job deletes the
   run's older finished `live_parse` jobs; the final parse (`forget_events`) deletes the rest.
 - A run whose final parse has started (`parsing`, `ready`, `failed`), or that was deleted, is left alone: the
   provisional rows are loaded only while the run is `running`, `uploading` or `queued`, checked under the
@@ -4329,7 +4332,8 @@ Beside `load_run`, sharing its row builders: replaces that one sample's branches
 auditor turns, keeping its `samples` row of the same `(scenario, condition, epoch, sample_id)` (and deleting
 the row the sample had under other names, while it is still provisional). It sets `samples.live_state`
 (`running`, `done`, `error`; a `dropped` sample stays `running`), `live_samples.sample_fk` and `parsed_seq`
-(the highest `seq` read). The run's `summary` becomes provisional (`provisional: true`): its samples'
+(the highest `seq` read, unless a batch below it or the sample's end landed while it parsed: then the mark
+stays where those put it). The run's `summary` becomes provisional (`provisional: true`): its samples'
 scenarios, conditions, intervention counts and adapters so far, and each live sample's parse warnings (at most
 50 each); the final parse replaces it. Then `announce(db, "sample_live", run=…, sample=…, data={sample,
 live_state, message_seq, branches, interventions})`: ids and counts only.
