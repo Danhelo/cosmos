@@ -39,7 +39,7 @@ from inspect_ai.scorer import match
 from inspect_ai.solver import Generate, Solver, TaskState, generate, solver, use_tools
 from inspect_ai.tool import Tool, tool
 
-from cosmos import livewire
+from cosmos import livewire, logfiles
 from cosmos.inspect_plugin import CosmosLive, live, sender
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -522,6 +522,34 @@ def test_a_retried_sample_drops_its_stream_and_the_others_match_their_log(
     assert len(headers) == 1 and headers[0]["eval"]["task"] == "retry"  # the log's header, whatever was sent
     [warning] = cosmos_lines(capfd.readouterr().err)
     assert "again" in warning and "tried again" in warning
+
+
+def test_a_header_with_values_json_cannot_hold_travels_as_the_log_holds_it(
+    fake: FakeCosmos, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A scripted model's `custom_outputs` is a function in the eval spec's `model_args` (every mock run of
+    ma-auto-evals has one): Inspect writes null for it in the log's header, and so does the stream."""
+
+    def answer(input: Any, tools: Any, tool_choice: Any, config: Any) -> ModelOutput:
+        return _usage(ModelOutput.from_content("mockllm/model", "42"))
+
+    stream_to(monkeypatch, fake.url)
+    task = Task(name="scripted", dataset=[Sample(id="one", input="x", target="42")], solver=[generate()])
+    [log] = eval(
+        task,
+        model="mockllm/model",
+        model_args={"custom_outputs": answer},
+        log_dir=str(tmp_path),
+        display="none",
+    )
+    assert log.status == "success"
+    [header] = [s["eval"] for s in fake.samples if "eval" in s]
+    assert header["task"] == "scripted" and header["model"] == "mockllm/model"
+    logged = logfiles.eval_spec(Path(log.location))  # the header's JSON as the file holds it
+    assert logged is not None and header["model_args"] == logged["model_args"] == {"custom_outputs": None}
+    assert header == {key: logged[key] for key in header}  # the log's header gains what the task learns later
+    assert_same_events(unpacked(fake.by_sample()[("one", 1)]), logged_events(log.location)[("one", 1)])
+    assert cosmos_lines(capfd.readouterr().err) == []
 
 
 def test_a_run_that_is_no_longer_running_ends_the_whole_stream(

@@ -385,7 +385,7 @@ class Live:
         task = str(getattr(spec, "task", "") or "task")
         header: dict[str, Any] | None = None
         try:
-            header = json.loads(spec.model_dump_json(exclude_none=True))
+            header = _as_logged(spec)
             if len(json.dumps(header, default=str).encode()) > MAX_HEADER_BYTES:
                 header = None
         except Exception:  # noqa: BLE001 - no header: the provisional parse makes do with the task name
@@ -549,6 +549,14 @@ def end_state(exception: BaseException | None) -> str:
     if isinstance(exception, asyncio.CancelledError):
         return "cancelled"
     return "error"
+
+
+def _as_logged(spec: Any) -> dict[str, Any]:
+    """An eval spec as the log's header will hold it: Inspect writes null for a value JSON cannot hold (a
+    scripted model's `custom_outputs` function in `model_args`), where pydantic alone would raise."""
+    from pydantic_core import to_json  # Inspect's own dependency: here only when the plugin is on
+
+    return json.loads(to_json(spec, exclude_none=True, fallback=lambda _value: None))
 
 
 def _samples_total(spec: Any) -> int | None:
