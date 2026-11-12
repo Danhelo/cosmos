@@ -1,8 +1,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { api } from "../../api";
 import { Composer, type ComposerDestination } from "./Composer";
-import { setDraft } from "./store";
+import { setDraft, sharedComments } from "./store";
 import { opensFolded } from "./ThreadView";
 
 const target = { target_type: "sample", target_id: "101" };
@@ -41,5 +42,27 @@ describe("a destination that takes nothing for now", () => {
     const html = renderToStaticMarkup(createElement(Composer, { destination: destination(), draftKey: "test:ready" }));
     expect(send(html)).not.toContain("disabled");
     expect(send(html)).not.toContain("title=");
+  });
+});
+
+describe("a share link's comments", () => {
+  it("are asked once for the markers and the list, again on Try again, and not kept when the ask fails", async () => {
+    const answer = { items: [], threads: [] };
+    const ask = vi.spyOn(api, "sharedComments").mockResolvedValue(answer);
+    try {
+      const [a, b] = [sharedComments("tok-1", { sample: 101 }), sharedComments("tok-1", { sample: 101 })];
+      expect(await a).toBe(await b);
+      expect(ask).toHaveBeenCalledTimes(1);
+      sharedComments("tok-1", { run: "k7" });
+      expect(ask).toHaveBeenCalledTimes(2);
+      await sharedComments("tok-1", { sample: 101 }, true);
+      expect(ask).toHaveBeenCalledTimes(3);
+      ask.mockRejectedValueOnce(new Error("down"));
+      await expect(sharedComments("tok-2", { sample: 101 })).rejects.toThrow("down");
+      await sharedComments("tok-2", { sample: 101 });
+      expect(ask).toHaveBeenCalledTimes(5);
+    } finally {
+      ask.mockRestore();
+    }
   });
 });
