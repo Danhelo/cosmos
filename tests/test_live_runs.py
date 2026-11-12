@@ -370,6 +370,7 @@ def test_events_call_the_provisional_parse_seam(
         (gzip.compress(b'{"sample": ["../a.eval", "s", 1], "seq": 1, "event": {}}'), 400),
         (gzip.compress(b'{"sample": ["a.eval", "s", 1], "seq": 1, "event": {}, "more": 1}'), 400),
         (gzip.compress(b"{}")[:-4], 400),
+        (gzip.compress(b"") + b"trailing", 400),
     ],
 )
 def test_events_refuse_malformed_batches(
@@ -381,6 +382,23 @@ def test_events_refuse_malformed_batches(
     )
     assert response.status_code == status, response.text
     assert stored(db, run["run_slug"]) == 0
+
+
+def test_events_read_every_gzip_member(uploader_client: TestClient, client: TestClient, db: Session):
+    run = opened(uploader_client)
+    lines = [json.dumps(event(seq)).encode() + b"\n" for seq in (1, 2, 3)]
+    body = b"".join(gzip.compress(line) for line in lines)
+    response = client.post(
+        f"/api/live-runs/{run['run_slug']}/events", content=body, headers=bearer(run["run_key"])
+    )
+    assert response.json() == {"accepted": 3, "duplicate": 0}
+    assert stored(db, run["run_slug"]) == 3
+    # the cap holds across members
+    half = gzip.compress(b" " * (33 * 1024 * 1024))
+    response = client.post(
+        f"/api/live-runs/{run['run_slug']}/events", content=half + half, headers=bearer(run["run_key"])
+    )
+    assert response.status_code == 413 and "expands" in response.json()["detail"]
 
 
 def test_events_body_cap(uploader_client: TestClient, client: TestClient):

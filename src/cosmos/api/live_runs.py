@@ -253,18 +253,26 @@ Line = tuple[tuple[str, str, int], int, bytes]
 
 
 def _unzip(body: bytes) -> bytes:
+    """The body unzipped: every gzip member in turn (RFC 1952 allows several), at most MAX_UNZIPPED_BYTES in
+    all."""
     if body[:2] != b"\x1f\x8b":
         raise HTTPException(400, "the body must be gzip NDJSON")
-    unzip = zlib.decompressobj(wbits=31)
-    try:
-        data = unzip.decompress(body, MAX_UNZIPPED_BYTES + 1)
-    except zlib.error:
-        raise HTTPException(400, "the body is not valid gzip") from None
-    if len(data) > MAX_UNZIPPED_BYTES or unzip.unconsumed_tail:
-        raise HTTPException(413, f"a batch expands to at most {MAX_UNZIPPED_BYTES // 1024 // 1024} MB")
-    if not unzip.eof:
-        raise HTTPException(400, "the body is cut short (incomplete gzip)")
-    return data
+    out = bytearray()
+    rest = body
+    while rest:
+        if rest[:2] != b"\x1f\x8b":
+            raise HTTPException(400, "the body has data after its gzip stream")
+        unzip = zlib.decompressobj(wbits=31)
+        try:
+            out += unzip.decompress(rest, MAX_UNZIPPED_BYTES + 1 - len(out))
+        except zlib.error:
+            raise HTTPException(400, "the body is not valid gzip") from None
+        if len(out) > MAX_UNZIPPED_BYTES or unzip.unconsumed_tail:
+            raise HTTPException(413, f"a batch expands to at most {MAX_UNZIPPED_BYTES // 1024 // 1024} MB")
+        if not unzip.eof:
+            raise HTTPException(400, "the body is cut short (incomplete gzip)")
+        rest = unzip.unused_data
+    return bytes(out)
 
 
 def _parse_lines(data: bytes) -> list[Line]:
