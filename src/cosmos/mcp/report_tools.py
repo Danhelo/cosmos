@@ -139,6 +139,7 @@ def _doc_page(
 ) -> dict[str, Any]:
     """A page of a `ReportDoc`'s blocks from `offset`, with the references they name."""
     blocks, known = doc["blocks"], doc["refs"]
+    offset, limit = int(offset), int(limit)  # JSON Schema's integer takes 1.0, which indexes no list
     out: list[dict[str, Any]] = []
     refs: dict[str, Any] = {}
     chars = used = 0

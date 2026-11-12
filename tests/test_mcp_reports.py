@@ -238,6 +238,16 @@ def test_get_writeup_pages_by_offset_and_next(world: World):
     assert past["blocks"] == [] and past["next"] is None
 
 
+def test_a_whole_number_sent_as_a_float_pages_like_an_integer(world: World):
+    """JSON Schema counts 1.0 as an integer, so the registry lets it through: it must page, not fail inside the
+    tool (an unhandled error, logged with its traceback on every call)."""
+    whole = ok(world, world.vera_token, "get_writeup", study=world.study, offset=1, limit=2)
+    as_float = ok(world, world.vera_token, "get_writeup", study=world.study, offset=1.0, limit=2.0)
+    assert as_float["blocks"] == whole["blocks"] and as_float["next"] == whole["next"] == 3
+    same = ok(world, world.vera_token, "get_report", run=world.audit, path=WRITEUP, offset=1.0, limit=2.0)
+    assert [b["id"] for b in same["blocks"]] == [b["id"] for b in whole["blocks"]]
+
+
 def test_a_page_of_blocks_stays_under_the_limits():
     ctx = SimpleNamespace(settings=SimpleNamespace(public_url="http://testserver"))
     refs = {f"post:{i}": {"kind": "post", "content": "x" * 2000, "url": f"/samples/{i}"} for i in range(40)}
