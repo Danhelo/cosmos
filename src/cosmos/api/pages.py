@@ -121,9 +121,10 @@ def patch_page(
 def delete_page(page_id: int, request: Request, db: DbSession, settings: SettingsDep) -> Response:
     """Project admins only (a soft delete: its threads stay readable)."""
     caller, agent = _who(request, db, settings)
+    page = pages.find(db, caller, page_id)
     if agent is not None:
         raise HTTPException(403, "only a project admin deletes a page")
-    pages.delete(db, caller, pages.find(db, caller, page_id))
+    pages.delete(db, caller, page)
     return Response(status_code=204)
 
 

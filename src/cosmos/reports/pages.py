@@ -245,7 +245,7 @@ def update(
     new_body = _text("body", body, MAX_BODY) if body is not None else page.body
     _count(caller, agent)
     page.title, page.body = new_title, new_body
-    page.version += 1
+    page.version = Page.version + 1  # in the database, so two saves at once both count
     page.updated_at = utcnow()
     if own(page, caller, agent):
         page.edited_by_id, page.via = None, via

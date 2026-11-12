@@ -174,30 +174,49 @@ def test_a_study_document_is_veiled_until_seen(world: World, db: Session):
     assert place_blocks(db, doc, [made["target_id"]]) == {made["target_id"]: ("paragraph-abcdefgh", 0)}
 
 
-def add_writeup(db: Session, audit_slug: str, doc: str) -> None:
-    """The audit run's `writeup.md` as the reports read it once: the file and its cached blocks."""
+def add_writeup(
+    db: Session, audit_slug: str, doc: str, path: str = "writeup.md", sha: str = "e" * 64
+) -> None:
+    """A Markdown file of a run (the audit run's `writeup.md` by default) as the reports read it once: the file
+    and its cached blocks."""
     from cosmos.models import Run
 
-    audit = db.scalar(select(Run).where(Run.slug == audit_slug))
-    sha = "e" * 64
+    run = db.scalar(select(Run).where(Run.slug == audit_slug))
     db.add(Blob(sha256=sha, size=10))
     db.flush()
-    db.add(RunFile(run_id=audit.id, path="writeup.md", sha256=sha, kind="markdown"))
+    db.add(RunFile(run_id=run.id, path=path, sha256=sha, kind="markdown"))
     blocks = [
         {"id": "paragraph-abcdefgh", "kind": "paragraph", "part": "body", "heading": None, "source": "x"}
     ]
     db.add(
         ReportDoc(
             doc_key=doc,
-            project_id=audit.project_id,
-            run_id=audit.id,
-            study_id=audit.study_id,
+            project_id=run.project_id,
+            run_id=run.id,
+            study_id=run.study_id,
             source_sha256=sha,
             study_version="v",
-            data={"blocks": blocks},
+            data={"title": "Notes on drift", "blocks": blocks},
         )
     )
     db.commit()
+
+
+def test_a_run_document_belongs_to_its_run(world: World, db: Session):
+    doc = f"run:{world.run}:notes/drift.md"
+    add_writeup(db, world.run, doc, path="notes/drift.md", sha="f" * 64)
+    made = post(world.uli, f"{doc}#paragraph-abcdefgh")
+    assert made["run_slug"] == world.run and made["study_slug"] is None
+    row = db.scalar(select(Comment).where(Comment.id == made["id"]))
+    assert row.run_id is not None and row.study_id is None and row.anchor["doc"] == doc
+    assert [c["block"] for c in listed(world.vera, doc)] == ["paragraph-abcdefgh"]
+    assert block_label(db, made["target_id"]) == (
+        f"/runs/{world.run}/reports/notes/drift.md#b-paragraph-abcdefgh",
+        "Notes on drift · paragraph",
+    )
+    post(world.uli, f"{doc}#paragraph-zzzzzzzz", 422)
+    # a run: key never names a file of a study's audit run, which is the study's document
+    post(world.uli, f"run:{world.audit}:writeup.md#paragraph-abcdefgh", 404)
 
 
 def test_a_deleted_pages_threads_stay_readable(world: World):
