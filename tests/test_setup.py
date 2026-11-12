@@ -657,7 +657,12 @@ def test_a_used_first_project_is_no_placeholder(new_client, db, change: str) -> 
 
 def test_versions_in_health_me_and_api_headers(uploader_client: TestClient, client: TestClient) -> None:
     health = client.get("/healthz").json()
-    assert health == {"ok": True, "version": __version__, "min_cli": MIN_CLI_VERSION}
+    assert health == {
+        "ok": True,
+        "version": __version__,
+        "min_cli": MIN_CLI_VERSION,
+        "uploads": [".eval", ".json", ".html"],
+    }
     me = uploader_client.get("/api/me")
     assert me.json()["version"] == __version__ and me.json()["min_cli"] == MIN_CLI_VERSION
     assert me.headers["x-cosmos-version"] == __version__
