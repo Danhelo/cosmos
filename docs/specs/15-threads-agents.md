@@ -237,8 +237,9 @@ agent in Slack, and keeps question and answer together when others commented mea
 4. **Answer**: the agent's comment rendered as Markdown (2.7). When its first block is a paragraph of at most
    200 characters, that paragraph is the lead and has `.serif` at `--text-20` / `--lh-20` (principle 2);
    everything else is Geist. People's comments never get a serif lead. An answer a person deleted leaves the
-   line "Answer deleted". The agent's owner and project admins delete an answer through the footer's "More"
-   menu (the comment's own, 2.4: "Copy link", "Delete…" with the same confirm); nobody else sees the menu.
+   line "Answer deleted". The agent's owner and project admins delete an answer in a thread through the footer's
+   "More" menu (the comment's own, 2.4: "Copy link", "Delete…" with the same confirm); nobody else sees the
+   menu, and an ask's turn (2.10) has none.
 5. **Footer** (`--text-12`; text buttons):
    - open (`pending`, `delivered`, `working`): "Stop" for whoever may (4.10). It asks nothing; the line then
      reads "Stopped by <you>";

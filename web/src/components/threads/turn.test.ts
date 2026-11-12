@@ -83,12 +83,17 @@ describe("an agent's answer can be deleted (§2.6)", () => {
   it("by the agent's owner and admins, through the turn's More menu", () => {
     const owner = turn({ state: state(), answer, me: member("dan"), link: "https://cosmos.test/runs/abc?comment=31" });
     expect(owner).toContain('aria-label="More actions on Triage&#x27;s comment"');
-    expect(turn({ state: state(), answer, me: member("ana", "admin") })).toContain("More actions on Triage");
+    expect(turn({ state: state(), answer, me: member("ana", "admin"), link: "https://cosmos.test/runs/abc?comment=31" })).toContain("More actions on Triage");
+  });
+
+  it("not in an ask, whose turn has no link", () => {
+    expect(turn({ state: state(), answer, me: member("dan") })).not.toContain("More actions");
   });
 
   it("not by anyone else, nor on a share link", () => {
-    expect(turn({ state: state(), answer, me: member("ana") })).not.toContain("More actions");
-    expect(turn({ state: state(), answer, me: member("dan"), readOnly: true })).not.toContain("More actions");
+    const link = "https://cosmos.test/runs/abc?comment=31";
+    expect(turn({ state: state(), answer, me: member("ana"), link })).not.toContain("More actions");
+    expect(turn({ state: state(), answer, me: member("dan"), readOnly: true, link })).not.toContain("More actions");
   });
 
   it("leaves the line Answer deleted", () => {

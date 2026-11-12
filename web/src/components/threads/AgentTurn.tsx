@@ -52,7 +52,8 @@ export interface TurnProps {
   answer: Comment | undefined;
   project: string | undefined;
   readOnly?: boolean;
-  /** The answer's own link (Copy link). */
+  /** The answer's own link in its thread (Copy link). Only a thread's turn has it, and so the "More" menu: an
+   * ask's turn has none (§2.10). */
   link?: string;
   onChanged: () => void;
   /** After the answer is deleted (the thread list's counts move too). */
@@ -65,9 +66,9 @@ export interface TurnProps {
 /**
  * One mention of an agent, from the moment it is woken to its answer (docs/specs/15 §2.6): its head with the
  * satellite (the turn's one live indicator), the state line while there is no answer, the trace, the answer as
- * Markdown with a serif lead, Stop, Ask again and Save as a highlight, and the answer's "More" menu (Copy link,
- * Delete…) for the agent's owner and admins. While the mention is open it follows
- * the `mention:<id>` stream: steps and the status apply as they arrive. On a share link (`readOnly`) it asks the
+ * Markdown with a serif lead, Stop, Ask again and Save as a highlight, and in a thread the answer's "More" menu
+ * (Copy link, Delete…) for the agent's owner and admins. While the mention is open it follows the `mention:<id>`
+ * stream: steps and the status apply as they arrive. On a share link (`readOnly`) it asks the
  * server nothing: the steps and the stream are members' endpoints, so the trace is its counted label.
  */
 export function AgentTurn({ state: given, answer, project, readOnly = false, link, onChanged, onDeleted, onCitation, onHighlight }: TurnProps) {
@@ -192,8 +193,8 @@ export function AgentTurn({ state: given, answer, project, readOnly = false, lin
   const deleted = state.status === "answered" && state.answer_id !== null && !answer;
   const canHighlight = !readOnly && !!answer && !!onHighlight;
   const actions = useCommentActions({ id: answer?.id ?? 0 }, onChanged, onDeleted);
-  // only those who may delete the answer get its menu: the agent's owner and admins
-  const more: MenuEntry[] = answer && !readOnly && canChangeComment(me, answer, project) ? [...(link ? [{ label: "Copy link", icon: "link" as const, onSelect: () => void actions.copy(link) }] : []), actions.deleteEntry] : [];
+  // only those who may delete the answer get its menu, in a thread: the agent's owner and admins
+  const more: MenuEntry[] = answer && link && !readOnly && canChangeComment(me, answer, project) ? [{ label: "Copy link", icon: "link", onSelect: () => void actions.copy(link) }, actions.deleteEntry] : [];
 
   return (
     <article className="agent-turn" aria-label={`${name}'s turn`} data-status={state.status}>
