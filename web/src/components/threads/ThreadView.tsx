@@ -6,7 +6,7 @@ import { localPath } from "../../lib/agents";
 import { branchHref, messageHref, rangeHref } from "../../lib/links";
 import type { Citation } from "../../lib/markdown";
 import type { PanelScope, ThreadTarget, TranscriptFacts } from "../../lib/sidePanel";
-import { answerIds, authorName, samplePlace, threadKey } from "../../lib/threads";
+import { answerIds, authorName, samplePlace, shownState, threadKey } from "../../lib/threads";
 import { useStream } from "../../lib/liveStream";
 import { HighlightDialog, type HighlightDraft } from "../Highlights";
 import { Button, Callout, cx, EmptyState, focusAfterRemoval, Skeleton, useToast } from "../ui";
@@ -111,7 +111,9 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
   const isNew = !given && loaded.data !== undefined && items.length === 0;
 
   const [state, setState] = useState<ThreadState | null>(null);
-  const status = state?.status ?? (readOnly ? (givenResolved ? "resolved" : "open") : (summary?.status ?? items[0]?.thread_status ?? "open"));
+  // a reply since the last resolve reopened the thread on the server: the comments loaded after it say so
+  const shown = shownState(state?.status ?? (readOnly ? (givenResolved ? "resolved" : "open") : (summary?.status ?? items[0]?.thread_status ?? "open")), marksOf(state, summary), items);
+  const status = shown.status;
   const resolved = status === "resolved";
   // "open": the body shows; "leaving": it fades out after Resolve; "folded": the thread is its one line
   const [phase, setPhase] = useState<"open" | "leaving" | "folded" | "arriving">("open");
@@ -164,7 +166,7 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
   const changeState = async (to: "resolved" | "open") => {
     if (busy) return;
     const before = state;
-    const marks = marksOf(state, summary);
+    const marks = shown.marks;
     const now = new Date().toISOString();
     const optimistic: ThreadState = {
       target_type: target.target_type as ThreadState["target_type"],
@@ -216,13 +218,13 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
 
   const answers = useMemo(() => answerIds(items), [items]);
   const byId = useMemo(() => new Map(items.map((c) => [c.id, c])), [items]);
-  const marks = marksOf(state, summary);
-  const shown = items.filter((c) => !answers.has(c.id));
-  const hidden = earlier ? 0 : Math.max(0, shown.length - SHOWN);
+  const marks = shown.marks;
+  const listed = items.filter((c) => !answers.has(c.id));
+  const hidden = earlier ? 0 : Math.max(0, listed.length - SHOWN);
 
   // comments and turns in posting order, marks among them by time
   const entries: { at: string; node: ReactNode }[] = [];
-  shown.slice(hidden).forEach((c, i, list) => {
+  listed.slice(hidden).forEach((c, i, list) => {
     const parent = c.parent_id ? byId.get(c.parent_id) : undefined;
     const above = list[i - 1];
     const replyTo = parent && above?.id !== parent.id ? authorName(parent.author) : undefined;
@@ -243,8 +245,8 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
               reloadList.current?.();
             }}
             onDeleted={(id) => {
-              const at = shown.findIndex((x) => x.id === id);
-              const next = shown[at + 1] ?? shown[at - 1];
+              const at = listed.findIndex((x) => x.id === id);
+              const next = listed[at + 1] ?? listed[at - 1];
               focusAfterRemoval(next ? `comment-${next.id}` : headRef.current);
             }}
             onCitation={onCitation}

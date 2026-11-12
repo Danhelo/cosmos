@@ -2,7 +2,7 @@
 // someone resolves it. What the Threads tab computes from the server's rows and comments: thread keys, the
 // scope of a page, anchor labels, the state line of a row and of an agent's turn, who may change a comment, and
 // the reducer that keeps the rows the client shows in the server's order. Pure.
-import type { Comment, CommentAuthor, LiveScopes, Me, MentionState, MessageKind, ThreadQuery, ThreadRef, ThreadSummary, ThreadTargetType } from "../api";
+import type { Comment, CommentAuthor, LiveScopes, Me, MentionState, MessageKind, ThreadMark, ThreadQuery, ThreadRef, ThreadStatus, ThreadSummary, ThreadTargetType } from "../api";
 import { elsewhereLabel } from "./comments";
 import { canDeleteComment } from "./projects";
 import type { PanelScope, ThreadTarget, TranscriptFacts } from "./sidePanel";
@@ -242,6 +242,20 @@ export function sampleGroups(rows: ThreadSummary[], branch: string | null): { to
     else elsewhere.set(place.branch, (elsewhere.get(place.branch) ?? 0) + 1);
   }
   return { top, onBranch, elsewhere: [...elsewhere] };
+}
+
+/**
+ * A thread's status and marks as its view shows them (§2.5): what the view knows (the last resolve or reopen
+ * response, else the row's last resolve), and "Reopened by a reply" when the comments loaded since say the
+ * thread is open again and one of them came after that resolve.
+ */
+export function shownState(status: ThreadStatus, marks: ThreadMark[], comments: Pick<Comment, "id" | "created_at" | "thread_status">[]): { status: ThreadStatus; marks: ThreadMark[] } {
+  const last = marks[marks.length - 1];
+  const newest = comments[comments.length - 1];
+  if (status !== "resolved" || last?.action !== "resolved" || newest?.thread_status !== "open") return { status, marks };
+  const reply = comments.find((c) => c.created_at > last.at);
+  if (!reply) return { status, marks };
+  return { status: "open", marks: [...marks, { action: "reopened", by: null, comment_id: reply.id, at: reply.created_at }] };
 }
 
 /** Where a turn sits: an agent's answer is shown inside the turn of the mention it answers, not as a comment. */

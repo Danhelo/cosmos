@@ -118,6 +118,8 @@ function MentionOption({ item }: { item: Mentionable }) {
 const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 /** The textarea grows with its text: `field-sizing: content` where the browser has it, else `rows`. */
 const MAX_ROWS = 12;
+/** The room the `@` list wants under the box (its max-height and gap). */
+const LIST_ROOM = 272;
 
 /**
  * The box people write in (§2.8): one line at rest, growing with its text; ⌘/Ctrl+Enter sends, Enter is a new
@@ -163,6 +165,18 @@ export function Composer({
   const options = destination.mentions && query && people ? filterMentionables(people, query.query) : [];
   const open = options.length > 0;
   const chosen = Math.min(active, Math.max(options.length - 1, 0));
+  // the list opens above the box when there is more room there (a reply box at the panel's bottom)
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [above, setAbove] = useState(false);
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!open || !box) return;
+    const rect = box.getBoundingClientRect();
+    const scroller = box.closest(".side-panel-body")?.getBoundingClientRect();
+    const top = Math.max(scroller?.top ?? 0, 0);
+    const bottom = Math.min(scroller?.bottom ?? window.innerHeight, window.innerHeight);
+    setAbove(bottom - rect.bottom < LIST_ROOM && rect.top - top > bottom - rect.bottom);
+  }, [open]);
 
   useEffect(() => {
     const el = area.current;
@@ -249,7 +263,7 @@ export function Composer({
 
   return (
     <form className={cx("composer", editing && "is-editing")} onSubmit={submit}>
-      <div className={cx("composer-box", destination.frame)}>
+      <div ref={boxRef} className={cx("composer-box", destination.frame)}>
         <label htmlFor={id} className="sr-only">
           {destination.label}
         </label>
@@ -287,7 +301,7 @@ export function Composer({
           </button>
         )}
         {open ? (
-          <ul id={listId} role="listbox" className="mention-list" aria-label="People and agents">
+          <ul id={listId} role="listbox" className={cx("mention-list", above && "is-above")} aria-label="People and agents">
             {options.map((item, i) => (
               <li
                 key={`${item.kind}-${item.handle}`}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Comment, CommentAuthor, Me, Message, MentionState, Step, ThreadSummary } from "../api";
-import { anchorLabel, answerIds, authorName, canChangeComment, parseThreadKey, reduceRows, rowKey, rowState, sampleGroups, samplePlace, scopeQuery, threadKey, turnLine } from "./threads";
+import type { Comment, CommentAuthor, Me, Message, MentionState, Step, ThreadMark, ThreadSummary } from "../api";
+import { anchorLabel, answerIds, authorName, canChangeComment, parseThreadKey, reduceRows, rowKey, rowState, sampleGroups, samplePlace, scopeQuery, shownState, threadKey, turnLine } from "./threads";
 
 const person = (login: string): CommentAuthor => ({ kind: "user", login, avatar_url: null }) as CommentAuthor;
 const agent = (handle: string, display_name = ""): CommentAuthor => ({ kind: "agent", handle, display_name, avatar_url: null, runner: "bridge", owner: "dan", model_label: "m" }) as CommentAuthor;
@@ -214,5 +214,28 @@ describe("authorName and answerIds", () => {
   it("finds the answers that sit inside a turn", () => {
     const comments = [{ id: 1, mention_states: [{ answer_id: 3 }, { answer_id: null }] }, { id: 3 }] as unknown as Comment[];
     expect([...answerIds(comments)]).toEqual([3]);
+  });
+});
+
+describe("shownState (§2.5)", () => {
+  const resolvedAt: ThreadMark = { action: "resolved", by: { login: "dan" }, comment_id: null, at: "2026-01-01T10:00:00Z" };
+  const before = { id: 1, created_at: "2026-01-01T09:00:00Z", thread_status: "open" as const };
+  const reply = { id: 2, created_at: "2026-01-01T11:00:00Z", thread_status: "open" as const };
+
+  it("keeps a resolve the comments have not seen yet", () => {
+    expect(shownState("resolved", [resolvedAt], [before])).toEqual({ status: "resolved", marks: [resolvedAt] });
+    expect(shownState("resolved", [resolvedAt], [{ ...before, thread_status: "resolved" }]).status).toBe("resolved");
+  });
+
+  it("reopens on a reply after the resolve, with the mark of that reply", () => {
+    expect(shownState("resolved", [resolvedAt], [before, reply])).toEqual({
+      status: "open",
+      marks: [resolvedAt, { action: "reopened", by: null, comment_id: 2, at: reply.created_at }],
+    });
+  });
+
+  it("leaves an open thread and one resolved after its last comment alone", () => {
+    expect(shownState("open", [], [before, reply])).toEqual({ status: "open", marks: [] });
+    expect(shownState("resolved", [{ ...resolvedAt, at: "2026-01-01T12:00:00Z" }], [before, { ...reply, thread_status: "resolved" }]).status).toBe("resolved");
   });
 });

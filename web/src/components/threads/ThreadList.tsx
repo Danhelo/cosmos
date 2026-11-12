@@ -73,8 +73,14 @@ function PanelThreadList({ scope, branch = null, transcript, after, onOpen, onRo
   useEffect(() => {
     let live = true;
     const query = scopeQuery(scope);
+    // project scope: every page shown so far, one request per page (the server sends at most 100 a request)
     const fetch: Promise<Rows> = project
-      ? api.threads({ ...query, status: "open", limit: PAGE * pages, offset: 0 } as typeof query).then((r) => ({ items: r.items, counts: r.counts, truncated: false, more: r.items.length < r.counts.open }))
+      ? Promise.all(Array.from({ length: pages }, (_, i) => api.threads({ ...query, status: "open", limit: PAGE, offset: i * PAGE } as typeof query))).then((all) => {
+          const last = all[all.length - 1]!;
+          // a row that moved between two pages' requests shows once
+          const items = [...new Map(all.flatMap((r) => r.items).map((t) => [rowKey(t), t])).values()];
+          return { items, counts: last.counts, truncated: false, more: items.length < last.counts.open };
+        })
       : api.threads({ ...query, status: "all" }).then((r) => ({ items: r.items, counts: r.counts, truncated: r.truncated, more: false }));
     fetch.then(
       (rows) => {
@@ -217,11 +223,6 @@ function PanelThreadList({ scope, branch = null, transcript, after, onOpen, onRo
       ) : (
         <>
           {counts.open === 0 ? <p className="thread-none">No open threads</p> : openList}
-          {project && load.rows.more ? (
-            <button type="button" className="thread-button thread-more" onClick={() => setPages((p) => p + 1)}>
-              Show more
-            </button>
-          ) : null}
           {counts.resolved > 0 ? (
             <>
               <button type="button" className="thread-button thread-resolved-toggle" aria-expanded={showResolved} onClick={() => setShowResolved(!showResolved)}>
@@ -229,6 +230,11 @@ function PanelThreadList({ scope, branch = null, transcript, after, onOpen, onRo
               </button>
               {showResolved ? <ul className="thread-rows is-resolved">{resolved.map(row)}</ul> : null}
             </>
+          ) : null}
+          {project && load.rows.more ? (
+            <button type="button" className="thread-button thread-more" onClick={() => setPages((p) => p + 1)}>
+              Show more
+            </button>
           ) : null}
           {load.rows.truncated ? <p className="thread-none">Showing the 500 newest threads</p> : null}
         </>
