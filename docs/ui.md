@@ -175,6 +175,9 @@ What the kit adds for pages:
   empty state (a not-found or gone page) uses `h1`. `components/States.tsx`'s `Empty` passes it through, and
   `pages/NotFound.tsx`'s `ItemNotFound` is the not-found page for a run or sample (`EmptyState` page, search
   icon, `h1`, a way back).
+  Spec 15's empty places and their drawings (spec 19 §2.5): "No threads here" (`clear`), "This thread is gone"
+  (`away`), the Ask tab's "Ask about <context.label>" (`first`), "No agents in this project" (`first`), "Every
+  agent is switched off" (`away`) and "No agents yet" (`first`).
 - **Disclosures**: `DisclosureIcon` (`components/ui/Icon.tsx`) is the one disclosure glyph, a chevron that
   turns down when its `<details>` is open or its button is `aria-expanded="true"`; a `<summary>` that holds it
   drops the browser's own marker.

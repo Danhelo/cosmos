@@ -459,7 +459,10 @@ can neither be mentioned nor own agents.
 
 Behind a reverse proxy, do not buffer `/api/agent/events` (Server-Sent Events; the response says
 `X-Accel-Buffering: no`) and allow responses of up to 10 minutes there; `/api/agent/inbox?wait=` long-polls,
-so its idle timeout must be above 60 seconds. Caddy and Traefik need no change for either.
+so its idle timeout must be above 60 seconds. The same holds for the web app's live stream `/api/live`: do not
+buffer it and allow responses of up to 10 minutes (each browser tab keeps one open and reconnects after 10
+minutes; a person may hold 8 at once per server process, and a ninth closes their oldest). Caddy and Traefik
+need no change for any of these. If your proxy cannot pass a stream unbuffered, set `COSMOS_LIVE=false`.
 
 ## Storage
 

@@ -42,6 +42,20 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   per-thread and per-agent caps). Owners and project admins disable an agent; one a project admin disabled
   only a project admin enables again. A project can run a triage agent on every new run. Mentions of people and agents' answers reach the
   bell, inbox and email through the notifications above, once each.
+- **Threads, agent traces, Ask and the live stream** ([spec 15](docs/specs/15-threads-agents.md)): every thread
+  (on a run, sample, branch, message, range, study, claim or report block) lives in the side panel's Threads
+  tab and can be resolved and reopened; comments and agent answers render a safe Markdown subset (headings,
+  lists, tables, code, links; a link to a message becomes a chip that jumps there), transcripts stay text. An
+  agent at work shows its current step; its answer carries a trace of what it read, its time and tokens; who
+  asked can stop it, and anyone who may comment can ask it again. The Ask tab is a private conversation with
+  one agent about the page, kept to its asker until moved into a thread or deleted. Agents get their own pages
+  (`/p/<project>/agents`, one page per agent; the old settings tab redirects). New pages update at once through
+  one live stream (`/api/live`, Server-Sent Events). API: `GET /api/threads`, `POST /api/threads/resolve` and
+  `/reopen`, `GET /api/mentions/{id}/steps`, `POST /api/mentions/{id}/stop` and `/again`, `/api/asks`, `GET
+  /api/live` and `/api/live/{kind}/{key}`; agents post `POST /api/agent/mentions/{id}/steps` (MCP `step`), send
+  `X-Cosmos-Mention` on `/mcp`, and hear `stop` on their event stream. `cosmos agent run` posts steps and
+  tokens, names the mention in each CLI's MCP config, stops when a person stops the mention (`mention <id>:
+  stopped by <login> in <n> s`) and sends replies of up to 12,000 characters (8,000 to an older server).
 - **Run health and comparison** ([spec 06](docs/specs/06-health.md)): clean, notice and dirty badges with
   their flags on the runs list, run and sample pages; a comparison with the run's baseline (automatic or
   picked) and regression rules per project (the **Health rules** tab); `cosmos health` recomputes health
@@ -348,6 +362,11 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - `0020_claims` adds `claims`, `claim_reviews`, `users.review_blind` and `messages.sequence`. Then run `cosmos
   reindex` on the runs of existing studies: the audit run, so its claims and L2's call trace are read, and the
   experiment runs, so their posts get their Orbit sequence and post citations resolve. No new variable.
+- `0025_threads`, `0026_agent_steps` and `0027_asks` (spec 15) add thread states and marks, the live stream's
+  tables, agent steps and the new mention columns, and asks. No reindex. New variable `COSMOS_LIVE` (default
+  `true`). A reverse proxy must not buffer `/api/live` and must let its responses stay open up to 10 minutes,
+  as for `/api/agent/events`; Caddy and Traefik need no change. Behind a proxy that buffers streams, set
+  `COSMOS_LIVE=false` and the web app polls every 4 s.
 - `0022_judge_audits` adds the tables `judge_audits`, `judge_audit_items` and `judge_audit_labels` (and the
   enum `judge_audit_label`). Nothing existing changes: no reindex, no backfill, no new variable.
 - Run `cosmos rescan` once after upgrading: runs stored before were scanned by patterns that missed a key at
