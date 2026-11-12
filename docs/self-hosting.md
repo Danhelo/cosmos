@@ -420,6 +420,28 @@ Every variable is documented in [`deploy/.env.example`](../deploy/.env.example).
   `cosmos upload` again. Like other deleted runs, it and its unused blobs are purged only when `cosmos compact`
   runs, once it has been deleted for 30 days (see [Upgrades and maintenance](#upgrades-and-maintenance)).
 
+## Live runs
+
+A run can appear in cosmos while it runs (docs/specs/21-live-runs.md): the Inspect plugin opens a live run
+with the uploader's token, streams its samples and events with the run's own key (`cosk_…`, valid for that
+run only, until 24 hours after it ends), and the upload of the files at the end takes the run over. Only
+members see a live run until it is ready: share links open once it is, and agents, MCP clients and OAuth apps
+see it only when a project admin turns on `live.visible_to_agents` in the project's settings. Every event is
+secret-scanned as it arrives, and stored events count toward the project's quota until the run's final parse
+deletes them. The proxy in front of cosmos must pass request bodies up to 4 MB on `/api/live-runs/`.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_LIVE_RUNS` | `true` | serve the live-run endpoints; `false` refuses them (409) for the whole server |
+| `COSMOS_LIVE_MAX_SAMPLE_MB` | `64` | stored event bytes (gzip) per sample before its stream is dropped |
+| `COSMOS_LIVE_MAX_RUN_MB` | `1024` | the same per run: further batches are refused |
+| `COSMOS_LIVE_STALL_MINUTES` | `30` | a running run with nothing new for this long shows as stalled |
+| `COSMOS_LIVE_KEEP_DAYS` | `7` | a stalled run no upload took over is closed as partial after this many days: ready, its rows kept, its events deleted (a pinned run keeps them until unpinned) |
+| `COSMOS_LIVE_PARSE_SECONDS` | `3` | least time between two provisional parses of one live sample |
+| `COSMOS_LIVE_RATE_PER_MINUTE` | `120` | requests per run key per minute, per server process; not counted toward the user's limit |
+
+The worker's hourly pass marks stalled runs and closes the partial ones, so no cron is needed for that.
+
 ## Agents (MCP)
 
 cosmos serves an MCP server at `<COSMOS_PUBLIC_URL>/mcp`, so Claude, ChatGPT, Codex, Claude Code, Cursor,
