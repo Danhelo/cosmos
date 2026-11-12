@@ -17,7 +17,9 @@ reads the database and the blob store.
   seen the study (spec 17 §4.2).
 
 The veil is asked, never decided: `reports.access.veiled_run_file` for a run's file and `veiled_study` for a
-page or the write-up.
+page or the write-up. A file's text is read only from a blob that passed the secret scan: one that lost its
+`scanned_at` (`cosmos rescan` found a newer pattern in it) is scanned again first, as the files endpoint does,
+and refused with a secret (`Refused`).
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote, unquote
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, joinedload, load_only
 
@@ -65,6 +67,7 @@ from cosmos.reports.access import (
     veiled_study,
 )
 from cosmos.reports.blocks import Block, heading_text, split
+from cosmos.scan import TooLarge, scan_file
 from cosmos.storage import BlobStore
 from cosmos.studies import current_audit, has_seen
 from cosmos.threads import states
@@ -79,6 +82,9 @@ MAX_LIVE_REFS = 200
 MAX_CONTENT = 2000
 MAX_CANDIDATES = 200
 """Messages a quote is confirmed in, of those the text index offers."""
+MAX_TWINS = 400
+"""Figure twins per document, as many as the images an audit uploads: an embed after that stays an image, so a
+figure embedded over and over does not multiply what the document holds."""
 MAX_POST = claims_.MAX_POST
 MAX_EARLIER = claims_.MAX_EARLIER
 WRITEUP = "writeup.md"
@@ -87,6 +93,9 @@ PARSING = ("uploading", "queued", "parsing")
 VIEW_KINDS = {"markdown": "markdown", "image": "image", "report": "html"}
 """A report file's kind as `ReportView.kind` names it."""
 LIVE_KINDS = ("run", "sample", "message")
+MAX_SAMPLE_ID = 2**31 - 1
+"""`samples.id` is a Postgres `integer`: a larger number in a link names no sample (and must not reach the
+query)."""
 
 
 # --- keys and versions ------------------------------------------------------------------------
@@ -151,9 +160,29 @@ def _figure_entries(run: Run) -> dict[str, dict[str, Any]]:
     return figures.entries(_audit_data(run).get("figures"))
 
 
-def _read(store: BlobStore, blob: Blob | None) -> str:
+class Refused(Exception):
+    """A file that is not read as a document: its blob no longer passes the secret scan. The words are the
+    files endpoint's (`api.runs.file_response`), naming the file and the pattern, never the match."""
+
+
+def _read(db: Session, store: BlobStore, path: str, blob: Blob | None) -> str:
+    """The file's text. A blob without `scanned_at` (stored before every file was scanned, or hit by a later
+    `cosmos rescan`) is scanned once first; with a secret it is `Refused`, and what was computed from it
+    before is dropped from `report_docs`."""
     if blob is None or blob.storage_key is None:
         return ""
+    if blob.scanned_at is None:
+        with store.local_file(blob.storage_key) as local:
+            try:
+                hit = scan_file(local)
+            except TooLarge as exc:
+                raise Refused(f"{path}: its {exc}; not served") from None
+        if hit is not None:
+            db.execute(delete(ReportDoc).where(ReportDoc.source_sha256 == blob.sha256))
+            db.commit()
+            raise Refused(f"{path}: contains a secret matching {hit.describe()}; not served")
+        blob.scanned_at = utcnow()
+        db.commit()
     return store.get_bytes(blob.storage_key).decode("utf-8", errors="replace").replace("\x00", "�")
 
 
@@ -172,7 +201,8 @@ def _resolve_path(base: str, path: str) -> str | None:
     if "://" in path or path.startswith(("/", "#", "data:")) or "\\" in path:
         return None
     joined = posixpath.normpath(posixpath.join(base, unquote(path.split("#", 1)[0].split("?", 1)[0])))
-    return None if joined.startswith("..") or joined in (".", "") else joined
+    # a NUL (`%00`) is in no file's path, and JSON cannot hold one
+    return None if joined.startswith("..") or joined in (".", "") or "\x00" in joined else joined
 
 
 # --- the study's facts ------------------------------------------------------------------------
@@ -188,6 +218,8 @@ class Facts:
     claims: dict[int, Claim] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     _compacted: int | None = None
+    _posts: dict[tuple[str, int, int], dict[str, Any] | None] = field(default_factory=dict)
+    """Each post asked for, resolved once: every found quote of a block asks for the posts the block cites."""
 
     @classmethod
     def load(cls, db: Session, study: Study) -> Facts:
@@ -283,6 +315,12 @@ class Facts:
         }
 
     def post(self, variant: str, epoch: int, post: int) -> dict[str, Any] | None:
+        key = (variant, epoch, post)
+        if key not in self._posts:
+            self._posts[key] = self._post(variant, epoch, post)
+        return self._posts[key]
+
+    def _post(self, variant: str, epoch: int, post: int) -> dict[str, Any] | None:
         if self.ctx is None:
             return None
         found = resolve_ref(self.ctx, {"variant": variant, "epoch": epoch, "post": post}, None).get(
@@ -471,6 +509,8 @@ def compute(db: Session, source: Source, origin: str | None) -> dict[str, Any]:
     twin_facts = facts.twin_facts() if facts is not None else None
     check_facts = facts.check_facts() if facts is not None else None
     static: dict[str, dict[str, Any] | None] = {}
+    twins: dict[str, dict[str, Any]] = {}
+    twins_left = MAX_TWINS
 
     def resolve(key: str) -> dict[str, Any] | None:
         if key not in static:
@@ -518,8 +558,11 @@ def compute(db: Session, source: Source, origin: str | None) -> dict[str, Any]:
             image = {"path": path if path is not None else block.path, "alt": block.alt, "uploaded": False}
             if path is not None and path in uploaded:
                 image["uploaded"] = True
-                if path in entries and twin_facts is not None:
-                    kind, twin = "figure", figures.twin(entries[path], twin_facts)
+                if path in entries and twin_facts is not None and twins_left > 0:
+                    if path not in twins:
+                        twins[path] = figures.twin(entries[path], twin_facts)
+                    kind, twin = "figure", twins[path]
+                    twins_left -= 1
         block_checks: list[dict[str, Any]] = []
         if check_facts is not None and block.part == "body":
             keys = [s["ref"] for s in spans]
@@ -623,12 +666,13 @@ def cached(db: Session, source: Source, origin: str | None, *, store_it: bool = 
 
 
 def file_source(db: Session, store: BlobStore, run: Run, path: str, blob: Blob) -> Source:
-    """A run's Markdown file as a document: a study's when the run is one of its audit runs."""
+    """A run's Markdown file as a document: a study's when the run is one of its audit runs. `Refused` when
+    the file no longer passes the secret scan."""
     study = _study_of_audit(db, run)
     meta = _writeup_meta(run) if study is not None and path == WRITEUP else None
     return Source(
         key=doc_key(run, path, study),
-        text=_read(store, blob),
+        text=_read(db, store, path, blob),
         sha256=blob.sha256,
         project_id=run.project_id,
         run=run,
@@ -717,7 +761,7 @@ def _live_refs(
             }
         elif kind in ("sample", "message"):
             sample_id = int(rest.split(":", 1)[0])
-            if sample_id > 2**63 - 1:
+            if sample_id > MAX_SAMPLE_ID:
                 continue
             sample = db.scalar(
                 select(Sample)
@@ -789,8 +833,9 @@ def block_threads(
     status = states(db, [(project_id, "block", t) for t in first])
     counts: dict[str, dict[str, int]] = {}
     orphans = []
+    matcher = anchors.Matcher(blocks)
     for target_id, record in first.items():
-        place = anchors.reattach(record, blocks)
+        place = matcher.place(record)
         resolved = (
             state := status.get((project_id, "block", target_id))
         ) is not None and state.status == "resolved"
@@ -1027,10 +1072,18 @@ def _file_items(
     entries = _figure_entries(run) if auditor else {}
     writeup: dict[str, Any] | None = None
     embeds: dict[str, str] = {}
+    store_it = current or not auditor
+
+    def data_of(path: str, blob: Blob) -> dict[str, Any]:
+        """The file's cached data; nothing of a file that is `Refused`, which is listed by its name alone."""
+        try:
+            return cached(db, file_source(db, store, run, path, blob), origin, store_it=store_it)
+        except Refused:
+            return {}
+
     if WRITEUP in files and files[WRITEUP][0] == "markdown":
-        source = file_source(db, store, run, WRITEUP, files[WRITEUP][1])
-        writeup = cached(db, source, origin, store_it=current or not auditor)
-        for block in writeup["blocks"]:
+        writeup = data_of(WRITEUP, files[WRITEUP][1])
+        for block in writeup.get("blocks") or []:
             image = block.get("image")
             if block["part"] == "body" and image is not None and image.get("uploaded"):
                 embeds.setdefault(image["path"], block["id"])
@@ -1060,13 +1113,7 @@ def _file_items(
         key = doc_key(run, path, study) if study is None or current else f"run:{run.slug}:{path}"
         if kind == "markdown":
             is_writeup = auditor and path == WRITEUP
-            data = (
-                writeup
-                if path == WRITEUP and writeup is not None
-                else cached(
-                    db, file_source(db, store, run, path, blob), origin, store_it=current or not auditor
-                )
-            )
+            data = writeup if path == WRITEUP and writeup is not None else data_of(path, blob)
             item["kind"] = "writeup" if is_writeup else "markdown"
             item["title"] = "Write-up" if is_writeup else (data.get("title") or path)
             if is_writeup:
@@ -1234,7 +1281,10 @@ def _embedded(db: Session, store: BlobStore, run: Run, path: str, origin: str | 
     ).first()
     if found is None or found[0] != "markdown":
         return None
-    data = cached(db, file_source(db, store, run, WRITEUP, found[1]), origin)
+    try:
+        data = cached(db, file_source(db, store, run, WRITEUP, found[1]), origin)
+    except Refused:
+        return None
     return next(
         (
             b["id"]
@@ -1375,7 +1425,10 @@ def recompute_study(db: Session, store: BlobStore, study_id: int, origin: str | 
         if audit is not None:
             for path, (kind, blob) in _files(db, audit).items():
                 if kind == "markdown":
-                    cached(db, file_source(db, store, audit, path, blob), origin)
+                    try:
+                        cached(db, file_source(db, store, audit, path, blob), origin)
+                    except Refused:
+                        continue  # not read, and not a failure of the others
         for page in _live_pages(db, study=study):
             page_doc_data(db, page, origin)
     except Exception:

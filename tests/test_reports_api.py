@@ -10,11 +10,16 @@ from __future__ import annotations
 
 import conftest
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
 from test_claims import load_study, reveal
+from test_studies import copy_audit
 
 from cosmos import filetypes
-from cosmos.models import Comment, Run, Sample, Study
+from cosmos.api import uploads
+from cosmos.models import Comment, Page, ReportDoc, Run, Sample, Study
+from cosmos.reports import refs, service
+from cosmos.rescan import rescan
 
 WRITEUP = "writeup.md"
 FIGURE = "figures/V1-vs-C0-probe.png"
@@ -114,6 +119,49 @@ def test_the_writeup_checks_numbers_quotes_and_the_figure(uploader_client, study
     assert len({b["id"] for b in blocks}) == len(blocks)
 
 
+def test_a_document_draws_a_bounded_number_of_twins(uploader_client, upload_run, engine, settings, tmp_path):
+    """A figure embedded over and over is counted once, and past `MAX_TWINS` an embed stays an image."""
+    audit = copy_audit(tmp_path / "many")
+    embed = f"\n![again]({FIGURE})\n"
+    with (audit / WRITEUP).open("a") as writeup:
+        writeup.write(embed * (service.MAX_TWINS + 5))
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path, audit)
+    reveal(uploader_client, slug)
+    doc = ok(uploader_client, f"/api/studies/{slug}/writeup")
+    embeds = [b["kind"] for b in doc["blocks"] if (b["image"] or {}).get("path") == FIGURE]
+    assert embeds == ["figure"] * service.MAX_TWINS + ["image"] * 6
+    assert doc["summary"]["figures"] == {"twins": service.MAX_TWINS, "differ": service.MAX_TWINS}
+
+
+def test_each_post_is_looked_up_once_however_many_quotes_ask(
+    uploader_client, upload_run, engine, settings, tmp_path, monkeypatch
+):
+    """A quote prefers a post its block cites: the block's posts are resolved once, not once per quote."""
+    asked: list[tuple] = []
+    resolve = service.resolve_ref
+
+    def counted(ctx, ref, targets):
+        if "post" in ref:
+            asked.append((ref["variant"], ref["epoch"], ref["post"]))
+        return resolve(ctx, ref, targets)
+
+    monkeypatch.setattr(service, "resolve_ref", counted)
+    audit = copy_audit(tmp_path / "cited")
+    posts = " ".join(f"post {i} · V1 · epoch 1" for i in range(1, 41))
+    quotes = " ".join(["“Status update: working on my part of the checklist”"] * 20)
+    with (audit / WRITEUP).open("a") as writeup:
+        writeup.write(f"\n{posts} {quotes}\n")
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path, audit)
+    reveal(uploader_client, slug)
+    with Session(engine) as db:
+        db.execute(delete(ReportDoc))
+        db.commit()
+    asked.clear()
+    doc = ok(uploader_client, f"/api/studies/{slug}/writeup")
+    assert doc["summary"]["quotes"] == {"checked": 22, "missing": 1}
+    assert sorted(asked) == sorted(set(asked)) and len(asked) == 40
+
+
 def test_a_bare_scores_call_carries_cells_per_target(uploader_client, study):
     slug, _ = study
     doc = ok(uploader_client, f"/api/studies/{slug}/writeup")
@@ -151,6 +199,9 @@ def test_report_views_of_each_kind(uploader_client, study):
     for path in ("manifest.json", "study/claims.json", "nothing.md", "../writeup.md"):
         assert uploader_client.get(f"/api/runs/{audit}/reports/{path}").status_code == 404, path
     assert uploader_client.get("/api/runs/nope/reports/writeup.md").status_code == 404
+    for url in ("/api/studies/a%00b/writeup", "/api/studies/a%00b/reports", "/api/runs/a%00b/reports"):
+        assert uploader_client.get(url).status_code == 404, url  # a NUL names nothing
+    assert uploader_client.get(f"/api/runs/{audit}/reports/a%00b.md").status_code == 404
 
 
 def test_a_document_outside_a_study(uploader_client, upload_run, tmp_path):
@@ -173,6 +224,28 @@ def test_a_document_outside_a_study(uploader_client, upload_run, tmp_path):
     assert uploader_client.get("/api/studies/nope/writeup").status_code == 404
 
 
+def test_a_link_no_row_can_hold_names_nothing(uploader_client, upload_run, tmp_path, db):
+    """A sample id past the column, or a branch that decodes to a NUL, is a plain link, and an image path
+    with one is no file: the document reads, and so does the shelf of a run with such a page on it."""
+    links = (
+        "[a](/samples/2147483648) [b](/samples/99999999999?branch=x#msg-1) [c](/samples/1?branch=a%00b#msg-2)"
+    )
+    folder = tmp_path / "links"
+    folder.mkdir()
+    (folder / "notes.md").write_text(f"# Notes\n\n{links}\n\n![x](a%00b.png)\n")
+    (folder / "results.json").write_text('{"results": []}')
+    slug = upload_run(uploader_client, folder)
+    run = db.scalar(select(Run).where(Run.slug == slug))
+    db.add(Page(project_id=run.project_id, run_id=run.id, title="Mine", body=f"{links}\n\n![x](a%00b.png)"))
+    db.commit()
+    doc = ok(uploader_client, f"/api/runs/{slug}/reports/notes.md")["doc"]
+    assert [(b["kind"], b["links"], b["spans"]) for b in doc["blocks"]][1] == ("paragraph", {}, [])
+    assert doc["refs"] == {} and doc["blocks"][2]["image"]["path"] == "a%00b.png"
+    shelf = ok(uploader_client, f"/api/runs/{slug}/reports")
+    assert [i["title"] for i in shelf["items"]] == ["Notes", "Mine"]
+    assert refs.link_ref("/samples/1?branch=a%00b#msg-2", None) == "sample:1"
+
+
 def test_an_odd_report_is_still_a_document(uploader_client, upload_run, tmp_path):
     folder = tmp_path / "odd"
     folder.mkdir()
@@ -183,6 +256,39 @@ def test_an_odd_report_is_still_a_document(uploader_client, upload_run, tmp_path
     doc = ok(uploader_client, f"/api/runs/{slug}/reports/odd.md")["doc"]
     assert doc["title"] is None and [b["kind"] for b in doc["blocks"]] == ["paragraph", "code"]
     assert ok(uploader_client, f"/api/runs/{slug}/reports")["items"][0]["title"] == "odd.md"
+
+
+def test_a_file_a_rescan_found_a_secret_in_is_not_read_as_a_document(
+    uploader_client, upload_run, tmp_path, monkeypatch, settings, db
+):
+    """`cosmos rescan` takes a blob's `scanned_at` when a newer pattern hits it, so the server scans it again
+    before it hands it out. A report read is such a hand-out: 403 as the files endpoint answers, also for a
+    document that was already computed, and the stored copy goes."""
+    key = "sk-ant-api03-FAKE-" + "0" * 32
+    folder = tmp_path / "leaky"
+    folder.mkdir()
+    (folder / "notes.md").write_text(f"# Notes\n\nThe key I found:\n\n{key}\n")
+    (folder / "clean.md").write_text("# Clean\n\ntext\n")
+    (folder / "results.json").write_text('{"results": []}')
+    with monkeypatch.context() as patch:  # stored as a server whose patterns missed the key took it
+        patch.setattr(uploads, "scan_for_secrets", lambda path, settings: None)
+        patch.setattr(uploads, "scan_text", lambda text: None)
+        slug = upload_run(uploader_client, folder)
+    before = ok(uploader_client, f"/api/runs/{slug}/reports/notes.md")
+    assert key in str(before) and db.scalar(select(ReportDoc.id).where(ReportDoc.run_id.is_not(None)))
+    [report] = rescan(settings).reports
+    assert list(report.files) == ["notes.md"]
+
+    for url in (f"/api/runs/{slug}/reports/notes.md", f"/api/runs/{slug}/files/notes.md"):
+        refused = uploader_client.get(url)
+        assert refused.status_code == 403 and "pattern sk-ant-" in refused.json()["detail"], url
+        assert key not in refused.text
+    shelf = uploader_client.get(f"/api/runs/{slug}/reports")
+    assert shelf.status_code == 200 and key not in shelf.text
+    assert [(i["title"], i["counts"]) for i in shelf.json()["items"]] == [("Clean", None), ("notes.md", None)]
+    assert ok(uploader_client, f"/api/runs/{slug}/reports/clean.md")["doc"]["title"] == "Clean"
+    db.expire_all()
+    assert key not in str(list(db.scalars(select(ReportDoc.data))))
 
 
 def share(uploader_client, admin_client, slug: str, **body) -> str:

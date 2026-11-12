@@ -3,7 +3,9 @@ quotes. Pure: `StudyFacts` stands in for the logs."""
 
 from __future__ import annotations
 
-from cosmos.claims import Basis
+import time
+
+from cosmos.claims import MAX_QUOTE, Basis
 from cosmos.reports import blocks
 from cosmos.reports.checks import (
     MAX_NUMBERS,
@@ -144,3 +146,26 @@ def test_quotes():
     assert quote_check("go", set(), study) is None  # under three words
     assert quote_check("a b c d", set(), study) is None  # under twelve characters
     assert quote_check("ship it … and say nothing", set(), study)["status"] == "found"
+
+
+def test_a_quote_over_the_longest_quote_looked_for_is_not_checked():
+    """`claims.MAX_QUOTE`, the rule of the Claims tab: a quote block of any length never reaches the search."""
+    asked: list[str] = []
+    study = facts(find=lambda quote, keys: asked.append(quote))
+    longest = ("ship it now " * 400)[:MAX_QUOTE]
+    assert quote_check(longest, set(), study)["status"] == "missing" and asked == [longest]
+    assert quote_check(longest + "!", set(), study) is None and asked == [longest]
+    block = blocks.Block("quote", "> ship it now\n" * 100_000, 1, 100_000)
+    assert [quote_check(text, set(), study) for text in quoted(block)] == [None]
+    assert asked == [longest]
+
+
+def test_a_megabyte_of_sentences_or_cells_is_checked_in_one_pass():
+    """Each sentence and each table cell looks only at its own counts, however many the block has."""
+    counts = "carol: 0/2 of V1. " * MAX_NUMBERS
+    wide = "|a|b|\n|-|-|\n" + "|0/2|0/2|\n" * (MAX_NUMBERS // 2) + ("|" * 1000 + "\n") * 1000
+    for kind, source in (("paragraph", counts + "a. " * 330_000), ("table", wide)):
+        started = time.perf_counter()
+        found = checks(source, kind=kind, caption="carol V1")
+        assert time.perf_counter() - started < 3
+        assert len(found) == MAX_NUMBERS

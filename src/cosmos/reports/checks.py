@@ -13,18 +13,20 @@ variant and one target among its labels. The same `k/n` is `same`; another `k` o
 `n` differs only when the measure came from an explicit `call` or `claim`. Anything else sends nothing.
 
 **Quotes.** A `quote` block's text, and text in `“…”` or `"…"` outside code and link destinations; at most 50 per
-document. A quote is looked for only when `cosmos.quotes.parts` can check it.
+document. A quote is looked for only when `cosmos.quotes.parts` can check it and it is no longer than the
+longest quote the Claims tab looks for (`claims.MAX_QUOTE`).
 """
 
 from __future__ import annotations
 
+import bisect
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from cosmos import quotes
-from cosmos.claims import Basis
+from cosmos.claims import MAX_QUOTE, Basis
 from cosmos.reports.blocks import Block, table_cells
 from cosmos.reports.refs import masked
 
@@ -205,19 +207,29 @@ def numbers(
     basis, explicit = _basis(keys, facts)
     if basis is None:
         return []
+    starts = [t[0] for t in found]
+
+    def within(start: int, end: int) -> list[tuple[int, int, int, int]]:
+        """The tokens inside `[start, end)`: only those that start there are looked at, so a block with many
+        sentences or cells is read once, not once per sentence."""
+        first = bisect.bisect_left(starts, start)
+        return [t for t in found[first : bisect.bisect_left(starts, end, first)] if t[1] <= end]
+
     out = []
     if block.kind == "table":
         for start, end, labels in _table_contexts(block.source, text, caption):
-            inside = [t for t in found if start <= t[0] and t[1] <= end]
+            inside = within(start, end)
+            if len(inside) != 1:
+                continue
             variants, targets = _named(labels, facts)
-            if len(inside) == 1 and len(variants) == 1 and len(targets) == 1:
+            if len(variants) == 1 and len(targets) == 1:
                 token = inside[0]
                 check = _check(token[2], token[3], basis, explicit, variants[0], targets[0], facts)
                 if check is not None:
                     out.append((token[0], token[1], check))
         return out
     for start, end in _sentences(text):
-        inside = [t for t in found if start <= t[0] and t[1] <= end]
+        inside = within(start, end)
         if not inside or len(inside) > 2:
             continue
         variants, targets = _named(text[start:end], facts)
@@ -242,8 +254,9 @@ def quoted(block: Block) -> list[str]:
 
 
 def quote_check(quote: str, keys: set[str], facts: StudyFacts) -> dict[str, Any] | None:
-    """The check of one quote, or None when it is not checkable."""
-    if quotes.parts(quote) is None:
+    """The check of one quote, or None when it is not checkable: too short for `cosmos.quotes`, or over
+    `claims.MAX_QUOTE` (a quote block has no length of its own, and every post searched is folded with it)."""
+    if len(quote) > MAX_QUOTE or quotes.parts(quote) is None:
         return None
     hit = facts.find(quote, keys)
     return {

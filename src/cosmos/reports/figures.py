@@ -2,13 +2,13 @@
 Pure: the service hands in what the study's logs say through `TwinFacts`.
 
 An image listed in the audit's `study/figures.json` (§4.6) has a twin. For each target of the entry (then any
-other target with values in side a's samples, as `Results.compare` orders them), side a and side b are counted
-as a claim's recount counts them (`claims.measure_of`, `claims.count`), with the 95% Wilson interval
-(`stats.wilson`). `differs` lists every target and side whose `{k, n}` is not the entry's. When cosmos cannot
-count the comparison the twin is not drawable, with a reason classified from the entry's basis, never from
-`measure_of`'s words: `rounds`, `counts` (the counts scorer), `scorer` (another scorer with no k of n), `no_runs`
-(no ready experiment run has a variant) or `adoption` (a probe with no adopting answer for a target). An image
-not in `figures.json` has no twin.
+other target with values in side a's samples, as `Results.compare` orders them; `MAX_TARGETS` in all), side a
+and side b are counted as a claim's recount counts them (`claims.measure_of`, `claims.count`), with the 95%
+Wilson interval (`stats.wilson`). `differs` lists every target and side whose `{k, n}` is not the entry's. When
+cosmos cannot count the comparison the twin is not drawable, with a reason classified from the entry's basis,
+never from `measure_of`'s words: `rounds`, `counts` (the counts scorer), `scorer` (another scorer with no k of
+n), `no_runs` (no ready experiment run has a variant) or `adoption` (a probe with no adopting answer for a
+target). An image not in `figures.json` has no twin.
 """
 
 from __future__ import annotations
@@ -21,6 +21,9 @@ from cosmos import stats
 from cosmos.claims import Basis
 
 SIDES = ("a", "b")
+MAX_TARGETS = 50
+"""Targets one twin counts: the entry's first, then side a's others. A scenario has a handful of agents;
+figures.json is uploaded, so what it lists must not decide how much a read counts."""
 
 
 @dataclass
@@ -84,8 +87,9 @@ def twin(entry: Mapping[str, Any], facts: TwinFacts) -> dict[str, Any]:
     """The `FigureTwin` of one figures.json entry, without `image_url` (the caller's, filled at read time)."""
     a, b = entry["a"], entry["b"]
     drawn = entry.get("targets") if isinstance(entry.get("targets"), Mapping) else {}
-    targets = [str(t) for t in drawn]
+    targets = [str(t) for t in drawn][:MAX_TARGETS]
     targets += [t for t in facts.targets_of(a) if t not in targets] if a in facts.variants else []
+    targets = targets[:MAX_TARGETS]
     call = _whole(entry.get("call"))
     out: dict[str, Any] = {
         "path": entry["path"],

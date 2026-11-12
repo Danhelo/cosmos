@@ -3,6 +3,7 @@ line ranges, and spans in code points."""
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from cosmos.reports import blocks, refs
@@ -128,3 +129,16 @@ def test_hostile_input_splits_in_linear_time():
         "# " + " " * 100_000,
     ):
         blocks.split(text)
+
+
+def test_a_heading_with_a_long_run_of_spaces_is_read_fast():
+    """Dropping a heading's closing hashes is one scan from the end, whatever is before them."""
+    for line, text in (
+        ("# a" + " " * 50_000 + "x", "a" + " " * 50_000 + "x"),
+        ("# a" + " \t" * 25_000 + "x ##", "a" + " \t" * 25_000 + "x"),
+        ("# " + "# " * 25_000 + "#", "# " * 24_999 + "#"),
+    ):
+        started = time.perf_counter()
+        [block], _ = blocks.split(line)
+        assert blocks.heading_text(block.source) == text
+        assert time.perf_counter() - started < 1

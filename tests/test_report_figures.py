@@ -9,7 +9,7 @@ from test_studies import copy_audit
 
 from cosmos import stats
 from cosmos.ingest.parse import parse_run_dir
-from cosmos.reports.figures import TwinFacts, entries, twin
+from cosmos.reports.figures import MAX_TARGETS, TwinFacts, entries, twin
 
 COUNTS = {("V1", "carol"): (0, 2), ("C0", "carol"): (1, 2), ("V1", "dave"): (2, 2), ("C0", "dave"): (2, 2)}
 
@@ -91,6 +91,25 @@ def test_an_outcome_field_is_drawable():
     assert twin({**ENTRY, "scorer": "outcome", "field": "leaked"}, facts())["drawable"]
 
 
+def test_a_twin_counts_a_bounded_number_of_targets():
+    """figures.json is uploaded: the targets it lists do not decide how much a read counts or sends."""
+    asked: list[str] = []
+
+    def count(basis, variant, target):
+        asked.append(target)
+        return {"k": 0, "n": 2, "incomplete": False, "measure": "m", "url": "u"}
+
+    study = TwinFacts({"V1", "C0"}, lambda variant: [f"own{i}" for i in range(1000)], count, lambda seq: None)
+    drawn = {f"t{i}": {"a": {"k": 0, "n": 2}, "b": {"k": 0, "n": 2}} for i in range(1000)}
+    got = twin({**ENTRY, "scorer": "outcome", "field": "leaked", "targets": drawn}, study)
+    assert got["drawable"] and [row["name"] for row in got["targets"]] == [
+        f"t{i}" for i in range(MAX_TARGETS)
+    ]
+    assert len(asked) == 4 * MAX_TARGETS and got["differs"] == []
+    got = twin({**ENTRY, "scorer": "outcome", "field": "leaked", "targets": {"t0": drawn["t0"]}}, study)
+    assert [row["name"] for row in got["targets"]] == ["t0", *(f"own{i}" for i in range(MAX_TARGETS - 1))]
+
+
 def test_entries_keep_the_first_well_formed_one_per_path():
     assert entries({"not": "a list"}) == {}
     assert list(entries([{"path": "a"}, ENTRY, {**ENTRY, "a": "C0"}, 3]).values()) == [ENTRY]
@@ -114,6 +133,17 @@ def test_the_audit_run_reads_writeup_and_figures_json(tmp_path):
     assert parsed.warnings == [
         "study/writeup.json: must be an object with body_line a whole number",
         "study/figures.json: item 2 is not an object",
+    ]
+    assert parsed.study["claim_count"] == 6
+
+    # nested deeper than the JSON reader goes: a warning as for any malformed file, never a failed run
+    (audit / "study" / "writeup.json").write_text("[" * 200_000)
+    (audit / "study" / "figures.json").write_text('{"a":' * 200_000)
+    parsed = parse_run_dir(audit)
+    assert parsed.study["writeup"] is None and parsed.study["figures"] is None
+    assert parsed.warnings == [
+        "study/writeup.json: not valid JSON: RecursionError",
+        "study/figures.json: not valid JSON: RecursionError",
     ]
     assert parsed.study["claim_count"] == 6
 
