@@ -1226,7 +1226,9 @@ itself, times and token counts.
   contexts), `history` = the ask's earlier turns, and a new field `ask: {id, context: {type, id, url,
   label}}` (null for threads). `prompt.mention_prompt` adds the line "This is a private question from <login>,
   asked on "<context label>" (<url>). Answer only them.", the label collapsed to one line, cut to 200
-  characters and written inside double quotes, any double quote in it replaced by a single quote.
+  characters and written inside double quotes, any double quote in it replaced by a single quote. A
+  thread's line ("<login> mentioned you in the thread on ...") keeps a branch's key, which is the uploaded
+  log's, the same way: on one line and cut to 200 characters.
   `post_comment` and `list_comments` refuse `ask` targets for everyone.
 - An answer notifies only the asker (kind `reply` with `mention_id`, url `asks.ask_url`). Nothing else.
 - Privacy filters: `comments_api.list_comments`, `GET /api/threads`, `notifications`, mention rows,
