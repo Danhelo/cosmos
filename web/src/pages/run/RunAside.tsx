@@ -6,9 +6,9 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type Finding, type RunDetail, type StudySummary, type ThreadSummary } from "../../api";
-import { Comments } from "../../components/Comments";
 import { Details } from "../../components/panel/Details";
 import { ReportsShelf, useReportsShelf } from "../../components/reports/ReportsShelf";
+import { ThreadList } from "../../components/threads/ThreadList";
 import { Avatar, cx, Satellite, usePhone } from "../../components/ui";
 import { useAsync, useShare } from "../../hooks";
 import { turnSatellite } from "../../lib/agents";
@@ -189,8 +189,7 @@ export function RunAside({ run, part, studies, findings, veil, rulesHref, detail
     rest && findings !== "wait" ? <RunFindings key="findings" run={run} veil={findings === "veiled" ? veil : null} /> : null,
     rest && ready && (!share || share.info.include_files) ? <RunShelf key="shelf" run={run} /> : null,
     rest && !share ? <ThreadCard key="thread" slug={run.slug} /> : null,
-    // until spec 15's read-only list takes this place (18-K), the link's comments as they were
-    rest && share?.info.include_comments ? <Comments key="comments" targetType="run" targetId={run.slug} /> : null,
+    rest && share?.info.include_comments ? <ThreadList key="comments" readOnly scope={{ run: run.slug }} /> : null,
     rest && details?.length ? (
       <div key="details" className="details-run">
         <Details sections={details} />

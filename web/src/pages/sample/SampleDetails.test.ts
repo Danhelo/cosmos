@@ -40,13 +40,12 @@ describe("sampleDetails", () => {
     expect(ids).toContain("sample-meta");
   });
 
-  it("leaves out what a plain sample has nothing for, and lists the interim highlights last", () => {
+  it("leaves out what a plain sample has nothing for, and never lists Highlights here (it is under the threads)", () => {
     const plain = { id: 1, task: "t", sample_id: "s1", epoch: 1, adapters: [], agents: [], scores: {}, results: null, health: null, branches: [], facets: {} } as unknown as SampleDetail;
-    const sections = sampleDetails({ sample: plain, seat: null, legendSource: [], tab: "transcript", interim: "highlights" });
+    const sections = sampleDetails({ sample: plain, seat: null, legendSource: [], tab: "transcript" });
     expect(sections.map((s) => [s.id, s.title])).toEqual([
       ["sample-meta", "Sample"],
       ["sample-authors", "Authors"],
-      ["sample-highlights", "Highlights here"],
     ]);
   });
 });

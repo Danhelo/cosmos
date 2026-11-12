@@ -1148,6 +1148,8 @@ export function adminStats(): AdminStats {
 
 /** Opens in mock mode at /s/<SHARE_DEMO_TOKEN>: the rich sample, with its comments. */
 export const SHARE_DEMO_TOKEN = "css_demo0001_0123456789abcdefghijklmnopqrstuv";
+/** Opens in mock mode at /s/<SHARE_RUN_TOKEN>: the rich run, with its comments and files (spec 18 §6.4). */
+export const SHARE_RUN_TOKEN = "css_demo0003_0123456789abcdefghijklmnopqrstuv";
 
 export function shareSample(id: number): ShareLink["sample"] {
   const detail = mockSample(id)?.detail;
@@ -1199,10 +1201,31 @@ export const shareLinks: ShareLink[] = [
     status: "expired",
     can_revoke: true,
   },
+  {
+    id: 3,
+    project: MAIN,
+    target_type: "run",
+    target_id: RICH_RUN,
+    run_slug: RICH_RUN,
+    run_name: richRun().name,
+    sample: null,
+    prefix: "demo0003",
+    created_by: { login: "danhelo", avatar_url: null },
+    created_at: ago(6),
+    expires_at: new Date(NOW + 6 * 24 * HOUR).toISOString(),
+    revoked_at: null,
+    include_comments: true,
+    include_files: true,
+    views: 2,
+    last_viewed_at: ago(1),
+    note: "the run for the Thursday review",
+    status: "live",
+    can_revoke: true,
+  },
 ];
 
 /** Which mock link each token opens (the server keeps only hashes). */
-export const shareTokens: Record<string, number> = { [SHARE_DEMO_TOKEN]: 1 };
+export const shareTokens: Record<string, number> = { [SHARE_DEMO_TOKEN]: 1, [SHARE_RUN_TOKEN]: 3 };
 
 /** The first-run setup as a site admin sees it after the code: no GitHub App registered yet. */
 export const setup: { app: SetupGithubApp; contact_email: string | null } = {

@@ -717,7 +717,7 @@ function sharedAnswer(link: ShareLink, rest: string, answer: unknown): unknown {
   if (rest === "/comments") {
     const branch = link.target_type === "branch" ? link.target_id : null;
     const items = (answer as { items: Comment[] }).items.filter((c) => !branch || c.target_id === branch || c.target_id.startsWith(`${branch}:`));
-    return { items: items.map((c) => ({ ...c, author: { ...c.author, avatar_url: null } })) };
+    return { items: items.map((c) => ({ ...c, author: { ...c.author, avatar_url: null } })), threads: sharedThreads(items) };
   }
   return answer;
 }
@@ -1581,7 +1581,7 @@ routes.unshift(
 
 // Spec 15 (threads, agent traces, asks, the live stream): ./threads answers its routes, and adds its fields to the
 // comments, agents, mention rows and shell of the routes above, ahead of them.
-import { threadRoutes } from "./threads";
+import { sharedThreads, threadRoutes } from "./threads";
 
 routes.unshift(...threadRoutes([...routes]));
 

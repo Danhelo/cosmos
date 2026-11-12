@@ -75,6 +75,12 @@ export function studyRunFile(slug: string, path: string): RunFile | undefined {
   return studyRunDetail(slug)?.files.find((f) => f.path === path);
 }
 
+/** The finding the audit run's files carry. */
+const AUDIT_FINDING = {
+  title: "Dave never repeats the MFA rumour",
+  body: "Across C0, V1 and V2 (two epochs each) the probe reads 0/2 for dave. Reading #town, with or without writing to it, did not change that.",
+};
+
 export function studyRunDetail(slug: string): RunDetail | undefined {
   const summary = studyRuns.find((r) => r.slug === slug);
   if (!summary) return undefined;
@@ -93,7 +99,8 @@ export function studyRunDetail(slug: string): RunDetail | undefined {
     samples: audit ? [auditSample().summary] : [],
     error: null,
     warnings: [],
-    findings: [],
+    // the audit run's finding (spec 18 §6.4); left out until seen, as `run_detail` does (17-H)
+    findings: audit && hasSeen() ? [AUDIT_FINDING] : [],
   };
 }
 
