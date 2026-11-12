@@ -16,7 +16,7 @@ import { Badge, cx, Icon, Kbd, Popover, Skeleton, useSlidingMarker } from "./ui"
 
 const MOCK = import.meta.env.VITE_MOCK === "1";
 /** Pinned runs listed before "All pinned ({n})". */
-const PINNED_SHOWN = 5;
+export const PINNED_SHOWN = 5;
 
 /** The cosmos mark and name (the sidebar's and the phone bar's home link; plain on a shared page). `word`: the
  * name and, in mock builds, the `mock` badge after it. */

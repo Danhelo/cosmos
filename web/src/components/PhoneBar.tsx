@@ -10,7 +10,7 @@ import { AccountWho, accountItems, THEME_OPTIONS, useTheme, Version } from "./Ac
 import { Bell } from "./Bell";
 import { useOpenFeedback } from "./Feedback";
 import { BrandMark } from "./BrandMark";
-import { ProjectSwitcher, type SidebarScope } from "./Sidebar";
+import { PINNED_SHOWN, ProjectSwitcher, type SidebarScope } from "./Sidebar";
 import { Icon, Segmented, Sheet, type MenuItem } from "./ui";
 
 /** One item of the Menu sheet: a link, a link out (a new tab) or a button; choosing it closes the sheet. */
@@ -82,15 +82,17 @@ function MenuSheet({ me, project, marked, shell, open, onClose }: { me: Me; proj
             Pinned
           </h2>
           <ul className="menu-sheet-list">
-            {shell.pinned.slice(0, 5).map((run) => (
+            {shell.pinned.slice(0, PINNED_SHOWN).map((run) => (
               <li key={run.slug}>
                 <Link to={`/runs/${encodeURIComponent(run.slug)}`} className="menu-sheet-item app-pinned-run" onClick={onClose}>
-                  <span className="app-pinned-name mono">{run.name ?? run.slug}</span>
+                  <span className="app-pinned-name mono" title={run.name ?? run.slug}>
+                    {run.name ?? run.slug}
+                  </span>
                   <span className="row-marks" />
                 </Link>
               </li>
             ))}
-            {shell.pinned_total > 5 ? (
+            {shell.pinned_total > PINNED_SHOWN ? (
               <li>
                 <Link to={runsPath(project, "?pinned=true")} className="menu-sheet-item" onClick={onClose}>
                   All pinned ({shell.pinned_total})

@@ -1,7 +1,7 @@
 // The app's frame (docs/specs/14 §2, §5.3): the skip link, the sidebar (or the rail, or the phone bar), `main`
 // and the side panel, with the providers every page uses; the focused shell; and the review layout, which has
 // no sidebar, no panel and no agents.
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import type { Me } from "../api";
 import { useCurrentProject, useMe, useShell, useVisit } from "../hooks";
@@ -95,6 +95,11 @@ function AppChrome({ me }: { me: Me | undefined }) {
     setOverlay(false);
     toggleRef.current?.focus({ preventScroll: true });
   }, []);
+  // the overlay belongs to the tablet's rail: a window that grows past 1100px or shrinks to a phone drops it, so
+  // it does not open again by itself on the way back
+  useEffect(() => {
+    if (wide || phone) setOverlay(false);
+  }, [wide, phone]);
 
   return (
     <PaletteProvider>
