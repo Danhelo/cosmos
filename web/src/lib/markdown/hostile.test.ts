@@ -91,6 +91,7 @@ const HOSTILE: [string, string, MentionRef[]?][] = [
   ["tracking image", "![x](https://tracker.example/p.png)"],
   ["javascript image", "![x](javascript:alert(1))"],
   ["nested links", "[[a](b)](c) [[a](/b)](/c)"],
+  ["a protocol-relative path on the app's origin", "https://cosmos.test//evil.example/login [x](https://cosmos.test/.//evil.example) <https://cosmos.test//evil.example> ![y](https://cosmos.test//evil.example/p.png)"],
   ["20,000 *", "*".repeat(20000)],
   ["*a**a* x 5,000", "*a**a*".repeat(5000)],
   ["10,000 [", "[".repeat(10000)],
@@ -117,6 +118,7 @@ const HOSTILE: [string, string, MentionRef[]?][] = [
   ["an emoji split by a mention", "@a😀b", [{ kind: "user", id: 1, handle: "a\ud83d", start: 0, end: 2 }]],
   ["deep emphasis", `${"*".repeat(5000)}x${"*".repeat(5000)}`],
   ["deep mixed emphasis", `${"*_~~".repeat(2000)}x${"~~_*".repeat(2000)}`],
+  ["a line of spaces under a table header", `> > > - - - - a\n|\n${" ".repeat(19900)}x`],
 ];
 
 describe("hostile inputs", () => {
@@ -140,6 +142,13 @@ describe("hostile inputs", () => {
       expect(render(text), text).toBe("<div><p>x</p></div>");
     }
     expect(render("<javascript:alert(1)>")).toBe("<div><p>&lt;javascript:alert(1)&gt;</p></div>");
+  });
+
+  it("renders a URL on the app's origin with a protocol-relative path as text", () => {
+    expect(render("see https://cosmos.test//evil.example/login")).toBe("<div><p>see https://cosmos.test//evil.example/login</p></div>");
+    expect(render("[x](https://cosmos.test/.//evil.example)")).toBe("<div><p>x</p></div>");
+    expect(render("<https://cosmos.test//evil.example>")).toBe("<div><p>&lt;https://cosmos.test//evil.example&gt;</p></div>");
+    expect(render("[x](https://cosmos.test/runs/a)")).toBe('<div><p><a href="/runs/a">x</a></p></div>');
   });
 
   it("never loads an image", () => {
@@ -171,6 +180,21 @@ describe("hostile inputs", () => {
     expect(many).toHaveLength(1);
     const html = render("- x\n".repeat(4000));
     expect(problems(html)).toEqual([]);
+  });
+
+  it("counts a table's rows and empty cells toward the node limit", () => {
+    // 30 columns and 500 rows of nothing, eighteen times over: 1,100 characters would be 15,000 cells each
+    const table = `${"|".repeat(31)}\n${"|-".repeat(30)}|\n${"|\n".repeat(500)}\n`;
+    const text = table.repeat(18);
+    expect(text.length).toBeLessThan(20000);
+    const html = render(text);
+    expect(html.match(/<t[dh]/g)!.length).toBeLessThanOrEqual(10000 + 30);
+    expect(problems(html)).toEqual([]);
+    // a table with something in every cell is as before: its cells' text counts
+    const full = parseMarkdown(`|a|b|\n|-|-|\n${"|x|y|\n".repeat(400)}`).children;
+    expect(full).toHaveLength(1);
+    expect(full[0]).toMatchObject({ type: "table" });
+    expect((full[0] as { rows: unknown[] }).rows).toHaveLength(400);
   });
 
   it("renders a renderText that returns a string", () => {
@@ -205,6 +229,8 @@ const FAMILIES: [string, (n: number) => string][] = [
   ["- lines", (n) => Array.from({ length: n / 20 }, (_, i) => `${"  ".repeat(i % 9)}- x`).join("\n")],
   ["table header", (n) => `${"|a".repeat(n / 4)}|\n${"|-".repeat(n / 4)}|`],
   ["table rows", (n) => `|a|b|\n|-|-|\n${"|`x`|*y*|\n".repeat(n / 11)}`],
+  ["spaces under a table header", (n) => `|\n${" ".repeat(n)}x`],
+  ["tabs under a table header, in quotes and lists", (n) => `> > > - - - - a\n|\n${"\t".repeat(n)}x`],
   ["<https://", (n) => "<https://".repeat(n / 9)],
   ["bare URLs", (n) => "http://a.b ".repeat(n / 11)],
   ["(http://", (n) => "(http://".repeat(n / 8)],
