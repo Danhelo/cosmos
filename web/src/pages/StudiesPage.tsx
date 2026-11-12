@@ -11,11 +11,10 @@ import { endedCell, isNew, studyCardLine, studyCells } from "../lib/home";
 import { projectName } from "../lib/projects";
 import { usePanel } from "../lib/sidePanel";
 
-/** The studies and the start of "since you were here" (for the "new" badge; none when Home could not say). */
-async function loadStudies(project: string): Promise<{ items: StudySummary[]; since: string | null }> {
-  const [list, since] = await Promise.all([api.studies(project), api.home(project).then((h) => h.since, () => null)]);
-  const items = [...list.items].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-  return { items, since };
+/** The project's studies, newest first. */
+async function loadStudies(project: string): Promise<{ items: StudySummary[] }> {
+  const list = await api.studies(project);
+  return { items: [...list.items].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)) };
 }
 
 function StudyName({ study, since }: { study: StudySummary; since: string | null }) {
@@ -47,10 +46,18 @@ function Ended({ study }: { study: StudySummary }) {
 
 export function StudiesPage() {
   const { project = "" } = useParams();
+  // keyed by project, so switching projects never shows the last one's studies while the next one's load
+  return <StudiesOf key={project} project={project} />;
+}
+
+function StudiesOf({ project }: { project: string }) {
   const name = projectName(useMe(), project);
   useDocumentTitle("Studies", [name]);
   const phone = usePhone();
   const state = useAsync(() => loadStudies(project), [project]);
+  // the start of "since you were here", for the "new" badge: read apart, so the list never waits on Home's
+  // data, and no badge when Home cannot say
+  const since = useAsync(() => api.home(project).then((h) => h.since, () => null), [project]).data ?? null;
   const data = state.data;
   const arrive = useArrival(data !== undefined, project);
   usePanel({ kind: "list", scope: { project }, context: { type: "project", id: project, url: `/p/${project}/studies`, label: "this project" } });
@@ -86,7 +93,7 @@ export function StudiesPage() {
       <ul className={`studies-cards${arrive ? ` ${arrive}` : ""}`}>
         {data.items.map((study) => (
           <li key={study.slug} className="studies-card">
-            <StudyName study={study} since={data.since} />
+            <StudyName study={study} since={since} />
             <span className="small muted num">{studyCardLine(study)}</span>
             <span className="small">
               <Ended study={study} />
@@ -122,7 +129,7 @@ export function StudiesPage() {
             return (
               <tr key={study.slug}>
                 <td>
-                  <StudyName study={study} since={data.since} />
+                  <StudyName study={study} since={since} />
                 </td>
                 <td className="num">{study.experiment_count}</td>
                 <td className="num">{cells.claims}</td>

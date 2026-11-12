@@ -6,6 +6,13 @@ import type { HomeStudy, InterventionCounts, ProjectHome, RunHealthSummary, Stud
 import { plural, timeAgo } from "./format";
 import { usd } from "./studies";
 
+/** Dollars as the board writes them: cents, and the further digits of a small amount only when they say something
+ * ("$0.07", "$0.41", "$0.0732"; "$1.00"). */
+export function dollars(value: number): string {
+  const text = usd(value);
+  return Math.abs(value) >= 1 ? text : text.replace(/(\.\d\d\d*?)0+$/, "$1");
+}
+
 /** A piece of a line in one of the page's text tones. */
 export type Tone = "fg2" | "muted" | "danger" | "aurora";
 export interface Part {
@@ -63,7 +70,7 @@ export function studyFacts(study: Pick<HomeStudy, "audit" | "launches" | "experi
   }
   facts.push({ key: "experiments", value: String(study.experiment_count), label: study.experiment_count === 1 ? "experiment" : "experiments" });
   if (study.auditor_calls !== null) facts.push({ key: "calls", value: String(study.auditor_calls), label: study.auditor_calls === 1 ? "call by the auditor" : "calls by the auditor" });
-  if (study.spent_usd !== null) facts.push({ key: "spent", value: usd(study.spent_usd), label: study.budget_usd !== null ? `of a ${usd(study.budget_usd)} budget` : "spent" });
+  if (study.spent_usd !== null) facts.push({ key: "spent", value: dollars(study.spent_usd), label: study.budget_usd !== null ? `of a ${dollars(study.budget_usd)} budget` : "spent" });
   return facts;
 }
 
@@ -126,7 +133,7 @@ export function studyCells(row: Pick<StudySummary, "audit" | "audit_status" | "c
   return {
     claims: total === null ? "—" : String(total),
     answered: total ? `${row.claims_answered ?? 0} of ${total}` : "—",
-    spent: row.spent_usd == null ? "—" : usd(row.spent_usd),
+    spent: row.spent_usd == null ? "—" : dollars(row.spent_usd),
   };
 }
 

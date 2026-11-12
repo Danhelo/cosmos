@@ -52,6 +52,11 @@ function HomeLoading() {
 
 export function HomePage() {
   const { project = "" } = useParams();
+  // keyed by project, so switching projects never shows the last one's Home while the next one's loads
+  return <HomeOf key={project} project={project} />;
+}
+
+function HomeOf({ project }: { project: string }) {
   const me = useMe();
   const name = projectName(me, project);
   useDocumentTitle(name);

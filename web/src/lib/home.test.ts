@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HomeStudy, StudySummary } from "../api";
-import { auditState, claimsLine, endedCell, homeHeading, isNew, runNote, studyCardLine, studyCells, studyDoors, studyFacts } from "./home";
+import { auditState, claimsLine, dollars, endedCell, homeHeading, isNew, runNote, studyCardLine, studyCells, studyDoors, studyFacts } from "./home";
 
 const NOW = new Date("2026-11-12T12:00:00Z");
 const HOURS_AGO = (h: number) => new Date(NOW.getTime() - h * 3600_000).toISOString();
@@ -155,7 +155,7 @@ describe("studyFacts", () => {
       { key: "launches", value: "3", label: "launches, 1 rejected" },
       { key: "experiments", value: "2", label: "experiments" },
       { key: "calls", value: "11", label: "calls by the auditor" },
-      { key: "spent", value: "$0.0700", label: "of a $1.00 budget" },
+      { key: "spent", value: "$0.07", label: "of a $1.00 budget" },
     ]);
   });
 
@@ -163,8 +163,19 @@ describe("studyFacts", () => {
     const facts = studyFacts(study({ auditor_calls: null, spent_usd: null, launches: { total: 2, rejected: 0 } }));
     expect(facts.map((f) => f.key)).toEqual(["launches", "experiments"]);
     expect(facts[0]!.label).toBe("launches");
-    expect(studyFacts(study({ budget_usd: null })).at(-1)).toEqual({ key: "spent", value: "$0.0700", label: "spent" });
+    expect(studyFacts(study({ budget_usd: null })).at(-1)).toEqual({ key: "spent", value: "$0.07", label: "spent" });
     expect(studyFacts(study({ audit: null })).map((f) => f.key)).toEqual(["experiments", "calls", "spent"]);
+  });
+});
+
+describe("dollars", () => {
+  it("writes cents, and a small amount's further digits only when they are not zeros", () => {
+    expect(dollars(0.07)).toBe("$0.07");
+    expect(dollars(0.41)).toBe("$0.41");
+    expect(dollars(0.0732)).toBe("$0.0732");
+    expect(dollars(0)).toBe("$0.00");
+    expect(dollars(1)).toBe("$1.00");
+    expect(dollars(12.5)).toBe("$12.50");
   });
 });
 
@@ -187,8 +198,8 @@ describe("the studies list", () => {
   });
 
   it("counts claims only once the audit is read", () => {
-    expect(studyCells(row())).toEqual({ claims: "4", answered: "1 of 4", spent: "$0.4100" });
-    expect(studyCells(row({ audit_status: "parsing" }))).toEqual({ claims: "—", answered: "—", spent: "$0.4100" });
+    expect(studyCells(row())).toEqual({ claims: "4", answered: "1 of 4", spent: "$0.41" });
+    expect(studyCells(row({ audit_status: "parsing" }))).toEqual({ claims: "—", answered: "—", spent: "$0.41" });
     expect(studyCells(row({ claim_count: 0, spent_usd: null }))).toEqual({ claims: "0", answered: "—", spent: "—" });
   });
 
