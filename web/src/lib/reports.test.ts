@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReportAuthor, ReportItem } from "../api";
-import { checksLine, fileByline, figureReasonLabel, monoTitle, reportHref, reportRoute, shelfCut, shelfLabel, shelfThumb, type LabelFacts } from "./reports";
+import { checksLine, fileByline, fileState, figureReasonLabel, monoTitle, reportHref, reportRoute, shelfCut, shelfLabel, shelfThumb, type LabelFacts } from "./reports";
 
 const AUDITOR: ReportAuthor = { kind: "auditor" };
 const UPLOADER: ReportAuthor = { kind: "uploader", login: "danhelo" };
@@ -124,5 +124,34 @@ describe("fileByline", () => {
   it("names the uploader, or the auditor for an audit run's files", () => {
     expect(fileByline(UPLOADER)).toBe("Uploaded by danhelo");
     expect(fileByline(AUDITOR)).toBe("by the auditor");
+  });
+});
+
+describe("fileState", () => {
+  const view = { ready: true, study: false, redirect: false, error: null };
+  const run = { ready: true, error: null };
+
+  it("is ready with both reads, and loads until then", () => {
+    expect(fileState({ shared: false, view, run })).toBe("ready");
+    expect(fileState({ shared: false, view: { ...view, ready: false }, run })).toBe("loading");
+    expect(fileState({ shared: false, view, run: { ready: false, error: null } })).toBe("loading");
+  });
+
+  it("is not found when either read is a 404 for a member", () => {
+    expect(fileState({ shared: false, view: { ...view, ready: false, error: 404 }, run })).toBe("not-found");
+    expect(fileState({ shared: false, view: { ...view, study: true }, run: { ready: false, error: 404 } })).toBe("not-found");
+  });
+
+  it("shows a study's document through a share link that does not reach its audit run", () => {
+    const gone = { ready: false, error: 404 };
+    expect(fileState({ shared: true, view: { ...view, ready: false }, run: gone })).toBe("loading");
+    expect(fileState({ shared: true, view: { ...view, study: true }, run: gone })).toBe("runless");
+    expect(fileState({ shared: true, view, run: gone })).toBe("not-found");
+  });
+
+  it("redirects a study's write-up and the images it embeds, and shows other errors", () => {
+    expect(fileState({ shared: false, view: { ...view, study: true, redirect: true }, run: { ready: false, error: null } })).toBe("redirect");
+    expect(fileState({ shared: false, view: { ...view, ready: false, error: 500 }, run })).toBe("error");
+    expect(fileState({ shared: false, view, run: { ready: false, error: 0 } })).toBe("error");
   });
 });

@@ -16,7 +16,7 @@ import { useAsync, useDocumentTitle, useMe, useReader, useShare } from "../hooks
 import { formatBytes, formatDate, timeAgo } from "../lib/format";
 import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
 import { hasRole, projectName, projectPath, roleIn } from "../lib/projects";
-import { authorName, fileByline, fileName, reportRoute, shelfHeading } from "../lib/reports";
+import { authorName, fileByline, fileName, fileState, reportRoute, shelfHeading } from "../lib/reports";
 import { usePanel, usePanelState, type DetailsSection, type PanelScope } from "../lib/sidePanel";
 import { breakable } from "../lib/wrap";
 import { NotFound } from "./NotFound";
@@ -40,24 +40,33 @@ function FileReport() {
   const share = useShare();
   const token = share?.token ?? null;
   const reader = useReader();
-  const view = useAsync(() => reportReader(token).runReport(slug, path), [slug, path, token]);
+  const at = `${slug}/${path}`;
+  const view = useAsync(async () => ({ at, view: await reportReader(token).runReport(slug, path) }), [slug, path, token]);
   const run = useAsync(() => reader.run(slug), [slug, reader]);
-  const data = view.data;
-  const redirect = data?.study?.url;
-  if (isStatus(view.error, 404) || isStatus(run.error, 404) || !path) return <NotFound />;
-  if (redirect) return <Navigate to={redirect} replace />;
-  if (view.error || run.error) {
-    const error = (view.error ?? run.error)!;
+  // the answer for this file only: the one before it stays in the state while this one loads
+  const data = view.data?.at === at ? view.data.view : undefined;
+  const runData = run.data?.slug === slug ? run.data : undefined;
+  const status = (error: Error | undefined) => (error ? (error instanceof ApiError ? error.status : 0) : null);
+  const state = path
+    ? fileState({
+        shared: share !== null,
+        view: { ready: !!data, study: !!data?.study, redirect: !!data?.study?.url, error: status(view.error) },
+        run: { ready: !!runData, error: status(run.error) },
+      })
+    : "not-found";
+  if (state === "not-found") return <NotFound />;
+  if (state === "redirect") return <Navigate to={data!.study!.url!} replace />;
+  if (state === "error") {
     return (
       <div className="page report-page">
         <div className="report-main">
-          <ErrorBox error={error} onRetry={view.error ? view.reload : run.reload} />
+          <ErrorBox error={(view.error ?? run.error)!} onRetry={view.error ? view.reload : run.reload} />
         </div>
       </div>
     );
   }
-  if (!data || !run.data || run.data.slug !== slug) return <ReportLoading />;
-  return <FileBody key={`${slug}/${path}`} run={run.data} path={path} view={data} reload={view.reload} />;
+  if (state === "loading") return <ReportLoading />;
+  return <FileBody key={at} slug={slug} run={state === "runless" ? null : runData!} path={path} view={data!} reload={view.reload} />;
 }
 
 function ReportLoading() {
@@ -72,38 +81,39 @@ function ReportLoading() {
   );
 }
 
-function FileBody({ run, path, view, reload }: { run: RunDetail; path: string; view: ReportView; reload: () => void }) {
+function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDetail | null; path: string; view: ReportView; reload: () => void }) {
   const share = useShare();
   const me = useMe();
-  const role = share ? null : roleIn(me, run.project);
-  const project = share ? share.info.project.name : projectName(me, run.project);
+  const role = share || !run ? null : roleIn(me, run.project);
+  const project = share ? share.info.project.name : run ? projectName(me, run.project) : "";
   const name = fileName(path);
-  const here = reportRoute(run.slug, path);
+  const here = reportRoute(slug, path);
   const study = view.study;
-  useDocumentTitle(name, [project, study ? study.name : run.name || `Run ${run.slug}`]);
+  useDocumentTitle(name, [project, study ? study.name : run?.name || `Run ${slug}`]);
 
   // a study's audit run files are a study's documents: project › Studies › study; the rest are the run's
-  const parents: Crumb[] = study
-    ? [
-        { label: project, to: share ? undefined : projectPath(run.project) },
-        ...(share ? [] : [{ label: "Studies", to: projectPath(run.project, "/studies") }]),
-        { label: study.name, to: `/studies/${encodeURIComponent(study.slug)}` },
-      ]
-    : runCrumbs(run, project, { links: !share, here: false }).map(({ label, to }) => ({ label, to }));
+  const parents: Crumb[] =
+    study || !run
+      ? [
+          { label: project, to: share || !run ? undefined : projectPath(run.project) },
+          ...(share || !run ? [] : [{ label: "Studies", to: projectPath(run.project, "/studies") }]),
+          ...(study ? [{ label: study.name, to: `/studies/${encodeURIComponent(study.slug)}` }] : []),
+        ]
+      : runCrumbs(run, project, { links: !share, here: false }).map(({ label, to }) => ({ label, to }));
   const crumbs: Crumb[] = [...parents, { label: name }];
 
   const veiled = view.veiled === true;
-  const scope: PanelScope = study ? { study: study.slug } : { run: run.slug };
-  const source: ShelfSource = study ? { study: study.slug } : { run: run.slug };
+  const scope: PanelScope = study ? { study: study.slug } : { run: slug };
+  const source: ShelfSource = study ? { study: study.slug } : { run: slug };
   const canAdd = !share && hasRole(role, "uploader");
-  const addHref = study ? `/pages/new?study=${encodeURIComponent(study.slug)}` : `/pages/new?run=${encodeURIComponent(run.slug)}`;
+  const addHref = study ? `/pages/new?study=${encodeURIComponent(study.slug)}` : `/pages/new?run=${encodeURIComponent(slug)}`;
   const veil = veiled && study ? <Veil study={study.slug} label={VEIL_LABEL} button="Show the report" blindLink onShown={reload} /> : null;
 
   const details = useMemo<DetailsSection[]>(() => (view.veiled ? [] : [{ id: "report", title: "Report", body: <FileFacts view={view} /> }]), [view]);
   usePanel({
     kind: "writeup",
     scope,
-    context: study ? { type: "study", id: study.slug, url: `/studies/${encodeURIComponent(study.slug)}`, label: study.name } : { type: "run", id: run.slug, url: `/runs/${encodeURIComponent(run.slug)}`, label: run.name || run.slug },
+    context: study ? { type: "study", id: study.slug, url: `/studies/${encodeURIComponent(study.slug)}`, label: study.name } : { type: "run", id: slug, url: `/runs/${encodeURIComponent(slug)}`, label: run?.name || slug },
     details,
     hold: veil ?? undefined,
   });
@@ -126,7 +136,7 @@ function FileBody({ run, path, view, reload }: { run: RunDetail; path: string; v
       </>
     );
   } else if (view.kind === "html") {
-    body = <FrameReport run={run.slug} view={view} crumbs={crumbs} overflow={overflow} settingsHref={hasRole(role, "admin") ? projectPath(run.project, "/settings") : undefined} />;
+    body = <FrameReport run={slug} view={view} crumbs={crumbs} overflow={overflow} settingsHref={run && hasRole(role, "admin") ? projectPath(run.project, "/settings") : undefined} />;
   } else if (view.kind === "image") {
     body = (
       <>
@@ -155,7 +165,7 @@ function FileBody({ run, path, view, reload }: { run: RunDetail; path: string; v
     );
   }
   return (
-    <ReportFrame arrival={`${run.slug}/${path}`} source={source} heading={shelfHeading(study ? "study" : "run")} current={here} canAdd={canAdd} addHref={addHref}>
+    <ReportFrame arrival={`${slug}/${path}`} source={source} heading={shelfHeading(study ? "study" : "run")} current={here} canAdd={canAdd} addHref={addHref}>
       {body}
     </ReportFrame>
   );
@@ -251,13 +261,16 @@ function ReportFrame({
   const shelf = useReportsShelf(source);
   const arrive = useArrival(true, arrival);
   const rail = !panel.open && shelf !== null && !(shelf && !shelf.items.length);
+  // past the server's 500 items: `All {n}` to the Files tab of the run that holds them
+  const filesOf = "run" in source ? source.run : shelf?.items.find((i) => i.run !== null)?.run;
+  const allHref = filesOf ? `/runs/${encodeURIComponent(filesOf)}?tab=files` : undefined;
   return (
     <div className="page report-page">
       <div className="report-layout">
         <div className={["report-main", arrive].filter(Boolean).join(" ")}>{children}</div>
         {rail ? (
           <aside className="report-rail" aria-label="Reports">
-            <ReportsShelf items={shelf?.items} total={shelf?.total} density="list" heading={heading} current={current} canAdd={canAdd} addHref={addHref} />
+            <ReportsShelf items={shelf?.items} total={shelf?.total} density="list" heading={heading} allHref={allHref} current={current} canAdd={canAdd} addHref={addHref} />
           </aside>
         ) : null}
       </div>

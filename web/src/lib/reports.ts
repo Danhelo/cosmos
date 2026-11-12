@@ -149,3 +149,28 @@ export function fileByline(author: ReportAuthor): string {
 export function fileName(path: string): string {
   return path.split("/").pop() || path;
 }
+
+/** Where a run file's view stands, from its two reads: the report view and the run. An error is its HTTP
+ * status (0 for one that is not an API answer), null for none. A share link of a study's experiment run
+ * reaches the current audit run's reports but not the audit run itself (spec 16 §7): the run's 404 then waits
+ * for the view, and a view of a study's document needs nothing of the run (`runless`). */
+export type FileState = "not-found" | "redirect" | "error" | "loading" | "ready" | "runless";
+
+export function fileState({
+  shared,
+  view,
+  run,
+}: {
+  shared: boolean;
+  view: { ready: boolean; study: boolean; redirect: boolean; error: number | null };
+  run: { ready: boolean; error: number | null };
+}): FileState {
+  const runGone = run.error === 404;
+  const runless = shared && runGone && view.ready && view.study;
+  const waiting = shared && runGone && !view.ready && view.error === null;
+  if (view.error === 404 || (runGone && !runless && !waiting)) return "not-found";
+  if (view.ready && view.redirect) return "redirect";
+  if (view.error !== null || (run.error !== null && !runless && !waiting)) return "error";
+  if (runless) return "runless";
+  return view.ready && run.ready ? "ready" : "loading";
+}
