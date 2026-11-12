@@ -19,6 +19,10 @@ from typing import Any
 
 TEMPLATES = ("triage", "explain", "diff", "judge")
 MAX_WORDS = 300
+MAX_LABEL = 200
+MAX_LINK = 1000
+"""Characters of an ask's context label (a run's or a study's name, as uploaded) and of its page's address
+kept in the prompt."""
 
 RULES = f"""\
 You are @{{handle}}, an agent in the cosmos project "{{project}}", run by {{owner}}. cosmos shares eval runs
@@ -116,6 +120,12 @@ def _quote(text: str) -> str:
     return "\n".join("> " + line if line else ">" for line in text.splitlines()) or ">"
 
 
+def _inline(value: Any, limit: int) -> str:
+    """Text cosmos did not write, inside a line of its own: no line breaks, and cut. An uploaded name cannot
+    start a paragraph of the prompt."""
+    return " ".join(str(value).split())[:limit]
+
+
 def mention_prompt(item: dict[str, Any]) -> str:
     """The task: who asked what, where, and what the thread said before (an inbox item, as `/api/agent/inbox`
     and the `inbox` tool return it). A private question says so, and who asked it."""
@@ -124,8 +134,9 @@ def mention_prompt(item: dict[str, Any]) -> str:
     if isinstance(ask, dict):  # a private question (spec 15 §4.11): its asker alone reads the answer
         context = ask.get("context") or {}
         first = (
-            f"This is a private question from {_who(comment.get('author'))}, asked on {context.get('label')} "
-            f"({context.get('url')}). Answer only them."
+            f"This is a private question from {_who(comment.get('author'))}, asked on "
+            f"{_inline(context.get('label'), MAX_LABEL)} ({_inline(context.get('url'), MAX_LINK)}). "
+            "Answer only them."
         )
     else:
         first = f"{_who(comment.get('author'))} mentioned you in the thread on {_anchor(item)}"

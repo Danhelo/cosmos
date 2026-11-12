@@ -42,6 +42,8 @@ VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
 """The body of the 409 for an ask about a study the asker has not seen (spec 15 §4.12)."""
 MOVED = "this conversation is in a thread now"
 WAIT = "wait for the answer, or stop it"
+NUL = "\x00"
+"""Names no agent, page or thread, and a Postgres text value cannot hold it: asked for, it is not found."""
 PANEL_KEYS = ("panel", "ask", "thread", "comment")
 """Query keys of a page's side panel: an ask's link replaces them with its own."""
 
@@ -277,7 +279,7 @@ def list_asks(
 ) -> dict[str, Any]:
     """The caller's own asks in the project, newest first (at most 50); with a context, only that context's."""
     found = caller.project(project)
-    if caller.user is None or caller.share is not None:
+    if caller.user is None or caller.share is not None or NUL in (context_id or ""):
         return {"items": []}
     query = select(Ask).where(Ask.project_id == found.id, Ask.user_id == caller.user.id)
     if context_type is not None:
@@ -323,6 +325,8 @@ def resolve_context(
     from cosmos.api.comments import TARGET_RESOLVERS, resolve_target
 
     value = context_id.strip()
+    if NUL in value:
+        raise HTTPException(404, "context not found")
     if context_type == "project":
         if value != project.slug:
             raise HTTPException(404, "context not found")
@@ -342,12 +346,22 @@ def check_veil(db: Session, caller: Caller, study: Study | None) -> None:
 
 
 def _agent(db: Session, project_id: int, handle: str) -> Agent:
-    agent = find_agent(db, project_id, handle.strip().lstrip("@"))
+    agent = None if NUL in handle else find_agent(db, project_id, handle.strip().lstrip("@"))
     if agent is None:
         raise HTTPException(422, f"agent: no agent @{handle.strip().lstrip('@')[:40]} in this project")
     if agent.disabled_at is not None:
         raise HTTPException(422, f"agent: @{agent.handle} is switched off")
     return agent
+
+
+def question_text(body: str) -> str:
+    """A question's text, checked as a comment's is (`comment_text`); 422 for a NUL character too, before it
+    reaches the database."""
+    from cosmos.api.comments import comment_text
+
+    if NUL in body:
+        raise HTTPException(422, "body: contains a NUL character; remove it and ask again")
+    return comment_text(body)
 
 
 def _question(db: Session, settings: Settings, caller: Caller, ask: Ask, agent: Agent, body: str) -> Comment:
@@ -375,15 +389,13 @@ def create(
 ) -> dict[str, Any]:
     """Start an ask: the row, the asker's first question and the mention of the agent. Commits; returns
     `{ask, comments}`."""
-    from cosmos.api.comments import comment_text
-
     may_ask(caller)
     found = caller.project(project)
     asked = _agent(db, found.id, agent)
     normalised, study = resolve_context(db, caller, found, context_type, context_id)
     check_veil(db, caller, study)
     url = check_url(context_url)
-    text = comment_text(body)
+    text = question_text(body)
     assert caller.user is not None
     ask = Ask(
         project_id=found.id,
@@ -424,7 +436,7 @@ def follow_up(db: Session, settings: Settings, caller: Caller, ask_id: int, body
     assert agent is not None
     if agent.disabled_at is not None:
         raise HTTPException(422, f"agent: @{agent.handle} is switched off")
-    comment = _question(db, settings, caller, ask, agent, body)
+    comment = _question(db, settings, caller, ask, agent, question_text(body))
     db.commit()
     return comments_json(db, [comment], project.slug, caller)[0]
 
@@ -446,6 +458,8 @@ def move(
         raise HTTPException(409, WAIT)
     if target_type == "ask":
         raise HTTPException(422, ASK_REFUSED)
+    if NUL in target_id:
+        raise HTTPException(404, "thread not found")
     target = resolve_target(db, target_type, target_id.strip(), caller)
     if target.project_id != ask.project_id:
         raise HTTPException(404, "thread not found")
