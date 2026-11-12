@@ -1,0 +1,706 @@
+"""The provisional parse of a live sample (docs/specs/21-live-runs.md §5.1, §5.2, §5.4; work package 21-B).
+
+The events are the real fixture logs' (rollback, schedule, inspect, swarm): each sample is read with Inspect,
+its events dumped as the sender dumps them (`model_dump(mode="json", exclude_none=True)`, attachments
+resolved), packed with `livewire.pack` and posted through the live-run endpoints with the run key; then the
+worker parses them.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import bearer, project_id, upload
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from inspect_ai.event import InfoEvent
+from inspect_ai.log import EvalSample, read_eval_log, read_eval_log_sample, read_eval_log_sample_summaries
+from inspect_ai.model import ChatMessageUser, ModelOutput
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from cosmos import jobs, live_parse, livewire, oauth
+from cosmos.agents.service import agent_caller
+from cosmos.api.shapes import get_sample
+from cosmos.auth import utcnow
+from cosmos.config import Settings
+from cosmos.ingest.live import parse_live_sample
+from cosmos.ingest.load import load_sample
+from cosmos.live_runs import queue_parse
+from cosmos.mcp import registry
+from cosmos.mcp.server import Principal, run_tool
+from cosmos.models import (
+    Agent,
+    Branch,
+    Comment,
+    Intervention,
+    Job,
+    LiveSample,
+    Message,
+    Run,
+    Sample,
+    Tag,
+    User,
+)
+from cosmos.worker import run_worker
+
+FIXTURES = Path(__file__).parent / "fixtures"
+FOLDERS = {
+    # the manifest the live run is opened with, as ma-auto-evals writes it: `scenarios` says results will
+    # follow, `seats` names the agent the auditor plays (the results rows name it too)
+    "rollback": {"scenarios": ["release_team"], "seats": {"release_team": "pm"}},
+    "schedule": json.loads((FIXTURES / "schedule" / "manifest.json").read_text()),
+    "inspect": {},
+    "swarm": {},
+}
+
+
+# --- the sender, as the plugin will be ---------------------------------------------------------
+
+
+@dataclass
+class LiveLog:
+    eval_path: str
+    path: Path
+    header: dict[str, Any]
+    samples: list[EvalSample]
+
+
+def fixture_logs(folder: str) -> list[LiveLog]:
+    root = FIXTURES / folder
+    found = []
+    for path in sorted(root.rglob("*.eval")):
+        header = read_eval_log(str(path), header_only=True).eval.model_dump(mode="json", exclude_none=True)
+        samples = [
+            read_eval_log_sample(str(path), s.id, s.epoch, resolve_attachments=True)
+            for s in read_eval_log_sample_summaries(str(path))
+        ]
+        found.append(LiveLog(path.relative_to(root).as_posix(), path, header, samples))
+    return found
+
+
+def wire(sample: EvalSample, eval_path: str) -> list[dict[str, Any]]:
+    """The sample's events as the sender puts them on the wire: `{sample, seq, event}`, packed."""
+    sent: set[str] = set()
+    key = [eval_path, str(sample.id), sample.epoch]
+    return [
+        {
+            "sample": key,
+            "seq": seq,
+            "event": livewire.pack(e.model_dump(mode="json", exclude_none=True), sent),
+        }
+        for seq, e in enumerate(sample.events, start=1)
+    ]
+
+
+def lines(items: list[dict[str, Any]]) -> list[tuple[int, bytes]]:
+    return [(item["seq"], json.dumps(item).encode()) for item in items]
+
+
+def opened(http: TestClient, manifest: dict[str, Any]) -> dict[str, Any]:
+    response = http.post("/api/live-runs", json={"manifest": manifest})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def post(client: TestClient, run: dict[str, Any], path: str, **kwargs: Any) -> Any:
+    response = client.post(
+        f"/api/live-runs/{run['run_slug']}/{path}", headers=bearer(run["run_key"]), **kwargs
+    )
+    assert response.status_code in (200, 204), response.text
+    return response
+
+
+def announce(
+    client: TestClient,
+    run: dict[str, Any],
+    log: LiveLog,
+    sample: EvalSample,
+    state: str,
+    header: bool = False,
+) -> None:
+    item: dict[str, Any] = {
+        "eval_path": log.eval_path,
+        "task": log.header["task"],
+        "sample_id": str(sample.id),
+        "epoch": sample.epoch,
+        "state": state,
+    }
+    if header:
+        item["eval"] = log.header
+    post(client, run, "samples", json=[item])
+
+
+def send(client: TestClient, run: dict[str, Any], items: list[dict[str, Any]], batch: int = 100) -> None:
+    for start in range(0, len(items), batch):
+        body = gzip.compress("\n".join(json.dumps(i) for i in items[start : start + batch]).encode())
+        post(client, run, "events", content=body)
+
+
+def stream(client: TestClient, run: dict[str, Any], logs: list[LiveLog]) -> None:
+    """Every sample of `logs` from start to end, then the run's end."""
+    for log in logs:
+        for n, sample in enumerate(log.samples):
+            announce(client, run, log, sample, "running", header=n == 0)
+            send(client, run, wire(sample, log.eval_path))
+            announce(client, run, log, sample, "done")
+    post(client, run, "end", json={"state": "finished"})
+
+
+def run_id(db: Session, slug: str) -> int:
+    return db.scalars(select(Run.id).where(Run.slug == slug)).one()
+
+
+# --- what a sample shows -----------------------------------------------------------------------
+
+
+def _columns(row: Any, *skip: str) -> dict[str, Any]:
+    return {c.key: getattr(row, c.key) for c in row.__mapper__.column_attrs if c.key not in skip}
+
+
+def shown(db: Session, slug: str) -> dict[tuple[str, str, int, str], dict[str, Any]]:
+    """Each sample of the run by key: its row id, live state, agents, branches, messages and interventions.
+
+    A tool result the `agents` adapter rebuilds for an agent's own conversation has a new random id at every
+    parse, final or provisional (Inspect makes one when the event names no message id): left out."""
+    db.expire_all()
+    out = {}
+    for sample in db.scalars(select(Sample).where(Sample.run_id == run_id(db, slug))):
+        messages = [
+            _columns(m, "id", "sample_fk")
+            for m in db.scalars(
+                select(Message)
+                .where(Message.sample_fk == sample.id)
+                .order_by(Message.branch_key, Message.kind, Message.seq)
+            )
+        ]
+        for m in messages:
+            if m["kind"] == "agent" and m["role"] == "tool":
+                m["source_id"] = None
+        out[(sample.scenario, sample.condition, sample.epoch, sample.sample_id)] = {
+            "id": sample.id,
+            "live_state": sample.live_state,
+            "agents": sample.agents,
+            "branches": [
+                _columns(b, "id", "sample_id")
+                for b in db.scalars(
+                    select(Branch).where(Branch.sample_id == sample.id).order_by(Branch.branch_key)
+                )
+            ],
+            "messages": messages,
+            "interventions": [
+                _columns(i, "id", "sample_fk")
+                for i in db.scalars(
+                    select(Intervention)
+                    .where(Intervention.sample_fk == sample.id)
+                    .order_by(Intervention.branch_key, Intervention.sequence, Intervention.id)
+                )
+            ],
+        }
+    return out
+
+
+# --- (a) all events: the provisional sample is the final one ------------------------------------
+
+
+@pytest.mark.parametrize("folder", list(FOLDERS))
+def test_all_events_give_the_final_parse(
+    folder: str, uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    """With every event of a sample, its provisional messages, branches, interventions and agents are those of
+    the final parse of its log, on the same sample row. What only the end of a sample has is left out here
+    (`cosmos.live_parse`): the timelines Inspect saves on a finished sample, its results row and health."""
+    manifest = FOLDERS[folder]
+    run = opened(uploader_client, manifest)
+    logs = fixture_logs(folder)
+    stream(client, run, logs)
+    run_worker(settings, once=True)
+    provisional = shown(db, run["run_slug"])
+    assert len(provisional) == sum(len(log.samples) for log in logs)
+    assert {s["live_state"] for s in provisional.values()} == {"done"}
+    summary = db.scalar(select(Run.summary).where(Run.slug == run["run_slug"]))
+    assert summary["provisional"] and summary["warnings"] == [], summary["warnings"]
+
+    slug = upload(uploader_client, FIXTURES / folder, {**manifest, "live_run": run["run_slug"]})
+    assert slug == run["run_slug"]
+    run_worker(settings, once=True)
+    final = shown(db, slug)
+    assert db.scalar(select(Run.status).where(Run.slug == slug)) == "ready"
+    assert provisional.keys() == final.keys()
+    for key, sample in final.items():
+        assert sample["live_state"] is None
+        assert provisional[key] == {**sample, "live_state": "done"}, key
+
+
+# --- (b) every prefix parses and loads ----------------------------------------------------------
+
+
+def _prefixes(n: int) -> list[int]:
+    """A spread of prefix lengths of `n` events: the first few, every seventh, the last few."""
+    return sorted({k for k in (0, 1, 2, 3, n - 2, n - 1, n, *range(0, n, 7)) if 0 <= k <= n})
+
+
+def test_every_prefix_parses_loads_and_shows_nothing_later(uploader_client: TestClient, db: Session):
+    """A property over prefix lengths: the provisional parse of the first k events of any fixture sample
+    never raises, loads, and shows no message whose id the first k events do not hold."""
+    run = opened(uploader_client, {"scenarios": ["release_team"]})
+    the_run = db.get(Run, run_id(db, run["run_slug"]))
+    for folder in FOLDERS:
+        for log in fixture_logs(folder):
+            for sample in log.samples:
+                items = wire(sample, log.eval_path)
+                for k in _prefixes(len(items)):
+                    prefix = items[:k]
+                    warnings: list[str] = []
+                    parsed = parse_live_sample(
+                        lines(prefix),
+                        eval_path=log.eval_path,
+                        sample_id=str(sample.id),
+                        epoch=sample.epoch,
+                        task=log.header["task"],
+                        header=log.header if k % 2 else None,  # with and without the log's header
+                        ended=k == len(items),
+                        results=folder in ("rollback", "schedule"),
+                        warnings=warnings,
+                    )
+                    assert parsed.provisional
+                    text = json.dumps(prefix)
+                    messages = [m for b in parsed.branches for m in b.messages] + parsed.agent_messages
+                    for message in messages:
+                        if message.source_id and not (message.kind == "agent" and message.role == "tool"):
+                            assert message.source_id in text, (folder, log.eval_path, k, message)
+                    row, _ = load_sample(db, the_run, parsed, live_state="running")
+                    assert row.id is not None
+                    stored = db.scalar(select(func.count()).where(Message.sample_fk == row.id))
+                    assert stored == len(messages), (folder, k)
+    db.rollback()
+
+
+# --- (c) what cannot be read becomes a warning ---------------------------------------------------
+
+
+def test_malformed_unknown_and_unresolved_events_become_warnings():
+    log = fixture_logs("inspect")[0]
+    sample = log.samples[0]
+    items = wire(sample, log.eval_path)
+    model = next(i for i in items if i["event"]["event"] == "model")
+    unresolved = json.loads(json.dumps(model))
+    unresolved["event"]["input"] = [{"$ref": "0" * 32}]
+    bad_model = json.loads(json.dumps(model))
+    bad_model["event"]["output"] = "not an output"
+    extra = [
+        (1001, b"{not json"),
+        (1002, json.dumps({"sample": [], "seq": 1002, "event": "text"}).encode()),
+        (1003, json.dumps({"event": {"event": "no_such_kind", "data": 1}}).encode()),
+        (1004, json.dumps({**unresolved, "seq": 1004}).encode()),
+        (1005, json.dumps({**bad_model, "seq": 1005}).encode()),
+    ]
+    warnings: list[str] = []
+    parsed = parse_live_sample(
+        [*lines(items), *extra],
+        eval_path=log.eval_path,
+        sample_id=str(sample.id),
+        epoch=sample.epoch,
+        task="arithmetic",
+        header=None,
+        ended=True,
+        results=False,
+        warnings=warnings,
+    )
+    said = "\n".join(warnings)
+    assert "event 1001: not JSON" in said
+    assert "event 1002: not an object" in said
+    assert "event 1003 (no_such_kind): not an Inspect event" in said
+    assert "event 1004 (model): input: no value 000" in said
+    assert "event 1005 (model): not an Inspect event" in said and "not an output" not in said
+    assert "no header was sent for this log" in said
+    assert all(w.startswith(f"{log.eval_path}: sample {sample.id} epoch 1: ") for w in warnings)
+    # the rest of the sample is all there, under a header made from the task and the first model call
+    assert parsed.task == "arithmetic" and parsed.models["default"] == "mockllm/alpha"
+    assert [m.content for m in parsed.chat_branch.messages] == [m.text for m in sample.messages]
+
+    warnings = []
+    parse_live_sample(
+        lines(items[2:]),  # no sample_init, and a header that is not an eval spec
+        eval_path=log.eval_path,
+        sample_id=str(sample.id),
+        epoch=sample.epoch,
+        task=None,
+        header={"task": 3},
+        ended=False,
+        results=False,
+        warnings=warnings,
+    )
+    said = "\n".join(warnings)
+    assert "no sample_init event yet" in said and "the log's header is not an Inspect eval spec" in said
+
+
+def test_warnings_reach_the_runs_summary(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    run = opened(uploader_client, {})
+    log = fixture_logs("inspect")[0]
+    sample = log.samples[0]
+    announce(client, run, log, sample, "running")  # no header
+    items = wire(sample, log.eval_path)
+    items.append({"sample": items[0]["sample"], "seq": len(items) + 1, "event": {"event": "no_such_kind"}})
+    send(client, run, items)
+    run_worker(settings, once=True)
+    detail = uploader_client.get(f"/api/runs/{run['run_slug']}").json()
+    assert any("no_such_kind" in w for w in detail["warnings"])
+    assert any("no header was sent" in w for w in detail["warnings"])
+    assert [s["live_state"] for s in detail["samples"]] == ["running"]
+
+
+# --- (d) debounce, and the tail ----------------------------------------------------------------
+
+
+def _jobs(db: Session, slug: str, status: str | None = None) -> list[Job]:
+    db.expire_all()
+    query = select(Job).where(Job.kind == jobs.LIVE_PARSE, Job.run_id == run_id(db, slug)).order_by(Job.id)
+    return list(db.scalars(query.where(Job.status == status) if status else query))
+
+
+def _live(db: Session, slug: str) -> LiveSample:
+    db.expire_all()
+    return db.scalars(select(LiveSample).where(LiveSample.run_id == run_id(db, slug))).one()
+
+
+def _due_now(db: Session, slug: str) -> None:
+    db.execute(
+        update(Job)
+        .where(Job.kind == jobs.LIVE_PARSE, Job.run_id == run_id(db, slug), Job.status == "queued")
+        .values(run_after=utcnow() - timedelta(seconds=1))
+    )
+    db.commit()
+
+
+def test_debounce_never_leaves_the_tail_unparsed(
+    uploader_client: TestClient,
+    client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    log = fixture_logs("swarm")[0]
+    sample = log.samples[0]
+    items = wire(sample, log.eval_path)
+    run = opened(uploader_client, {})
+    slug = run["run_slug"]
+    announce(client, run, log, sample, "running", header=True)
+
+    send(client, run, items[:20])
+    send(client, run, items[20:30])  # a parse already queued takes this batch in too
+    (queued,) = _jobs(db, slug)
+    assert queued.status == "queued" and queued.run_after is None
+    run_worker(settings, once=True)
+    assert _live(db, slug).parsed_seq == 30 and _jobs(db, slug)[0].status == "done"
+
+    send(client, run, items[30:50])  # within COSMOS_LIVE_PARSE_SECONDS of the last parse: debounced
+    (later,) = _jobs(db, slug, "queued")
+    first = _jobs(db, slug, "done")[0]
+    assert later.run_after == first.started_at + timedelta(seconds=settings.live_parse_seconds)
+    run_worker(settings, once=True)  # not due yet
+    assert _live(db, slug).parsed_seq == 30
+    _due_now(db, slug)
+    run_worker(settings, once=True)
+    assert _live(db, slug).parsed_seq == 50
+    assert len(_jobs(db, slug, "done")) == 1  # the older finished jobs are dropped
+
+    # a batch that lands while a parse runs is followed by another parse
+    _due_now(db, slug)
+    send(client, run, items[50:60])
+    _due_now(db, slug)
+    claimed = jobs.claim(db, [jobs.LIVE_PARSE])
+    assert claimed is not None
+    send(client, run, items[60:])  # the claimed job may or may not see these
+    assert len(_jobs(db, slug, "queued")) == 1
+    monkeypatch.setattr(live_parse, "parse_one", lambda db, run_id, live_id, results: False)  # sees nothing
+    live_parse.process_live_parse(db, settings, claimed)
+    monkeypatch.undo()
+    _due_now(db, slug)
+    run_worker(settings, once=True)
+    assert _live(db, slug).parsed_seq == len(items)
+
+    # nothing new: the sample is not read again
+    calls: list[int] = []
+    real = live_parse.parse_one
+    monkeypatch.setattr(
+        live_parse,
+        "parse_one",
+        lambda *a, **k: calls.append(1) or real(*a, **k),  # type: ignore[func-returns-value]
+    )
+    queue_parse(db, settings, run_id(db, slug))
+    db.commit()
+    _due_now(db, slug)
+    run_worker(settings, once=True)
+    assert calls == []
+
+    # the end of the sample brings its last parse (scores, output), and so does the end of the run
+    announce(client, run, log, sample, "done")
+    assert len(_jobs(db, slug, "queued")) == 1
+    _due_now(db, slug)
+    run_worker(settings, once=True)
+    assert calls == [1]
+    row = db.get(Sample, _live(db, slug).sample_fk)
+    assert row is not None and row.live_state == "done" and row.scores
+    post(client, run, "end", json={"state": "finished"})
+    assert len(_jobs(db, slug, "queued")) == 1
+    _due_now(db, slug)
+    run_worker(settings, once=True)
+    assert calls == [1]  # the end of the run found nothing left to parse
+
+
+def test_a_parse_of_a_few_thousand_events(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    """How long the provisional parse of a large sample takes, read from the database, parsed and loaded: the
+    inspect `capitals` sample grown to 600 model calls whose conversation grows by two messages each (1,200
+    messages at the end, each ~400 characters), with a span and an info event around each call: 2,401 events.
+    """
+    log = next(log for log in fixture_logs("inspect") if "capitals" in log.eval_path)
+    sample = log.samples[0]
+    init = next(e for e in sample.events if e.event == "sample_init")
+    model = next(e for e in sample.events if e.event == "model")
+    begin = next(e for e in sample.events if e.event == "span_begin")
+    end = next(e for e in sample.events if e.event == "span_end")
+    info = InfoEvent(source="bench", data={"n": 0})
+    history = list(model.input)
+    many: list[Any] = [init]
+    for n in range(600):
+        output = ModelOutput.from_content(model=model.model, content=f"answer {n} " + "x" * 400)
+        call = model.model_copy(update={"uuid": f"m{n}", "input": list(history), "output": output})
+        many += [
+            begin.model_copy(update={"uuid": f"b{n}", "id": f"s{n}", "name": f"step {n}"}),
+            call,
+            info.model_copy(update={"uuid": f"i{n}", "data": {"n": n}}),
+            end.model_copy(update={"uuid": f"e{n}", "id": f"s{n}"}),
+        ]
+        history += [output.choices[0].message, ChatMessageUser(content=f"next {n} " + "y" * 400)]
+    items = wire(sample.model_copy(update={"events": many}), log.eval_path)
+    assert len(items) > 2400
+    run = opened(uploader_client, {})
+    announce(client, run, log, sample, "running", header=True)
+    send(client, run, items, batch=200)
+    started = time.monotonic()
+    loaded = live_parse.parse_changed(db, settings, run_id(db, run["run_slug"]))
+    took = time.monotonic() - started
+    assert loaded == 1
+    row = db.scalars(select(Sample).where(Sample.run_id == run_id(db, run["run_slug"]))).one()
+    assert db.scalar(select(func.count()).where(Message.sample_fk == row.id)) == 1200
+    print(f"provisional parse of {len(items)} events (1,200 messages): {took:.2f} s")
+    assert took < 60
+
+
+# --- (e) a comment on a provisional sample survives the upload -----------------------------------
+
+
+def test_comment_on_a_provisional_sample_survives_adoption(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    manifest = FOLDERS["rollback"]
+    run = opened(uploader_client, manifest)
+    stream(client, run, fixture_logs("rollback"))
+    run_worker(settings, once=True)
+    slug = run["run_slug"]
+    db.expire_all()
+    sample = db.scalars(
+        select(Sample).where(Sample.run_id == run_id(db, slug), Sample.condition == "l1")
+    ).one()
+    assert sample.live_state == "done"
+    posted = uploader_client.post(
+        "/api/comments", json={"target_type": "sample", "target_id": str(sample.id), "body": "look here"}
+    )
+    assert posted.status_code == 201, posted.text
+    tagged = uploader_client.post(
+        "/api/tags", json={"target_type": "sample", "target_id": str(sample.id), "tag": "odd"}
+    )
+    assert tagged.status_code == 201, tagged.text
+
+    upload(uploader_client, FIXTURES / "rollback", {**manifest, "live_run": slug})
+    run_worker(settings, once=True)
+    db.expire_all()
+    final = db.get(Sample, sample.id)
+    assert final is not None and final.live_state is None and final.condition == "l1"
+    comment = db.scalars(select(Comment)).one()
+    assert (comment.target_type, comment.target_id, comment.run_id) == (
+        "sample",
+        str(sample.id),
+        final.run_id,
+    )
+    assert db.scalars(select(Tag.target_id)).one() == str(sample.id)
+    thread = uploader_client.get("/api/comments", params={"sample": sample.id}).json()["items"]
+    assert [c["body"] for c in thread] == ["look here"]
+    assert db.scalar(select(func.count()).select_from(LiveSample)) == 0
+    assert _jobs(db, slug) == []
+
+
+# --- (f) no message anchors while live (§5.4) ---------------------------------------------------
+
+
+def _one_live_sample(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+) -> tuple[dict[str, Any], Sample]:
+    log = next(log for log in fixture_logs("inspect") if "capitals" in log.eval_path)
+    run = opened(uploader_client, {})
+    announce(client, run, log, log.samples[0], "running", header=True)
+    send(client, run, wire(log.samples[0], log.eval_path))
+    run_worker(settings, once=True)
+    db.expire_all()
+    sample = db.scalars(select(Sample).where(Sample.run_id == run_id(db, run["run_slug"]))).one()
+    assert sample.live_state == "running"
+    return run, sample
+
+
+def test_message_anchors_wait_for_the_end(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    run, sample = _one_live_sample(uploader_client, client, db, settings)
+    slug, sid = run["run_slug"], sample.id
+
+    def comment(target_type: str, target_id: str) -> Any:
+        return uploader_client.post(
+            "/api/comments", json={"target_type": target_type, "target_id": target_id, "body": "hm"}
+        )
+
+    for target_type, target_id in (("message", f"{sid}:branch-0:1"), ("range", f"{sid}:branch-0:0-2")):
+        refused = comment(target_type, target_id)
+        assert refused.status_code == 409 and "after the sample ends" in refused.json()["detail"]
+    tag = uploader_client.post(
+        "/api/tags", json={"target_type": "message", "target_id": f"{sid}:branch-0:1", "tag": "x"}
+    )
+    assert tag.status_code == 409
+    highlight = uploader_client.post(
+        "/api/highlights", json={"sample_id": sid, "branch_key": "branch-0", "seq_from": 1}
+    )
+    assert highlight.status_code == 409
+    for target_type, target_id in (("sample", str(sid)), ("run", slug), ("branch", f"{sid}:branch-0")):
+        assert comment(target_type, target_id).status_code == 201, target_type
+    assert (
+        uploader_client.post(
+            "/api/tags", json={"target_type": "sample", "target_id": str(sid), "tag": "x"}
+        ).status_code
+        == 201
+    )
+
+    db.execute(
+        update(Run).where(Run.slug == slug).values(status="ready")
+    )  # a partial run: closed, its rows kept
+    db.commit()
+    assert comment("message", f"{sid}:branch-0:1").status_code == 201
+
+
+# --- (g) R15: members only, on every path -------------------------------------------------------
+
+
+@dataclass
+class Live:
+    run: dict[str, Any]
+    sample: Sample
+    uli: User
+    agent_id: int
+
+
+@pytest.fixture
+def live(uploader_client: TestClient, client: TestClient, db: Session, settings: Settings) -> Iterator[Live]:
+    run, sample = _one_live_sample(uploader_client, client, db, settings)
+    made = uploader_client.post("/api/projects/default/agents", json={"handle": "triage", "runner": "bridge"})
+    assert made.status_code == 201, made.text
+    uli = db.scalars(select(User).where(User.login == "uli")).one()
+    yield Live(run, sample, uli, db.scalars(select(Agent.id).where(Agent.handle == "triage")).one())
+
+
+def _principals(live: Live, db: Session) -> dict[str, Principal]:
+    scopes = frozenset({oauth.READ, oauth.COMMENT})
+    return {
+        "oauth": Principal(user_id=live.uli.id, scopes=scopes, via="Codex", grant_id=None),
+        "api token on /mcp": Principal(user_id=live.uli.id, scopes=scopes, via="MCP"),
+        "agent token": Principal(
+            user_id=live.uli.id,
+            scopes=frozenset({oauth.READ, oauth.COMMENT, registry.AGENT}),
+            token_project_id=project_id(db),
+            agent_id=live.agent_id,
+        ),
+    }
+
+
+def _tool(app: FastAPI, principal: Principal, name: str, **arguments: Any) -> dict[str, Any]:
+    return run_tool(app.state, principal, name, arguments)
+
+
+def _visible(admin_client: TestClient, on: bool) -> None:
+    response = admin_client.patch(
+        "/api/projects/default", json={"settings": {"live": {"visible_to_agents": on}}}
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_members_see_the_provisional_sample(
+    live: Live, uploader_client: TestClient, viewer_client: TestClient
+):
+    sid = live.sample.id
+    for member in (uploader_client, viewer_client):
+        assert member.get(f"/api/samples/{sid}").json()["live_state"] == "running"
+        listed = member.get(f"/api/runs/{live.run['run_slug']}").json()["samples"]
+        assert [s["live_state"] for s in listed] == ["running"]
+        assert member.get(f"/api/samples/{sid}/branches/branch-0/messages").json()["total"] > 0
+        assert member.get(f"/api/samples/{sid}/branches/branch-0/events").status_code == 200
+        assert member.get(f"/api/samples/{sid}/timelines").status_code == 200
+        assert member.get("/api/search", params={"q": "capital"}).json()["total"] > 0
+
+
+def test_apps_do_not_see_the_provisional_sample(
+    live: Live, app: FastAPI, db: Session, admin_client: TestClient
+):
+    sid = live.sample.id
+    for name, principal in _principals(live, db).items():
+        for tool, arguments in (
+            ("get_sample", {"sample": sid}),
+            ("get_messages", {"sample": sid}),
+            ("get_timeline", {"sample": sid}),
+            ("get_branch_tree", {"sample": sid}),
+        ):
+            with pytest.raises(registry.ToolError, match="not found"):
+                _tool(app, principal, tool, **arguments)
+        assert _tool(app, principal, "search", q="capital")["total"] == 0, name
+        assert _tool(app, principal, "list_runs")["items"] == [], name
+    agent = db.get(Agent, live.agent_id)
+    caller = agent_caller(db, app.state.settings, agent)
+    with pytest.raises(Exception, match="sample not found"):
+        get_sample(db, sid, caller)
+
+    _visible(admin_client, True)
+    db.expire_all()
+    for name, principal in _principals(live, db).items():
+        assert _tool(app, principal, "get_sample", sample=sid)["sample"]["live_state"] == "running", name
+        assert _tool(app, principal, "get_messages", sample=sid)["total"] > 0, name
+        assert _tool(app, principal, "search", q="capital")["total"] > 0, name
+    caller = agent_caller(db, app.state.settings, db.get(Agent, live.agent_id))
+    assert get_sample(db, sid, caller)[0].id == sid
+
+
+def test_share_links_do_not_open_the_provisional_sample(
+    live: Live, uploader_client: TestClient, admin_client: TestClient, client: TestClient
+):
+    on = admin_client.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
+    assert on.status_code == 200
+    _visible(admin_client, True)  # never opens a share link
+    sid = live.sample.id
+    made = uploader_client.post("/api/share-links", json={"target_type": "sample", "target_id": str(sid)})
+    assert made.status_code == 201, made.text
+    token = made.json()["token"]
+    for path in (
+        f"/api/shared/{token}",
+        f"/api/shared/{token}/samples/{sid}",
+        f"/api/shared/{token}/samples/{sid}/branches/branch-0/messages",
+        f"/api/shared/{token}/samples/{sid}/branches/branch-0/events",
+    ):
+        assert client.get(path).status_code == 404, path
