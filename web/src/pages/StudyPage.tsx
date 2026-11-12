@@ -12,7 +12,7 @@ import { ErrorBox } from "../components/States";
 import { ToolCallLinks } from "../components/toolCallLinks";
 import { StudyWriteup } from "../components/reports/StudyWriteup";
 import { Veil } from "../components/Veil";
-import { Badge, ButtonLink, Callout, cx, EmptyState, OverflowMenu, PageHeader, Panel, Skeleton, Tabs, tabId, useArrival, useToast, type MenuEntry, type TabItem } from "../components/ui";
+import { Badge, ButtonLink, Callout, cx, EmptyState, Markdown, OverflowMenu, PageHeader, Panel, Skeleton, Tabs, tabId, useArrival, useToast, type MenuEntry, type TabItem } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useReloadMe, useShare } from "../hooks";
 import { accuracyLines } from "../lib/claims";
 import { formatDate, pretty } from "../lib/format";
@@ -233,7 +233,8 @@ function splitBrief(brief: string): { rules: string | null; body: string } {
   return { rules: match[1]!, body: brief.slice(match[0].length).replace(/^\s*\n/, "") };
 }
 
-function Brief({ study, seen, onShown }: { study: StudyDetail; seen: boolean; onShown: () => void }) {
+/** The Brief tab (exported for the tests). */
+export function Brief({ study, seen, onShown }: { study: StudyDetail; seen: boolean; onShown: () => void }) {
   const brief = study.brief !== null ? splitBrief(study.brief) : null;
   const unchecked = (
     <Badge tone="notice" variant="outline" size="sm">
@@ -251,8 +252,9 @@ function Brief({ study, seen, onShown }: { study: StudyDetail; seen: boolean; on
               <pre className="study-rules-text">{brief.rules}</pre>
             </div>
           ) : null}
-          {/* plain text until spec 15's Markdown renderer lands */}
-          <div className="study-text">{brief.body}</div>
+          <div className="study-text study-brief-body">
+            <Markdown text={brief.body} className="prose-lg" />
+          </div>
         </Panel>
       ) : study.warnings.brief ? null : (
         <EmptyState drawing="first" title="No brief" />
