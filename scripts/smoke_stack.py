@@ -1247,6 +1247,14 @@ def check_share_links(
         all(c["target_id"].split(":")[0] == str(l1["id"]) for c in found),
         "shared comments stay on the sample",
     )
+    threads = r.json().get("threads", []) if r.status_code == 200 else []
+    smoke.check(
+        {(t["target_type"], t["target_id"]) for t in threads}
+        == {(c["target_type"], c["target_id"]) for c in found}
+        and all(set(t) == {"target_type", "target_id", "status", "resolved_at"} for t in threads),
+        "shared comments come with each thread's state (spec 15)",
+        threads[:3],
+    )
 
     outside: list[tuple[str, dict[str, Any]]] = [
         (f"/runs/{roll_slug}", {}),
@@ -2286,6 +2294,9 @@ def main() -> int:
     # --- agents in threads -------------------------------------------------------------------
     check_agents(smoke, admin, viewer, uploader, upload_only, full_token, first, roll["slug"])
 
+    # --- threads, traces, asks and the live stream (spec 15) ------------------------------------
+    check_threads(smoke, admin, viewer, uploader, first, roll["slug"], l1["id"])
+
     # --- projects ----------------------------------------------------------------------------
     check_projects(smoke, admin, viewer, upload_only, first, mock["slug"], word)
     check_github_app(smoke, anon, admin, viewer, first, runs["items"])
@@ -2755,6 +2766,436 @@ def check_mcp(
     smoke.check(r.status_code == 400 and "already used" in r.text, "a code works once", r.text[:200])
     r = anon.post("/oauth/revoke", data={"token": "cor_" + "z" * 40, "client_id": client_id})
     smoke.status(r, 200, "POST /oauth/revoke answers 200 for an unknown token")
+
+
+# --- threads, traces, asks and the live stream (spec 15 §4) ------------------------------------
+
+THREAD_SUMMARY = {
+    "target_type", "target_id", "url", "label", "project", "run_slug", "sample_id", "study_slug", "anchor",
+    "status", "resolved_at", "resolved_by", "comments", "first", "last_at", "participants", "live",
+    "mentions_me", "block",
+}  # fmt: skip
+THREAD_LIST = {"items", "total", "counts", "truncated"}
+THREAD_STATE = {"target_type", "target_id", "status", "resolved_at", "resolved_by", "marks"}
+THREAD_MARK = {"action", "by", "comment_id", "at"}
+COMMENT_V15 = COMMENT | {"study_slug", "thread_status", "turn"}
+STEP = {
+    "key", "idx", "kind", "source", "label", "target", "status", "started_at", "finished_at", "input_tokens",
+    "output_tokens",
+}  # fmt: skip
+MENTION_STATE_V15 = MENTION_STATE | {
+    "step", "steps", "reads", "started_at", "finished_at", "input_tokens", "output_tokens", "attempts",
+    "stopped_by", "again_of", "private", "can_stop", "can_again",
+}  # fmt: skip
+TURN = {
+    "mention_id",
+    "started_at",
+    "finished_at",
+    "steps",
+    "reads",
+    "input_tokens",
+    "output_tokens",
+    "attempts",
+}
+AGENT_V15 = AGENT | {"activity", "now", "last_answer", "via"}
+MENTION_ROW_V15 = MENTION_ROW | {
+    "private", "hidden", "reads", "steps", "input_tokens", "output_tokens", "stopped_by",
+}  # fmt: skip
+ASK = {"id", "project", "agent", "context", "created_at", "updated_at", "moved"}
+ASK_SUMMARY = ASK | {"first", "open"}
+LIVE_READ = {"stream", "events", "reset"}
+
+
+def sse_events(client: httpx.Client, path: str, params: dict[str, Any], count: int) -> list[tuple[str, str]]:
+    """The first `count` events of a Server-Sent Events response, as (event, data), then the connection
+    closes."""
+    found: list[tuple[str, str]] = []
+    with client.stream("GET", path, params=params, timeout=10) as r:
+        if r.status_code != 200:
+            return [("status", str(r.status_code))]
+        event = ""
+        for line in r.iter_lines():
+            if line.startswith("event:"):
+                event = line[6:].strip()
+            elif line.startswith("data:"):
+                found.append((event, line[5:].strip()))
+                if len(found) >= count:
+                    break
+    return found
+
+
+def check_threads(
+    smoke: Smoke,
+    admin: httpx.Client,
+    viewer: httpx.Client,
+    uploader: httpx.Client,
+    first: str,
+    run_slug: str,
+    sample_id: int,
+) -> None:
+    """Spec 15 §4: thread state (`/api/threads` in each scope, resolve and reopen), an agent's steps, stop and
+    ask again, private asks, the live stream (`/api/live/{kind}/{key}` and `/api/live`), and the new fields of
+    `Comment`, `MentionState`, `Agent` and mention rows. Adds one bridge agent (disabled at the end) and a few
+    comments, and a project for an outsider (deleted again); the asks are deleted or moved into a thread."""
+    tag = f"{int(time.time() * 1000) % 1_000_000:06d}"
+    base = f"/api/projects/{first}"
+    elsewhere = f"sm-threads-{tag}"
+    smoke.status(
+        admin.post("/api/projects", json={"slug": elsewhere, "name": "Smoke threads"}), 201, "a project"
+    )
+    outsider = smoke.login(f"e2e-threads-out-{tag}", "viewer", elsewhere)
+
+    # --- threads: scopes, order fields, resolve and reopen
+    run_target = {"target_type": "run", "target_id": run_slug}
+    r = viewer.post("/api/comments", json=run_target | {"body": f"thread **{tag}**"})
+    smoke.status(r, 201, "POST /api/comments (a thread for spec 15)")
+    smoke.shape(r.json(), COMMENT_V15, "Comment (spec 15)")
+    smoke.check(
+        r.json().get("thread_status") == "open" and r.json().get("turn") is None, "a new thread is open"
+    )
+    r = viewer.get("/api/threads", params={"run": run_slug})
+    smoke.status(r, 200, "GET /api/threads?run=")
+    listed = r.json()
+    smoke.shape(listed, THREAD_LIST, "thread list")
+    smoke.shapes(listed.get("items", []), THREAD_SUMMARY, "ThreadSummary")
+    mine = next((t for t in listed.get("items", []) if t["target_type"] == "run"), None)
+    smoke.check(
+        mine is not None
+        and mine["status"] == "open"
+        and "panel=threads&thread=run%3A" in mine["url"]
+        and set(listed["counts"]) == {"open", "resolved"}
+        and listed["truncated"] is False,
+        "the run's thread is listed open, with a URL that opens it in the panel",
+        mine,
+    )
+    for scope in ({"sample": sample_id}, run_target, {"project": first, "limit": 5, "offset": 0}):
+        r = viewer.get("/api/threads", params=scope)
+        smoke.check(
+            r.status_code == 200 and set(r.json()) >= THREAD_LIST,
+            f"GET /api/threads ({', '.join(scope)})",
+            r.text[:200],
+        )
+    page = viewer.get("/api/threads", params={"project": first, "limit": 1}).json()
+    smoke.check(
+        len(page["items"]) <= 1 and page["total"] >= 1, "the project scope pages by limit", page["total"]
+    )
+    smoke.status(viewer.get("/api/threads"), 400, "GET /api/threads needs one scope")
+    smoke.status(viewer.get("/api/threads", params={"run": run_slug, "sample": sample_id}), 400, "two scopes")
+    smoke.status(viewer.get("/api/threads", params={"run": "no-such-run"}), 404, "threads of an unknown run")
+    smoke.status(
+        outsider.get("/api/threads", params={"run": run_slug}), 404, "threads outside the caller's projects"
+    )
+    smoke.status(
+        outsider.get("/api/threads", params={"project": first}), 404, "a project the caller cannot open"
+    )
+
+    r = viewer.post("/api/threads/resolve", json=run_target)
+    smoke.status(r, 200, "POST /api/threads/resolve")
+    state = r.json()
+    smoke.shape(state, THREAD_STATE, "ThreadState")
+    smoke.shapes(state.get("marks", []), THREAD_MARK, "ThreadState.marks")
+    smoke.check(
+        state.get("status") == "resolved" and (state.get("resolved_by") or {}).get("login") == "e2e-viewer",
+        "the thread is resolved by its resolver",
+        state,
+    )
+    again = viewer.post("/api/threads/resolve", json=run_target)
+    smoke.check(
+        again.status_code == 200 and len(again.json()["marks"]) == len(state["marks"]),
+        "resolve is idempotent",
+    )
+    resolved = viewer.get("/api/threads", params={"run": run_slug, "status": "resolved"}).json()["items"]
+    smoke.check(any(t["target_type"] == "run" for t in resolved), "GET /api/threads?status=resolved lists it")
+    open_only = viewer.get("/api/threads", params={"run": run_slug}).json()["items"]
+    smoke.check(not any(t["target_type"] == "run" for t in open_only), "the open list leaves it out")
+    r = uploader.post("/api/comments", json=run_target | {"body": "one more thing"})
+    smoke.check(
+        r.status_code == 201 and r.json()["thread_status"] == "open", "a comment reopens a resolved thread"
+    )
+    marks = viewer.post("/api/threads/reopen", json=run_target).json().get("marks", [])
+    smoke.check(
+        bool(marks) and marks[-1]["action"] == "reopened" and marks[-1]["comment_id"] == r.json()["id"],
+        "the reopening comment is the thread's last mark, and reopen is idempotent",
+        marks[-3:],
+    )
+    smoke.status(
+        viewer.post("/api/threads/resolve", json={"target_type": "sample", "target_id": "999999"}),
+        404,
+        "resolve an unknown target",
+    )
+    nothing = {"target_type": "branch", "target_id": f"{sample_id}:branch-0"}
+    if not viewer.get("/api/comments", params=nothing).json().get("items"):
+        smoke.status(viewer.post("/api/threads/resolve", json=nothing), 422, "nothing to resolve")
+    smoke.status(
+        outsider.post("/api/threads/resolve", json=run_target), 404, "resolve a thread the caller cannot open"
+    )
+    r = viewer.post("/api/comments", json={"target_type": "ask", "target_id": "1", "body": "x"})
+    smoke.status(r, 422, "POST /api/comments refuses an ask target")
+
+    # --- an agent's steps, stop and ask again
+    handle = f"sm-{tag}-t"
+    r = uploader.post(f"{base}/agents", json={"handle": handle, "runner": "bridge", "display_name": "Steps"})
+    smoke.status(r, 201, "POST agents (spec 15)")
+    agent = smoke.client(headers={"Authorization": f"Bearer {r.json().get('token') or ''}"})
+    me = agent.get("/api/agent/me").json()
+    smoke.check(
+        set(me.get("features", [])) >= {"steps", "stop", "asks"} and "step" in me.get("tools", []),
+        "whoami lists the features steps, stop and asks, and the step tool",
+        me.get("features"),
+    )
+
+    def mention(body: str) -> tuple[int, int]:
+        posted = viewer.post("/api/comments", json=run_target | {"body": f"@{handle} {body}"})
+        smoke.status(posted, 201, f"mention @{handle}: {body}")
+        states = posted.json().get("mention_states") or [{}]
+        smoke.shape(states[0], MENTION_STATE_V15, "MentionState (spec 15)")
+        return posted.json()["id"], states[0].get("id", 0)
+
+    _, mid = mention("what is in this run?")
+    steps = [
+        {"key": "call-1", "kind": "think", "label": "Model call", "status": "running"},
+        {"key": "tool-1", "kind": "tool", "label": "  grep   logs ", "status": "done", "input_tokens": 12},
+    ]
+    r = agent.post(f"/api/agent/mentions/{mid}/steps", json={"steps": steps})
+    smoke.status(r, 200, "POST /api/agent/mentions/{id}/steps")
+    state = r.json().get("mention", {})
+    smoke.shape(state, MENTION_STATE_V15, "MentionState (steps)")
+    smoke.check(
+        state.get("status") == "working"
+        and state.get("steps") == 2
+        and (state.get("step") or {}).get("key") == "call-1",
+        "steps make the mention working, the running step is its step",
+        state,
+    )
+    retried = agent.post(f"/api/agent/mentions/{mid}/steps", json={"steps": steps})
+    smoke.check(
+        retried.status_code == 200 and retried.json()["mention"]["steps"] == 2, "a retried batch adds nothing"
+    )
+    secret = "ghp_" + "smokeNotARealToken0" * 2
+    r = agent.post(
+        f"/api/agent/mentions/{mid}/steps",
+        json={"steps": [{"key": "leak", "kind": "note", "label": f"token {secret}", "status": "done"}]},
+    )
+    smoke.check(
+        r.status_code == 422 and "leak" in r.text and secret not in r.text,
+        "a label that looks like a secret is refused, naming the step and not the match",
+        r.text[:200],
+    )
+    for bad in ({"key": "bad key", "kind": "note", "label": "x", "status": "done"},
+                {"key": "k", "kind": "read", "label": "x", "status": "done"},
+                {"key": "k", "kind": "note", "label": "   ", "status": "done"}):  # fmt: skip
+        smoke.status(
+            agent.post(f"/api/agent/mentions/{mid}/steps", json={"steps": [bad]}), 422, f"step {bad}"
+        )
+    smoke.status(
+        agent.post(f"/api/agent/mentions/{mid}/steps", json={"steps": []}), 422, "a batch has 1 to 20 steps"
+    )
+    r = viewer.get(f"/api/mentions/{mid}/steps")
+    smoke.status(r, 200, "GET /api/mentions/{id}/steps")
+    items = r.json().get("items", [])
+    smoke.shapes(items, STEP, "Step")
+    smoke.check(
+        [s["idx"] for s in items] == [1, 2]
+        and items[1]["label"] == "grep logs"
+        and items[1]["source"] == "runner",
+        "steps in idx order, labels with their whitespace collapsed",
+        items,
+    )
+    smoke.status(
+        outsider.get(f"/api/mentions/{mid}/steps"), 404, "steps of a mention outside the caller's projects"
+    )
+    smoke.status(viewer.get("/api/mentions/999999999/steps"), 404, "steps of an unknown mention")
+    smoke.status(admin.post(f"/api/mentions/{mid}/again"), 409, "ask again while the mention is open")
+    r = viewer.post(f"/api/mentions/{mid}/stop")
+    smoke.status(r, 200, "POST /api/mentions/{id}/stop (who asked)")
+    smoke.check(
+        r.json().get("status") == "stopped"
+        and (r.json().get("stopped_by") or {}).get("login") == "e2e-viewer",
+        "the mention is stopped, by who asked",
+        r.json(),
+    )
+    smoke.status(viewer.post(f"/api/mentions/{mid}/stop"), 409, "stop a stopped mention")
+    r = agent.post(f"/api/agent/mentions/{mid}/progress", json={"text": "still here"})
+    smoke.check(
+        r.status_code == 409 and r.json().get("status") == "stopped" and "detail" in r.json(),
+        "the runner's next post is 409 with status stopped",
+        r.text[:200],
+    )
+    steps_after = viewer.get(f"/api/mentions/{mid}/steps").json()["items"]
+    smoke.check(
+        steps_after[0]["status"] == "stopped", "a running step stops with its mention", steps_after[0]
+    )
+    r = viewer.post(f"/api/mentions/{mid}/again")
+    smoke.status(r, 201, "POST /api/mentions/{id}/again")
+    second = r.json()
+    smoke.shape(second, MENTION_STATE_V15, "MentionState (again)")
+    smoke.check(
+        second.get("again_of") == mid and second.get("status") == "pending", "a new mention, again_of the old"
+    )
+    r = agent.post(
+        f"/api/agent/mentions/{second['id']}/reply",
+        json={"body": "**One run**, ready.", "usage": {"input_tokens": 100, "output_tokens": 20}},
+    )
+    smoke.status(r, 201, "reply with usage")
+    reply = next(
+        (
+            c
+            for c in viewer.get("/api/comments", params=run_target).json()["items"]
+            if c["id"] == r.json().get("id")
+        ),
+        None,
+    )
+    smoke.shape(reply, COMMENT_V15, "Comment (an agent's answer)")
+    smoke.shape((reply or {}).get("turn"), TURN, "Comment.turn")
+    smoke.check(
+        (reply or {}).get("turn", {}).get("input_tokens") == 100
+        and (reply or {}).get("turn", {}).get("mention_id") == second["id"],
+        "the answer's turn carries its mention and the reply's usage",
+        (reply or {}).get("turn"),
+    )
+    smoke.status(viewer.post(f"/api/mentions/{second['id']}/stop"), 409, "stop an answered mention")
+
+    agents = viewer.get(f"{base}/agents").json()["items"]
+    shown = next((a for a in agents if a["handle"] == handle), None)
+    smoke.shape(shown, AGENT_V15, "Agent (spec 15)")
+    smoke.check(
+        (shown or {}).get("activity") in {"working", "ready", "away", "needs_key", "off"}
+        and ((shown or {}).get("last_answer") or {}).get("comment_id") == r.json().get("id"),
+        "Agent.activity, and last_answer names the answer",
+        shown,
+    )
+    rows = viewer.get(f"{base}/mentions", params={"agent": handle}).json()["items"]
+    smoke.shapes(rows, MENTION_ROW_V15, "mention row (spec 15)")
+    stopped = next((m for m in rows if m["id"] == mid), {})
+    smoke.check(
+        stopped.get("status") == "stopped" and stopped.get("steps") == 2 and stopped.get("private") is False,
+        "mention rows carry the steps and the stop",
+        stopped,
+    )
+
+    # --- asks: private to their asker
+    context = {"context_type": "run", "context_id": run_slug, "context_url": f"/runs/{run_slug}"}
+    ask_body = {"project": first, "agent": handle, "body": "Anything odd?"} | context
+    r = viewer.post("/api/asks", json=ask_body)
+    smoke.status(r, 201, "POST /api/asks")
+    created = r.json()
+    smoke.shape(created.get("ask"), ASK, "Ask")
+    smoke.shapes(created.get("comments", []), COMMENT_V15, "Comment (ask)")
+    ask_id = (created.get("ask") or {}).get("id", 0)
+    smoke.check(
+        (created.get("comments") or [{}])[0].get("target_type") == "ask"
+        and ((created.get("comments") or [{}])[0].get("mention_states") or [{}])[0].get("private") is True,
+        "the question is a private comment, its mention private",
+    )
+    listed = viewer.get(
+        "/api/asks", params={"project": first} | {k: context[k] for k in ("context_type", "context_id")}
+    )
+    smoke.status(listed, 200, "GET /api/asks")
+    smoke.shapes(listed.json().get("items", []), ASK_SUMMARY, "AskSummary")
+    smoke.check(
+        any(a["id"] == ask_id and a["open"] for a in listed.json()["items"]),
+        "the asker's ask is listed, open",
+    )
+    smoke.check(
+        not uploader.get("/api/asks", params={"project": first}).json()["items"]
+        or all(
+            a["id"] != ask_id for a in uploader.get("/api/asks", params={"project": first}).json()["items"]
+        ),
+        "another member's list leaves it out",
+    )
+    for who, client in (("a second member", uploader), ("a site admin", admin), ("an outsider", outsider)):
+        smoke.status(client.get(f"/api/asks/{ask_id}"), 404, f"GET /api/asks/{{id}} for {who}")
+        smoke.status(client.delete(f"/api/asks/{ask_id}"), 404, f"DELETE /api/asks/{{id}} for {who}")
+    r = viewer.get(f"/api/asks/{ask_id}")
+    smoke.check(
+        r.status_code == 200 and set(r.json()) == {"ask", "comments"}, "GET /api/asks/{id} for its asker"
+    )
+    smoke.status(
+        viewer.post(f"/api/asks/{ask_id}/messages", json={"body": "and?"}),
+        409,
+        "a follow-up while the agent works",
+    )
+    threads_now = viewer.get("/api/threads", params={"project": first, "limit": 100}).json()["items"]
+    smoke.check(
+        not any(t["target_type"] == "ask" for t in threads_now), "the project's threads never list an ask"
+    )
+    smoke.status(
+        viewer.post("/api/asks", json=ask_body | {"context_url": "//evil.example"}),
+        422,
+        "a context URL off the app",
+    )
+    smoke.status(
+        viewer.post("/api/asks", json=ask_body | {"agent": "no-such-agent"}), 422, "an unknown agent"
+    )
+    smoke.status(
+        viewer.post("/api/asks", json=ask_body | {"context_id": "no-such-run"}),
+        404,
+        "a context the caller cannot open",
+    )
+    smoke.status(
+        viewer.post("/api/asks", json=ask_body | {"context_id": "run\x00"}), 404, "a NUL in a context"
+    )
+    smoke.status(viewer.post("/api/asks", json=ask_body | {"body": "a\x00b"}), 422, "a NUL in a question")
+    asked = viewer.get(f"/api/asks/{ask_id}").json()["comments"][0]["mention_states"][0]["id"]
+    smoke.status(viewer.post(f"/api/mentions/{asked}/stop"), 200, "the asker stops the ask's mention")
+    r = viewer.post(f"/api/asks/{ask_id}/move", json={"target_type": "sample", "target_id": str(sample_id)})
+    smoke.check(
+        r.status_code == 200 and r.json().get("thread", {}).get("target_type") == "sample",
+        "POST /api/asks/{id}/move publishes it in a thread",
+        r.text[:200],
+    )
+    smoke.status(viewer.delete(f"/api/asks/{ask_id}"), 409, "a moved ask cannot be deleted")
+    r = viewer.post(
+        "/api/asks", json=ask_body | {"context_type": "project", "context_id": first, "context_url": "/"}
+    )
+    smoke.status(r, 201, "POST /api/asks (project context)")
+    other_ask = (r.json().get("ask") or {}).get("id", 0)
+    smoke.status(viewer.delete(f"/api/asks/{other_ask}"), 204, "DELETE /api/asks/{id}")
+    smoke.status(viewer.get(f"/api/asks/{other_ask}"), 404, "a deleted ask is gone")
+
+    # --- the live stream
+    key = f"run:{run_slug}"
+    r = viewer.get(f"/api/live/thread/{key}", params={"after": 0})
+    smoke.status(r, 200, "GET /api/live/{kind}/{key}")
+    read = r.json()
+    smoke.shape(read, LIVE_READ, "live read")
+    smoke.check(
+        read.get("stream", {}).get("key") == key
+        and read.get("reset") is False
+        and all(set(e) == {"seq", "at", "data"} for e in read.get("events", []))
+        and any(e["data"].get("type") == "comment" for e in read.get("events", [])),
+        "the run's thread stream holds its comment events",
+        str(read)[:300],
+    )
+    head = read.get("stream", {}).get("seq", 0)
+    r = viewer.get(f"/api/live/thread/{key}", params={"after": head})
+    smoke.check(r.status_code == 200 and r.json()["events"] == [], "nothing after the head")
+    smoke.status(
+        viewer.get(f"/api/live/thread/{key}", params={"limit": 501}), 422, "a read takes at most 500"
+    )
+    smoke.status(viewer.get(f"/api/live/nope/{key}"), 404, "a kind that is not registered")
+    smoke.status(outsider.get(f"/api/live/thread/{key}"), 404, "a stream the caller may not read")
+    smoke.status(
+        viewer.get(f"/api/live/mention/{mid}"), 200, "a mention's stream for who can open its thread"
+    )
+    smoke.status(uploader.get(f"/api/live/ask/{ask_id}"), 404, "an ask's stream for anyone but its asker")
+    events = sse_events(viewer, "/api/live", {"project": first, "run": run_slug}, 1)
+    smoke.check(
+        events[:1] and events[0][0] == "hello" and "at" in json.loads(events[0][1]),
+        "GET /api/live says hello",
+        events,
+    )
+    smoke.status(viewer.get("/api/live"), 400, "GET /api/live needs a scope")
+    smoke.status(
+        viewer.get("/api/live", params={"run": "no-such-run"}), 404, "a live scope the caller cannot open"
+    )
+    with agent.stream("GET", "/api/live", params={"project": first}) as r:
+        smoke.check(
+            r.status_code in (401, 403), "GET /api/live takes a browser session, not a token", r.status_code
+        )
+
+    smoke.status(uploader.delete(f"{base}/agents/{handle}"), 204, "disable the spec 15 agent")
+    smoke.status(admin.delete(f"/api/projects/{elsewhere}"), 204, "delete the outsider's project")
 
 
 def check_agents(
