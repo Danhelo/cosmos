@@ -14,7 +14,7 @@ import { askDestination, Composer, type ComposerDestination } from "../threads/C
 import { setDraft } from "../threads/store";
 import { Button, ButtonLink, Callout, EmptyState, Icon, Menu, Popover, Skeleton, useConfirm, useToast, type MenuEntry } from "../ui";
 import { AgentPicker, type AskAgent } from "./AgentPicker";
-import { askHighlight, contextKey, earlierAsks, earlierLabel, moveChoices, openingAsk, rememberAsk, rememberedAsk, type Shown } from "./ask";
+import { askHighlight, contextKey, earlierAsks, earlierLabel, linkedAsk, loadedFor, moveChoices, openingAsk, rememberAsk, rememberedAsk, sentHere, type Shown } from "./ask";
 import { MoveDialog } from "./MoveDialog";
 
 const WAIT = "Wait for the answer, or stop it";
@@ -82,15 +82,21 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
   const project = current ?? (context.type === "project" ? context.id : undefined);
   const key = contextKey(project ?? "", context);
   const [params, setParams] = useSearchParams();
-  const linked = Number(params.get("ask")) || null;
+  const linked = linkedAsk(params.get("ask"));
 
-  const agents = useAsync(() => (project ? api.agents(project) : Promise.resolve({ items: [] as ProjectAgent[] })), [project]);
+  const agents = useAsync(
+    () => (project ? api.agents(project) : Promise.resolve({ items: [] as ProjectAgent[] })).then((r) => ({ key: project ?? "", items: r.items })),
+    [project],
+  );
+  // this project's agents (not the last project's, which a load keeps until the next one answers): the head
+  // names who runs the agent, and a question goes to the agent it names
+  const team = loadedFor(agents.data, project ?? "");
   const asks = useAsync(
     () => (project ? api.asks({ project, context_type: context.type as AskContextType, context_id: context.id }) : Promise.resolve({ items: [] })).then((r) => ({ key, items: r.items })),
     [project, key],
   );
   // the conversations here (not the last context's, which a load keeps until the next one answers)
-  const here = asks.data?.key === key ? asks.data.items : undefined;
+  const here = loadedFor(asks.data, key);
 
   // what the tab shows: the conversation the URL names, else the one shown last here, else the newest one here
   const [chosen, setChosen] = useState<{ key: string; shown: Shown } | null>(() => (linked ? { key, shown: { ask: linked } } : null));
@@ -137,18 +143,18 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
 
   // the agent of a new conversation: the one the viewer picked here, else the project's default
   const [picked, setPicked] = useState<string | null>(null);
-  const on = useMemo(() => (agents.data?.items ?? []).filter(switchedOn), [agents.data]);
+  const on = useMemo(() => (team ?? []).filter(switchedOn), [team]);
   const fresh = project ? (on.find((a) => a.handle === picked) ?? defaultAskAgent(project, on)) : null;
 
   // a question from the palette: a new conversation with it, sent at once when it says so
   const { ask: offered } = usePanelState();
-  const [pending, setPending] = useState<PendingAsk | null>(null);
+  const [pending, setPending] = useState<(PendingAsk & { key: string }) | null>(null);
   useEffect(() => {
     const taken = takeAsk();
     if (!taken) return;
     setPicked(null);
     show(null);
-    setPending(taken);
+    setPending({ ...taken, key });
   }, [offered]);
 
   const [sendError, setSendError] = useState<string>();
@@ -160,19 +166,22 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
   };
   const newDestination: ComposerDestination | null = project && fresh ? askDestination({ project, context, agent: fresh.handle, onCreated: created }) : null;
   useEffect(() => {
-    if (!pending || !agents.data) return;
+    if (!pending) return;
+    const asked = pending.key === key;
+    if (asked && !team) return;
     setPending(null);
-    if (!newDestination) return;
-    if (!pending.send) {
-      setDraft(newKey, pending.text);
+    // not sent: the unsent text of the page it was asked on, which may no longer be the one shown
+    const draftKey = `ask:new:${pending.key}`;
+    if (!newDestination || !sentHere(pending, key)) {
+      setDraft(draftKey, pending.text);
       return;
     }
     setSendError(undefined);
     newDestination.send(pending.text).catch((e: unknown) => {
-      setDraft(newKey, pending.text);
+      setDraft(draftKey, pending.text);
       setSendError(e instanceof Error ? e.message : String(e));
     });
-  }, [pending, agents.data]);
+  }, [pending, team, key]);
 
   const [moving, setMoving] = useState(false);
   const [highlight, setHighlight] = useState<HighlightDraft | null>(null);
@@ -196,8 +205,8 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
 
   if (!project) return null;
   if (agents.error) return <LoadError onRetry={agents.reload} />;
-  if (!agents.data) return <Skeleton rows={2} label="Loading the conversation" />;
-  if (!agents.data.items.length)
+  if (!team) return <Skeleton rows={2} label="Loading the conversation" />;
+  if (!team.length)
     return (
       <div className="ask-tab">
         <EmptyState drawing="first" title="No agents in this project" action={hasRole(roleIn(me, project), "uploader") ? <ButtonLink to={`/p/${encodeURIComponent(project)}/agents/new`}>Add an agent</ButtonLink> : undefined} />
@@ -275,7 +284,7 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
               <CommentItem comment={c} project={project} menu="ask" onChanged={convo.reload} />
               {(c.mention_states ?? []).map((m) => {
                 const answer = m.answer_id !== null ? byId.get(m.answer_id) : undefined;
-                const draft = answer ? askHighlight(context, firstMessageCitation(answer.body)) : null;
+                const draft = answer ? askHighlight(data.ask.context, firstMessageCitation(answer.body)) : null;
                 return <AgentTurn key={m.id} state={m} answer={answer} project={project} onChanged={convo.reload} onHighlight={draft ? () => setHighlight(draft) : undefined} />;
               })}
             </div>

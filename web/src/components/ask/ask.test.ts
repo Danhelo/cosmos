@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AskSummary } from "../../api";
 import type { Citation } from "../../lib/markdown";
-import { askHighlight, contextKey, earlierAsks, earlierLabel, moveChoices, moveLabel, openingAsk, rememberAsk, rememberedAsk } from "./ask";
+import { askHighlight, contextKey, earlierAsks, earlierLabel, linkedAsk, loadedFor, moveChoices, moveLabel, openingAsk, rememberAsk, rememberedAsk, sentHere } from "./ask";
 
 const NOW = new Date("2026-11-12T12:00:00Z");
 
@@ -34,6 +34,33 @@ describe("which conversation the tab shows", () => {
     expect(openingAsk(rememberedAsk(key), [summary(2, "b")])).toBeNull();
     rememberAsk(key, { ask: 1 });
     expect(openingAsk(rememberedAsk(key), [summary(2, "b")])).toEqual({ ask: 1 });
+  });
+});
+
+describe("the conversation a link names", () => {
+  it("is a whole positive number, as the server writes an id", () => {
+    expect(linkedAsk("42")).toBe(42);
+    expect(linkedAsk(null)).toBeNull();
+  });
+
+  it("is none for any other spelling, which the server would refuse to read", () => {
+    for (const value of ["", "0", "-3", "1.5", "1e3", "0x1f", " 7", "7 ", "Infinity", "NaN", "7/move", "../7", "99999999999999999999"]) expect(linkedAsk(value)).toBeNull();
+  });
+});
+
+describe("what belongs to the context shown", () => {
+  const agents = [{ handle: "vera" }];
+
+  it("reads a load's answer only once it is this project's or page's", () => {
+    expect(loadedFor({ key: "p", items: agents }, "p")).toBe(agents);
+    expect(loadedFor({ key: "p", items: agents }, "q")).toBeUndefined();
+    expect(loadedFor(undefined, "p")).toBeUndefined();
+  });
+
+  it("sends a question from the palette only where it was asked", () => {
+    expect(sentHere({ send: true, key: "p|sample:101" }, "p|sample:101")).toBe(true);
+    expect(sentHere({ send: true, key: "p|sample:101" }, "q|project:q")).toBe(false);
+    expect(sentHere({ send: false, key: "p|sample:101" }, "p|sample:101")).toBe(false);
   });
 });
 
