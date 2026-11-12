@@ -32,6 +32,7 @@ from cosmos.models import (
     Notification,
     ProjectMember,
     Run,
+    Study,
     StudyReveal,
     User,
 )
@@ -474,6 +475,61 @@ def test_study_bound_threads_are_veiled_until_seen(world: World):
     assert listed(world.otto, study=st)["items"] == []
     reveal(world.otto, st)
     assert keys(listed(world.otto, study=st, status="all")) == every
+
+
+def test_the_thread_of_a_claim_a_newer_audit_dropped_stays_veiled(world: World):
+    st = world.study
+    reveal(world.uli, st)
+    post(world.uli, "claim", f"{st}:3", "on a claim that is gone")
+    with Session(world.engine) as db:  # as after an audit with fewer claims: the thread's idx is no claim's
+        db.execute(update(Comment).values(target_id=f"{st}:9"))
+        db.commit()
+    assert keys(listed(world.uli, study=st)) == [("claim", f"{st}:9")]
+
+    answer(world.vera, st, 1)  # vera has not seen the study, whatever she answered
+    for scope in ({"study": st}, {"project": "default"}):
+        found = listed(world.vera, **scope)
+        assert found["items"] == [] and found["counts"] == {"open": 0, "resolved": 0}
+    assert world.vera.get("/api/comments", params={"study": st}).json()["items"] == []
+    with Session(world.engine) as db:
+        study, vera = db.scalar(select(Study)), db.scalar(select(User).where(User.login == "vera"))
+        assert threads.veiled(db, vera.id, "claim", f"{st}:9", study)  # what her notifications ask
+
+    answer(world.vera, st, 2, 3)
+    assert keys(listed(world.vera, study=st)) == [("claim", f"{st}:9")]
+
+
+def test_a_comment_in_a_veiled_thread_cannot_be_changed_or_told_apart_from_none(world: World):
+    st = world.study
+    reveal(world.uli, st)
+    hidden = post(world.uli, "study", st, "the study")
+    path = f"/api/comments/{hidden['id']}"
+
+    def reply_to(client: TestClient, parent_id: int):
+        return client.post(
+            "/api/comments",
+            json={"target_type": "run", "target_id": world.run, "body": "x", "parent_id": parent_id},
+        )
+
+    # pam (an admin) and vera have not seen the study: the comment is as one that does not exist
+    for client in (world.pam, world.vera):
+        for response in (client.patch(path, json={"body": "changed"}), client.delete(path)):
+            assert response.status_code == 404, response.text
+            assert response.json() == client.delete("/api/comments/999999").json()
+        there, nowhere = reply_to(client, hidden["id"]), reply_to(client, 999999)
+        assert there.status_code == nowhere.status_code == 404, there.text
+        assert there.json() == nowhere.json()
+    thread = world.uli.get("/api/comments", params={"target_type": "study", "target_id": st})
+    assert [c["body"] for c in thread.json()["items"]] == ["the study"]
+    assert listed(world.uli, run=world.run)["items"] == []
+
+    # once they have seen it, the usual rules hold
+    reveal(world.vera, st)
+    assert world.vera.patch(path, json={"body": "changed"}).status_code == 403
+    assert reply_to(world.vera, hidden["id"]).status_code == 422
+    reveal(world.pam, st)
+    assert world.pam.patch(path, json={"body": "changed"}).status_code == 200
+    assert world.pam.delete(path).status_code == 204
 
 
 def test_a_share_link_of_the_audit_run_sees_the_study_threads(world: World):
