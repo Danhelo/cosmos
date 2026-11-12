@@ -312,8 +312,11 @@ def test_who_writes_pages(world: World):
 
 def test_a_persons_edit_of_a_study_page_keeps_the_apps_rule(world: World):
     """`pages.update` asks the veil of a person's edit (a page on a study they have not seen): the tool answers
-    the 409; the page's text is never sent."""
+    the 409, and the page it returns says so beforehand (`can_edit` false); the page's text is never sent."""
     page = ok(world, world.uli_token, "add_page", study=world.study, title="Mine", body="# Mine\n\ntext")
-    assert page["can_edit"] is True
+    assert "doc" not in page and page["seen"] is False and page["can_edit"] is False
     error = call(world, world.uli_token, "update_page", id=page["id"], title="Better")["error"]
     assert error == "shown after you see the study (HTTP 409)"
+    on_run = ok(world, world.uli_token, "add_page", run=world.exp1, title="Mine", body="text")
+    assert on_run["seen"] is True and on_run["can_edit"] is True
+    assert ok(world, world.uli_token, "update_page", id=on_run["id"], title="Better")["version"] == 2

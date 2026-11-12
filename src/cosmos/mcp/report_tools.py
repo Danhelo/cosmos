@@ -260,14 +260,11 @@ def _agent(ctx: ToolContext) -> Agent | None:
 
 
 def _page_out(ctx: ToolContext, page: Page, agent: Agent | None) -> dict[str, Any]:
-    """`Page` without `doc`. Outside the veil, as the reads are: `seen` is true, and `can_edit` is the author's
-    or a project admin's right alone."""
+    """`Page` without `doc`. `seen` and `can_edit` are the app's own, so `can_edit` says what update_page will
+    do: a person's edit of a page on a study they have not seen keeps the app's 409 (`pages.update`)."""
     shape = pages.page_json(ctx.db, ctx.caller, page, None, ctx.settings.public_url, agent)
     del shape["doc"]
-    editable = page.deleted_at is None and (
-        pages.own(page, ctx.caller, agent) or (agent is None and ctx.caller.can(page.project_id, "admin"))
-    )
-    return {**shape, "seen": True, "can_edit": editable, "url": _url(ctx, f"/pages/{page.id}")}
+    return {**shape, "url": _url(ctx, f"/pages/{page.id}")}
 
 
 @tool(
