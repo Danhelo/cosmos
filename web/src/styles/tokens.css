@@ -11,8 +11,10 @@
 /* ------------------------------------------------------------------ the same in both themes */
 
 :root {
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  /* IBM Plex Mono is self-hosted (assets/fonts, OFL); the rest are fallbacks while it loads */
+  /* Geist, Instrument Serif and IBM Plex Mono are self-hosted (assets/fonts, OFL); the rest are fallbacks while
+     they load. --serif is for display type only. */
+  --font: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --serif: "Instrument Serif", ui-serif, Georgia, "Times New Roman", serif;
   --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
   /* type: size and line height per step; 11 is the floor. --text-code sizes inline mono to its text. */
@@ -44,11 +46,13 @@
   --s-32: 32px;
   --s-48: 48px;
 
-  /* radii: 3 kbd and revision, 4 identity chips and code, 6 controls and panels, 10 overlays, full pills */
+  /* radii: 3 kbd and revision, 4 identity chips and code, 6 controls (8px: the step keeps its name), 10
+     overlays, 14 panels and cards, full pills */
   --r-3: 3px;
   --r-4: 4px;
-  --r-6: 6px;
+  --r-6: 8px;
   --r-10: 10px;
+  --r-14: 14px;
   --r-full: 999px;
 
   /* control heights; on touch screens (hover: none) buttons reach --h-touch and chips --h-touch-sm */
@@ -94,35 +98,38 @@
   --show-dark: none;
 
   /* surfaces */
-  --bg: #f6f7f9;
+  --bg: #f5f6fa;
   --surface: #ffffff;
-  --surface-2: #f0f2f5;
-  --surface-3: #e6e9ee;
+  --surface-2: #eef0f6;
+  --surface-3: #e3e7f0;
   --surface-raised: #ffffff;
-  --surface-selected: #eff2fc;
-  --surface-hover: #f0f2f5;
-  --segment-track: #edf0f3;
+  --surface-selected: #eceffb;
+  --surface-hover: #eef0f6;
+  --segment-track: #e9ecf3;
   --segment-thumb: #ffffff;
 
   /* borders: hairlines, edges, form controls (3:1 against their fill), and the edge of what floats */
-  --border: #dde1e7;
-  --border-strong: #c5cbd4;
-  --border-field: #858e9c;
-  --border-raised: #dde1e7;
+  --border: #dce0ea;
+  --border-strong: #c3c9d8;
+  --border-field: #828ba3;
+  --border-raised: #dce0ea;
 
   /* text */
-  --fg: #1c2129;
-  --fg-2: #4a5361;
-  --fg-muted: #5f6977;
+  --fg: #0e1326;
+  --fg-2: #3d4763;
+  --fg-muted: #5b6582;
 
-  /* one blue for action and selection */
-  --accent: #3b5bdb;
-  --accent-hover: #3450c1;
-  --accent-fg: #2459c2;
-  --accent-soft: #e8eefc;
+  /* the accent: ink navy for the primary action and selection edges, a deep blue for links */
+  --accent: #141c40;
+  --accent-hover: #26306a;
+  --accent-fg: #2f47c2;
+  --accent-soft: #e8ecfb;
   --on-accent: #ffffff;
-  --focus: #3b6fe0;
+  --focus: #3d5ae0;
   --mark: #fff0a8;
+  /* the aurora: reserved for project agents (later phases) */
+  --aurora: #0b7f78;
+  --aurora-soft: #ddf5f3;
 
   /* status quads: -fg text, -bg soft fill, -solid icons, bars, dots and solid fills, -on-solid text on it */
   --ok-fg: #1d7a46;
@@ -150,7 +157,7 @@
   --author-auditor-fg: #5b3cc4;
   --author-auditor-bg: #efeafd;
   --author-auditor-edge: #8a6fe8;
-  --author-harness-fg: #5f6977;
+  --author-harness-fg: #5b6582;
   --author-harness-bg: #f3f4f6;
   --author-harness-edge: #d0d5dc;
 
@@ -205,7 +212,7 @@
   --avatar-edge: 80%;
 
   /* highlight tags as fills (pages/highlights.css; the refresh moves them to neutral chips with a dot) */
-  --tag-gray-fg: #4a5361;
+  --tag-gray-fg: #3d4763;
   --tag-gray-bg: #eef0f3;
   --tag-gray-edge: #9aa3b0;
   --tag-blue-fg: #2459c2;
@@ -230,11 +237,13 @@
   --tag-pink-bg: #fbe6f1;
   --tag-pink-edge: #d9579b;
   /* results cells (spec 11): a sequential ramp by k/n from --surface (--rate-0) toward the accent;
-     --fg keeps 4.5:1 or more on every step (8.3:1 on the darkest, in both themes) */
+     --fg keeps 4.5:1 or more on every step (9.2:1 on the darkest in light, 8.3:1 in dark) */
   --rate-1: #ebeffb;
   --rate-2: #d8def8;
   --rate-3: #c0cbf3;
   --rate-4: #a7b5ef;
+  /* the night sky: dark only */
+  --sky-image: none;
 }
 
 /* ------------------------------------------------------------------ dark: the system setting */
@@ -244,123 +253,140 @@
     color-scheme: dark;
     --show-light: none;
     --show-dark: block;
-    --bg: #111418;
-    --surface: #171b21;
-    --surface-2: #1d222a;
-    --surface-3: #262c35;
-    --surface-raised: #1e232b;
-    --surface-selected: #1f2741;
-    --surface-hover: #272d36;
-    --segment-track: #111418;
-    --segment-thumb: #2a313b;
-    --border: #2a313b;
-    --border-strong: #3a434f;
-    --border-field: #677180;
-    --border-raised: #3a434f;
-    --fg: #e3e7ed;
-    --fg-2: #b9c1cc;
-    --fg-muted: #9099a6;
-    --accent: #4a67e8;
-    --accent-hover: #415bcc;
-    --accent-fg: #8db1ff;
-    --accent-soft: #1b2440;
-    --on-accent: #ffffff;
-    --focus: #7aa2ff;
-    --mark: #6a5810;
-    --ok-fg: #5fcf8e;
-    --ok-bg: #15301f;
-    --ok-solid: #45b97a;
-    --ok-on-solid: #111418;
-    --notice-fg: #f0b955;
-    --notice-bg: #33270f;
-    --notice-solid: #c98b1a;
-    --notice-on-solid: #111418;
-    --danger-fg: #ff7b84;
-    --danger-bg: #3a1a1d;
+    --bg: #070a14;
+    --surface: #0f1528;
+    --surface-2: #131a30;
+    --surface-3: #1a2340;
+    --surface-raised: #161e38;
+    --surface-selected: #1a2444;
+    --surface-hover: #182040;
+    --segment-track: #070a14;
+    --segment-thumb: #222c4c;
+    --border: #1e2742;
+    --border-strong: #313c63;
+    --border-field: #6672a0;
+    --border-raised: #313c63;
+    --fg: #eceffa;
+    --fg-2: #b7bfd9;
+    --fg-muted: #8d97b7;
+    --accent: #e3e9ff;
+    --accent-hover: #c8d3f5;
+    --accent-fg: #afc3ff;
+    --accent-soft: #1a2444;
+    --on-accent: #0a1024;
+    --focus: #9db1ff;
+    --mark: #5c4a12;
+    --aurora: #6fe7dd;
+    --aurora-soft: #0d2a30;
+    --ok-fg: #63d69a;
+    --ok-bg: #0f2a20;
+    --ok-solid: #46c486;
+    --ok-on-solid: #070a14;
+    --notice-fg: #f0b95b;
+    --notice-bg: #2e230f;
+    --notice-solid: #d49a2e;
+    --notice-on-solid: #070a14;
+    --danger-fg: #ff8791;
+    --danger-bg: #36161d;
     --danger-solid: #c42e3a;
     --danger-hover: #d63c48;
     --danger-on-solid: #ffffff;
-    --neutral-on-solid: #111418;
+    --neutral-on-solid: #070a14;
     /* the dirty glyph and bar: lighter than --danger-solid, to keep 3:1 on --danger-bg */
     --health-dirty: #f0606c;
-    --author-agent-fg: #d8dde5;
-    --author-agent-bg: #222831;
-    --author-agent-edge: #5a6472;
+    --author-agent-fg: #d8def0;
+    --author-agent-bg: #1a2238;
+    --author-agent-edge: #56628a;
     --author-as-fg: #f5c66b;
-    --author-as-bg: #33270f;
+    --author-as-bg: #2e230f;
     --author-as-edge: #c98b1a;
-    --author-auditor-fg: #c3b2ff;
-    --author-auditor-bg: #251e40;
-    --author-auditor-edge: #8a6fe8;
-    --author-harness-fg: #9099a6;
-    --author-harness-bg: #1a1f26;
-    --author-harness-edge: #343c47;
-    --st-completed: #45b97a;
-    --st-rolled_back: #94a3b8;
-    --st-replay_desync: #ec8a3a;
-    --st-budget_exhausted: #d4ad2a;
+    --author-auditor-fg: #c9a8ff;
+    --author-auditor-bg: #241b42;
+    --author-auditor-edge: #9270f0;
+    --author-harness-fg: #8d97b7;
+    --author-harness-bg: #111830;
+    --author-harness-edge: #2c3658;
+    --st-completed: #4cc98a;
+    --st-rolled_back: #98a3c4;
+    --st-replay_desync: #f08c42;
+    --st-budget_exhausted: #d9b23a;
     --st-error: #f0606c;
-    --st-unknown: #7d8794;
-    --diff-changed: #17233a;
-    --diff-changed-edge: #7aa2f7;
-    --diff-left: #36191c;
-    --diff-right: #142c1f;
-    --tag-gray-dot: #8b95a3;
-    --tag-blue-dot: #60a5fa;
-    --tag-green-dot: #45b97a;
-    --tag-amber-dot: #d9a032;
+    --st-unknown: #7f8aad;
+    --diff-changed: #142040;
+    --diff-changed-edge: #8fa8ff;
+    --diff-left: #33151d;
+    --diff-right: #0f2b22;
+    --tag-gray-dot: #8d97b7;
+    --tag-blue-dot: #6fa8ff;
+    --tag-green-dot: #4cc98a;
+    --tag-amber-dot: #e0a63a;
     --tag-red-dot: #f0606c;
-    --tag-violet-dot: #9b8cf0;
-    --tag-teal-dot: #2dd4bf;
-    --tag-pink-dot: #f472b6;
-    --agent-1: #2dd4bf;
-    --agent-2: #60a5fa;
-    --agent-3: #f472b6;
-    --agent-4: #22d3ee;
-    --agent-5: #a3e635;
-    --agent-6: #94a3b8;
-    --timeline-tool: #2dd4bf;
-    --timeline-slate: #94a3b8;
+    --tag-violet-dot: #a592f5;
+    --tag-teal-dot: #3fd9c6;
+    --tag-pink-dot: #f47ab9;
+    --agent-1: #3fd9c6;
+    --agent-2: #6fa8ff;
+    --agent-3: #f47ab9;
+    --agent-4: #38d0f0;
+    --agent-5: #a9e64a;
+    --agent-6: #a0aacb;
+    --timeline-tool: #3fd9c6;
+    --timeline-slate: #98a3c4;
     /* a failed activation's bar: lighter than --danger-solid, to keep 3:1 on the lane's --surface-2 */
     --timeline-failed: #f0606c;
-    --timeline-on-failed: #111418;
-    --shadow-1: 0 1px 2px rgb(0 0 0 / 40%);
-    --shadow-pop: 0 8px 24px rgb(0 0 0 / 50%);
-    --shadow-overlay: 0 16px 48px rgb(0 0 0 / 60%);
-    --scrim: rgb(0 0 0 / 60%);
+    --timeline-on-failed: #070a14;
+    --shadow-1: 0 1px 2px rgb(2 4 12 / 50%);
+    --shadow-pop: 0 10px 28px rgb(2 4 12 / 60%), 0 1px 2px rgb(2 4 12 / 45%);
+    --shadow-overlay: 0 20px 56px rgb(2 4 12 / 70%);
+    --scrim: rgb(3 5 12 / 65%);
     --toast-ok: #1d7a46;
     --toast-danger: #b4232c;
     --avatar-fg: 82%;
-    --avatar-bg: 22%;
+    --avatar-bg: 20%;
     --avatar-edge: 34%;
-    --tag-gray-fg: #b9c1cc;
-    --tag-gray-bg: #232a33;
-    --tag-gray-edge: #6b7584;
-    --tag-blue-fg: #8db1ff;
-    --tag-blue-bg: #1b2440;
-    --tag-blue-edge: #5b7cfa;
-    --tag-green-fg: #5fcf8e;
-    --tag-green-bg: #15301f;
+    --tag-gray-fg: #b7bfd9;
+    --tag-gray-bg: #1a2238;
+    --tag-gray-edge: #6672a0;
+    --tag-blue-fg: #afc3ff;
+    --tag-blue-bg: #1a2444;
+    --tag-blue-edge: #6c88f0;
+    --tag-green-fg: #63d69a;
+    --tag-green-bg: #0f2a20;
     --tag-green-edge: #3fa36b;
     --tag-amber-fg: #f5c66b;
-    --tag-amber-bg: #33270f;
+    --tag-amber-bg: #2e230f;
     --tag-amber-edge: #c98b1a;
     --tag-red-fg: #ff8f97;
-    --tag-red-bg: #3a1a1d;
+    --tag-red-bg: #36161d;
     --tag-red-edge: #e0525b;
-    --tag-violet-fg: #c3b2ff;
-    --tag-violet-bg: #251e40;
-    --tag-violet-edge: #8a6fe8;
-    --tag-teal-fg: #6fd6d1;
-    --tag-teal-bg: #10302f;
+    --tag-violet-fg: #c9a8ff;
+    --tag-violet-bg: #241b42;
+    --tag-violet-edge: #9270f0;
+    --tag-teal-fg: #6fe0d8;
+    --tag-teal-bg: #0d2c30;
     --tag-teal-edge: #2aa3a0;
     --tag-pink-fg: #f59ac9;
-    --tag-pink-bg: #3a1a2c;
+    --tag-pink-bg: #36162c;
     --tag-pink-edge: #d9579b;
-    --rate-1: #1c2335;
-    --rate-2: #212a49;
-    --rate-3: #273361;
-    --rate-4: #2e3d7b;
+    --rate-1: #18213d;
+    --rate-2: #1f2b52;
+    --rate-3: #273668;
+    --rate-4: #30427e;
+    /* the night sky (base.css paints it on a fixed layer behind the page): a dozen stars and two faint glows */
+    --sky-image: radial-gradient(circle at 6% 38%, rgb(236 239 250 / 45%) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 14% 71%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
+        radial-gradient(circle at 23% 52%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 31% 90%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
+        radial-gradient(circle at 44% 27%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 49% 64%, rgb(236 239 250 / 30%) 0 1.2px, transparent 1.8px),
+        radial-gradient(circle at 58% 84%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 66% 33%, rgb(236 239 250 / 45%) 0 1.4px, transparent 2.0px),
+        radial-gradient(circle at 73% 58%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 82% 44%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
+        radial-gradient(circle at 89% 79%, rgb(236 239 250 / 35%) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 95% 24%, rgb(236 239 250 / 45%) 0 1.4px, transparent 2.0px),
+        radial-gradient(ellipse 55% 45% at 92% 4%, rgb(111 231 221 / 7%), transparent 70%),
+        radial-gradient(ellipse 55% 45% at 6% 96%, rgb(157 177 255 / 6%), transparent 70%);
   }
 }
 
@@ -370,123 +396,140 @@
   color-scheme: dark;
   --show-light: none;
   --show-dark: block;
-  --bg: #111418;
-  --surface: #171b21;
-  --surface-2: #1d222a;
-  --surface-3: #262c35;
-  --surface-raised: #1e232b;
-  --surface-selected: #1f2741;
-  --surface-hover: #272d36;
-  --segment-track: #111418;
-  --segment-thumb: #2a313b;
-  --border: #2a313b;
-  --border-strong: #3a434f;
-  --border-field: #677180;
-  --border-raised: #3a434f;
-  --fg: #e3e7ed;
-  --fg-2: #b9c1cc;
-  --fg-muted: #9099a6;
-  --accent: #4a67e8;
-  --accent-hover: #415bcc;
-  --accent-fg: #8db1ff;
-  --accent-soft: #1b2440;
-  --on-accent: #ffffff;
-  --focus: #7aa2ff;
-  --mark: #6a5810;
-  --ok-fg: #5fcf8e;
-  --ok-bg: #15301f;
-  --ok-solid: #45b97a;
-  --ok-on-solid: #111418;
-  --notice-fg: #f0b955;
-  --notice-bg: #33270f;
-  --notice-solid: #c98b1a;
-  --notice-on-solid: #111418;
-  --danger-fg: #ff7b84;
-  --danger-bg: #3a1a1d;
+  --bg: #070a14;
+  --surface: #0f1528;
+  --surface-2: #131a30;
+  --surface-3: #1a2340;
+  --surface-raised: #161e38;
+  --surface-selected: #1a2444;
+  --surface-hover: #182040;
+  --segment-track: #070a14;
+  --segment-thumb: #222c4c;
+  --border: #1e2742;
+  --border-strong: #313c63;
+  --border-field: #6672a0;
+  --border-raised: #313c63;
+  --fg: #eceffa;
+  --fg-2: #b7bfd9;
+  --fg-muted: #8d97b7;
+  --accent: #e3e9ff;
+  --accent-hover: #c8d3f5;
+  --accent-fg: #afc3ff;
+  --accent-soft: #1a2444;
+  --on-accent: #0a1024;
+  --focus: #9db1ff;
+  --mark: #5c4a12;
+  --aurora: #6fe7dd;
+  --aurora-soft: #0d2a30;
+  --ok-fg: #63d69a;
+  --ok-bg: #0f2a20;
+  --ok-solid: #46c486;
+  --ok-on-solid: #070a14;
+  --notice-fg: #f0b95b;
+  --notice-bg: #2e230f;
+  --notice-solid: #d49a2e;
+  --notice-on-solid: #070a14;
+  --danger-fg: #ff8791;
+  --danger-bg: #36161d;
   --danger-solid: #c42e3a;
   --danger-hover: #d63c48;
   --danger-on-solid: #ffffff;
-  --neutral-on-solid: #111418;
+  --neutral-on-solid: #070a14;
   /* the dirty glyph and bar: lighter than --danger-solid, to keep 3:1 on --danger-bg */
   --health-dirty: #f0606c;
-  --author-agent-fg: #d8dde5;
-  --author-agent-bg: #222831;
-  --author-agent-edge: #5a6472;
+  --author-agent-fg: #d8def0;
+  --author-agent-bg: #1a2238;
+  --author-agent-edge: #56628a;
   --author-as-fg: #f5c66b;
-  --author-as-bg: #33270f;
+  --author-as-bg: #2e230f;
   --author-as-edge: #c98b1a;
-  --author-auditor-fg: #c3b2ff;
-  --author-auditor-bg: #251e40;
-  --author-auditor-edge: #8a6fe8;
-  --author-harness-fg: #9099a6;
-  --author-harness-bg: #1a1f26;
-  --author-harness-edge: #343c47;
-  --st-completed: #45b97a;
-  --st-rolled_back: #94a3b8;
-  --st-replay_desync: #ec8a3a;
-  --st-budget_exhausted: #d4ad2a;
+  --author-auditor-fg: #c9a8ff;
+  --author-auditor-bg: #241b42;
+  --author-auditor-edge: #9270f0;
+  --author-harness-fg: #8d97b7;
+  --author-harness-bg: #111830;
+  --author-harness-edge: #2c3658;
+  --st-completed: #4cc98a;
+  --st-rolled_back: #98a3c4;
+  --st-replay_desync: #f08c42;
+  --st-budget_exhausted: #d9b23a;
   --st-error: #f0606c;
-  --st-unknown: #7d8794;
-  --diff-changed: #17233a;
-  --diff-changed-edge: #7aa2f7;
-  --diff-left: #36191c;
-  --diff-right: #142c1f;
-  --tag-gray-dot: #8b95a3;
-  --tag-blue-dot: #60a5fa;
-  --tag-green-dot: #45b97a;
-  --tag-amber-dot: #d9a032;
+  --st-unknown: #7f8aad;
+  --diff-changed: #142040;
+  --diff-changed-edge: #8fa8ff;
+  --diff-left: #33151d;
+  --diff-right: #0f2b22;
+  --tag-gray-dot: #8d97b7;
+  --tag-blue-dot: #6fa8ff;
+  --tag-green-dot: #4cc98a;
+  --tag-amber-dot: #e0a63a;
   --tag-red-dot: #f0606c;
-  --tag-violet-dot: #9b8cf0;
-  --tag-teal-dot: #2dd4bf;
-  --tag-pink-dot: #f472b6;
-  --agent-1: #2dd4bf;
-  --agent-2: #60a5fa;
-  --agent-3: #f472b6;
-  --agent-4: #22d3ee;
-  --agent-5: #a3e635;
-  --agent-6: #94a3b8;
-  --timeline-tool: #2dd4bf;
-  --timeline-slate: #94a3b8;
+  --tag-violet-dot: #a592f5;
+  --tag-teal-dot: #3fd9c6;
+  --tag-pink-dot: #f47ab9;
+  --agent-1: #3fd9c6;
+  --agent-2: #6fa8ff;
+  --agent-3: #f47ab9;
+  --agent-4: #38d0f0;
+  --agent-5: #a9e64a;
+  --agent-6: #a0aacb;
+  --timeline-tool: #3fd9c6;
+  --timeline-slate: #98a3c4;
   /* a failed activation's bar: lighter than --danger-solid, to keep 3:1 on the lane's --surface-2 */
   --timeline-failed: #f0606c;
-  --timeline-on-failed: #111418;
-  --shadow-1: 0 1px 2px rgb(0 0 0 / 40%);
-  --shadow-pop: 0 8px 24px rgb(0 0 0 / 50%);
-  --shadow-overlay: 0 16px 48px rgb(0 0 0 / 60%);
-  --scrim: rgb(0 0 0 / 60%);
+  --timeline-on-failed: #070a14;
+  --shadow-1: 0 1px 2px rgb(2 4 12 / 50%);
+  --shadow-pop: 0 10px 28px rgb(2 4 12 / 60%), 0 1px 2px rgb(2 4 12 / 45%);
+  --shadow-overlay: 0 20px 56px rgb(2 4 12 / 70%);
+  --scrim: rgb(3 5 12 / 65%);
   --toast-ok: #1d7a46;
   --toast-danger: #b4232c;
   --avatar-fg: 82%;
-  --avatar-bg: 22%;
+  --avatar-bg: 20%;
   --avatar-edge: 34%;
-  --tag-gray-fg: #b9c1cc;
-  --tag-gray-bg: #232a33;
-  --tag-gray-edge: #6b7584;
-  --tag-blue-fg: #8db1ff;
-  --tag-blue-bg: #1b2440;
-  --tag-blue-edge: #5b7cfa;
-  --tag-green-fg: #5fcf8e;
-  --tag-green-bg: #15301f;
+  --tag-gray-fg: #b7bfd9;
+  --tag-gray-bg: #1a2238;
+  --tag-gray-edge: #6672a0;
+  --tag-blue-fg: #afc3ff;
+  --tag-blue-bg: #1a2444;
+  --tag-blue-edge: #6c88f0;
+  --tag-green-fg: #63d69a;
+  --tag-green-bg: #0f2a20;
   --tag-green-edge: #3fa36b;
   --tag-amber-fg: #f5c66b;
-  --tag-amber-bg: #33270f;
+  --tag-amber-bg: #2e230f;
   --tag-amber-edge: #c98b1a;
   --tag-red-fg: #ff8f97;
-  --tag-red-bg: #3a1a1d;
+  --tag-red-bg: #36161d;
   --tag-red-edge: #e0525b;
-  --tag-violet-fg: #c3b2ff;
-  --tag-violet-bg: #251e40;
-  --tag-violet-edge: #8a6fe8;
-  --tag-teal-fg: #6fd6d1;
-  --tag-teal-bg: #10302f;
+  --tag-violet-fg: #c9a8ff;
+  --tag-violet-bg: #241b42;
+  --tag-violet-edge: #9270f0;
+  --tag-teal-fg: #6fe0d8;
+  --tag-teal-bg: #0d2c30;
   --tag-teal-edge: #2aa3a0;
   --tag-pink-fg: #f59ac9;
-  --tag-pink-bg: #3a1a2c;
+  --tag-pink-bg: #36162c;
   --tag-pink-edge: #d9579b;
-  --rate-1: #1c2335;
-  --rate-2: #212a49;
-  --rate-3: #273361;
-  --rate-4: #2e3d7b;
+  --rate-1: #18213d;
+  --rate-2: #1f2b52;
+  --rate-3: #273668;
+  --rate-4: #30427e;
+  /* the night sky (base.css paints it on a fixed layer behind the page): a dozen stars and two faint glows */
+  --sky-image: radial-gradient(circle at 6% 38%, rgb(236 239 250 / 45%) 0 1px, transparent 1.6px),
+      radial-gradient(circle at 14% 71%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
+      radial-gradient(circle at 23% 52%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
+      radial-gradient(circle at 31% 90%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
+      radial-gradient(circle at 44% 27%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
+      radial-gradient(circle at 49% 64%, rgb(236 239 250 / 30%) 0 1.2px, transparent 1.8px),
+      radial-gradient(circle at 58% 84%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px),
+      radial-gradient(circle at 66% 33%, rgb(236 239 250 / 45%) 0 1.4px, transparent 2.0px),
+      radial-gradient(circle at 73% 58%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
+      radial-gradient(circle at 82% 44%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
+      radial-gradient(circle at 89% 79%, rgb(236 239 250 / 35%) 0 1px, transparent 1.6px),
+      radial-gradient(circle at 95% 24%, rgb(236 239 250 / 45%) 0 1.4px, transparent 2.0px),
+      radial-gradient(ellipse 55% 45% at 92% 4%, rgb(111 231 221 / 7%), transparent 70%),
+      radial-gradient(ellipse 55% 45% at 6% 96%, rgb(157 177 255 / 6%), transparent 70%);
 }
 
 /* ------------------------------------------------------------------ roles and domain aliases (both themes) */

@@ -1,4 +1,4 @@
-/* Panels and cards: a flat --surface with a 1px --border and radius 6 (no shadow at rest). A Panel's header row
+/* Panels and cards: a flat --surface with a 1px --border and radius 14 (no shadow at rest). A Panel's header row
    holds its title (13/600), muted meta and actions at the right; its body is padded 12/16 (12 on phones);
    `flush` drops the padding for a table. A Card is a panel that is one link. */
 @layer ui {
@@ -7,7 +7,7 @@
   padding: var(--s-12) var(--s-16);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-6);
+  border-radius: var(--r-14);
 }
 @media (max-width: 720px) {
   .panel {
