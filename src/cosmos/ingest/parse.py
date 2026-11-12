@@ -61,6 +61,8 @@ __all__ = [
     "ParsedMessage",
     "ParsedRun",
     "ParsedSample",
+    "cosmos_names",
+    "keep_evals_apart",
     "match_results",
     "parse_eval_file",
     "parse_run_dir",
@@ -309,7 +311,12 @@ def _grid_names(log: EvalLog) -> tuple[str, str]:
 
 def _cosmos_names(log: EvalLog) -> dict[str, str]:
     """The ``scenario`` and ``condition`` the eval's ``metadata.cosmos`` gives, if any."""
-    override = as_dict(as_dict(log.eval.metadata).get("cosmos"))
+    return cosmos_names(log.eval.metadata)
+
+
+def cosmos_names(metadata: Any) -> dict[str, str]:
+    """The ``scenario`` and ``condition`` an eval's ``metadata`` gives under ``cosmos``, if any."""
+    override = as_dict(as_dict(metadata).get("cosmos"))
     return {
         key: value
         for key in ("scenario", "condition")

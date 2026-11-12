@@ -10,6 +10,9 @@ Nothing changed, nothing is read: a parse reads the whole sample again, so it is
 show anything new. A parse that raises counts as parsed too (its warning says so): the same events would
 raise again.
 
+First the names of the run's logs across the run (`rename_logs`: `keep_evals_apart` over the headers known so
+far, as the final parse names them); the samples of a log whose names changed are parsed again.
+
 Each sample: its stored lines in `seq` order are parsed by `cosmos.ingest.live` (pure), then, under the run's
 row lock, `cosmos.ingest.load.load_sample` replaces that sample's rows, `samples.live_state`,
 `live_samples.sample_fk` and `parsed_seq` are set (not past events stored, or an end announced, while it
@@ -26,19 +29,26 @@ from __future__ import annotations
 
 import gzip
 import logging
+from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.orm import Session
 
 from cosmos import jobs
 from cosmos.config import Settings
-from cosmos.ingest.live import parse_live_sample
+from cosmos.ingest.live import (
+    LiveEvalNames,
+    live_header,
+    parse_live_sample,
+    renamed_logs,
+    sample_keys_needed,
+)
 from cosmos.ingest.load import MAX_SUMMARY_WARNINGS, clean_json
 from cosmos.ingest.load import load_sample as load_live_sample
 from cosmos.ingest.output import ParsedSample
-from cosmos.ingest.parse import log_named_by_path, run_layout
-from cosmos.live_runs import announce, queue_parse
+from cosmos.ingest.parse import log_named_by_path, run_layout, sample_names
+from cosmos.live_runs import announce, parse_logs_again, queue_parse
 from cosmos.models import Intervention, Job, LiveEval, LiveSample, Run, RunEvent, Sample
 
 log = logging.getLogger(__name__)
@@ -98,11 +108,103 @@ def parse_changed(db: Session, settings: Settings, run_id: int) -> int:
         db.commit()
         return 0
     results = _has_results(run.manifest)
-    loaded = sum(parse_one(db, run_id, live_id, results=results) for live_id in changed(db, run_id))
+    names = rename_logs(db, run, results=results)
+    released: list[int] = []
+    loaded = sum(
+        parse_one(db, run_id, live_id, results=results, names=names, released=released)
+        for live_id in changed(db, run_id)
+    )
+    _delete_released(db, run_id, released)
     if changed(db, run_id):
         queue_parse(db, settings, run_id)
     db.commit()
     return loaded
+
+
+def rename_logs(db: Session, run: Run, *, results: bool) -> dict[str, tuple[str, str]]:
+    """The names each log of the run takes across the run's logs where they are not its own
+    (`cosmos.ingest.live.renamed_logs`: `keep_evals_apart` over the headers known so far, as the final parse
+    names them), committed in the run's provisional summary (`live_names`). The live samples of a log whose
+    names changed since the last parse are parsed again (`parse_logs_again`), so their rows are renamed.
+
+    Two queries for the run (the headers' naming fields, and the sample keys of the few logs that need them),
+    whatever the number of its logs; only the samples of logs whose names changed are parsed again."""
+    if results:  # the `<scenario>/<condition>/` folders name every log
+        return {}
+    header = LiveEval.header
+    rows = db.execute(
+        select(
+            LiveEval.eval_path,
+            header["task"],
+            header["model"],
+            header["task_args"],
+            header["task_id"],
+            header["metadata"]["cosmos"],
+        ).where(LiveEval.run_id == run.id)
+    ).all()
+    logs = [
+        LiveEvalNames(
+            path,
+            {
+                "task": task,
+                "model": model,
+                "task_args": args,
+                "task_id": task_id,
+                "metadata": {"cosmos": named},
+            },
+        )
+        for path, task, model, args, task_id, named in rows
+    ]
+    if needed := sample_keys_needed(logs, results=results):
+        by_path = {log.eval_path: log for log in logs}
+        for path, epoch, sample_id in db.execute(
+            select(LiveSample.eval_path, LiveSample.epoch, LiveSample.sample_id).where(
+                LiveSample.run_id == run.id, LiveSample.eval_path.in_(needed)
+            )
+        ):
+            by_path[path].keys.add((epoch, sample_id))
+    names = renamed_logs(logs, results=results)
+    known = {
+        path: tuple(found)
+        for path, found in ((run.summary or {}).get("live_names") or {}).items()
+        if isinstance(found, list) and len(found) == 2
+    }
+    if names == known:
+        db.commit()
+        return names
+    run = db.scalar(
+        select(Run).where(Run.id == run.id).with_for_update().execution_options(populate_existing=True)
+    )
+    if run is None or run.status not in PARSED_WHILE:
+        db.rollback()
+        return names
+    parse_logs_again(
+        db, run.id, sorted(path for path in names.keys() | known.keys() if names.get(path) != known.get(path))
+    )
+    run.summary = {**(run.summary or {}), "live_names": {path: list(found) for path, found in names.items()}}
+    db.commit()
+    return names
+
+
+def _delete_released(db: Session, run_id: int, released: list[int]) -> None:
+    """Delete the provisional rows live samples left for other names in this parse and no other live sample
+    took (`load_sample`), committed."""
+    if not released:
+        return
+    run = db.scalar(select(Run).where(Run.id == run_id).with_for_update())
+    if run is None or run.status not in PARSED_WHILE:
+        db.rollback()  # the final parse took over: it deletes what its files do not name
+        return
+    db.execute(
+        delete(Sample).where(
+            Sample.id.in_(released),
+            Sample.run_id == run_id,
+            Sample.live_state.is_not(None),
+            ~exists().where(LiveSample.sample_fk == Sample.id),
+        ),
+        execution_options={"synchronize_session": False},
+    )
+    db.commit()
 
 
 def _has_results(manifest: dict[str, Any] | None) -> bool:
@@ -113,8 +215,19 @@ def _has_results(manifest: dict[str, Any] | None) -> bool:
     return isinstance(scenarios, list) and bool(scenarios)
 
 
-def parse_one(db: Session, run_id: int, live_id: int, *, results: bool) -> bool:
-    """The provisional parse of one live sample, committed; returns whether its rows were loaded."""
+def parse_one(
+    db: Session,
+    run_id: int,
+    live_id: int,
+    *,
+    results: bool,
+    names: dict[str, tuple[str, str]] | None = None,
+    released: list[int] | None = None,
+) -> bool:
+    """The provisional parse of one live sample, committed; returns whether its rows were loaded. `names`:
+    the logs' names across the run (`rename_logs`); `released` gets the row the sample left for other names,
+    which the caller deletes unless another live sample took it."""
+    names = names or {}
     live = db.get(LiveSample, live_id, populate_existing=True)
     if live is None:
         return False
@@ -146,6 +259,7 @@ def parse_one(db: Session, run_id: int, live_id: int, *, results: bool) -> bool:
             ended=state in ("done", "error"),
             results=results,
             warnings=warnings,
+            names=names.get(eval_path),
         )
     except Exception as error:  # noqa: BLE001 - what a sender sent never fails the job
         warnings.append(f"{where}: could not parse its events: {type(error).__name__}: {error}")
@@ -167,7 +281,13 @@ def parse_one(db: Session, run_id: int, live_id: int, *, results: bool) -> bool:
         try:
             with db.begin_nested():  # one sample's rows the database refuses leave the run's other samples
                 sample, result = load_live_sample(
-                    db, run, parsed, live_state=LIVE_STATE[state], previous=live.sample_fk
+                    db,
+                    run,
+                    parsed,
+                    live_state=LIVE_STATE[state],
+                    previous=live.sample_fk,
+                    live_sample=live.id,
+                    moves=_moves(db, run_id, names, results),
                 )
         except Exception as error:  # noqa: BLE001 - what a sender sent never fails the job
             sample = None
@@ -175,6 +295,8 @@ def parse_one(db: Session, run_id: int, live_id: int, *, results: bool) -> bool:
             warnings.append(f"{where}: could not load its rows: {type(error).__name__}")
         else:
             warnings.extend(result.warnings)
+            if live.sample_fk is not None and live.sample_fk != sample.id and released is not None:
+                released.append(live.sample_fk)
             live.sample_fk = sample.id
     seen = db.scalar(select(func.count()).where(RunEvent.live_sample_id == live_id, RunEvent.seq <= upto))
     if seen == len(rows) and live.state == state:
@@ -198,6 +320,33 @@ def parse_one(db: Session, run_id: int, live_id: int, *, results: bool) -> bool:
         )
     db.commit()
     return sample is not None
+
+
+def _moves(
+    db: Session, run_id: int, names: dict[str, tuple[str, str]], results: bool
+) -> Callable[[LiveSample, Sample], tuple[str, str] | None]:
+    """The names a live sample that holds `row` takes at its next parse, when they are not the row's: its
+    log's header (and the names across the run's logs) name it otherwise. None when they are the row's, or
+    when its log has no usable header (it cannot say, and keeps its row)."""
+
+    def moves(holder: LiveSample, row: Sample) -> tuple[str, str] | None:
+        header = db.scalar(
+            select(LiveEval.header).where(LiveEval.run_id == run_id, LiveEval.eval_path == holder.eval_path)
+        )
+        if header is None:
+            return None
+        problems: list[str] = []
+        log = live_header(header, holder.task, [], problems.append)
+        if problems:
+            return None
+        scenario, condition, by_path = sample_names(holder.eval_path, log, results=results)
+        if not by_path and holder.eval_path in names:
+            scenario, condition = names[holder.eval_path]
+        if scenario is None or condition is None or (scenario, condition) == (row.scenario, row.condition):
+            return None
+        return scenario, condition
+
+    return moves
 
 
 def _summarize(db: Session, run: Run, live_id: int, warnings: list[str]) -> None:

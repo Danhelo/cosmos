@@ -4205,7 +4205,9 @@ project, or the project is deleted (a CI run: once its repository's link is gone
   stays dropped. The body is scanned (422); `error` is scanned and not stored. At most 100,000 samples a run
   (413). `eval` is the header of the sample's log: Inspect's eval spec as JSON, sent with the first sample of
   each log and kept in `live_evals` (a later one for the same log replaces it); 413 over 64 KB, or past the
-  headers of 1,000 logs in one run.
+  headers of 1,000 logs in one run. A header that is new or changed has every live sample of its log with
+  events parsed again and queues one provisional parse (which also renames other logs' samples whose names it
+  changes); the same header sent again queues nothing.
 - `POST /api/live-runs/{slug}/events`, body gzip NDJSON of at most 4 MB (one or more gzip members, 64 MB
   unzipped in all, 10,000 lines; 400 for anything after the last member), one
   `{sample: [eval_path, sample_id, epoch], seq, event}` per line (`seq` from 1) → 200 `{accepted, duplicate,
@@ -4436,7 +4438,13 @@ runs, parsed from the events received so far, and the final upload replaces them
    first model call (`unknown` for either when there is none).
 4. Scenario and condition: `cosmos.ingest.parse.sample_names(eval_path, header, results=…)`, the rule the
    parse of the run folder uses, with `results` true when the run's manifest lists `scenarios` (as
-   ma-auto-evals' `experiments.run` writes it: its results JSON comes with the upload).
+   ma-auto-evals' `experiments.run` writes it: its results JSON comes with the upload). A log named by its
+   task and model takes the names `keep_evals_apart` gives it across the run's logs, as the final parse does
+   (`cosmos.ingest.live.renamed_logs`, over the naming fields of the headers in `live_evals` and, only for
+   evals of one task and model with other `task_id`s, the keys of their live samples), so `openai/gpt-4o` and
+   `azure/gpt-4o` are two conditions while live too. Each job computes them once for the run (two queries
+   whatever its number of logs) and keeps them in the provisional summary (`live_names`); the live samples
+   of a log whose names changed since are parsed again (`live_runs.parse_logs_again`), and only those.
 5. `parse_sample(…, provisional=True)` with the adapters as they are. `ParsedSample.provisional` and
    `SampleContext.provisional` are true. orbit_audit shows the posts of the branch that is still running from
    the store (its `finished` record has not arrived); its `end_messages` stay empty until then. A sample
@@ -4453,8 +4461,15 @@ event of a sample, its provisional messages, branches, interventions and agents 
 ### Loading (`cosmos.ingest.load.load_sample`)
 
 Beside `load_run`, sharing its row builders: replaces that one sample's branches, messages, interventions and
-auditor turns, keeping its `samples` row of the same `(scenario, condition, epoch, sample_id)` (and deleting
-the row the sample had under other names, while it is still provisional). It sets `samples.live_state`
+auditor turns, keeping its `samples` row of the same `(scenario, condition, epoch, sample_id)`. A sample whose
+names changed (its log's header came, or another log's header changed the names across the run) keeps the
+row it had, renamed, when no row has its new names yet, so threads on it stay; else the row it had is deleted
+at the end of the job unless another live sample of the job took it under its names. Two live samples never
+share a row (`live_samples.sample_fk`): when the row of a sample's names is held by another live sample whose
+next parse names it otherwise, that row is renamed to those names first and goes with it; when the headers
+known so far do not tell the two apart (two logs without a header, or a retry of one eval), the second takes
+its log's path into its condition (`<condition> (<eval_path>)`) with a warning, until a header tells them
+apart. It sets `samples.live_state`
 (`running`, `done`, `error`; a `dropped` sample stays `running`), `live_samples.sample_fk` and `parsed_seq`
 (the highest `seq` read, unless a batch below it or the sample's end landed while it parsed: then the mark
 stays where those put it). The run's `summary` becomes provisional (`provisional: true`): its samples'

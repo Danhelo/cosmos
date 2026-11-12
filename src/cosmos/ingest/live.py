@@ -31,8 +31,10 @@ from __future__ import annotations
 
 import copy
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import PurePosixPath
 from typing import Any
 
 from inspect_ai.event import (
@@ -53,7 +55,15 @@ from pydantic import TypeAdapter, ValidationError
 
 from cosmos.ingest.context import DEFAULT_BRANCH
 from cosmos.ingest.output import ParsedSample
-from cosmos.ingest.parse import parse_sample, sample_names
+from cosmos.ingest.parse import (
+    GridLog,
+    cosmos_names,
+    keep_evals_apart,
+    log_named_by_path,
+    parse_sample,
+    sample_names,
+    short_model,
+)
 from cosmos.ingest.values import index_agent_values
 from cosmos.livewire import Unresolved, unpack
 
@@ -336,6 +346,95 @@ def live_header(header: Any, task: str | None, events: list[Event], warn: Warn) 
     return EvalLog(eval=spec)
 
 
+# ------------------------------------------------------------------ names across logs
+@dataclass
+class LiveEvalNames:
+    """What `keep_evals_apart` reads of one log of a live run: its path, the fields of its header that name
+    its samples (`task`, `model`, `task_args`, `task_id`, `metadata`), and the `(epoch, sample_id)` of the
+    samples announced so far (only needed where `sample_keys_needed` says)."""
+
+    eval_path: str
+    header: Mapping[str, Any]
+    keys: set[tuple[int, str]] = field(default_factory=set)
+
+
+@dataclass
+class _Named:
+    """A stand-in sample for `keep_evals_apart`: a key, and the names it is given."""
+
+    epoch: int
+    sample_id: str
+    scenario: str | None = None
+    condition: str | None = None
+
+
+def _gridded(log: LiveEvalNames, results: bool) -> tuple[str, str] | None:
+    """The task and model of a log that its task and model name (not its folders, not `metadata.cosmos`),
+    when its header has them; else None."""
+    task, model = log.header.get("task"), log.header.get("model")
+    if not isinstance(task, str) or not isinstance(model, str):
+        return None
+    if log_named_by_path(log.eval_path, task, results=results) or cosmos_names(log.header.get("metadata")):
+        return None
+    return task, model
+
+
+def sample_keys_needed(logs: Sequence[LiveEvalNames], *, results: bool) -> list[str]:
+    """The logs whose samples' keys can change their names: those that the other rules of `keep_evals_apart`
+    leave under the names of an eval with another `task_id` (it tells such evals apart by the samples they
+    share). For every other log the keys need not be read."""
+    cells: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for path, (names, _, task_id) in _apart(logs, results, keys=False).items():
+        cells.setdefault(names, []).append((path, task_id))
+    return sorted(
+        path for found in cells.values() if len({task_id for _, task_id in found}) > 1 for path, _ in found
+    )
+
+
+def renamed_logs(logs: Sequence[LiveEvalNames], *, results: bool) -> dict[str, tuple[str, str]]:
+    """The `(scenario, condition)` of each log of a live run that the parse of the run folder will name
+    otherwise than the log alone does (`sample_names`): `keep_evals_apart` over the headers known so far, in
+    the order the parse of the folder reads the logs. Logs without a usable header are left out."""
+    return {
+        path: names for path, (names, alone, _) in _apart(logs, results, keys=True).items() if names != alone
+    }
+
+
+def _apart(
+    logs: Sequence[LiveEvalNames], results: bool, *, keys: bool
+) -> dict[str, tuple[tuple[str, str], tuple[str, str], str]]:
+    """`keep_evals_apart` over the logs that their task and model name: for each, its names across the run,
+    its names alone and its `task_id`. Without `keys`, no samples are shared, so evals are never numbered."""
+    grids: list[tuple[str, tuple[str, str], _Named, GridLog]] = []
+    for log in sorted(logs, key=lambda log: PurePosixPath(log.eval_path)):
+        if (grid := _gridded(log, results)) is None:
+            continue
+        task, model = grid
+        own = _Named(-1, log.eval_path)  # a key no sample has: it takes the log's names, and shares none
+        task_args = log.header.get("task_args")
+        stand_ins = [own, *(_Named(epoch, sample_id) for epoch, sample_id in (log.keys if keys else ()))]
+        grids.append(
+            (
+                log.eval_path,
+                (task, short_model(model)),
+                own,
+                GridLog(
+                    stand_ins,  # type: ignore[arg-type]  # read for their keys, given names
+                    task,
+                    dict(task_args) if isinstance(task_args, dict) else {},
+                    model,
+                    str(log.header.get("task_id") or ""),
+                    False,
+                ),
+            )
+        )
+    keep_evals_apart([grid for *_, grid in grids])
+    return {
+        path: ((str(own.scenario), str(own.condition)), alone, grid.task_id)
+        for path, alone, own, grid in grids
+    }
+
+
 # ------------------------------------------------------------------ the whole parse
 def parse_live_sample(
     lines: Iterable[Line],
@@ -348,11 +447,13 @@ def parse_live_sample(
     ended: bool,
     results: bool,
     warnings: list[str],
+    names: tuple[str, str] | None = None,
 ) -> ParsedSample:
     """The provisional `ParsedSample` of one live sample: its events so far (`lines`, in `seq` order) under
     its log's `header`, named from `eval_path` as the parse of the run folder will name it (`sample_names`;
-    `results`: the run will have ma-auto-evals results). Problems are appended to `warnings`, prefixed with
-    the sample. May raise only where `parse_sample` does (the worker turns that into a warning too)."""
+    `results`: the run will have ma-auto-evals results; `names`: the names `renamed_logs` gives the log
+    across the run's logs, which take the place of its own grid names). Problems are appended to `warnings`,
+    prefixed with the sample. May raise only where `parse_sample` does (the worker turns that into a warning too)."""
     where = f"{eval_path}: sample {sample_id} epoch {epoch}"
 
     def warn(message: str) -> None:
@@ -361,7 +462,9 @@ def parse_live_sample(
     events = read_events(lines, warn)
     sample = build_sample(events, sample_id=sample_id, epoch=epoch, ended=ended, warn=warn)
     log = live_header(header, task, events, warn)
-    scenario, condition, _ = sample_names(eval_path, log, results=results)
+    scenario, condition, by_path = sample_names(eval_path, log, results=results)
+    if names is not None and not by_path:
+        scenario, condition = names
     parsed = parse_sample(log, sample, scenario, condition, eval_path, warnings, provisional=True)
     if not ended:
         for branch in parsed.branches:

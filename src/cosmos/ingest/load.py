@@ -26,6 +26,7 @@ from __future__ import annotations
 import math
 import tempfile
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,7 @@ from cosmos.models import (
     Branch,
     Highlight,
     Intervention,
+    LiveSample,
     Message,
     Run,
     RunFile,
@@ -359,42 +361,93 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
 
 
 def load_sample(
-    db: Session, run: Run, parsed: ParsedSample, *, live_state: str | None, previous: int | None = None
+    db: Session,
+    run: Run,
+    parsed: ParsedSample,
+    *,
+    live_state: str | None,
+    previous: int | None = None,
+    live_sample: int | None = None,
+    moves: Callable[[LiveSample, Sample], tuple[str, str] | None] | None = None,
 ) -> tuple[Sample, LoadResult]:
     """Replace the rows of one sample of `run` with `parsed` and leave its other samples alone: the
     provisional parse of a live sample (`cosmos.live_parse`, docs/specs/21-live-runs.md §5.1). The row of
     the same (scenario, condition, epoch, sample_id) is kept, as `load_run` keeps it, so the comments, tags
-    and highlights on it survive this parse and the final one. `previous`: the row the sample had under
-    other names (its log's header arrived after its first parse), deleted when it is still provisional.
+    and highlights on it survive this parse and the final one.
+
+    `live_sample` is the live sample parsed and `previous` the row it holds now (`live_samples.sample_fk`).
+    A sample whose names changed (its log's header came, or another log's header changed the names across
+    the run) keeps its row, renamed, when no row has its new names yet; else the row it held is left for the
+    caller (`cosmos.live_parse` deletes it unless another live sample took it in the same parse).
+
+    Two live samples never share a row. When the row of these names is held by another live sample whose
+    next parse names it otherwise (`moves` gives its new names), that row is renamed ahead of that parse and
+    goes with it. Otherwise the two are not told apart by the headers known so far (two logs without a
+    header, or a retry of one eval): this sample takes its log's path into its condition, with a warning.
 
     Sets `samples.live_state`. The run's summary, factors and health are left to the caller and to the final
     parse (`load_run`). Does not commit; the caller holds the run's row lock."""
-    scenario, condition, epoch, sample_id = _key(parsed)
-    row = db.scalar(
-        select(Sample).where(
-            Sample.run_id == run.id,
-            Sample.scenario == scenario,
-            Sample.condition == condition,
-            Sample.epoch == epoch,
-            Sample.sample_id == sample_id,
-        )
-    )
-    if previous is not None and (row is None or row.id != previous):
-        db.execute(
-            delete(Sample).where(
-                Sample.id == previous, Sample.run_id == run.id, Sample.live_state.is_not(None)
-            ),
-            execution_options={"synchronize_session": False},
-        )
+    warnings: list[str] = []
+    row = _named_row(db, run, parsed.scenario, parsed.condition, parsed.epoch, parsed.sample_id)
+    if row is not None and live_sample is not None and row.id != previous:
+        holder = _holder(db, run, row.id, live_sample)
+        moved = moves(holder, row) if holder is not None and moves is not None else None
+        if moved is not None and _named_row(db, run, *moved, row.epoch, row.sample_id) is None:
+            row.scenario, row.condition = moved  # the holder's row goes with it to its new names
+            db.flush()
+            row = None
+        elif holder is not None:
+            named = f"{parsed.scenario}, {parsed.condition}"
+            parsed.condition = f"{parsed.condition} ({parsed.eval_file})"
+            warnings.append(
+                f"{parsed.eval_file}: sample {parsed.sample_id} epoch {parsed.epoch}: a sample of another log "
+                f"has the same names ({named}); shown under the condition {parsed.condition!r} until the "
+                "logs' headers tell them apart"
+            )
+            row = _named_row(db, run, parsed.scenario, parsed.condition, parsed.epoch, parsed.sample_id)
+            if row is not None and row.id != previous and _holder(db, run, row.id, live_sample):
+                raise ValueError("another live sample holds the row of its names")
+    if row is None and previous is not None and live_sample is not None:
+        kept = db.get(Sample, previous)
+        if (
+            kept is not None
+            and kept.run_id == run.id
+            and kept.live_state is not None
+            and _holder(db, run, kept.id, live_sample) is None
+        ):
+            kept.scenario, kept.condition = parsed.scenario, parsed.condition  # renamed: its threads stay
+            row = kept
     reused = [row.id] if row is not None else []
     _clear_children(db, reused)
     row = _sample_row(db, run, row, parsed)
     row.live_state = live_state
     db.flush()
-    warnings: list[str] = []
     counts = _write_children(db, [(row, parsed)], scenario_seats([], [parsed], run.manifest), warnings)
     refresh_highlight_authors(db, reused)
     return row, LoadResult(1, *counts, warnings)
+
+
+def _named_row(
+    db: Session, run: Run, scenario: str, condition: str, epoch: int, sample_id: str
+) -> Sample | None:
+    return db.scalar(
+        select(Sample).where(
+            Sample.run_id == run.id,
+            Sample.scenario == scenario,
+            Sample.condition == condition,
+            Sample.epoch == epoch,
+            Sample.sample_id == str(sample_id),
+        )
+    )
+
+
+def _holder(db: Session, run: Run, row_id: int, live_sample: int) -> LiveSample | None:
+    """The other live sample of the run that holds the row `row_id`, if any."""
+    return db.scalar(
+        select(LiveSample)
+        .where(LiveSample.run_id == run.id, LiveSample.sample_fk == row_id, LiveSample.id != live_sample)
+        .limit(1)
+    )
 
 
 def _clear_children(db: Session, sample_ids: list[int]) -> None:

@@ -33,7 +33,7 @@ from cosmos.agents.service import agent_caller
 from cosmos.api.shapes import get_sample
 from cosmos.auth import utcnow
 from cosmos.config import Settings
-from cosmos.ingest.live import parse_live_sample
+from cosmos.ingest.live import LiveEvalNames, parse_live_sample, renamed_logs, sample_keys_needed
 from cosmos.ingest.load import load_sample
 from cosmos.live_runs import queue_parse
 from cosmos.mcp import registry
@@ -76,7 +76,10 @@ class LiveLog:
 
 
 def fixture_logs(folder: str) -> list[LiveLog]:
-    root = FIXTURES / folder
+    return logs_under(FIXTURES / folder)
+
+
+def logs_under(root: Path) -> list[LiveLog]:
     found = []
     for path in sorted(root.rglob("*.eval")):
         header = read_eval_log(str(path), header_only=True).eval.model_dump(mode="json", exclude_none=True)
@@ -670,6 +673,250 @@ def test_comment_on_a_provisional_sample_survives_adoption(
     assert [c["body"] for c in thread] == ["look here"]
     assert db.scalar(select(func.count()).select_from(LiveSample)) == 0
     assert _jobs(db, slug) == []
+
+
+# --- (g) names across logs: a late header, evals the final parse keeps apart -------------------------
+
+
+def _rows(db: Session, slug: str) -> dict[tuple[str, str], int]:
+    """The run's sample rows: (scenario, condition) -> id."""
+    db.expire_all()
+    return {
+        (scenario, condition): sid
+        for scenario, condition, sid in db.execute(
+            select(Sample.scenario, Sample.condition, Sample.id).where(Sample.run_id == run_id(db, slug))
+        )
+    }
+
+
+def _keyed_rows(db: Session, slug: str) -> dict[tuple[str, str, int, str], int]:
+    """The run's sample rows: (scenario, condition, epoch, sample_id) -> id."""
+    db.expire_all()
+    rows = db.execute(
+        select(Sample.scenario, Sample.condition, Sample.epoch, Sample.sample_id, Sample.id).where(
+            Sample.run_id == run_id(db, slug)
+        )
+    )
+    return {(scenario, condition, epoch, sid): row for scenario, condition, epoch, sid, row in rows}
+
+
+def _parse(db: Session, settings: Settings) -> None:
+    """Run the queued provisional parses now, whatever their debounce."""
+    db.execute(update(Job).where(Job.status == "queued").values(run_after=None))
+    db.commit()
+    run_worker(settings, once=True)
+
+
+def _sample_item(log: LiveLog, sample: EvalSample, state: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "eval_path": log.eval_path,
+        "task": log.header["task"],
+        "sample_id": str(sample.id),
+        "epoch": sample.epoch,
+        "state": state,
+        **extra,
+    }
+
+
+def test_a_late_header_renames_the_logs_samples_in_place(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    """A header that arrives after its log's samples were parsed has them parsed again: they take the names
+    it gives on the rows they had (a thread on them stays) and lose the "no header" warning. The same header
+    sent again changes nothing and queues nothing."""
+    log = next(log for log in fixture_logs("inspect") if "capitals" in log.eval_path)
+    sample = log.samples[0]
+    run = opened(uploader_client, {})
+    slug = run["run_slug"]
+    post(client, run, "samples", json=[_sample_item(log, sample, "running")])
+    send(client, run, wire(sample, log.eval_path))
+    post(client, run, "samples", json=[_sample_item(log, sample, "done")])
+    run_worker(settings, once=True)
+    [(names, row)] = _rows(db, slug).items()
+    assert names == ("capitals", "beta")  # the task, and the model of its first call
+    summary = db.scalar(select(Run.summary).where(Run.slug == slug))
+    assert any("no header was sent" in w for w in summary["warnings"])
+
+    header = {**log.header, "metadata": {"cosmos": {"scenario": "capitals-s", "condition": "capitals-c"}}}
+    post(client, run, "samples", json=[_sample_item(log, sample, "done", eval=header)])
+    assert len(_jobs(db, slug, "queued")) == 1
+    _parse(db, settings)
+    assert _rows(db, slug) == {("capitals-s", "capitals-c"): row}
+    summary = db.scalar(select(Run.summary).where(Run.slug == slug))
+    assert not any("no header was sent" in w for w in summary["warnings"]), summary["warnings"]
+
+    post(client, run, "samples", json=[_sample_item(log, sample, "done", eval=header)])
+    assert _jobs(db, slug, "queued") == [] and _live(db, slug).parsed_seq == _live(db, slug).last_seq
+
+
+def _same_short_model(tmp_path: Path) -> Path:
+    """A run folder of the two capitals logs, run on `openai/gpt-4o` and `azure/gpt-4o`: models with one short
+    name, which the parse of the folder keeps apart by their full names."""
+    from inspect_ai.log import write_eval_log
+
+    root = tmp_path / "run"
+    root.mkdir()
+    sources = sorted(log for log in (FIXTURES / "inspect").glob("*.eval") if "capitals" in log.name)
+    for name, source, model in zip(
+        ("a.eval", "b.eval"), sources, ("openai/gpt-4o", "azure/gpt-4o"), strict=True
+    ):
+        log = read_eval_log(str(source))
+        log.eval.model = model
+        write_eval_log(log, str(root / name))
+    return root
+
+
+def test_evals_the_final_parse_keeps_apart_stay_apart_while_live(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings, tmp_path: Path
+):
+    """Two logs whose models share a short name: alone, the first is named by the short name; once the second
+    log's header comes, both take their full names as the final parse gives them, the first on the rows it
+    had (so a comment on it stays), and the upload's final parse keeps the same rows under the same names."""
+    root = _same_short_model(tmp_path)
+    first, second = logs_under(root)
+    run = opened(uploader_client, {})
+    slug = run["run_slug"]
+
+    def stream_log(log: LiveLog) -> None:
+        for n, sample in enumerate(log.samples):
+            announce(client, run, log, sample, "running", header=n == 0)
+            send(client, run, wire(sample, log.eval_path))
+
+    stream_log(first)
+    run_worker(settings, once=True)
+    alone = _keyed_rows(db, slug)
+    assert {key[:2] for key in alone} == {("capitals", "gpt-4o")} and len(alone) == len(first.samples)
+    key = next(iter(alone))
+    commented = alone[key]
+    posted = uploader_client.post(
+        "/api/comments", json={"target_type": "sample", "target_id": str(commented), "body": "look here"}
+    )
+    assert posted.status_code == 201, posted.text
+
+    stream_log(second)
+    _parse(db, settings)
+    live = _keyed_rows(db, slug)
+    assert {key[:2] for key in live} == {("capitals", "openai/gpt-4o"), ("capitals", "azure/gpt-4o")}
+    assert len(live) == len(first.samples) + len(second.samples) == len(set(live.values()))
+    assert live[("capitals", "openai/gpt-4o", *key[2:])] == commented  # renamed in place
+    fks = db.scalars(select(LiveSample.sample_fk).where(LiveSample.run_id == run_id(db, slug))).all()
+    assert sorted(fks) == sorted(live.values())
+    summary = db.scalar(select(Run.summary).where(Run.slug == slug))
+    assert summary["warnings"] == [] and summary["samples"] == len(live)
+
+    post(client, run, "end", json={"state": "finished"})
+    upload(uploader_client, root, {"live_run": slug})
+    run_worker(settings, once=True)
+    assert db.scalar(select(Run.status).where(Run.slug == slug)) == "ready"
+    assert _keyed_rows(db, slug) == live
+    assert db.scalars(select(Comment.target_id)).one() == str(commented)
+
+
+def test_a_sample_whose_names_another_log_takes_keeps_its_row(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    """A second eval of the same task and model (another `task_id`) that shares samples with the first is
+    `<model> (2)` in the final parse, and the log that sorts first keeps the plain name. When the log that
+    sorts first comes second, the sample already parsed moves to `(2)` on its own row, though the newcomer's
+    sample (parsed first) asks for the row's old names."""
+    log = next(log for log in fixture_logs("inspect") if "capitals" in log.eval_path)
+    sample = log.samples[0]
+    run = opened(uploader_client, {})
+    slug = run["run_slug"]
+    early = LiveLog("a.eval", log.path, {**log.header, "task_id": "second"}, [sample])
+    later = LiveLog("b.eval", log.path, {**log.header, "task_id": "first"}, [sample])
+    post(client, run, "samples", json=[_sample_item(early, sample, "running")])  # a's live sample first
+    post(client, run, "samples", json=[_sample_item(later, sample, "running", eval=later.header)])
+    send(client, run, wire(sample, later.eval_path))
+    run_worker(settings, once=True)
+    [(names, row)] = _rows(db, slug).items()
+    assert names == ("capitals", "beta")
+
+    post(client, run, "samples", json=[_sample_item(early, sample, "running", eval=early.header)])
+    send(client, run, wire(sample, early.eval_path))
+    _parse(db, settings)
+    rows = _rows(db, slug)
+    assert rows.keys() == {("capitals", "beta"), ("capitals", "beta (2)")}
+    assert rows[("capitals", "beta (2)")] == row  # b's sample, on its row
+    by_path = dict(
+        db.execute(
+            select(LiveSample.eval_path, LiveSample.sample_fk).where(LiveSample.run_id == run_id(db, slug))
+        ).all()
+    )
+    assert by_path == {"a.eval": rows[("capitals", "beta")], "b.eval": row}
+
+
+def test_two_logs_no_header_tells_apart_never_share_a_row(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    """Two logs without a header, of one task and model: the same sample of both would take one row. The
+    second is told apart by its log's path in its condition, with a warning, until a header tells them apart."""
+    log = next(log for log in fixture_logs("inspect") if "capitals" in log.eval_path)
+    sample = log.samples[0]
+    run = opened(uploader_client, {})
+    slug = run["run_slug"]
+    for path in ("a.eval", "b.eval"):
+        named = LiveLog(path, log.path, log.header, [sample])
+        post(client, run, "samples", json=[_sample_item(named, sample, "running")])
+        send(client, run, wire(sample, path))
+    run_worker(settings, once=True)
+    rows = _rows(db, slug)
+    assert rows.keys() == {("capitals", "beta"), ("capitals", "beta (b.eval)")}
+    fks = db.scalars(select(LiveSample.sample_fk).where(LiveSample.run_id == run_id(db, slug))).all()
+    assert sorted(fks) == sorted(rows.values())
+    summary = db.scalar(select(Run.summary).where(Run.slug == slug))
+    assert any("a sample of another log has the same names" in w for w in summary["warnings"])
+
+    # each is parsed again (more events): neither takes the other's row
+    db.execute(update(LiveSample).values(parsed_seq=0))
+    db.commit()
+    queue_parse(db, settings, run_id(db, slug))
+    db.commit()
+    _parse(db, settings)
+    assert _rows(db, slug) == rows
+
+    # b's header names it otherwise: it leaves the condition it was told apart by
+    other = LiveLog("b.eval", log.path, {**log.header, "model": "mockllm/gamma"}, [sample])
+    post(client, run, "samples", json=[_sample_item(other, sample, "running", eval=other.header)])
+    _parse(db, settings)
+    assert _rows(db, slug) == {
+        ("capitals", "beta"): rows[("capitals", "beta")],
+        ("capitals", "gamma"): rows[("capitals", "beta (b.eval)")],
+    }
+
+
+def test_names_across_logs_follow_the_final_parses_rule():
+    """`renamed_logs` gives only the names that differ from a log's own, as `keep_evals_apart` does for the
+    parse of the folder; the samples' keys are read only for evals of one task and model with other ids."""
+
+    def named(path: str, model: str, task_id: str, **header: Any) -> LiveEvalNames:
+        return LiveEvalNames(path, {"task": "t", "model": model, "task_id": task_id, **header})
+
+    logs = [
+        named("a.eval", "openai/gpt-4o", "1"),
+        named("b.eval", "azure/gpt-4o", "2"),
+        named("c.eval", "mockllm/m", "3", task_args={"level": 1}),
+        named("d.eval", "mockllm/m", "4", task_args={"level": 2}),
+        named("e.eval", "mockllm/x", "5", metadata={"cosmos": {"condition": "mine"}}),
+        named("f/g.eval", "mockllm/y", "6"),
+        LiveEvalNames("h.eval", {"task": "t"}),  # no model: not usable
+    ]
+    assert renamed_logs(logs, results=False) == {
+        "a.eval": ("t", "openai/gpt-4o"),
+        "b.eval": ("t", "azure/gpt-4o"),
+        "c.eval": ("t (level=1)", "m"),
+        "d.eval": ("t (level=2)", "m"),
+    }
+    assert renamed_logs(logs, results=True) == {}  # the folders name every log
+    assert sample_keys_needed(logs, results=False) == []
+
+    retry = [named("a.eval", "mockllm/m", "1"), named("b.eval", "mockllm/m", "1")]
+    assert sample_keys_needed(retry, results=False) == [] and renamed_logs(retry, results=False) == {}
+    again = [named("b.eval", "mockllm/m", "1"), named("a.eval", "mockllm/m", "2")]
+    assert sample_keys_needed(again, results=False) == ["a.eval", "b.eval"]
+    assert renamed_logs(again, results=False) == {}  # no samples shared (shards of one eval, as far as known)
+    again[0].keys, again[1].keys = {(1, "s1")}, {(1, "s1"), (1, "s2")}
+    assert renamed_logs(again, results=False) == {"b.eval": ("t", "m (2)")}  # a sorts first
 
 
 # --- (f) no message anchors while live (§5.4) ---------------------------------------------------

@@ -38,6 +38,7 @@ from cosmos.live_runs import (
     lookup_run_key,
     opener_may_upload,
     parse_again,
+    parse_logs_again,
     queue_parse,
     refresh_counts,
     set_live,
@@ -227,18 +228,22 @@ def _live_sample(db: Session, run: Run, path: str, sample_id: str, epoch: int) -
     return sample
 
 
-def _keep_header(db: Session, run: Run, path: str, header: dict[str, Any]) -> None:
-    """Store a log's header; 413 over MAX_HEADER_BYTES, or past MAX_LIVE_EVALS logs."""
+def _keep_header(db: Session, run: Run, path: str, header: dict[str, Any]) -> bool:
+    """Store a log's header; 413 over MAX_HEADER_BYTES, or past MAX_LIVE_EVALS logs. Returns whether it is
+    new or changed (the same header sent again changes nothing)."""
     if len(json.dumps(header, default=str).encode()) > MAX_HEADER_BYTES:
         raise HTTPException(413, f"{path}: its eval header is over {MAX_HEADER_BYTES // 1024} KB")
     known = db.get(LiveEval, (run.id, path))
     if known is not None:
+        if known.header == header:
+            return False
         known.header = header
-        return
+        return True
     if (db.scalar(select(func.count()).where(LiveEval.run_id == run.id)) or 0) >= MAX_LIVE_EVALS:
         raise HTTPException(413, f"a live run sends the header of at most {MAX_LIVE_EVALS} logs")
     db.add(LiveEval(run_id=run.id, eval_path=path, header=header))
     db.flush()
+    return True
 
 
 @router.post("/{slug}/samples", status_code=204)
@@ -246,19 +251,21 @@ def post_samples(
     slug: str, body: list[SampleIn], key: RunKeyDep, db: DbSession, settings: SettingsDep
 ) -> Response:
     """Samples started or ended: `[{eval_path, task, sample_id, epoch, state, error?, eval?}]`. A dropped
-    sample stays dropped. `eval` is the header of the sample's log, sent with its first sample."""
+    sample stays dropped. `eval` is the header of the sample's log, sent with its first sample: a new or
+    changed one has the log's samples parsed again (their names and details come from it)."""
     if len(body) > MAX_SAMPLES_PER_CALL:
         raise HTTPException(413, f"at most {MAX_SAMPLES_PER_CALL} samples in one call")
     if label := scan_text(json.dumps([s.model_dump() for s in body], default=str)):
         raise HTTPException(422, f"samples: contain a secret matching pattern {label}; refused")
     run = _keyed_run(db, settings, key, slug)
     now = utcnow()
+    headed: set[str] = set()  # logs whose header is new or changed
     for item in body:
         path, sample_id = _sample_key(item.eval_path, item.sample_id)
         sample = _live_sample(db, run, path, sample_id, item.epoch)
         sample.task = item.task or sample.task
-        if item.eval is not None:
-            _keep_header(db, run, path, item.eval)
+        if item.eval is not None and _keep_header(db, run, path, item.eval):
+            headed.add(path)
         if sample.state == "dropped":
             continue
         ended = item.state != "running" and sample.state != item.state
@@ -267,6 +274,11 @@ def post_samples(
         if ended and sample.last_seq:
             parse_again(db, sample.id, LiveSample.last_seq)  # its last parse reads its scores and output
             queue_parse(db, settings, run.id)
+    if headed:
+        # samples parsed before their log's header came are named and described from it now, and the parse
+        # renames other logs' samples whose names it changes (`cosmos.live_parse.rename_logs`)
+        parse_logs_again(db, run.id, sorted(headed))
+        queue_parse(db, settings, run.id)
     set_live(run, last_event_at=iso(now), stream="on")
     refresh_counts(db, run)
     announce(db, "run_live", run=run)

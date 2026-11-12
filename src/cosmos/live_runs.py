@@ -20,7 +20,7 @@ from __future__ import annotations
 import hmac
 import logging
 import secrets
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -84,6 +84,26 @@ def parse_again(db: Session, live_sample_id: int, seq: Any) -> None:
         .values(parsed_seq=seq - 1)
         .execution_options(synchronize_session=False)
     )
+
+
+def parse_logs_again(db: Session, run_id: int, eval_paths: Iterable[str]) -> int:
+    """Every live sample of the run's logs at `eval_paths` that has events is read again by the next
+    provisional parse (`parse_again` from its `last_seq`): their names or header changed. One statement;
+    returns how many were marked. The caller queues the parse."""
+    paths = list(eval_paths)
+    if not paths:
+        return 0
+    return db.execute(
+        update(LiveSample)
+        .where(
+            LiveSample.run_id == run_id,
+            LiveSample.eval_path.in_(paths),
+            LiveSample.last_seq > 0,
+            LiveSample.parsed_seq >= LiveSample.last_seq,
+        )
+        .values(parsed_seq=LiveSample.last_seq - 1)
+        .execution_options(synchronize_session=False)
+    ).rowcount
 
 
 def queue_parse(db: Session, settings: Settings, run_id: int, now: datetime | None = None) -> None:
