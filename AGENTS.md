@@ -246,7 +246,7 @@ tests read, and `tests/test_web_fixtures.py` fails until they are current.
 ## Web mock mode
 
 `npm run dev:mock` (`VITE_MOCK=1`) runs the app against `web/src/mock/` instead of a server: `fixtures.ts`
-holds data shaped like the SPEC responses, and `server.ts` routes each request to it. The header shows a
+holds data shaped like the SPEC responses, and `server.ts` routes each request to it. The sidebar shows a
 "mock" badge. `npm run build:mock` writes `dist-mock/`. When the UI starts using a new endpoint, parameter or
 field, add it to the mock as well, so mock mode keeps working.
 

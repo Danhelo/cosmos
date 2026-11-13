@@ -343,7 +343,7 @@ open. **Site admins** run the server: they see every project and the admin pages
 
 New projects: with `COSMOS_PROJECT_CREATION=approval` (the default) any GitHub account can sign in, and may
 request a project (three waiting at a time) at `/projects/new`, and a site admin approves or declines it on
-**Admin → Projects** (the header shows how many wait; set `COSMOS_ADMIN_WEBHOOK_URL` to also get a message per
+**Admin → Projects** (the account menu shows how many wait; set `COSMOS_ADMIN_WEBHOOK_URL` to also get a message per
 request, e.g. a Slack incoming webhook). `admin` lets only site admins create projects (on the same page, or
 `cosmos create-project SLUG --name N --repo owner/name`), and people without a project cannot sign in. `open`
 approves requests at once, for a server inside one organisation. Each project's storage is capped at its own
@@ -380,7 +380,7 @@ git checkout reads the commit itself; for an image built without `.git`, set `CO
 
 ## Notifications
 
-Everyone gets notifications in the app (the bell in the header and `/inbox`): mentions (`@login` in a
+Everyone gets notifications in the app (the sidebar's Inbox and `/inbox`): mentions (`@login` in a
 comment, by a person or an agent), replies in threads they wrote in (an agent's answer to their mention
 among them), their runs becoming ready or failing, regressions of their runs against the baseline, status
 changes of their feedback reports, their highlights being confirmed and new hits of saved searches. Each

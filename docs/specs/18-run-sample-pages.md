@@ -247,8 +247,8 @@ of a third of the box.
 | score | fail (or `false`) | ring and dot | `fail` | `--star-dirty` |
 | score | another value | filled disc; the value in the caption | `value` | `--star-none` |
 | score | incomplete or no value | filled disc, caption `–` | `value` | `--star-none` |
-| ops | a rejected op | ring and dot | `rejected` | `--op-rejected` |
-| ops | applied ops only | filled disc | `applied` | `--op-applied` |
+| ops | a rejected op | ring and dot | `rejected` | `--star-dirty` (`--op-rejected` is under 3:1 on a selected tile in dark) |
+| ops | applied ops only | filled disc | `applied` | `--star-pass` |
 | ops | no ops | filled disc | `none` | `--star-none` |
 | any | not started (reserved, live runs) | dim outline: ring, 1 px, at step 1 whatever the branches | `pending` | `--star-none` |
 | any | running (reserved, live runs) | filled disc at step 1, still, no glow, never in the live slot (spec 19 §2.2.4) | `running` | `--aurora` |
@@ -977,7 +977,7 @@ Spec 14 shows no side panel on share links, so a share link keeps today's rail, 
 
 ```
 1280 (sidebar 216)
-┌ PR rail 220 ┐ Runs                                        18 runs
+┌ PR rail 216 ┐ Runs                                        18 runs
 │ PULL REQUESTS│ [Name, slug, branch or tag:…] [Scenario ▾] [Condition ▾] [All 18][dirty 2][notice 5][clean 11] [More filters]
 │ All runs     │ ────────────────────────────────────────────────────────────────────────
 │ #24  3 commits · 2h│ ●●●●●●●●●●●○  swarm_quiz (inspect_swarm)           #24 20c9798   18   23/9   danhelo · 12m
@@ -987,7 +987,8 @@ Spec 14 shows no side panel on share links, so a share link keeps today's rail, 
 ```
 
 - **PR rail** (`aside.sidebar` with `FacetList.pr-facets`, `RunsPage.tsx:366-378`): kept at 721 px and over,
-  220 px, no panel edge (a hairline on its right only), heading `Pull requests`, `All runs` then each PR as
+  `var(--w-nav)` (216 px, the sidebar's width, so every page title shares one left edge), no panel edge (a
+  hairline on its right only), heading `Pull requests`, `All runs` then each PR as
   `#24` (mono) with `3 commits · 2h ago` muted; picking a PR lists `Commits in #24` under it (`CommitList`,
   `:43-69`), each `short_sha · 2 runs` and the message cut at 60. `No pull requests yet.` when empty. On phones
   the PR is the first select of the filter sheet (as today).
@@ -1032,8 +1033,8 @@ Spec 14 shows no side panel on share links, so a share link keeps today's rail, 
 ### 2.4 Interventions, highlights board, search results
 
 These keep their structure and every control; they take the new tokens, the quiet rail and the restyled table.
-The facet rails stay at 721 px and over (`aside.sidebar`, 220 px, hairline on the right, no panel), and move
-into the filter sheet on phones, as today. Their empty places use spec 19 §2.5's labels and drawings.
+The facet rails stay at 721 px and over (`aside.sidebar`, `var(--w-nav)`, 216 px, hairline on the right, no
+panel), and move into the filter sheet on phones, as today. Their empty places use spec 19 §2.5's labels and drawings.
 
 - **Interventions** (`/p/:project/interventions`, `InterventionsPage.tsx:195-259`): the rail
   (`.interventions-rail`: the facets and, last, `Saved searches`), header `Interventions` with the live count

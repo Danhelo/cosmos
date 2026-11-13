@@ -1588,7 +1588,8 @@ site admins triage every report in one inbox and can turn one into a GitHub issu
   null, reporter_unread bool default false, created_at, updated_at)`; indexes on `project_id` and
   `(user_id, created_at)`. `reporter_unread` is set when a site admin changes the status and cleared when the
   reporter marks it read; the notification bell of [`specs/08`](specs/08-researcher-ux.md) is the main way
-  reporters hear of it now (a `feedback_status` notification), and the My feedback count stays.
+  reporters hear of it now (a `feedback_status` notification), and `/api/me` still counts them
+  (`feedback_updates`).
 - `project_id` is the context's project only when the reporter can open it (else null; the context keeps
   what was sent). Screenshots are blobs like run files (deduplicated by sha256, their bytes secret-scanned and
   `scanned_at` set); `cosmos compact` keeps blobs a report uses.
@@ -1705,10 +1706,10 @@ workflow the tag or commit) is the app version reports carry.
 
 ### Frontend
 
-- **Send feedback** in the header's Help menu (on phones, ≤ 720 px, in the avatar menu); no keyboard shortcut.
-  Help also has **My feedback**, with the count of updated reports, and the avatar a dot while there are any;
-  for a site admin the avatar's dot and Site admin's count include new feedback with pending project
-  requests.
+- **Send feedback** in the account menu (on phones, ≤ 720 px, in the Menu sheet) and in the palette's Do group;
+  no keyboard shortcut. The account menu also has **My feedback** (the palette's Go to too); a reporter hears
+  of an updated report in the Inbox. For a site admin the avatar's dot and Site admin's count include new
+  feedback with pending project requests.
 - The dialog (the kit's Dialog; a bottom sheet on phones): Bug / Idea / Question, the text (placeholder per
   kind; Ctrl+Enter sends), "Include page details" with the list of what will be sent and a remove button per
   part ("Put back" restores them), "Attach a screenshot" with its preview and size, Cancel and Send. The text
@@ -2139,7 +2140,8 @@ changes"). The name is `cosmos (<host>)`, cut to 34 characters.
   (optional). Without setup authority and with the server set up it says so and offers sign-in. A wrong setup
   code says "wrong or expired setup code; run cosmos setup-code where the server runs for a new one" (403).
   The same steps, as they stand, are Site admin › Server (`/admin/server`); once the server is claimed,
-  `/setup` sends a signed-in site admin there (with its query). The server's version is at the foot of Help.
+  `/setup` sends a signed-in site admin there (with its query). The server's version is at the foot of the
+  account menu.
 
 ### As built: differences from spec 10
 
@@ -2970,12 +2972,12 @@ The reading tools:
   level (`SampleSummary.health.level`, spec 06; the next sample while the run's health is not computed): in a
   health queue they follow the queue (the triage bar's steps) and stop at its ends, where a toast says there
   is no later or earlier sample; outside the queue `e` goes to its first sample. `/` focuses the page's search
-  box or the header's, and where the page has none opens the project's search page; `g r` the run (the
-  project's runs elsewhere), `g s` and `g i` search and interventions (filtered to the run on run and sample
-  pages), `?` an overlay listing every key (also Help › Keyboard shortcuts, `openShortcutHelp()`), which ends
-  with three short hints: typing (Ctrl+Enter, Cmd+Enter, saves a comment, a highlight or feedback),
-  @-mentions, and Send feedback in the Help (?) menu (on a phone, in the avatar menu). Keys are ignored while
-  typing in a text field, with Ctrl, Cmd or Alt, and while a dialog is open. The focused message has a
+  box, and where the page has none opens the palette; `g r` the run (the project's runs elsewhere), `g s` and
+  `g i` search and interventions (filtered to the run on run and sample pages), `?` an overlay listing every
+  key (also the account menu's Keyboard shortcuts, `openShortcutHelp()`), which ends with three short hints:
+  typing (Ctrl+Enter, Cmd+Enter, saves a comment, a highlight or feedback), @-mentions, and Send feedback in
+  the account menu (on a phone, in Menu). Keys are ignored while typing in a text field, with Ctrl, Cmd or
+  Alt, and while a dialog is open. The focused message has a
   visible outline. On a shared page only the reading keys work (`SHARED_ACTIONS`: `j`, `k`, `n`, `p`, `[`,
   `]`, the range keys, `y`, the tab keys, `c` for a thread with comments, and `?`, whose overlay lists only
   them and no feedback hint).
@@ -3673,9 +3675,9 @@ documents the tokens, the kit, how to use them and the checks.
   with row actions and stacked rows under 720px, and a table in a flush panel runs edge to edge; tab strips
   that scroll sideways show a fade or a shade at the cut-off edge; every dialog is radius 10 over the scrim and
   a bottom sheet under 720px, with no keyboard hint on touch screens (an error or a status in the footer stays,
-  as an alert or a status); opening a menu (the "⋯" button, Help, the avatar menu) moves focus to its first
+  as an alert or a status); opening a menu (the "⋯" button, the account menu) moves focus to its first
   item, its button says it opens a menu, and ArrowDown or ArrowUp on the button opens it; choosing an item that
-  opens nothing gives focus back to the button; a menu can hold a radio group (the avatar menu's Theme),
+  opens nothing gives focus back to the button; a menu can hold a radio group (the account menu's Theme),
   reached by the arrow keys; the filter bar becomes a "Filters (n)" button and a sheet under 720px. A page that
   is only an empty state (a not-found or gone page) titles it as its `h1`; every disclosure uses one chevron
   that turns when open.
