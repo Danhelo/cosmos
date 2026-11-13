@@ -731,7 +731,8 @@ without saving.
   | `more` | how many more such variants there are |
   | `claims` | `{total, answered_by_you}`: the study's claims, and those the caller has a `claim_reviews` row for |
   | `marks` | `[bool]` in claim `idx` order: answered by the caller |
-  | `seen` | spec 17's `studies.has_seen(db, user_id, study)`: the caller has answered every claim blind or pressed a reveal. 14-A writes the line as "every claim answered by the caller" (false with no claims); 17-A replaces that one line with the call |
+  | `seen` | spec 17's `studies.has_seen(db, user_id, study)`: the conclusions show to the caller (no blind review open, RULINGS "Sixth round"; `blind` beside it). 14-A writes the line as "every claim answered by the caller" (false with no claims); 17-A replaces that one line with the call |
+  | `blind` | spec 17's blind review of the caller: `none` (never started), `open` (started, not seen), `closed` (started and seen) |
   | `has_writeup` | `reports.service.has_writeup` (spec 16); 14-A writes `False`, 16-D replaces that one line |
   | `new` | `created_at > since` |
 

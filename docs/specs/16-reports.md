@@ -32,7 +32,7 @@ What an L2 audit makes reaches cosmos whole and reads as a page, not as a downlo
 For the person: "Read the write-up" on Home opens the auditor's own words, with every number one step from the
 runs behind it and any disagreement with the logs right beside the sentence. Nothing cosmos adds is a
 sentence: margin notes are fixed labels and counted facts (principle 1). Nothing here shows the auditor's
-conclusions before the person has seen the study: every way into an audit's reports goes through spec 17's
+conclusions to a person reviewing the study blind: every way into an audit's reports goes through spec 17's
 veil, and the server sends nothing veiled (§2.8).
 
 ## 2. What you see
@@ -87,7 +87,7 @@ and other JSON are never reports (they stay in the run's Files tab).
 "The auditor" names the author of an audit run's files, as spec 17 does; "uploaded" names the person who
 uploaded the run, who is not necessarily the author.
 
-**Veiled items.** For a member who has not seen the study (spec 17's rule, §2.8), the items of the study's
+**Veiled items.** For a member reviewing the study blind (spec 17's rule, §2.8), the items of the study's
 audit runs (the current one or an earlier one) and the pages on the study show kind, title and author only, wherever the shelf is (Home,
 the study, the audit run's page, a rail): the write-up's label is `by the auditor · text` (no figure or table
 counts), every image's thumbnail is the figure glyph (never the image), and no thread count shows. The server
@@ -408,8 +408,8 @@ veil. Its title is the view's `h1` (`.serif` `--text-32`).
 - **Delete.** In the page view's overflow, for project admins: `Delete page`, through `ConfirmDialog` with the
   title `Delete page`, the consequence `The page leaves the shelf. Its threads stay readable.` and confirm
   `Delete`.
-- **The page view's states.** Loading: the byline row and four still paragraph shapes. Not seen yet (a page on
-  a study): the veil of §2.3 with `Show the page`; `Edit` is absent until then. Error: `Callout` danger
+- **The page view's states.** Loading: the byline row and four still paragraph shapes. Veiled (a page on
+  a study its viewer reviews blind): the veil of §2.3 with `Show the page`; `Edit` is absent until then. Error: `Callout` danger
   with `Retry`. Deleted: the kit's `EmptyState` with spec 19's `away` drawing and `This page was deleted`, and a
   link to its study or run (`Open {name}`); a thread named in the URL (`#b-{anchor}`) still shows in the rail.
   Unknown or not yours: the app's not-found page.
