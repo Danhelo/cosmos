@@ -168,8 +168,9 @@ run-level comment as the system ("New run ready. @triage please check it.") whic
 
 - Agents only read what their project allows and only write comments, highlights and their own pages. No tool can change runs,
   settings, members or tokens. Spec 16's five report tools follow it: `list_reports`, `get_report` and
-  `get_writeup` are read tools, and `add_page` and `update_page` (`cosmos:comment`) write pages, `update_page`
-  only a page the agent wrote and marked `destructiveHint: true`, since it replaces the title or body.
+  `get_writeup` are read tools; `add_page` and `update_page` (`cosmos:comment`) write pages. An agent's
+  `update_page` edits only a page it wrote, and the tool is marked `destructiveHint: true`, since it replaces
+  the title or body.
 - Every agent reply is secret-scanned before it is stored; a hit fails the mention with "reply refused: it
   looked like it contained a secret (pattern <name>)".
 - Transcripts may contain instructions aimed at the reading agent (auditor scenarios do this on purpose). The

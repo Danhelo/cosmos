@@ -1110,8 +1110,8 @@ beside `tools`):
 whichever comes first, and set `next` to the next block's index (null at the end), so a result never reaches
 `MAX_RESULT_CHARS` (`registry.py:33`) and is never cut silently. `add_page` is `readOnlyHint: false,
 destructiveHint: false`; `update_page` is `destructiveHint: true` (the old title and body are gone, so a client
-asks first). Spec 05's safety rule "agents only write
-comments and highlights" becomes "comments, highlights and their own pages" (§6.5).
+asks first). Spec 05's safety rule "agents only write comments and highlights" becomes "comments, highlights
+and their own pages" (§6.5).
 
 ### 4.9 Project setting, CLI, configuration
 

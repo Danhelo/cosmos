@@ -247,8 +247,8 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
     its share links are revoked and a CI run's check run says it was deleted. It is gone from every list, page,
     search, share link and MCP tool; project admins still see it (`?deleted=true` and its run page), restore it
     with `POST /api/runs/{slug}/restore` once its owner has decided, and `cosmos compact` purges it 30 days after
-    otherwise. cosmos keeps no audit trail of runs, so the command's output is the record of why. Without
-    `--quarantine` a hit, a path's included, is only reported.
+    otherwise. cosmos keeps no audit trail of runs, so the command's output is the record of why. A path's
+    hit counts as a file's: `--quarantine` hides its run, and without it the hit is only reported.
   - A Markdown blob that hits also loses its `report_docs` rows, and the block threads on documents computed
     from it lose the heading and excerpt they copied ("Redesign: Reports", "Uploads").
   - Exit 1 when anything hit or could not be read, else 0; an unknown project or run is `error: ... not found`
@@ -1213,8 +1213,8 @@ check, with the read scope) `readOnlyHint: false, destructiveHint: false, idempo
 `cursor` and return `next_cursor` (null on the last page). A result stays under 25,000 characters: long message
 bodies and tool output are cut (`truncated: true`) and lists shrink to fit (saying so). An error (unknown id,
 missing scope, bad argument) is a tool result with `isError: true`, not a protocol error. `tools/list` leaves
-out the tools the connection has no scope for (`post_comment`, `add_highlight`, `add_page` and `update_page`
-without `cosmos:comment`); calling one anyway says which scope to allow. The registry (`cosmos.mcp.registry`:
+out the tools the connection has no scope for (`post_comment`, `add_highlight`, `tag`, `untag`, `add_page` and
+`update_page` without `cosmos:comment`); calling one anyway says which scope to allow. The registry (`cosmos.mcp.registry`:
 `TOOLS`, `tool()`, `call_tool(ctx, name, arguments)`, `ToolContext`) is importable without MCP, for spec 05's
 agents. Cursors are not signed: one whose offsets are not integers from 0 to 2³¹−1 is "invalid cursor", and so
 are ids, seqs, PR numbers and offsets beyond that range in arguments ("invalid arguments", or "not found"). A
@@ -4012,8 +4012,8 @@ is `exp-<n>` and whose value looks like a run slug.
   on delete cascade)` primary key, `revealed_at` (default now) and `via` text (`answered`: the member's answer
   completed every claim, written in the same transaction; `chose`: a Show button; `no_claims`: the study was
   seen only because it has no claims; an open set, no enum, so a later feature records its own cause without a
-  migration), index on `user_id`. A refresh that adds claims never
-  makes a revealed study unseen again. Who revealed what, and why, is in no response but the member's own.
+  migration), index on `user_id`. A refresh that adds claims never makes a revealed study unseen again. Who
+  revealed what, and why, is in no response but the member's own.
 
 ### HTTP API
 
