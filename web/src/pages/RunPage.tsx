@@ -216,14 +216,16 @@ function DetailsTags({ run, tags }: { run: RunDetail; tags: Parameters<typeof Ta
 
 /** Runs `open` once the shell's panel has decided how this page starts (open or closed, on which tab): it decides
  * when the page's registration and its project are both known, after this page's effects, and would undo an
- * openPanel made before it. */
-function afterPanelDecides(open: () => void) {
+ * openPanel made before it. Returns a cancel, for a page that unmounts first. */
+function afterPanelDecides(open: () => void): () => void {
   let frames = 0;
+  let frame = 0;
   const wait = () => {
     if (pageRegistered()) open();
-    else if (frames++ < 300) window.requestAnimationFrame(wait);
+    else if (frames++ < 300) frame = window.requestAnimationFrame(wait);
   };
-  window.requestAnimationFrame(wait);
+  frame = window.requestAnimationFrame(wait);
+  return () => window.cancelAnimationFrame(frame);
 }
 
 /** After the run has loaded, once: `#health` scrolls to Needs a look, `#run-warnings` and a finding past the
@@ -231,6 +233,8 @@ function afterPanelDecides(open: () => void) {
 function useRunHash(run: RunDetail, findings: "open" | "wait" | "veiled") {
   const share = useShare();
   const done = useRef(false);
+  const cancel = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancel.current?.(), []);
   useEffect(() => {
     if (done.current || findings === "wait") return;
     done.current = true;
@@ -241,7 +245,7 @@ function useRunHash(run: RunDetail, findings: "open" | "wait" | "veiled") {
     }
     if (hash === "run-warnings") {
       if (share) revealDisclosure("run-warnings");
-      else afterPanelDecides(() => openPanel("details", "run-warnings"));
+      else cancel.current = afterPanelDecides(() => openPanel("details", "run-warnings"));
       return;
     }
     const finding = /^finding-(\d+)$/.exec(hash);
@@ -261,7 +265,7 @@ function useRunHash(run: RunDetail, findings: "open" | "wait" | "veiled") {
       if (el) el.scrollIntoView({ block: "start" });
       else if (tries++ < 30) window.requestAnimationFrame(seek);
     };
-    afterPanelDecides(() => {
+    cancel.current = afterPanelDecides(() => {
       openPanel("details", "run-findings");
       window.requestAnimationFrame(seek);
     });

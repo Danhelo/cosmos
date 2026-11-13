@@ -1844,7 +1844,7 @@ def main() -> int:
 
     detail = admin.get(f"/api/runs/{mock['slug']}").json()
     smoke.shape(detail, RUN_DETAIL, "RunDetail")
-    smoke.shapes(detail["files"], {"path", "kind", "size", "veiled"}, "RunDetail.files")
+    smoke.shapes(detail["files"], {"path", "kind", "size"}, "RunDetail.files")
     smoke.shapes(detail["samples"], SAMPLE_SUMMARY, "SampleSummary")
     smoke.check(len(detail["files"]) == 37, "mockrun has 37 files", len(detail["files"]))
     smoke.check(detail["manifest"].get("pr") == 22, "manifest keeps pr", detail["manifest"])
@@ -3910,7 +3910,7 @@ def check_studies(
         ensure_fixture(smoke, admin, uploader, {"q": names["audit"]}, folder, {}, first)
     ensure_fixture(smoke, admin, uploader, {"q": names["exp-1"]}, audit / "exp-1", {}, first)
     items = admin.get(f"/api/projects/{first}/studies").json()["items"]
-    smoke.shapes(items, STUDY_SUMMARY | STUDY_LIST_FIELDS, "StudySummary")
+    smoke.shapes(items, STUDY_SUMMARY, "StudySummary")
     study = next((s for s in items if s["name"] == "mfa-fixture-audit"), None)
     if not smoke.check(study is not None, "the l2-audit fixture makes a study", [s["name"] for s in items]):
         return

@@ -866,17 +866,19 @@ async function audit(page, root = "body") {
       }
       // the health marks (spec 18: the stars of the grid, the level stars, the runs list's strips) draw their shape in
       // currentColor, so their ink is their colour, against the tile or row behind them
-      const graphics = ".health-icon, .toast-icon, .star-mark, .level-star, .strip-star, .status-dot, .chip-dot, .chip-agent-dot, .dot, .lanes-bar, .lanes-post";
+      const graphics = ".health-icon, .toast-icon, .health-seg, .star-mark, .level-star, .strip-star, .status-dot, .chip-dot, .chip-agent-dot, .dot, .lanes-bar, .lanes-post";
       for (const el of scope.querySelectorAll(graphics)) {
         if (!visible(el) || opacity(el) < 0.05) continue;
         const style = getComputedStyle(el);
         const icon = el.matches(".health-icon, .toast-icon");
         const star = el.matches(".star-mark, .level-star, .strip-star");
         const ink = parse(icon || star ? style.color : style.backgroundColor);
-        const around = behind(el, icon);
+        // a bar's segments fill its track, so they are seen against what is around the bar (the kit's HealthBar)
+        const seg = el.matches(".health-seg");
+        const around = seg ? behind(el.parentElement, false) : behind(el, icon);
         if (!ink || !around || ink.a === 0) continue;
         const value = ratio(over(ink, around), around);
-        if (value + 0.005 < 3) fail("graphic", el, value, 3, "", [inkOf(el, icon || star ? "color" : "background-color"), ...opacityOf(el), backdropOf(el, icon)]);
+        if (value + 0.005 < 3) fail("graphic", el, value, 3, "", [inkOf(el, icon || star ? "color" : "background-color"), ...opacityOf(el), seg ? backdropOf(el.parentElement, false) : backdropOf(el, icon)]);
       }
       return out;
     },

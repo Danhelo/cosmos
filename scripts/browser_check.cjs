@@ -1632,7 +1632,7 @@ async function highlightFlow(page, ids, timings, name) {
   const block = page.locator(".threads-tab #sample-highlights");
   const inNotes = async (look) => {
     await openPanelTab(page, "Threads");
-    await block.locator(".sample-highlights-head h3#sample-highlights-heading").waitFor({ timeout: 10000 });
+    await block.locator(".sample-highlights-head h3#sample-highlights-heading", { hasText: /^Highlights here$/ }).waitFor({ timeout: 10000 });
     if (await page.locator("#side-panel-details #sample-highlights, .details-sample #sample-highlights").count()) throw new Error("Highlights here is in Details");
     await look();
     if (wide) return;

@@ -667,9 +667,6 @@ async function titleEdge(page, cfg, ctx) {
   if (edges.size > 2) throw new Error(`page titles start at ${edges.size} x positions in main: ${JSON.stringify(Object.fromEntries(edges))}`);
 }
 
-// 768 and 1024 (a tablet, a small laptop window; desktop configurations only), spec 14 §2.2: the rail is 56px and
-// `main` starts at its edge; the rail's toggle opens the wide sidebar over the page, Esc closes it and focus goes
-// back to the toggle; no sideways scroll, and `/` opens the palette.
 /** The mock build's `mock` badge (spec 14's MockBadge): in the sidebar, in the rail at tablet widths and in the
  * phone bar, on screen; a stack shows none. */
 async function mockBadge(page, cfg, ctx) {
@@ -687,6 +684,9 @@ async function mockBadge(page, cfg, ctx) {
   }
 }
 
+// 768 and 1024 (a tablet, a small laptop window; desktop configurations only), spec 14 §2.2: the rail is 56px and
+// `main` starts at its edge; the rail's toggle opens the wide sidebar over the page, Esc closes it and focus goes
+// back to the toggle; no sideways scroll, and `/` opens the palette.
 async function tabletRail(page, cfg, ctx) {
   const saved = page.viewportSize();
   const p = `/p/${ctx.ids.project}`;
