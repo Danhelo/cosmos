@@ -40,6 +40,16 @@ export interface ShareButtonProps {
   className?: string;
 }
 
+/** The Share button's place while the project that decides it loads: the same button, out of sight and out of
+ * the Tab order, so the header does not reflow when it lands. */
+export function ShareButtonHeld({ label = "Share", className = "" }: { label?: string; className?: string }) {
+  return (
+    <Button size="sm" className={cx("button-held", className)} tabIndex={-1} aria-hidden="true">
+      {label}
+    </Button>
+  );
+}
+
 /**
  * "Share": a dialog that creates a read-only link to a run, sample, branch or range for people without an
  * account, and lists the target's live links. Uploaders and admins of a project with sharing on see it;
@@ -52,7 +62,8 @@ export function ShareButton({ project, targetType, targetId, rangeOf, range, pla
   const [open, setOpen] = useState(false);
   const detail = loaded.data;
   const mode = detail ? shareButtonMode(detail.role, detail.settings.sharing, share !== null) : null;
-  if (!detail || mode === null) return null;
+  if (!detail) return loaded.error ? null : <ShareButtonHeld label={label} className={className} />;
+  if (mode === null) return null;
   return (
     <>
       <Button size="sm" className={cx("share-button", className)} aria-haspopup="dialog" onClick={() => setOpen(true)} title={mode === "create" ? "Create a read-only link for people without an account" : "Sharing is off in this project"}>

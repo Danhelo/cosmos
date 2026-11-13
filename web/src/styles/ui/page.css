@@ -416,6 +416,11 @@
 .facet-section {
   min-width: 0;
 }
+/* rows of 30px, 1px apart, as the list's buttons */
+.facet-skeleton {
+  gap: calc(var(--s-16) + 1px);
+  padding: var(--s-8);
+}
 .facet-section > .side-heading ~ .side-heading {
   margin-top: var(--s-16);
 }

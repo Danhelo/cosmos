@@ -371,6 +371,10 @@
   font-weight: 600;
 }
 @media (max-width: 720px) {
+  /* the baseline's runs make the select wider than a phone as they land: it takes its own line from the start */
+  .baseline-picker select {
+    flex-basis: 100%;
+  }
   .versus {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--s-6);

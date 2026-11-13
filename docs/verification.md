@@ -63,12 +63,15 @@ configurations, `motion.cjs` 30 of them. The whole `scripts/browser_check.cjs` a
 flows and every module, in four configurations) takes more than 50 minutes; while working on one area, run the
 module that checks it, one configuration at a time.
 
-`motion.cjs` also prints, without gating it, the layout shift from a page's placeholder to its content. Over
-0.02 (the bar of spec 19 §10.2) at dark-1280: `connect-agent` 0.105, `admin-feedback-report` 0.08,
-`admin-projects` 0.051, `transcript-rollback` and `admin-feedback` 0.049, `run-rollback` and
-`run-rollback-ops` 0.04, `interventions` 0.031, `search-events` 0.03, `thread-agent` 0.029, `guide` and
-`connect-agent-mcp-off` 0.027, `study-brief` 0.026, `project-agents` 0.023 and `project-agent` 0.021: those
-pages' placeholders are not yet shaped like what replaces them.
+`motion.cjs` gates the layout shift from a page's placeholder to its content at 0.02 (the bar of spec 19 §10.2)
+in all four configurations, and prints it per page. Before the placeholders were shaped like what replaces them
+(header rows, column grid, reserved heights, the kit's Skeleton in the shape of the rows), fifteen pages were
+over it at dark-1280 (`connect-agent` 0.105, `run-ask` 0.056, `home` 0.055, `admin-projects` and
+`admin-feedback-report` 0.052 the most) and eleven or twelve at 390 (`run-threads` 0.221, `admin-projects` 0.197,
+`project-agent` 0.113 the most). Four are left over it, each in `SHIFT_ALLOWED` with its configurations, number
+and reason: `connect-agent-mcp-off` 0.082 at 1280 (whether MCP is on is known only from `/api/me`),
+`sample-l2` 0.072 and `transcript-inspect` 0.038 at 390 (the crumbs hold two lines until the run's name lands,
+and these names fit on one), and `run-results` 0.049 at 390 (the judge's audit line arrives on its own request).
 
 ## v2: Secret rescan
 
@@ -1002,9 +1005,11 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   `animationstart` and `transitionrun` events in Chromium; the view transition of a theme switch is checked as
   one call of `startViewTransition`, not as pixels. Reduced motion is Playwright's emulation of the media
   query, not a system setting.
-- Night sky redesign (v2): fifteen pages shift by more than 0.02 when their content replaces the placeholder
-  (listed in [v2: Night sky redesign](#v2-night-sky-redesign)); spec 19 asks each page's skeleton to keep it
-  under 0.02, and the check reports it without gating it.
+- Night sky redesign (v2): `motion.cjs` gates the placeholder-to-content layout shift at 0.02; four pages are
+  allowed over it in `SHIFT_ALLOWED` (listed in [v2: Night sky redesign](#v2-night-sky-redesign)), because what
+  decides their space arrives after the placeholder: `connect-agent-mcp-off` at 1280, `sample-l2`,
+  `transcript-inspect` and `run-results` at 390. The 390 numbers come from Playwright's touch emulation, whose
+  input flag on shifts is erratic.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.

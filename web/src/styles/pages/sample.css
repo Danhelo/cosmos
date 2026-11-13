@@ -165,6 +165,10 @@
   .sample-head .crumbs {
     grid-column: 1 / -1;
   }
+  /* two lines of crumbs, the run's PR badge setting their height */
+  .sample-head-run-pending .crumbs {
+    min-height: calc(2 * var(--lh-12) + var(--s-4));
+  }
   .sample-head .page-header-title > .head-actions {
     grid-column: 1;
     grid-row: 2;

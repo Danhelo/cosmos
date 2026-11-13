@@ -130,6 +130,21 @@
   box-shadow: inset 0 0 0 1px var(--accent);
   background: var(--surface-selected);
 }
+/* while /api/me loads: the URL's panel and the apps' cards, at their heights */
+.connect-skeleton-url {
+  padding: 0;
+}
+.connect-skeleton-url .skeleton {
+  width: 100%;
+  height: 54px;
+  border-radius: var(--r-14);
+}
+.connect-skeleton-picker {
+  padding: 0;
+}
+.connect-skeleton-picker .skeleton {
+  height: 52px;
+}
 .client-name {
   font-weight: 600;
 }
@@ -329,6 +344,13 @@
   }
   .client-where {
     white-space: normal;
+  }
+  /* the URL wraps under its label, and the apps' places take two lines in some cards */
+  .connect-skeleton-url .skeleton {
+    height: 80px;
+  }
+  .connect-skeleton-picker .skeleton {
+    height: 60px;
   }
   .consent-page {
     padding-top: var(--s-12);

@@ -11,7 +11,7 @@ import { ShareButton } from "../components/ShareButton";
 import { openShortcutHelp, runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { PanelToggle } from "../components/SidePanel";
 import { ErrorBox, Loading } from "../components/States";
-import { AddTagDialog, TargetTags, useTags } from "../components/Tags";
+import { AddTagDialog, TagsPlaceholder, TargetTags, useTags } from "../components/Tags";
 import { Badge, buttonClass, Callout, cx, Icon, OverflowMenu, PageHeader, Skeleton, Tabs, tabId, useArrival, usePhone, useToast, type Crumb, type MenuEntry } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, usePageFacts, useReader, useShare } from "../hooks";
 import { adapterBadges, hasChannelPosts, isAudited, limitLabel } from "../lib/adapters";
@@ -104,20 +104,22 @@ export function SampleTags({ sample }: { sample: Pick<SampleDetail, "adapters" |
 
 /** The run a sample belongs to, and its samples in the run grid's reading order (the project's grid when it
  * sets one). Null on a shared page, unless the link shares the whole run. */
-function useRunOrder(slug: string | undefined): { run: RunDetail | null; order: SampleSummary[] } {
+function useRunOrder(slug: string | undefined): { run: RunDetail | null; order: SampleSummary[]; pending: boolean } {
   const reader = useReader();
   const share = useShare();
   // a link to one sample or branch reaches nothing else of the run: asking would only be refused
   const reachable = !share || share.info.target_type === "run";
   const state = useAsync(async () => {
-    if (!slug || !reachable) return null;
+    if (!slug || !reachable) return { slug, found: null };
     const run = await reader.run(slug).catch(() => null);
-    if (!run) return null;
+    if (!run) return { slug, found: null };
     // a shared page reads the project's grid from its link, as the shared run page does
     const grid = share ? share.info.project.grid : (await api.project(run.project).catch(() => null))?.settings.grid;
-    return { run, order: gridOrder(sampleGrid(run.samples, run.layout, grid, { factors: run.factors })) };
+    return { slug, found: { run, order: gridOrder(sampleGrid(run.samples, run.layout, grid, { factors: run.factors })) } };
   }, [slug, reader, share, reachable]);
-  return { run: state.data?.run ?? null, order: state.data?.order ?? [] };
+  const found = state.data?.found;
+  // pending until an answer for this slug is in (the last one stays while the next loads)
+  return { run: found?.run ?? null, order: found?.order ?? [], pending: Boolean(slug) && reachable && state.data?.slug !== slug };
 }
 
 /** A sample's link that keeps the triage queue it was opened in (`?queue=health:<level>`). */
@@ -304,7 +306,7 @@ function BranchShare({ project, sample, branch, onDone }: { project: ProjectDeta
 /** The ⋯ menu's and the palette's dialogs. */
 type Opened = "compare" | "reproduce" | "tag" | "branch-share" | null;
 
-function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDetail | null; order: SampleSummary[] }) {
+function SampleHeader({ sample, run, order, runPending = false }: { sample: SampleDetail; run: RunDetail | null; order: SampleSummary[]; /** The run is still loading. */ runPending?: boolean }) {
   useEnterProject(sample.project);
   usePageFacts(sample.run_slug, sample.project);
   const share = useShare();
@@ -430,7 +432,8 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
     <>
       <TriageBar sample={sample} order={order} />
       <PageHeader
-        className={share ? "sample-head sample-head-shared" : "sample-head"}
+        // until the run lands the crumbs hold its slug alone; on phones its name and the sample's place take two lines
+        className={share ? "sample-head sample-head-shared" : cx("sample-head", runPending && "sample-head-run-pending")}
         crumbs={crumbs.length ? crumbs : undefined}
         title={
           <span className="sample-title">
@@ -500,6 +503,13 @@ function SampleTabs({ tab, sample, oneBranch }: { tab: Tab; sample: SampleDetail
 function SampleOwnTags({ sample, project }: { sample: SampleDetail; project: string }) {
   const tags = useTags({ target_type: "sample", target_id: String(sample.id) });
   const vocabulary = useProjectTags(project);
+  // the sample says whether it carries tags, so their row is held while they load
+  if (!tags.data && !tags.error && sample.tags?.length)
+    return (
+      <div className="sample-tags sample-own-tags">
+        <TagsPlaceholder />
+      </div>
+    );
   if (!tags.data?.length) return null;
   return (
     <div className="sample-tags sample-own-tags">
@@ -551,7 +561,7 @@ export function SamplePage() {
   const share = useShare();
   const oneBranch = share?.info.target_type === "branch";
   const sample = useAsync(() => reader.sample(id), [id, reader]);
-  const { run, order } = useRunOrder(sample.data?.run_slug);
+  const { run, order, pending: runPending } = useRunOrder(sample.data?.run_slug);
   const me = useMe();
   const data = sample.data;
   // the one title format (lib/shell.ts documentTitle, as api/previews.py titles the link):
@@ -610,7 +620,7 @@ export function SamplePage() {
         <div className={cx("sample-body", arrive)}>
           <RailContext.Provider value={rail}>
             <SampleBarSlot.Provider value={slot}>
-              <SampleHeader sample={data} run={run} order={order} />
+              <SampleHeader sample={data} run={run} order={order} runPending={runPending} />
               {data.error ? (
                 <Callout tone="danger" role="alert" title="This sample raised an error" className="error-box sample-error-box">
                   <p id="sample-error" className="mono small">

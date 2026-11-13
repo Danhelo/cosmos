@@ -8,10 +8,10 @@ import { RunStatusBadge } from "../../components/Badges";
 import { HealthBadge } from "../../components/Health";
 import { useProjectTags } from "../../components/Highlights";
 import { ScopedLink } from "../../components/ScopedLink";
-import { ShareButton } from "../../components/ShareButton";
+import { ShareButton, ShareButtonHeld } from "../../components/ShareButton";
 import { PanelToggle } from "../../components/SidePanel";
 import { ErrorBox } from "../../components/States";
-import { TargetTags } from "../../components/Tags";
+import { TagsPlaceholder, TargetTags } from "../../components/Tags";
 import { Callout, cx, OverflowMenu, PageHeader, usePhone, type MenuEntry } from "../../components/ui";
 import { useMe, useShare, type AsyncState } from "../../hooks";
 import { adapterBadges } from "../../lib/adapters";
@@ -212,7 +212,7 @@ export function RunBand({ run, project, overflow, pin, level, onLevel, audited, 
             </>
           }
           pin={share ? undefined : pin}
-          actions={!share && project && ready ? <ShareButton project={project} targetType="run" targetId={run.slug} /> : undefined}
+          actions={!share && ready ? project ? <ShareButton project={project} targetType="run" targetId={run.slug} /> : <ShareButtonHeld /> : undefined}
           overflow={!share && overflow.some((item) => item !== "separator") ? <OverflowMenu items={overflow} label="More run actions" /> : undefined}
           aside={share ? undefined : <PanelToggle />}
         />
@@ -221,6 +221,10 @@ export function RunBand({ run, project, overflow, pin, level, onLevel, audited, 
       {!share && tags?.length ? (
         <div className="run-tags">
           <TargetTags project={run.project} targetType="run" targetId={run.slug} tags={tags} vocabulary={vocabulary.data} label="this run" add={false} />
+        </div>
+      ) : !share && !tags && run.tags?.length ? (
+        <div className="run-tags">
+          <TagsPlaceholder />
         </div>
       ) : null}
       {meta.length ? (

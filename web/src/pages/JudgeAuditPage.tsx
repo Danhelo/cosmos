@@ -15,7 +15,7 @@ import { BrandMark } from "../components/BrandMark";
 import { ScopedLink } from "../components/ScopedLink";
 import { useShortcuts } from "../components/Shortcuts";
 import { Async, ErrorBox, Loading } from "../components/States";
-import { Badge, Button, ButtonLink, Callout, COLUMNS_QUERY, EmptyState, Kbd, OverflowMenu, PageHeader, Panel, useMediaQuery, usePhone } from "../components/ui";
+import { Badge, Button, ButtonLink, Callout, COLUMNS_QUERY, EmptyState, Kbd, OverflowMenu, PageHeader, Panel, Skeleton, useMediaQuery, usePhone } from "../components/ui";
 import { ReaderContext, useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { plural } from "../lib/format";
 import { auditLine, formatKappa, itemReady, LABELS, labelName } from "../lib/judgeAudits";
@@ -64,7 +64,7 @@ export function JudgeAuditPage() {
                 </span>,
                 data.created_by ? <span key="by">by {data.created_by}</span> : null,
               ]}
-              actions={<Start audit={data} next={next.data?.item?.position ?? null} />}
+              actions={next.data === undefined && !next.error ? <StartHeld audit={data} /> : <Start audit={data} next={next.data?.item?.position ?? null} />}
             />
             <Panel title="The question" className="audit-question-panel">
               <p className="audit-question">{data.question}</p>
@@ -84,12 +84,30 @@ export function JudgeAuditPage() {
               />
             ) : null}
             <Results audit={data} />
-            {reveal.data?.items.length ? <Reveal audit={data} reveal={reveal.data} /> : reveal.error ? <ErrorBox error={reveal.error} onRetry={reveal.reload} title="Couldn't load your labels." /> : null}
+            {reveal.data?.items.length ? (
+              <Reveal audit={data} reveal={reveal.data} />
+            ) : reveal.error ? (
+              <ErrorBox error={reveal.error} onRetry={reveal.reload} title="Couldn't load your labels." />
+            ) : reveal.data === undefined && data.labelled ? (
+              // the head row and one row per label, so the cells under them stay put
+              <Skeleton variant="table" rows={Math.min(data.labelled, 8) + 1} label="Loading your labels" />
+            ) : null}
             <Cells audit={data} />
           </>
         )}
       </Async>
     </div>
+  );
+}
+
+/** Start's place while the next item loads: the same button, out of sight and out of the Tab order. */
+function StartHeld({ audit }: { audit: JudgeAudit }) {
+  // every item labelled: there is no next one, so no button
+  if (audit.total && audit.labelled >= audit.total) return null;
+  return (
+    <Button size="sm" className="button-held" tabIndex={-1} aria-hidden="true">
+      {audit.labelled ? `Continue (${audit.total - audit.labelled} left)` : "Start labelling"}
+    </Button>
   );
 }
 

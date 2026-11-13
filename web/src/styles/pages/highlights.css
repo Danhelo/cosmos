@@ -465,6 +465,15 @@ mark.hl-mark {
   gap: var(--s-4);
   min-width: 0;
 }
+/* a chip's still shape while a target's tags load */
+.tags-skeleton {
+  padding: 0;
+}
+.tags-skeleton .skeleton {
+  width: 96px;
+  height: 20px;
+  border-radius: var(--r-full);
+}
 .tag-add > summary {
   gap: var(--s-2);
   height: 20px;
@@ -491,6 +500,9 @@ mark.hl-mark {
     height: var(--h-touch-sm);
     min-height: var(--h-touch-sm);
     padding: 0 var(--s-8);
+  }
+  .tags-skeleton .skeleton {
+    height: var(--h-touch-sm);
   }
   .tag-chip:has(.tag-remove) {
     height: var(--h-touch-sm);

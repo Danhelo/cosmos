@@ -54,6 +54,9 @@
   align-items: center;
   gap: var(--s-4) var(--s-6);
 }
+.results-judge-held {
+  visibility: hidden;
+}
 
 /* the blind frame's header: the brand mark, the item's progress and Stop, a hairline under it across the screen;
    its row's ends line up with the page's content under it (.page: --w-wide, centred, --s-20 at the sides) */

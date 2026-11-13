@@ -183,6 +183,12 @@
   visibility: hidden;
 }
 
+/* a button's place while what decides it loads (the Share button's project): held, not seen, so the header
+   does not reflow when it lands */
+.button-held {
+  visibility: hidden;
+}
+
 /* a button that reads as a link, inside running text */
 .link-button {
   padding: 0;

@@ -5,11 +5,11 @@ import { Feedback, useAction } from "../components/Forms";
 import { ProjectAvatar, RequestStatusBadge, UsageBar } from "../components/Projects";
 import { CountBadge } from "../components/Badges";
 import { Async } from "../components/States";
-import { Avatar, Badge, Button, ButtonLink, DisclosureIcon, EmptyState, PageHeader, useToast } from "../components/ui";
+import { Avatar, Badge, Button, ButtonLink, DisclosureIcon, EmptyState, PageHeader, Skeleton, useToast } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { formatDate, timeAgo } from "../lib/format";
 import { gbToBytes, isSiteAdmin, projectPath, slugProblem } from "../lib/projects";
-import { ADMIN_CRUMB } from "../lib/shell";
+import { ADMIN_CRUMB, adminAttention } from "../lib/shell";
 
 const NEVER = () => new Promise<never>(() => undefined);
 
@@ -190,6 +190,16 @@ function PendingRequest({ request, onDecided }: { request: ProjectRequest; onDec
   );
 }
 
+/** Still shapes of the waiting requests (`/api/me` counts them) and the decided line, while the requests load. */
+function RequestsLoading({ waiting }: { waiting: number }) {
+  return (
+    <div className="request-skeleton">
+      <Skeleton variant="card" rows={Math.min(waiting, 3)} label="Loading the requests" className="request-skeleton-cards" />
+      <Skeleton variant="text" rows={1} label="Loading the requests" className="request-skeleton-decided" />
+    </div>
+  );
+}
+
 function DecidedList({ items }: { items: ProjectRequest[] }) {
   if (!items.length) return null;
   return (
@@ -289,28 +299,32 @@ export function AdminProjectsPage() {
         <h2 id="requests-heading" className="form-section-title">
           Project requests {pending.length ? <CountBadge count={pending.length} needsAction /> : null}
         </h2>
-        <Async state={requests} rows={3}>
-          {({ decided: recent }) => (
-            <>
-              {pending.length ? (
-                <ul className="request-cards">
-                  {pending.map((r) => (
-                    <PendingRequest key={r.id} request={r} onDecided={decided} />
-                  ))}
-                </ul>
-              ) : (
-                <EmptyState drawing="clear" title="No requests waiting">
-                  {me?.project_creation === "open"
-                    ? "Projects are created without review on this server (COSMOS_PROJECT_CREATION=open)."
-                    : me?.project_creation === "admin"
-                      ? "Only site admins create projects on this server (COSMOS_PROJECT_CREATION=admin)."
-                      : "New requests appear here."}
-                </EmptyState>
-              )}
-              <DecidedList items={recent} />
-            </>
-          )}
-        </Async>
+        {requests.data === undefined && !requests.error && adminAttention(me).requests ? (
+          <RequestsLoading waiting={adminAttention(me).requests} />
+        ) : (
+          <Async state={requests} rows={3}>
+            {({ decided: recent }) => (
+              <>
+                {pending.length ? (
+                  <ul className="request-cards">
+                    {pending.map((r) => (
+                      <PendingRequest key={r.id} request={r} onDecided={decided} />
+                    ))}
+                  </ul>
+                ) : (
+                  <EmptyState drawing="clear" title="No requests waiting">
+                    {me?.project_creation === "open"
+                      ? "Projects are created without review on this server (COSMOS_PROJECT_CREATION=open)."
+                      : me?.project_creation === "admin"
+                        ? "Only site admins create projects on this server (COSMOS_PROJECT_CREATION=admin)."
+                        : "New requests appear here."}
+                  </EmptyState>
+                )}
+                <DecidedList items={recent} />
+              </>
+            )}
+          </Async>
+        )}
       </section>
       <section className="panel" aria-labelledby="projects-heading">
         <h2 id="projects-heading" className="form-section-title">

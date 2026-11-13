@@ -64,6 +64,16 @@ describe("panelDecides", () => {
     expect(panelDecides({ pathname: "/studies/s", registered: true }, "/studies/s", false)).toBe(false);
     expect(panelDecides({ pathname: "/studies/s", registered: true }, "/samples/1", true)).toBe(true);
   });
+  it("takes a page's registration while the scope waits for /api/me, and none outside a scope", () => {
+    const reg = registerPanel(run());
+    expect(currentRegistration()).toBeNull();
+    setPanelFallback(undefined, true);
+    expect(currentRegistration()?.kind).toBe("run");
+    expect(pageRegistered()).toBe(true);
+    setPanelFallback(undefined);
+    expect(currentRegistration()).toBeNull();
+    reg.remove();
+  });
   it("counts the project's default as no page registration", () => {
     setPanelFallback("p");
     expect(pageRegistered()).toBe(false);

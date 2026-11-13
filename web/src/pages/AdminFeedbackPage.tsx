@@ -335,7 +335,7 @@ export function AdminFeedbackPage() {
   ];
   return (
     <>
-      <PageHeader crumbs={[ADMIN_CRUMB, { label: "Feedback" }]} title="Feedback" meta={inbox.data ? [plural(inbox.data.total, "report")] : undefined} />
+      <PageHeader crumbs={[ADMIN_CRUMB, { label: "Feedback" }]} title="Feedback" meta={inbox.data ? [plural(inbox.data.total, "report")] : undefined} metaLoading={!inbox.data && !inbox.error} />
       {phone && !selected ? (
         <FilterBar
           label="Filter reports"

@@ -3,8 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { CopyButton } from "../components/CopyButton";
 import { McpStatus } from "../components/McpStatus";
 import { SnippetBlock } from "../components/Snippet";
-import { Loading } from "../components/States";
-import { PageHeader, Panel } from "../components/ui";
+import { PageHeader, Panel, Skeleton } from "../components/ui";
 import { useDocumentTitle, useMe } from "../hooks";
 import { clientGuides, isClientId, mcpUrl, type Step } from "../lib/connect";
 import { ACCOUNT_CRUMB } from "../lib/shell";
@@ -56,7 +55,12 @@ export function ConnectAgentPage() {
       <McpStatus me={me} />
       {/* the URL and the steps only once /api/me says MCP is on: with it off they would not work */}
       {!me ? (
-        <Loading rows={6} />
+        <>
+          {/* the URL, the eight apps and the open guide, at their heights */}
+          <Skeleton variant="text" rows={1} className="connect-skeleton-url" />
+          <Skeleton variant="card" rows={guides.length} className="client-picker connect-skeleton-picker" />
+          <Skeleton variant="rows" rows={10} />
+        </>
       ) : me.mcp === false ? null : (
         <>
           <section className="panel connect-url" aria-labelledby="mcp-url-label">

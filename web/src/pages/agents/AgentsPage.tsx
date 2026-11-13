@@ -204,6 +204,7 @@ function AgentsOf({ project }: { project: string }) {
       <PageHeader
         title="Agents"
         meta={items?.length ? [plural(on.length, "agent"), working ? `${working} working` : null] : undefined}
+        metaLoading={!items && !agents.error}
         aside={<PanelToggle />}
       />
       <p className="agents-lead muted">Mention an agent with @ in any thread, or ask one in the side panel (<Kbd>{chord("J")}</Kbd>).</p>

@@ -201,6 +201,9 @@ a.chip:hover {
   color: var(--fg-muted);
   font-variant-numeric: tabular-nums;
 }
+.filter-chip-count-held {
+  visibility: hidden;
+}
 .filter-chip-active .filter-chip-count {
   color: inherit;
 }

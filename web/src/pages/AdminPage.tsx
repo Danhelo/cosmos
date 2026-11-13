@@ -216,6 +216,7 @@ export function AdminUsersPage() {
         crumbs={[ADMIN_CRUMB, { label: "Users" }]}
         title="Users"
         meta={users.data ? [plural(users.data.items.length, "person", "people") + " signed in so far"] : undefined}
+        metaLoading={!users.data && !users.error}
       />
       <Panel flush aria-label="Users" className="admin-users">
         <Async state={users} rows={4}>

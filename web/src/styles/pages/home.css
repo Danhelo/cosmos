@@ -387,6 +387,22 @@
     padding-bottom: var(--s-12);
     border-bottom: 1px solid var(--border);
   }
+  /* while the agents load: the head's line and three rows of 52px */
+  .home-agents-skeleton-head {
+    justify-content: center;
+    height: 21px;
+    padding: 0;
+  }
+  .home-agents-skeleton-head .skeleton {
+    width: 64px;
+  }
+  .home-agents-skeleton-rows {
+    padding: var(--s-6) 0;
+  }
+  .home-agents-skeleton-rows .skeleton {
+    height: 40px;
+    border-radius: var(--r-6);
+  }
   .home-agents-head {
     display: flex;
     align-items: baseline;

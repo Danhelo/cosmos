@@ -8,6 +8,8 @@ export type FilterChipProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "chi
   active?: boolean;
   /** A count after the label, in tabular figures. */
   count?: number;
+  /** While the count loads: the width of this many figures, held empty, so the chip does not grow when it lands. */
+  countHeld?: number;
   /** A tag colour's dot before the label. */
   dot?: TagColor;
   /** Adds a × that removes the filter (with its own 24px hit area). */
@@ -18,12 +20,18 @@ export type FilterChipProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "chi
 };
 
 /** A pill that toggles one filter value (or shows an active filter that can be removed). */
-export function FilterChip({ active = false, count, dot, onRemove, removeLabel, className, children, type = "button", ...rest }: FilterChipProps) {
+export function FilterChip({ active = false, count, countHeld, dot, onRemove, removeLabel, className, children, type = "button", ...rest }: FilterChipProps) {
   const chip = (
     <button type={type} className={cx("chip", "filter-chip", active && "filter-chip-active", className)} aria-pressed={onRemove ? undefined : active} {...rest}>
       {dot ? <span className={cx("chip-dot", `tag-dot-${dot}`)} aria-hidden="true" /> : null}
       <span className="filter-chip-label">{children}</span>
-      {count !== undefined ? <span className="filter-chip-count num">{count}</span> : null}
+      {count !== undefined ? (
+        <span className="filter-chip-count num">{count}</span>
+      ) : countHeld ? (
+        <span className="filter-chip-count num filter-chip-count-held" aria-hidden="true">
+          {"0".repeat(countHeld)}
+        </span>
+      ) : null}
     </button>
   );
   if (!onRemove) return chip;
