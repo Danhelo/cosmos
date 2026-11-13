@@ -1312,6 +1312,7 @@ uv run cosmos upload tests/fixtures/rollback --pr 21 --sha 6560a1f --url http://
 # (on a stack with more than one project, add --project default to both uploads)
 # smoke_stack.py uploads the inspect and swarm fixtures into the same project when they are missing
 uv run python scripts/smoke_stack.py --url http://localhost:8000
+# it can be rerun against the same stack: checked four times on one stack, 274 events on a run's thread stream
 uv run python scripts/mcp_oauth_check.py --url http://localhost:8000
 uv run python scripts/agent_bridge_check.py --url http://localhost:8000   # runs `cosmos agent run` locally
 
