@@ -814,12 +814,11 @@ Changed:
   (`--toast-lift`).
 - **Document titles** name the page, then its crumbs from the nearest to the farthest (leaving out "Runs" and
   a PR), then "cosmos": `Members · Settings · default · cosmos`, `<run> · <project> · cosmos`, `Compare runs ·
-  <run> · <project> · cosmos`, `Search: <q> · <project> · cosmos`, `<project> · cosmos` (Home), `Runs · <project> · cosmos`, `Studies ·
-  <project> · cosmos`, `API tokens ·
-  Settings · cosmos`, `Connect an app · Connected apps · Settings · cosmos`, `Users · Site admin · cosmos`,
-  `Feedback #<id> · Site admin · cosmos`, `Getting started · Guide · cosmos`, `Connect an agent · Guide ·
-  cosmos`, and `GitHub App · Site admin · cosmos` for a site admin (`GitHub App
-  · cosmos` for others). The reading pages follow the same format: `<scenario> / <condition> / epoch <n> ·
+  <run> · <project> · cosmos`, `Search: <q> · <project> · cosmos`, `<project> · cosmos` (Home), `Runs ·
+  <project> · cosmos`, `Studies · <project> · cosmos`, `API tokens · Settings · cosmos`, `Connect an app ·
+  Connected apps · Settings · cosmos`, `Users · Site admin · cosmos`, `Feedback #<id> · Site admin · cosmos`,
+  `Getting started · Guide · cosmos`, `Connect an agent · Guide · cosmos`, and `GitHub App · Site admin ·
+  cosmos` for a site admin (`GitHub App · cosmos` for others). The reading pages follow the same format: `<scenario> / <condition> / epoch <n> ·
   <run> · <project> · cosmos` on a sample (a shared page names the run only when the link shares it), and
   `<sample A> vs <sample B> · <project> · cosmos` on `/compare` (`Compare transcripts · cosmos` until two
   samples are given). Link previews for a signed-in browser use the same titles ("v2: Reading tools › Link

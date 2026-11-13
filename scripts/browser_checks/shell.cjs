@@ -202,7 +202,7 @@ async function missing(page, cfg, ctx) {
 // Menu sheet.
 async function menus(page, cfg, ctx) {
   await open(page, ctx, `/p/${ctx.ids.project}`);
-  const phone = cfg.viewport.width < 720;
+  const phone = cfg.viewport.width <= 720;
   const root = phone ? "header.topbar-phone" : "nav.app-nav";
   if (await page.locator(".help-menu").count()) throw new Error("the shell still has the Help menu");
   for (const [what, summary, panel, up] of [

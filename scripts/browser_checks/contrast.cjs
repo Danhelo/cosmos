@@ -126,14 +126,15 @@ const PAGES = [
 const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer", "highlights-proposals", "highlights-not-right", "judge-audit", "judge-audit-item", "study-seen", "study-review-quote", "study-review-frame", "study-review-results", "study-review-many"]);
 for (const label of ["writeup", "report-image", "report-frame", "page", "page-editor"]) MOCK_ONLY.add(label);
 
-// Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
-// label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
-// key; wait: a selector), `root` limits the audit to it (a modal dialog makes the page behind it inert, so
-// only the dialog is read). `only` keeps it to one width. A part that does not open is a problem.
 // Opens (PANEL_OPEN) or closes (PANEL_SHUT) the side panel with the page header's toggle, whichever way it starts.
 const panelTo = (open) => `(() => { const b = document.querySelector('main .panel-toggle'); if (b && b.getAttribute('aria-expanded') === '${!open}') b.click(); })()`;
 const PANEL_OPEN = panelTo(true);
 const PANEL_SHUT = panelTo(false);
+
+// Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
+// label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
+// key; wait: a selector), `root` limits the audit to it (a modal dialog makes the page behind it inert, so
+// only the dialog is read). `only` keeps it to one width. A part that does not open is a problem.
 const OPENED = [
   { from: "project-agent-off", label: "project-agent-off-open", steps: [{ click: ".agent-page summary:has-text('Switch on')" }, { wait: ".agent-page .agent-switch" }] },
   { from: "thread-agent", label: "thread-agent-trace", steps: [{ click: ".agent-turn .trace-toggle" }, { wait: ".agent-turn .trace-step" }] },

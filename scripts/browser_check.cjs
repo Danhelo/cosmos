@@ -677,7 +677,7 @@ function pages(ids) {
     ["project-members", `${p}/settings/members`, "section[aria-labelledby=members-heading] table tbody tr"],
     ["project-storage", `${p}/settings/storage`, "section[aria-labelledby=storage-heading]"],
     ["project-health", `${p}/settings/health`, "section[aria-labelledby=flags-heading] table tbody tr"],
-    ["runs-dirty", `${p}/runs?health=dirty`,"table.table tbody tr [data-level=dirty]:visible"],
+    ["runs-dirty", `${p}/runs?health=dirty`, "table.table tbody tr [data-level=dirty]:visible"],
     ["compare-rollback", `/runs/${ids.roll}/compare`, ".verdict"],
     ["project-sharing", `${p}/settings/sharing`, "section[aria-labelledby=share-links-heading] .share-link-list li"],
     ["highlights", `${p}/highlights`, "main .hl-card, main .hl-welcome"],
@@ -1284,8 +1284,8 @@ async function oauthConsent(page, ids, timings, name) {
   timings[`oauthConsent@${name}`] = Date.now() - t0;
 }
 
-/** Open the feedback dialog: Send feedback in the header's Help menu, or in the user menu on a phone. */
-// spec 14: Send feedback is in the account menu on wide screens, and in the phone bar's Menu sheet on a phone.
+/** Open the feedback dialog: Send feedback in the account menu on wide screens, or in the phone bar's Menu sheet on
+ * a phone (spec 14). */
 async function openFeedback(page, name) {
   if (name.endsWith("390")) {
     await page.locator("header.topbar-phone").getByRole("button", { name: "Menu", exact: true }).click();
