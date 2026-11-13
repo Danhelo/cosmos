@@ -489,7 +489,7 @@ are not admins see the setting's state as text in the same place.
 | `cosmos rescan` | `src/cosmos/cli.py:1335`, `src/cosmos/rescan.py:35` | Covers images through `scan_all`. |
 | Feedback screenshots (PNG ≤ 5 MB, reporter and site admins only) | `src/cosmos/feedback.py:190-228`, `src/cosmos/api/feedback.py:245-263` | Unchanged. |
 | The study page's "Open the audit run" | `web/src/pages/StudyPage.tsx:264` | Unchanged (spec 17). |
-| The study's tabs | `StudyPage.tsx:220-296` | Spec 17 adds Write-up first and draws its veil there while the study is not seen; this spec supplies `StudyWriteup` (§2.8) and the shelf. |
+| The study's tabs | `StudyPage.tsx:220-296` | Spec 17 adds Write-up first and draws its veil there while the member reviews the study blind; this spec supplies `StudyWriteup` (§2.8) and the shelf. |
 | `parse_study` reading `study/*.json` | `src/cosmos/ingest/study.py:42-44`, `:191-238` | Reads two more optional files, `writeup` and `figures` (§4.6). |
 | Choosing a study's audit run: the first in `study_summary`, the first in `study_detail`, the first ready in `refresh_claims`; name and brief from whichever audit run loads last | `src/cosmos/studies.py:137`, `:159`, `:53`; `src/cosmos/claims.py:392` | One helper, `studies.current_audit`: the newest ready audit run (§4.10), in all four places. |
 | Claim citations resolved through private `_Study`, `_load`, `resolve`, `_cells` | `src/cosmos/claims.py:431`, `:519-595` | Public `claims.StudyContext`, `claims.load_study` and `claims.resolve_ref` (§4.4); claims keep their behaviour. |

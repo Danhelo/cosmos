@@ -741,11 +741,11 @@ Judge audits keep their routes and their content (§3.3). What changes:
 | Shared study reads (`src/cosmos/api/shared.py:146-156`) | Same; add `seen: true` and `veiled: false` (§4.2) |
 | MCP `list_studies`, `get_study`, `list_claims`, `get_claim` (`src/cosmos/mcp/tools.py:2110-2177`) | Unchanged behaviour, never veiled (§4.5); the summary gains `question` and `seen` |
 | `GET /api/projects/{slug}/studies` (`src/cosmos/api/studies.py:76`) | Spec 14 adds `audit_status`, `ended_at`, `ready_at`, `claims_answered`; this spec adds `question`, `seen` |
-| Home's study card (spec 14) | Both doors stay; the first follows `seen` (§4.2) and is the card's one primary button; "Read the write-up" stays second and lands on the veiled Write-up tab |
-| Audit run's page: study door (spec 18) | Shown while the list's `seen` is false (§4.2) |
-| Audit run's page: Findings block (spec 18) | Spec 18 shows this spec's `Veil` (§2.3) in its place until seen |
-| Audit run's Files tab (spec 18) | Names listed; a file with `veiled: true` opens nothing until seen (§4.2) |
-| Audit run's reports and pages on a study (spec 16's `ReportPage`) | Spec 16 shows this spec's `Veil` (§2.3) until seen |
+| Home's study card (spec 14) | Both doors stay; the first follows `blind` (§4.2) and is the card's one primary button; "Read the write-up" stays second and opens the Write-up tab, veiled only while the viewer reviews blind |
+| Audit run's page: study door (spec 18) | Shown while the list's `blind` is not `closed` and a claim is unanswered (§4.2); it starts blind review |
+| Audit run's page: Findings block (spec 18) | Spec 18 shows this spec's `Veil` (§2.3) in its place while the viewer reviews blind |
+| Audit run's Files tab (spec 18) | Names listed; a file with `veiled: true` opens nothing while the viewer reviews blind (§4.2) |
+| Audit run's reports and pages on a study (spec 16's `ReportPage`) | Spec 16 shows this spec's `Veil` (§2.3) while the viewer reviews blind |
 | No studies list page | Spec 14 |
 
 ## 4. API, database, CLI, configuration
@@ -1426,7 +1426,7 @@ drawn from.
 
 On `/studies/:slug/review`, `/studies/:slug/review/samples/:id` and `/p/:project/review/:audit/:item`: no side
 panel and no `⌘J`; the palette is in spec 14's review state (places, theme, copy link, sign out; no Ask, no
-server rows, no request); no agent presence. On the study page before seen, the panel is held: its Threads and
+server rows, no request); no agent presence. On the study page while the member reviews blind, the panel is held: its Threads and
 Ask tabs show the veil and the palette offers no Ask (§5.5). Agents never answer claims or label audit items (unchanged).
 
 ### 7.4 Untrusted text
@@ -1670,7 +1670,7 @@ replaces the `has_writeup` and `reports` stubs in `studies.py` with one hunk) an
 3. **The server veils the verdict-bearing study responses and decides `blind`.** A response without verdicts
    cannot leak them, and the reviewer numbers depend on what the server knows (§4.1).
 4. **Claims stays the default tab.** Claims are the hypotheses the owner wants in the first five seconds, and
-   the blind path starts there; the write-up is one tab (or Home's door) away, behind the veil until seen.
+   the blind path starts there; the write-up is one tab (or Home's door) away, shown, and behind the veil only while reviewing blind.
 5. **Counts print at the end of each dot row.** They are the same evidence as the dots, and nobody should have
    to count 20 circles.
 6. **cosmos does not parse numbers out of the auditor's reasons.** Comparison claims carry no structured counts

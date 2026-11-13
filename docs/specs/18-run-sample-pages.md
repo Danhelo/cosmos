@@ -466,7 +466,7 @@ with these ids:
    today (`RunPage.tsx:315-339`).
 3. `run-findings` **Findings** (all of them, each `#finding-<i>`, including JSON-only ones as a `pre.code`).
    On a study's audit run it follows the aside's rule: nothing while the studies list loads, the same `Veil`
-   while the viewer has not seen the study.
+   while the viewer reviews the study blind.
 4. `run-meta` **Run**: slug (mono, copy), uploaded by, via (CLI or the CI workflow link), uploaded at (date),
    size, frameworks, layout, working tree, **Tags** (the run's `TagChip`s, removable as on the tags line; `None`
    when untagged; members only), and the manifest's provenance facts (`provenance(run.manifest)`), then
@@ -1205,7 +1205,7 @@ Everything else on these pages is either authored (with its byline), a count, a 
 | Results tab (with Audit this judge…) | `run/ResultsTab.tsx` | unchanged, restyled; palette `Audit this judge` |
 | Interventions tab | `:293-313` | unchanged, restyled |
 | Files tab | `:254-290` | unchanged table; report, image and markdown rows open spec 16's views via `reportHref()`; a veiled file of a study's audit run is listed without a link (spec 17) |
-| Findings panel | `:341-359`, `:876` | aside › Findings (two, `#finding-<i>`); Details › Findings (all); on a study's audit run, spec 17's `Veil` until seen |
+| Findings panel | `:341-359`, `:876` | aside › Findings (two, `#finding-<i>`); Details › Findings (all); on a study's audit run, spec 17's `Veil` while the viewer reviews the study blind |
 | Run comments (also on share links with comments) | `:877` | members: side panel › Threads (spec 15) and aside › newest thread; share links: spec 15's inline `section.thread-list`, placed in the aside |
 | Keys `g s`, `g i` | `:549` | unchanged |
 | Not found page | `:926-946` | unchanged |
@@ -1770,7 +1770,7 @@ Only movements from spec 19's list (§2.2.5), with its tokens (`--dur-120`, `--d
 - `runAside.test.ts`: `pickThreadCard` (a `mentions_me` thread wins over a newer one; else the newest; no open
   thread gives none); `studyDoor` (audit run with blind `none` and `open` and claims unanswered; `closed`; every claim
   answered; experiment run; no study row);
-  `findingsState` (experiment run `open`; audit run with no list `wait`; not seen `veiled`; seen `open`; share
+  `findingsState` (experiment run `open`; audit run with no list `wait`; `seen` false (blind review open) `veiled`; seen `open`; share
   link `open`).
 - `outcome.test.ts`: items and order as `OutcomeStrip.tsx:136-190`; the Ops links' targets (first applied,
   first rejected); the phone fold count.
@@ -1875,8 +1875,10 @@ Each with its reason. Every open question of the first draft is settled by `rede
 16. `pending` and `running` star marks, the `n of N` count and a `running` status are built now and unused.
     Reason: the brief's "Live runs" asks for room so the live-runs thread does not redesign the marks; they
     differ from done stars by colour and the fixed smallest size, and say their state in the star's name.
-17. On a study's audit run the aside opens with the study door, and the Findings block shows spec 17's `Veil`,
-    while the viewer has not seen the study (spec 17's `seen`); the Files tab lists veiled files without links.
+17. On a study's audit run the aside opens with the study door while the viewer may still review the study
+    blind (spec 17's `blind` not `closed` and a claim unanswered; it starts blind review), and the Findings block
+    shows spec 17's `Veil` and the Files tab lists veiled files without links only while the viewer reviews the
+    study blind (`seen` false, RULINGS "Sixth round").
     Reason: Principle 4 and the ruling ("Second round"): blind review before conclusions; one veil rule,
     asked and not decided here.
 18. The newest thread card shows the newest open thread that mentions the viewer, else the newest open thread,
