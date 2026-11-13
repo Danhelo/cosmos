@@ -5,7 +5,8 @@
 // open, in view and focused; `?panel=details` and `?panel=threads&thread=…` opening their tab, kept while it is
 // open and removed when it closes; "Open full width" covering `main` and not the sidebar; Esc closing it, but not
 // from a text field that holds text; closing setting `inert` and `data-closing` with focus back on its opener at
-// once; a held page (a study the viewer has not seen) showing the hold in Threads and Ask; a drawer over a scrim at
+// once; a study shown by default with its panel not held, and held (a study the viewer reviews blind) showing the
+// hold in Threads and Ask; a drawer over a scrim at
 // 1000 and a sheet at 390 (no "Open full width"); open by default only above 1100px, and the viewer's choice
 // remembered per page kind; a pinned run listed in the sidebar without a reload; `div.app[data-reading]` on a
 // sample page and not on Home; Home's Agents block (`section.home-agents`, the Threads tab's lead) with up to three
@@ -270,25 +271,37 @@ async function closing(page, cfg, ctx) {
   }
 }
 
-/** A study the viewer of `page` has not seen: the mock's (its viewer has not answered), or on a stack a fresh
- * viewer of the project. */
-async function unseenStudy(page, ctx, cfg) {
-  if (ctx.mock) return { page, close: async () => undefined };
+/** A viewer of the study who never started blind review: the mock's, or on a stack a fresh viewer of the project
+ * (a new one each time: a reveal is for good). `start()` starts blind review (on a stack through the review page,
+ * which starts it); `url(path)` keeps it on the mock (`?mock_blind=1`). */
+async function studyViewer(page, ctx, cfg) {
+  let blind = false;
+  const url = (path) => (ctx.mock && blind ? `${path}${path.includes("?") ? "&" : "?"}mock_blind=1` : path);
+  if (ctx.mock) return { page, url, start: async () => void (blind = true), close: async () => undefined };
   const context = await checkContext(page.context().browser(), { viewport: cfg.viewport, colorScheme: cfg.colorScheme, hasTouch: !!cfg.hasTouch, isMobile: !!cfg.isMobile });
-  const login = `panel-viewer-${cfg.viewport.width}`;
+  const login = `panel-viewer-${cfg.viewport.width}-${Date.now() % 1000000}`;
   const r = await context.request.get(`${ctx.base}/auth/dev-login?login=${login}&role=viewer&project=${encodeURIComponent(ctx.ids.project)}`);
   if (!r.ok()) throw new Error(`dev-login ${login} -> ${r.status()}`);
-  return { page: await context.newPage(), close: () => context.close() };
+  const p = await context.newPage();
+  const start = async () => {
+    await open(p, ctx, `/studies/${ctx.ids.study}/review`, ".review-claim");
+  };
+  return { page: p, url, start, close: () => context.close() };
 }
 
-// A held page (spec 17's study before the viewer has seen it): Threads and Ask show the hold (the veil) and no
-// thread count, and the palette has no Ask row (palette.cjs).
+// Spec 17's study: shown by default, its panel not held; held while the viewer reviews it blind: Threads and Ask
+// show the hold (the veil) and no thread count, and the palette has no Ask row (palette.cjs).
 async function heldPanel(page, cfg, ctx) {
   if (!ctx.ids.study) return;
-  const viewer = await unseenStudy(page, ctx, cfg);
+  const viewer = await studyViewer(page, ctx, cfg);
   try {
-    await open(viewer.page, ctx, `/studies/${ctx.ids.study}?panel=threads`, "main h1");
     const root = cfg.viewport.width <= 720 ? SHEET : PANEL;
+    await open(viewer.page, ctx, `/studies/${ctx.ids.study}?panel=threads`, "main h1");
+    await viewer.page.locator(`${root} [role=tab]`).first().waitFor({ timeout: 10000 });
+    await viewer.page.waitForTimeout(300);
+    if (await viewer.page.locator(`${root} .side-panel-body .study-veil`).count()) throw new Error("the study's panel is held before blind review started");
+    await viewer.start();
+    await open(viewer.page, ctx, viewer.url(`/studies/${ctx.ids.study}?panel=threads`), "main h1");
     await viewer.page.locator(`${root} [role=tab]`).first().waitFor({ timeout: 10000 });
     for (const tab of ["Threads", "Ask"]) {
       await viewer.page.locator(`${root} [role=tab]`, { hasText: tab }).click();
