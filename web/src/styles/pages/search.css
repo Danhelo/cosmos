@@ -1,10 +1,10 @@
 /* Search: the query box, the hits (identical text folded into "Same text in N samples"), and what the search
    and Interventions pages share: "Save search", the run combobox and "Saved as". */
 @layer pages {
-/* the rail: 220px, no panel, a hairline on its right only (as the runs list's) */
+/* the rail: the sidebar's width (--w-nav, so page titles share one edge), no panel, a hairline on its right only (as the runs list's) */
 @media (width > 720px) {
   .search-page.page-split {
-    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-columns: var(--w-nav) minmax(0, 1fr);
   }
 }
 .search-rail {

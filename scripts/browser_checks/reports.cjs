@@ -287,6 +287,18 @@ async function imageView(page, T, cfg, fail) {
   await noSideways(page, "the image view", fail);
 }
 
+/** A Markdown file's view (the check run's notes.md, on a stack): the palette offers its raw text as Download. */
+async function markdownView(page, T, cfg, fail) {
+  await open(page, T, `/runs/${T.run}/reports/notes.md`, "main .report-head-doc");
+  await page.keyboard.press("ControlOrMeta+k");
+  const input = page.locator("dialog.palette[open] .palette-input");
+  await input.waitFor({ timeout: WAIT });
+  await input.fill("Download");
+  const labels = await page.locator("dialog.palette[open] .palette-list > li .palette-label").allTextContents();
+  if (!labels.map((l) => l.trim()).includes("Download")) fail(`the Markdown view's palette offers no \`Download\` (${JSON.stringify(labels)})`);
+  await page.keyboard.press("Escape");
+}
+
 async function frameView(page, T, cfg, fail) {
   await open(page, T, `/runs/${T.run}/reports/report.html`, "iframe.report-frame");
   const frameEl = page.locator("iframe.report-frame");
@@ -625,6 +637,7 @@ async function runConfig(browser, T, cfg, out) {
       ["write-up", writeup],
       ...(wide ? [["keyboard", keyboard]] : []),
       ["image view", imageView],
+      ...(T.mode === "stack" ? [["Markdown view", markdownView]] : []),
       ["frame view", frameView],
       ...(T.mode === "stack" && wide ? [["scripts off", scriptsOff]] : []),
       ["page", pageView],

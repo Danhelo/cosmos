@@ -1,10 +1,10 @@
 /* Runs list (docs/specs/18 2.3): the PR rail, the filter bar's health chips, the rows (the star strip, run, PR,
    samples, ops, uploaded) and the first-run checklist of a project without runs. */
 @layer pages {
-/* the PR rail: 220px, no panel, a hairline on its right only */
+/* the PR rail: the sidebar's width (--w-nav, so page titles share one edge), no panel, a hairline on its right only */
 @media (width > 720px) {
   .runs-page.page-split {
-    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-columns: var(--w-nav) minmax(0, 1fr);
   }
 }
 .runs-rail {

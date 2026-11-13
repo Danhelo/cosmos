@@ -138,7 +138,7 @@ function OutsideLink() {
         variant="page"
         drawing="away"
         heading="h1"
-        title="This page is not part of the shared link."
+        title="This page is not part of the shared link"
         action={
           <ButtonLink to="/" size="sm">
             Open what was shared

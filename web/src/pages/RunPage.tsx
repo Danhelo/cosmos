@@ -24,7 +24,7 @@ import { canPin, projectName, projectPath, runsPath } from "../lib/projects";
 import { reportHref } from "../lib/reports";
 import { readIds } from "../lib/results";
 import { findingsState } from "../lib/runAside";
-import { openPanel, usePanel } from "../lib/sidePanel";
+import { openPanel, pageRegistered, usePanel } from "../lib/sidePanel";
 import { breakable } from "../lib/wrap";
 import { AuditTable } from "./InterventionsPage";
 import { ItemNotFound } from "./NotFound";
@@ -214,11 +214,27 @@ function DetailsTags({ run, tags }: { run: RunDetail; tags: Parameters<typeof Ta
   return <TargetTags project={run.project} targetType="run" targetId={run.slug} tags={tags} vocabulary={vocabulary.data} label="this run" add={false} />;
 }
 
+/** Runs `open` once the shell's panel has decided how this page starts (open or closed, on which tab): it decides
+ * when the page's registration and its project are both known, after this page's effects, and would undo an
+ * openPanel made before it. Returns a cancel, for a page that unmounts first. */
+function afterPanelDecides(open: () => void): () => void {
+  let frames = 0;
+  let frame = 0;
+  const wait = () => {
+    if (pageRegistered()) open();
+    else if (frames++ < 300) frame = window.requestAnimationFrame(wait);
+  };
+  frame = window.requestAnimationFrame(wait);
+  return () => window.cancelAnimationFrame(frame);
+}
+
 /** After the run has loaded, once: `#health` scrolls to Needs a look, `#run-warnings` and a finding past the
  * aside's two open their Details section (in the side panel, or in place on a share link). */
 function useRunHash(run: RunDetail, findings: "open" | "wait" | "veiled") {
   const share = useShare();
   const done = useRef(false);
+  const cancel = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancel.current?.(), []);
   useEffect(() => {
     if (done.current || findings === "wait") return;
     done.current = true;
@@ -229,7 +245,7 @@ function useRunHash(run: RunDetail, findings: "open" | "wait" | "veiled") {
     }
     if (hash === "run-warnings") {
       if (share) revealDisclosure("run-warnings");
-      else openPanel("details", "run-warnings");
+      else cancel.current = afterPanelDecides(() => openPanel("details", "run-warnings"));
       return;
     }
     const finding = /^finding-(\d+)$/.exec(hash);
@@ -242,7 +258,6 @@ function useRunHash(run: RunDetail, findings: "open" | "wait" | "veiled") {
       revealDisclosure("run-findings", hash);
       return;
     }
-    openPanel("details", "run-findings");
     // the panel draws its sections on the next frames: scroll to the finding once it is there
     let tries = 0;
     const seek = () => {
@@ -250,7 +265,10 @@ function useRunHash(run: RunDetail, findings: "open" | "wait" | "veiled") {
       if (el) el.scrollIntoView({ block: "start" });
       else if (tries++ < 30) window.requestAnimationFrame(seek);
     };
-    window.requestAnimationFrame(seek);
+    cancel.current = afterPanelDecides(() => {
+      openPanel("details", "run-findings");
+      window.requestAnimationFrame(seek);
+    });
   }, [findings, run.findings, share]);
 }
 
@@ -660,7 +678,7 @@ export function runCrumbs(
 }
 
 /** A run that is not there (deleted, or in a project the caller cannot open): a calm page, not an error. */
-export function RunNotFound({ title = "Run not found.", children }: { title?: string; children?: ReactNode }) {
+export function RunNotFound({ title = "Run not found", children }: { title?: string; children?: ReactNode }) {
   return <ItemNotFound title={title}>{children}</ItemNotFound>;
 }
 

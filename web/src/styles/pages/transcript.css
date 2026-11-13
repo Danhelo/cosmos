@@ -591,7 +591,8 @@ a.branch-node-link:hover {
     min-width: var(--h-touch);
     margin: calc(-1 * var(--s-8)) 0;
   }
-  .msg-seq {
+  .msg-seq,
+  .branch-fork-more {
     display: inline-flex;
     align-items: center;
     min-height: var(--h-touch-sm);

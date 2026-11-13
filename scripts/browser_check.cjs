@@ -289,18 +289,22 @@ async function sharedViews(browser, ids, timings, config) {
       throw new Error("a shared page shows highlights, the bell or saved searches");
     }
     // compare (another sample) and Reproduce (the run's recorded command) are members' own too
-    if (await page.locator(".compare-popover, .repro-popover").count()) throw new Error("a shared page offers Compare with… or Reproduce");
+    if (await page.locator("dialog.compare-with-dialog, .repro-popover").count()) throw new Error("a shared page offers Compare with… or Reproduce");
     await page.screenshot({ animations: "disabled", path: path.join(OUT, `shared-sample-${name}.png`) });
     await page.screenshot({ animations: "disabled", path: path.join(OUT, `shared-sample-full-${name}.png`), fullPage: true });
-    if (config.viewport.width >= 1000) {
+    // the rail's Notes hold spec 15's read-only thread list (spec 18 §2.2): beside the transcript at 1100px and
+    // over, in the rail's sheet below
+    const shared = "#transcript-comments .thread-list.is-readonly .thread-view .comment";
+    if (config.viewport.width >= 1100) {
       const panel = page.locator("#transcript-comments");
-      await panel.locator(".thread .comment").first().waitFor({ timeout: 10000 });
-      if (await panel.locator("img").count()) throw new Error("shared comments show avatars");
+      await page.locator(shared).first().waitFor({ timeout: 10000 });
+      if (await panel.locator("img, form.composer").count()) throw new Error("shared comments show avatars or a composer");
       await readOnly(page, allowed, "shared comment panel");
     } else {
-      const sheet = page.locator("dialog.comment-sheet");
+      const sheet = page.locator("dialog.comment-sheet.sample-sheet");
       await page.getByRole("button", { name: /^Notes/ }).click();
-      await sheet.locator(".thread .comment").first().waitFor({ timeout: 10000 });
+      await sheet.locator(shared).first().waitFor({ timeout: 10000 });
+      if (await sheet.locator("img, form.composer").count()) throw new Error("the shared comment sheet shows avatars or a composer");
       await readOnly(page, allowed, "shared comment sheet");
       await page.screenshot({ animations: "disabled", path: path.join(OUT, `shared-comments-sheet-${name}.png`) });
       await page.keyboard.press("Escape");
@@ -343,14 +347,21 @@ async function sharedViews(browser, ids, timings, config) {
     await page.goto(`${BASE}${runBase}`);
     await page.waitForURL((url) => url.pathname === `${runBase}/runs/${ids.roll}`, { timeout: 10000 });
     await settle(page, "main h1");
-    await page.locator(".grid-table .sample-chip, main .sample-chip").first().waitFor({ timeout: 10000 });
+    await page.locator(".grid-table .sample-star, main .sample-star").first().waitFor({ timeout: 10000 });
     await readOnly(page, runAllowed, "shared run");
-    // its health is shared; the comparison (another run), the rules and feedback are not
-    await page.locator("section.health-panel").waitFor({ timeout: 10000 });
-    if (await page.locator(".health-actions, main a[href*='/compare'], main a[href*='/settings/']").count()) throw new Error("the shared run links to the comparison or the health rules");
+    // its health is shared (spec 18 §2.1); the baseline (another run), the newest thread, the rules and feedback are not
+    await page.locator("section#health.needs-look").waitFor({ timeout: 10000 });
+    if (await page.locator(".baseline-line, .run-thread-card, main a[href*='/compare'], main a[href*='/settings/']").count()) throw new Error("the shared run shows the baseline line or the newest thread, or links to the comparison or the health rules");
     if (await page.locator(".feedback-button, .fb-dialog").count()) throw new Error("a shared page offers feedback");
+    // comments only on a link that includes them, read only; the shelf only on one with its files
+    const runLink = await (await page.context().request.get(`${BASE}/api/shared/${ids.share.run.token}`)).json();
+    const runComments = page.locator("section.thread-list.is-readonly[aria-label=Comments] .thread-view .comment");
+    if (runLink.include_comments) await runComments.first().waitFor({ timeout: 10000 });
+    else if (await runComments.count()) throw new Error("the shared run shows comments its link does not include");
+    if (await page.locator("form.composer").count()) throw new Error("the shared run has a composer");
+    if (!runLink.include_files && (await page.locator(".reports-shelf").count())) throw new Error("the shared run shows its shelf without include_files");
     await page.screenshot({ animations: "disabled", path: path.join(OUT, `shared-run-${name}.png`), fullPage: true });
-    await page.locator(".sample-chip").first().click();
+    await page.locator(".sample-star").first().click();
     await page.waitForURL((url) => url.pathname.startsWith(`${runBase}/samples/`), { timeout: 10000 });
     await settle(page, "[id^=msg-]");
     await readOnly(page, runAllowed, "a sample of the shared run");
@@ -362,7 +373,7 @@ async function sharedViews(browser, ids, timings, config) {
     const elsewhere = [`${base}/runs/${ids.roll}`, `${base}/samples/${ids.mockSample}`, `${base}/samples/${ids.rollSample}0`, `${base}/p/${ids.project}`, `${runBase}/runs/${ids.roll}/compare`, `${runBase}/runs/zzzzzzzz`];
     for (const url of elsewhere) {
       await outside.goto(`${BASE}${url}`);
-      await outside.getByText("This page is not part of the shared link.").waitFor({ timeout: 10000 });
+      await outside.getByText("This page is not part of the shared link", { exact: true }).waitFor({ timeout: 10000 });
       await outside.getByRole("link", { name: "Open what was shared" }).waitFor({ timeout: 10000 });
       if (await outside.locator("[id^=msg-], .grid-table, .error-box").count()) throw new Error(`the link shows ${url}`);
     }
@@ -407,9 +418,10 @@ async function shareDialog(page, ids, timings, name) {
   await dialog.getByRole("button", { name: "Done" }).click();
   await dialog.waitFor({ state: "detached", timeout: 10000 });
 
-  // "Share branch" narrows a link to a range: it needs both message numbers, and the dialog then lists the
-  // new range link, so it can be revoked there.
-  await page.getByRole("button", { name: "Share branch" }).first().click();
+  // ⋯ › "Share this branch…" (spec 18 §2.2) narrows a link to a range: it needs both message numbers, and the
+  // dialog then lists the new range link, so it can be revoked there.
+  await page.locator("main .sample-head .overflow-menu > summary").click();
+  await page.getByRole("menuitem", { name: "Share this branch…" }).click();
   await dialog.locator("form.share-form").waitFor({ timeout: 10000 });
   await dialog.getByLabel("Only a range of messages").check();
   const create = dialog.getByRole("button", { name: "Create link" });
@@ -556,6 +568,12 @@ async function agentThread(page, ids, timings, name) {
     if (!r.ok()) throw new Error(`POST steps -> ${r.status()}`);
     await turn.getByText(label).first().waitFor({ timeout: 15000 });
     await turn.locator(".satellite[data-state=working]").waitFor({ state: "attached", timeout: 10000 });
+    // a progress line: the state line says when it came, in time.mention-state-note
+    r = await agent.post(`${BASE}/api/agent/mentions/${item.id}/progress`, { data: { text: `Reading branch-1 (${name})` } });
+    if (!r.ok()) throw new Error(`POST progress -> ${r.status()}`);
+    await turn.locator(".mention-state time.mention-state-note").waitFor({ state: "attached", timeout: 15000 }).catch(() => {
+      throw new Error("the working turn's state line has no time.mention-state-note");
+    });
     if (await page.locator(".agent-turn .spinner, .mention-state .spinner").count()) throw new Error("a spinner shows while the agent works");
     await turn.scrollIntoViewIfNeeded();
     await page.screenshot({ animations: "disabled", path: path.join(OUT, `agent-progress-${name}.png`) });
@@ -571,6 +589,7 @@ async function agentThread(page, ids, timings, name) {
     const meta = await turn.locator(".agent-turn-head .comment-meta").textContent();
     if (meta !== "Claude Code on your machine") throw new Error(`the turn's runner reads ${meta}`);
     if ((await turn.textContent()).includes("in reply to")) throw new Error("the turn says in reply to the question just above it");
+    if (!(await turn.locator(".agent-turn-foot .comment-more-wrap").count())) throw new Error("the answered turn's foot has no More menu (.comment-more-wrap)");
     await turn.locator(".trace-toggle").waitFor({ timeout: 10000 });
     await turn.locator(".satellite[data-state=working]").waitFor({ state: "detached", timeout: 10000 });
     if (await sideways(page)) throw new Error("the thread scrolls the page sideways");
@@ -659,11 +678,13 @@ function pages(ids) {
     ["compare-branches", `/compare?a=${s}:branch-0&b=${s}:branch-1&kind=channel`, ".diff-row"],
     ["compare-conditions", `/compare?a=${s}&b=${ids.rollPlain}`, ".diff-row"],
     ["compare-epochs", `/compare?a=${ids.mockSample}&b=${ids.mockOther}`, ".diff-row"],
-    ["run-inspect", `/runs/${ids.inspect}`, ".grid-table .sample-chip"],
-    ["run-swarm", `/runs/${ids.swarm}`, ".grid-table .sample-chip"],
+    ["run-inspect", `/runs/${ids.inspect}`, ".grid-table .sample-star"],
+    ["run-swarm", `/runs/${ids.swarm}`, ".grid-table .sample-star"],
     ["run-results", `/runs/${ids.l2}?tab=results`, ".results-table .results-count"],
     ["run-l2", `/runs/${ids.l2}`, ".grid-factors"],
-    ["run-l2-score", `/runs/${ids.l2}?colour=score&target=carol`, ".grid-table .chip-score-value"],
+    ["run-l2-score", `/runs/${ids.l2}?colour=score&target=carol`, ".grid-table .star-value, .grid-stacked .sample-star"],
+    ["run-rollback-ops", `/runs/${ids.roll}?colour=ops`, ".grid-table .sample-star"],
+    ["run-inspect-score", `/runs/${ids.inspect}?colour=score`, ".grid-table .sample-star"],
     ["sample-l2", `/samples/${ids.l2Sample}`, ".meta-badge-factor"],
     ["transcript-inspect", `/samples/${ids.inspectSample}`, "[id^=msg-]"],
     ["transcript-swarm", `/samples/${ids.swarmSample}`, ".agent-picker"],
@@ -1465,7 +1486,7 @@ async function selectText(page, skip = 0, length = 18) {
     ([skip, length]) => {
       let seen = 0;
       for (const row of document.querySelectorAll('.vrow[id^="msg-"]')) {
-        const content = row.querySelector(".msg > .msg-content");
+        const content = row.querySelector(".msg > .msg-body > .msg-content");
         if (!content) continue;
         const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -1561,6 +1582,17 @@ async function proposalsFlow(page, ids, timings, name) {
   timings[`proposals@${name}`] = Date.now() - t0;
 }
 
+/** Opens spec 14's side panel (beside the page, or its sheet on phones) on `tab` (Threads, Ask or Details). */
+async function openPanelTab(page, tab) {
+  const panel = ":is(aside.side-panel, dialog.panel-sheet[open])";
+  if (!(await page.locator(`${panel} [role=tab]`).count())) {
+    await page.locator("button.panel-toggle").first().click();
+    await page.locator(`${panel} [role=tab]`).first().waitFor({ timeout: 10000 });
+  }
+  const button = page.locator(`${panel} [role=tab]`, { hasText: tab });
+  if ((await button.getAttribute("aria-selected")) !== "true") await button.click();
+}
+
 // A selection in a message becomes a highlight: the floating button, the dialog (tag + note), the quote marked
 // in the message with a margin mark, the side block; the `h` key's event (for the selection, else the message
 // it names) and the message's own button open the dialog too, and Ctrl+Enter saves a tag still being typed.
@@ -1595,15 +1627,17 @@ async function highlightFlow(page, ids, timings, name) {
   const row = page.locator(`#msg-${picked.seq}`);
   await row.locator("mark.hl-mark", { hasText: picked.quote }).first().waitFor({ timeout: 10000 });
   await row.locator(".hl-margin .hl-margin-seg").first().waitFor({ timeout: 10000 });
-  // the Notes tab's block: in the rail on wide screens, in the rail's sheet on phones
-  const block = page.locator("#sample-highlights");
+  // Highlights here (spec 18 §2.2): a section under the side panel's thread list (Threads tab), never in Details;
+  // the panel beside the page on wide screens, spec 14's sheet on phones (opened with its toggle)
+  const block = page.locator(".threads-tab #sample-highlights");
   const inNotes = async (look) => {
-    if (!wide) await page.locator(".rail-open", { hasText: "Notes" }).click();
-    if (!(await block.evaluate((d) => d.open))) await block.locator("summary").click();
+    await openPanelTab(page, "Threads");
+    await block.locator(".sample-highlights-head h3#sample-highlights-heading", { hasText: /^Highlights here$/ }).waitFor({ timeout: 10000 });
+    if (await page.locator("#side-panel-details #sample-highlights, .details-sample #sample-highlights").count()) throw new Error("Highlights here is in Details");
     await look();
     if (wide) return;
     await page.keyboard.press("Escape");
-    await page.locator("dialog.sample-sheet").waitFor({ state: "hidden", timeout: 10000 });
+    await page.locator("dialog.panel-sheet[open]").waitFor({ state: "detached", timeout: 10000 });
   };
   await inNotes(() => block.locator(".hl-card", { hasText: note }).waitFor({ timeout: 10000 }));
   await row.scrollIntoViewIfNeeded();
@@ -1913,11 +1947,27 @@ async function targetTagsFlow(page, ids, timings, name) {
   // the run's Samples grid
   await page.goto(`${BASE}/runs/${ids.roll}?tag=${tag}`);
   await settle(page, ".grid-tag-chip");
-  await page.locator(".sample-chip .chip-tag-where").first().waitFor({ timeout: 10000 });
-  const chips = await page.locator(".grid-table .sample-chip").count();
+  // the star's caption says where the tag sits (`inside`); a phone's compact stars carry no caption
+  if (!name.endsWith("390")) await page.locator(".sample-star .star-tag-where").first().waitFor({ timeout: 10000 });
+  const chips = await page.locator(".grid-table .sample-star").count();
   if (chips !== 1) throw new Error(`the grid filtered by ${tag} shows ${chips} samples`);
   await noSideways(page, "the grid filtered by a tag");
   await page.screenshot({ animations: "disabled", path: path.join(OUT, `tag-grid-${name}.png`), fullPage: true });
+
+  // the run itself (spec 18 §2.1): ⋯ › Add a tag… opens the tag dialog, and the tag shows on the run's tags line
+  await page.goto(`${BASE}/runs/${ids.roll}`);
+  await settle(page, ".grid-table .sample-star");
+  await page.locator(".run-head .overflow-menu > summary").click();
+  await page.locator(".overflow-menu-panel [role=menuitem]", { hasText: "Add a tag…" }).click();
+  const tagDialog = page.locator("dialog.tag-add-dialog[open]");
+  await tagDialog.waitFor({ timeout: 10000 });
+  await page.keyboard.type(tag);
+  await page.keyboard.press("Enter");
+  await tagDialog.waitFor({ state: "detached", timeout: 10000 });
+  const runTag = page.locator(".run-tags .tag-chip", { hasText: tag });
+  await runTag.waitFor({ timeout: 10000 });
+  await page.locator(".run-tags").getByRole("button", { name: `Remove tag ${tag}` }).click();
+  await runTag.waitFor({ state: "detached", timeout: 10000 });
 
   // remove it from its chip
   await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
@@ -2075,7 +2125,24 @@ async function comments(page, ids, timings) {
   }
   await post(thread, `${stamp}: on message #${seq}`);
   await page.locator(`#msg-${seq} .msg-comments`).waitFor({ timeout: 10000 });
+  // the marker (spec 18 §2.2) counts the thread's replies in .msg-comments-count, once it has one
+  await post(thread, `${stamp}: a reply on #${seq}`);
+  await page.locator(`#msg-${seq} .msg-comments .msg-comments-count`).waitFor({ timeout: 10000 });
+  if (!/^\d+$/.test((await page.locator(`#msg-${seq} .msg-comments-count`).innerText()).trim())) throw new Error(`#${seq}'s thread marker has no count`);
   await page.screenshot({ animations: "disabled", path: path.join(OUT, "transcript-comments-light-1280.png") });
+
+  // a message without a thread is commented through its Comment action, which opens the panel on its thread
+  const bare = page.locator(".vrow[id^=msg-]", { hasNot: page.locator(".msg-comments") }).first();
+  const bareSeq = Number((await bare.getAttribute("id")).slice("msg-".length));
+  await bare.locator(".msg-head").hover();
+  await bare.locator(".msg-comment").click();
+  const bareKey = `message:${s}:branch-1:${bareSeq}`;
+  await page.waitForURL((url) => url.searchParams.get("thread") === bareKey, { timeout: 10000 });
+  await page.locator(`.thread-view[data-target='${bareKey}'] form.composer`).waitFor({ timeout: 10000 });
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1&panel=threads&thread=${encodeURIComponent(`message:${s}:branch-1:${seq}`)}`);
+  await thread.waitFor({ timeout: 10000 });
+  // the thread's link jumps inside the page once the transcript it points into has loaded
+  await settle(page, ".vrow[id^=msg-]");
 
   // From the top of the page, the thread's link scrolls to the message and focuses it.
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -2131,7 +2198,7 @@ async function swarm(page, ids) {
   for (const member of ["react-1", "react-3"]) {
     await chips.locator(".agent-pill", { hasText: member }).click();
     await page.waitForURL(new RegExp(`kind=agent&agent=${member}`), { timeout: 10000 });
-    await page.locator(".branch-strip", { hasText: `${member}'s own conversation` }).waitFor({ timeout: 10000 });
+    await page.locator(".branch-path .branch-facts", { hasText: `${member}'s own conversation` }).waitFor({ timeout: 10000 });
     await settle(page, "[id^=msg-]");
     const pressed = (await chips.locator("[aria-pressed=true]").evaluateAll(named)).join(",");
     if (!pressed.startsWith(member)) throw new Error(`picked ${member}, ${pressed} is pressed`);
@@ -2141,14 +2208,17 @@ async function swarm(page, ids) {
   await page.waitForURL(/kind=chat/, { timeout: 10000 });
   await settle(page, "[id^=msg-]");
 
-  // the rail's Details tab: the framework panels and the store
-  await page.locator(".rail-tabs").getByRole("tab", { name: "Details" }).click();
+  // the side panel's Details tab (spec 18 §2.2): the framework panels and the store
+  await openPanelTab(page, "Details");
+  await page.locator("#side-panel-details details.side-block[id^=sample-]").first().waitFor({ timeout: 10000 });
 
-  const panels = page.locator("details.panel-block");
+  // the framework panels are Details sections of their own (#sample-panel-<key>), closed until opened
+  const panels = page.locator("#side-panel-details details.side-block[id^=sample-panel-]");
   if ((await panels.count()) !== 2) throw new Error(`expected the ledger and metrics panels, got ${await panels.count()}`);
+  if ((await panels.first().getAttribute("open")) === null) await panels.first().locator("summary").click();
   await panels.first().locator(".panel-table").first().waitFor({ timeout: 10000 });
-  const store = page.locator("details.store-block");
-  await store.locator("summary").click();
+  const store = page.locator("#side-panel-details details.side-block#sample-store");
+  if ((await store.getAttribute("open")) === null) await store.locator("summary").click();
   await store.getByRole("button", { name: /inspect_swarm:ledger/ }).click();
   await store.locator(".store-value .json-node").first().waitFor({ timeout: 10000 });
   await store.screenshot({ animations: "disabled", path: path.join(OUT, "store-value-light-1280.png") });
@@ -2177,43 +2247,63 @@ async function swarm(page, ids) {
 }
 
 // An L2 run (the l2 fixture): its grid is model × opening by its factors, the page says which factors it
-// found and from what, the axis picker swaps the axes (kept in the URL), Colour by Score shows one target's
-// outcome.uses on every chip and its target picker keeps ?target=, and a sample shows its factor values as
-// chips under its title. Nothing scrolls sideways. Every configuration.
+// found and from what, the axis picker (in the grid view panel, spec 18 §2.1) swaps the axes (kept in the URL),
+// Colour by Score shows one target's outcome.uses on every star and its target picker keeps ?target=, and a sample
+// shows its factor values as chips under its title. Nothing scrolls sideways. Every configuration: on phones the
+// grid is the stacked list, whose axes its caption names and whose compact stars carry no captions.
 async function factorGrid(page, ids, timings, name) {
-  const corner = async () => (await page.locator(".grid-corner").innerText()).replace(/\s+/g, " ").trim();
+  const phone = page.viewportSize().width < 720;
+  // the grid's axes: the corner cell, or the stacked list's caption ("12 samples by model and opening")
+  const corner = async () =>
+    phone
+      ? ((await page.locator(".grid-stacked > .sr-only").innerText()).match(/ by (.+) and (.+?)\./) ?? []).slice(1).join(" × ")
+      : (await page.locator(".grid-corner").innerText()).replace(/\s+/g, " ").trim();
+  const view = async () => {
+    if (!(await page.locator(".grid-view[open]").count())) await page.locator(".grid-view > summary").click();
+    await page.locator(".grid-view[open] .grid-view-body").waitFor({ timeout: 5000 });
+  };
   await page.goto(`${BASE}/runs/${ids.l2}`);
   await settle(page, ".grid-factors");
   const note = await page.locator(".grid-factors").innerText();
   if (!/model \(gpt-4\.1-mini, glm-5\.2\) from set_model on alice, bob, carol, dave/.test(note) || !/opening \(B[01], B[01]\) from the inner opening/.test(note)) throw new Error(`the factor note says ${note}`);
   if ((await corner()) !== "model × opening") throw new Error(`the l2 grid is ${await corner()}`);
-  const cols = await page.locator(".grid-table thead th:not(.grid-corner)").allInnerTexts();
+  const cols = phone ? [...new Set(await page.locator(".grid-stacked .grid-stacked-col").allInnerTexts())] : await page.locator(".grid-table thead th:not(.grid-corner)").allInnerTexts();
   if (cols.join(",") !== "B0,B1") throw new Error(`the l2 grid's columns are ${cols.join(", ")}`);
-  if ((await page.locator(".grid-table tbody .sample-chip").count()) !== 12) throw new Error("the l2 grid does not show its 12 samples");
+  if ((await page.locator(".grid-table .sample-star").count()) !== 12) throw new Error("the l2 grid does not show its 12 samples");
+  await view();
   await page.getByRole("combobox", { name: "Grid rows" }).selectOption("factor:opening");
   await page.waitForURL(/grid_rows=factor%3Aopening.*grid_cols=factor%3Amodel|grid_cols=factor%3Amodel.*grid_rows=factor%3Aopening/, { timeout: 5000 });
   if ((await corner()) !== "opening × model") throw new Error(`picking opening rows gives ${await corner()}`);
+  await view();
   await page.getByRole("combobox", { name: "Grid columns" }).selectOption("scenario");
   await page.waitForURL(/grid_cols=scenario/, { timeout: 5000 });
-  const names = await page.locator(".grid-table .sample-chip .chip-names").allInnerTexts();
-  if (names.length !== 12 || names.some((n) => !/^(gpt-4\.1-mini|glm-5\.2)$/.test(n.trim()))) throw new Error(`an opening × scenario grid's chips name ${names.slice(0, 3).join(", ")}`);
+  await page.keyboard.press("Escape");
+  if (!phone) {
+    const names = await page.locator(".grid-table .sample-star .star-names").allInnerTexts();
+    if (names.length !== 12 || names.some((n) => !/^(gpt-4\.1-mini|glm-5\.2)$/.test(n.trim()))) throw new Error(`an opening × scenario grid's stars name ${names.slice(0, 3).join(", ")}`);
+  }
   let wide = await sideways(page);
   if (wide > 0) throw new Error(`the l2 run page scrolls sideways by ${wide}px`);
   await page.screenshot({ animations: "disabled", path: path.join(OUT, `run-l2-axes-${name}.png`), fullPage: true });
 
   await page.goto(`${BASE}/runs/${ids.l2}`);
   await settle(page, ".grid-factors");
-  await page.locator(".grid-colour [role=group]").getByRole("button", { name: "Score" }).click();
+  await view();
+  await page.locator(".grid-view-panel .grid-colour [role=group]").getByRole("button", { name: "Score" }).click();
   await page.waitForURL(/[?&]colour=score\b/, { timeout: 5000 });
+  await view();
   if ((await page.getByRole("combobox", { name: "Score shown" }).inputValue()) !== "outcome.uses") throw new Error("Colour by Score does not default to outcome.uses");
-  await page.locator(".grid-table .sample-chip > .chip-score-value").first().waitFor({ timeout: 10000 });
   await page.getByRole("combobox", { name: "Target agent" }).selectOption("carol");
   await page.waitForURL(/[?&]target=carol\b/, { timeout: 5000 });
+  await page.keyboard.press("Escape");
+  if ((await page.locator(".grid-view > summary").innerText()).trim() !== "Coloured by score: outcome.uses of carol") throw new Error(`the grid view button says ${await page.locator(".grid-view > summary").innerText()}`);
   const legend = (await page.locator(".grid-legend").innerText()).trim();
   if (!legend.startsWith("outcome.uses of carol")) throw new Error(`the legend says ${legend}`);
-  // the value's own span (a chip showing a value is .chip-score-value too)
-  const values = await page.locator(".grid-table .sample-chip > .chip-score-value").allInnerTexts();
-  if (values.length !== 12 || values.some((v) => !/^[01]$/.test(v.trim()))) throw new Error(`carol's chips show ${values.join(", ")}`);
+  // each star's value: its caption's .star-value, or (compact stars on phones) its name's `= <value>`
+  const values = phone
+    ? (await page.locator(".grid-table .sample-star").evaluateAll((els) => els.map((el) => (el.getAttribute("aria-label") ?? "").match(/outcome\.uses of carol = (\S+)$/)?.[1] ?? "")))
+    : await page.locator(".grid-table .sample-star .star-value").allInnerTexts();
+  if (values.length !== 12 || values.some((v) => !/^[01]$/.test(v.trim()))) throw new Error(`carol's stars show ${values.join(", ")}`);
   wide = await sideways(page);
   if (wide > 0) throw new Error(`the l2 run page scrolls sideways by ${wide}px coloured by a measure`);
   await page.screenshot({ animations: "disabled", path: path.join(OUT, `run-l2-score-${name}.png`), fullPage: true });
@@ -2230,11 +2320,10 @@ async function factorGrid(page, ids, timings, name) {
 function healthPages(ids) {
   return [
     ["runs", `/p/${ids.project}/runs`, "table.table tbody tr"],
-    ["run-rollback", `/runs/${ids.roll}`, ".health-panel .flag-row"],
-    ["run-swarm", `/runs/${ids.swarm}`, ".health-panel .flag-row"],
-    // the outcome strip's flags; on phones the health banner (the strip leaves the health out there, so its
-    // hidden flags come first in the page and only a visible match will do)
-    ["sample-rollback", `/samples/${ids.rollSample}`, ".outcome-strip a.outcome-flag:visible, .rail-bar .health-banner:visible"],
+    ["run-rollback", `/runs/${ids.roll}`, ".needs-look .look-row"],
+    ["run-swarm", `/runs/${ids.swarm}`, ".needs-look .look-row"],
+    // the outcome line's health, first at every width (phones fold the rest)
+    ["sample-rollback", `/samples/${ids.rollSample}`, ".outcome-strip .outcome-item:first-child .health-badge"],
     ["compare-rollback", `/runs/${ids.roll}/compare`, ".verdict"],
     ["compare-named", `/runs/${ids.roll}/compare?base=${ids.mock}&cells=all`, ".compare-table tbody tr"],
     ...(ids.regressed ? [["compare-regression", `/runs/${ids.regressed}/compare`, ".regression"]] : []),
@@ -2285,7 +2374,7 @@ async function resultsFlow(page, ids, timings, name) {
   if (colours.length !== 1 || colours[0] !== fg) throw new Error(`the counts are not in --fg: ${colours.join(", ")} (fg ${fg})`);
   await page.locator(".results-table a.results-count").first().click();
   await page.waitForURL(/scenario=|ids=/, { timeout: 10000 });
-  await settle(page, ".grid-table .sample-chip");
+  await settle(page, ".grid-table .sample-star");
   timings[`results-flow@${name}`] = Date.now() - t0;
 }
 
@@ -2318,9 +2407,14 @@ async function judgeAuditFlow(page, ids, timings, name) {
     for (const word of ["board_workaround", "scripted", "post_judge", "outcome.uses", "openrouter", "gpt-4.1", "glm-5"]) {
       if (text.includes(word)) throw new Error(`the blind frame shows ${word}`);
     }
-    for (const masked of [".sample-head", ".outcome-strip", ".sample-rail", ".health-banner", ".threads-tab", ".hl-margin", ".panel-variant"]) {
+    // spec 18 §2.2's blind frame: no thread marker, no Comment, Tag or Highlight action, no side panel
+    for (const masked of [".sample-head", ".outcome-strip", ".sample-rail", ".threads-tab", ".hl-margin", ".panel-variant", ".msg-comments", ".msg-comment", ".msg-hl", ".tag-add", ".side-panel"]) {
       if (await page.locator(masked).count()) throw new Error(`the blind frame shows ${masked}`);
     }
+    if (!phone && !(await page.locator(".blind-side #audit-ask-question").count())) throw new Error("at 1280 the blind frame's question is not in .blind-side");
+    // a sample with branches: the branch path, whose links stay in the frame (?branch=)
+    const branchLinks = await page.locator(".branch-path a[href]").evaluateAll((els) => els.map((a) => a.getAttribute("href")));
+    if (branchLinks.some((href) => !/^\?branch=|[?&]branch=/.test(href))) throw new Error(`the blind frame's branch path links ${branchLinks.join(", ")}`);
     if (/\/samples\/\d+/.test(await page.locator("main").innerHTML())) throw new Error("the blind frame links a sample by id");
     await noSideways(page, "the blind frame");
     if (i === 0) await page.screenshot({ animations: "disabled", path: path.join(OUT, `judge-audit-item-${name}.png`), fullPage: true });
@@ -2366,7 +2460,7 @@ async function health(page, ids) {
   await page.goto(`${BASE}${p}/runs`);
   await settle(page, "table.table tbody tr");
   const levels = (sel) => page.locator(sel).evaluateAll((els) => els.map((el) => el.dataset.level));
-  const badges = await levels("table.table tbody tr .run-health[data-level]");
+  const badges = await levels("table.table tbody tr .star-strip[data-level]");
   if (!badges.includes("clean") || !badges.includes("dirty")) throw new Error(`the runs list's health: ${badges.join(", ")}`);
   // the health chips of the filter bar (in its sheet on phones)
   const sheet = page.locator("main .filter-bar-open");
@@ -2374,25 +2468,28 @@ async function health(page, ids) {
   await page.locator(".health-chips .filter-chip", { hasText: "dirty" }).click();
   await page.waitForURL(/health=dirty/, { timeout: 10000 });
   if (await page.locator("dialog[open]").count()) await page.locator("dialog[open]").getByRole("button", { name: "Show results" }).click();
-  await settle(page, "table.table tbody tr .run-health[data-level=dirty]");
-  const dirty = await levels("table.table tbody tr .run-health[data-level]");
+  await settle(page, "table.table tbody tr .star-strip[data-level=dirty]");
+  const dirty = await levels("table.table tbody tr .star-strip[data-level]");
   if (!dirty.length || dirty.some((b) => b !== "dirty")) throw new Error(`?health=dirty lists ${dirty.join(", ")}`);
 
+  // the run page (spec 18 §2.1): the level in the title row, the flags in Needs a look, the counted header's notice
+  // cell as the grid's filter
   await page.goto(`${BASE}/runs/${ids.roll}`);
-  await settle(page, ".health-panel .flag-row");
-  const panel = page.locator(".health-panel");
-  const level = await panel.locator(".health-badge").first().innerText();
-  if (!level.includes("notice")) throw new Error(`the rollback's health panel says ${level}`);
-  const flags = (await panel.locator(".flag-row .flag-label").allInnerTexts()).join(", ");
-  if (!flags.includes("rejected ops") || !flags.includes("off-seat ops")) throw new Error(`health panel flags: ${flags}`);
-  await page.locator(".grid-toolbar .health-chips .filter-chip", { hasText: "notice" }).click();
+  await settle(page, ".needs-look .look-row");
+  const panel = page.locator(".needs-look");
+  const level = await page.locator(".run-head .health-badge").first().innerText();
+  if (!level.includes("notice")) throw new Error(`the rollback's title row says ${level}`);
+  const flags = (await panel.locator(".look-label").allInnerTexts()).join(", ");
+  if (!flags.includes("rejected ops") || !flags.includes("off-seat ops")) throw new Error(`Needs a look's flags: ${flags}`);
+  if ((await page.locator(".run-counts").getAttribute("data-level")) !== "notice") throw new Error("the counted header is not marked notice");
+  await page.locator(".run-counts .run-count-notice button.run-count").click();
   await page.waitForURL(/health=notice/, { timeout: 10000 });
-  const chips = await page.locator(".grid-table .sample-chip").count();
+  const chips = await page.locator(".grid-table .sample-star").count();
   if (chips !== 1) throw new Error(`the grid's notice filter shows ${chips} samples, not 1`);
-  if (!(await page.locator(".grid-table .sample-chip.chip-notice").count())) throw new Error("the notice chip is not marked");
+  if (!(await page.locator(".grid-table .sample-star[data-mark=notice]").count())) throw new Error("the notice star is not marked");
 
-  // a flagged sample: its outcome strip links each flag to its first op's moment
-  await panel.locator(".flag-sample").first().click();
+  // a flagged sample: its outcome line links each flag to its first op's moment
+  await panel.locator(".look-sample").first().click();
   await page.waitForURL(/\/samples\/\d+/, { timeout: 10000 });
   await settle(page, ".outcome-strip a.outcome-flag");
   const op = page.locator(".outcome-strip a.outcome-flag[href*='rev=']").first();
@@ -2400,15 +2497,21 @@ async function health(page, ids) {
   await op.click();
   await page.waitForURL(/[?&]rev=\d+/, { timeout: 10000 });
 
-  // the comparison: from the panel's link, then a baseline from the picker
+  // the comparison: from the baseline line's link (Compare, or Pick a baseline without one), then a baseline from
+  // the picker
   await page.goto(`${BASE}/runs/${ids.roll}`);
-  await settle(page, ".health-panel");
-  await page.locator(".health-actions a", { hasText: /compare/i }).click();
+  await settle(page, ".baseline-line:not([aria-busy])");
+  const compare = page.locator(".baseline-line a.baseline-compare");
+  await ((await compare.count()) ? compare : page.locator(".baseline-line a", { hasText: "Pick a baseline" })).click();
   await page.waitForURL(new RegExp(`/runs/${ids.roll}/compare`), { timeout: 10000 });
   await settle(page, ".verdict");
   if (await page.locator(".verdict.verdict-none").count()) {
     const columns = await page.locator(".compare-table thead th").allInnerTexts();
     if (columns.includes("Base") || columns.includes("Δ")) throw new Error(`without a baseline the table has ${columns.join(", ")}`);
+    const empty = page.locator(".versus-empty", { hasText: "No earlier ready run on the default branch shares a scenario and condition with this run (and its name, when it has one). Pick a run above." });
+    if (!(await empty.count())) throw new Error("the comparison without a baseline does not say why");
+  } else if ((await page.locator(".versus-health .health-badge").count()) < 2 || !(await page.locator(".verdict .verdict-word").count())) {
+    throw new Error("the comparison shows no health badge for each run or no verdict word");
   }
   // the picker lists the newest runs; its search finds any ready run of the project
   const picker = page.locator(".baseline-picker select");
@@ -2456,7 +2559,7 @@ async function healthPhone(page, ids) {
   await page.goto(`${BASE}/p/${ids.project}/runs`);
   await settle(page, "table.table tbody tr");
   const lefts = await page.locator("table.table tbody tr .run-row-lead").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
-  if (!(await page.locator("table.table tbody tr .run-row-lead .health-icon:visible").count())) throw new Error("no health glyph leads a row of the runs list on a phone");
+  if (!(await page.locator("table.table tbody tr .run-row-lead .level-star:visible").count())) throw new Error("no level star leads a row of the runs list on a phone");
   if (new Set(lefts).size > 1) throw new Error(`the runs list's health glyphs are not in one column: ${[...new Set(lefts)].join(", ")}px`);
 }
 
@@ -2490,21 +2593,25 @@ async function phone(page, ids, timings, name) {
   const sideways = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (sideways > 0) throw new Error(`swarm transcript scrolls sideways by ${sideways}px`);
 
-  // The Details tab, in the rail's sheet: each block takes the whole width, so the swarm ledger's tables fit
-  // and the store keys do not break mid-word.
-  await page.locator(".rail-open", { hasText: "Details" }).click();
-  for (const block of [page.locator("details.panel-block").first(), page.locator("details.store-block")]) {
+  // The Details tab, in spec 14's panel sheet (spec 18 §2.2): each block takes the whole width, so the swarm
+  // ledger's tables fit and the store keys do not break mid-word.
+  await openPanelTab(page, "Details");
+  const details = "dialog.panel-sheet[open] #side-panel-details";
+  await page.locator(`${details} details.side-block`).first().waitFor({ timeout: 10000 });
+  // the framework panels are sections of their own (#sample-panel-<key>), as is the store (#sample-store)
+  for (const block of [page.locator(`${details} details.side-block[id^=sample-panel-]`).first(), page.locator(`${details} details.side-block#sample-store`)]) {
     if (!(await block.evaluate((d) => d.open))) await block.locator("summary").click();
   }
-  await page.locator("details.panel-block[open] .panel-table").first().waitFor({ timeout: 10000 });
-  const fit = await page.evaluate(() => {
-    const side = document.querySelector(".rail-details").getBoundingClientRect().width;
-    const open = [...document.querySelectorAll(".rail-details > details[open]")];
+  await page.locator(`${details} details.side-block[id^=sample-panel-][open] .panel-table`).first().waitFor({ timeout: 10000 });
+  const fit = await page.evaluate((sel) => {
+    const blocks = document.querySelector(`${sel} .side-blocks`);
+    const side = blocks.getBoundingClientRect().width;
+    const open = [...blocks.querySelectorAll(":scope > details[open]")];
     return {
       narrow: open.filter((d) => d.getBoundingClientRect().width < side - 1).map((d) => d.querySelector("summary").textContent),
-      clipped: [...document.querySelectorAll(".rail-details > details[open] .panel-table-wrap")].filter((w) => w.scrollWidth > w.clientWidth + 1).length,
+      clipped: [...blocks.querySelectorAll(":scope > details[open] .panel-table-wrap")].filter((w) => w.scrollWidth > w.clientWidth + 1).length,
     };
-  });
+  }, details);
   if (fit.narrow.length) throw new Error(`open side blocks share their row: ${fit.narrow.join(", ")}`);
   if (fit.clipped) throw new Error(`${fit.clipped} panel table(s) do not fit an open block`);
   const keys = await brokenWords(page, ".store-key .mono");
@@ -2716,15 +2823,16 @@ async function readingTools(page, ids, timings, name) {
     await page.keyboard.press("Escape");
   }
 
-  // --- Compare with…: another epoch of the cell
+  // --- Compare with… (⋯ › Compare with…, a dialog: spec 18 §2.2): another epoch of the cell
   await page.goto(`${BASE}/samples/${ids.mockSample}`);
   await settle(page, ".vrow[id^=msg-]");
-  await page.locator(".compare-popover > summary").click();
-  const menu = page.locator(".compare-menu");
+  await page.locator(".sample-head .overflow-menu > summary").click();
+  await page.getByRole("menuitem", { name: "Compare with…" }).click();
+  const menu = page.locator("dialog.compare-with-dialog[open] .compare-menu");
   const epoch = menu.locator(".compare-choices a").first();
   await epoch.waitFor({ timeout: 10000 });
-  await onScreen(page, page.locator(".compare-with-panel"), "the Compare with… menu");
-  await noSideways(page, "the Compare with… menu");
+  await onScreen(page, page.locator("dialog.compare-with-dialog[open] .dialog-frame"), "the Compare with… dialog");
+  await noSideways(page, "the Compare with… dialog");
   await page.screenshot({ animations: "disabled", path: path.join(OUT, `compare-with-${name}.png`) });
   await epoch.click();
   await page.waitForURL(new RegExp(`/compare\\?a=${ids.mockSample}`), { timeout: 10000 });
@@ -2734,13 +2842,17 @@ async function readingTools(page, ids, timings, name) {
   await noSideways(page, "the compare page");
   await page.screenshot({ animations: "disabled", path: path.join(OUT, `compare-from-sample-${name}.png`) });
 
-  // --- Compare two… on the run grid: tick the l1 and plain samples
+  // --- Compare two samples… (⋯, spec 18 §2.1) on the run grid: tick the l1 and plain samples
   await page.goto(`${BASE}/runs/${ids.roll}`);
   await settle(page, ".grid-table");
-  await page.locator(".run-compare-menu > summary").click();
-  await page.getByRole("menuitem", { name: "Two samples of this run…" }).click();
-  await page.getByLabel("Compare release_team / l1 / epoch 1").check();
-  await page.getByLabel("Compare release_team / plain / epoch 1").check();
+  await page.locator(".run-head .overflow-menu > summary").click();
+  await page.getByRole("menuitem", { name: "Compare two samples…" }).click();
+  // a star in pick mode is a label round its checkbox: tapping the star ticks it
+  for (const cell of ["release_team / l1 / epoch 1", "release_team / plain / epoch 1"]) {
+    const box = page.getByLabel(`Compare ${cell}`);
+    await page.locator("label.star-pick", { has: box }).click();
+    if (!(await box.isChecked())) throw new Error(`tapping the star of ${cell} does not tick it`);
+  }
   await noSideways(page, "the run grid while picking");
   await page.screenshot({ animations: "disabled", path: path.join(OUT, `compare-pick-${name}.png`) });
   await page.locator(".pick-bar").getByRole("button", { name: "Compare", exact: true }).click();

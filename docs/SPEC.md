@@ -258,11 +258,12 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
 ## Frontend routes (React Router)
 
 `/` runs browser (PR → commit → runs, filters, search box) · `/runs/:slug` run page (samples grid by
-scenario × condition, files, report link, comments, pin) · `/samples/:id` sample page with tabs:
+scenario × condition, files, report link, pin; its threads in the side panel's Threads tab, spec 14) ·
+`/samples/:id` sample page with tabs:
 Transcript (`?branch=`, chat/channel toggle, author colouring + legend, auditor turns + interventions inline at
-their revision in both views, `#msg-<seq>` permalinks with copy-link, a comment panel for the sample, the branch
-and its messages (a side column on wide screens, a modal sheet on phones; each message card has a comment button with
-the thread's count)), Branches (React Flow tree: node = branch with status
+their revision in both views, `#msg-<seq>` permalinks with copy-link; the threads on the sample, the branch
+and its messages in the side panel's Threads tab (beside the page on wide screens, a sheet on phones); a
+message with a thread has a marker with the thread's count, and its Comment action opens the thread), Branches (React Flow tree: node = branch with status
 colour + revisions; edge label = fork revision + reason; click → transcript; select two → diff),
 Diff (`?a=&b=` side by side, fork point marker, highlighted changed rows, the auditor's ops at the fork),
 Timeline (`?tab=timeline`, only when the sample has a timeline: the ones the log carries and the ones the
@@ -812,13 +813,13 @@ Changed:
   left with 24px before the page; the runs and interventions facet rails are as wide as the section nav, so at
   1280 page titles start at only two x positions.
 - **Focus.** A control that replaces itself hands focus to what replaces it, and back on Cancel: "Mark all
-  read" in the bell to "all caught up", the run page's "Two samples of this run…" (in Compare…) to the grid's first tick box, a project
+  read" in the bell to "all caught up", the run page's "Compare two samples…" (in ⋯) to the grid's first tick box, a project
   request's "Approve…" and "Decline…" to the form's first field. On touch screens the run page's header
   actions and its "Upload manifest" disclosure are 32px high.
 - **Confirmations and toasts.** Every confirmation is the kit's `ConfirmDialog` (`useConfirm`), and what a page
   did is said in a toast (`useToast`; the provider is in `Layout`, on `/setup` and on shared pages): "Saved",
   "Token created", "Revoked …", "Removed …", "Linked …", "Unlinked …", "Deleted …", "Link copied", pinning and
-  unpinning a run, a saved search. On phones the toasts sit above the sample page's floating Notes bar
+  unpinning a run, a saved search. On phones the toasts sit above a shared sample page's floating Notes bar
   (`--toast-lift`).
 - **Document titles** name the page, then its crumbs from the nearest to the farthest (leaving out "Runs" and
   a PR), then "cosmos": `Members · Settings · default · cosmos`, `<run> · <project> · cosmos`, `Compare runs ·
@@ -841,16 +842,15 @@ Changed:
   (`3 scenarios × 2 conditions`, or tasks × models for Inspect logs) and then its slug; it names no models for
   ma-auto-evals runs and no PR title, which `RunSummary` does not carry (the PR and commit have a column of their own). A
   project with no runs shows the three ways to upload the first one.
-- **Run page** (`/runs/:slug`): the header has at most two actions and **⋯**: **Compare…** (a menu as narrow as
-  ⋯'s: with the baseline, or two samples of the grid), Share, and ⋯ with Reproduce… (the kit dialog the sample
-  page opens), Open report, Upload manifest (a dialog that gives focus back to ⋯ when it closes), Download
-  files, Search this run and Interventions of this run; the pin is a toggle beside the title. Under it the
-  health bar runs the page's width, then tabs **Samples · Interventions · Files**
+- **Run page** (`/runs/:slug`, spec 18 §2.1): the header has at most two actions and **⋯**: Share, and ⋯ with
+  Compare two samples… (tick two stars of the grid), Reproduce… (the kit dialog the sample page opens), Open
+  report, Show the upload manifest (a dialog that gives focus back to ⋯ when it closes), Download files, Add a
+  tag…, Search this run and Interventions of this run; the pin is a toggle beside the title. Under it the
+  counted header and the baseline line (which links to Compare runs), then tabs **Samples · Interventions · Files**
   (`?tab=interventions|files`; Interventions only on an audited, ready run; inside it the run is left out of
   each row, and the tab's foot counts the run's interventions). `?scenario=&condition=` narrows the grid to
-  one cell (Compare runs links there), with a way back to the whole run. On phones a grid chip wraps its parts
-  rather than widen the grid past its panel. The grid's colours and the Health panel are in "v2: Run health ›
-  Frontend".
+  one cell (Compare runs links there), with a way back to the whole run. On phones the grid is stacked and
+  never wider than its panel. The grid's stars, Needs a look and Details are in "v2: Run health › Frontend".
 - **Interventions** (`/p/:project/interventions`) have the runs list's frame: a facet rail (op, outcome, actor,
   off-seat; on phones **Filters (n active)**) with the project's saved searches, run and cell filters, and
   **Search interventions** (`q`); the bar keeps four inline controls (the PR select is in More filters). Each
@@ -1513,35 +1513,43 @@ GitHub App's check run shows for a run, from its auto comparison:
 ### Frontend
 
 - Badges: `clean` (ok green, a circle with a check), `notice` (notice amber, a triangle) and `dirty` (danger
-  red, an octagon with a cross), always with the word; a bar of clean / notice / dirty sample counts that
-  stretches to its container (`wide` spans a panel, `compact` is 64px).
-- Runs list (`/p/:project`): a Health column (badge, bar and the counts that are not clean; on phones the
-  glyph leads the row) and the filter bar's health chips with their counts (`?health=`).
-- Run page: the badge by the title, **Compare…** in the header (with the baseline, or two samples of the
-  grid), and a Health panel (level, counts and bar, every flag with its severity, how many samples have it
-  and links to them; run-level parse warnings link to the warnings; flags the rules ignore listed below), with
-  "Compare with baseline" and "Rules" links. The panel's sample links carry `?queue=health:<level>` (the
-  sample page's triage bar, "v2: Reading tools"), and `/runs/<slug>#health` scrolls to the panel, below the
-  sticky top bar, once the run has loaded. The grid marks each cell with its worst sample's level (a coloured
-  edge for notice and dirty) and each chip that is not clean; the filter bar's health chips show one level's
-  samples.
-- The grid colours its chips by health, by score or by ops: **Colour by** (a `Segmented`, shown when more than
-  one applies) in the grid's toolbar, kept in `?colour=score|ops` (health, the default when the run has
-  health, leaves no parameter; without health the default is score when a sample has one, else ops). By
-  score a chip has a bare green check and a green bar under it for a pass, a bare red cross and a red bar for a
-  fail (with "passed" or "failed" for screen readers), and otherwise the value (`SampleSummary.score`, "v2:
-  Inspect ingest and adapters › API"; numbers to two decimals, text cut at five characters); its edge stays
-  neutral, so the octagon, the ring and the coloured edge keep meaning health. By ops its edge takes the op
-  outcome colours, red (`--op-rejected`) with a rejected op and green (`--op-applied`) with applied ops only,
-  and it shows the op counts on any run. An error's or a limit's edge is drawn only by health. The chip's
-  title adds the score's line. The legend follows the mode: by score the check and the cross, by ops a swatch
-  of each edge. A run with per-agent values can show one target's value of a measure instead ("v2: L2 results ›
-  Factors and the run grid").
-- Sample page: the health badge leads the outcome strip under the title (on phones a one-line banner over the
-  transcript, when the sample is not clean, opens Details at the health), and a Health block at the top of
-  the rail's Details: each flag with what it points to: the error, the limit, the scores block, the run's
-  warnings, each rejected or off-seat op (linked to its moment; the rest on the interventions page,
-  filtered), the swarm ledger.
+  red, an octagon with a cross), always with the word. Spec 18's star marks draw the same levels as shapes
+  (`StarMark`: a clean star, an open notice ring, a dirty diamond; `StarStrip` for a run's counts, `LevelStar`
+  for one level), in the colours of `docs/ui.md`'s star block.
+- Runs list (`/p/:project/runs`): a Health column (the run's star strip, `.star-strip[data-level]`, and the
+  counts that are not clean; on phones the level star, `.run-row-lead .level-star`, leads the row) and the
+  filter bar's health chips with their counts (`?health=`).
+- Run page (spec 18 §2.1): the badge in the title row after the name; a counted header (`dl.run-counts`:
+  samples, clean, notice, dirty, auditor ops applied / rejected), whose level cells are buttons that show only
+  that level's samples (`Show only the <n> <level> samples`, again for `Show every sample`); the baseline line
+  under it (`<n> regressions vs <ref>` with `Compare with <ref>`, `No regressions vs <ref>`, `No baseline run`,
+  `Pick a baseline`; it keeps its height while it loads and is not drawn on a share link). **Needs a look**
+  beside the grid (`section#health.needs-look`) lists every flag with its severity, how many samples have it
+  and links to them (`a.look-sample`, the cell's name in its title), the run-level parse warnings (linked to
+  Details › Parse warnings) and the flags the rules ignore, with a "Health rules" link. The links carry
+  `?queue=health:<level>` (the sample page's triage bar, "v2: Reading tools"), and `/runs/<slug>#health`
+  scrolls to the section once the run has loaded. Details in the side panel holds Health, Parse warnings
+  (`#run-warnings` opens it), Findings (`#finding-<i>` opens it at that finding), Run, Tags and Factors. On a
+  study's audit run the findings (beside the grid and in Details) and the Files tab's links to the study's
+  files wait until the viewer has seen the study (spec 17's veil); the aside links the study instead.
+- The grid draws one star per sample (`a.sample-star[data-mark]`, its mark `.star-mark`), one row per
+  scenario and one column per condition, with a row's worst level by its name; it is one tab stop (the arrow
+  keys move between stars, Home and End to a row's ends, Enter opens one), and coming back from a sample
+  selects the star that was opened. The stars are coloured by health, by score or by ops: the **grid view**
+  (`.grid-view`, its button names the mode: `Coloured by health`, `Coloured by score`, `Coloured by ops`)
+  holds the **Colour by** `Segmented` (shown when more than one applies), kept in `?colour=score|ops` (health,
+  the default when the run has health, leaves no parameter; without health the default is score when a
+  sample has one, else ops). By score a star is marked pass or fail (`data-mark`, and "(pass)" or "(fail)" in
+  its name), otherwise it shows the value (`SampleSummary.score`, "v2: Inspect ingest and adapters › API";
+  numbers to two decimals, text cut at five characters); no health mark shows. By ops a star is marked by a
+  rejected op or applied ops only and shows the op counts. The readout under the toolbar says what the marks
+  mean in the current mode. A run with per-agent values can show one target's value of a measure instead
+  ("v2: L2 results › Factors and the run grid"). On phones the grid is stacked: one block per scenario
+  (`.grid-stacked h3`), its conditions as columns.
+- Sample page: the health badge leads the outcome line under the title at every width (no banner on phones),
+  and the side panel's Details starts with a Health block: each flag with what it points to: the error, the
+  limit, the scores block, the run's warnings, each rejected or off-seat op (linked to its moment; the rest
+  on the interventions page, filtered), the swarm ledger.
 - `/runs/:slug/compare?base=` (**Compare runs**): a baseline picker (auto, or any ready run of the project: the
   100 newest, and a search box, by name, slug, branch or commit (`?q=`), for older ones; it says when more
   runs match than it lists), base and head cards with their health, a verdict ("2 regressions vs main",
@@ -1887,11 +1895,14 @@ This changes design.md's v1 "no public share links".
   box, no pin, share, interventions or search links; the transcript's comments (with `include_comments`)
   read-only; tabs a branch link does not reach are hidden; copying the page's or a message's link toasts. A
   link that would leave the shared scope (another run, the project, a sample of another run, a branch a branch
-  link does not reach) is plain text. The run's Health panel and the sample's Health block are shown without
-  "Compare with baseline", "Rules" or the interventions page (a sample's flagged ops are listed as far as the
+  link does not reach) is plain text. The shared run page (spec 18 §2.1) has no side panel: its Needs a look,
+  findings and Details sit on the page (Details as closed disclosures under the aside), its comments (with
+  `include_comments`) as a read-only list under the tab panel, and it has no baseline line, thread card,
+  compare or settings link; the shared sample keeps the rail (Notes | Details, "v2: Reading tools"). Needs a
+  look and the sample's Health block are shown without "Compare with baseline", "Rules" or the interventions page (a sample's flagged ops are listed as far as the
   link reads them), and a shared page has no feedback (nor collects errors for it), no notification bell, and
   no highlights (no marks, margin marks, highlight buttons, floating Highlight button or Highlights block: no
-  shared endpoint returns them). An address outside the scope ("This page is not part of the shared link.",
+  shared endpoint returns them). An address outside the scope ("This page is not part of the shared link",
   with Open what was shared) and a link that stops opening ("This link is no longer available.", with Sign in
   to cosmos; "Too many requests through share links." with Try again) are calm full pages like the server's
   own 404 page.
@@ -2342,7 +2353,7 @@ it would ask for a token.
 
 - A CI upload queues `github_check` when it starts (an `in_progress` check run named `cosmos` on the head sha,
   whose `external_id` is the run and whose "Details" link, `details_url`, opens the comparison
-  (`/runs/<slug>/compare?base=<base>`) when a regression rule fired, the run's Health panel
+  (`/runs/<slug>/compare?base=<base>`) when a regression rule fired, the run's Needs a look
   (`/runs/<slug>#health`) when the run is not clean, else the run; `health.store.check_summary`,
   `github_app.checks.summarize`) and again when the run becomes `ready` or `failed`
   (completed). Deleting a CI run (`DELETE /api/runs/{slug}`), the stale-upload sweep removing an abandoned
@@ -2659,15 +2670,17 @@ Changed:
   without one the message(s) `seqFrom`..`seqTo` of this sample and branch; the range bar's **Highlight** opens
   it for a selected range. The floating button sits above the selection, or below it near the top of the
   screen and always on touch screens (where the system's selection menu is above), and stays on screen and
-  clear of the phone's Notes bar. Each message card also has a highlight button (the selection inside it,
+  clear of the phone's bars. Each message card also has a highlight button (the selection inside it,
   else the whole message; in the accent when the message has highlights). Both open the Highlight dialog: the
   quote, tags (typed with suggestions from the vocabulary and the tags in use) and a note; Ctrl/Cmd+Enter
   saves, with a tag still being typed in the tag box (one that is not a tag stops the save and says why). A
   highlighted message shows its quotes marked in `--mark` and a margin mark: a bar on its edge with
   one segment per tag colour of its highlights (each one's first tag, gray untagged; at most four), top to
-  bottom in the order the text marks them. The rail's Notes list the sample's highlights (proposals marked,
-  with Confirm) and link to the board.
-- `/p/:project/highlights` (also `/highlights`, which opens the current project's): the **board**. The kit's
+  bottom in the order the text marks them. **Highlights here** under the side panel's Threads tab lists the
+  sample's highlights (proposals marked, with Confirm) and links to the board (on a share link, the rail's
+  Notes, without highlights).
+- `/p/:project/highlights` (also `/highlights`, which opens the current project's): the **board**, in spec 18's
+  look (its facet rail as wide as the sidebar, `--w-nav`, so the page titles share one edge). The kit's
   facet lists in a rail above 720px (on phones a **Filters (n)** button opens them in a sheet) filter by status
   (on the board, waiting for confirmation, both), tag, run, scenario and author with counts; a search box
   filters the quote and note; Group by (a segmented control) groups the cards by tag (the vocabulary first),
@@ -2820,68 +2833,63 @@ has loaded. `index.html` itself is never served as a file.
 
 The sample page (`/samples/:id`, and a shared sample under `/s/<token>`):
 
-- **Header.** Crumbs Project › Runs › the run's name (with its `#PR` when it has one) › `scenario / condition /
-  eN`; a shared page leaves out Runs, leaves the run out unless the link shares it (a bare slug says nothing
-  there) and links nothing it cannot open. The title is `scenario / condition / epoch N` (the names in mono).
-  The meta line (task, sample id, model, what recorded it) is left out on phones; the Details tab has it.
-  Actions: **‹ n of N ›** (the sample's place in its run's grid, in the grid's order: links to the previous and
-  next samples; at either end the missing step is a muted chevron that is not a button), **Compare with…**
-  ("Compare" on phones, where the position and the actions share one row from 360px with touch-size buttons),
-  **Share**, and **⋯** with **Reproduce…** (a dialog with the commands that run one epoch of the sample's cell
-  again) and **Copy link** ("Link copied" as a toast). A shared page shows the position and a **Copy link**
-  button only, on the title's row. A sample that is not there is a calm "Sample not found." page with a way
-  back, like a run.
+- **Header** (spec 18 §2.2). Crumbs: the run's name (with its `#PR` chip) / `Sample <n> of <N>` (the sample's
+  place in its run's grid, in the grid's order; in a health queue the crumb ends at the run); the project and
+  Runs are the sidebar's. A shared page names the run only when the link shares it and links nothing it cannot
+  open. The title is `scenario / condition / epoch N` (the names in mono), then the factor values. Actions:
+  previous and next sample (two icon links; at either end a faint chevron that is not a control; left out in a
+  queue), **Share**, and **⋯** with **Compare with…**, **Share this branch…**, **Reproduce…** (a dialog with the
+  commands that run one epoch of the sample's cell again), **Copy link** ("Link copied" as a toast) and **Add a
+  tag…**. A shared page shows **Copy link** only. A sample that is not there is a calm "Sample not found" page
+  with a way back, like a run.
 - **Triage bar.** A sample opened with `?queue=health:<level>` (`clean`, `notice` or `dirty`; anything else
-  shows nothing; the run's Health panel links so) has a bar above its header: the level's badge ("Notice
+  shows nothing; the run's Needs a look links so) has a bar above its header: the level's badge ("Notice
   queue"), "n of N in this run" (or "This sample is not notice; the queue has N samples"), previous and next in
   the queue (the links keep the parameter, as `e` and `Shift+E` do) and **Back to run**. The bar holds the
   position, so the header leaves its ‹ n of N › out. On phones the bar is one row: the badge, "n/N" ("–/N"
   outside the queue), the steps and an arrow back to the run.
-- **Outcome strip** under the title: the health badge and each flag (a link to the first op that raised it, to
+- **Outcome line** under the title: the health badge and each flag (a link to the first op that raised it, to
   the error box for `error`, else to its line in Details); the scorers as `name: value` (two, then "+n more",
   which opens Details); the **answer** on one line, `★ agent` and the first line of the answering agent's last
   post, linking to that message (`#msg-n`), or the answer a scorer read; for an audited sample the ops (✓
-  applied, ✗ rejected, a glyph beside each count, the counts in text colours) on every branch ("across 3
-  branches"); the **adopted** branch as an item of its own when there are several; the limit that stopped
-  the sample. On phones the strip keeps the scorers, the answer with the ops at its end, and the limit; the
-  health is the banner over the transcript and the adopted branch the toolbar's branch menu.
+  applied, ✗ rejected, each count a link to its first op) on every branch ("across 3 branches"); the
+  **adopted** branch when there are several; the limit that stopped the sample. On phones the health stays
+  first and the line shows two items, the rest behind `+<n> more`; no banner repeats the health. The sample's
+  tags follow on their own line.
 - **Tabs.** Transcript, Branches (with the branch count) and Diff (both only with more than one branch),
   Exposure (Orbit samples), Timeline; `1`–`5` switch to them in order. A sample with one view (a plain Inspect
   sample, a branch link) has no tab row.
-- **Rail: Notes | Details.** Above 1100px a sticky column beside the transcript with two tabs: **Notes** (the
-  comments and highlights on the branch being read, with their count) and **Details** (health, scores and the
-  results row, the sample's facts, the branch being read (its status, messages, its own ops, auditor turns and
-  why it ended), authors, agents with their status, ★ answer and seat (the output agent named "★ output agent
-  (its answer is scored)"), metrics, framework panels, store). The rail's tabs are as high as the toolbar
-  beside them and stick at the same place, so their lines meet. At 1100px and below the same two tabs open in
-  one sheet (a right drawer above 720px, a bottom sheet on phones) from **Notes (n)** and **Details**: at the
-  end of the toolbar above 720px, and on phones in a bar that floats at the bottom of the screen while the
-  transcript scrolls. On phones a one-line health banner over the transcript (when the sample is not clean)
-  opens Details at the health; wider screens have the strip's health instead. Pressing `c` on a message, a
-  range or a flag's link opens the tab it needs. A link in the sheet that shows something on the page (an
-  op's moment, the error, an agent's conversation) closes the sheet first. A shared link that leaves comments
-  out has no Notes tab. While the bar floats, keyboard focus and in-page jumps stop above it. The rail's
-  blocks, the store's keys, the JSON viewer and the op cards use one disclosure chevron; the JSON viewer's
-  keys, strings and numbers are in text shades, not in the authorship or status colours.
-- **Toolbar** (sticky under the top bar, on phones too, as one compact row): the branch (with several),
-  **View** as a segmented control (Channel posts | Model chat | One agent; the view showing does nothing when
-  picked again), the auditor toggles (in an **Options** menu on phones) and **? Keys**. A transcript without
-  any of these controls (a plain Inspect sample) has its message count there instead, and on phones that
-  toolbar scrolls away. The range bar and a message scrolled to sit under whatever stays at the top (the top
-  bar where it is sticky, then the toolbar). The One agent view picks its agent with a chip per agent (status
-  dot, ★ on the answer; a select above seven). Under the toolbar, the branch strip says where the branch
-  forked, why it ended, a shared range, its child branches and its counts (left out on phones, where Details
-  has them).
-- **Message cards.** A 3px rail in the author's colour plus a hairline border; one 12px meta line: `#n`, the
-  author chip, the route (from → to), the revision chip (`rN`, titled "Orbit revision N") at the right. The
-  actions (copy, highlight, comment) are always shown, quiet in the muted text colour (at least 4.5:1, never
-  faded: phones have no hover), the full text colour on hover; on touch screens they are 40px targets; a
-  message's highlight action is in the accent when it has highlights. The Diff tab's and Compare transcripts'
-  **open** (to the message in its own transcript) is a link-coloured button at the card's end; outside a share
-  link's scope there is none. A comment count keeps the actions in place (cards with and without comments
-  line up). A selected range of messages is a selection, not a focus ring: each card tinted and edged in the
-  accent (an auditor-written card keeps its tint), with one accent band in the gutter; the ring stays for the
-  focused or linked message.
+- **Side panel** (spec 14's, on members' pages): **Threads** (the sample's threads, its branch's and its
+  messages', with "Also on <branch>" for the other branches', and **Highlights here** under the list), **Ask**
+  and **Details** (Health, Scores, Sample, `Branch <key>`, Authors, Agents, Metrics, Store and the framework
+  panels, each `details.side-block#sample-*`). ⌘J or the panel button opens it; on phones it is a sheet that
+  closes with Escape and gives focus back. A message with a thread shows a marker beside it (`Thread · <n>
+  replies · <names>`) that opens the Threads tab on that thread; pressing `c` on a message or a range opens its
+  thread. A link in the sheet that shows something on the page (an op's moment, the error) closes the sheet
+  first. A **share link** keeps the rail: above 1100px a sticky column beside the transcript with **Notes**
+  (the shared comments, read-only, when the link includes them) and **Details**; at 1100px and below the same
+  two tabs open in one sheet. The blocks, the store's keys, the JSON viewer and the op cards use one
+  disclosure chevron; the JSON viewer's keys, strings and numbers are in text shades.
+- **Sample bar** (sticky under the phone bar, at the top beside the sidebar): the tabs and the view controls:
+  **What to read** (Channel | Model chat | One agent; on phones Channel | Chat | Agent) and **View options**
+  (Auditor events, Replayed ops). A transcript without any control (a plain Inspect sample) shows its message
+  count there, and on phones that bar scrolls away. On phones the bar is two rows. The range bar and a message
+  scrolled to sit under it. The One agent view picks its agent with a chip per agent (status dot, ★ on the
+  answer; a select above seven). The `?` key opens the keyboard overlay; there is no Keys button.
+- **Branch path** (`section.branch-path`, "Branches of this sample") under the bar: the path from the root to the
+  branch being read (`All <n> branches` opens a menu of every branch), where it forked (`Forked from <branch> at
+  r<n>`, the auditor's reason, why it ended, a shared range), and its facts (`<n> messages`, `ops <a> / <r>`,
+  `<n> auditor turns`, `<n> messages in <agent>'s own conversation`). `[` and `]` move between branches.
+- **Message cards.** No box: the author's colour in a 3px rail, one 12px meta line (`#n`, the author chip, the
+  route from → to, the revision chip `rN` at the right), the text at 16px on a 26px line, at most 68ch wide.
+  The actions (Highlight, Copy link, Comment, Tag) show on hover or keyboard focus in the row with a mouse and
+  always on touch screens, where they are 40px targets; a message's highlight action stays shown when it has
+  highlights (its count is information). In Model chat a tool call shows its message (a `channel_post`'s text)
+  with no click, also when the assistant message has no content of its own; **Show arguments** opens the rest.
+  The Diff tab's and Compare transcripts' **open** (to the message in its own transcript) is a link-coloured
+  button at the card's end; outside a share link's scope there is none. A selected range of messages is a
+  selection, not a focus ring: each card tinted and edged in the accent, with one accent band in the gutter;
+  the ring stays for the focused or linked message.
 - **Auditor scaffolding.** An applied op that is not off the seat, and a Level 0 seat turn, fold into one
   provenance row on the message they wrote or changed ("written by the auditor at r2 · seat turn,
   replace_generation"; it opens to the ops and seat turns behind it), found by the log id the op names or the
@@ -2909,7 +2917,7 @@ The sample page (`/samples/:id`, and a shared sample under `/s/<token>`):
 - **Dialogs** are the kit's Dialog: Share, New and Edit highlight (Ctrl+Enter saves), Reproduce and the
   keyboard overlay. Each closes with Escape and gives focus back to what opened it; on phones each is a bottom
   sheet.
-- **Touch sizes.** On touch screens the header's and the toolbar's controls (the branch select included), a
+- **Touch sizes.** On touch screens the header's and the sample bar's controls, the branch path's, a
   replayed message's "Show the replayed ops", the timeline's rows, the branch tree's zoom buttons, its
   checkboxes, its branch links and a message card's `#n` link are at least 32px high. The branch tree's edges
   are not Tab stops.
@@ -2945,8 +2953,8 @@ The reading tools:
   lists, in this order, the same scenario's other conditions, the same cell's other epochs, the same cell in
   the baseline run (the run's auto baseline from `GET /api/runs/{slug}/compare?base=auto`, its sample with the
   same scenario, condition and sample id at the same epoch, else the cell's first), the samples viewed lately,
-  and any sample (an id or a link); "Two samples of this run…" in the run page's Compare… menu (tick two samples of the
-  grid); "Compare transcripts ›" on Compare runs' rows.
+  and any sample (an id or a link), in a dialog from the sample's ⋯; **Compare two samples…** in the run page's ⋯
+  (tick two stars of the grid); "Compare transcripts ›" on Compare runs' rows.
 - Reproduce: **Reproduce…** in the run page's ⋯ (ready runs) and the sample page's ⋯ opens a dialog that loads
   the commands, shows them one per line (wrapping between words; a long path also after a slash or before an
   `@`, a flag never) with "Copy all", and lists the notes.
@@ -3906,10 +3914,11 @@ holm endpoints, the Results tab, the checks log and the MCP tools `get_results` 
   - Grid axes (web `GRID_KEYS` plus `factor:<key>`): picked on the page (`?grid_rows=&grid_cols=`, an axis of
     the run), else the project's `settings.grid`, else an L2 run's two factors with the most values (one
     factor: it × Condition), else the layout's. A factor axis shows its values' labels in the run's value
-    order (a sample without the factor in "–"). On a factor grid, each chip names the labels of the factors
+    order (a sample without the factor in "–"). On a factor grid, each star names the labels of the factors
     not on the axes (`B1` on a model × base grid).
-  - A run with factors gets **Rows** and **Columns** `Select`s (its factors first, then Scenario, Condition,
-    Task, Model, less any name whose label a factor already has; picking the other axis's key swaps them) and a line under the toolbar naming each factor, its
+  - The axes and Colour by sit in the grid view panel (spec 18 §2.1: `.grid-view`, its button naming the mode,
+    `Coloured by score: <measure> of <target>` with a measure). A run with factors gets **Rows** and **Columns** `Select`s (its factors first, then Scenario, Condition,
+    Task, Model, less any name whose label a factor already has; picking the other axis's key swaps them) there and a line under the grid naming each factor, its
     values and its source ("Factors found: model (gpt-4.1-mini, glm-5.2) from set_model on alice, …"; "No
     factors found: variant (…) from the variant ids: <reason>").
   - **Colour by: Score** is offered when a sample has a headline score or the run has measures. A `Select`
@@ -3917,8 +3926,8 @@ holm endpoints, the Results tab, the checks log and the MCP tools `get_results` 
     measure, **Target agent** (the agents with a value of it, sorted; the first by default, else
     `?target=`). Without `?score=` the headline score is used when a sample has one, else the first numeric
     `outcome.*` measure, else `post_judge`, else the first. The page reads the values with `?values=` (all
-    pages); each chip shows its target's value: true and false as the score's check and cross, a number to
-    two decimals, text cut at five characters, "–" when incomplete; the legend says `<measure> of <target>`.
+    pages); each star shows its target's value: true and false as the pass and fail marks, a number to
+    two decimals, text cut at five characters, "–" when incomplete; the readout says `<measure> of <target>`.
     `primary_score` keeps its rule for plain scores.
 - **Sample page**: the factor values as outline chips (`model glm-5.2`, `opening B1`) under its title, after
   the model badge. The sample page's run order (the triage bar) follows the same factor grid.
@@ -4480,11 +4489,13 @@ agents get `list_tags` with the other read tools.
 
 ### Frontend
 
-- Tag chips (one per tag, the title naming everyone who put it there; × on the ones the user may remove) and
-  "Tag" (the highlights' tag picker in a popover; Enter adds) under the run's header, under the sample's header,
-  under each branch's name in the Branches tab, and on transcript messages: "Tag" beside the comment marker
-  (an icon like its neighbours) and the message's chips in a row under its header. On touch screens "Tag" and a
-  chip's × are 32px. A sample chip on the run's grid shows its first tag (`+n` for more).
+- Tag chips (one per tag, the title naming everyone who put it there; × on the ones the user may remove) under
+  the run's header (`.run-tags`), under the sample's header and under each branch's name in the Branches tab;
+  on the run and sample pages ⋯ › **Add a tag…** opens a dialog with the highlights' tag picker (Enter adds),
+  and the run's tags are also in Details › Run › Tags. On transcript messages "Tag" is one of the message's
+  actions (an icon like its neighbours) and the message's chips sit in a row under its header. On touch
+  screens "Tag" and a chip's × are 32px. A sample's star on the run's grid shows its first tag under its
+  caption (`+n` for more).
 - Runs list: `tag:<name>` typed in the query box (kept in `?q=` as typed) is sent as `tag=` with the rest as
   `q`, and wins over `?tag=`, which "Tag" in More filters sets from the project's tags and their counts; the
   active chip reads `tag:<name>`; each row shows the

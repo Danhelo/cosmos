@@ -954,6 +954,10 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   of the same measure and count rule; older audits are on their own pages only. The cell's "⋯" menu of the
   design is the pick bar's "Audit this cell…" / "Audit these cells…". The `1`, `2`, `3` and `e` keys of the blind
   frame reuse the sample page's tab and next-sample shortcuts, so the `?` overlay still names those.
+- Run and sample pages (v2, spec 18): the `l2-audit` fixture's audit run has no findings (its write-up is
+  `writeup.md`, which spec 16's veil covers), so on a stack the run aside's check sees the Findings veil before
+  the study is seen but has no finding to find after the reveal; the mock's audit run has one, and
+  `shell.cjs --run` checks both sides there.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.

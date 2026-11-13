@@ -356,10 +356,10 @@ mark.hl-mark {
   margin-top: var(--s-4);
 }
 
-/* the board: the facet rail at 220px with a hairline on its right only (as the runs list's) */
+/* the board: the facet rail at the sidebar's width (--w-nav) with a hairline on its right only (as the runs list's) */
 @media (width > 720px) {
   .hl-page.page-split {
-    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-columns: var(--w-nav) minmax(0, 1fr);
   }
 }
 .hl-rail {

@@ -479,7 +479,7 @@ export function RunComparePage() {
     return (
       <div className="page page-reading">
         {named && !checked ? null : baseMissing ? (
-          <RunNotFound title="Baseline not found.">
+          <RunNotFound title="Baseline not found">
             The baseline <span className="mono">{base}</span> was deleted, or is in a project you cannot open.{" "}
             <Link to={`/runs/${encodeURIComponent(slug)}/compare`}>Compare with the automatic baseline</Link>
           </RunNotFound>

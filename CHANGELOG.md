@@ -412,6 +412,18 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - Per-agent values no longer warn about score keys starting with `seat_`: ma-auto-evals' `counts` score names
   the auditor's seat (`seat_mentions`) next to the agents, and each such sample warned "names agents outside the
   roster (seat_mentions)", which made its run dirty.
+- **The run, sample and list pages** ([spec 18](docs/specs/18-run-sample-pages.md)): a run counts its samples
+  by health at the top (each level a button that shows only those samples), says how it compares with its
+  baseline on one line, and draws its grid as stars (a clean disc, a notice ring, a dirty diamond, sized by
+  branches) that the arrow keys move between; Needs a look and the findings sit beside the grid, the grid view
+  panel holds Colour by and the axes, and Details, the threads and Ask are in the side panel. A sample's crumbs
+  say where it sits in its run (`Sample 17 of 18`), its outcome line leads with its health at every width, the
+  tabs and view controls stay at the top in one bar, the branch path says where the branch forked, and the
+  transcript reads at 16px with the message actions shown on hover or focus (always on touch screens); its
+  threads, highlights and details are in the side panel, a message's marker opens its thread, and a tool call's
+  message shows without a click. The runs list draws each run's health as a strip of stars, and the facet
+  rails of the runs, interventions, search and highlights pages are as wide as the sidebar, so page titles
+  share one edge. Share links keep the rail on a sample and show the run's comments under its grid.
 - The `hf_` and `gho_/ghs_/ghu_/ghr_` secret patterns now match a whole word only (nothing but an escape
   before it, no letter, digit, `_` or `-` after it). OpenAI's encrypted reasoning, which Inspect logs keep as a
   reasoning signature, is base64url and sometimes holds `-hf_` or `ghs_` followed by a long alphanumeric run, so

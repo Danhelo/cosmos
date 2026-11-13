@@ -104,10 +104,11 @@ const SHOTS = [
     clip: (page) => around(page, ["main .page-head", "main .verdict"], { pad: 12, maxHeight: 520 }).then((c) => ({ ...c, height: Math.min(520, VIEWPORT.height - c.y) })),
   },
   {
+    // the side panel's Threads tab (spec 14, spec 18 §2.2) beside the transcript
     name: "comments",
-    url: "/samples/101",
-    ready: ".sample-rail [class*=comment]",
-    clip: (page) => around(page, [".sample-rail"], { pad: 8, maxHeight: 560 }),
+    url: "/samples/101?panel=threads",
+    ready: "aside.side-panel .threads-tab [class*=thread]",
+    clip: (page) => around(page, ["aside.side-panel"], { pad: 8, maxHeight: 560 }),
   },
   {
     name: "share",
