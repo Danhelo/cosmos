@@ -408,6 +408,21 @@ def test_eval_logs_whose_name_spells_key_are_uploaded(run_dir: Path, filename: s
     assert filename in {f.path for f in cli.collect_files(run_dir).files}
 
 
+def test_a_file_name_holding_a_secret_is_refused_naming_only_the_pattern(run_dir: Path) -> None:
+    name = "sk-ant-api03-" + "a" * 40 + ".md"
+    (run_dir / "notes").mkdir()
+    (run_dir / "notes" / name).write_text("# harmless")
+    with pytest.raises(cli.CliError, match=r"a file's name matches secret pattern sk-ant-") as err:
+        cli.collect_files(run_dir)
+    assert name not in str(err.value) and "a" * 40 not in str(err.value)
+
+
+def test_ordinary_names_pass_the_name_scan(run_dir: Path) -> None:
+    (run_dir / "figures").mkdir()
+    (run_dir / "figures" / "plot.md").write_text("# plot")
+    assert "figures/plot.md" in {f.path for f in cli.collect_files(run_dir).files}
+
+
 def test_key_named_json_is_allowed(run_dir: Path) -> None:
     (run_dir / "keys_summary.json").write_text("{}")
     assert "keys_summary.json" in {f.path for f in cli.collect_files(run_dir).files}
