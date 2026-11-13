@@ -890,8 +890,10 @@ to `document.startViewTransition`, and `layout-shift` entries with their time.
    name (a loop that never stops, or a one-shot that was still running after a second). Until spec 15's 15-L
    lands, `.mention-state .spinner` is skipped (one line that 15-L deletes). **Layout shift:** the sum of
    `layout-shift` values without recent input, from settle to rest, is under 0.02 (a gate). The shift between
-   the second navigation and settle (placeholder to content) is printed per page as a report, not a gate; each
-   page package of 14 to 18 keeps it under 0.02 for its own pages, through its skeleton's row counts (§10.2).
+   the second navigation and settle (placeholder to content) is printed per page and gated too: at most 0.02,
+   kept by each page's placeholder taking the space of what replaces it (its skeleton's rows, a held header
+   line, a reserved height; §10.2). A page that cannot keep it without changing how it looks loaded is listed
+   in `motion.cjs`'s `SHIFT_ALLOWED` with its configuration, its number and why, and may not shift more.
 3. **Movements** (`no-preference`, `dark-1280` and `light-390`). Proof that the tokens are wired: on the run
    page and on Home, an element with `.arrive` ran `rise-in` for 200 ms after the data landed, once, and an
    ArrowRight to the next tab started no new `rise-in`; opening a menu ran `rise-in` 140 ms on
@@ -1079,7 +1081,7 @@ Tick each for the page, in **dark 1280, light 1280, dark 390, light 390**:
 - [ ] With reduced motion on, nothing moves and every state still changes and reads clearly.
 - [ ] The content arrives once when its data lands; tab switches, refetches and polling do not re-animate it.
 - [ ] Loading shows still placeholders shaped like the content, never a spinner page; nothing jumps when the
-      content lands (`motion.cjs` reports under 0.02 for the page; no sideways scrollbar jump).
+      content lands (`motion.cjs` gates the page at 0.02; no sideways scrollbar jump).
 - [ ] Empty: the right drawing and label from §2.5, with at most one short body line. Error: an `ErrorBox`
       with Retry where it can help.
 - [ ] Very long content: long names end in an ellipsis with the full text in a title or on focus; long text

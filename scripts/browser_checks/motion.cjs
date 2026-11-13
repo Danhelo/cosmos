@@ -19,8 +19,9 @@
 // 2. At rest (motion on, every configuration, every page): the page loaded twice in one context, settled, and
 //    1000 ms later the only running animations are up to four twinkle on .sky-star (none in light, at 390 or
 //    with [data-reading] on the page) and at most one live loop (orbit on a live satellite or twinkle on a live
-//    selected star). Layout shift without recent input from settle to rest stays under 0.02; the shift from
-//    the second navigation to settle (placeholder to content) is printed per page, not gated.
+//    selected star). Layout shift without recent input from settle to rest stays under 0.02, and the shift from
+//    the second navigation to settle (placeholder to content) is at most 0.02 (SHIFT_ALLOWED lists the pages
+//    left over that line, each with its configuration, its number and why); it is printed per page too.
 // 3. Movements (motion on, every configuration): content arrival, menus, dialogs, the palette, the side
 //    panel, the drawn figure, the tab marker, the theme's view transition, the sample stars' stagger and a
 //    still sky beside reading, each with its keyframes and duration token.
@@ -37,6 +38,22 @@ const STATE_MS = 3000;
 // how long a surface (the palette, the side panel) gets to show up before its step is a problem
 const PRESENT_MS = 600;
 const SHIFT_GATE = 0.02;
+// Pages whose placeholder cannot take the space of what replaces it without changing the loaded page, by label:
+// the configurations they are allowed in, the most they may shift there, and why. Anything else over
+// SHIFT_GATE from navigation to settle is a problem, and so is one of these over its own number.
+const SHIFT_ALLOWED = {
+  // 0.082 at 1280 in both themes: the placeholder is shaped for MCP on (the MCP URL's panel above the app picker);
+  // whether MCP is off is known only when /api/me answers, so with it off that panel's space closes up
+  "connect-agent-mcp-off": { configs: ["dark-1280", "light-1280"], max: 0.09, reason: "MCP on or off is unknown until /api/me" },
+  // 0.072 at 390 in both themes: until the run lands the crumbs hold two lines (a run's name and the sample's place
+  // take two on a phone); this run's short name fits on one, so the header closes up by a line
+  "sample-l2": { configs: ["dark-390", "light-390"], max: 0.08, reason: "the run's name, which decides one or two crumb lines, comes with the run" },
+  // 0.038 at 390 in both themes: as sample-l2, an Inspect run's short name
+  "transcript-inspect": { configs: ["dark-390", "light-390"], max: 0.045, reason: "the run's name, which decides one or two crumb lines, comes with the run" },
+  // 0.049 at 390 in both themes: the judge's audit line comes on its own request after the results, and whether
+  // "Audit this judge…" wraps under the scorer depends on it
+  "run-results": { configs: ["dark-390", "light-390"], max: 0.055, reason: "the judge's audit line arrives on its own request" },
+};
 const REST_MS = 1000;
 
 const CONFIGS = [
@@ -346,7 +363,10 @@ async function atRest(page, f, label, url, selector) {
   const sum = (list) => Math.round(list.filter((s) => !s.recent).reduce((n, s) => n + s.value, 0) * 1000) / 1000;
   const resting = sum(shifts.filter((s) => s.at >= settledAt));
   if (resting >= SHIFT_GATE) f.problem(where, `layout shift ${resting} from settle to rest (under ${SHIFT_GATE})`);
-  f.shifts.push(`${label} ${sum(shifts.filter((s) => s.at < settledAt))} (${Date.now() - t0} ms to settle)`);
+  const arrival = sum(shifts.filter((s) => s.at < settledAt));
+  const allowed = SHIFT_ALLOWED[label]?.configs.includes(f.cfg.name) ? SHIFT_ALLOWED[label].max : SHIFT_GATE;
+  if (arrival > allowed) f.problem(where, `layout shift ${arrival} from placeholder to content (at most ${allowed})`);
+  f.shifts.push(`${label} ${arrival} (${Date.now() - t0} ms to settle)`);
 }
 
 // ------------------------------------------------------------------ part 3: the movements
@@ -618,7 +638,7 @@ async function check(browser, cfg, pages, { parts = [1, 2, 3], mock = false, con
 function report(f) {
   console.log(`motion@${f.cfg.name}: ${f.problems.length} problem(s)`);
   console.log(`  checked: ${[...f.steps].map(([step, n]) => `${step} ×${n}`).join(", ")}`);
-  if (f.shifts.length) console.log(`  placeholder to content (layout shift, not gated): ${f.shifts.join("; ")}`);
+  if (f.shifts.length) console.log(`  placeholder to content (layout shift, at most ${SHIFT_GATE}): ${f.shifts.join("; ")}`);
 }
 
 /**

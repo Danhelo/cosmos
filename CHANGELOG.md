@@ -434,7 +434,7 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   moves and every state still changes. The focus ring is starlight in dark, text selection and scrollbars are
   drawn in both themes, numbers have tabular figures, empty places show a small still constellation and a
   short label ("Clear sky" for an empty inbox), night and daylight cross-fade, and the first model's hue is
-  apricot instead of teal.
+  apricot instead of teal. Placeholders take the space of what replaces them, so content lands without moving the page.
 - The `hf_` and `gho_/ghs_/ghu_/ghr_` secret patterns now match a whole word only (nothing but an escape
   before it, no letter, digit, `_` or `-` after it). OpenAI's encrypted reasoning, which Inspect logs keep as a
   reasoning signature, is base64url and sometimes holds `-hf_` or `ghs_` followed by a long alphanumeric run, so

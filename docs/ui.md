@@ -237,7 +237,11 @@ side panel has an exit. Nothing else moves, in CSS or in script.
   that replaces the placeholder (the page root: `<div className={cx("page", useArrival(ready, key))}>`), never
   on one that was showing while loading. Its pure core is `nextArrival`.
 - `Skeleton` is still (`--skeleton`, no shimmer) and hidden for its first 200ms (`.skeleton-wait`, holding its
-  space), so a quick load shows no placeholder at all. It registers each placeholder with `routeLoads`
+  space), so a quick load shows no placeholder at all. A placeholder takes the space of what replaces it, so
+  nothing moves when the content lands (`motion.cjs` gates the shift at 0.02): the rows and heights of the
+  real block, `PageHeader`'s `metaLoading` holding the meta line while its count loads, a row of tags held
+  (`TagsPlaceholder`) when the run or sample says it has some, a `FacetList` with `loading` rows while its
+  values load, a `FilterChip` with `countHeld` figures while its count loads. It registers each placeholder with `routeLoads`
   (`lib/loading.ts`); `RouteMark` records each navigation, and `BrandMark`'s star turns once a route's loads
   have run 300ms, for at least 600ms, then glides home.
 - `useSlidingMarker(container, axis)` (`components/ui/marker.ts`) moves `.tabs-marker` (kit `Tabs`) and the
@@ -490,8 +494,9 @@ passes through to the outer one, so there is never a second stack. Then:
     after the load and after each step the page offers (the palette, the first menu, the side panel, a tab
     with ArrowRight, a sample star hovered and focused, a blind review answer, the other theme), while each
     step's state still changes; (2) at rest with motion on, a second after a page settles only the sky's four
-    twinkles (none in light, at 390 or beside `[data-reading]`) and at most one live loop run, and the layout
-    shift from settle to rest is under 0.02; (3) in every configuration, the movements run with their
+    twinkles (none in light, at 390 or beside `[data-reading]`) and at most one live loop run, the layout
+    shift from settle to rest is under 0.02, and the shift from the placeholder to the content is at most 0.02
+    (a page left over it is in `SHIFT_ALLOWED` with its configuration, number and reason); (3) in every configuration, the movements run with their
     keyframes and tokens (an arrival once, menus, dialogs, sheets, the palette, the side panel, the tab
     marker, the drawn figure, the theme's view transition, the sample stars' stagger, a still sky beside
     reading).
