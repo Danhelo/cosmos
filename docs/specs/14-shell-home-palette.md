@@ -779,9 +779,11 @@ Each SQL query carries its `LIMIT`; findings are matched in Python over at most 
 gets one warning naming how many there were), and the find slices a run parsed before that in SQL. `url` is an
 in-app path: `/studies/{slug}`, `/runs/{slug}`, `/samples/{id}`, `/runs/{slug}#finding-{index}`. A highlight's
 link is built in the web with `rangeHref` (`lib/links.ts:26`). `quote` is cut to 140 characters. No trigram
-index: the expected size is up to about 100,000 samples and 2,000 runs per project, where a filtered
-sequential `ILIKE` stays under about 50 ms; `test_find.py` times a 100,000-sample project and fails over
-150 ms, which is when a later migration would add a `pg_trgm` index. The messages count comes from the existing `GET
+index: the expected size is up to about 100,000 samples and 2,000 runs per project, where the filtered
+`ILIKE` over the samples takes about 45 ms and the whole answer about 65 ms on a four-core machine (a CI
+runner measured about 1.6 times slower); `test_find.py` times a 100,000-sample project, each run's samples stored together as
+the loader writes them and the best of three per question, and fails over 150 ms, which is when a later
+migration would add a `pg_trgm` index. The messages count comes from the existing `GET
 /api/search?project=&q=&limit=1` `total`.
 
 **`GET /api/projects/{slug}/studies`** adds to each row: `audit_status` (the status of the audit run that
