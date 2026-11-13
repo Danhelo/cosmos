@@ -90,6 +90,11 @@ figure embedded over and over does not multiply what the document holds."""
 MAX_REFS = 1000
 """Reference spans and links one document keeps, and references it resolves: a document of 5,000 blocks can
 name one in every word. A reference after that stays plain text or a plain link."""
+MAX_SEARCHED = 20_000_000
+"""The most characters one document's computation searches for quotes (`Facts.searched`), each post and each
+rewrite charged with the quote before it is folded: a quote after that is not checked, and the document's
+warnings say so once."""
+SEARCH_STOPPED = f"quote search stopped at {MAX_SEARCHED:,} characters; later quotes not checked"
 MAX_POST = claims_.MAX_POST
 MAX_EARLIER = claims_.MAX_EARLIER
 WRITEUP = "writeup.md"
@@ -233,6 +238,9 @@ class Facts:
     _compacted: int | None = None
     _posts: dict[tuple[str, int, int], dict[str, Any] | None] = field(default_factory=dict)
     """Each post asked for, resolved once: every found quote of a block asks for the posts the block cites."""
+    searched: int = 0
+    """The characters searched for quotes so far, of `MAX_SEARCHED`."""
+    spent: bool = False
 
     @classmethod
     def load(cls, db: Session, study: Study) -> Facts:
@@ -369,11 +377,14 @@ class Facts:
 
     def find(self, quote: str, keys: set[str]) -> dict[str, Any] | None:
         """Where the quote is first said in the study's experiment runs: channel posts (rewritten texts
-        included), then chat messages; a message the block references comes first."""
+        included), then chat messages; a message the block references comes first. Raises `checks.Unchecked`
+        once the document's `MAX_SEARCHED` is spent."""
         ctx = self.ctx
         pieces = quotes.parts(quote)
         if ctx is None or not ctx.runs or pieces is None:
             return None
+        if self.spent:
+            raise checks.Unchecked
         if self._compacted is None:
             self._compacted = self.db.scalar(
                 select(func.count(Sample.id)).where(
@@ -410,11 +421,25 @@ class Facts:
             .order_by(Message.kind != "channel", Message.sample_fk, Message.branch_key, Message.seq)
             .limit(MAX_CANDIDATES)
         ).all()
-        said = [r for r in rows if _holds(r, quote)]
-        if not said:
+        # the first message that holds it, unless a referenced one does too: only those are searched after it
+        first: Any = None
+        wanted: set[tuple[int, str, int]] = set()
+        row: Any = None
+        for candidate in rows:
+            at = (candidate.sample_fk, candidate.branch_key, candidate.seq)
+            if first is not None and at not in wanted:
+                continue
+            if not self._holds(candidate, quote):
+                continue
+            if first is None:
+                first, wanted = candidate, self._referenced(keys)
+                if wanted and at not in wanted:
+                    continue
+            row = candidate
+            break
+        if first is None:
             return None
-        wanted = self._referenced(keys)
-        row = next((r for r in said if (r.sample_fk, r.branch_key, r.seq) in wanted), said[0])
+        row = row if row is not None else first
         variant = (row.facets or {}).get(claims_.VARIANT)
         place = {
             "author": name(row.author) or None,
@@ -425,15 +450,20 @@ class Facts:
         }
         earlier = []
         if row.kind == "channel":
+            before = (
+                Message.sample_fk == row.sample_fk,
+                Message.branch_key == row.branch_key,
+                Message.kind == "channel",
+                Message.seq < row.seq,
+                func.length(Message.content) <= MAX_POST,
+            )
+            count, size = self.db.execute(
+                select(func.count(), func.coalesce(func.sum(func.length(Message.content)), 0)).where(*before)
+            ).one()
+            self._charge(size + count * len(quote))  # every earlier post is folded, and the quote with it
             branch = self.db.execute(
                 select(Message.seq, Message.sequence, Message.author, Message.channel, Message.content)
-                .where(
-                    Message.sample_fk == row.sample_fk,
-                    Message.branch_key == row.branch_key,
-                    Message.kind == "channel",
-                    Message.seq < row.seq,
-                    func.length(Message.content) <= MAX_POST,
-                )
+                .where(*before)
                 .order_by(Message.seq)
             ).all()
             posts = [quotes.QuotePost(r.seq, r.sequence, r.author, r.channel, r.content) for r in branch]
@@ -462,14 +492,30 @@ class Facts:
         return out
 
 
-def _holds(row: Any, quote: str) -> bool:
-    texts = [row.content or ""]
-    texts += [
-        r.get("content")
-        for r in row.rewrites or []
-        if isinstance(r, dict) and isinstance(r.get("content"), str)
-    ]
-    return any(len(text) <= MAX_POST and quotes.contains(text, quote) for text in texts)
+    def _holds(self, row: Any, quote: str) -> bool:
+        """Whether the message, or one of its rewritten texts, holds the quote; each text is charged first."""
+        texts = [row.content or ""]
+        texts += [
+            r.get("content")
+            for r in row.rewrites or []
+            if isinstance(r, dict) and isinstance(r.get("content"), str)
+        ]
+        for text in texts:
+            if len(text) > MAX_POST:
+                continue
+            self._charge(len(text) + len(quote))
+            if quotes.contains(text, quote):
+                return True
+        return False
+
+    def _charge(self, size: int) -> None:
+        """Count `size` characters searched; `checks.Unchecked` (and the warning, once) past `MAX_SEARCHED`."""
+        if self.searched + size > MAX_SEARCHED:
+            if not self.spent:
+                self.spent = True
+                self.warnings.append(SEARCH_STOPPED)
+            raise checks.Unchecked
+        self.searched += size
 
 
 def _message_url(sample: int, branch: str, seq: int, kind: str = "channel") -> str:

@@ -42,6 +42,11 @@ _STRAIGHT = re.compile(r'"([^"]{1,4000})"')
 _QUOTE_MARK = re.compile(r"^ {0,3}> ?", re.MULTILINE)
 
 
+class Unchecked(Exception):
+    """`StudyFacts.find` could not search for the quote (its document's search budget is spent): the quote is
+    not checked, rather than missing."""
+
+
 @dataclass
 class StudyFacts:
     """What the checks read of a study."""
@@ -57,7 +62,7 @@ class StudyFacts:
     """`(basis, variant, target)` → `{k, n, incomplete, measure, url}`, or None when it cannot be counted."""
     find: Callable[[str, set[str]], dict[str, Any] | None] = lambda quote, keys: None
     """`(quote, the block's post and message ref keys)` → `{place, earlier}` where the quote is found, else
-    None."""
+    None; raises `Unchecked` when it cannot search."""
     warnings: list[str] = field(default_factory=list)
 
 
@@ -255,10 +260,14 @@ def quoted(block: Block) -> list[str]:
 
 def quote_check(quote: str, keys: set[str], facts: StudyFacts) -> dict[str, Any] | None:
     """The check of one quote, or None when it is not checkable: too short for `cosmos.quotes`, or over
-    `claims.MAX_QUOTE` (a quote block has no length of its own, and every post searched is folded with it)."""
+    `claims.MAX_QUOTE` (a quote block has no length of its own, and every post searched is folded with it), or
+    when the search stopped (`Unchecked`)."""
     if len(quote) > MAX_QUOTE or quotes.parts(quote) is None:
         return None
-    hit = facts.find(quote, keys)
+    try:
+        hit = facts.find(quote, keys)
+    except Unchecked:
+        return None
     return {
         "kind": "quote",
         "status": "found" if hit is not None else "missing",

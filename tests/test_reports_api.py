@@ -165,6 +165,44 @@ def test_each_post_is_looked_up_once_however_many_quotes_ask(
     assert sorted(asked) == sorted(set(asked)) and len(asked) == 40
 
 
+def test_a_documents_quote_search_stops_at_its_budget(uploader_client, study, monkeypatch):
+    """A document's quotes search at most `MAX_SEARCHED` characters of posts (and rewrites) in all, counted
+    before each is folded; past it a quote is not checked, rather than missing, and the warnings say so once.
+    Saving a page computes it in the request, so the request is bounded the same way."""
+    slug, _ = study
+    folded: list[int] = []
+    contains = service.quotes.contains
+
+    def counted(text: str, quote: str) -> bool:
+        folded.append(len(text))
+        return contains(text, quote)
+
+    monkeypatch.setattr(service.quotes, "contains", counted)
+    found, missing = "Status update: working on my part of the checklist", "checklist part working status update"
+    body = "# Quotes\n\n" + "\n\n".join(f"“{found if i % 2 else missing}”" for i in range(50))
+
+    def save() -> dict:
+        made = uploader_client.post("/api/pages", json={"study": slug, "title": "Quotes", "body": body})
+        assert made.status_code == 201, made.text
+        return ok(uploader_client, f"/api/pages/{made.json()['id']}")["doc"]
+
+    def statuses(doc: dict) -> list[str]:
+        return [c["status"] for b in doc["blocks"] for c in b["checks"] if c["kind"] == "quote"]
+
+    whole = save()
+    total = sum(folded)
+    assert len(statuses(whole)) == 50 and service.SEARCH_STOPPED not in whole["warnings"]
+    assert "missing" in statuses(whole) and "found" in statuses(whole)
+
+    folded.clear()
+    monkeypatch.setattr(service, "MAX_SEARCHED", total // 2)
+    cut = save()
+    assert sum(folded) <= total // 2
+    checked = statuses(cut)
+    assert 0 < len(checked) < 50 and checked == statuses(whole)[: len(checked)]
+    assert cut["warnings"].count(service.SEARCH_STOPPED) == 1
+
+
 def test_a_bare_scores_call_carries_cells_per_target(uploader_client, study):
     slug, _ = study
     doc = ok(uploader_client, f"/api/studies/{slug}/writeup")
