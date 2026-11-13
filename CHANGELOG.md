@@ -305,6 +305,10 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - Per-agent values no longer warn about score keys starting with `seat_`: ma-auto-evals' `counts` score names
   the auditor's seat (`seat_mentions`) next to the agents, and each such sample warned "names agents outside the
   roster (seat_mentions)", which made its run dirty.
+- The `hf_` and `gho_/ghs_/ghu_/ghr_` secret patterns now match a whole word only (nothing but an escape
+  before it, no letter, digit, `_` or `-` after it). OpenAI's encrypted reasoning, which Inspect logs keep as a
+  reasoning signature, is base64url and sometimes holds `-hf_` or `ghs_` followed by a long alphanumeric run, so
+  uploads of runs on OpenAI reasoning models were refused.
 
 ### Deploy notes
 

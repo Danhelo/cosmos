@@ -34,6 +34,9 @@ def starts_word(prefix: bytes) -> bytes:
     return literal + rb"(?:" + rb"|".join(cases) + rb")"
 
 
+ENDS_WORD = rb"(?![A-Za-z0-9_-])"
+"""After a token: not followed by a letter, digit, `_` or `-`, as it would be inside a base64url blob."""
+
 # Every pattern starts with a literal, so each compiles to a fast prefix search (40x faster than one
 # alternation); "starts a word" checks (`starts_word`) therefore sit after the literal, not before it.
 # Listed most specific first: when two patterns match at the same position the first names the hit.
@@ -44,8 +47,10 @@ SECRET_PATTERNS: dict[str, bytes] = {
     "AKIA…": rb"AKIA[0-9A-Z]{16}",
     "ghp_": rb"ghp_",
     "github_pat_": rb"github_pat_",
-    "gho_/ghs_/ghu_/ghr_": rb"gh[osur]_[A-Za-z0-9]{30,}",
-    "hf_": starts_word(b"hf_") + rb"[A-Za-z0-9]{30,}",
+    # These two are whole words: base64url blobs (OpenAI's encrypted reasoning, which Inspect logs keep as a
+    # reasoning signature) hold `ghs_` or `-hf_` and a long alphanumeric run often enough.
+    "gho_/ghs_/ghu_/ghr_": starts_word(b"gh") + rb"[osur]_[A-Za-z0-9]{30,}" + ENDS_WORD,
+    "hf_": starts_word(b"hf_") + rb"[A-Za-z0-9]{30,}" + ENDS_WORD,
     "AIza…": rb"AIza[0-9A-Za-z_-]{35}",
     "css_": starts_word(b"css_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
     "PRIVATE KEY": rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",
