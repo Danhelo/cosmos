@@ -9,7 +9,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError, type CellComparison, type HolmResult, type ResultCheck, type Results, type ResultValue, type RunDetail } from "../../api";
 import { Async, ErrorBox } from "../../components/States";
 import { ScopedLink } from "../../components/ScopedLink";
-import { Badge, Button, Checkbox, EmptyState, FilterBar, FilterChip, Select, usePhone } from "../../components/ui";
+import { Badge, Button, Checkbox, cx, EmptyState, FilterBar, FilterChip, Select, usePhone } from "../../components/ui";
 import { useAsync, useReader, useShare } from "../../hooks";
 import { plural } from "../../lib/format";
 import { auditFor, auditLine } from "../../lib/judgeAudits";
@@ -248,7 +248,11 @@ function ResultsBody({ run, results, query, update, measureRef, readOnly }: { ru
               ) : null}
             </>
           ) : (
-            <span className="muted"> · not audited</span>
+            // held, unseen, while the audits load: "not audited" only once they say so
+            <span className={cx("muted", !audits.data && !audits.error && "results-judge-held")} aria-hidden={!audits.data && !audits.error ? true : undefined}>
+              {" "}
+              · not audited
+            </span>
           )}
           {!readOnly && !noValues ? (
             <Button size="sm" variant="ghost" onClick={() => setAuditing([])}>

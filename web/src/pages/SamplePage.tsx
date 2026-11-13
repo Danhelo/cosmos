@@ -504,7 +504,7 @@ function SampleOwnTags({ sample, project }: { sample: SampleDetail; project: str
   const tags = useTags({ target_type: "sample", target_id: String(sample.id) });
   const vocabulary = useProjectTags(project);
   // the sample says whether it carries tags, so their row is held while they load
-  if (!tags.data && sample.tags?.length)
+  if (!tags.data && !tags.error && sample.tags?.length)
     return (
       <div className="sample-tags sample-own-tags">
         <TagsPlaceholder />

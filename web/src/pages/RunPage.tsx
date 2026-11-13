@@ -513,7 +513,8 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
         level={level}
         onLevel={setLevel}
         audited={audited}
-        tags={tags.data}
+        // on an error the tags line is left out, not held
+        tags={tags.error ? [] : tags.data}
         baseline={baseline}
       />
       {opened === "reproduce" ? <ReproduceDialog run={run.slug} onClose={() => setOpened(null)} /> : null}

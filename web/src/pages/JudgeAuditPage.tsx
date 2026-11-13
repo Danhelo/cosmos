@@ -102,6 +102,8 @@ export function JudgeAuditPage() {
 
 /** Start's place while the next item loads: the same button, out of sight and out of the Tab order. */
 function StartHeld({ audit }: { audit: JudgeAudit }) {
+  // every item labelled: there is no next one, so no button
+  if (audit.total && audit.labelled >= audit.total) return null;
   return (
     <Button size="sm" className="button-held" tabIndex={-1} aria-hidden="true">
       {audit.labelled ? `Continue (${audit.total - audit.labelled} left)` : "Start labelling"}
