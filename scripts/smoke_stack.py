@@ -6169,7 +6169,11 @@ def check_reading_tools(
         ),
         ("/compare", "Compare transcripts"),
         (f"/runs/{slug}/compare", f"Compare runs · {run_title} · {run_project}"),
-        (f"/p/{first}", f"Runs · {name}"),
+        # Home names the project alone; the runs list and its old filter links are "Runs" (spec 14)
+        (f"/p/{first}", name),
+        (f"/p/{first}?pr=22", f"Runs · {name}"),
+        (f"/p/{first}/runs", f"Runs · {name}"),
+        (f"/p/{first}/studies", f"Studies · {name}"),
         (f"/p/{first}/interventions", f"Interventions · {name}"),
         (f"/p/{first}/highlights", f"Highlights · {name}"),
         (f"/p/{first}/settings", f"General · Settings · {name}"),

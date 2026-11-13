@@ -612,8 +612,8 @@ async function threadsPhone(page, cfg, ctx) {
   }
 }
 
-// 1280: `main` starts at the wide sidebar's edge (216px), and page titles start at only two x positions within it,
-// with and without a left nav.
+// 1280: `main` starts at the wide sidebar's edge (216px), and page titles (or the crumbs on their row) start at only
+// two x positions within it, with and without a left nav.
 async function titleEdge(page, cfg, ctx) {
   const p = `/p/${ctx.ids.project}`;
   const urls = [
@@ -641,7 +641,12 @@ async function titleEdge(page, cfg, ctx) {
   const edges = new Map();
   for (const url of urls) {
     await open(page, ctx, url, "main h1");
-    const at = await page.evaluate(() => ({ main: Math.round(document.querySelector("main#main").getBoundingClientRect().left), h1: Math.round(document.querySelector("main h1").getBoundingClientRect().left) }));
+    // a title row starts at its crumbs when they share the h1's row (the run page's "Runs / name")
+    const at = await page.evaluate(() => {
+      const h1 = document.querySelector("main h1").getBoundingClientRect();
+      const crumbs = [...document.querySelectorAll("main .crumbs")].map((el) => el.getBoundingClientRect()).filter((r) => r.width && r.top < h1.bottom && r.bottom > h1.top);
+      return { main: Math.round(document.querySelector("main#main").getBoundingClientRect().left), h1: Math.round(Math.min(h1.left, ...crumbs.map((r) => r.left))) };
+    });
     if (at.main !== 216) throw new Error(`${url}: main starts at ${at.main}px, not at the 216px sidebar's edge`);
     const x = at.h1 - at.main;
     edges.set(x, [...(edges.get(x) ?? []), url]);
