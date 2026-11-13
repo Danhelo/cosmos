@@ -82,14 +82,21 @@ describe("sectionMap", () => {
 
 describe("readingRow", () => {
   const order = ["a", "b", "c", "d"];
+  const tops: Record<string, number> = { a: 0, b: 100, c: 200, d: 300 };
+  const above = (line: number) => (id: string) => tops[id]! <= line;
   it("is the last intersecting row in order", () => {
-    expect(readingRow(order, new Set(["c", "b"]), null)).toBe("c");
+    expect(readingRow(order, new Set(["c", "b"]), above(0))).toBe("c");
   });
-  it("keeps the previous row while none intersects", () => {
-    expect(readingRow(order, new Set(), "b")).toBe("b");
+  it("with none on the line, is the last row above it", () => {
+    expect(readingRow(order, new Set(), above(150))).toBe("b");
+    expect(readingRow(order, new Set(), above(999))).toBe("d");
+  });
+  it("is null with the line above the first row", () => {
+    expect(readingRow(order, new Set(), above(-1))).toBeNull();
+    expect(readingRow([], new Set(), above(0))).toBeNull();
   });
   it("ignores rows missing from the order", () => {
-    expect(readingRow(order, new Set(["zz", "a"]), null)).toBe("a");
-    expect(readingRow(order, new Set(["zz"]), "d")).toBe("d");
+    expect(readingRow(order, new Set(["zz", "a"]), above(0))).toBe("a");
+    expect(readingRow(order, new Set(["zz"]), above(250))).toBe("c");
   });
 });

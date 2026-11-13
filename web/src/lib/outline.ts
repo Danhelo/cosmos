@@ -43,10 +43,16 @@ export function sectionMap(blocks: readonly Pick<Block, "id">[], entries: readon
   return out;
 }
 
-/** The reading row: the last row in document order on the reading line; with none on it (the line between two
- * rows), the one before. */
-export function readingRow(order: readonly string[], intersecting: ReadonlySet<string>, previous: string | null): string | null {
-  if (!intersecting.size) return previous;
+/** The reading row: the last row in document order on the reading line. With none on it (the line between two
+ * rows, or above the first), the last row whose top is above the line, found by halving `order` with `above`. */
+export function readingRow(order: readonly string[], intersecting: ReadonlySet<string>, above: (id: string) => boolean): string | null {
   for (let i = order.length - 1; i >= 0; i--) if (intersecting.has(order[i]!)) return order[i]!;
-  return previous;
+  let lo = 0;
+  let hi = order.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (above(order[mid]!)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo ? order[lo - 1]! : null;
 }

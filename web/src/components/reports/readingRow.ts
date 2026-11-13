@@ -4,11 +4,12 @@
 import { useEffect, useState } from "react";
 import { readingRow } from "../../lib/outline";
 
-/** The line: the viewport with its top third and bottom two thirds cut away. */
-const READING_LINE = "-33% 0px -66% 0px";
+/** The band whose bottom edge is the reading line, a third of the way down: taller than the 24px gap between
+ * rows, so a jump never goes from one gap to another unseen. */
+const READING_BAND = "-25% 0px -66.6% 0px";
 
-/** The id of the row on the reading line (the one before while the line is between rows); null before any row
- * reaches it, while inactive, or without IntersectionObserver. */
+/** The id of the row on the reading line (between rows, the last row above it); null above the first row, while
+ * inactive, or without IntersectionObserver. */
 export function useReadingRow(ids: readonly string[], active = true): string | null {
   const [row, setRow] = useState<string | null>(null);
   useEffect(() => {
@@ -16,8 +17,8 @@ export function useReadingRow(ids: readonly string[], active = true): string | n
       setRow(null);
       return;
     }
+    const rows = new Map<string, HTMLElement>();
     const on = new Set<string>();
-    let previous: string | null = null;
     const observer = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
@@ -25,15 +26,16 @@ export function useReadingRow(ids: readonly string[], active = true): string | n
           if (e.isIntersecting) on.add(id);
           else on.delete(id);
         }
-        const next = readingRow(ids, on, previous);
-        previous = next;
-        setRow(next);
+        const line = entries[0]?.rootBounds?.bottom ?? window.innerHeight / 3;
+        setRow(readingRow(ids, on, (id) => (rows.get(id)?.getBoundingClientRect().top ?? Infinity) <= line));
       },
-      { rootMargin: READING_LINE, threshold: 0 },
+      { rootMargin: READING_BAND, threshold: 0 },
     );
     for (const id of ids) {
       const el = document.getElementById(`b-${id}`);
-      if (el) observer.observe(el);
+      if (!el) continue;
+      rows.set(id, el);
+      observer.observe(el);
     }
     return () => observer.disconnect();
   }, [ids, active]);
