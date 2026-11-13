@@ -1109,7 +1109,8 @@ Which streams reach which scope: `project` streams of that project reach a `proj
 streams reach only an `ask` scope of their asker. A stream with `private_user_id` reaches only that user's
 connections. A stream with `study_id` (a study's own thread, its claims' and its documents' block threads)
 reaches nobody for whom `has_seen` is false for that study (4.12; computed when the connection opens and
-again at each reconnect). A kind registered later routes by the same scope columns.
+again at each reconnect, for all the scope's studies at once by `studies.seen_studies`, which answers as
+`has_seen` in a constant number of queries). A kind registered later routes by the same scope columns.
 
 **The pump: one per server process.** The stack is FastAPI with sync SQLAlchemy: a stream must not hold a
 database connection or a thread while idle. 15-E adds `lifespan=` to `FastAPI()` in `create_app` to start
