@@ -29,7 +29,6 @@ from cosmos.studies import (
     note_seen,
     record_reveal,
     reveal_of,
-    seen_studies,
     start_blind,
     study_detail,
     study_runs,
@@ -112,7 +111,6 @@ def list_studies(slug: str, caller: CallerDep, db: DbSession) -> dict:
         .order_by(Study.created_at.desc(), Study.id.desc())
     ).all()
     assert caller.user is not None  # share links never open a project by slug
-    seen = seen_studies(db, caller.user.id, [study.id for study in studies])
     states = blind_states(db, caller.user.id, [study.id for study in studies])
     items = []
     for study in studies:
@@ -121,7 +119,7 @@ def list_studies(slug: str, caller: CallerDep, db: DbSession) -> dict:
             {
                 **study_summary(db, study, runs),
                 **list_fields(db, caller.user.id, study, runs),
-                "seen": study.id in seen,
+                "seen": states[study.id] != "open",
                 "blind": states[study.id],
             }
         )
@@ -220,7 +218,8 @@ def post_review(slug: str, idx: int, body: ReviewBody, caller: CallerDep, db: Db
     """Record the caller's answer to a claim. Answering again adds a row whose `revision_of` is the
     caller's first answer, which is kept. The answer is stored blind only when the caller asked so, was
     reviewing the study blind (`has_seen` false) and had not answered the claim before; the answer that
-    completes every claim records a reveal (`answered`). Returns the claim, as the caller now sees it."""
+    completes every claim records a reveal (`answered`) when they started blind review, and nothing for a
+    member who never did. Returns the claim, as the caller now sees it."""
     study = get_study(db, slug, caller)
     if caller.user is None or caller.share is not None:
         raise HTTPException(404, "study not found")
@@ -253,7 +252,8 @@ def post_review(slug: str, idx: int, body: ReviewBody, caller: CallerDep, db: Db
         )
     )
     db.flush()
-    if {c.idx for c in study_claims(db, study)} <= answered_idx(db, caller.user.id, study):
+    started = blind_state(db, caller.user.id, study) != "none"
+    if started and {c.idx for c in study_claims(db, study)} <= answered_idx(db, caller.user.id, study):
         record_reveal(db, caller.user.id, study, "answered")  # kept if the caller revealed earlier
     db.commit()
     return claim_json(claim, answers_of(db, [claim.id]), caller.user.id, blind=False)

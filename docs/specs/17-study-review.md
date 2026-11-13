@@ -744,9 +744,9 @@ when any of these holds:
 - the study has no claims, its audit run is `ready`, and its `claims` section has no warning (claims.json was
   read). A study whose audit run is missing or not ready, or whose claims could not be read, is not seen.
 
-When a member's answer completes every claim of a study, the server writes their `study_reveals` row with
-`via = "answered"` in the same transaction, so a later refresh that adds claims does not make the study unseen
-again. `POST …/reveal` writes it with `via = "chose"` while the member reviews the study blind, and writes
+When a member's answer completes every claim of a study they started blind review of, the server writes their
+`study_reveals` row with `via = "answered"` in the same transaction (nothing for a member who never
+started), so a later refresh that adds claims does not make the study unseen again. `POST …/reveal` writes it with `via = "chose"` while the member reviews the study blind, and writes
 nothing when they never started. A member route that serves the study's veiled content (its detail, write-up,
 report views, frames, pages on it, the audit run's page or a veiled file) to a member who started blind
 review, while the study is seen only because it has no claims, writes it with `via = "no_claims"`
@@ -883,7 +883,7 @@ has `veiled: false` and the response has `seen: true` and `blind: "none"`.
 claims the auditor got wrong); otherwise unchanged.
 
 **`POST /api/studies/{slug}/claims/{idx}/reviews`** `{judgement, blind = false, ms_to_answer?, revision_of?}`:
-request unchanged; `blind` stored as §4.1; writes the reveal row when this answer completes every claim.
+request unchanged; `blind` stored as §4.1; writes the reveal row when this answer completes every claim of a blind review the member started.
 Response unchanged: the claim as the caller now sees it (not veiled after the answer). Status codes unchanged
 (404 unknown claim or share link, 422 bad `revision_of` or judgement).
 

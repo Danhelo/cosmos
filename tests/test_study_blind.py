@@ -123,6 +123,15 @@ def test_answering_every_claim_closes_blind_review(study, viewer_client, db):
     assert db.scalar(select(StudyReveal.via)) == "answered"
 
 
+def test_answering_every_claim_without_starting_writes_no_reveal(study, viewer_client, db):
+    slug, audit = study
+    for idx in range(1, 7):
+        viewer_client.post(f"/api/studies/{slug}/claims/{idx}/reviews", json={"judgement": "supported"})
+    assert reads(viewer_client, slug, audit)["seen"] == (True, "none", True, "none")
+    assert viewer_client.get(f"/api/studies/{slug}").json()["revealed_at"] is None
+    assert rows(db, StudyReveal) == 0 and rows(db, StudyBlind) == 0
+
+
 def test_two_members_are_independent(study, viewer_client, uploader_client, db):
     slug, audit = study
     start_blind(viewer_client, slug)

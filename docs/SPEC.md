@@ -4333,7 +4333,8 @@ and the reviewer accuracy panel.
   `ms_to_answer` is kept up to a day. The server decides `blind`: stored blind only when the request asks for it,
   the caller had not seen the study when it arrived (so only while their blind review is open: an answer given
   without starting blind review is never blind), and it is the caller's first answer to the claim. The
-  answer that completes every claim records the caller's reveal (`via: "answered"`). 404 for an unknown claim
+  answer that completes every claim records the caller's reveal (`via: "answered"`) when they started blind
+  review, and nothing when they never did. 404 for an unknown claim
   (also an `idx` beyond the column's range), 422 for another judgement.
 - **`GET /api/studies/{slug}/accuracy`** → `{q0: {k, n}, q1: {k, n}, median_ms}`, or `null` while the caller
   reviews the study blind (q₀ says how many claims L2 got wrong) and until a blind answer on a claim L2 got wrong.
