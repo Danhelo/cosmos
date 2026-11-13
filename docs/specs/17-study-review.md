@@ -740,7 +740,11 @@ Judge audits keep their routes and their content (§3.3). What changes:
 
 When a member's answer completes every claim of a study, the server writes their `study_reveals` row with
 `via = "answered"` in the same transaction, so a later refresh that adds claims does not make the study unseen
-again. `POST …/reveal` writes it with `via = "chose"`.
+again. `POST …/reveal` writes it with `via = "chose"`. A member route that serves the study's veiled content
+(its detail, write-up, report views, frames, pages on it, the audit run's page or a veiled file) while the
+study is seen only because it has no claims writes it with `via = "no_claims"` (`studies.note_seen`), so
+claims a newer audit run brings do not veil again what the member read; never for an agent, a share link or a
+caller with no user.
 
 A claim is *veiled* for the member when they have not answered it and the study is not seen. Share links are
 never veiled (they follow spec 16's reach rule; a share link is a deliberate showing). MCP tools are never
@@ -749,7 +753,7 @@ veiled (§4.5).
 **The functions** (`src/cosmos/studies.py`, 17-A; every other spec calls these and decides nothing itself):
 
 ```python
-REVEAL_VIA = ("answered", "chose")   # the values cosmos writes today; an open set (text column, no enum)
+REVEAL_VIA = ("answered", "chose", "no_claims")   # the values cosmos writes today; an open set (text column, no enum)
 
 def has_seen(db: Session, user_id: int | None, study: Study) -> bool:
     """The rule above. True when user_id is None (a share link, a caller with no user)."""
@@ -805,7 +809,9 @@ names why a claim cannot be recounted, which places the claim in a group). Kept:
 
 **Answers.** `POST …/reviews` stores `blind = body.blind AND has_seen was false for the caller when the request
 arrived AND this is the caller's first answer to the claim`. A client cannot make an answer blind; it can only
-make one not blind.
+make one not blind. Answers stay with a claim's idx across audit runs only while its `kind`, `text` and
+`fields` read the same: a refresh (`claims.refresh_claims`) that changes any of them deletes that claim's
+answers first (a new verdict, reasons, citations or recount keeps them), and a reveal already recorded stays.
 
 ### 4.2 Changed endpoints
 
@@ -1345,7 +1351,10 @@ and `review.json` on the Brief tab, the Write-up tab and every report view of th
 no document, figure or frame is sent; shelf items carry kind, title and author only, and a figure thumbnail is
 a fixed glyph), pages on the study (spec 16; pages on a run are open), the Findings block of the audit run's
 page (spec 18), and the audit run's files outside the open list of `veiled_file` (their names stay listed).
-Spec 15 holds claim, study and block threads and asks on the study the same way.
+Spec 15 holds claim, study and block threads and asks on the study the same way. Every count and level of the
+audit run sent to that member (its warnings, `warning_count`, `health`, the `health` filter, Home's pins and a
+document's run reference) leaves out all its claim row warnings, not only those among the warnings its summary
+keeps.
 
 **Known and accepted.** `blind` means "had not seen the study before this answer" (§4.1), not "saw nothing".
 These are the raw record and stay readable without recording a reveal:

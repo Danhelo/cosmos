@@ -773,7 +773,9 @@ Ref =
   | {kind: "claim", idx, claim_kind, target: string | null, text, outcome: "holds" | "fails" | "none", url}
   | {kind: "post", author, variant, epoch, post, sample, url, content (≤ 2,000 chars)}
   | {kind: "run", slug, name, status, samples: int, health: {level, samples: {clean, notice, dirty}} | null,
-     url}                         // health as RunSummary.health; status as the runs list gives it
+     url}                         // health as RunSummary.health for the reader (an unseen study's audit
+                                  // run: the level without its claim row warnings); status as the runs list
+                                  // gives it
   | {kind: "sample", id, scenario, condition, epoch, title, url}
   | {kind: "message", sample, branch, seq, author, content (≤ 2,000 chars), url}
 ```

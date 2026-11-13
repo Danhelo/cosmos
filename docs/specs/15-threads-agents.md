@@ -1297,7 +1297,10 @@ and Ask tabs show the veil, nothing of this spec mounts, and none of these reque
 Spec 16's report views of the study's documents show the veil the same way. Once the member has seen the
 study, every study-bound thread appears at once. Agents are not veiled: an agent answers where it was asked,
 and MCP tools stay outside the veil (spec 17's decision 11, RULINGS "Second round"); agents stay out of blind
-review entirely (spec 14's review layout has no panel). Share links are never veiled. 15-B depends on 17-A,
+review entirely (spec 14's review layout has no panel). An agent's `list_studies`, `get_study`, `list_claims`
+and `get_claim` read as a caller with no user (the access check stays with the agent's caller), so they carry
+none of its owner's state: `mine` null, `claims_answered` 0, `seen` true, `revealed_at` null, and a blind read
+veils every claim; a person's own connection keeps reading their own. Share links are never veiled. 15-B depends on 17-A,
 which adds `has_seen` and `veiled_idx`.
 
 ### 4.13 Notifications
