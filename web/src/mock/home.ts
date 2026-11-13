@@ -1,8 +1,8 @@
 // Mock data for the shell and Home (spec 14 §4.2, §6.4): what `/home`, `/shell`, `/find` and the studies list's
 // new fields answer, shaped as the server makes them. ma-auto-evals' newest study is the L2 study of ./studies
 // (ended, nine claims, not seen; it has an older study whose audit is not uploaded); Red team's newest study is
-// seen (every claim answered); Orbit dev has none. Seven of ma-auto-evals' runs are pinned and three of its agents
-// are switched on, one working.
+// seen (every claim answered); Orbit dev has none. Seven of ma-auto-evals' runs are pinned; it has five agents
+// (./fixtures and @scribe from ./threads), four switched on, one of them working.
 import type { AgentActivity, FindResult, HomeStudy, ProjectHome, RunSummary, ShellData, StudyDetail, StudySummary } from "../api";
 import * as fx from "./fixtures";
 import { studyShelf } from "./reports";

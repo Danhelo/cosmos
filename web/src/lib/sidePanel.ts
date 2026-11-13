@@ -74,6 +74,13 @@ export function defaultOpen(kind: PanelKind, width: number, stored: boolean | nu
   return kind === "home" || kind === "sample";
 }
 
+/** Whether the panel decides again (`decidePanel`): on a new page, and on the same page once the page's own
+ * registration first arrives (before it, the project's default stands in). A page that registers again under another kind (a study's Transcript tab registers a sample)
+ * keeps the panel as it is. `was` is the last decision's page and whether it had a registration. */
+export function panelDecides(was: { pathname: string; registered: boolean }, pathname: string, registered: boolean): boolean {
+  return was.pathname !== pathname || (!was.registered && registered);
+}
+
 /** `?panel=threads|ask|details` and the parameters that ride along with it (`thread`, `comment`, `ask`). */
 export function readPanelParams(search: string): { tab?: PanelTab; keep: Record<string, string> } {
   const params = new URLSearchParams(search);
@@ -185,6 +192,11 @@ export function subscribePanel(listener: () => void): () => void {
 /** A number that changes with every change of the panel (useSyncExternalStore's snapshot). */
 export function panelVersion(): number {
   return version;
+}
+
+/** Whether a page has registered its own panel (not only the project's default). */
+export function pageRegistered(): boolean {
+  return currentRegistration() !== null && entries.length > 0;
 }
 
 /** The live registration: the newest a page mounted, else the project's default, else none (outside a scope). */

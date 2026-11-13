@@ -28,7 +28,7 @@ from typing import Any
 from cosmos import quotes
 from cosmos.claims import MAX_QUOTE, Basis
 from cosmos.reports.blocks import Block, table_cells
-from cosmos.reports.refs import masked
+from cosmos.reports.refs import masked, name
 
 MAX_NUMBERS = 500
 MAX_QUOTES = 50
@@ -185,9 +185,9 @@ def _check(
         "status": status,
         "match": f"{k}/{n}",
         "logs": {"k": logs["k"], "n": logs["n"], "incomplete": logs["incomplete"]},
-        "target": target,
-        "variant": variant,
-        "measure": logs["measure"],
+        "target": name(target),
+        "variant": name(variant),
+        "measure": name(logs["measure"]),
         "url": logs["url"],
     }
 

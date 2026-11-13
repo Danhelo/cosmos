@@ -31,7 +31,8 @@
   border-color: transparent;
   border-radius: var(--r-full);
   background: var(--aurora-soft);
-  color: var(--aurora);
+  /* aurora alone is 4.26:1 on its soft fill in the light theme: a touch of --fg brings it over AA in both */
+  color: color-mix(in srgb, var(--aurora) 85%, var(--fg));
   font-size: var(--text-12);
   line-height: var(--h-sm);
   font-weight: 500;
@@ -76,20 +77,6 @@
   border-top: 1px solid var(--border);
   padding: var(--s-12) var(--s-16);
 }
-.ask-tab .comment {
-  display: flex;
-  gap: var(--s-8);
-  min-width: 0;
-}
-.ask-tab .comment-head {
-  font-size: var(--text-12);
-  color: var(--fg-muted);
-}
-.ask-tab .comment-author {
-  font-size: var(--text-14);
-  font-weight: 600;
-  color: var(--fg);
-}
 
 /* Move to a thread, New conversation, More */
 .ask-actions {
@@ -111,13 +98,6 @@
 .ask-tab > .ask-error + .ask-compose {
   border-top: 0;
   padding-top: 0;
-}
-/* while the agent's turn is open the send waits */
-.ask-compose.is-waiting .composer-send,
-.ask-compose.is-waiting .composer-send:hover {
-  background: var(--surface-2);
-  color: var(--fg-muted);
-  cursor: default;
 }
 .ask-error {
   margin: 0;

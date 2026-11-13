@@ -49,100 +49,9 @@
 .comment-head > .push {
   margin-left: auto;
 }
-.comment-body {
-  margin: var(--s-4) 0 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.comment-form {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--s-6);
-}
-
-/* ------------------------------------------------------------------ transcript comments */
-
-.comment-panel {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-6);
-  padding: var(--s-8) var(--s-12) var(--s-12);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-8);
-  min-width: 0;
-}
-.comment-panel-head {
-  display: flex;
-  align-items: center;
-  gap: var(--s-8);
-}
-.comment-panel .panel-title {
-  margin: 0;
-}
-.thread {
-  border-top: 1px solid var(--border);
-  padding-top: var(--s-8);
-  min-width: 0;
-}
-.thread-head {
-  display: flex;
-  align-items: center;
-  gap: var(--s-6);
-  min-height: 26px;
-  margin-bottom: var(--s-2);
-}
-.thread-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--s-6);
-  min-width: 0;
-  margin: 0;
-  font-size: var(--text-12);
-  font-weight: 600;
-  color: var(--fg-2);
-}
-.thread-title:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-.thread-open .thread-title {
-  color: var(--fg);
-}
-.comment-group {
-  margin: var(--s-6) 0 0;
-  font-size: var(--text-11);
-  font-weight: 600;
-  color: var(--fg-muted);
-}
-.comment-panel .comments {
-  gap: var(--s-8);
-  margin-bottom: var(--s-6);
-}
-.comment-panel .comment-body {
-  font-size: var(--text-13);
-}
-.comment-form-actions {
-  display: flex;
-  gap: var(--s-6);
-}
-.comment-elsewhere {
-  margin: 0;
-  border-top: 1px solid var(--border);
-  padding-top: var(--s-8);
-}
-/* a message card's comment button (dim with the card's other actions until it has comments) */
+/* a message card's thread marker */
 .msg-comments {
   gap: var(--s-4);
-}
-.msg-comments.has-comments {
-  color: var(--accent-fg);
-  font-weight: 600;
-}
-.bubble-icon {
-  flex: none;
 }
 .comment-via {
   display: inline-block;
@@ -550,9 +459,11 @@
   display: flex;
   align-items: center;
   gap: var(--s-6);
-  width: 100%;
+  /* runs to the panel's edges and keeps the head's indent, as the thread's body does */
+  width: calc(100% + 2 * var(--s-16));
   min-height: var(--h-md);
-  padding: 0 var(--s-8);
+  margin: 0 calc(-1 * var(--s-16));
+  padding: 0 var(--s-16);
   border: 0;
   border-top: 1px solid var(--border);
   background: none;
@@ -607,13 +518,15 @@
   font-weight: 600;
 }
 
-/* a comment in a thread */
-.thread-view .comment {
+/* a comment in a thread, and in an ask (its questions and the agent's turns are drawn as a thread's) */
+.thread-view .comment,
+.ask-tab .comment {
   display: flex;
   gap: var(--s-8);
   min-width: 0;
 }
-.thread-view .comment-agent {
+.thread-view .comment-agent,
+.ask-tab .comment-agent {
   border-left: 0;
   padding-left: 0;
 }
@@ -627,16 +540,19 @@
   flex-direction: column;
   gap: var(--s-2);
 }
-.thread-view .comment-head {
+.thread-view .comment-head,
+.ask-tab .comment-head {
   font-size: var(--text-12);
   color: var(--fg-muted);
 }
-.thread-view .comment-author {
+.thread-view .comment-author,
+.ask-tab .comment-author {
   font-size: var(--text-14);
   font-weight: 600;
   color: var(--fg);
 }
-.thread-view .comment-via {
+.thread-view .comment-via,
+.ask-tab .comment-via {
   background: none;
   color: var(--fg-muted);
   line-height: inherit;
@@ -649,6 +565,8 @@
 }
 .comment:hover .comment-more,
 .comment:focus-within .comment-more,
+.agent-turn:hover .comment-more,
+.agent-turn:focus-within .comment-more,
 .comment-more[open] {
   opacity: 1;
 }
@@ -744,6 +662,10 @@
   margin-left: auto;
   font-family: var(--mono);
   color: var(--fg-muted);
+}
+/* an answer's More menu sits after its token count */
+.agent-turn-tokens + .comment-more-wrap {
+  margin-left: 0;
 }
 .agent-turn-error {
   margin: 0;
@@ -944,18 +866,22 @@
   font-size: var(--text-12);
   color: var(--fg-muted);
 }
+/* a draft keeps the row (and Send) in place after a blur; the hint itself shows only with focus */
+.composer-hint.is-idle {
+  visibility: hidden;
+}
 
 @media (max-width: 720px) {
   .composer-box textarea {
     font-size: var(--text-16);
   }
-  /* the composer sticks to the sheet's bottom, above the safe-area inset */
+  /* the composer sticks to the sheet's bottom, above the safe-area inset, on the sheet's own surface */
   .thread-compose {
     position: sticky;
     bottom: calc(-1 * var(--s-16));
     margin-bottom: calc(-1 * var(--s-16));
     padding-bottom: calc(var(--s-12) + env(safe-area-inset-bottom));
-    background: var(--surface);
+    background: var(--surface-raised);
   }
 }
 /* touch screens: what shows on hover is always there, at touch size */

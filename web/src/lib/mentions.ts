@@ -72,38 +72,6 @@ export function segments(body: string, mentions: MentionRef[] | undefined): Segm
   return out;
 }
 
-export type StateTone = "busy" | "done" | "warn" | "muted";
-
-/** How a comment shows what became of an agent it mentioned. */
-export function stateLine(state: MentionState): { text: string; tone: StateTone } {
-  const who = `@${state.handle}`;
-  switch (state.status) {
-    case "pending":
-      return { text: `waiting for ${who}`, tone: "busy" };
-    case "delivered":
-      return { text: `${who} is reading the thread`, tone: "busy" };
-    case "working":
-      return { text: state.progress ? `${who}: ${state.progress}` : `${who} is working on it`, tone: "busy" };
-    case "answered":
-      return { text: `${who} answered`, tone: "done" };
-    case "acked":
-      return { text: state.note ? `${who} closed it: ${state.note}` : `${who} had nothing to add`, tone: "muted" };
-    case "failed":
-      return { text: `${who} couldn't answer${state.note ? `: ${state.note}` : ""}`, tone: "warn" };
-    case "stopped":
-      return { text: state.stopped_by ? `Stopped by ${state.stopped_by.login}` : `${who} was stopped`, tone: "muted" };
-    case "expired": {
-      // the server's notes: "no answer within 24 hours", "not woken: …", "not answered: …", "@x was disabled"
-      const note = state.note ?? "";
-      if (!note) return { text: `${who} didn't answer`, tone: "warn" };
-      if (note.startsWith("no answer ")) return { text: `${who} didn't answer ${note.slice(10)}`, tone: "warn" };
-      if (note.startsWith("not woken: ")) return { text: `${who} was not woken: ${note.slice(11)}`, tone: "warn" };
-      if (note.startsWith(`${who} `)) return { text: note, tone: "warn" };
-      return { text: `${who} didn't answer: ${note.replace(/^not answered: /, "")}`, tone: "warn" };
-    }
-  }
-}
-
 export const OPEN_STATUSES: MentionState["status"][] = ["pending", "delivered", "working"];
 
 /** Whether any comment still waits for an agent (the list then refreshes itself). */

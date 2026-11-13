@@ -472,6 +472,41 @@ def test_a_new_head_arrives_as_moved(browser: TestClient, db: Session, test_kind
         assert not any("never sent" in line for line in seen)
 
 
+def test_a_project_stream_is_named_by_its_slug(
+    browser: TestClient, db: Session, make_project: Callable[..., Any]
+):
+    """The web app knows a project by its slug: a member subscribed with `project=<slug>` hears the project's
+    stream as `project:<slug>` and reads it by that name; a project they are not a member of is 404."""
+    run = add_run(db)
+    elsewhere = make_project("elsewhere")
+    live.emit(
+        db, "project", str(elsewhere.id), [{"type": "agent", "handle": "x"}], scope=live.Scope(elsewhere.id)
+    )
+    db.commit()
+    with browser.stream("GET", "/api/live?project=default") as response:
+        assert response.status_code == 200
+        lines = response.iter_lines()
+        assert [next(lines) for _ in range(3)] == ["retry: 3000", "", "event: hello"]
+        posted = browser.post(
+            "/api/comments", json={"target_type": "run", "target_id": run.slug, "body": "hi"}
+        )
+        assert posted.status_code == 201, posted.text
+        deadline, seen = time.monotonic() + 5, []
+        while time.monotonic() < deadline:
+            seen.append(next(lines))
+            if seen[-1].startswith("data:") and '"project:' in seen[-1]:
+                break
+        assert seen[-2:] == ["event: moved", 'data: {"stream":"project:default","seq":1}']
+    read = browser.get("/api/live/project/default").json()
+    assert read["stream"] == {"kind": "project", "key": "default", "seq": 1}
+    assert [e["data"] for e in read["events"]] == [
+        {"type": "thread", "target_type": "run", "target_id": run.slug}
+    ]
+    assert browser.get("/api/live/project/elsewhere").status_code == 404
+    assert browser.get(f"/api/live/project/{elsewhere.id}").status_code == 404
+    assert browser.get("/api/live?project=elsewhere").status_code == 404
+
+
 def test_the_live_stream_refuses(
     app: FastAPI,
     browser: TestClient,

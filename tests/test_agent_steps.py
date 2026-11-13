@@ -489,6 +489,17 @@ def test_now_shows_a_private_question_to_its_asker_only(team: Team):
         assert who.get(f"/api/mentions/{mention.id}/steps").status_code == (200 if mine else 404)
 
 
+def test_a_mention_row_links_a_private_question_to_its_asker_only(team: Team):
+    ask, _, _ = private_question(team)
+    url = f"http://testserver/p/default?panel=ask&ask={ask.id}"
+    for who, mine in ((team.vera, True), (team.uli, False), (team.pat, False)):
+        (row,) = who.get("/api/projects/default/mentions").json()["items"]
+        if mine:
+            assert row["thread"] == {"target_type": "ask", "target_id": str(ask.id), "url": url}
+        else:
+            assert row["thread"] == {"target_type": "ask", "target_id": None, "url": None}
+
+
 def test_a_veiled_thread_is_redacted_in_now_and_mention_rows(team: Team):
     study = add_study(team.db, "drift")
     add_audit(team.db, study, claims=2)
@@ -805,3 +816,47 @@ def test_a_hosted_answer_stops_between_calls(team: Team, monkeypatch: pytest.Mon
     assert agent is not None
     usage = team.db.get(AgentUsage, (agent.id, service.today()))
     assert usage is not None and (usage.replies, usage.input_tokens) == (0, 800)  # the call still counts
+
+
+def test_report_reads_and_page_writes(team: Team, parsed: tuple[str, int]):
+    """The report tools are recorded as the other tools are: their reads with the run or the study they read,
+    an agent's pages as writes."""
+    slug, _ = parsed
+    _, mention_id = woken(team)
+    study = add_study(team.db, "drift")
+    add_audit(team.db, study, claims=1)
+    assert _call(team, mention_id, "list_reports", {"run": slug}) is not None
+    assert _call(team, mention_id, "list_reports", {"study": study.slug}) is not None
+    page = _call(team, mention_id, "add_page", {"run": slug, "title": "Notes", "body": "It holds."})
+    assert page is not None
+    assert _call(team, mention_id, "update_page", {"id": page["id"], "body": "It still holds."}) is not None
+    recorded = rows(team, mention_id)
+    assert [(s.kind, s.status) for s in recorded] == [
+        ("read", "done"),
+        ("read", "done"),
+        ("write", "done"),
+        ("write", "done"),
+    ]
+    assert (recorded[0].target["type"], recorded[0].target["id"]) == ("run", slug)
+    assert (recorded[1].target["type"], recorded[1].target["id"]) == ("study", study.slug)
+    for row in recorded[2:]:
+        assert row.target == {"type": "page", "id": str(page["id"]), "label": "page", "url": page["url"]}
+    assert team.mention(mention_id).reads == {"runs": 1, "studies": 1}
+
+    # the documents' reads, from their results (the shapes `report_tools._doc_page` gives)
+    settings = team.settings
+    url = f"{settings.public_url}/runs/{slug}/reports/notes/findings.md"
+    report = {"path": "notes/findings.md", "url": url, "blocks": []}
+    assert steps.target_of(settings, "get_report", {"run": slug, "path": "notes/findings.md"}, report) == {
+        "type": "run",
+        "id": slug,
+        "label": "findings.md",
+        "url": url,
+    }
+    writeup = {"path": "writeup.md", "url": f"{settings.public_url}/studies/{study.slug}?tab=writeup"}
+    assert steps.target_of(settings, "get_writeup", {"study": study.slug}, writeup) == {
+        "type": "study",
+        "id": study.slug,
+        "label": "Write-up",
+        "url": writeup["url"],
+    }

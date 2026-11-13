@@ -42,6 +42,20 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   per-thread and per-agent caps). Owners and project admins disable an agent; one a project admin disabled
   only a project admin enables again. A project can run a triage agent on every new run. Mentions of people and agents' answers reach the
   bell, inbox and email through the notifications above, once each.
+- **Threads, agent traces, Ask and the live stream** ([spec 15](docs/specs/15-threads-agents.md)): every thread
+  (on a run, sample, branch, message, range, study, claim or report block) lives in the side panel's Threads
+  tab and can be resolved and reopened; comments and agent answers render a safe Markdown subset (headings,
+  lists, tables, code, links; a link to a message becomes a chip that jumps there), transcripts stay text. An
+  agent at work shows its current step; its answer carries a trace of what it read, its time and tokens; who
+  asked can stop it, and anyone who may comment can ask it again. The Ask tab is a private conversation with
+  one agent about the page, kept to its asker until moved into a thread or deleted. Agents get their own pages
+  (`/p/<project>/agents`, one page per agent; the old settings tab redirects). New pages update at once through
+  one live stream (`/api/live`, Server-Sent Events). API: `GET /api/threads`, `POST /api/threads/resolve` and
+  `/reopen`, `GET /api/mentions/{id}/steps`, `POST /api/mentions/{id}/stop` and `/again`, `/api/asks`, `GET
+  /api/live` and `/api/live/{kind}/{key}`; agents post `POST /api/agent/mentions/{id}/steps` (MCP `step`), send
+  `X-Cosmos-Mention` on `/mcp`, and hear `stop` on their event stream. `cosmos agent run` posts steps and
+  tokens, names the mention in each CLI's MCP config, stops when a person stops the mention (`mention <id>:
+  stopped by <login> in <n> s`) and sends replies of up to 12,000 characters (8,000 to an older server).
 - **Run health and comparison** ([spec 06](docs/specs/06-health.md)): clean, notice and dirty badges with
   their flags on the runs list, run and sample pages; a comparison with the run's baseline (automatic or
   picked) and regression rules per project (the **Health rules** tab); `cosmos health` recomputes health
@@ -214,6 +228,36 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   side panel beside the page, with Threads, Ask and Details (`?panel=` opens it from a link); Home's lists the
   project's agents. API: `POST /api/projects/{slug}/visit`, `GET /api/projects/{slug}/home`, `.../shell` and
   `.../find`; the studies list gains `audit_status`, `ended_at`, `ready_at` and `claims_answered`.
+- **Study page and blind review** ([spec 17](docs/specs/17-study-review.md)): a study's page leads with its
+  question (from the brief) and its claims grouped by recount outcome (`Doesn't hold on recount`, `Can't be
+  recounted`, `Holds on recount`), one claim open with the auditor's verdict, the recount and people's answers
+  side by side; an aside with what the audit tried, the blind reviewers, the judge audits and Ask. **The veil**:
+  until a member has seen a study (answered every claim, or pressed a Show button), the server sends them no
+  verdict, recount outcome, teammate's answer, reviewer accuracy, conclusion or review, and none of the audit
+  run's result files (listed by name, `files[].veiled`, 409 `{detail: "shown after you see the study", reason:
+  "veiled"}` on read, also while the run is queued) or findings; the page shows the veil in their place and
+  holds the side panel. One press records the reveal (`POST /api/studies/{slug}/reveal`, table `study_reveals`
+  with its cause, `via`). **Blind review** (`/studies/<slug>/review`) shows one claim at a time with the
+  evidence it rests on: a dot per run of each side (`--side-a`, `--side-b`), each opening the run's transcript
+  in a blind frame (`/studies/<slug>/review/samples/<id>`), or the cited post with the quoted words marked and
+  the same words posted earlier by someone else (`cosmos.quotes`), or the citations; `1`, `2`, `3` answer, `e`
+  sets a claim aside for a second pass, and the verdicts arrive with the results at the end of a pass. The
+  server decides whether an answer is blind. API: `GET /api/studies/{slug}/review` and the frame's three reads;
+  `StudySummary` gains `question` and `seen`, `StudyDetail` `question`, `claims_answered`, `seen`,
+  `revealed_at`, `has_writeup`, `reports` and `judge_audits`, `Claim` `veiled` and `GET …/claims` `seen`,
+  `HomeStudy` `seen`. MCP tools and share links are never veiled; an agent's connection reads `seen: true`.
+- **Reports** ([spec 16](docs/specs/16-reports.md)): `cosmos upload` takes PNG, JPEG and WebP images and
+  Markdown files (validated on both sides, their metadata text scanned; an invalid image or one past a limit is
+  left out with a line, never a failed upload; `/healthz` lists the suffixes a server takes). A run and a study
+  each get a reports shelf ("Made by this run", "Made by this audit") on Home, the run page and the study. An
+  uploaded HTML report opens inside cosmos in a sandboxed frame with no network, from the cookie-less frames
+  endpoint, and its own images now load; a project admin can turn its scripts off (`Uploaded pages run their
+  scripts`). The auditor's `writeup.md` becomes the study's Write-up tab: its figures beside a twin drawn from
+  the logs, its numbers and quotes checked in the margin, its references to calls, claims, posts, runs and
+  samples unfurled. People and agents add pages to a run or a study (edited in place, a version number, no
+  history; deletes stay admin-only), and any block of a document carries a thread. Everything an audit
+  concluded stays behind spec 17's veil until the member has seen the study; share links reach a run's reports
+  with `Include files`. MCP tools `list_reports`, `get_report`, `get_writeup`, `add_page`, `update_page`.
 
 ### Changed
 
@@ -321,6 +365,19 @@ v2 turns cosmos from one team's server into something any lab can install and ru
     skip link, and on text drawn in its background's colour after a theme switch; CI builds the mock mode too.
 - `COSMOS_SESSION_DAYS` (how long a sign-in lasts, default 30) is now in `deploy/.env.example` and passed by
   `deploy/docker-compose.yml`, so a compose deploy can set it.
+- A NUL character in a request no longer reaches the database as a server error: in a run slug, a study slug,
+  a branch key or an agent handle it answers 404; in any other query value or a request body, 400 `holds a NUL
+  character`; `POST /api/uploads` answers 400 `manifest: holds a NUL character`, and 400 `invalid path` for one
+  in a file's path. The production image no longer ships the mock mode's `/mock/` files.
+- Studies (spec 17): `GET /api/studies/{slug}/accuracy` is `null` until the caller has seen the study; a
+  `blind: true` answer is stored blind only for a first answer before the caller has seen the study; a claim
+  index past the column's range answers 404. A member who has not seen a study gets no `row_warnings.claims` in
+  its detail, and the study's audit run reaches them with `findings: []` and without the claims' row warnings
+  (`warning_count` still counts them). Blind review's queue reads at most 200 quote cards and searches at most
+  4,000,000 characters; a claims refresh checks quotes up to 4,000 characters in posts up to 100,000 characters
+  and 100,000,000 characters in all (a quote past them is not checked, and its claim shows its citations in
+  blind review); `GET …/claims` returns quotes in full. A scores call's transcript row reads "in the auditor's
+  transcript".
 - Per-agent values no longer warn about score keys starting with `seat_`: ma-auto-evals' `counts` score names
   the auditor's seat (`seat_mentions`) next to the agents, and each such sample warned "names agents outside the
   roster (seat_mentions)", which made its run dirty.
@@ -363,10 +420,20 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - `0020_claims` adds `claims`, `claim_reviews`, `users.review_blind` and `messages.sequence`. Then run `cosmos
   reindex` on the runs of existing studies: the audit run, so its claims and L2's call trace are read, and the
   experiment runs, so their posts get their Orbit sequence and post citations resolve. No new variable.
+- `0025_threads`, `0026_agent_steps` and `0027_asks` (spec 15) add thread states and marks, the live stream's
+  tables, agent steps and the new mention columns, and asks. No reindex. New variable `COSMOS_LIVE` (default
+  `true`). A reverse proxy must not buffer `/api/live` and must let its responses stay open up to 10 minutes,
+  as for `/api/agent/events`; Caddy and Traefik need no change. Behind a proxy that buffers streams, set
+  `COSMOS_LIVE=false` and the web app polls every 4 s.
 - `0022_judge_audits` adds the tables `judge_audits`, `judge_audit_items` and `judge_audit_labels` (and the
   enum `judge_audit_label`). Nothing existing changes: no reindex, no backfill, no new variable.
 - Migration 0024 (`project_visits`): when each person last opened a project, for Home's "since you were
   here". No reindex, no new variable.
+- `0031_study_reveals` adds the `study_reveals` table (no backfill: a member who had answered every claim is
+  seen by the rule). Then run `cosmos reindex --run <audit run slug>` for each existing study's audit run (or a
+  whole `cosmos reindex`): its claims refresh stores the recounts' runs and the post citations' `branch`, `seq`
+  and `quote_found`; until then those claims show their citations in blind review and no quote checks on the
+  Claims tab. No new variable.
 - Run `cosmos rescan` once after upgrading: runs stored before were scanned by patterns that missed a key at
   the start of a line, and their blobs are never scanned again by themselves. It prints what hit per run and file
   and exits 1 if anything did; then rotate those keys and run `cosmos rescan --quarantine` to hide those runs
@@ -420,6 +487,11 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - The image now installs `cosmos-evals[server,s3]`; a custom image that runs `uv sync` needs `--extra server`.
 - Releases: PyPI trusted publishing must be configured once for `cosmos-evals` (publisher `Danhelo/cosmos`,
   workflow `release.yml`, environment `pypi`) before the first `v2.0.0` tag.
+- Reports (spec 16): migrations `0028_report_files`, `0029_report_docs` and `0030_pages` run on start. No new
+  variable (frame tokens are signed with a key derived from `COSMOS_SECRET_KEY`, so changing it ends the open
+  frame URLs) and no reindex: existing runs show their `.html` reports on the shelf at once; images and
+  write-ups arrive with new uploads. A reverse proxy must pass `/api/frames/` like the rest of `/api` (no
+  cookie is needed there).
 
 ## [0.1.0] - v1, never tagged
 

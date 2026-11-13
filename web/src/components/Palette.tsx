@@ -345,14 +345,14 @@ function PaletteDialog({ review, project, askProject, shell, initial }: DialogPr
         </ul>
         <div className="palette-foot">
           <span>
-            <span className="mono">↑↓</span> move
+            <Kbd>↑↓</Kbd> move
           </span>
           <span>
-            <span className="mono">↵</span> open
+            <Kbd>↵</Kbd> open
           </span>
           {hasPanel ? (
             <span>
-              <span className="mono">{chord("J")}</span> side panel
+              <Kbd>{chord("J")}</Kbd> side panel
             </span>
           ) : null}
           <button

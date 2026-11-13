@@ -4,7 +4,8 @@ or one run, shown with the run's or the study's reports.
 Uploaders and admins of the project write pages, and so do agents of the project (an agent token, or a user's
 `cosmos:comment` grant over MCP, package 16-I). A page is edited in place by its author or a project admin, and
 each save adds 1 to its `version` (no history); project admins delete it (softly: its threads stay readable).
-Title and body are text, secret-scanned like comments and rendered only by the web's safe Markdown renderer.
+Title and body are text, secret-scanned like comments and rendered only by the web's safe Markdown renderer;
+a heading in the body is at most `MAX_HEADING` characters (each block under it carries it).
 Saving a page computes its document (`service.page_doc_data`) in the same request.
 
 A page on a study is veiled until the member has seen the study (spec 17's `has_seen`, asked through
@@ -27,6 +28,8 @@ from cosmos.projects import Caller
 from cosmos.ratelimit import RateLimited, RateLimiter
 from cosmos.reports import service
 from cosmos.reports.access import reaches_page, veiled_study
+from cosmos.reports.blocks import heading_text, split
+from cosmos.reports.threads import MAX_HEADING
 from cosmos.scan import scan_note
 
 MAX_TITLE = 200
@@ -57,6 +60,17 @@ def _text(field: str, value: str, most: int) -> str:
             422, f"{field}: contains a secret matching pattern {label}; remove it and save again"
         )
     return value
+
+
+def _body(value: str) -> str:
+    """A page's text as it is kept (`_text`): 422 too for a heading over `MAX_HEADING` characters. Every block
+    under a heading carries the heading's text in the page's document, so one as long as the body over
+    thousands of short blocks would make each read of the page send hundreds of megabytes."""
+    body = _text("body", value, MAX_BODY)
+    parsed, _ = split(body)
+    if any(b.kind == "heading" and len(heading_text(b.source)) > MAX_HEADING for b in parsed):
+        raise HTTPException(422, f"body: a heading is at most {MAX_HEADING} characters")
+    return body
 
 
 def _count(caller: Caller, agent: Agent | None) -> None:
@@ -145,9 +159,12 @@ def page_json(
     origin: str | None,
     agent: Agent | None = None,
 ) -> dict[str, Any]:
-    """`Page`; `doc` (its `ReportDoc`) only with a `reader` and while the caller may read it whole."""
+    """`Page`; `doc` (its `ReportDoc`) only with a `reader` and while the caller may read it whole. A share
+    link sees its author without the avatar, as on shared comments (spec 09)."""
     seen = _seen(db, caller, page, agent)
     author = service.page_author(db, page)
+    if caller.share is not None and "avatar_url" in author:
+        author["avatar_url"] = None
     editor = db.get(User, page.edited_by_id) if page.edited_by_id is not None else None
     project = db.get(Project, page.project_id)
     assert project is not None
@@ -198,7 +215,7 @@ def create(
         raise HTTPException(422, "pass exactly one of study and run")
     project_id = study.project_id if study is not None else run.project_id  # type: ignore[union-attr]
     _may_write(caller, project_id, agent)
-    title, body = _text("title", title.strip(), MAX_TITLE), _text("body", body, MAX_BODY)
+    title, body = _text("title", title.strip(), MAX_TITLE), _body(body)
     where = Page.study_id == study.id if study is not None else Page.run_id == run.id  # type: ignore[union-attr]
     live = db.scalar(select(func.count(Page.id)).where(where, Page.deleted_at.is_(None))) or 0
     if live >= MAX_PAGES:
@@ -242,7 +259,7 @@ def update(
     if not _seen(db, caller, page, agent):
         raise Veiled()
     new_title = _text("title", title.strip(), MAX_TITLE) if title is not None else page.title
-    new_body = _text("body", body, MAX_BODY) if body is not None else page.body
+    new_body = _body(body) if body is not None else page.body
     _count(caller, agent)
     page.title, page.body = new_title, new_body
     page.version = Page.version + 1  # in the database, so two saves at once both count

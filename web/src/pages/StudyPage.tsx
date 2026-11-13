@@ -12,7 +12,7 @@ import { ErrorBox } from "../components/States";
 import { ToolCallLinks } from "../components/toolCallLinks";
 import { StudyWriteup } from "../components/reports/StudyWriteup";
 import { Veil } from "../components/Veil";
-import { Badge, ButtonLink, Callout, cx, EmptyState, OverflowMenu, PageHeader, Panel, Skeleton, Tabs, tabId, useArrival, useToast, type MenuEntry, type TabItem } from "../components/ui";
+import { Badge, ButtonLink, Callout, cx, EmptyState, Markdown, OverflowMenu, PageHeader, Panel, Skeleton, Tabs, tabId, useArrival, useToast, type MenuEntry, type TabItem } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useReloadMe, useShare } from "../hooks";
 import { accuracyLines } from "../lib/claims";
 import { formatDate, pretty } from "../lib/format";
@@ -206,6 +206,9 @@ function Ledger({ study }: { study: StudyDetail }) {
 
 // ---------------------------------------------------------------- Transcript
 
+/** The audit run's sample in the transcript view, never veiled. While it is shown, its side panel is the sample's
+ * (TranscriptTab registers it over the study's): threads on the sample, its messages and ranges, Ask about them,
+ * Highlights here and its Details; the study's own registration comes back on the other tabs. */
 function Transcript({ study }: { study: StudyDetail }) {
   const links = useMemo(() => callLinks(study.experiments), [study.experiments]);
   const sample = useAsync(() => (study.audit_sample === null ? Promise.resolve(null) : api.sample(study.audit_sample)), [study.audit_sample]);
@@ -230,7 +233,8 @@ function splitBrief(brief: string): { rules: string | null; body: string } {
   return { rules: match[1]!, body: brief.slice(match[0].length).replace(/^\s*\n/, "") };
 }
 
-function Brief({ study, seen, onShown }: { study: StudyDetail; seen: boolean; onShown: () => void }) {
+/** The Brief tab (exported for the tests). */
+export function Brief({ study, seen, onShown }: { study: StudyDetail; seen: boolean; onShown: () => void }) {
   const brief = study.brief !== null ? splitBrief(study.brief) : null;
   const unchecked = (
     <Badge tone="notice" variant="outline" size="sm">
@@ -248,8 +252,9 @@ function Brief({ study, seen, onShown }: { study: StudyDetail; seen: boolean; on
               <pre className="study-rules-text">{brief.rules}</pre>
             </div>
           ) : null}
-          {/* plain text until spec 15's Markdown renderer lands */}
-          <div className="study-text">{brief.body}</div>
+          <div className="study-text study-brief-body">
+            <Markdown text={brief.body} className="prose-lg" />
+          </div>
         </Panel>
       ) : study.warnings.brief ? null : (
         <EmptyState drawing="first" title="No brief" />
@@ -342,6 +347,11 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
         out.delete("branch");
         out.delete("kind");
         out.delete("agent");
+        // an open thread or ask belongs to the tab's panel: the Transcript tab's is the sample's, the others' the
+        // study's
+        out.delete("thread");
+        out.delete("comment");
+        out.delete("ask");
         return out;
       },
       { replace: true },

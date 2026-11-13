@@ -2,7 +2,7 @@
 // (`draftKey`), the thread a caller asked to open with its composer focused, and the project's agents (for a
 // turn's `<where>`). `openThread` is how other parts of the app open a thread.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { api, type ProjectAgent } from "../../api";
+import { api, type ProjectAgent, type SharedComments } from "../../api";
 import { openPanel } from "../../lib/sidePanel";
 import { threadKey } from "../../lib/threads";
 
@@ -88,4 +88,23 @@ export function useProjectAgents(project: string | undefined): ProjectAgent[] | 
     };
   }, [project]);
   return items && items.project === project ? items.items : undefined;
+}
+
+// ------------------------------------------------------------------ a share link's comments
+
+const shared = new Map<string, Promise<SharedComments>>();
+
+/** `GET /api/shared/{token}/comments` for a scope, asked once per page load: a shared sample's markers and its
+ * Comments list read the same answer. `fresh` asks again (Try again); a failed answer is not kept. */
+export function sharedComments(token: string, query: { run: string } | { sample: number }, fresh = false): Promise<SharedComments> {
+  const key = `${token}|${JSON.stringify(query)}`;
+  let pending = fresh ? undefined : shared.get(key);
+  if (!pending) {
+    const asked = api.sharedComments(token, query);
+    // a failed answer leaves the cache, unless a newer ask (Try again) has taken its place
+    asked.catch(() => shared.get(key) === asked && shared.delete(key));
+    shared.set(key, asked);
+    pending = asked;
+  }
+  return pending;
 }

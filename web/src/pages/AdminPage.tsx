@@ -243,7 +243,7 @@ export function AdminUsersPage() {
                 </table>
               </div>
             ) : (
-              <EmptyState icon="user" title="No users yet.">
+              <EmptyState drawing="first" title="No users yet">
                 People appear here once they sign in.
               </EmptyState>
             )

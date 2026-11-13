@@ -68,8 +68,10 @@ configuration in its own colour scheme, so every context they make picks Auto fi
 | `--toast-ok` / `--toast-danger` | `#5fcf8e` `#ff7b84` | `#1d7a46` `#b4232c` | a toast's icon, on its inverted (`--fg`) fill |
 | `--rate-0` … `--rate-4` | `--surface` `#ebeffb` `#d8def8` `#c0cbf3` `#a7b5ef` | `--surface` `#18213d` `#1f2b52` `#273668` `#30427e` | a Results cell's fill by k/n (spec 11), from the surface toward periwinkle; the counts and every label on it stay in `--fg` (9.2:1 on `--rate-4` in light, 8.3:1 in dark) |
 | `--aurora` / `--aurora-soft` | `#0b7f78` `#ddf5f3` | `#6fe7dd` `#0d2a30` | reserved for project agents (not used yet) |
+| `--side-a` / `--side-b` | `#3d5ae0` `#a23ab0` | `#9db1ff` `#e08ae6` | the two sides of a comparison (blind review, spec 16's figures): periwinkle and an orchid kept 30° or more from `--notice-fg` and `--danger-fg` and away from aurora teal, each at least 3:1 on `--surface` and `--surface-2` as graphics; spec 19's parity pass may move the values, not the names |
 | `--sky-glow` | `none` | two faint glows (starlight top right, periwinkle bottom left) | the night sky's glows, painted by `base.css` on a fixed `body::before` behind every page (body keeps a solid `--bg`, and no element with text gets an image, which `contrast.cjs` would stop auditing) |
-| `--sky-stars` | `none` | twelve 1 to 1.4px stars | the still stars, painted on a fixed `body::after` only while the root carries `data-sky="open"` (`useOpenSky` in `lib/sky.ts`: the focused and review shells, `/setup`, a page that is not found there, a project's first run; never in the app shell or on share links), and only above 1100px; stars never sit behind text or data, and keep to the side margins (x at most 16% or at least 84%). The rules live in [`specs/redesign/RULINGS.md`](specs/redesign/RULINGS.md) (fourth round), `base.css` (`body::before` and `body::after`) and `lib/sky.ts` |
+| `--sky-stars` | `none` | twelve 1 to 1.4px stars | the still stars, painted on a fixed `body::after` only while the root carries `data-sky="open"` (`useOpenSky` in `lib/sky.ts`: the focused and review shells, `/setup`, a page that is not found there; never in the app shell, a project's first run and share links included), and only above 1100px; stars never sit behind text or data, and keep to the side margins (x at most 16% or at least 84%). The rules live in [`specs/redesign/RULINGS.md`](specs/redesign/RULINGS.md) (fourth round), `base.css` (`body::before` and `body::after`) and `lib/sky.ts` |
+| `--report-paper` | `#ffffff` | `#ffffff` | the paper under an uploaded page, an image view and the auditor's figure (spec 16): they bring their own light surfaces |
 | `--show-light` / `--show-dark` | `block` `none` | `none` `block` | `display` of an image made for one theme (the guide's screenshots: `.guide-shot-light`, `.guide-shot-dark`), so a page never asks `prefers-color-scheme` itself |
 
 Notice solid fills take dark text (`--notice-on-solid`, 5:1): white on amber is 3.6:1. In dark the ok and
@@ -175,6 +177,9 @@ What the kit adds for pages:
   empty state (a not-found or gone page) uses `h1`. `components/States.tsx`'s `Empty` passes it through, and
   `pages/NotFound.tsx`'s `ItemNotFound` is the not-found page for a run or sample (`EmptyState` page, search
   icon, `h1`, a way back).
+  Spec 15's empty places and their drawings (spec 19 §2.5): "No threads here" (`clear`), "This thread is gone"
+  (`away`), the Ask tab's "Ask about <context.label>" (`first`), "No agents in this project" (`first`), "Every
+  agent is switched off" (`away`) and "No agents yet" (`first`).
 - **Disclosures**: `DisclosureIcon` (`components/ui/Icon.tsx`) is the one disclosure glyph, a chevron that
   turns down when its `<details>` is open or its button is `aria-expanded="true"`; a `<summary>` that holds it
   drops the browser's own marker.

@@ -1,12 +1,16 @@
-import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useLocation } from "react-router-dom";
 import { api, type Comment, type ThreadPage, type ThreadSummary } from "../../api";
 import { useShare } from "../../hooks";
 import type { LiveSignal } from "../../lib/liveStream";
+import { branchHref } from "../../lib/links";
 import { useStream } from "../../lib/liveStream";
+import { knownProject, subscribeScope } from "../../lib/scope";
 import type { PanelScope, ThreadTarget, TranscriptFacts } from "../../lib/sidePanel";
 import { anchorLabel, asTarget, reduceRows, rowKey, sampleGroups, samplePlace, scopeKey, scopeQuery, threadKey, type RowChange } from "../../lib/threads";
+import { ScopedLink } from "../ScopedLink";
 import { Button, Callout, EmptyState, Skeleton } from "../ui";
-import { hasDraft, useDrafts } from "./store";
+import { hasDraft, sharedComments, useDrafts } from "./store";
 import { ThreadRow } from "./ThreadRow";
 import { ThreadView } from "./ThreadView";
 
@@ -17,6 +21,21 @@ const PAGE = 50;
 function RowStream({ name, onSignal }: { name: string; onSignal: (s: LiveSignal) => void }) {
   useStream(name, onSignal, 500);
   return null;
+}
+
+/** The project whose stream says a thread of the list moved or began (`project:<slug>`, §4.7): the scope's own,
+ * else the project the app knows the page by, else the project of a row; null while none is known. */
+export function listProject(scope: PanelScope, known: string | null | undefined, rows: readonly { project: string }[]): string | null {
+  if ("project" in scope) return scope.project;
+  return known ?? rows[0]?.project ?? null;
+}
+
+/** `listProject` for the page in view: the Threads tab asks for the project's stream with it (one connection
+ * while the tab is open, a thread or the list), and the list follows that stream. */
+export function useListProject(scope: PanelScope, rows: readonly { project: string }[]): string | null {
+  const { pathname } = useLocation();
+  const known = useSyncExternalStore(subscribeScope, () => knownProject(pathname));
+  return listProject(scope, known, rows);
 }
 
 type Rows = { items: ThreadSummary[]; counts: ThreadPage["counts"]; truncated: boolean; more: boolean };
@@ -153,6 +172,10 @@ function PanelThreadList({ scope, branch = null, transcript, after, onOpen, onRo
     );
   };
 
+  // a thread someone else starts shows through the project's stream (each row's own stream says only that it moved)
+  const home = useListProject(scope, open.length ? open : resolved);
+  useStream(home ? `project:${home}` : null, reload, 500);
+
   const streams = useMemo(() => [...open, ...resolved].map((t) => `thread:${rowKey(t)}`), [open, resolved]);
   const live = streams.map((name) => <RowStream key={name} name={name} onSignal={reload} />);
 
@@ -186,7 +209,14 @@ function PanelThreadList({ scope, branch = null, transcript, after, onOpen, onRo
             {groups.elsewhere.map(([b, n], i) => (
               <Fragment key={b}>
                 {i ? ", " : ""}
-                {b} <span className="num">{n}</span>
+                {"sample" in scope ? (
+                  <ScopedLink to={branchHref(scope.sample, b)} className="mono">
+                    {b}
+                  </ScopedLink>
+                ) : (
+                  b
+                )}{" "}
+                <span className="num">{n}</span>
               </Fragment>
             ))}
           </p>
@@ -262,7 +292,7 @@ function SharedThreadList({ scope }: { scope: SharedScope }) {
   useEffect(() => {
     if (!token) return;
     let live = true;
-    api.sharedComments(token, JSON.parse(queryKey) as Record<string, string | number>).then(
+    sharedComments(token, JSON.parse(queryKey) as SharedScope, tick > 0).then(
       (r) => live && (setData(r), setError(undefined)),
       (e: unknown) => live && setError(e instanceof Error ? e : new Error(String(e))),
     );

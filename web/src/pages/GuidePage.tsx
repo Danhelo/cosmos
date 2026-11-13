@@ -6,6 +6,7 @@ import { ButtonLink, Kbd, PageHeader } from "../components/ui";
 import { useCurrentProject, useDocumentTitle, useMe } from "../hooks";
 import { INSTALL_CLI } from "../lib/agents";
 import { actionStep, GUIDE_AGENTS_PATH, GUIDE_CRUMB, shotSize, shotSrc, uploadCommands, type GuideShot } from "../lib/guide";
+import { chord } from "../lib/palette";
 import { roleIn, runsPath } from "../lib/projects";
 import { settingsPath } from "../lib/shell";
 
@@ -139,7 +140,7 @@ export function GuidePage() {
 
       <GuideStep id="find" n={2} title="Find your way">
         <p>
-          The sidebar on the left holds everything: the project switcher at the top, Search or ask (<Kbd>⌘K</Kbd>), the project&apos;s places (Home, Studies, Runs,
+          The sidebar on the left holds everything: the project switcher at the top, Search or ask (<Kbd>{chord("K")}</Kbd>), the project&apos;s places (Home, Studies, Runs,
           Interventions, Highlights, Agents), your pinned runs, and at the bottom your Inbox and your account menu. On a phone they are under Menu.
         </p>
         <Shot name="switcher" alt="The sidebar with the project switcher open, listing your projects with their roles and a New project item." />

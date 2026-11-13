@@ -188,6 +188,18 @@
     grid-row: 2;
     margin-top: var(--s-8);
   }
+  /* a share link to one sample (no crumbs, no panel toggle): the title keeps the first row, Copy link at its
+     right edge */
+  .sample-head-shared .page-header-main:not(:has(> .crumbs)) > .page-header-title > .head-actions {
+    grid-column: 2;
+    justify-self: end;
+    align-self: start;
+  }
+  .sample-head-shared .page-header-main:not(:has(> .crumbs)) > .page-header-title > h1 {
+    grid-column: 1;
+    grid-row: 1;
+    margin-top: 0;
+  }
   /* the triage bar keeps to one row: the level, "k/M", the steps and the back icon; a long label truncates */
   .triage-bar {
     flex-wrap: nowrap;
@@ -559,12 +571,6 @@ a.outcome-count:hover {
   z-index: 1;
   margin-bottom: var(--s-8);
   background: var(--surface-raised);
-}
-.sample-sheet .comment-panel {
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  background: none;
 }
 @media (width > 720px) {
   .dialog.sheet.sample-sheet {
@@ -1103,5 +1109,111 @@ a.outcome-count:hover {
 /* the sample's own tags, under its header */
 .sample-tags {
   margin: 0 0 var(--s-8);
+}
+
+/* ------------------------------------------------------------------ highlights in the side panel */
+/* "Highlights here" and its count */
+.sample-highlights-head {
+  display: flex;
+  align-items: center;
+}
+/* HighlightsBlock's list (Highlights here, and the rail's Notes) in the thread rows' language: no card, a
+   hairline between items, the quote as a quiet quote with a 2px rule in its author's colour, the note in body
+   text, small tags, the byline and place in 12px --fg-2, the actions as text buttons. The board's cards
+   (HighlightsPage) keep their own look. */
+.hl-side-list.hl-side-list {
+  gap: 0;
+}
+.hl-side-list > li + li {
+  border-top: 1px solid var(--border);
+}
+.hl-side-list .hl-card.hl-card-compact {
+  gap: var(--s-6);
+  padding: var(--s-12) 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.hl-side-list .hl-card-compact .hl-quote-box {
+  gap: var(--s-4);
+  padding: 0 0 0 var(--s-12);
+  border-left: 2px solid var(--agent-dot, var(--author-agent-fg));
+  border-radius: 0;
+  background: none;
+}
+.hl-side-list .hl-card-compact .hl-quote-box.hl-quote-amber {
+  border-left-color: var(--author-as-fg);
+}
+.hl-side-list .hl-card-compact .hl-quote-box.hl-quote-violet {
+  border-left-color: var(--author-auditor-fg);
+}
+.hl-side-list .hl-card-compact .hl-quote-box.hl-quote-muted {
+  border-left-color: var(--border-strong);
+}
+.hl-side-list .hl-card-compact .hl-quote {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-2);
+}
+.hl-side-list .hl-card-compact .hl-note {
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  color: var(--fg);
+}
+.hl-side-list .hl-card-compact .tag-chip {
+  height: 18px;
+  padding: 0 var(--s-6) 0 var(--s-4);
+  background: none;
+}
+.hl-side-list .hl-card-compact .hl-proposed {
+  height: auto;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.hl-side-list .hl-card-compact .hl-proposed:not(.badge-danger) {
+  color: var(--fg-2);
+}
+.hl-side-list .hl-card-compact .hl-tags {
+  gap: var(--s-4) var(--s-8);
+}
+.hl-side-list .hl-card-compact .hl-foot,
+.hl-side-list .hl-card-compact .hl-place {
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-2);
+}
+.hl-side-list .hl-card-compact .hl-by strong {
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.hl-side-list .hl-card-compact .hl-by .muted {
+  color: var(--fg-2);
+}
+.hl-side-list .hl-card-compact .agent-badge {
+  height: auto;
+  padding: 0;
+  box-shadow: none;
+  font-size: var(--text-12);
+  color: var(--fg-2);
+}
+.hl-side-list .hl-card-compact .hl-place:hover,
+.hl-side-list .hl-card-compact .hl-place:focus-visible {
+  color: var(--accent-fg);
+}
+.hl-side-list .hl-card-compact .hl-actions {
+  gap: 0;
+  margin: calc(-1 * var(--s-4)) 0 calc(-1 * var(--s-6)) calc(-1 * var(--s-8));
+}
+.hl-side-list .hl-card-compact .hl-actions .btn {
+  font-weight: 400;
+}
+@media (max-width: 720px) {
+  .hl-side-list .hl-card-compact .hl-decide,
+  .hl-side-list .hl-card-compact .hl-decide .btn {
+    flex: none;
+  }
 }
 }

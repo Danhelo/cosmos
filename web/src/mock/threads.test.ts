@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AskConversation, AskSummary, Comment, LiveRead, MentionRow, MentionState, MentionSteps, ProjectAgent, ShellData, ThreadPage, ThreadState } from "../api";
 import { mockRequest } from "./server";
-import { tick } from "./threads";
+import { splitBlockTarget, tick } from "./threads";
 
 describe("mock threads (spec 15 §4.1)", () => {
   it("lists a sample's threads in the server's order, open by default, with counts", async () => {
@@ -32,6 +32,13 @@ describe("mock threads (spec 15 §4.1)", () => {
     expect(study.items).toEqual([]);
     await expect(mockRequest("GET", "/api/comments?target_type=study&target_id=st4dy7ab")).rejects.toMatchObject({ status: 404 });
     expect((await mockRequest<{ items: Comment[] }>("GET", "/api/comments?study=st4dy7ab")).items).toEqual([]);
+  });
+
+  it("shows the audit run sample's threads before seen, without the study's or its claims'", async () => {
+    // the study's Transcript tab: its panel is the audit run's sample, never veiled
+    const sample = await mockRequest<ThreadPage>("GET", "/api/threads?sample=951&status=all");
+    expect(sample.items.map((t) => [t.target_type, t.target_id])).toEqual([["message", "951:branch-0:4"]]);
+    expect(sample.items[0]).toMatchObject({ status: "open", anchor: { sample: 951, branch: "branch-0", seq: 4 } });
   });
 
   it("resolves and reopens with marks, and a reply reopens", async () => {
@@ -97,6 +104,12 @@ describe("mock agent turns (spec 15 §4.3)", () => {
     const { items } = await mockRequest<{ items: ProjectAgent[] }>("GET", "/api/projects/ma-auto-evals/agents");
     expect(new Set(items.map((a) => a.activity))).toEqual(new Set(["working", "ready", "away", "needs_key", "off"]));
     expect(items.find((a) => a.handle === "triage")!.last_answer).toMatchObject({ thread: { target_type: "run" } });
+    // one agent's page finds the same work as the list does (its highlight links read the origin)
+    vi.stubGlobal("window", { location: { origin: "http://mock" } });
+    const working = items.find((a) => a.activity === "working")!;
+    const one = await mockRequest<ProjectAgent>("GET", `/api/projects/ma-auto-evals/agents/${working.handle}`);
+    expect(one.activity).toBe("working");
+    vi.unstubAllGlobals();
     const shell = await mockRequest<ShellData>("GET", "/api/projects/ma-auto-evals/shell");
     expect(shell.agents.find((a) => a.handle === "scribe")?.activity).toBe("needs_key");
     const rows = await mockRequest<{ items: MentionRow[] }>("GET", "/api/projects/ma-auto-evals/mentions");
@@ -144,5 +157,12 @@ describe("mock live stream (spec 15 §4.7)", () => {
     const thread = await mockRequest<LiveRead>("GET", "/api/live/thread/sample%3A101");
     expect(thread).toMatchObject({ stream: { kind: "thread", key: "sample:101" }, reset: false });
     await expect(mockRequest("GET", "/api/live/nope/1")).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("a block target id (the server's rpartition)", () => {
+  it("splits at the last #, so a document path may hold one", () => {
+    expect(splitBlockTarget("run:abc:notes#1.md#p-3")).toEqual(["run:abc:notes#1.md", "p-3"]);
+    expect(splitBlockTarget("study:st4dy7ab:writeup.md#h-2")).toEqual(["study:st4dy7ab:writeup.md", "h-2"]);
   });
 });

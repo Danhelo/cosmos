@@ -96,6 +96,8 @@ class Access:
     asks: frozenset[int] = frozenset()
     seen: frozenset[int] = frozenset()
     """Studies of those projects whose conclusions the member has seen."""
+    slugs: dict[int, str] = field(default_factory=dict)
+    """The slugs of the project scopes, by id: a `project` stream is sent as `project:<slug>` (`name_for`)."""
 
 
 def reaches(head: Head, access: Access) -> bool:
@@ -116,6 +118,14 @@ def reaches(head: Head, access: Access) -> bool:
         return True
     bound = head.run_id is not None or head.sample_id is not None or head.study_id is not None
     return not bound and head.project_id in access.project_scopes
+
+
+def name_for(head: Head, access: Access) -> str:
+    """The stream's name as a connection hears it: a project's stream by the slug the browser knows it by (its
+    key is the project's id), any other by `<kind>:<key>`."""
+    if head.kind == "project" and head.project_id in access.slugs:
+        return f"project:{access.slugs[head.project_id]}"
+    return head.name
 
 
 def parse_scopes(items: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -147,6 +157,7 @@ def access_for(
         raise HTTPException(404, "not found")
     found: dict[str, set[int]] = {name: set() for name in SCOPES}
     projects: set[int] = set()
+    slugs: dict[int, str] = {}
     for name, value in scopes:
         if "\x00" in value:  # names nothing, and a Postgres text value cannot hold it
             raise HTTPException(404, "not found")
@@ -154,6 +165,7 @@ def access_for(
             project = caller.project(value)
             found[name].add(project.id)
             projects.add(project.id)
+            slugs[project.id] = project.slug
         elif name == "run":
             run = get_run(db, value, caller)
             found[name].add(run.id)
@@ -183,6 +195,7 @@ def access_for(
         studies=frozenset(found["study"]),
         asks=frozenset(found["ask"]),
         seen=frozenset(s.id for s in studies if s.id in seen or has_seen(db, user.id, s)),
+        slugs=slugs,
     )
 
 
@@ -322,7 +335,7 @@ class Pump:
             moved += 1
             for connection in self.connections:
                 if reaches(head, connection.access):
-                    connection.push(head.name, head.seq)
+                    connection.push(name_for(head, connection.access), head.seq)
         return moved
 
     async def run(self) -> None:

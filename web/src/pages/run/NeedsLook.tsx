@@ -14,6 +14,11 @@ import { sampleLabel } from "../../lib/stars";
 /** Rows shown on phones before `Show <n> more`. */
 const PHONE_ROWS = 3;
 
+/** A flagged sample's link title: "scenario / condition: sample id epoch n (level)". */
+export function lookSampleTitle(s: Pick<SampleSummary, "scenario" | "condition" | "sample_id" | "epoch" | "health">): string {
+  return `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch} (${s.health?.level ?? "clean"})`;
+}
+
 /** A flag's samples: two links (one on phones), `+n` that lists the rest in place, then `Step through ›`. */
 function LookSamples({ samples, generic }: { samples: SampleSummary[]; generic: boolean }) {
   const [all, setAll] = useState(false);
@@ -23,7 +28,7 @@ function LookSamples({ samples, generic }: { samples: SampleSummary[]; generic: 
   return (
     <p className="look-samples">
       {shown.map((s) => (
-        <ScopedLink key={s.id} to={queueHref(s.id, s.health?.level ?? "clean")} className="look-sample mono">
+        <ScopedLink key={s.id} to={queueHref(s.id, s.health?.level ?? "clean")} className="look-sample mono" title={lookSampleTitle(s)}>
           {sampleLabel(s, generic)}
         </ScopedLink>
       ))}

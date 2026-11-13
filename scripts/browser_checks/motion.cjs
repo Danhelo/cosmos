@@ -42,7 +42,6 @@ const WAITING = {
 };
 // running animations that are not this check's to judge yet
 const SKIPPED = [
-  ".mention-state .spinner", // until 15-L lands (15-L deletes this line)
 ];
 
 // a step's state is reached within this; then nothing may move, at once and 50 ms later

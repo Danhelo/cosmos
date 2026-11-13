@@ -227,7 +227,7 @@ export function TokensPage() {
                 </table>
               </div>
             ) : (
-              <EmptyState icon="terminal" title="No tokens yet.">
+              <EmptyState drawing="first" title="No tokens yet">
                 Make one above for the <code>cosmos</code> CLI on your laptop, or for CI.
               </EmptyState>
             )

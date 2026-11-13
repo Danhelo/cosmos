@@ -2,7 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, ty
 import { api, type AskContextType, type AskConversation, type Comment, type Mentionable } from "../../api";
 import { applyMention, filterMentionables, mentionQuery, type MentionQuery } from "../../lib/mentions";
 import type { AskContext, ThreadTarget } from "../../lib/sidePanel";
-import { Avatar, Button, cx, Icon } from "../ui";
+import { chord } from "../../lib/palette";
+import { Avatar, Button, cx, Icon, Kbd } from "../ui";
 import { getDraft, setDraft, useDrafts } from "./store";
 
 /**
@@ -21,6 +22,8 @@ export interface ComposerDestination {
   project?: string;
   /** A class for the box; none here (a later destination brings its own). */
   frame?: string;
+  /** Set while this destination takes nothing: the send button is disabled and carries it as its title. */
+  disabled?: string;
   /** Rejects with the API error; the text stays. */
   send(body: string): Promise<void>;
 }
@@ -115,7 +118,6 @@ function MentionOption({ item }: { item: Mentionable }) {
   );
 }
 
-const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 /** The textarea grows with its text: `field-sizing: content` where the browser has it, else `rows`. */
 const MAX_ROWS = 12;
 /** The room the `@` list wants under the box (its max-height and gap). */
@@ -157,7 +159,13 @@ export function Composer({
   const setBody = (text: string) => (editing ? setEdited(text) : setDraft(draftKey, text));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  // an error is about what was sent: it goes once the text or the destination changes
+  useEffect(() => setError(undefined), [draftKey, destination.kind, destination.label]);
+  // the hint shows while focus is anywhere in the composer; its row also stays while a draft is there: a press
+  // on Send blurs the textarea first (a phone's tap focuses no button), and the row must not move Send before
+  // the click lands
   const [focused, setFocused] = useState(false);
+  const foot = focused || body !== "";
   const [query, setQuery] = useState<MentionQuery | null>(null);
   const [active, setActive] = useState(0);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -207,13 +215,14 @@ export function Composer({
     const next = applyMention(body, query, item.handle);
     caret.current = next.caret;
     setBody(next.text);
+    setError(undefined);
     setQuery(null);
   };
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     const text = body.trim();
-    if (!text || busy) return;
+    if (!text || busy || destination.disabled) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -262,7 +271,14 @@ export function Composer({
   const combobox = destination.mentions;
 
   return (
-    <form className={cx("composer", editing && "is-editing")} onSubmit={submit}>
+    <form
+      className={cx("composer", editing && "is-editing")}
+      onSubmit={submit}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
+      }}
+    >
       <div ref={boxRef} className={cx("composer-box", destination.frame)}>
         <label htmlFor={id} className="sr-only">
           {destination.label}
@@ -277,6 +293,7 @@ export function Composer({
           aria-describedby={focused ? hintId : undefined}
           onChange={(e) => {
             setBody(e.target.value);
+            setError(undefined);
             look(e.target);
           }}
           onKeyDown={onKeyDown}
@@ -284,11 +301,7 @@ export function Composer({
             if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") onCaret(e);
           }}
           onClick={onCaret}
-          onFocus={() => setFocused(true)}
-          onBlur={() => {
-            setFocused(false);
-            setQuery(null);
-          }}
+          onBlur={() => setQuery(null)}
           role={combobox ? "combobox" : undefined}
           aria-autocomplete={combobox ? "list" : undefined}
           aria-expanded={combobox ? open : undefined}
@@ -296,7 +309,7 @@ export function Composer({
           aria-activedescendant={open ? `${listId}-${chosen}` : undefined}
         />
         {submitLabel ? null : (
-          <button type="submit" className="composer-send" aria-label="Send" disabled={busy || !body.trim()}>
+          <button type="submit" className="composer-send" aria-label="Send" title={destination.disabled} disabled={busy || !body.trim() || !!destination.disabled}>
             <Icon name="arrow-up" />
           </button>
         )}
@@ -326,10 +339,14 @@ export function Composer({
           {error}
         </p>
       ) : null}
-      {focused || onCancel || submitLabel ? (
+      {foot || onCancel || submitLabel ? (
         <div className="composer-foot">
-          <span id={hintId} className="composer-hint">
-            {focused ? `Markdown · ${MAC ? "⌘↵" : "Ctrl ↵"} to send` : null}
+          <span id={hintId} className={cx("composer-hint", !focused && "is-idle")}>
+            {foot ? (
+              <>
+                Markdown · <Kbd>{chord("↵")}</Kbd> to send
+              </>
+            ) : null}
           </span>
           {onCancel ? (
             <Button variant="ghost" size="sm" onClick={onCancel}>
@@ -337,7 +354,7 @@ export function Composer({
             </Button>
           ) : null}
           {submitLabel ? (
-            <Button type="submit" variant="primary" size="sm" loading={busy} disabled={!body.trim()}>
+            <Button type="submit" variant="primary" size="sm" loading={busy} disabled={!body.trim() || !!destination.disabled} title={destination.disabled}>
               {submitLabel}
             </Button>
           ) : null}

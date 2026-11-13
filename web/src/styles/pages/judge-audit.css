@@ -77,6 +77,14 @@
   color: var(--fg);
   font-weight: 600;
 }
+/* what the frame hides, under the bar */
+.audit-item-note {
+  max-width: calc(var(--w-wide) - 2 * var(--s-20));
+  margin: var(--s-4) auto 0;
+  color: var(--fg-muted);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
 .audit-item-end {
   display: flex;
   align-items: center;

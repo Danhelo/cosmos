@@ -64,6 +64,14 @@ const PAGES = [
   "project-tags",
   "project-sharing",
   "project-agents",
+  // spec 15: the Threads tab, an agent's turn, the Ask tab and one agent's pages
+  "run-threads",
+  "sample-threads",
+  "thread-agent",
+  "run-ask",
+  "project-agent",
+  "project-agent-off",
+  "project-agent-new",
   "admin",
   "admin-users",
   "admin-server",
@@ -84,6 +92,12 @@ const PAGES = [
   "study-ledger",
   "study-transcript",
   "study-brief",
+  // the study once seen and blind review's states (spec 17 §6.3): the mock's pages only (MOCK_ONLY)
+  "study-seen",
+  "study-review-quote",
+  "study-review-frame",
+  "study-review-results",
+  "study-review-many",
   // empty and edge states
   "project-empty",
   "compare",
@@ -102,8 +116,15 @@ const PAGES = [
   // a judge audit (made by browser_check.cjs's judgeAuditFlow on a stack, which audits its own views)
   "judge-audit",
   "judge-audit-item",
+  // spec 16's write-up, report views and pages (browser_checks/reports.cjs audits its own views on a stack)
+  "writeup",
+  "report-image",
+  "report-frame",
+  "page",
+  "page-editor",
 ];
-const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer", "highlights-proposals", "highlights-not-right", "judge-audit", "judge-audit-item"]);
+const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer", "highlights-proposals", "highlights-not-right", "judge-audit", "judge-audit-item", "study-seen", "study-review-quote", "study-review-frame", "study-review-results", "study-review-many"]);
+for (const label of ["writeup", "report-image", "report-frame", "page", "page-editor"]) MOCK_ONLY.add(label);
 
 // Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
 // label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
@@ -114,7 +135,8 @@ const panelTo = (open) => `(() => { const b = document.querySelector('main .pane
 const PANEL_OPEN = panelTo(true);
 const PANEL_SHUT = panelTo(false);
 const OPENED = [
-  { from: "project-agents", label: "project-agents-disabled-open", steps: [{ click: ".agent-card-disabled .agent-card-head button[aria-expanded=false]" }, { wait: ".agent-card-disabled .agent-detail" }] },
+  { from: "project-agent-off", label: "project-agent-off-open", steps: [{ click: ".agent-page summary:has-text('Switch on')" }, { wait: ".agent-page .agent-switch" }] },
+  { from: "thread-agent", label: "thread-agent-trace", steps: [{ click: ".agent-turn .trace-toggle" }, { wait: ".agent-turn .trace-step" }] },
   // the shell (spec 14): the sidebar's switcher, account menu and bell, the palette, the side panel, the phone's
   // Menu sheet and the rail's overlay sidebar (at 1000px: `width` resizes the page for the part)
   { from: "home", label: "switcher-open", steps: [{ click: ".switcher > summary" }, { wait: ".switcher[open] .switcher-menu" }], root: ".switcher[open] .switcher-menu" },
@@ -130,7 +152,9 @@ const OPENED = [
     label: "run-results-compare",
     steps: [{ click: ".results-table tbody tr:nth-child(1) td:nth-of-type(1) .results-pick input" }, { click: ".results-table tbody tr:nth-child(2) td:nth-of-type(1) .results-pick input" }, { wait: ".results-pickbar .results-pickbar-actions button" }],
   },
-  { from: "study-review", label: "study-review-answered", steps: [{ click: ".claim-answers button:has-text(\"Can't tell\")" }, { wait: ".review-reveal" }] },
+  { from: "study-review", label: "study-review-answered", steps: [{ click: ".review-answers button:has-text(\"Can't tell\")" }, { wait: ".review-mark-done" }] },
+  // the veil's button, when there is one: on a stack the tour's admin keeps the reveal of the first configuration
+  { from: "study", label: "study-veil-open", steps: [{ eval: "document.querySelector('.study-veil button')?.click()" }, { wait: ".claim-card" }] },
   { from: "run-results", label: "judge-audit-dialog", steps: [{ click: ".results-judge button:has-text('Audit this judge')" }, { wait: "dialog[open] .callout" }], root: "dialog[open]" },
   { from: "judge-audit", label: "judge-audit-cells", steps: [{ click: ".audit-cells > summary" }, { wait: ".audit-cells[open] li" }] },
   { from: "run-rollback", label: "run-share-dialog", steps: [{ click: "main .page-head button:has-text('Share')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
@@ -206,7 +230,14 @@ const MOCK_PAGES = [
   ["project-health", "/p/ma-auto-evals/settings/health", "main .section-nav"],
   ["project-tags", "/p/ma-auto-evals/settings/tags", "main .section-nav"],
   ["project-sharing", "/p/ma-auto-evals/settings/sharing", "main .section-nav"],
-  ["project-agents", "/p/ma-auto-evals/settings/agents", ".agent-list .agent-card"],
+  ["project-agents", "/p/ma-auto-evals/agents", ".agents-page .agent-list .agent-card"],
+  ["run-threads", "/runs/k7q2m4xa?panel=threads", ".threads-tab .thread-row"],
+  ["sample-threads", "/samples/101?panel=threads", ".threads-tab .thread-row"],
+  ["thread-agent", "/runs/k7q2m4xa?panel=threads&thread=run%3Ak7q2m4xa", ".thread-view .agent-turn"],
+  ["run-ask", "/runs/k7q2m4xa?panel=ask", ".ask-tab"],
+  ["project-agent", "/p/ma-auto-evals/agents/triage", ".agent-page .agent-section"],
+  ["project-agent-off", "/p/ma-auto-evals/agents/judge-old", ".agent-page"],
+  ["project-agent-new", "/p/ma-auto-evals/agents/new?runner=bridge", "form[aria-labelledby=new-agent-heading]"],
   ["admin", "/admin", "main h1"],
   ["admin-users", "/admin/users", "main table"],
   ["admin-server", "/admin/server", "main h1"],
@@ -221,12 +252,17 @@ const MOCK_PAGES = [
   ["setup", "/setup?mock_setup=code", ".setup-steps .setup-step"],
   ["guide", "/guide", ".guide-step"],
   ["guide-agents", "/guide/agents", ".guide-step"],
-  ["study", "/studies/st4dy7ab", ".claim-row"],
-  ["study-timeline", "/studies/st4dy7ab?tab=timeline", ".study-launch"],
-  ["study-review", "/studies/st4dy7ab/review", ".review-claim"],
+  ["study", "/studies/st4dy7ab", ".study-veil"],
+  ["study-seen", "/studies/st4dy7ab?mock_seen=1", ".claim-card"],
+  ["study-timeline", "/studies/st4dy7ab?tab=search", ".study-launch"],
+  ["study-review", "/studies/st4dy7ab/review?claim=7", ".review-claim"],
+  ["study-review-quote", "/studies/st4dy7ab/review?claim=5", ".quote-card"],
+  ["study-review-frame", "/studies/st4dy7ab/review/samples/101?claim=5", "[id^=msg-]"],
+  ["study-review-results", "/studies/st4dy7ab/review?mock_answered=all", ".review-results"],
+  ["study-review-many", "/studies/st4dy7ab/review?mock_claims=24", ".review-claim"],
   ["study-ledger", "/studies/st4dy7ab?tab=ledger", ".study-ledger table tbody tr"],
   ["study-transcript", "/studies/st4dy7ab?tab=transcript", "[id^=msg-]"],
-  ["study-brief", "/studies/st4dy7ab?tab=brief", ".study-text"],
+  ["study-brief", "/studies/st4dy7ab?tab=brief&mock_seen=1", ".study-text"],
   ["project-empty", "/p/orbit-dev", "main .first-run, main .empty-title"],
   ["compare", "/compare", "main form.compare-pick"],
   ["search-events", "/p/ma-auto-evals/search?mode=events&op=rewrite_message", "main table tbody tr"],
@@ -240,6 +276,12 @@ const MOCK_PAGES = [
   ["home-newcomer", "/?mock_me=newcomer", "main .hero h1"],
   ["judge-audit", "/p/ma-auto-evals/review/1", ".audit-reveal tbody tr"],
   ["judge-audit-item", "/p/ma-auto-evals/review/1/6", "#audit-ask-question"],
+  // spec 16 (the viewer has seen the study: spec 17's veil is lifted by ?mock_seen=1)
+  ["writeup", "/studies/st4dy7ab?tab=writeup&mock_seen=1", ".writeup-row"],
+  ["report-image", "/runs/k7q2m4xa/reports/screenshots/grid.png", "main img"],
+  ["report-frame", "/runs/k7q2m4xa/reports/report.html", "iframe.report-frame"],
+  ["page", "/pages/32", "article.writeup"],
+  ["page-editor", "/pages/new?run=k7q2m4xa", ".page-editor"],
 ];
 const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 
@@ -249,7 +291,7 @@ const OWNERS = { A: "tokens and kit", B: "shell, lists, run, settings, admin, ac
 const OWNED = {
   A: ["tokens.css", "base.css", "index.css", "motion.css", "ui/", "pages/dev-kit.css"],
   B: ["shell.css", "palette.css", "side-panel.css", ...["projects", "studies", "home", "runs", "run", "run-compare", "interventions", "search", "inbox", "settings", "admin", "account", "setup", "guide"].map((p) => `pages/${p}.css`)],
-  C: [...["sample", "transcript", "diff", "branches", "timeline", "exposure", "highlights", "share", "comments", "judge-audit"].map((p) => `pages/${p}.css`), "vendor/"],
+  C: [...["sample", "transcript", "diff", "branches", "timeline", "exposure", "highlights", "share", "comments", "judge-audit", "study", "review"].map((p) => `pages/${p}.css`), "vendor/"],
 };
 
 /** The package that owns a stylesheet (a path under web/src/styles), or "?" for one no list names yet. */

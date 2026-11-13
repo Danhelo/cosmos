@@ -8,10 +8,11 @@ from dataclasses import dataclass
 import pytest
 from conftest import bearer
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 from test_home import add_audit, add_run, add_study
 
-from cosmos.models import Page
+from cosmos.models import Page, User
 from cosmos.ratelimit import RateLimiter
 from cosmos.reports import pages
 
@@ -126,6 +127,21 @@ def test_cap_secret_and_hourly_limit(team: Team, monkeypatch: pytest.MonkeyPatch
     assert limited.status_code == 429 and "Retry-After" in limited.headers
 
 
+def test_a_heading_has_a_bounded_length(team: Team):
+    """Every block under a heading carries the heading's text in the page's document: a heading as long as
+    the body over thousands of short blocks would make each read of the page send hundreds of megabytes."""
+    most = pages.MAX_HEADING
+    paragraphs = "\n\n".join(f"p{i}" for i in range(50))
+    made = create(team.uli, run=team.run, body=f"# {'a' * most}\n\n{paragraphs}")
+    assert len(team.vera.get(f"/api/pages/{made['id']}").content) < 100_000
+    long = f"intro\n\n## {'a' * (most + 1)} ##\n\n{paragraphs}"
+    refused = create(team.uli, 422, run=team.run, body=long)
+    assert refused["detail"] == f"body: a heading is at most {most} characters"
+    assert team.uli.patch(f"/api/pages/{made['id']}", json={"body": long}).status_code == 422
+    # a long line that is no heading is text like any other
+    create(team.uli, run=team.run, body=f"```\n# {'a' * 5000}\n```\n\n{'b' * 5000}")
+
+
 def test_a_page_on_a_study_is_veiled_until_seen(team: Team, db: Session):
     made = create(team.uli, study=team.study, body="# Verdict\n\nIt holds.")
     assert made["seen"] is False and made["doc"] is None and made["can_edit"] is False
@@ -149,7 +165,7 @@ def test_a_page_on_a_study_is_veiled_until_seen(team: Team, db: Session):
     assert db.get(Page, made["id"]).version == 2
 
 
-def test_a_share_link_reads_its_runs_pages_with_comments(team: Team, client: TestClient):
+def test_a_share_link_reads_its_runs_pages_with_comments(team: Team, client: TestClient, db: Session):
     sharing = {"settings": {"sharing": {"enabled": True}}}
     assert team.pam.patch("/api/projects/default", json=sharing).status_code == 200
     page = create(team.uli, run=team.run)
@@ -164,6 +180,13 @@ def test_a_share_link_reads_its_runs_pages_with_comments(team: Team, client: Tes
     shown = client.get(f"/api/shared/{full}/pages/{page['id']}")
     assert shown.status_code == 200, shown.text
     assert shown.json()["can_edit"] is False and shown.json()["doc"] is not None
+    # as on shared comments (spec 09), the author's login without the avatar
+    db.execute(update(User).where(User.login == "uli").values(avatar_url="https://avatars.example/u/7"))
+    db.commit()
+    assert team.uli.get(f"/api/pages/{page['id']}").json()["author"]["avatar_url"]
+    shown = client.get(f"/api/shared/{full}/pages/{page['id']}")
+    assert shown.json()["author"] == {"kind": "user", "login": "uli", "avatar_url": None}
+    assert shown.json()["doc"]["author"] == shown.json()["author"]
     assert client.get(f"/api/shared/{full}/pages/{other}").status_code == 404
 
 

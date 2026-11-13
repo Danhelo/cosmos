@@ -64,8 +64,9 @@ function Disclosure({ open, onToggle, title, children }: { open: boolean; onTogg
 
 /**
  * An op that kept its row (rejected, off-seat, or with no message of its own): the violet ring with the op's
- * glyph; `op`, its name, its outcome and badges, who it went to and its revision; the auditor's reason; links to
- * the message it targets and the branches it forked; then Details (original, replacement, payload, details).
+ * glyph; `op`, its name, its outcome and badges, its author, who it went to, where (boundary and turn) and its
+ * revision; the auditor's reason; links to the message it targets and the branches it forked; then Details
+ * (original, replacement, payload, details).
  * `compact` (inside a message's provenance, the diff, the timeline, Compare transcripts) leaves the ring out.
  */
 export const InterventionCard = memo(function InterventionCard({ intervention: iv, compact, seat, target, forks }: InterventionCardProps) {
@@ -85,9 +86,7 @@ export const InterventionCard = memo(function InterventionCard({ intervention: i
       <div className="event-body">
         <div className="event-head">
           <span className="event-kind">op</span>
-          <span className="mono op-name" title={where}>
-            {iv.op}
-          </span>
+          <span className="mono op-name">{iv.op}</span>
           <OutcomeBadge outcome={iv.outcome} />
           {iv.replayed ? (
             <span className="badge" title="replayed from the parent branch">
@@ -99,8 +98,12 @@ export const InterventionCard = memo(function InterventionCard({ intervention: i
               off-seat
             </span>
           ) : null}
+          {iv.author ? <AuthorChip author={iv.author} /> : null}
           {iv.agents.length ? <span className="event-to">→ {iv.agents.join(", ")}</span> : null}
-          <span className="event-rev mono">r{iv.revision}</span>
+          <span className="event-at">
+            <span className="event-where">{where}</span>
+            <span className="event-rev mono">r{iv.revision}</span>
+          </span>
         </div>
         {iv.reason ? <p className="event-text">{iv.reason}</p> : null}
         {target || forks?.length ? (

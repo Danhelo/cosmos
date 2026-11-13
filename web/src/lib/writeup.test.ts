@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Block, FigureTwin, ReportCheck } from "../api";
 import { shortcutPage, shownShortcuts } from "./keys";
-import { blockNotes, blocksSource, cutSpans, docBase, hashBlock, hasMargin, imagePlan, isAppPath, refLabel, resolveRelative, splitNotes, stepBlock, threadHeading, threadNote, withoutChecks } from "./writeup";
+import { blockNotes, blocksSource, cutSpans, docBase, figureParts, hashBlock, hasMargin, imagePlan, isAppPath, orderSpans, refLabel, resolveRelative, splitNotes, stepBlock, threadHeading, threadNote, withoutChecks } from "./writeup";
 
 const image = (path: string, file_url = `/api/runs/a/files/${path}`, url = `/runs/a/reports/${path}`) => ({ path, url, file_url, width: 640, height: 400, alt: "a" });
 
@@ -61,6 +61,22 @@ describe("cutSpans", () => {
     expect(cutSpans("[call", 6, spans)).toBeNull();
     expect(cutSpans("plain", 30, spans)).toBeNull();
   });
+  it("reads each span once, however many text nodes and spans a block has", () => {
+    // a long paragraph of references between other nodes: every node looks only at the spans from its own start
+    const many = Array.from({ length: 100_000 }, (_, i) => ({ start: i * 10, end: i * 10 + 6 }));
+    const started = performance.now();
+    let pieces = 0;
+    for (let i = 0; i < 20_000; i++) pieces += cutSpans("call 1 ", i * 10, many)?.length ?? 0;
+    expect(pieces).toBe(40_000);
+    // the quadratic reading took about 7 s here; the bound leaves a slow runner room
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+  it("puts spans in order of their start, the first of two that overlap winning", () => {
+    const mixed = [{ start: 19, end: 24 }, { start: 8, end: 12 }, { start: 6, end: 14 }];
+    expect(orderSpans(mixed)).toEqual([{ start: 6, end: 14 }, { start: 8, end: 12 }, { start: 19, end: 24 }]);
+    expect(mixed[0]).toEqual({ start: 19, end: 24 });
+    expect(cutSpans("Under [call 4] has 17/20 runs", 0, orderSpans(mixed))?.map((p) => p.text)).toEqual(["Under ", "[call 4]", " has ", "17/20", " runs"]);
+  });
 });
 
 const number = (status: "same" | "differs", n = 20): ReportCheck => ({ kind: "number", status, match: "17/20", logs: { k: 15, n, incomplete: 0 }, target: "carol", variant: "V1", measure: "m", url: "/runs/r?tab=samples" });
@@ -99,6 +115,22 @@ describe("margin notes", () => {
     expect(threadNote(1, "table")).toBe("1 thread on the table");
     expect(threadHeading("quote")).toBe("Thread on this quote");
     expect(threadHeading("unfurl")).toBe("Thread on this block");
+  });
+
+  it("cuts a line at its counted figures in one pass, however long a name is", () => {
+    expect(figureParts("Logs: 15/20 · reviewer · V1")).toEqual(["Logs: ", "15/20", " · reviewer · V1"]);
+    expect(figureParts("Image: 3/4 · logs: 2/4 · planner · V2")).toEqual(["Image: ", "3/4", " · logs: ", "2/4", " · planner · V2"]);
+    expect(figureParts("No runs of V3")).toEqual(["No runs of V3"]);
+    expect(figureParts("12/")).toEqual(["12/"]);
+    expect(figureParts("/7 1/2/3")).toEqual(["/7 ", "1/2", "/3"]);
+    expect(figureParts("")).toEqual([""]);
+    // an uploaded agent or variant name of digits alone: the line is read once, not once from each digit
+    const name = "7".repeat(400_000);
+    const started = performance.now();
+    expect(figureParts(`Logs: 15/20 · ${name} · V1`)).toEqual(["Logs: ", "15/20", ` · ${name} · V1`]);
+    expect(figureParts(`${name}/${name}`)).toEqual(["", `${name}/${name}`, ""]);
+    // reading from each digit took about 100 s here; the bound leaves a slow runner room
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 
   it("shows four notes and keeps the rest behind the disclosure", () => {

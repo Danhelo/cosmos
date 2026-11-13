@@ -6,18 +6,18 @@ import type { ReactNode } from "react";
 import type { Message, SampleDetail } from "../../api";
 import { AgentDot } from "../../components/AgentDot";
 import { AuthorLegend } from "../../components/AuthorLegend";
-import { Counts } from "../../components/Badges";
+import { CountBadge, Counts, StatusDot } from "../../components/Badges";
 import { Details, Facts } from "../../components/panel/Details";
 import { Badge, DisclosureIcon } from "../../components/ui";
 import { adapterBadges, adapterLabel, metricGroups } from "../../lib/adapters";
 import { rosterMarks } from "../../lib/authors";
 import { pretty } from "../../lib/format";
+import { inView } from "../../lib/highlights";
 import { scoreEntries } from "../../lib/outcome";
 import type { DetailsSection } from "../../lib/sidePanel";
 import { HealthBody } from "./HealthBlock";
 import { HighlightsBlock, type HighlightsBlockProps } from "./Highlights";
 import { MetricsBody, PanelBody, StoreBody } from "./SideBlocks";
-import { StatusDot } from "./SideRail";
 
 /** The branch being read: what the branch path over the transcript says of it (phones leave that out). */
 export interface BranchFacts {
@@ -47,8 +47,6 @@ export interface SampleDetailsInput {
   onLeave?: () => void;
   /** The sample page's tab: the branch, the authors and the agents' links are the Transcript tab's. */
   tab: string;
-  /** Highlights here as a Details section, until spec 15's Threads tab can hold it (package 18-K removes it). */
-  interim?: ReactNode;
 }
 
 /** The seat agent: the sample's own field, else the results row's. */
@@ -164,7 +162,7 @@ function AgentsBody({ sample, seat, onAgent }: { sample: SampleDetail; seat: str
  * Transcript tab only), `sample-metrics` Metrics, `sample-panel-<name>` per framework panel, `sample-store` Store.
  * A section the sample has nothing for is left out.
  */
-export function sampleDetails({ sample, seat, legendSource, branchFacts, onAgent, onLeave, tab, interim }: SampleDetailsInput): DetailsSection[] {
+export function sampleDetails({ sample, seat, legendSource, branchFacts, onAgent, onLeave, tab }: SampleDetailsInput): DetailsSection[] {
   const transcript = tab === "transcript";
   const sections: DetailsSection[] = [];
   if (sample.health) sections.push({ id: "sample-health", title: "Health", body: <HealthBody sample={sample} onLeave={onLeave} /> });
@@ -179,7 +177,6 @@ export function sampleDetails({ sample, seat, legendSource, branchFacts, onAgent
     sections.push({ id: `sample-panel-${panel.key}`, title: `${panel.title || panel.key} · ${adapterLabel(panel.adapter)}`, body: <PanelBody panel={panel} /> });
   }
   if (sample.store_keys?.length) sections.push({ id: "sample-store", title: "Store", body: <StoreBody sample={sample} /> });
-  if (interim) sections.push({ id: "sample-highlights", title: "Highlights here", body: interim });
   return sections;
 }
 
@@ -195,9 +192,14 @@ export function SampleDetails(props: SampleDetailsInput) {
 /** Highlights here: the branch's highlights under the Threads tab's list (spec 14's `threadsAfter`), members and
  * the Transcript tab only. */
 export function HighlightsHere(props: HighlightsBlockProps) {
+  // the count of highlights on this view sits beside the heading, so the heading's text stays "Highlights here"
+  const count = props.items?.filter((h) => inView(h, props.branchKey, props.kind, props.agent)).length;
   return (
     <section id="sample-highlights" className="sample-highlights" aria-labelledby="sample-highlights-heading">
-      <h3 id="sample-highlights-heading">Highlights here</h3>
+      <div className="sample-highlights-head">
+        <h3 id="sample-highlights-heading">Highlights here</h3>
+        {count !== undefined ? <CountBadge count={count} /> : null}
+      </div>
       <HighlightsBlock {...props} />
     </section>
   );

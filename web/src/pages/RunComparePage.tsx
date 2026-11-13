@@ -1,10 +1,11 @@
 import { Fragment, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, type CompareCell, type Comparison, type Regression, type RunSummary, type SampleCounts } from "../api";
-import { ConclusionBadge, HealthBadge, HealthBar, HealthCounts, HealthIcon } from "../components/Health";
 import { DebouncedInput } from "../components/DebouncedInput";
-import { Async, Empty } from "../components/States";
-import { ButtonLink, Callout, PageHeader } from "../components/ui";
+import { HealthBadge, HealthCounts, HealthIcon } from "../components/Health";
+import { StarStrip } from "../components/Stars";
+import { Async } from "../components/States";
+import { ButtonLink, Callout, cx, EmptyState, PageHeader, useArrival } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { plural, timeAgo, truncate } from "../lib/format";
 import {
@@ -12,6 +13,7 @@ import {
   cellHref,
   cellKey,
   comparisonTitle,
+  CONCLUSION_LABEL,
   conclusionLevel,
   deltaTone,
   formatDelta,
@@ -48,7 +50,7 @@ function runTitle(run: RunSummary) {
   return run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>;
 }
 
-/** One side of the comparison: which run, where it comes from, and its health. */
+/** One side of the comparison: which run, where it comes from, and its samples as a strip of stars. */
 function RunCard({ run, side, auto }: { run: RunSummary | null; side: "base" | "head"; auto?: boolean }) {
   if (!run) {
     return (
@@ -81,7 +83,7 @@ function RunCard({ run, side, auto }: { run: RunSummary | null; side: "base" | "
       {run.health ? (
         <div className="versus-health">
           <HealthBadge level={run.health.level} />
-          <HealthBar counts={run.health.samples} />
+          <StarStrip counts={run.health.samples} level={run.health.level} total />
           <HealthCounts counts={run.health.samples} />
         </div>
       ) : null}
@@ -93,7 +95,7 @@ function Verdict({ cmp }: { cmp: Comparison }) {
   // no baseline is information, not a health level: the kit's info callout
   if (!cmp.base)
     return (
-      <Callout tone="info" lg role="status" title={comparisonTitle(cmp)} className="verdict verdict-none">
+      <Callout tone="info" role="status" title={comparisonTitle(cmp)} className="verdict verdict-none">
         <p className="verdict-sub small">Without a baseline the table shows the head run&apos;s values only.</p>
       </Callout>
     );
@@ -104,7 +106,8 @@ function Verdict({ cmp }: { cmp: Comparison }) {
   const changed = cmp.rows.reduce((n, row) => n + row.cells.filter(cellChanged).length, 0);
   return (
     <div className={`verdict verdict-${level}`} role="status">
-      <HealthIcon level={level} size={22} />
+      <HealthIcon level={level} size={16} />
+      <span className="verdict-word">{CONCLUSION_LABEL[cmp.conclusion]}</span>
       <div>
         <p className="verdict-title">{comparisonTitle(cmp)}</p>
         <p className="verdict-sub small">
@@ -113,7 +116,6 @@ function Verdict({ cmp }: { cmp: Comparison }) {
             : `No rule fired · ${plural(changed, "value")} changed in ${plural(cells, "cell")}`}
         </p>
       </div>
-      <ConclusionBadge conclusion={cmp.conclusion} large />
     </div>
   );
 }
@@ -238,7 +240,16 @@ function CompareTable({ cmp, changedOnly }: { cmp: Comparison; changedOnly: bool
   // without a baseline there is nothing to set against: the head's values and how many samples they come from
   const based = Boolean(cmp.base);
   const columns = based ? 5 : 3;
-  if (!rows.length) return <Empty title={changedOnly ? "Nothing changed between the two runs." : "Nothing to compare: neither run has samples."} />;
+  if (!rows.length)
+    return changedOnly ? (
+      <EmptyState drawing="pair" title="Nothing changed">
+        Nothing changed between the two runs.
+      </EmptyState>
+    ) : (
+      <EmptyState drawing="pair" title="Nothing to compare">
+        Neither run has samples.
+      </EmptyState>
+    );
   return (
     <div className="table-wrap compare-wrap">
       <table className="table compare-table">
@@ -389,7 +400,6 @@ function CompareBody({ cmp, base, onBase, changedOnly, onChangedOnly }: { cmp: C
         compact
         crumbs={[...compareCrumbs(head, projectName(me, head.project)), { label: "Compare runs" }]}
         title="Compare runs"
-        meta={[<>The health and the cell values of {runTitle(head)} against a baseline run</>]}
         actions={
           <ButtonLink to={`/runs/${head.slug}`} size="sm">
             Back to the run
@@ -451,6 +461,7 @@ export function RunComparePage() {
     [named, slug],
   );
   const checked = named && run.data?.slug === slug ? run.data : undefined;
+  const arrive = useArrival(cmp.data !== undefined, slug);
   const baseMissing = !!checked?.there;
   useDocumentTitle(notFound ? (baseMissing ? "Baseline not found" : "Run not found") : "Compare runs", head ? compareCrumbs(head, projectName(me, head.project)) : [`Run ${slug}`]);
   const set = (key: string, value: string | null) =>
@@ -479,7 +490,7 @@ export function RunComparePage() {
     );
   }
   return (
-    <div className="page">
+    <div className={cx("page run-compare-page", arrive)}>
       <Async state={cmp} rows={8}>
         {(data) => (
           <CompareBody cmp={data} base={base} onBase={(b) => set("base", b === "auto" ? null : b)} changedOnly={Boolean(data.base) && !showAll} onChangedOnly={(on) => set("cells", on ? null : "all")} />

@@ -1,12 +1,13 @@
 // The sidebar (docs/specs/14 §2.1, §2.2): the brand, the project switcher, Search or ask, the project's six
 // places, its pinned runs, and at the bottom the Inbox, the account menu and the toggle between the wide
 // sidebar and the 56px rail. Between 721 and 1100px the rail's toggle opens the wide sidebar over the page.
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { Link, useLocation } from "react-router-dom";
 import type { Me, ShellData } from "../api";
 import { useMe } from "../hooks";
-import { isApple, openPalette } from "../lib/palette";
+import { chord, openPalette } from "../lib/palette";
 import { isSiteAdmin, projectPath, runsPath } from "../lib/projects";
+import { subscribeScope } from "../lib/scope";
 import { activePlace, places, settingsPath, type Place } from "../lib/shell";
 import { AccountMenu } from "./AccountMenu";
 import { Bell } from "./Bell";
@@ -19,18 +20,23 @@ const MOCK = import.meta.env.VITE_MOCK === "1";
 /** Pinned runs listed before "All pinned ({n})". */
 export const PINNED_SHOWN = 5;
 
-/** The cosmos mark and name (the sidebar's and the phone bar's home link; plain on a shared page). `word`: the
- * name and, in mock builds, the `mock` badge after it. */
+/** The `mock` badge after the brand, in mock builds only (the sidebar, the rail and the phone bar). */
+export function MockBadge() {
+  return MOCK ? (
+    <Badge variant="outline" size="sm" className="mock-badge">
+      mock
+    </Badge>
+  ) : null;
+}
+
+/** The cosmos mark and name (the sidebar's home link, under the mark in the rail; plain on a shared page). `word`:
+ * the name. In mock builds the `mock` badge follows, at every width. */
 export function Brand({ size = 22, word = true }: { size?: number; word?: boolean }) {
   return (
     <>
       <BrandMark size={size} />
       {word ? <span className="brand-name">cosmos</span> : null}
-      {word && MOCK ? (
-        <Badge variant="outline" size="sm" className="mock-badge">
-          mock
-        </Badge>
-      ) : null}
+      <MockBadge />
     </>
   );
 }
@@ -131,7 +137,7 @@ function SearchOrAsk({ rail }: { rail: boolean }) {
       {rail ? null : (
         <>
           <span className="app-search-label">Search or ask</span>
-          <Kbd>{isApple ? "⌘K" : "Ctrl K"}</Kbd>
+          <Kbd>{chord("K")}</Kbd>
         </>
       )}
     </button>
@@ -150,12 +156,17 @@ function PlaceLink({ place, current, rail, onNavigate }: { place: Place | { id: 
   );
 }
 
+/** The place marked in a project: read again when a report view or a page learns its run or study (lib/scope.ts). */
+export function useActivePlace(pathname: string, on: boolean) {
+  return useSyncExternalStore(subscribeScope, () => (on ? activePlace(pathname) : undefined));
+}
+
 /** The project's six places (or "Projects" outside any project), the active one marked with a sliding marker. */
 export function NavPlaces({ project, marked, shell, rail, onNavigate }: { project: string | undefined; marked: boolean; shell: ShellData | undefined; rail: boolean; onNavigate?: () => void }) {
   const { pathname } = useLocation();
   const list = useRef<HTMLUListElement>(null);
   useSlidingMarker(list, "y");
-  const active = project && marked ? activePlace(pathname) : undefined;
+  const active = useActivePlace(pathname, !!project && marked);
   return (
     <ul ref={list} className="app-nav-list">
       {project ? (

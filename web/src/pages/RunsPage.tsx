@@ -430,7 +430,7 @@ export function RunsPage() {
             moreCount={moreCount}
             active={active}
             count={active.length}
-            onClear={clearAll}
+            onClear={active.length || moreCount ? clearAll : undefined}
           />
         )}
         {body}

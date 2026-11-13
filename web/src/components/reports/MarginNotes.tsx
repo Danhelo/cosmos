@@ -1,14 +1,14 @@
 // A block's margin (docs/specs/16 §2.3 "Margin notes"): cosmos's checks against the logs as fixed labels and
 // counted facts, and the block's thread count. They are simply there: no motion, nothing to hover. At most four
 // show; the rest open in place behind `{n} more checks`.
-import { blockNotes, splitNotes, type Note } from "../../lib/writeup";
+import { blockNotes, figureParts, splitNotes, type Note } from "../../lib/writeup";
 import type { Block } from "../../api";
 import { ScopedLink, useInScope } from "../ScopedLink";
 import { cx } from "../ui";
 
 /** A line's text with its counted figures (`15/20`) set in mono. */
 function Figures({ text }: { text: string }) {
-  const parts = text.split(/(\d+\/\d+)/);
+  const parts = figureParts(text);
   if (parts.length === 1) return <>{text}</>;
   return <>{parts.map((part, i) => (i % 2 ? <span key={i} className="mono">{part}</span> : part))}</>;
 }

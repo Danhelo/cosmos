@@ -115,10 +115,11 @@ def _where(
         return [Comment.study_id == get_study(db, study, caller).id]
     if doc is not None:
         from cosmos.reports.access import reaches_doc  # spec 16 (16-L)
+        from cosmos.reports.threads import in_doc
 
         if not reaches_doc(db, caller, doc):
             raise HTTPException(404, "document not found")
-        return [Comment.target_type == "block", Comment.target_id.startswith(f"{doc}#", autoescape=True)]
+        return [Comment.target_type == "block", in_doc(Comment.target_id, doc)]
     if not target_type or not target_id:
         raise HTTPException(400, "pass target_type and target_id together")
     found = resolve_target(db, target_type, target_id.strip(), caller)

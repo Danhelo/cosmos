@@ -527,8 +527,11 @@
   flex-direction: column;
   gap: var(--s-2);
 }
+/* in mock builds the mark has the `mock` badge under it */
 .app-nav-rail .brand {
+  flex-direction: column;
   justify-content: center;
+  gap: var(--s-2);
   width: var(--h-touch);
   padding: 0;
 }
@@ -675,9 +678,12 @@
   gap: var(--s-4);
   padding: 0 var(--s-4) 0 var(--s-8);
 }
+/* in mock builds the `mock` badge follows the mark */
 .topbar-phone .brand {
+  flex: none;
   justify-content: center;
-  width: 44px;
+  gap: var(--s-4);
+  min-width: 44px;
   height: 44px;
   margin: 0;
   padding: 0;

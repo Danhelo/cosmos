@@ -289,6 +289,7 @@ function ItemHead({ project, stop, step, total, more }: { project: string; stop:
           {more}
         </div>
       </div>
+      <p className="audit-item-note">Blind: the sample&apos;s name, condition, scores and notes are hidden until you stop.</p>
     </header>
   );
 }

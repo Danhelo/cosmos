@@ -127,6 +127,10 @@
   align-items: start;
   gap: var(--s-12);
 }
+/* the grid's gap spaces the two fields, so their labels share a line */
+.setup-app-form > .ui-field + .ui-field {
+  margin-top: 0;
+}
 /* the organisation and who can install it side by side, the button below them */
 .setup-create {
   grid-column: 1 / -1;

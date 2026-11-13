@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Comment } from "../api";
-import { branchThreads, draftRanges, draftSeqs, elsewhereLabel, messageTarget, rangeTarget, sameThread, threadCount, threadTarget } from "./comments";
+import { branchThreads, elsewhereLabel, messageTarget, rangeTarget, threadCount, threadTarget } from "./comments";
 
 let nextId = 1;
 const c = (target_type: Comment["target_type"], target_id: string): Comment => ({
@@ -64,14 +64,9 @@ describe("range threads", () => {
     expect(threadCount(threads)).toBe(4);
     expect([...threads.elsewhere]).toEqual([["branch-0", 1]]);
   });
-  it("builds a range thread's target and finds its drafts", () => {
+  it("builds a range thread's target", () => {
     expect(threadTarget({ type: "range", from: 2, to: 4 }, 7, "branch-1")).toEqual({ target_type: "range", target_id: "7:branch-1:2-4" });
     expect(rangeTarget(7, "branch-1", { from: 5, to: 9 })).toBe("7:branch-1:5-9");
-    expect(sameThread({ type: "range", from: 2, to: 4 }, { type: "range", from: 2, to: 4 })).toBe(true);
-    expect(sameThread({ type: "range", from: 2, to: 4 }, { type: "range", from: 2, to: 5 })).toBe(false);
-    const drafts = { "7:branch-1:2-4": "draft", "7:branch-1:3": "message draft", "7:branch-0:2-4": "other branch", "7:branch-1:5-6": "" };
-    expect(draftRanges(drafts, 7, "branch-1")).toEqual([{ from: 2, to: 4 }]);
-    expect(draftSeqs(drafts, 7, "branch-1")).toEqual([3]);
   });
 });
 
@@ -80,21 +75,6 @@ describe("thread targets", () => {
     expect(threadTarget({ type: "sample" }, 7, "branch-1")).toEqual({ target_type: "sample", target_id: "7" });
     expect(threadTarget({ type: "branch" }, 7, "branch-1")).toEqual({ target_type: "branch", target_id: "7:branch-1" });
     expect(threadTarget({ type: "message", seq: 4 }, 7, "branch-1")).toEqual({ target_type: "message", target_id: messageTarget(7, "branch-1", 4) });
-  });
-  it("compares threads", () => {
-    expect(sameThread({ type: "message", seq: 4 }, { type: "message", seq: 4 })).toBe(true);
-    expect(sameThread({ type: "message", seq: 4 }, { type: "message", seq: 5 })).toBe(false);
-    expect(sameThread({ type: "sample" }, { type: "branch" })).toBe(false);
-    expect(sameThread(null, { type: "branch" })).toBe(false);
-  });
-});
-
-describe("draftSeqs", () => {
-  it("finds this branch's messages with unposted text", () => {
-    const drafts = { "7": "on the sample", "7:branch-1": "on the branch", "7:branch-1:12": "half-written", "7:branch-1:3": "note", "7:branch-0:5": "other branch", "70:branch-1:4": "other sample" };
-    expect(draftSeqs(drafts, 7, "branch-1").sort((a, b) => a - b)).toEqual([3, 12]);
-    expect(draftSeqs(drafts, 7, "branch-2")).toEqual([]);
-    expect(draftSeqs({ "7:branch-1:3": "" }, 7, "branch-1")).toEqual([]);
   });
 });
 

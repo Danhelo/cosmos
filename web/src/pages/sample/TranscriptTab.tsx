@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ScopedLink, useAppHref } from "../../components/ScopedLink";
 import { ShareButton } from "../../components/ShareButton";
-import { allMessages, api, MESSAGE_PAGE, type BranchEvents, type Highlight, type Intervention, type Message, type MessageKind, type Page, type SampleDetail, type ThreadSummary } from "../../api";
+import { allMessages, api, MESSAGE_PAGE, type BranchEvents, type Comment, type CommentAuthor, type Highlight, type Intervention, type Message, type MessageKind, type Page, type SampleDetail, type SharedComments, type ThreadSummary } from "../../api";
 import { Counts, StatusDot } from "../../components/Badges";
 import { AgentDot } from "../../components/AgentDot";
 import { CopyButton, copyText } from "../../components/CopyButton";
@@ -14,6 +14,7 @@ import { MessageCard } from "../../components/MessageCard";
 import { AddTag, TargetTags, useTags } from "../../components/Tags";
 import { useShortcuts } from "../../components/Shortcuts";
 import { ErrorBox } from "../../components/States";
+import { sharedComments } from "../../components/threads/store";
 import { Button, COLUMNS_QUERY, cx, EmptyState, FilterChip, Icon, Popover, Segmented, Sheet, Skeleton, useMediaQuery, usePhone, useToast, type SegmentedOption } from "../../components/ui";
 import { useAsync, useMe, useReader, useShare } from "../../hooks";
 import { hasChannelPosts, isAudited, pickView, transcriptViews, type TranscriptView } from "../../lib/adapters";
@@ -30,15 +31,14 @@ import { byTarget, targetKey } from "../../lib/tags";
 import { extendRange, inRange, isSpan, parseRangeHash, rangeHash, rangeLabel, seqsInRange, type MessageRange } from "../../lib/ranges";
 import { collapseQuiet, foldScaffolding, interleave, messageForRevision, parseMessageHash, repeatedPrompts, type TranscriptItem } from "../../lib/revisions";
 import { closePanel, panelView, subscribePanel, usePanel, type AskContext, type PanelRegistration, type ThreadTarget } from "../../lib/sidePanel";
-import { threadKey } from "../../lib/threads";
+import { authorName, threadKey } from "../../lib/threads";
 import { defaultBranch } from "../../lib/tree";
 import { BranchPath } from "./BranchPath";
-import { CommentPanel, MessageCommentButton } from "./CommentPanel";
-import { HighlightMargin, HighlightsBlock, MessageHighlightButton, readSelection, SelectionHighlighter, toDialogDraft } from "./Highlights";
-import { NO_RAIL, useRail, type RailTab } from "./rail";
+import { HighlightMargin, MessageHighlightButton, readSelection, SelectionHighlighter, toDialogDraft } from "./Highlights";
+import { useRail, type RailTab } from "./rail";
 import { HighlightsHere, sampleDetails, seatOf, type BranchFacts } from "./SampleDetails";
 import { useOpenSide, useSampleBarSlot } from "./side";
-import { DetailsPanel, SideRail } from "./SideRail";
+import { DetailsPanel, SharedNotes, SideRail } from "./SideRail";
 import { useStickyTop } from "./stickyTop";
 import { ThreadMarker } from "./ThreadMarker";
 
@@ -315,7 +315,7 @@ function AgentChips({ views, current, onPick, markOf }: { views: TranscriptView[
   );
 }
 
-/** Where the rail is kept (a share link, a transcript outside the sample page), below 1100px its two tabs open in
+/** On a share link (where the rail is kept), below 1100px its two tabs open in
  * a sheet: Notes (n) and Details, at the bar's end on narrow windows, and on phones in a bar that stays at the
  * bottom of the screen, under the thumb. */
 function RailButtons({ notes, onOpen, dock }: { notes: number | null; onOpen: (tab: RailTab, target?: string) => void; dock: boolean }) {
@@ -341,7 +341,8 @@ export interface BlindFrame {
   label?: string;
 }
 
-/** The side panel's registration on the Transcript tab (spec 14's `usePanel`), mounted only on the sample page. */
+/** The side panel's registration on the Transcript tab (spec 14's `usePanel`): the sample page's, and a study's
+ * Transcript tab's while it is shown (the study's own comes back when it unmounts). */
 function TranscriptPanel(props: PanelRegistration) {
   usePanel(props);
   return null;
@@ -375,6 +376,30 @@ function useSampleThreads(sampleId: number, enabled: boolean): { byKey: Map<stri
   return { byKey, streams };
 }
 
+/** A share link's message thread as its marker reads it: its comments' authors (newest first, at most five, as
+ * spec 15's summaries give them) and the thread's state the link sends. */
+function sharedMarker(comments: Comment[] | undefined, states: SharedComments["threads"] | undefined, key: string): Pick<ThreadSummary, "status" | "comments" | "participants" | "live"> | undefined {
+  if (!comments?.length) return undefined;
+  const participants: CommentAuthor[] = [];
+  for (const c of [...comments].reverse()) if (!participants.some((p) => authorName(p) === authorName(c.author))) participants.push(c.author);
+  return { status: states?.find((t) => threadKey(t) === key)?.status ?? "open", comments: comments.length, participants: participants.slice(0, 5), live: [] };
+}
+
+/** The share link's thread Notes was last asked to show: a later ask drops an earlier one still waiting. */
+let sharedFocus = 0;
+
+/** A share link's thread in Notes: scrolled to, with focus on its heading, once spec 15's list has drawn it (it
+ * loads the link's comments itself, so this waits for it, up to about five seconds). */
+function focusSharedThread(key: string, ask = ++sharedFocus, tries = 80): void {
+  window.setTimeout(() => {
+    if (ask !== sharedFocus) return;
+    const view = document.querySelector<HTMLElement>(`#transcript-comments [data-target="${CSS.escape(key)}"]`);
+    if (!view) return void (tries > 1 && focusSharedThread(key, ask, tries - 1));
+    view.scrollIntoView({ block: "nearest" });
+    view.querySelector<HTMLElement>(".thread-view-title")?.focus({ preventScroll: true });
+  }, 60);
+}
+
 export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?: BlindFrame }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -383,15 +408,13 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   const share = useShare();
   const reader = useReader();
   const appHref = useAppHref();
-  // Where the threads and Details go: spec 14's side panel on the sample page (members); the rail where there is
-  // no panel (a share link, and a transcript shown outside the sample page, such as a study's Transcript tab);
-  // nothing in a blind frame.
-  const onSamplePage = useRail() !== NO_RAIL;
-  const mode: "blind" | "share" | "panel" | "rail" = blind ? "blind" : share ? "share" : onSamplePage ? "panel" : "rail";
+  // Where the threads and Details go: spec 14's side panel for members (the sample page, a study's Transcript
+  // tab); the rail on a share link, where there is no panel; nothing in a blind frame.
+  const mode: "blind" | "share" | "panel" = blind ? "blind" : share ? "share" : "panel";
   const panel = mode === "panel";
-  const writes = mode === "panel" || mode === "rail";
-  // today's comment panel, in the rail
-  const showComments = mode === "rail" || (mode === "share" && Boolean(share?.info.include_comments));
+  const writes = panel;
+  // a share link's threads (read only), in the rail
+  const showComments = mode === "share" && Boolean(share?.info.include_comments);
   const branchKey = params.get("branch") ?? share?.info.branch ?? defaultBranch(sample.branches) ?? "branch-0";
   const sharedRange = share?.info.range && share.info.branch === branchKey ? share.info.range : null;
   // More than one agent: an Agent picker (all of the chat, Orbit's channel posts, each agent's own
@@ -553,42 +576,28 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
     [parent, forkRevision, replayedOps, branchTo, setParam, showReplayed],
   );
 
-  // Comments where the rail is kept: the sample's own, its branches' and their messages' in one request. Wide
-  // screens show the rail (Notes | Details) beside the transcript; narrower ones open the same rail as a sheet.
-  // On the sample page the threads are the side panel's, and the markers read the sample's threads.
+  // A share link's comments: the sample's own, its branches' and their messages' in one request, for the markers
+  // and the Notes count (spec 15's read-only list in Notes reads them itself). Wide screens show the rail (Notes |
+  // Details) beside the transcript; narrower ones open the same rail as a sheet. For members the threads are the
+  // side panel's, and the markers read the sample's threads.
   const wide = useMediaQuery(COLUMNS_QUERY);
   const narrow = usePhone();
   const openSide = useOpenSide();
   const sampleThreads = useSampleThreads(sample.id, panel);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [railTab, setRailTab] = useState<RailTab>("notes");
-  // the sheet's comment panel mounts on opening: it focuses the thread a card asked for then
-  const [sheetFocus, setSheetFocus] = useState(false);
 
-  const comments = useAsync(() => (showComments ? reader.comments({ sample: sample.id }) : Promise.resolve({ items: [] })), [sample.id, showComments, reader]);
-  const threads = useMemo(() => branchThreads(comments.data?.items ?? [], sample.id, branchKey), [comments.data, sample.id, branchKey]);
-  const [opened, setOpened] = useState<{ branch: string; thread: Thread | null }>({ branch: branchKey, thread: null });
-  const openThread = opened.branch === branchKey ? opened.thread : null;
-  const setOpenThread = useCallback((thread: Thread | null) => setOpened({ branch: branchKey, thread }), [branchKey]);
-  // Unposted comment text by target id: it outlives a closed sheet or a switch to another thread.
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const setDraft = useCallback(
-    (targetId: string, body: string) =>
-      setDrafts((all) => {
-        const next = { ...all };
-        if (body) next[targetId] = body;
-        else delete next[targetId];
-        return next;
-      }),
-    [],
+  const token = share?.token;
+  const comments = useAsync(
+    (): Promise<SharedComments> => (showComments && token ? sharedComments(token, { sample: sample.id }) : Promise.resolve({ items: [], threads: [] })),
+    [sample.id, showComments, token],
   );
-  const [focusToken, setFocusToken] = useState(0);
+  const threads = useMemo(() => branchThreads(comments.data?.items ?? [], sample.id, branchKey), [comments.data, sample.id, branchKey]);
   const [scrollKey, setScrollKey] = useState(0);
   const [jumpFocus, setJumpFocus] = useState<number | null>(null);
   const clearJumpFocus = useCallback(() => setJumpFocus(null), []);
-  const showSheet = useCallback((tab: RailTab, focusThread = false) => {
+  const showSheet = useCallback((tab: RailTab) => {
     setRailTab(tab);
-    setSheetFocus(focusThread);
     setSheetOpen(true);
   }, []);
   const hideSheet = useCallback(() => setSheetOpen(false), []);
@@ -606,11 +615,12 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   }, [where]);
   const showThread = useCallback(
     (thread: Thread) => {
-      if (panel) return openSide("threads", threadKey(threadTarget(thread, sample.id, branchKey)));
-      setOpened({ branch: branchKey, thread });
-      setFocusToken((t) => t + 1);
+      const key = threadKey(threadTarget(thread, sample.id, branchKey));
+      if (panel) return openSide("threads", key);
+      // a share link: the thread in the rail's Notes (in the sheet on narrow screens), once its list has drawn it
       setRailTab("notes");
-      if (!wide) showSheet("notes", true);
+      if (!wide) showSheet("notes");
+      focusSharedThread(key);
     },
     [panel, openSide, sample.id, branchKey, wide, showSheet],
   );
@@ -729,24 +739,16 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
           </>
         );
       }
-      const count = threads.messages.get(message.seq)?.length ?? 0;
-      // read-only: only threads that have comments open
-      const comment = !showComments || (!writes && !count) ? null : <MessageCommentButton seq={message.seq} count={count} onOpen={openMessageThread} />;
-      return (
-        <>
-          {comment}
-          {tag}
-        </>
-      );
+      return tag;
     },
-    [panel, sampleThreads.byKey, messageKey, threads, openMessageThread, showComments, writes, sample.id, sample.project, branchKey],
+    [panel, sampleThreads.byKey, messageKey, openMessageThread, writes, sample.id, sample.project, branchKey],
   );
   const threadFor = useCallback(
     (message: Message) => {
-      const summary = panel ? sampleThreads.byKey.get(messageKey(message.seq)) : undefined;
+      const summary = panel ? sampleThreads.byKey.get(messageKey(message.seq)) : sharedMarker(threads.messages.get(message.seq), comments.data?.threads, messageKey(message.seq));
       return summary ? <ThreadMarker summary={summary} onOpen={() => openMessageThread(message.seq)} /> : null;
     },
-    [panel, sampleThreads.byKey, messageKey, openMessageThread],
+    [panel, sampleThreads.byKey, messageKey, openMessageThread, threads, comments.data],
   );
   const tagsFor = useCallback(
     (message: Message) => {
@@ -893,8 +895,8 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
         // read-only (a shared page): only a thread that has comments opens
         if (!showComments && !panel) return;
         if (span) {
-          if (writes || threads.ranges.has(`${span.from}-${span.to}`)) showThread({ type: "range", ...span });
-        } else if (highlightSeq !== null && bySeq.has(highlightSeq) && (writes || threads.messages.has(highlightSeq))) {
+          if (panel || threads.ranges.has(`${span.from}-${span.to}`)) showThread({ type: "range", ...span });
+        } else if (highlightSeq !== null && bySeq.has(highlightSeq) && (panel || threads.messages.has(highlightSeq))) {
           openMessageThread(highlightSeq);
         }
       },
@@ -906,31 +908,6 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   const commentCount = threadCount(threads);
   const rangeKey = span ? threadKey({ target_type: "range", target_id: rangeTarget(sample.id, branchKey, span) }) : null;
   const rangeComments = !span ? 0 : panel ? (sampleThreads.byKey.get(rangeKey!)?.comments ?? 0) : (threads.ranges.get(`${span.from}-${span.to}`)?.comments.length ?? 0);
-  const commentPanel = (inSheet: boolean) => (
-    <CommentPanel
-      id="transcript-comments"
-      sampleId={sample.id}
-      branchKey={branchKey}
-      state={comments}
-      threads={threads}
-      open={openThread}
-      onOpen={setOpenThread}
-      focusToken={focusToken}
-      focusOnMount={inSheet && sheetFocus}
-      messages={bySeq}
-      kind={kind}
-      loaded={Boolean(loaded)}
-      transcriptSize={transcriptSize}
-      agent={agent}
-      onJump={jumpTo}
-      drafts={drafts}
-      onDraft={setDraft}
-      inSheet={inSheet}
-      readOnly={!writes}
-      project={writes ? sample.project : undefined}
-    />
-  );
-  const highlightsCount = writes ? (highlights.data?.items ?? []).filter((h) => h.branch_key === branchKey).length : 0;
   const quoteBy = useCallback(
     (h: Highlight) => {
       // the loaded message, else the label the highlight keeps (its message is on another page)
@@ -951,16 +928,14 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
     onChanged: highlights.reload,
     quoteBy,
   };
-  // Notes, where the rail is kept: the comments (when the page shows them) and the highlights (members only);
-  // none on a shared page whose link leaves comments out.
-  const notes = (inSheet: boolean) =>
-    showComments || writes ? (
+  // Notes, on a share link: its threads, when the link includes them; none when it leaves comments out.
+  const notes = () =>
+    showComments ? (
       <div className="rail-notes">
-        {showComments ? commentPanel(inSheet) : null}
-        {writes ? <HighlightsBlock {...highlightsProps} onJump={(h) => void jumpTo(h.seq_from, h.seq_to)} /> : null}
+        <SharedNotes sampleId={sample.id} />
       </div>
     ) : null;
-  const notesCount = showComments || writes ? commentCount + highlightsCount : null;
+  const notesCount = showComments ? commentCount : null;
   const applied = ownOps.filter((i) => i.outcome === "applied").length;
   const rejected = ownOps.length - applied;
   // the branch being read, in Details: phones leave the branch facts out
@@ -981,7 +956,7 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
       id={inSheet ? "sample-sheet" : "sample-rail"}
       tab={railTab}
       onTab={setRailTab}
-      notes={notes(inSheet)}
+      notes={notes()}
       notesCount={notesCount ?? undefined}
       details={<DetailsPanel sample={sample} seat={seat} legendSource={messages?.items ?? []} branchFacts={branchFacts} onAgent={onAgent} onLeave={inSheet ? hideSheet : undefined} tab="transcript" />}
     />
@@ -1047,8 +1022,8 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   // counts there (phones leave them to Details)
   const facts = narrow || plain ? null : counts;
   const showPath = Boolean(branch) && (sample.branches.length > 1 || Boolean(branch?.reason) || Boolean(sharedRange) || Boolean(facts));
-  // the rail where it is kept, else the blind frame's aside, at 1100px and over
-  const keepsRail = mode === "share" || mode === "rail";
+  // the rail on a share link, else the blind frame's aside, at 1100px and over
+  const keepsRail = mode === "share";
   const aside = !wide ? null : blind ? (
     <aside className="transcript-side blind-side" aria-label={blind.label ?? "The question"}>
       {blind.aside}
@@ -1116,7 +1091,7 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
         </Popover>
       ) : null}
       {plain && counts ? <span className="toolbar-count">{counts}</span> : null}
-      {/* where the rail is kept, on narrow windows: its sheet at the bar's end (phones: the bar at the bottom) */}
+      {/* a share link's rail, on narrow windows: its sheet at the bar's end (phones: the bar at the bottom) */}
       {keepsRail && !wide && !narrow ? <RailButtons notes={notesCount} onOpen={showRail} dock={false} /> : null}
     </div>
   );
@@ -1151,7 +1126,7 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
                 ).length}
                 comments={rangeComments}
                 link={() => linkTo(span)}
-                onComment={panel || (showComments && (writes || rangeComments)) ? () => showThread({ type: "range", ...span }) : undefined}
+                onComment={panel || (showComments && rangeComments) ? () => showThread({ type: "range", ...span }) : undefined}
                 onHighlight={writes ? () => highlightMessage(span.from, span.to) : undefined}
                 share={
                   writes && sample.project ? (

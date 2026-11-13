@@ -88,13 +88,22 @@ describe("move choices", () => {
   it("labels them as the page reads them", () => {
     expect(targets.map(moveLabel)).toEqual(["This sample", "branch-2", "#14 · reviewer"]);
     expect(moveLabel({ target_type: "run", target_id: "k7", label: "this run" })).toBe("This run");
+    expect(moveLabel({ target_type: "sample", target_id: "7", label: "release_team / l1 / epoch 1" })).toBe("release_team / l1 / epoch 1");
   });
 
   it("starts on the target the question was about", () => {
-    expect(moveChoices(targets, { type: "message", id: "101:branch-2:14" }).chosen).toBe(2);
-    expect(moveChoices(targets, { type: "sample", id: "101" }).chosen).toBe(0);
-    expect(moveChoices(targets, { type: "project", id: "p" }).chosen).toBe(0);
-    expect(moveChoices(undefined, { type: "project", id: "p" })).toEqual({ choices: [], chosen: 0 });
+    expect(moveChoices(targets, { type: "message", id: "101:branch-2:14", label: "#14" }).chosen).toBe(2);
+    expect(moveChoices(targets, { type: "sample", id: "101", label: "this sample" }).chosen).toBe(0);
+    expect(moveChoices(targets, { type: "project", id: "p", label: "this project" }).chosen).toBe(0);
+    expect(moveChoices(undefined, { type: "project", id: "p", label: "this project" })).toEqual({ choices: [], chosen: 0 });
+  });
+
+  it("offers the ask's own target first when the page does not list it", () => {
+    const own = { type: "run", id: "k7q2m4xa", label: "release sweep" };
+    expect(moveChoices(targets, own)).toEqual({ choices: [{ target_type: "run", target_id: "k7q2m4xa", label: "release sweep" }, ...targets], chosen: 0 });
+    expect(moveChoices(undefined, own)).toEqual({ choices: [{ target_type: "run", target_id: "k7q2m4xa", label: "release sweep" }], chosen: 0 });
+    expect(moveChoices(targets, { type: "branch", id: "101:branch-2", label: "branch-2" })).toEqual({ choices: targets, chosen: 1 });
+    expect(moveChoices(undefined, { type: "project", id: "p", label: "this project" })).toEqual({ choices: [], chosen: 0 });
   });
 });
 

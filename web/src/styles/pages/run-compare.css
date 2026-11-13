@@ -1,5 +1,6 @@
-/* Compare runs (/runs/:slug/compare): the baseline picker, the two runs, the verdict, the regressions and the
-   cells, each with links to its samples. */
+/* Compare runs (/runs/:slug/compare, docs/specs/18 2.5): the baseline picker, the two runs with their star
+   strips, the verdict, the regressions and the cells, each with links to its samples. Hairline cards; a level's
+   colour only on its mark. */
 @layer pages {
 /* ------------------------------------------------------------------ the picker */
 
@@ -39,16 +40,9 @@
   padding: var(--s-12) var(--s-16);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-6);
-}
-.versus-base {
-  box-shadow: inset 0 3px 0 var(--border-strong);
-}
-.versus-head {
-  box-shadow: inset 0 3px 0 var(--accent);
+  border-radius: var(--r-14);
 }
 .versus-empty {
-  border-style: dashed;
   background: transparent;
 }
 .versus-role {
@@ -85,14 +79,19 @@
   color: var(--fg-2);
   overflow-wrap: anywhere;
 }
+/* the run's samples as stars, then the counts that need a look, in plain text */
 .versus-health {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-6) var(--s-12);
+  gap: var(--s-6) var(--s-16);
 }
-.versus-health .badge {
-  margin-left: 0;
+.versus-health .health-counts,
+.versus-health .health-counts > * {
+  color: var(--fg-2);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 400;
 }
 .versus-arrow {
   align-self: center;
@@ -103,38 +102,46 @@
 
 /* ------------------------------------------------------------------ the verdict */
 
+/* one line: the level's mark, the verdict in words and its counts. No tint: the mark carries the level. */
 .verdict {
   display: flex;
-  align-items: center;
-  gap: var(--s-12);
-  margin-bottom: var(--s-16);
-  padding: var(--s-12) var(--s-16);
-  border: 1px solid var(--border);
-  border-radius: var(--r-6);
+  align-items: baseline;
+  gap: var(--s-8) var(--s-12);
+  margin: var(--s-4) 0 var(--s-16);
+  padding: 0 var(--s-2);
+}
+.verdict > .health-icon {
+  flex: none;
+  align-self: center;
+}
+/* the conclusion in words (pass, notice, fail) beside its mark, in the mark's tone */
+.verdict-word {
+  flex: none;
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  font-weight: 600;
+}
+.verdict-clean .verdict-word {
+  color: var(--ok-fg);
+}
+.verdict-notice .verdict-word {
+  color: var(--notice-fg);
+}
+.verdict-dirty .verdict-word {
+  color: var(--danger-fg);
 }
 .verdict > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2) var(--s-12);
   flex: 1;
   min-width: 0;
 }
-.verdict .badge {
-  margin-left: 0;
-}
-.verdict-clean {
-  background: var(--ok-bg);
-  border-color: color-mix(in srgb, var(--health-clean) 35%, transparent);
-}
-.verdict-notice {
-  background: var(--notice-bg);
-  border-color: color-mix(in srgb, var(--health-notice) 45%, transparent);
-}
-.verdict-dirty {
-  background: var(--danger-bg);
-  border-color: color-mix(in srgb, var(--health-dirty) 40%, transparent);
-}
-/* no baseline: the kit's info callout (its tint, border and icon), laid out as the other verdicts */
+/* no baseline: the kit's info callout */
 .verdict.verdict-none {
   align-items: flex-start;
-  border-color: color-mix(in srgb, var(--tone-solid) 30%, transparent);
+  padding: var(--s-12) var(--s-16);
 }
 .verdict-title {
   margin: 0;
@@ -142,29 +149,21 @@
   line-height: var(--lh-16);
   font-weight: 600;
 }
-.verdict-clean .verdict-title {
-  color: var(--ok-fg);
-}
-.verdict-notice .verdict-title {
-  color: var(--notice-fg);
-}
-.verdict-dirty .verdict-title {
-  color: var(--danger-fg);
-}
 .verdict-sub {
-  margin: var(--s-2) 0 0;
+  margin: 0;
   color: var(--fg-2);
 }
 
 /* ------------------------------------------------------------------ regressions */
 
+/* the rules that fired: rows on hairlines inside the panel, no box per rule, the last row's padding the panel's own */
 .regression-list {
   list-style: none;
-  margin: 0;
+  margin: 0 calc(-1 * var(--s-16)) calc(-1 * var(--s-12));
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--s-8);
+  border-top: 1px solid var(--border);
 }
 .regression {
   display: grid;
@@ -175,16 +174,10 @@
     "level links links";
   align-items: baseline;
   gap: var(--s-2) var(--s-16);
-  padding: var(--s-8) var(--s-12);
-  border: 1px solid var(--border);
-  border-radius: var(--r-6);
-  box-shadow: inset 3px 0 0 var(--edge, var(--border));
+  padding: var(--s-12) var(--s-16);
 }
-.regression-fail {
-  --edge: var(--health-dirty);
-}
-.regression-notice {
-  --edge: var(--health-notice);
+.regression + .regression {
+  border-top: 1px solid var(--border);
 }
 .regression-level {
   grid-area: level;
@@ -329,17 +322,12 @@
   letter-spacing: 0.05em;
   color: var(--fg-muted);
 }
-.compare-table tr.row-fail > * {
-  background: color-mix(in srgb, var(--danger-bg) 75%, transparent);
-}
-.compare-table tr.row-notice > * {
-  background: color-mix(in srgb, var(--notice-bg) 75%, transparent);
-}
+/* a value a rule fired on: its mark, and a 2px rail in the level's colour at the row's start */
 .compare-table tr.row-fail > th:first-child {
-  box-shadow: inset 3px 0 0 var(--health-dirty);
+  box-shadow: inset 2px 0 0 var(--health-dirty);
 }
 .compare-table tr.row-notice > th:first-child {
-  box-shadow: inset 3px 0 0 var(--health-notice);
+  box-shadow: inset 2px 0 0 var(--health-notice);
 }
 .regression-badge-fail.badge {
   gap: var(--s-4);
@@ -403,8 +391,16 @@
   .delta-rel {
     display: none;
   }
-  .verdict {
-    flex-wrap: wrap;
+  /* the verdict wraps under its title: the mark stays beside the title's line */
+  .verdict > .health-icon {
+    align-self: flex-start;
+    margin-top: var(--s-2);
+  }
+  .regression-list {
+    margin: 0 calc(-1 * var(--s-12)) calc(-1 * var(--s-12));
+  }
+  .regression {
+    padding: var(--s-12);
   }
 }
 }

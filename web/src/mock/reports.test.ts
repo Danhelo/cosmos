@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, type FrameUrl, type PageDoc, type ReportDoc, type ReportShelf, type ReportView } from "../api";
+import { ApiError, type Comment, type FrameUrl, type PageDoc, type ReportDoc, type ReportShelf, type ReportView, type ThreadPage } from "../api";
 import { checksLine } from "../lib/reports";
 import { mockRequest } from "./server";
 import { AUDIT_RUN, resetStudyMock, STUDY } from "./studies";
@@ -63,6 +63,26 @@ describe("mock reports (spec 16)", () => {
     ]);
     expect(await status(mockRequest("GET", "/api/runs/k7q2m4xa/reports/results.json"))).toBe(404);
     expect(await status(mockRequest("GET", "/api/runs/k7q2m4xa/reports?limit=0"))).toBe(422);
+    resetStudyMock();
+  });
+
+  it("holds the write-up's block threads until the study is seen, then lists them on their blocks", async () => {
+    resetStudyMock();
+    const doc = `study:${STUDY}:writeup.md`;
+    expect((await mockRequest<{ items: Comment[] }>("GET", `/api/comments?doc=${encodeURIComponent(doc)}`)).items).toEqual([]);
+    const veiled = await mockRequest<ThreadPage>("GET", "/api/threads?project=ma-auto-evals&status=all&limit=100");
+    expect(veiled.items.filter((t) => t.target_type === "block")).toEqual([]);
+    expect((await mockRequest<ThreadPage>("GET", `/api/threads?study=${STUDY}&status=all`)).items).toEqual([]);
+
+    await mockRequest("POST", `/api/studies/${STUDY}/reveal`);
+    const { items } = await mockRequest<{ items: (Comment & { block: string | null })[] }>("GET", `/api/comments?doc=${encodeURIComponent(doc)}`);
+    expect(new Set(items.map((c) => c.block?.split("-")[0]))).toEqual(new Set(["figure", "paragraph"]));
+    const threads = (await mockRequest<ThreadPage>("GET", `/api/threads?study=${STUDY}&status=all`)).items.filter((t) => t.target_type === "block");
+    expect(threads).toHaveLength(2);
+    for (const t of threads) {
+      expect(t.url).toMatch(new RegExp(`^.*/studies/${STUDY}\\?tab=writeup&panel=threads&thread=.+#b-(figure|paragraph)-`));
+      expect(t.label).toMatch(/^Write-up · (figure|paragraph)$/);
+    }
     resetStudyMock();
   });
 

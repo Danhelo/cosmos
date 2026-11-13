@@ -6,9 +6,9 @@
 // resolved, reopened by a reply and resolved again, a thread where @vera is working (a scripted mention that
 // advances one step per poll and answers after six), one answered with a trace of 6 steps and a Markdown table,
 // one failed and one stopped. On the L2 study: its own thread and a claim thread, held until the viewer has seen
-// it (spec 17's veil). Two asks of the viewer, one moved into the sample's thread. Agents in each activity:
-// @vera working, @triage ready, @buzz-scout away, @scribe needs an API key, @judge-old off. `/api/live` is off
-// (503), so the web app polls.
+// it (spec 17's veil), and a thread on a message of its audit run's sample, which is not. Two asks of the viewer,
+// one moved into the sample's thread. Agents in each activity: @vera working, @triage ready, @buzz-scout away,
+// @scribe needs an API key, @judge-old off. `/api/live` is off (503), so the web app polls.
 import {
   ApiError,
   type Ask,
@@ -22,6 +22,7 @@ import {
   type MentionRow,
   type MentionState,
   type ProjectAgent,
+  type SharedComments,
   type ShellData,
   type Step,
   type ThreadAnchor,
@@ -31,7 +32,7 @@ import {
   type ThreadTargetType,
 } from "../api";
 import * as fx from "./fixtures";
-import { STUDY, studies, studyClaims, studySeen } from "./studies";
+import { AUDIT_RUN, AUDIT_SAMPLE, STUDY, studies, studyClaims, studySeen } from "./studies";
 
 type Handler = (match: RegExpMatchArray, query: URLSearchParams, body: unknown) => unknown;
 export type Route = [string, RegExp, Handler];
@@ -389,6 +390,8 @@ const WORKING_PLAN: Plan[] = [
   fx.comments.push(
     comment({ author: user("wlanderson0"), target_type: "study", target_id: STUDY, body: "Does the brief say how many epochs each variant gets?", created_at: ago(0.9) }),
     comment({ author: user("danhelo"), target_type: "claim", target_id: `${STUDY}:4`, body: "L2 and the recount disagree here. Worth a second look before the notes go out.", created_at: ago(0.7) }),
+    // on the audit run's sample (the study's Transcript tab): a thread on the auditor's first launch, never held
+    comment({ author: user("wlanderson0"), target_type: "message", target_id: `${AUDIT_SAMPLE}:branch-0:4`, run_slug: AUDIT_RUN, body: "Why add Dave as a reader of #town before trying the read-only variant?", created_at: ago(0.8) }),
   );
 
   // two asks of the viewer: one on the sample, one moved into the sample's thread
@@ -425,6 +428,21 @@ const WORKING_PLAN: Plan[] = [
   fx.mentions.sort((a, b) => b.created_at.localeCompare(a.created_at));
 })();
 
+/** A thread of another mock (spec 16's block threads, mock/reports.ts): a person's comment and, when `answer` is
+ * given, the agent's answer with the finished trace of its plan. Its comments go into `fx.comments`. */
+export function seedThread(on: Pick<Comment, "target_type" | "target_id" | "project" | "run_slug">, asker: string, body: string, at: string, answer?: { handle: string; body: string; plan: Plan[] }): Comment[] {
+  const asked = comment({ ...on, author: user(asker), body, created_at: at });
+  fx.comments.push(asked);
+  if (!answer) return [asked];
+  const state = mention(asked, answer.handle, { status: "answered", created_at: at });
+  const started = Date.parse(at) + 3000;
+  const reply = comment({ ...on, author: fx.agentAuthor(agentNamed(answer.handle)), parent_id: asked.id, via: "Claude Code", body: answer.body, created_at: new Date(started + answer.plan.length * 7000).toISOString() });
+  Object.assign(state, { answer_id: reply.id, finished_at: reply.created_at });
+  steps.set(state.id, finished(state.id, answer.plan, new Date(started).toISOString(), 7));
+  fx.comments.push(reply);
+  return [asked, reply];
+}
+
 // ---------------------------------------------------------------- targets, labels, the veil
 
 function studyName(slug: string): string {
@@ -437,16 +455,18 @@ function seen(slug: string): boolean {
   return studySeen(slug) ?? false;
 }
 
+/** The study a thread is on: a study's, a claim's, or a block's of a study's document (`study:{slug}:{path}#…`). */
 function studyOf(t: ThreadRef): string | null {
+  if (t.target_type === "block") return t.target_id.startsWith("study:") ? t.target_id.slice(6).split(/[#:]/)[0]! : null;
   return t.target_type === "study" ? t.target_id : t.target_type === "claim" ? t.target_id.split(":")[0]! : null;
 }
 
-/** Spec 15 §4.12: a study's own thread until seen; before that, a claim's until the viewer answered it. */
+/** Spec 15 §4.12: a study's own thread and a block's of its documents until seen; before that, a claim's until the viewer answered it. */
 function veiled(t: ThreadRef): boolean {
   const study = studyOf(t);
   if (!study) return false;
   if (seen(study)) return false;
-  if (t.target_type === "study") return true;
+  if (t.target_type === "study" || t.target_type === "block") return true;
   const idx = Number(t.target_id.split(":")[1]);
   return !studyClaims(study, false)?.items.find((c) => c.idx === idx)?.mine;
 }
@@ -464,7 +484,8 @@ function threadUrl(t: ThreadRef): string {
   const parts = t.target_id.split(":");
   let path = `/samples/${parts[0]}`;
   let fragment = "";
-  if (t.target_type === "run") path = `/runs/${t.target_id}`;
+  if (t.target_type === "block") [path, fragment] = blockRoute(t.target_id);
+  else if (t.target_type === "run") path = `/runs/${t.target_id}`;
   else if (t.target_type === "study") path = `/studies/${t.target_id}`;
   else if (t.target_type === "claim") [path, fragment] = [`/studies/${parts[0]}?tab=claims`, `#claim-${parts[1]}`];
   else if (t.target_type === "branch" || t.target_type === "message" || t.target_type === "range") {
@@ -473,6 +494,22 @@ function threadUrl(t: ThreadRef): string {
   }
   const panel = new URLSearchParams({ panel: "threads", thread: keyOf(t) }).toString();
   return `${SITE}${path}${path.includes("?") ? "&" : "?"}${panel}${fragment}`;
+}
+
+/** A block target id's document key and anchor, split at the last `#` as the server's `rpartition` does (a
+ * document's path may hold a `#`). */
+export function splitBlockTarget(target_id: string): [string, string] {
+  const at = target_id.lastIndexOf("#");
+  return at < 0 ? [target_id, ""] : [target_id.slice(0, at), target_id.slice(at + 1)];
+}
+
+/** The server's `block_route`: a block's document route and its `#b-{anchor}`. */
+function blockRoute(target_id: string): [string, string] {
+  const [key, anchor] = splitBlockTarget(target_id);
+  const [kind, slug, ...path] = key.split(":");
+  if (kind === "page") return [`/pages/${slug}`, `#b-${anchor}`];
+  if (kind === "run") return [`/runs/${encodeURIComponent(slug!)}/reports/${path.join(":")}`, `#b-${anchor}`];
+  return [`/studies/${encodeURIComponent(slug!)}?tab=writeup`, `#b-${anchor}`];
 }
 
 /** The server's `thread_label`. */
@@ -497,8 +534,14 @@ function threadLabel(t: ThreadRef): string {
       return `claim ${parts[1]} of ${studyName(parts[0]!)}`;
     case "ask":
       return "a private question";
-    case "block":
-      return t.target_id;
+    case "block": {
+      // the server's `block_name`: `{document} · {block kind}`
+      const [key, anchor] = splitBlockTarget(t.target_id);
+      const [kind, rest, ...path] = key.split(":");
+      const file = path.join(":");
+      const title = kind === "page" ? `page ${rest}` : kind === "study" && file === "writeup.md" ? "Write-up" : file.split("/").pop();
+      return `${title} · ${anchor.split("-")[0] || "block"}`;
+    }
   }
 }
 
@@ -933,7 +976,8 @@ function threadLink(c: Comment) {
 }
 
 function withActivity(agent: ProjectAgent): ProjectAgent {
-  const own = allStates().filter(({ state }) => state.handle === agent.handle && agentNamed(state.handle) === agent);
+  // the mentions name MAIN's agents: matched by handle and project, since the API hands out copies
+  const own = allStates().filter(({ state }) => state.handle === agent.handle && agentNamed(state.handle).project === agent.project);
   const open = own.filter(({ state }) => AT_WORK.includes(state.status)).sort((a, b) => b.state.created_at.localeCompare(a.state.created_at))[0];
   const activity = agent.disabled_at ? "off" : agent.runner === "hosted" && !agent.key ? "needs_key" : open ? "working" : agent.status === "online" ? "ready" : "away";
   const shaped = open ? shapeState(open.state, open.comment) : null;
@@ -994,6 +1038,18 @@ function liveRead(kind: string, key: string, q: URLSearchParams) {
   const events = stream.map((e, i) => ({ seq: i + 1, at: e.at, data: e.data }));
   const limit = Math.min(500, Math.max(1, Number(q.get("limit") ?? 200)));
   return { stream: { kind, key, seq: events.length }, events: events.filter((e) => e.seq > after).slice(0, limit), reset: false };
+}
+
+// ---------------------------------------------------------------- share links (spec 18 §6.4)
+
+/** `threads` of `GET /api/shared/{token}/comments`: one state per thread of the link's comments. */
+export function sharedThreads(items: ThreadRef[]): SharedComments["threads"] {
+  const keys = [...new Set(items.map(keyOf))];
+  return keys.map((key) => {
+    const t = items.find((c) => keyOf(c) === key)!;
+    const status = statusOf(t);
+    return { target_type: t.target_type, target_id: t.target_id, status, resolved_at: status === "resolved" ? (states.get(key)?.resolved_at ?? null) : null };
+  });
 }
 
 // ---------------------------------------------------------------- routes

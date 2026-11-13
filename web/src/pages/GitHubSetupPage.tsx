@@ -139,7 +139,7 @@ function Setup({ setup, action, reload }: { setup: InstallationSetup; action: st
               </p>
             </>
           ) : (
-            <EmptyState icon="git-branch" title="No repositories to show.">
+            <EmptyState drawing="first" title="No repositories to show">
               You cannot read any repository of this installation. Ask someone who can, or add repositories to it on GitHub.
             </EmptyState>
           )}
@@ -249,8 +249,8 @@ function AppStatus() {
             return (
               <EmptyState
                 variant="page"
-                icon="git-branch"
-                title="No GitHub App yet."
+                drawing="first"
+                title="No GitHub App yet"
                 action={
                   <ButtonLink to="/admin/server" size="sm" variant="primary">
                     Set up under Server
@@ -344,8 +344,8 @@ function NoInstallation({ crumbs }: { crumbs: Crumb[] }) {
       <PageHeader crumbs={[...crumbs, { label: "GitHub App" }]} title="GitHub App" />
       <EmptyState
         variant="page"
-        icon="git-branch"
-        title="No installation given."
+        drawing="away"
+        title="No installation given"
         action={
           <>
             {installUrl ? (

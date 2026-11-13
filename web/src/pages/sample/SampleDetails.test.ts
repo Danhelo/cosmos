@@ -1,8 +1,10 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { SampleDetail } from "../../api";
+import type { Highlight, SampleDetail } from "../../api";
 import { DEEP_SAMPLE } from "../../mock/fixtures";
 import { mockRequest } from "../../mock/server";
-import { sampleDetails, seatOf, type BranchFacts } from "./SampleDetails";
+import { HighlightsHere, sampleDetails, seatOf, type BranchFacts } from "./SampleDetails";
 
 const facts: BranchFacts = { key: "branch-1", status: "abandoned", messages: 12, agent: null, ops: { applied: 2, rejected: 1 }, auditorTurns: 3, ended: null };
 
@@ -40,13 +42,29 @@ describe("sampleDetails", () => {
     expect(ids).toContain("sample-meta");
   });
 
-  it("leaves out what a plain sample has nothing for, and lists the interim highlights last", () => {
+  it("leaves out what a plain sample has nothing for, and never lists Highlights here (it is under the threads)", () => {
     const plain = { id: 1, task: "t", sample_id: "s1", epoch: 1, adapters: [], agents: [], scores: {}, results: null, health: null, branches: [], facets: {} } as unknown as SampleDetail;
-    const sections = sampleDetails({ sample: plain, seat: null, legendSource: [], tab: "transcript", interim: "highlights" });
+    const sections = sampleDetails({ sample: plain, seat: null, legendSource: [], tab: "transcript" });
     expect(sections.map((s) => [s.id, s.title])).toEqual([
       ["sample-meta", "Sample"],
       ["sample-authors", "Authors"],
-      ["sample-highlights", "Highlights here"],
     ]);
+  });
+});
+
+describe("Highlights here", () => {
+  const hl = (branch_key: string, id: number) => ({ id, branch_key, kind: "chat", agent: null, seq_from: id, seq_to: id, tags: [] }) as unknown as Highlight;
+  const here = (items: Highlight[] | undefined) =>
+    renderToStaticMarkup(
+      createElement(HighlightsHere, { project: undefined, items, branchKey: "main", kind: "chat", agent: null, bare: true, onJump: () => undefined, onEdit: () => undefined, onChanged: () => undefined }),
+    );
+
+  it("counts the highlights on this view beside its heading, whose text stays the same", () => {
+    // one on another branch: none on this view
+    expect(here([hl("branch-2", 1)])).toContain('<h3 id="sample-highlights-heading">Highlights here</h3><span class="tab-count num">0</span>');
+  });
+
+  it("shows no count before the highlights load", () => {
+    expect(here(undefined)).not.toContain("tab-count");
   });
 });

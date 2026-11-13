@@ -17,8 +17,11 @@ from test_studies import copy_audit
 
 from cosmos import filetypes
 from cosmos.api import uploads
-from cosmos.models import Comment, Page, ReportDoc, Run, Sample, Study
-from cosmos.reports import refs, service
+from cosmos.claims import Basis
+from cosmos.models import Blob, Comment, Page, ReportDoc, Run, RunFile, Sample, Study, User
+from cosmos.reports import anchors, checks, figures, refs, service
+from cosmos.reports.anchors import ANY_HEADING, SAME_HEADING
+from cosmos.reports.blocks import MAX_HEADING
 from cosmos.rescan import rescan
 
 WRITEUP = "writeup.md"
@@ -278,6 +281,8 @@ def test_a_file_a_rescan_found_a_secret_in_is_not_read_as_a_document(
     assert key in str(before) and db.scalar(select(ReportDoc.id).where(ReportDoc.run_id.is_not(None)))
     [report] = rescan(settings).reports
     assert list(report.files) == ["notes.md"]
+    db.expire_all()  # the rescan drops what was computed from the file before anything reads it again
+    assert db.scalar(select(ReportDoc.id).where(ReportDoc.doc_key == f"run:{slug}:notes.md")) is None
 
     for url in (f"/api/runs/{slug}/reports/notes.md", f"/api/runs/{slug}/files/notes.md"):
         refused = uploader_client.get(url)
@@ -362,3 +367,132 @@ def test_block_threads_reach_a_share_link_only_with_its_comments(
         assert next(b for b in shared["blocks"] if b["id"] == block["id"])["threads"]["total"] == total
         shelf = ok(client, f"/api/shared/{token}/studies/{slug}/reports")
         assert shelf["items"][0]["threads"]["total"] == total
+
+
+def plain_run(uploader_client, upload_run, tmp_path, text: str, name: str = "notes.md") -> str:
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    (folder / name).write_text(text)
+    (folder / "results.json").write_text('{"results": []}')
+    return upload_run(uploader_client, folder)
+
+
+def test_a_long_heading_is_cut_on_every_block(uploader_client, upload_run, tmp_path, db):
+    """Every block carries its nearest heading: one long heading over thousands of blocks would make every
+    read of the document huge. A block keeps 300 characters of it, the title 200; and a thread under it is
+    placed by the same heading in the report view's counts as in the lists."""
+    words = "one two three four five six seven eight nine ten"
+    paragraphs = "\n\n".join(f"{words} {i}" for i in range(400))
+    slug = plain_run(uploader_client, upload_run, tmp_path, f"# {'h' * 5000}\n\n{paragraphs}\n")
+    view = ok(uploader_client, f"/api/runs/{slug}/reports/notes.md")
+    doc = view["doc"]
+    assert len(doc["title"]) == 200 and len(view["doc"]["blocks"]) == 401
+    assert {b["heading"] for b in doc["blocks"][1:]} == {"h" * MAX_HEADING}
+    assert len(uploader_client.get(f"/api/runs/{slug}/reports/notes.md").content) < 500_000  # 2 MB uncut
+
+    block = doc["blocks"][1]
+    excerpt = "one two three four five six seven eight x y"  # too far from the block's words but under it
+    assert SAME_HEADING <= anchors.similarity(excerpt, anchors.excerpt(block["source"])) < ANY_HEADING
+    run = db.scalar(select(Run).where(Run.slug == slug))
+    target = f"{doc['key']}#paragraph-gone0000"
+    db.add(
+        Comment(
+            project_id=run.project_id,
+            run_id=run.id,
+            target_type="block",
+            target_id=target,
+            body="Look here",
+            anchor={
+                "key": "paragraph-gone0000",
+                "kind": "paragraph",
+                "heading": "h" * 300,
+                "excerpt": excerpt,
+            },
+        )
+    )
+    db.commit()
+    doc = ok(uploader_client, f"/api/runs/{slug}/reports/notes.md")["doc"]
+    assert doc["orphans"] == [] and doc["blocks"][1]["threads"] == {"open": 1, "total": 1}
+    [listed] = ok(uploader_client, "/api/comments", doc=doc["key"])["items"]
+    assert listed["block"] == block["id"]
+
+
+def test_a_document_keeps_a_bounded_number_of_references(uploader_client, upload_run, tmp_path, db):
+    """A document of 5,000 blocks can name a reference in every word: it keeps and resolves `MAX_REFS`, and a
+    run it names is sent with a bounded name."""
+    named = plain_run(uploader_client, upload_run, tmp_path, "# Named\n\ntext\n")
+    run = db.scalar(select(Run).where(Run.slug == named))
+    run.name = "n" * 5000
+    db.commit()
+    links = "\n\n".join(f"[s](/samples/{i}) [r](/runs/r{i})" for i in range(service.MAX_REFS))
+    folder = tmp_path / "many"
+    folder.mkdir()
+    (folder / "notes.md").write_text(f"# Notes\n\n[it](/runs/{named})\n\n{links}\n")
+    (folder / "results.json").write_text('{"results": []}')
+    slug = upload_run(uploader_client, folder)
+    doc = ok(uploader_client, f"/api/runs/{slug}/reports/notes.md")["doc"]
+    assert len(doc["refs"][f"run:{named}"]["name"]) == refs.MAX_NAME
+    data = db.scalar(select(ReportDoc.data).where(ReportDoc.doc_key == f"run:{slug}:notes.md"))
+    assert sum(len(b["links"]) + len(b["spans"]) for b in data["blocks"]) == service.MAX_REFS
+
+
+def test_names_in_checks_twins_and_refs_are_cut():
+    """Names come from uploaded logs and JSON, and a document sends them once for each reference."""
+    long = "x" * 5000
+    assert refs.name(long) == "x" * refs.MAX_NAME and refs.name(None) is None
+    facts = figures.TwinFacts(set(), lambda variant: [], lambda *args: None, lambda seq: None)
+    twin = figures.twin({"path": "p.png", "a": long, "b": long, "scorer": long, "measure": long}, facts)
+    assert {len(twin["a"]), len(twin["b"]), len(twin["measure"]), len(twin["reason"]["scorer"])} == {200}
+    twin = figures.twin({"path": "p.png", "a": long, "b": long, "scorer": "probe"}, facts)
+    assert twin["reason"] == {"code": "no_runs", "variant": "x" * 200}
+    counted = {"k": 1, "n": 2, "incomplete": False, "measure": long, "url": None}
+    study = checks.StudyFacts(set(), {}, {}, {}, None, lambda *args: counted)
+    check = checks._check(1, 2, Basis(None, "probe", None, None), True, long, long, study)
+    assert check is not None and {len(check[k]) for k in ("target", "variant", "measure")} == {200}
+
+
+def test_a_shelf_reads_a_file_only_to_compute_it(uploader_client, upload_run, tmp_path, db, monkeypatch):
+    """A shelf lists every Markdown file of a run: a file whose cached data is current is not read again,
+    unless its blob lost `scanned_at` (then it is scanned before anything of it is served)."""
+    slug = plain_run(uploader_client, upload_run, tmp_path, "# Notes\n\ntext\n")
+    ok(uploader_client, f"/api/runs/{slug}/reports")
+    reads: list[str] = []
+    read = service._read
+    monkeypatch.setattr(
+        service, "_read", lambda db, store, path, blob: reads.append(path) or read(db, store, path, blob)
+    )
+    assert ok(uploader_client, f"/api/runs/{slug}/reports")["items"][0]["title"] == "Notes"
+    assert ok(uploader_client, f"/api/runs/{slug}/reports/notes.md")["doc"]["title"] == "Notes"
+    assert reads == []
+    db.execute(delete(ReportDoc))
+    db.commit()
+    assert ok(uploader_client, f"/api/runs/{slug}/reports")["items"][0]["title"] == "Notes"
+    assert reads == ["notes.md"]
+    run = db.scalar(select(Run).where(Run.slug == slug))
+    blob = db.scalar(
+        select(Blob)
+        .join(RunFile, RunFile.sha256 == Blob.sha256)
+        .where(RunFile.run_id == run.id, RunFile.path == "notes.md")
+    )
+    blob.scanned_at = None
+    db.commit()
+    ok(uploader_client, f"/api/runs/{slug}/reports")
+    assert reads == ["notes.md", "notes.md"]
+
+
+def test_a_share_link_sees_a_shelf_page_without_its_authors_avatar(
+    uploader_client, admin_client, client, upload_run, tmp_path, db
+):
+    slug = plain_run(uploader_client, upload_run, tmp_path, "# Notes\n\ntext\n")
+    user = db.scalar(select(User).where(User.login == "uli"))
+    user.avatar_url = "https://avatars.example.com/u/1"
+    db.commit()
+    made = uploader_client.post("/api/pages", json={"title": "Mine", "body": "text", "run": slug})
+    assert made.status_code == 201, made.text
+    page = next(i for i in ok(uploader_client, f"/api/runs/{slug}/reports")["items"] if i["kind"] == "page")
+    assert page["author"]["avatar_url"] == "https://avatars.example.com/u/1"
+    token = share(uploader_client, admin_client, slug, target_type="run", include_comments=True)
+    shelf = ok(client, f"/api/shared/{token}/runs/{slug}/reports")
+    [page] = [i for i in shelf["items"] if i["kind"] == "page"]
+    assert page["author"] == {"kind": "user", "login": "uli", "avatar_url": None}
+    assert ok(client, f"/api/shared/{token}/pages/{made.json()['id']}")["author"]["avatar_url"] is None

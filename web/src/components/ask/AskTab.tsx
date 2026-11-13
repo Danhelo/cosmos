@@ -265,12 +265,12 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
   const answered = states.some((s) => s.answer_id !== null);
   const agent = data.ask.agent;
   const earlier = earlierAsks(here ?? [], data.ask.id).map((a) => ({ id: a.id, label: earlierLabel(a) }));
-  const movable = moveChoices(targets, context).choices.length > 0;
-  const base = askDestination({ id: data.ask.id });
+  // a conversation opened by its link on another page is still about its own context
+  const movable = moveChoices(targets, data.ask.context).choices.length > 0;
   const followUp: ComposerDestination = {
-    ...base,
-    label: `Ask about ${context.label}`,
-    send: open ? () => Promise.reject(new Error(WAIT)) : base.send,
+    ...askDestination({ id: data.ask.id }),
+    label: `Ask about ${data.ask.context.label}`,
+    disabled: open ? WAIT : undefined,
   };
 
   return (
@@ -312,15 +312,14 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
           </span>
         </div>
       ) : null}
-      {/* while the agent's turn is open the send waits: the box says so, and a send meets the server's words */}
-      <div className={open ? "ask-compose is-waiting" : "ask-compose"} title={open ? WAIT : undefined}>
+      <div className="ask-compose">
         <Composer key={`ask:${data.ask.id}`} destination={followUp} draftKey={`ask:${data.ask.id}`} onSent={convo.reload} />
       </div>
       {moving ? (
         <MoveDialog
           ask={data.ask.id}
           handle={agent.handle}
-          context={context}
+          context={data.ask.context}
           targets={targets}
           onClose={() => setMoving(false)}
           onMoved={(target) => {

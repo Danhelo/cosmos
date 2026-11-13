@@ -30,9 +30,10 @@ export function branchStatusLabel(status: BranchStatusValue | null | undefined):
   return status ? (BRANCH_STATUS_LABEL[status] ?? status.replace(/_/g, " ")) : "running";
 }
 
-export function BranchStatusBadge({ status }: { status: BranchStatusValue | null }) {
+/** A branch's status as a badge; `adopted` names the completed branch as the branch tree does (spec 18 §2.2). */
+export function BranchStatusBadge({ status, adopted = false }: { status: BranchStatusValue | null; adopted?: boolean }) {
   if (!status) return <span className="badge branch-unknown">running</span>;
-  return <span className={`badge branch-${status}`}>{BRANCH_STATUS_LABEL[status] ?? status}</span>;
+  return <span className={`badge branch-${status}`}>{adopted && status === "completed" ? "adopted" : (BRANCH_STATUS_LABEL[status] ?? status)}</span>;
 }
 
 /** A branch's status as a dot and its label (no status yet: running). */

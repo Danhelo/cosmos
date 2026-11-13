@@ -77,7 +77,7 @@ async function run(page, cfg, ctx, only) {
     homePage,
     studiesPage,
     ...GUIDE_CHECKS,
-    ...(phone ? [phoneTopbar, settingsSelect, touchTargets, runsFold, runFold, gridFits] : [titleEdge, tabletRail, compareCells, filterRow]),
+    ...(phone ? [phoneTopbar, threadsPhone, settingsSelect, touchTargets, runsFold, runFold, gridFits] : [titleEdge, tabletRail, compareCells, filterRow]),
   ];
   for (const check of checks) {
     const t0 = Date.now();
@@ -493,6 +493,7 @@ async function phoneTopbar(page, cfg, ctx) {
     [p, "Home"],
     [`${p}/interventions`, "Interventions"],
     [`${p}/runs`, "Runs"],
+    [`${p}/agents`, "Agents"],
     [`/runs/${ctx.ids.roll}`, "Runs"],
   ]) {
     await open(page, ctx, url);
@@ -582,6 +583,33 @@ async function touchTargets(page, cfg, ctx) {
   if (!run.length) throw new Error("the run page has no actions in its header");
   const smallRun = run.filter((t) => t.h < 32);
   if (smallRun.length) throw new Error(`run page controls under 32px on a touch screen: ${JSON.stringify(smallRun)}`);
+}
+
+// Phones (spec 15 §2.15): the Threads tab, a thread with an agent's turn, the Ask tab and the Agents pages never
+// scroll sideways; the composer's send button is --h-touch-sm (32px) and its textarea 16px (no zoom on focus),
+// in view at the bottom of the sheet.
+async function threadsPhone(page, cfg, ctx) {
+  const p = `/p/${ctx.ids.project}`;
+  const s = ctx.ids.rollSample;
+  const pages = [
+    [`/runs/${ctx.ids.roll}?panel=threads`, ".threads-tab"],
+    [`/samples/${s}?panel=threads&thread=${encodeURIComponent(`sample:${s}`)}`, ".thread-view form.composer"],
+    [`/runs/${ctx.ids.roll}?panel=ask`, ".ask-tab"],
+    [`${p}/agents`, ".agents-page .agent-card"],
+    [`${p}/agents/${ctx.ids.agentHandle}`, ".agent-page"],
+    [`${p}/agents/new?runner=bridge`, "form[aria-labelledby=new-agent-heading]"],
+  ];
+  for (const [url, selector] of pages) {
+    await open(page, ctx, url, selector);
+    const wide = await sideways(page);
+    if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
+    if (!url.includes("thread=")) continue;
+    const send = await page.locator(".thread-view .composer-send").boundingBox();
+    if (!send || Math.round(send.height) < 32) throw new Error(`${url}: the send button is ${send?.height}px tall`);
+    if (send.y + send.height > page.viewportSize().height + 0.5) throw new Error(`${url}: the send button is below the screen`);
+    const font = await page.locator(".thread-view form.composer textarea").evaluate((el) => getComputedStyle(el).fontSize);
+    if (font !== "16px") throw new Error(`${url}: the composer's text is ${font} (a phone zooms in under 16px)`);
+  }
 }
 
 // 1280: `main` starts at the wide sidebar's edge (216px), and page titles start at only two x positions within it,

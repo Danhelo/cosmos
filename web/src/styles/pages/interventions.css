@@ -1,9 +1,35 @@
-/* Interventions: the filter bar's query and run combobox, and the audit table (cards on phones through the
-   kit's .table-stack, with the outcome in the card's corner). The run page's Interventions tab shares the table. */
+/* Interventions (docs/specs/18 2.4): the facet rail, the filter bar's query and run combobox, and the audit table
+   (a row per op: the cell over its run, branch and revision, the reason in two lines at most; cards on phones
+   through the kit's .table-stack, with the outcome in the card's corner). The run page's Interventions tab shares
+   the table. */
 @layer pages {
+/* the rail: 220px, no panel, a hairline on its right only (as the runs list's) */
+@media (width > 720px) {
+  .interventions-page.page-split {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+}
+.interventions-rail {
+  align-self: stretch;
+  padding-right: var(--s-12);
+  border-right: 1px solid var(--border);
+}
+
+/* the filter row: the query, the run, the scenario and the condition share what the row leaves, so More filters
+   and Clear stay on it at 1280 (each grows up to its own width) */
 .audit-filters .filter-bar-query {
-  flex: 1 1 180px;
+  flex: 1 1 140px;
   max-width: 300px;
+}
+.audit-filters .filter-bar-row > .run-combobox {
+  flex: 1 1 120px;
+  width: auto;
+  max-width: 200px;
+  min-width: 0;
+}
+.audit-filters .filter-bar-row > select {
+  flex: 1 1 120px;
+  min-width: 0;
 }
 /* More filters (the pull request, the commit, replayed ops): as wide as its controls, stacked at one width */
 .audit-filters .filter-bar-more > .popover-panel {
@@ -17,24 +43,32 @@
 .audit-filters .filter-bar-more-body input:not([type="checkbox"]) {
   width: 100%;
 }
+
+/* ------------------------------------------------------------------ the table */
+
+/* the cell, and under it the run, branch and revision: identifiers in mono at 12, the second line quieter */
 .audit-moment {
   display: flex;
   flex-direction: column;
   gap: var(--s-2);
   min-width: 0;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
 }
 .audit-where {
-  overflow-wrap: anywhere;
+  color: var(--fg-muted);
+  white-space: nowrap;
 }
-/* the run by its name, cut short on one line (its slug in the title) */
+/* the run by its name, cut short on its line (its slug in the title) */
 .audit-run {
   display: inline-block;
-  max-width: 32ch;
+  max-width: 16ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: bottom;
   color: var(--fg-2);
+  font-family: var(--font);
 }
 .audit-op {
   display: inline-flex;
@@ -42,15 +76,42 @@
   align-items: baseline;
   gap: var(--s-2) var(--s-6);
 }
+.audit-op > .mono {
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
 .audit-op .badge {
   margin-left: 0;
 }
-.audit-table .cell-moment {
+/* the agents after the arrow move as one: "→ pm" never splits */
+.audit-agents {
   white-space: nowrap;
+}
+.audit-table .cell-reason {
+  color: var(--fg-2);
+}
+@media (width > 720px) {
+  .audit-table td {
+    vertical-align: middle;
+  }
+  .audit-table .cell-outcome {
+    white-space: nowrap;
+  }
+  /* the reason: a third of the row at most two lines high, as high as the moment beside it */
+  .audit-table .cell-reason {
+    width: 34%;
+  }
+  .audit-reason {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
 }
 @media (max-width: 720px) {
   .audit-table .cell-moment {
-    white-space: normal;
     padding-right: calc(var(--s-48) + var(--s-32));
   }
   /* the badge says what it is: no "Outcome" label in the card's corner */
@@ -63,6 +124,13 @@
     right: var(--s-12);
     width: auto;
     padding: 0;
+  }
+  .audit-table .cell-reason {
+    overflow-wrap: anywhere;
+  }
+  /* a card is narrow: a long branch key wraps rather than running out of it */
+  .audit-where {
+    white-space: normal;
   }
 }
 }

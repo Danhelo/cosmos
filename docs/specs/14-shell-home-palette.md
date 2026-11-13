@@ -561,7 +561,7 @@ in it: it is an app page that marks "Runs".
 | Today | Where | Goes to |
 | --- | --- | --- |
 | Brand link and mark | `components/Layout.tsx:24-39` | Sidebar, rail, phone bar, focused chrome with spec 19's `BrandMark`; `Brand` still exported for `pages/SharedApp.tsx` (renders `BrandMark`) |
-| `mock` badge next to the name | `Layout.tsx:32-36` | Kept after the word "cosmos" in the sidebar and phone bar |
+| `mock` badge next to the name | `Layout.tsx:32-36` | Kept after the word "cosmos" in the sidebar, under the mark in the rail, after the mark in the phone bar (`MockBadge`) |
 | Theme toggle button | `Layout.tsx:43-57` | Kept for the focused chrome and `pages/SharedApp.tsx`; calls `switchTheme` |
 | Theme radios | `Layout.tsx:61-79` | Account menu (2.5) and Menu sheet (`Segmented`); palette "Switch to…" rows; all call `switchTheme` |
 | Header search field, `/` focus, ≤1100 toggle, Esc and blur close | `Layout.tsx:86-156` | Removed. "Search or ask" and the palette; the "{n} messages that match" row opens `/p/{slug}/search?q=`; `/search` page unchanged (spec 18) |

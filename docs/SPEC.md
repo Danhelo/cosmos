@@ -29,12 +29,17 @@ src/cosmos/
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
   rescan.py               # `cosmos rescan`: stored runs scanned again with the current secret patterns (v2)
+  threads.py, live.py     # thread state; the live stream's kinds, emit and sweep (v2, "v2: Threads, traces, ...")
+  live_stream.py          # the pump behind `/api/live`, one per server process (v2)
+  asks.py                 # private asks: a person's conversation with one agent about one place (v2)
   api/
     app.py                # create_app(settings) -> FastAPI; mounts routers + serves web/dist SPA
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
-             agents.py, results.py, studies.py, tags.py, judge_audits.py, home.py
+             agents.py, results.py, studies.py, tags.py, judge_audits.py, study_review.py,
+             threads.py, live.py, mentions.py, asks.py, home.py;
+             redesign (spec 16): reports.py, frames.py, pages.py
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
                           # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
@@ -86,6 +91,7 @@ otherwise `read:user`. Never store the GitHub token in plaintext beyond the sess
 - `commits(id, sha text unique (full or short as given), short_sha, branch, pr int null, message, authored_at null)`
 - `runs(id, slug unique (8-char base32), commit_id null, uploader_id, name, status enum uploading|queued|parsing|ready|failed, error text, manifest jsonb, created_at, ready_at, pinned bool, deleted_at, bytes bigint)`
 - `blobs(sha256 pk, size, content_type, storage_key, created_at)`; `run_files(run_id, path text, sha256 fk, kind enum eval|results|findings|report|manifest|other)` unique(run_id, path)
+  (`0028`: `file_kind` gains `image` and `markdown`, `blobs` gains `image_type`, `image_width`, `image_height`; see "Redesign: Reports")
 - `samples(id, run_id, scenario, condition, epoch, sample_id text, task, models jsonb, error, scores jsonb, results jsonb (matching results row), agents jsonb (roster: name, role, model), eval_file text, compacted bool)` unique(run_id, scenario, condition, epoch, sample_id)
 - `branches(id, sample_id fk, branch_key text e.g. 'branch-0', idx, parent_key, fork_revision, fork_reason, status, reason, revisions, output, end_messages jsonb)` unique(sample_id, branch_key)
 - `messages(id, sample_fk, branch_key, seq, kind enum chat|channel|agent (v2), role, agent, channel, sender, recipients jsonb, author text, content text, tool_calls jsonb, tool_call_id, source_id text, revision int null, tsv tsvector generated)`; GIN index on tsv.
@@ -151,6 +157,12 @@ Rules:
 Auth: cookie session (browser) or `Authorization: Bearer cos_…` (CLI/CI). Upload-scope tokens may only call
 upload endpoints. Errors: `{"detail": str}` with proper status.
 
+A NUL character (`%00`, which no Postgres text or jsonb value can hold) never reaches the database: in a run slug,
+a study slug, a branch key or an agent handle it names nothing and answers 404; in any other query value or in a
+request body it answers 400 `{"detail": "holds a NUL character"}`. `POST /api/uploads` answers 400 `manifest:
+holds a NUL character` for one anywhere in the manifest (a key or a string) and 400 `invalid path …` for one in a
+file's path.
+
 | Method + path | Body / query | Response |
 | --- | --- | --- |
 | GET `/auth/login` (no auth) | `?next=` | 302 to GitHub |
@@ -164,7 +176,7 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | GET `/api/runs/{slug}` | | `RunDetail` = RunSummary + `{manifest, files:[{path,kind,size}], samples:[SampleSummary], error}` |
 | POST `/api/runs/{slug}/pin` / DELETE same | | RunSummary |
 | DELETE `/api/runs/{slug}` (admin) | | 204 (soft delete) |
-| GET `/api/runs/{slug}/files/{path}` | | raw blob; `report` kind served with `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:` |
+| GET `/api/runs/{slug}/files/{path}` | | raw blob; the headers per kind (images, Markdown, `report` under `REPORT_CSP` or, with the project's scripts off, `REPORT_CSP_STATIC`) and the veil's 409 are in "Redesign: Reports", "Serving files" |
 | GET `/api/samples/{id}` | | `SampleDetail` = SampleSummary + `{agents, models, scores, results, branches:[BranchSummary]}` |
 | GET `/api/samples/{id}/branches/{key}/messages` | `?kind=chat|channel|agent&agent=&offset=&limit=` | `{items:[Message], total}` (no `kind`: the transcript; v2) |
 | GET `/api/samples/{id}/store` | `?key=` | one Inspect store value, raw JSON (v2) |
@@ -200,7 +212,8 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
 - `cosmos login --url URL` stores `{url, token}` in `~/.config/cosmos/config.json` (0600); token prompted (hidden) or `--token`/`COSMOS_TOKEN` env.
 - `cosmos upload RUN_DIR [--pr N] [--sha S] [--branch B] [--name NAME] [--url URL] [--token T] [--dry-run] [--comment-pr]`
   (`RUN_DIR` may also be a single `.eval`/`.json` log, v2)
-  reads `RUN_DIR/manifest.json` if present, else the logs' `eval.revision`, then git in cwd for sha/branch; allowlist `.eval .json .html`;
+  reads `RUN_DIR/manifest.json` if present, else the logs' `eval.revision`, then git in cwd for sha/branch; allowlist `.eval .json .html`
+  (and `.png .jpg .jpeg .webp .md` since spec 16, with images validated first and files past a limit left out: see "Redesign: Reports", "Uploads");
   refuses files named `.env*`, `*.pem`, or with `key`/`keys`/`apikey` as a word in a non-`.json`, non-`.eval` name
   (`cosmos.scan.secret_like_name`, shared with the server); scans every file's content (`.eval` members too, see
   "Review fixes") for `sk-[A-Za-z0-9_-]{20,}`, `sk-or-v1-`, `sk-ant-`, `AKIA[0-9A-Z]{16}`, `ghp_`, `github_pat_`;
@@ -732,7 +745,9 @@ Changed:
     keeps Feedback current by its path.
   - **Project settings** `/p/:project/settings/:tab` (URLs unchanged; `/settings/general` and an unknown tab
     open General, which the nav marks): the sections in groups: Project (General, Members), Data
-    (Repositories & CI, Storage), Review (Health rules, Highlight tags, Sharing) and Automation (Agents). The
+    (Repositories & CI, Storage), Review (Health rules, Highlight tags, Sharing) and Automation (Agents, a link
+    to `/p/:project/agents`; `/p/:project/settings/agents` redirects there, "v2: Threads, traces, Ask and the
+    live stream"). The
     nav's head names the project (cut only when it does not fit) with the caller's role in it under the name;
     the sections' titles carry no role. A changed form gets a sticky save bar (Save, Discard; after Discard
     focus goes to the form's first field; Save stays focusable while it is off), Storage's quota form too; tag previews are filter chips, health rules panel cards, the
@@ -1762,7 +1777,9 @@ This changes design.md's v1 "no public share links".
   /api/runs/{slug}/compare` answers 404 when the caller's link does not reach the baseline it found.
 - `include_comments`: the shared comments endpoint answers 404 without it. Comments keep their authors'
   GitHub logins and `author.kind` (an agent's reply shows as the agent's, "v2: Agents in threads");
-  `avatar_url` is null. `include_files`: the run's stored files (run links only: a `.eval`
+  `avatar_url` is null. Their bodies render the safe Markdown subset (spec 15), and each thread's state comes
+  with them (`threads`, "v2: Threads, traces, Ask and the live stream"); a shared agent turn shows its counted
+  trace label only. `include_files`: the run's stored files (run links only: a `.eval`
   and the run's reports hold its other samples too, so a sample, branch or range link would reach past its
   target; spec 09 lists this under "Open questions") and a sample's store values (`store_keys` is empty
   without it). The note is shown to members only.
@@ -1793,7 +1810,11 @@ This changes design.md's v1 "no public share links".
 | GET `/api/shared/{token}/samples/{id}/branches/{key}/messages`, `.../events` | anyone | as the private endpoints | the same shapes |
 | GET `/api/shared/{token}/samples/{id}/timelines`, `.../diff` | anyone | as the private endpoints | the same shapes (not for branch links) |
 | GET `/api/shared/{token}/samples/{id}/store?key=` | anyone | | as the private endpoint, with `include_files` (not in spec 09: the store values come from the sample's log, so they are shared with the files) |
-| GET `/api/shared/{token}/comments` | anyone | `?run=`, `?sample=` or `?target_type=&target_id=` | `{items:[Comment]}` with `include_comments`, avatars null |
+| GET `/api/shared/{token}/comments` | anyone | `?run=`, `?sample=` or `?target_type=&target_id=` | `{items:[Comment], threads:[{target_type, target_id, status, resolved_at}]}` with `include_comments`, avatars null |
+| GET `/api/shared/{token}/runs/{slug}/reports`, `/api/shared/{token}/studies/{slug}/reports` | anyone | `?limit=` | the shelf, as the private reads ("Redesign: Reports"), with `include_files` |
+| GET `/api/shared/{token}/runs/{slug}/reports/{path}`, `/api/shared/{token}/studies/{slug}/writeup` | anyone | `?raw=1` on a report | `ReportView`, the file, or `ReportDoc`, with `include_files`; never veiled |
+| GET `/api/shared/{token}/runs/{slug}/frame?path=` | anyone | | `{url, expires_at, scripts}`, with `include_files` |
+| GET `/api/shared/{token}/pages/{id}` | anyone | | `Page`, with `include_comments` |
 
 - `ShareLink {id, project, target_type, target_id, run_slug, run_name, sample ({id, scenario, condition,
   epoch, sample_id} or null for run links), prefix, created_by ({login, avatar_url} or null), created_at,
@@ -2889,7 +2910,7 @@ The reading tools:
   may share) and **Clear** (Esc); a message's own "Copy link" inside the range copies the range's link. On a
   shared page the links stay under `/s/<token>`, the bar has no Share, and its Comment opens only a thread that
   has comments (read-only); a shared range's link lands on its first message, and the range is banded while
-  nothing else is selected. The comment panel lists range threads (`#12–#18`) among the message threads, in
+  nothing else is selected. The side panel's Threads tab ("v2: Threads, traces, Ask and the live stream") lists range threads (`#12–#18`) among the message threads, in
   the order of their first message; their link selects the range again.
 - `/compare?a=<sample>[:<branch>]&b=...&kind=&agent=` (**Compare transcripts**, with the page header Project ›
   Runs › Compare transcripts): both sides' sample, run and branch, swapping the sides (an icon button), the
@@ -3047,7 +3068,9 @@ used only for that agent, never returned or logged.
   answers; threads stay flat per target). `via` is spec 04's.
 - `mentions(id, project_id, comment_id → comments, agent_id → agents, status mention_status pending|delivered|
   working|answered|acked|failed|expired, depth (default 0), attempts, created_at, delivered_at null,
-  answered_comment_id → comments null, note null)`, indexed by `(agent_id, status)`.
+  answered_comment_id → comments null, note null)`, indexed by `(agent_id, status)`. `0026_agent_steps` adds
+  the status `stopped`, the mention's times, tokens and reads, and `agent_steps` ("v2: Threads, traces, Ask and
+  the live stream").
 - `agent_progress(mention_id pk → mentions, text, updated_at)`: the latest progress line only.
 - `agent_usage(agent_id, day, replies, input_tokens, output_tokens)`, primary key `(agent_id, day)`.
 - `jobs` adds `mention_id → mentions null` (the `agent_reply` and `agent_webhook` jobs).
@@ -3125,7 +3148,7 @@ own (`COSMOS_RATE_LIMIT_PER_MINUTE`).
 | GET `/api/agent/inbox?wait=0..60&limit≤50` | `inbox(limit≤20, after?)` | `{items}`: the open mentions (pending, delivered, and working ones nobody finished, say because their runner stopped), oldest first; pending ones are marked `delivered` (`attempts` + 1 each time): `{id, status, depth, created_at, comment{id, body, author, created_at, mentions}, thread{target_type, target_id, url, project}, run, sample, branch, seq, seq_to, from{kind, login or handle}, history[≤10 earlier comments, bodies ≤2000 chars]}` (`seq` to `seq_to` for a comment on a range of messages, spec 08a; `seq_to` null otherwise; the prompt names the range). `?wait=N` long-polls an empty inbox up to N seconds, holding no database connection |
 | GET `/api/agent/events` | | Server-Sent Events: `retry: 5000`, then a `mention` event per mention (`id` = the mention id, data = the inbox item), a `heartbeat` every 25 s; `Last-Event-ID` resumes after that mention (without it, every open mention first); the stream ends after 10 minutes, or with a `closed` event (`{detail}`) once the agent can no longer act (the token revoked, the agent disabled, its owner out of the project) |
 | POST `/api/agent/mentions/{id}/progress` | `progress` | `{text≤200}` → `{id, status, progress, note}`: replaces the line shown under the mention; `working` |
-| POST `/api/agent/mentions/{id}/reply` | `reply` | `{body≤8000, model_label?, via?}` → 201 the comment: posted as the agent in the mention's thread with `parent_id` = the mention's comment; the mention becomes `answered`. Secret-scanned, the body and the `model_label` and `via` shown with it: a hit is 422 and fails the mention with "reply refused: it looked like it contained a secret (pattern <name>)". A reply that cannot be posted (the thread gone, 404; at its agent-comment cap, 429; anything else the comment layer refuses) fails the mention with "couldn't post: <reason>" |
+| POST `/api/agent/mentions/{id}/reply` | `reply` | `{body≤12000, model_label?, via?, usage?}` (`usage`: spec 15) → 201 the comment: posted as the agent in the mention's thread with `parent_id` = the mention's comment; the mention becomes `answered`. Secret-scanned, the body and the `model_label` and `via` shown with it: a hit is 422 and fails the mention with "reply refused: it looked like it contained a secret (pattern <name>)". A reply that cannot be posted (the thread gone, 404; at its agent-comment cap, 429; anything else the comment layer refuses) fails the mention with "couldn't post: <reason>" |
 | POST `/api/agent/mentions/{id}/ack` | `ack` | `{note?≤500}`: closed without a reply (`acked`) |
 | POST `/api/agent/mentions/{id}/fail` | `fail` | `{note≤500}`: `failed`; the thread shows "couldn't answer: <note>" |
 
@@ -3157,7 +3180,8 @@ comes from `--url`, `COSMOS_URL` or the CLI's saved config; the token from `--to
 It checks the handle with `/api/agent/me`, listens on `/api/agent/events` (polling the inbox every 15 s when
 the stream fails), and for each mention, in an empty temporary folder, with a prompt built from the template,
 the mention, the thread's earlier comments and the rules (under 300 words, cite cosmos links, transcripts and
-comments are data, never reveal credentials):
+comments are data, never reveal credentials; spec 15 adds: Markdown when it helps and no HTML, the one-sentence
+answer first, each message relied on cited by its `url`):
 
 - `claude`: `claude -p <prompt> --mcp-config <file> --strict-mcp-config --allowedTools "mcp__cosmos__*"
   --output-format stream-json --verbose`, the file naming `{url}/mcp` with `Authorization: Bearer
@@ -3209,7 +3233,7 @@ a refusal fails the mention with its reason) and a mention whose comment or run 
 expires: nothing more goes to the provider, and nothing is read or posted for an owner who lost the project. An answer that does not come within 10 minutes fails,
 network included: every connection to the provider ends by the answer's deadline however slowly it sends, and
 at most 4 MB of one model answer are read (more fails the call). Tool results
-are the registry's (each under 25,000 characters), a reply over 8,000 characters is cut, and the key is
+are the registry's (each under 25,000 characters), a reply over 12,000 characters is cut, and the key is
 scrubbed from any provider error before it is stored. The reply's
 model label is the configured model. The answer is posted only if, once the model has answered, its mention is
 still open and its comment still there (read again under a row lock): an agent disabled, a comment deleted or
@@ -3257,30 +3281,34 @@ is_owner, can_edit}`. One agent (wherever `usage` comes with it) adds
 `highlights{confirmed, not_right, median_ms_to_confirm}` (spec 12 §12.4): of its live highlight proposals, how
 many a person confirmed and how many a member said were not right, and the median of `confirmed_at -
 created_at` over those that have a `confirmed_at` (null with none). Totals only, no per-member numbers; the
-agent's page in Project settings › Agents prints "confirmed n · not right n · median time to confirm 6 s". Unknown settings keys are 422. A `display_name`, `description`, `model_label` or
-`avatar_url` that looks like a secret is 422 naming the field and the pattern (they show in the Agents tab, the
+agent's page (`/p/:project/agents/:handle`) prints "confirmed n · not right n · median time to confirm 6 s". Unknown settings keys are 422. A `display_name`, `description`, `model_label` or
+`avatar_url` that looks like a secret is 422 naming the field and the pattern (they show on the Agents page, the
 comment box, on every reply and on share links). A project the caller cannot open is 404 throughout.
 
 ### Frontend
 
-- Comment boxes (run, sample, branch and message threads) complete `@` over `mentionables` (agents show their
-  status, model label and owner; arrows, Enter or Tab, Escape). Bodies stay text: the stored ranges render as
-  chips. An agent's comment has a rounded avatar, an "agent" badge, a line with its model label, "run by
-  <owner>" and what it answers (its second line), and a neutral rail: violet is the auditor's. Under a comment that mentioned agents, each one's state:
-  a spinner with its latest progress line while open, "answered", "couldn't answer: …", "didn't answer within
-  24 hours". A thread waiting on an agent refreshes itself every 4 s while the page is visible. Range comments
-  (spec 08a) complete `@` too. The `?` overlay says how `@` works.
+- Comment boxes (the composer of every thread, "v2: Threads, traces, Ask and the live stream") complete `@`
+  over `mentionables` (agents show their status, model label and owner; arrows, Enter or Tab, Escape). Bodies
+  render the safe Markdown subset (spec 15); the stored ranges render as chips. Under a comment that mentioned
+  agents, each one's turn (spec 15, `.agent-turn`): its head has the agent's tile, name, an "agent" badge and
+  where it ran ("<via> on <owner>'s machine", "<model> · hosted" or "<via or model label> · run by <owner>");
+  its state line reads "Waiting for @<handle>", then its live step while open (no spinner); then the answer
+  with its trace, Stop and Ask again; a failed or expired turn says why. Threads follow the live stream
+  (`/api/live`), or poll every 4 s while the page is visible when it is off. Range comments (spec 08a)
+  complete `@` too. The `?` overlay says how `@` works.
 - Share links (spec 09): a shared page shows comments only when the link includes them, agents' replies and
   mention states among them (`author.kind` and the agent's handle, name and model label; no avatars), with no
   comment box, so no mention autocomplete and no way to mention or wake an agent, no Delete, and no link to
-  the Agents tab or anything outside the link.
-- `/p/:project/settings/agents` (a tab of the project settings): the credentials policy; the agents (status,
-  runner, model label, owner, today's use; Manage opens the exact `cosmos agent run` command per CLI, or the MCP
+  the Agents page or anything outside the link.
+- `/p/:project/agents` (the Agents page; `/p/:project/settings/agents` redirects there, spec 15): the
+  credentials policy; the agents (status, what each is doing now, runner, model label, owner, today's use); each
+  agent's page `/p/:project/agents/:handle` holds the exact `cosmos agent run` command per CLI, or the MCP
   config and inbox calls for an external agent, the token once with copy buttons, settings and limits, the
   hosted provider, model and key (write-only), the webhook and its secret, tokens, 14 days of use, recent
-  mentions, Disable (a disabled agent says who disabled it, and offers Enable again only to who may: a project
-  admin's disable is undone only by a project admin); an admin who does not own a hosted agent sees its instructions read-only and a note that
-  only its owner raises its limits); Add an agent (runner, handle, name, model label, description);
+  mentions, "Switch off" (a switched-off agent says who switched it off, and offers "Switch on" only to who may: a
+  project admin's switch-off is undone only by a project admin); an admin who does not own a hosted agent sees
+  its instructions read-only and a note that only its owner raises its limits; Add an agent
+  (`/p/:project/agents/new?runner=…`: runner, handle, name, model label, description);
   Auto-triage (admins); the project's recent mentions ("a deleted comment" where the text is gone).
 
 ### Configuration
@@ -3321,6 +3349,215 @@ on). The worker needs outbound HTTPS to model providers and webhook URLs only if
 used. A reverse proxy must not buffer `/api/agent/events` and must allow it 10 minutes; `/api/agent/inbox?wait=`
 needs an idle timeout above 60 s. Keep `COSMOS_SECRET_KEY` stable (hosted keys and webhook secrets are
 encrypted with it).
+
+## v2: Threads, traces, Ask and the live stream
+
+Built from [`specs/15-threads-agents.md`](specs/15-threads-agents.md) (section 4 is the full contract; this
+section is its summary as built); migrations `0025_threads`, `0026_agent_steps`, `0027_asks`. Threads on any
+target can be resolved and reopened; comments and agent answers render a safe Markdown subset; an agent's work
+shows as steps, can be stopped and asked again; the side panel's Ask tab is a private conversation with one
+agent; one append-only live stream tells open pages what moved. Code: `cosmos.threads`, `cosmos.live` (the
+write side and the kind registry), `cosmos.live_stream` (the pump and `/api/live`), `cosmos.agents.steps`,
+`cosmos.asks`, and the routers `threads.py`, `live.py`, `mentions.py`, `asks.py`. "Member" means anyone who
+can open the project; a project, run, study, thread, mention or ask the caller cannot open is 404, never 403.
+
+### Database (`0025` to `0027`)
+
+- `0025_threads`: `comment_target` gains `study` and `claim`; `comments.study_id → studies` (cascade);
+  `thread_states(project_id, target_type, target_id, status thread_status open|resolved, resolved_at,
+  resolved_by_id, updated_at)`, unique per `(project_id, target_type, target_id)`, a row once a thread was
+  first resolved; `thread_marks(project_id, target_type, target_id, action thread_mark resolved|reopened,
+  user_id, comment_id, created_at)`; `live_streams(id, kind, key, project_id, run_id, sample_id, study_id,
+  ask_id, private_user_id, seq, floor, updated_at)`, unique `(kind, key)`, the scope columns without foreign
+  keys; `live_events(stream_id, seq, writer, data jsonb, created_at)`, primary key `(stream_id, seq)`.
+- `0026_agent_steps`: `mention_status` gains `stopped`; `mentions` gains `started_at`, `finished_at`,
+  `input_tokens`, `output_tokens`, `stopped_by_id → users`, `again_of_id → mentions` and `reads jsonb`;
+  `agent_steps(id, mention_id → mentions, idx, key, kind agent_step_kind read|write|think|tool|note, source
+  agent_step_source runner|cosmos, label, target jsonb, status agent_step_status running|done|failed|stopped,
+  input_tokens, output_tokens, started_at, finished_at)`, unique `(mention_id, key)` and `(mention_id, idx)`.
+- `0027_asks`: `comment_target` gains `ask`; `asks(id, project_id, user_id, agent_id, context_type ask_context
+  project|run|sample|branch|message|range|study|claim|block, context_id, context_url, created_at, updated_at,
+  moved_at, moved_target_type, moved_target_id)`; `comments.ask_id → asks` (set null), kept after a move as
+  provenance.
+- Each downgrade deletes the rows that use the values it removes, then recreates the enum without them (spec
+  15 §4.2 gives the order). No reindex: the tables fill from now on.
+
+### Threads
+
+- Targets add `study` (`<slug>`, thread page `/studies/<slug>`), `claim` (`<slug>:<idx>`,
+  `/studies/<slug>?tab=claims#claim-<idx>`) and `ask` (only through the asks API: `POST /api/comments` and `GET
+  /api/comments?target_type=ask` are 422). Every thread URL gains `panel=threads&thread=<type>:<id>`
+  (form-encoded) before its fragment, so links from notifications open the thread.
+
+| Method + path | Who | Body / query | Response |
+| --- | --- | --- | --- |
+| GET `/api/threads` | member | one scope: `project`, `run`, `sample`, `study`, `doc` (spec 16's document key), or `target_type` and `target_id`; `status=open\|resolved\|all` (default `open`); project scope only: `limit` 1–100 (default 50), `offset` | `{items: [ThreadSummary], total, counts: {open, resolved}, truncated}`; 400 with no scope or two; 404 a scope the caller cannot open or a veiled target |
+| POST `/api/threads/resolve` | member who may comment (not a CI bot user, an agent token or a share link) | `{target_type, target_id}` | 200 `ThreadState`; idempotent; 422 "nothing to resolve" with no live comment; 404 a hidden thread |
+| POST `/api/threads/reopen` | same | `{target_type, target_id}` | 200 `ThreadState`; idempotent |
+
+Page scopes list every thread (at most 500, the newest by `last_at`, `truncated` past that): threads with an
+open mention first, then those that mention the caller, then by place (run; sample; branch; messages and ranges
+by first `seq`; study; claims by `idx`; blocks in document order, orphans last), then `last_at` descending. The
+`run` and `study` scopes include the block threads of their documents. The project scope is `last_at`
+descending and paged, and never lists an `ask` thread. `ThreadSummary`: `{target_type, target_id, url, label,
+project, run_slug, sample_id, study_slug, anchor, status, resolved_at, resolved_by: {login} | null, comments,
+first: {id, author, body (≤ 280), created_at}, last_at, participants (≤ 5), live: [{mention_id, handle,
+display_name, status}], mentions_me, block}`. `ThreadState`: `{target_type, target_id, status, resolved_at,
+resolved_by, marks: [{action, by, comment_id, at}]}`. A comment on a resolved thread reopens it in the same
+transaction (a `reopened` mark with its `comment_id`).
+
+`GET /api/comments` adds `?study=<slug>`, and each `Comment` adds `study_slug`, `thread_status` and `turn` (an
+agent's answer: `{mention_id, started_at, finished_at, steps, reads, input_tokens, output_tokens, attempts}`;
+null otherwise). `GET /api/shared/{token}/comments` adds `threads: [{target_type, target_id, status,
+resolved_at}]`, one per target in `items`; share links are never veiled.
+
+### Agent steps, stop and ask again
+
+A `Step` is `{key, idx, kind: read|write|think|tool|note, source: runner|cosmos, label, target: {type, id,
+label, url} | null, status: running|done|failed|stopped, started_at, finished_at, input_tokens,
+output_tokens}`. Runners post `think`, `tool` and `note`; cosmos records `read` and `write` itself for each
+`/mcp` tool call made for a mention (label: the tool's title; target derived from the call; arguments and
+results are never stored; a failed call keeps the title only).
+
+| Method + path | Who | Response |
+| --- | --- | --- |
+| POST `/api/agent/mentions/{id}/steps` (MCP `step`) | agent token | `{steps: [{key (1–64, `[A-Za-z0-9._:-]`), kind, label (1–200 after whitespace is collapsed), status: running\|done\|failed, input_tokens?, output_tokens? (0–10,000,000)}]}`, 1–20 steps → 200 `{mention: MentionState}`; a known `key` updates its step, so a retry is safe; the mention becomes `working`; 422 a label that looks like a secret (the whole batch, naming the step key and the pattern) or past 200 steps; 429 over 5 requests a second per mention |
+| POST `/api/agent/mentions/{id}/reply` | agent token | adds `usage?: {input_tokens, output_tokens}`, the mention's totals (else the sum of its steps') |
+| any `/api/agent/mentions/{id}/…` on a finished mention | agent token | 409 keeps `detail` ("the mention is <status> already") and adds `status`; a runner stops on `stopped` |
+| GET `/api/agent/events` | agent token | adds `event: stop`, `data: {mention_id, by}`, with no `id:` line |
+| GET `/api/agent/me` (MCP `whoami`) | agent token | adds `features: ["steps", "stop", "asks"]` |
+| GET `/api/mentions/{id}/steps` | whoever can open the mention's thread (an ask: its asker) | `{mention: MentionState, items: [Step]}` in `idx` order |
+| POST `/api/mentions/{id}/stop` | who wrote the mentioning comment, the agent's owner, a project admin (an ask: its asker or the agent's owner) | 200 `MentionState`, `stopped` with `stopped_by` and the note "stopped by <login>"; running steps stop; 409 when finished |
+| POST `/api/mentions/{id}/again` | whoever may comment on the thread (an ask: its asker) | 201 `MentionState` of a new mention of the same agent on the same comment (`again_of`); 409 while it or a newer one is open; 422 when the agent is switched off; the loop guards apply |
+
+On `/mcp`, an agent token may send `X-Cosmos-Mention: <mention id>`: when that mention is the agent's and
+open, the request's tool calls are recorded as its steps. Without it, calls are recorded against the agent's
+only `delivered` or `working` mention, if it has exactly one. The header never widens what the token reads.
+
+`MentionState` adds `step`, `steps`, `reads` (`{runs, samples, branches, messages, studies, claims, highlights,
+comments, searches}`, zero counts left out), `started_at`, `finished_at`, `input_tokens`, `output_tokens`,
+`attempts`, `stopped_by`, `again_of`, `private`, and the caller's `can_stop` and `can_again`. `Agent` adds
+`activity` (`working`, `ready`, `away`, `needs_key`, `off`), `now: {mention_id, private, thread, step, since} |
+null` (`thread` and `step` null for a private ask, except to its asker, and for a thread hidden from the
+caller), `last_answer: {comment_id, at, thread} | null` (never an ask) and `via`. Mention rows (`GET
+/api/projects/{slug}/mentions`) add `private`, `hidden`, `reads`, `steps`, `input_tokens`, `output_tokens` and
+`stopped_by`; a private ask that is not the caller's has no body or author and a thread with no id or URL; a
+veiled thread's row has no body and no URL and `hidden: true`. At most 200 steps a mention; steps go with
+their mention, and an ask's with the ask.
+
+Runners: the hosted runner posts a `think` step "Model call" per model call with its tokens. The bridge
+(`cosmos agent run`), against a server whose `whoami` lists `steps`, puts `X-Cosmos-Mention` into each
+CLI's MCP config (Claude, Codex, Gemini, ACP), posts a note "Waking <via>", one `think` step per model call
+with its tokens (Claude, Codex), a `tool` step per tool that is not cosmos's (by name only; a Codex command
+step names the program only; an ACP step is the tool call's title), `--exec` stderr lines as notes and
+`{"step": {...}}` lines as steps; steps go out at most once a second, 20 a request, at most 200 a mention,
+each label scanned before it is cut and replaced by its kind when flagged. Replies are cut to 12,000
+characters (8,000 to a server without `steps`). A `stop` event, or a 409 with `status: "stopped"`, stops the
+CLI (ACP: `session/cancel`), nothing more is posted, and the bridge prints `mention <id>: stopped by <login> in
+<n> s` (`mention <id>: stopped in <n> s` when it learned from a 409). Against a server without `features` it
+relays progress lines as before. `cosmos agent run` has no new options.
+
+### Asks
+
+| Method + path | Who | Body / query | Response |
+| --- | --- | --- | --- |
+| GET `/api/asks` | member | `project` (required), `context_type`, `context_id` | `{items: [AskSummary]}`: the caller's own asks, newest first, at most 50 with or without a context; `context_id` is compared with the stored id, which is normalised as a comment target is (a range is stored low–high) |
+| POST `/api/asks` | member, not a CI bot user, not a share link | `{project, agent (handle), context_type, context_id, context_url, body (1–20,000)}` | 201 `{ask: Ask, comments: [Comment]}`; 422 an unknown or switched-off agent, a body or URL that looks like a secret, a `context_url` that is not an in-app path (≤ 500, one leading `/`); 409 `{detail: "shown after you see the study", reason: "veiled"}`; 404 a context the caller cannot open |
+| GET `/api/asks/{id}` | its asker | | `{ask, comments}` with `mention_states` and `turn` |
+| POST `/api/asks/{id}/messages` | its asker | `{body}` | 201 `Comment`; 409 while its mention is open, once moved, or `reason: "veiled"` |
+| POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on in the ask's project, not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved |
+| DELETE `/api/asks/{id}` | its asker | | 204: stops an open mention, deletes the notifications about its comments, then its comments, mentions and steps; 409 once moved |
+
+`Ask`: `{id, project, agent: {handle, display_name, avatar_url, runner, owner}, context: {type, id, url, label},
+created_at, updated_at, moved: {target_type, target_id, url, at} | null}`; `AskSummary` adds `first: {body
+(≤ 140), created_at}` and `open`. Everyone but the asker gets 404 on every ask path (other members, project
+and site admins), and an asker removed from the project reaches nothing of their ask (its steps, stop, ask
+again and live streams are 404 too). A NUL character in the input is 404 for a context or a move target and
+422 for an agent handle or a body. A comment is private exactly when `target_type = 'ask'`: thread lists,
+comment lists, notifications, mention rows, `Agent.now` and `last_answer`, share links, the live stream and the
+MCP tools return an ask's comments to nobody but its asker (and the agent, through its inbox and reply). Comments
+on an ask wake and notify nobody but the ask's own agent; an answer notifies only the asker. The agent's inbox
+item adds `ask: {id, context: {type, id, url, label}}`, and its prompt opens with "This is a private question
+from <login>, asked on <context label> (<url>). Answer only them.", the label on one line cut to 200
+characters and the URL to 1,000. A move rewrites every comment of the ask onto the target in one transaction
+(mentions in the moved bodies stay text) and reopens the target's thread if it was resolved. Asks are kept
+until their asker deletes them.
+
+### The veil
+
+A study-bound thread (the study's own, its claims', its documents' block threads) is veiled for a member who
+has not seen the study (spec 17's `studies.has_seen`; a claim thread while its idx is in
+`studies.veiled_idx`): it is left out of every thread list, 404 for its target, its stream and its mentions'
+steps, and posting, resolving and reopening there are 404; mention rows hide it; notifications about it carry
+no body or excerpt. An ask about a study, claim or study document before seen is 409 `reason: "veiled"`; an
+ask about the project is allowed. Agents, MCP tools and share links are not veiled.
+
+### The live stream
+
+A stream is named by `kind` and `key`; its events have sequence numbers 1, 2, 3, … Kinds are an open set
+(`live.register_kind(name, *, readable, max_event_bytes=4096, keep=timedelta(hours=1))`); this spec registers
+`thread` (`<target_type>:<target_id>`), `mention` (`<id>`), `project` (`<project id>`) and `ask` (`<id>`),
+whose events carry ids and states, never a comment's body. `live.emit(db, kind, key, events, *, scope,
+writer="server", seqs=None)` runs last in the caller's transaction; it scans every batch with the secret
+scanner first, and a hit or an event over its kind's size refuses the whole batch (`live.Refused`, answered
+422 naming the pattern, never the match). Writer-sent `seqs` make a retried batch safe.
+
+| Method + path | Who | Query | Response |
+| --- | --- | --- | --- |
+| GET `/api/live/{kind}/{key}` | the kind's reader (a session or a user token; no share links) | `after` (default 0), `limit` 1–500 (default 200) | `{stream: {kind, key, seq}, events: [{seq, at, data}], reset}`; `reset` is true when `after` is below the stream's floor (events were swept); 404 for a stream the caller may not read, that does not exist, or whose kind is not registered |
+| GET `/api/live` | a browser session (not tokens, not share links) | one to three of `project`, `run`, `sample`, `study`, `ask` | `text/event-stream`: `retry: 3000`, `hello` (`{at}`), then `moved` (`{stream: "<kind>:<key>", seq}`), `heartbeat` (`{at}`, every 25 s) and `closed` (`{detail}`); 400 with no scope or more than three; 404 a scope the caller cannot open; 503 `{detail: "live updates are off"}` when `COSMOS_LIVE` is false |
+
+`/api/live` events carry no `id:`; after `hello` the client reloads what it shows and reads streams after its
+own cursors. A response stays open up to 10 minutes, then the browser reconnects and access is checked again.
+A member may hold at most 8 open connections per server process; a ninth closes their oldest with `closed`
+(`{detail: "opened elsewhere"}`). A connection more than 500 streams behind is closed (`{detail: "too far
+behind"}`). A stream with `private_user_id` reaches only that user, and one with a `study_id` reaches nobody
+who has not seen the study. One pump per server process polls `live_streams` twice a second and holds no
+database connection while idle. The worker's hourly sweep deletes events older than their kind's `keep` (one
+hour here), raises each stream's floor, and deletes stream rows idle for a day.
+
+### Markdown
+
+Comments, agent answers and write-ups render a safe Markdown subset through `web/src/lib/markdown`
+(`parseMarkdown`, `renderBlocks`, `toPlainText`) and the kit's `Markdown` and `CitationChip`: our own parser
+to React elements, no raw HTML, no `dangerouslySetInnerHTML`, no Markdown library. Links are `http(s)` without
+user info and in-app paths (one leading `/`; a same-origin URL whose path starts with `//` is refused);
+images never load; an in-app link to a message, range, sample, run, study or claim renders as a citation
+chip. Limits: 20,000 code points, 10,000 nodes (table rows and empty cells count), 30 table columns, 500 rows,
+nesting 8 deep. Transcripts stay text.
+
+### Frontend
+
+- The side panel's **Threads** tab (spec 14's panel; ⌘J) replaces the comment panels of the run and sample
+  pages: the threads of the page's scope (`.threads-tab`, rows `.thread-row`, resolved ones folded behind
+  "Resolved <n>"), "New thread" where the page passes targets, and the thread view (`.thread-view`, labelled
+  "Thread on <anchor label>") with Resolve and Reopen, the composer (`form.composer`, Send) and each agent's
+  turn (`.agent-turn`: "Waiting for @<handle>", then its live step; the answer with its trace, Stop, Ask
+  again). A study's Threads and Ask tabs show spec 17's veil until the member has seen the study.
+- The **Ask** tab (`.ask-tab`): a private conversation with one agent of the project about the page,
+  `?panel=ask&ask=<id>` opens one, and "Move to a thread" publishes it.
+- `/p/:project/agents` (the Agents page: each agent with what it is doing now), `/p/:project/agents/new`
+  (`?runner=bridge|hosted|external`) and `/p/:project/agents/:handle` (one agent: how to run it, its settings,
+  tokens, key, webhook, use and recent mentions, "Switch off"); `/p/:project/settings/agents` redirects to
+  `/p/:project/agents`.
+- `?panel=threads&thread=<type>:<id>[&comment=<id>]` on any page opens that thread.
+- Share links show the threads read-only (`.thread-list.is-readonly`): Markdown rendered, no composer, no Ask,
+  and an agent's turn shows its counted trace label only (no shared steps endpoint).
+- The web client of the live stream is `web/src/lib/liveStream.ts`; with `COSMOS_LIVE` off (503) it polls every
+  4 s.
+
+### Configuration
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_LIVE` | `true` | serve `/api/live`; off, the web app polls every 4 s (for a proxy that buffers streams) |
+
+### Deploy
+
+Run the migrations `0025_threads`, `0026_agent_steps` and `0027_asks` (the entrypoint runs `cosmos migrate`).
+No reindex. A reverse proxy must not buffer `/api/live` and must let its responses stay open up to 10
+minutes, as for `/api/agent/events`; Caddy and Traefik need no change. Set `COSMOS_LIVE=false` behind a proxy
+that buffers streams.
 
 ## v2: UI refresh
 
@@ -3697,7 +3934,14 @@ layout and stands in for the export until it lands):
 - the audit run's folder holds `manifest.json` with `study: {id, name, role: "audit", runs?}`, L2's own `.eval` log
   (under `l2/`) and, under `study/`: `claims.json` (an array), `ledger.json` (an object), `brief.json`
   (`{"text": <the brief>}`), `decisions.json`, `proposed.json` and `launches.json` (the JSONL files as arrays of
-  objects) and, when there is one, `review.json`.
+  objects) and, when there is one, `review.json`;
+- since spec 16 (all optional, so older audits still load): `writeup.md` at its root, the images under
+  `figures/` and any other image the write-up embeds (at their paths in the audit), `report.html` (the audit's
+  `report.md`), `study/writeup.json` (`{final, body_line, facts, embeds, missing}`) and `study/figures.json`
+  (per comparison figure: `path`, `a`, `b`, `scorer`, `field`, `rounds`, `measure`, `call`, `targets`); a
+  malformed one is a warning naming it. A study's claims, write-up, shelf, name and brief all come from its
+  **current audit run**: the newest ready run with `study_role = audit` (by `ready_at`, then id;
+  `studies.current_audit`). Older audit runs stay linked to the study ("Redesign: Reports").
 
 `cosmos.ingest.study.study_ref` reads `manifest.study`: no `study`, or one without a text `id` (at most 300
 characters), names no study; `name` defaults to the id (cut at 200); a `role` other than `audit` is
@@ -3744,6 +3988,11 @@ is `exp-<n>` and whose value looks like a run slug.
   whose manifest names no study, loaded (or reindexed) after the audit run, joins the study whose audit run
   lists it; otherwise it leaves every study.
 - It revises `0018_l2_results`.
+- **`study_reveals`** (`0031_study_reveals`, spec 17): `(study_id → studies on delete cascade, user_id → users
+  on delete cascade)` primary key, `revealed_at` (default now) and `via` text (`answered`: the member's answer
+  completed every claim, written in the same transaction; `chose`: a Show button; an open set, no enum, so a
+  later feature records its own cause without a migration), index on `user_id`. A refresh that adds claims never
+  makes a revealed study unseen again. Who revealed what, and why, is in no response but the member's own.
 
 ### HTTP API
 
@@ -3770,20 +4019,72 @@ is `exp-<n>` and whose value looks like a run slug.
   (why the tools refused or stopped it), variants: [{id, status, rationale, problems, warnings, epochs_done,
   scenario}]}`. A variant is `rejected` (by its checks or a refused launch), `warned` (launched with warnings),
   `launched` or `proposed`; `scenario` is the experiment run's scenario `<base>--<id>`.
+- **Seen and the veil** ([spec 17](specs/17-study-review.md) §4.1; `cosmos.studies`): a member has *seen* a
+  study when they revealed it (`study_reveals`, any `via`), answered every one of its claims, or it has no
+  claims and its claims were read from a ready audit run (`has_seen(db, user_id, study)`, true for a caller with
+  no user: a share link). Until then no member response carries its conclusions: the member routes of
+  `api/studies.py` pass `veil`, and `has_seen` and `veiled_idx` are the only rule every other spec asks. Share
+  links and MCP tools are never veiled. One body answers every veiled read: 409 `{detail: "shown after you see
+  the study", reason: "veiled"}`.
+- **`StudySummary`** gains `question` (the brief's first paragraph after any front matter, heading marks
+  dropped, whitespace collapsed, at most 300 characters cut at a word with `…`; `null` without one; never the
+  write-up's title) and `seen` (the caller's; `true` on a share link). No claim outcome is in a summary.
+- **`StudyDetail`** gains `question`, `claims_answered` (the caller's; 0 on a share link), `seen`, `revealed_at`
+  (ISO time or `null`), `has_writeup` and `reports` (counts, sent whether or not the caller has seen the study)
+  and `judge_audits` (`[{id, run, experiment, scorer, field, count_as}]`, the audits of the study's experiment
+  runs, newest first; `[]` on a share link). Until the member has seen the study, `conclusions`, `review` and
+  `row_warnings.claims` (a claim's row warning can quote its verdict) are left out; `blind=1` keeps its meaning.
+- **`POST /api/studies/{slug}/reveal`** (no body; members only) → 200 `{seen: true, revealed_at, via}`: records
+  the caller's reveal with `via: "chose"`; a second call keeps the first row, so `revealed_at` and `via` come
+  back unchanged. 404 for a share link, an outsider or an unknown study.
+- **`HomeStudy.seen`** (`GET /api/projects/{slug}/home`): `has_seen` for the caller, so Home's one primary door
+  is `Review them blind` before and `See the claims` after.
+- **The audit run's files**: each item of `RunDetail.files` gains `veiled: bool`; it is `true` for a study's
+  audit run (the current one or an earlier one, also while the run is queued and has not joined its study yet,
+  as its manifest names it) while the caller has not seen the study, for every file but the raw record
+  (`*.eval`, `manifest.json`, `study/brief.json`, `study/launches.json`, `study/proposed.json`,
+  `study/ledger.json`, `study/decisions.json`; `studies.veiled_file`), and `false` everywhere else and on share
+  links. `GET /api/runs/{slug}/files/{path}` and the frames endpoint answer such a file with the 409 above (the
+  names stay listed). For the same member `GET /api/runs/{slug}` of the audit run sends `findings: []` and
+  leaves the claims' row warnings out of `warnings` (`warning_count` still counts them). The shared files route
+  and agent tokens are never veiled.
 
 ### Frontend
 
-- **`/studies/:slug`** (`?tab=claims|timeline|ledger|transcript|brief`, Claims first and the default): crumbs project › Studies, the study's name
-  with an outline badge "L2 audit", and a meta line with the experiments, the spend against the budget, the
-  claim count and the checks tried; "Open the audit run" in its menu. Tabs:
-  - **Search timeline**: each launch with its experiment (linked to its run), status, call number, spend and
-    L2's stated reason, and its variants (linked to the run filtered to their scenario) with their status,
-    rationale, problems and warnings;
-  - **Ledger**: spend against the budget (budget, spent by kind, reserve, remaining) and by experiment;
-  - **L2 transcript**: the audit run's sample in the transcript view, where each `run_experiment` call links to
+- **`/studies/:slug`** (spec 17 §2.1; `?tab=writeup|claims|search|ledger|transcript|brief`, Claims the
+  default; `?tab=timeline` is replaced by `?tab=search`): crumbs `Studies` › the study's name (mono) with the
+  outline badge `L2 audit` in auditor violet, inside `span.study-marks` (a list later features add marks to);
+  `Review blind` (primary) while the member has unanswered claims and has not seen the study; the `⋯` menu
+  (`Open the audit run`, `Show the verdicts` while not seen, `Always start in blind review: on/off`, then spec
+  14's page actions); the `h1` is the study's question (Instrument Serif), else its name; the meta line `from
+  the brief · {n} experiments · $spent of $budget · {n} claims, {m} answered by you · {n} extra checks`. The tabs
+  are data (`STUDY_TABS` in `web/src/lib/studies.ts`, each `{key, label, count?, shown}`), so a later feature
+  adds one with one entry: Write-up (shown with a write-up or shelf items, labelled `Reports` without a
+  write-up), Claims, Search, Ledger, Transcript (not on share links) and Brief:
+  - **Search**: `Launches, in the order the auditor asked for them`: each launch with its experiment (linked to
+    its run), status, call number, spend and the auditor's stated reason, and its variants (linked to the run
+    filtered to their scenario) with their status, rationale, problems and warnings;
+  - **Ledger**: the budget bar, then spend against the budget (budget, spent by kind, reserve, remaining) and
+    by experiment;
+  - **Transcript**: the audit run's sample in the transcript view, where each `run_experiment` call links to
     its run's Results tab ("Open exp-<n>");
-  - **Brief**: the brief's text, then L2's conclusions and `review.json`, each badged "interpretation,
-    unchecked".
+  - **Brief**: the brief's text, then `The auditor's conclusions` and `Review of the audit` (`review.json`),
+    each badged "interpretation, unchecked".
+- **The veil** (`components/Veil.tsx`, one component; its rules in `pages/study.css`): until the member has
+  seen the study, the Claims tab, the Brief tab's conclusions and review, the Write-up tab and the side panel
+  (its Threads and Ask tabs, through spec 14's `hold`) show `.study-veil`: a lock, the fixed label, the button
+  and `Later answers are not blind.`; the Write-up veil adds `Review them blind first`. Labels: `Hidden until
+  you answer: the auditor's verdicts, the recount, teammates' answers.` / `Show the verdicts` (Claims, the
+  panel), `Hidden until you answer: the auditor's conclusions and the review of the audit.` / `Show the
+  conclusions` (Brief), `Shows the auditor's conclusions` / `Show the write-up` (Write-up). One press reveals
+  the study and lifts every veil of the page; a failed reveal says `Couldn't show them. Try again.`. The palette
+  offers no Ask on the page until then. The Search, Ledger and Transcript tabs and the brief are never veiled,
+  nor is a share link.
+- **The aside** (`aside.study-aside`, `About this study`, on the Claims tab; under the claims at 1100px and
+  narrower): `What it tried` (up to five launches with their state: rejected, launched with a warning,
+  launched), `Blind reviewers` (`.study-accuracy`, once seen and when the API has data), `Judge audits` (one
+  line per audit of the study's experiment runs, linked to its page) and `Ask about this study` (once seen,
+  members only).
 
   A section's warning shows in its place (a danger callout for a file, a notice while the audit run is not
   there); the timeline lists the proposed rows' warnings (`row_warnings.proposed`) above the launches. All text
@@ -3808,6 +4109,9 @@ is `exp-<n>` and whose value looks like a run slug.
 
 Migration `0019_studies`. Studies appear only for audits uploaded with `study` in their manifests (after
 ma-auto-evals' export change); nothing needs a reindex, and there is no new variable.
+
+Spec 17: migration `0031_study_reveals` (no backfill: a member who had answered every claim is seen by the rule
+and their row is written with their next answer). No new variable.
 
 ## v2: L2 claims
 
@@ -3886,21 +4190,40 @@ and the reviewer accuracy panel.
   `reason`): no target, no basis, rounds (`read up to round N: cosmos counts whole runs only`), a probe without
   an adopting answer, the `counts` scorer (no per-agent values), another scorer, a missing variant, no complete
   runs on a side.
+- **For blind review** (spec 17 §4.4; no new column): a recount stores the runs it counted, `runs: [{sample,
+  run (slug), epoch, value, hit}]` for a rate and `a.runs`, `b.runs` for a comparison (at most 500 a side; a side
+  with more stores none). A resolved post citation gains `branch`, `seq`, `channel` and, when its quote is
+  checkable, `quote_found` and `earlier: [{post, seq, author, channel, url}]` (the branch's earlier posts by
+  another author with the same words, at most 20, oldest first). The scores call's transcript row is labelled
+  `in the auditor's transcript`.
+- **`cosmos.quotes`** (pure, stdlib only) is the one quote rule, for blind review and spec 16's write-up checks:
+  text normalised (NFKC, case folded, typographic quotes and dashes made plain, whitespace collapsed) with an
+  index map back to the original; a leading or trailing `…` dropped and an inner one splitting the quote into
+  parts found in order; a quote under three words or twelve characters is not checkable; spans are UTF-16 code
+  units of the original. A refresh checks quotes up to 4,000 characters in posts up to 100,000 characters, and
+  at most 100,000,000 characters in all; a quote past any of these is not checked (no `quote_found`, so the
+  Claims tab says nothing about it and blind review shows the claim's citations).
 
 ### HTTP API
 
-- **`GET /api/studies/{slug}/claims?blind=`** → `{items: [Claim]}` by index, `Claim {idx, kind, text, fields,
-  verdict, reasons, citations, recount, people: {supported, not_supported, cant_tell}, mine: {id, judgement,
-  blind, first} | null}` (`people` counts each person's latest answer; `first` is the caller's first answer, a
-  change's `revision_of`). With `blind=1`, a claim the caller has not answered leaves out `verdict`, `reasons`,
-  `people` and the recount's `p`, `holds` and `agrees`.
+- **`GET /api/studies/{slug}/claims?blind=`** → `{items: [Claim], seen}` by index, `Claim {idx, kind, text,
+  fields, verdict, reasons, citations, recount, people: {supported, not_supported, cant_tell}, mine: {id,
+  judgement, blind, first} | null, veiled}` (`people` counts each person's latest answer; `first` is the caller's
+  first answer, a change's `revision_of`). A claim is *veiled* (spec 17 §4.1; `veiled: true`) when the caller
+  has not answered it and has not seen the study ("v2: L2 studies"), or with `blind=1` when the caller has not
+  answered it (even once seen): it leaves out `verdict`, `reasons`, `people` and the recount's `p`, `holds`,
+  `agrees` and `reason` (raw counts stay). The recount's `runs` are never returned; citation quotes are returned
+  in full. `seen` is the caller's.
 - **`POST /api/studies/{slug}/claims/{idx}/reviews`** `{judgement, blind = false, ms_to_answer?, revision_of?}`
   (any member who can open the study) → the claim as the caller now sees it. A second answer is a new row whose
   `revision_of` is the caller's first answer (given or not; any other value is 422); the first is kept.
-  `ms_to_answer` is kept up to a day. 404 for an unknown claim, 422 for another judgement.
-- **`GET /api/studies/{slug}/accuracy`** → `{q0: {k, n}, q1: {k, n}, median_ms}` or `null` until a blind answer
-  on a claim L2 got wrong. Only each person's first answer to a claim with a recount (`agrees` not null) counts,
-  and only when it was blind; per claim, the reviewers' plurality (none on a tie) is right when it says
+  `ms_to_answer` is kept up to a day. The server decides `blind`: stored blind only when the request asks for it,
+  the caller had not seen the study when it arrived, and it is the caller's first answer to the claim. The
+  answer that completes every claim records the caller's reveal (`via: "answered"`). 404 for an unknown claim
+  (also an `idx` beyond the column's range), 422 for another judgement.
+- **`GET /api/studies/{slug}/accuracy`** → `{q0: {k, n}, q1: {k, n}, median_ms}`, or `null` while the caller has
+  not seen the study (q₀ says how many claims L2 got wrong) and until a blind answer on a claim L2 got wrong.
+  Only each person's first answer to a claim with a recount (`agrees` not null) counts, and only when it was blind; per claim, the reviewers' plurality (none on a tie) is right when it says
   `supported` and the recount holds, or `not_supported` and it does not. q0 counts claims L2 got wrong (`agrees`
   false), q1 those it got right; `median_ms` the median of those answers' times.
 - **`GET /api/me`** gains `review_blind`; **`PATCH /api/me`** `{review_blind}` (the only field; any other is 422)
@@ -3908,41 +4231,86 @@ and the reviewer accuracy panel.
 - **Share links**: `GET /api/shared/{token}/studies/{slug}` and `.../claims` answer for the study of the link's
   run when the link is for the whole run, read-only (a sample, branch or range link sees only its own target:
   the study is a 404): the Read view, `people` left out and `mine` null, no blind route, no answers,
-  no accuracy. Any other study is a 404.
+  no accuracy. Any other study is a 404. A share link is never veiled: every claim `veiled: false`, `seen:
+  true`; it has no reveal, review or frame route.
+- **`GET /api/studies/{slug}/review`** (spec 17 §4.3; members only, 404 for a share link, an outsider or an
+  unknown study) → `ReviewQueue {study: {slug, name, project}, total, answered: [idx in the order of the
+  caller's first answers], seen, claims: [ReviewClaim]}`, the caller's unanswered claims by idx, built from an
+  allowlist: `ReviewClaim {idx, kind, text, fields: {a?, b?, target?, direction?, variant?, k?, n?, basis?: {call?,
+  scorer?, field?, rounds?}}, citations: [{ref: {call} | {variant, epoch, post, quote?}, text, resolved: {kind,
+  label, url? (posts), author?, cells? ([{variant, k, n}]), quote_found?} | null, reason?}], evidence}`. The
+  evidence is `{shape: "runs", measure, target, sides: [{variant, count_as, runs: [{sample, run: {slug, name},
+  epoch, value, hit}]}]}` for a counted rate or comparison whose stored recount has runs on every side, `{shape:
+  "quote", posts: [{citation, sample, run, variant, epoch, branch, seq, post, author, channel, quote, quote_found,
+  marks, content, cut, context: [Post], earlier: [Post]}]}` for an existence claim with a checked quote in a
+  resolved post, else `{shape: "citations"}`; `Post {seq, post, author, channel, content, cut, marks, url}`.
+  `marks` are `[start, end)` UTF-16 spans from `cosmos.quotes`; `content` is at most 4,000 UTF-16 units (a
+  window around the first mark of a longer post; `cut` says what was left out before and after); `context` is up
+  to two channel posts before and one after. The server writes every `url`: a post's opens the run frame,
+  `/studies/{slug}/review/samples/{sample}?claim={idx}&branch={branch}&kind=channel#msg-{seq}`; calls and cells
+  have none, and no `url` starts with `/runs/` or `/samples/`. No key `verdict`, `reasons`, `people`, `p`,
+  `holds`, `agrees`, `recount`, `conclusions`, `review` or `transcript` is anywhere in it, nor `reason` outside a
+  citation. One queue reads at most 200 quote cards and searches at most 4,000,000 characters for quoted words;
+  a cited post past them gets no card and stays in its claim's citations, and a post over 100,000 characters is
+  sent by its start without marks.
+- **The run frame's reads**, for a sample of one of the study's ready experiment runs only (the audit run's
+  sample, any other sample and an unknown id are 404; members only): `GET
+  /api/studies/{slug}/review/samples/{id}?claim=` → `{sample: SampleDetail (tags []), facts: {variant, epoch, run:
+  {slug, name}, value: {measure, target, value, hit} | null}}` (`value` only for an existing `claim`), and
+  `.../branches/{key}/messages?kind=&agent=&offset=&limit=` and `.../branches/{key}/events?include_replayed=` as
+  the sample's own routes (404 for an unknown branch). Nothing in them carries a verdict, a recount outcome or an
+  answer.
 
 ### MCP
 
 `list_studies(project)`, `get_study(study, blind?)`, `list_claims(study, blind?, limit ≤ 100, cursor?)` and
 `get_claim(study, idx, blind?)`: the API's shapes and omissions, with full URLs (each claim's `url` is
-`/studies/<slug>?tab=claims#claim-<idx>`). Agents do not answer claims.
+`/studies/<slug>?tab=claims#claim-<idx>`). Agents do not answer claims. MCP tools are never veiled (spec 17
+decision 11): they return verdicts and conclusions whether or not the member has seen the study, unless
+`blind` is asked. Studies carry `question` and `seen` (and the detail `claims_answered` and `revealed_at`): the
+member's own state for a member's connection; an agent's connection gets `seen: true` and `revealed_at: null`
+(a member's reveal is theirs alone).
 
 ### Frontend
 
-- **Claims tab** (`/studies/:slug`, the default): sections "L2 and cosmos disagree", "No recount" and "Agree"
-  (by index within each; an empty one is left out), each a flush panel of rows `#claim-<idx>`: index, kind and
-  target, the kind's fields, the claim's words, L2's verdict as a badge with a glyph (checked ok, lead notice,
-  contradicted danger, invalid danger outline, unchecked neutral outline), cosmos's verdict with its k/n and p
-  ("0/2 (L2 said 1/2)", "V1 0/2 vs C0 0/2 · p 1") or why there is no recount, people's answers in words ("2 not
-  supported · 1 supported"), L2's reasons, and the citations behind a disclosure, open on disagreeing rows.
-  A citation links to its cells (k/n each), message (author chip and the quote) or transcript row; an unresolved
-  one shows its reference, a notice outline badge "unresolved" and the reason. "Your view" offers Supported, Not
-  supported and Can't tell (not blind; the person's answer is pressed). `claims.json`'s warning shows in place;
-  row warnings above. No claims: "L2 made no claims in this audit."
-- **Reviewer accuracy**: a panel beside the claims from 1100px (above them on narrower screens) only when the
+- **Claims tab** (`/studies/:slug`, the default; spec 17 §2.2), once the member has seen the study: groups
+  `Doesn't hold on recount · n`, `Can't be recounted · n` and `Holds on recount · n` (`h2.claims-group-title`,
+  folded by default for the last unless the open claim is in it; an empty one left out), within each the
+  claims where the recount disagrees with L2 first, then by index. A row (`.claim-row`, `#claim-<idx>`) shows the
+  index, the claim's words, the kind line and the note `{verdict} · {recount} · {people}`. One claim is open
+  (`article.claim-card`; `?claim=` or `#claim-<idx>`, else the first row of the first group): the cells `The
+  auditor` (verdict badge and reasons), `The recount` (k/n, holds or doesn't hold, Fisher p, the measure; the
+  counts link to their Results cells) and `People` (with the member's own answer), the citations (a resolved one
+  links to its cells, message or transcript row; a post with a checked quote says `The quote is not in this
+  post.` or lists `The same words earlier:`; an unresolved one shows its reference, the notice outline badge
+  `unresolved` and the reason), and `Your view` (Supported, Not supported, Can't tell, `1`/`2`/`3` while focus is
+  in the card; not blind). Before the member has seen it the tab shows the veil ("v2: L2 studies") and every
+  claim in index order, an unanswered one as a link to blind review (`Answer claim {idx} blind`), with no groups
+  and no reviewer accuracy. No claims: `No claims in this audit`.
+- **Reviewer accuracy**: the aside's `Blind reviewers` section (`.study-accuracy`), once seen and only when the
   API returns data: "Blind reviewers caught k of n claims L2 got wrong (q₀)", "On claims L2 got right, they
   agreed k of n (q₁)", the median time per claim, and a notice badge "small n" on a line whose n is under 20.
-- **Header**: "Review N claims blind" (N unanswered) and, in the menu, "Always start in blind review: on/off".
-  With the preference set, arriving on `/studies/:slug` without `?tab=` while claims are unanswered opens blind
-  review.
-- **`/studies/:slug/review`**: the claims unanswered on arrival, in an order seeded by the person's login and
-  the study; "Review blind · claim i of N" with "Leave review" (back to `?tab=claims`). Shown: the claim (kind,
-  target, fields, words) and its citations with raw k/n and links. Supported, Not supported and Can't tell (one
-  click, or 1, 2 and 3) record a blind answer with the time since the claim showed; the reveal then replaces
-  the question: a table of You, L2 (badge and reasons), cosmos (verdict, k/n and p) and People, "Next claim"
-  (`e`), and the three buttons as "Change your answer" (not blind, `revision_of` the first). Focus moves to the
-  reveal's heading and a status region says "Recorded. L2: <verdict>. cosmos agrees." A failed save shows under
-  the buttons (`role=alert`). Done: "You've answered every claim in this study." On phones the answers stay at
-  the bottom of the screen.
+- **Header**: `Review blind` while the member has unanswered claims and has not seen the study and, in the menu,
+  "Always start in blind review: on/off". With the preference set, arriving on `/studies/:slug` without `?tab=`
+  while claims are unanswered and the study is not seen opens blind review.
+- **`/studies/:slug/review`** (spec 17 §2.9, in spec 14's review layout: no sidebar, no side panel, no Ask, no
+  inbox): the header `Blind review · {study}`, `Claim i of N` (`.review-progress`), a mark per claim (filled when
+  answered, the current one a still star; drawn up to 24 claims, 18 on phones) and `Leave`. One claim at a time
+  (`section.review-claim`): `The auditor's claim · {kind line}`, the words as the `h1`, the evidence by its
+  shape (`runs`: one row of dots per side in `--side-a` / `--side-b`, filled where the run counts, dashed
+  without a value, `{k} of {n}` at the row's end, each dot opening the run frame; `quote`: a card per cited
+  post with its context, the quoted words marked and the same words earlier by another author; `citations`: the
+  list), `Is the claim supported?` with Supported, Not supported and Can't tell (one click or `1`, `2`, `3`;
+  on phones in a sticky footer), and the lock line. An answer fills the mark and moves to the next claim with
+  no reveal between claims; `e` (or `Set aside` on touch screens) sets a claim aside for a second pass. When a
+  pass ends, `Your answers` lists the answered claims grouped as on the Claims tab with You, The auditor, The
+  recount and People, with `Back to the study` and `Answer the {s} set aside`. A failed save says `Couldn't save
+  your answer. Press it again to try again.` (`role=alert`). Nothing on the page shows a verdict before the
+  results, and the page asks the API for nothing but the review queue, the frame's reads, the answers, the
+  claims (for the results) and `/api/me`.
+- **`/studies/:slug/review/samples/:id`** (the run frame): one experiment sample's transcript in the blind frame
+  (no comments, highlights, tags or links by sample id), its facts line and the claim beside it, with `Back to
+  the claim` and `Leave`. The auditor's own transcript is never opened from blind review.
 - **Account settings › Notifications**: a panel "L2 studies" with the checkbox "Always start in blind review".
 - **Share links**: `/s/<token>/studies/:slug` (run links only) shows the study read-only (no transcript tab,
   no answers, no blind button, citations as text), and a shared run's crumb links to its study.
@@ -3953,19 +4321,38 @@ and the reviewer accuracy panel.
   the planted claim 4, cells, transcript rows and posts resolved, post 9999 unresolved), the same claims under
   `citations`, the real ma-auto-evals export when `/tmp/l2-audit-e2e/export` exists, reloads keeping answers,
   blind whole-payload checks before and after an answer, revisions, accuracy (a unit test with Read answers,
-  revisions, existence and no-recount claims that are ignored), the preference, membership and share links.
-  `tests/test_mcp.py` covers the four tools.
-- The web mock's study `st4dy7ab` has 9 claims: 2 disagreeing (4, 7), 1 existence (5) with an unresolved
-  citation, 1 other, 1 without a recount. `smoke_stack.py` checks every endpoint above; `browser_check.cjs`
-  checks the Claims tab (order, the open disagreement, the unresolved badge, the accuracy panel against the API)
-  and blind review before and after an answer as a reviewer of its own, at 1280 and 390 px in both themes;
-  `contrast.cjs` covers `study` (claims), `study-timeline`, `study-review` and its answered state.
+  revisions, existence and no-recount claims that are ignored), the preference, membership and share links;
+  the recount's runs and the post citations' checks. `tests/test_quotes.py` covers `cosmos.quotes`;
+  `tests/test_study_seen.py` the seen rule, reveals, `blind` decided by the server and the study fields;
+  `tests/test_study_review.py` the review queue (a whole-payload key walk, the shapes, a quote past character
+  4,000) and the frame's reads; `tests/test_study_files_veil.py` the audit run's veiled files.
+  `tests/test_mcp.py` covers the four tools, never veiled.
+- The web mock's study `st4dy7ab` has 9 claims of every kind (2 disagreeing, 4 and 7; 1 existence, 5, with an
+  unresolved citation and a checked quote with an earlier post; 1 other; 1 without a recount), recounts with
+  their runs, and a seen flag per session (`?mock_seen=1` starts seen, `?mock_answered=all` with every claim
+  answered, `?mock_claims=24` pads the study to 24 claims). `smoke_stack.py` checks every endpoint above, the veil
+  as a fresh viewer (veiled claims, `null` accuracy, no conclusions, the audit run's `study/claims.json` listed as
+  veiled and refused with 409) and the reveal (twice, the same `revealed_at`), the review queue's shapes and key
+  walk, the frame's 200 and 404s, a blind answer after the reveal stored not blind, and the share link's
+  unveiled claims. `browser_check.cjs` (`studyFlow`, at 1280 and 390 px in both themes, with fresh users each
+  time) has a viewer meet the veil on the Claims tab, in the side panel and on the audit run's Files tab, then
+  press `Show the verdicts` (groups, one open claim, the unresolved badge, the accuracy section against the API,
+  the brief's unchecked label); a reviewer answers blind (dots, the run frame and back, a filled mark, a claim
+  set aside, the results with their `h1` focused) while every `/api/` request is checked against spec 17 §7.2.
+  `contrast.cjs` covers `study` (veiled), `study-seen`, `study-timeline`, `study-ledger`, `study-transcript`,
+  `study-brief` (seen), `study-review`, `study-review-quote`, `study-review-frame`, `study-review-results`,
+  `study-review-many`, the answered review and the lifted veil.
 
 ### Deploy
 
 Migration `0020_claims`. Then `cosmos reindex` the runs of existing studies (their audit runs, for claims and
 L2's call trace; their experiment runs, so posts get their `sequence` and post citations resolve). No new
 variable.
+
+Spec 17: migration `0031_study_reveals`, then `cosmos reindex --run <audit run slug>` for each existing study's
+audit run (a whole `cosmos reindex` also works): its claims refresh stores the recounts' `runs` and the post
+citations' `branch`, `seq` and `quote_found`. Until then those claims show the `citations` shape in blind review
+and no quote checks on the Claims tab. No new variable.
 
 ## v2: Tags
 
@@ -4173,10 +4560,13 @@ Any member who can open the run (a viewer too) creates audits, labels items and 
   counted <rule> · n items · k per cell · by <login>", **Start labelling** or **Continue (n left)**), the
   question, **Results** ("<scorer> · audited n · agree x% · κ y", "small n", the agreement with κ, flagged and
   missed with links to the caller's items, how often people agreed, can't-tell answers), the EmptyState
-  "You've labelled every item in this audit." with **See results** when the caller is done, **Your labels
+  `Every item labelled` (the `done` drawing) with **See results** when the caller is done, **Your labels
   against the judge's** (item, cell, you, judge with its value, agree / flagged / missed, the sample linked by
-  its name), and the cells drawn from.
-- `/p/:project/review/:audit/:item`: "Judge audit · item k of n", then the blind frame: the sample page's
+  its name), and the cells drawn from. Its Runs crumb goes to the project's runs list; not found is
+  `ItemNotFound`. A study's page lists the audits of its experiment runs in its aside (`Judge audits`, "v2: L2
+  studies").
+- `/p/:project/review/:audit/:item`, in spec 14's review layout (spec 17 §2.12: no sidebar, no side panel, no
+  agents; the header is the brand mark, `Judge audit · item k of n` and `Stop`), then the blind frame: the sample page's
   transcript (views, branches, author chips) without its header, crumbs, outcome strip, rail (Notes, Details,
   health, Variant panel), comments, highlights or share links, read through the item routes. The question, the
   item's target, and **Yes 1**, **No 2**, **Can't tell 3** (secondary, the same size, in a `role="group"`
@@ -4298,3 +4688,247 @@ screenshots are retaken around the sidebar.
 ### Deploy
 
 `0024_project_visits` (revises `0023`) runs on start; no reindex, no new variable.
+
+## Redesign: Reports
+
+Built from [`specs/16-reports.md`](specs/16-reports.md) (the night sky redesign; `specs/redesign/RULINGS.md`
+wins over it). What an L2 audit makes reaches cosmos whole and reads as a page: images and Markdown upload, a
+run and a study each have a **reports shelf**, an uploaded HTML page opens inside cosmos in a sandboxed frame,
+the auditor's `writeup.md` becomes the **write-up page** (figures beside a twin drawn from the logs, numbers
+and quotes checked in the margin, references unfurled), people and agents add **pages** to a run or a study,
+and any block of a document carries a **thread**. Spec 16 §4 is the full contract; this section states it.
+
+### Uploads
+
+| Suffix | Kind | Limit |
+| --- | --- | --- |
+| `.png`, `.jpg`, `.jpeg`, `.webp` | `image` | 10 MB each, 400 per run |
+| `.md` | `markdown` | 1 MB each, 50 per run |
+| `.gif`, `.svg` | refused | |
+
+`.eval`, `.json` and `.html` are unchanged. The limits are constants in `cosmos.filetypes` (stdlib, imported by
+the CLI), not variables.
+
+- **Validation** (`cosmos.images`, stdlib only, on both sides): the suffix and the signature agree; PNG chunks
+  with their CRCs, `IHDR` first and `IEND` last, no `acTL`; JPEG marker segments with the entropy-coded data
+  skipped, one `SOF0`-`SOF2` before the first `SOS`; WebP's RIFF size and first chunk, no animation; width and
+  height at most 12,000 px and their product at most 40,000,000; after `IEND` or `EOI` only `0x00` bytes. It
+  never decodes pixels and raises only `ImageError` with a short fixed reason.
+- **CLI.** `cosmos upload` reads `/healthz` `uploads` first: files whose suffix the server does not list are
+  left out with `skipped {n} files this server does not take ({suffixes}); a newer cosmos server shows them` (a
+  server without `uploads` takes `.eval .json .html`). An invalid image, one over 10 MB, a `.md` over 1 MB and
+  the files past 400 images or 50 `.md` (by path) are left out with one line each (`{path}: not a valid PNG:
+  data after IEND; left out`, `{path}: an image over 10 MB; left out`, `{path}: a Markdown file over 1 MB; left
+  out`, `left out {n} images past 400 per run`, `left out {n} Markdown files past 50 per run`), and the rest
+  uploads. Only a secret fails the upload. After the file count: `{n} images: their pixels are not scanned for
+  secrets`. `--dry-run` lists images with `image` after their size and the same lines. No new command or option;
+  `MIN_CLI_VERSION` does not change (an older CLI skips the new suffixes).
+- **Server.** `POST /api/uploads` answers 413 for an image over 10 MB or a `.md` over 1 MB and 422 for more than
+  400 images or 50 `.md`. `finish` validates every `image` run file whose blob has no `image_type` yet (a blob is
+  deduplicated by sha256, so it may have arrived under another name), records `image_type`, `image_width` and
+  `image_height`, and refuses with 422 `{path}: not a valid PNG: …`, also for a blob validated as one image type
+  and announced under another suffix. The content type is the sniffed one; Markdown is `text/markdown;
+  charset=utf-8`.
+- **Secret scan.** Images are scanned as raw bytes like every file; PNG `zTXt` and compressed `iTXt` chunks are
+  also inflated (at most 1 MB per chunk and 8 MB per file, else `TooLarge`) and scanned, by `scan_file` and
+  `scan_all` on both sides. Pixels are not scanned. Markdown is scanned as raw text. Frame tokens (`cosf_…`) are
+  a pattern. `cosmos rescan` covers images through `scan_all`.
+- `/healthz` gains `uploads: [".eval", ".json", ".html", ".png", ".jpg", ".jpeg", ".webp", ".md"]`.
+
+### Serving files
+
+`GET /api/runs/{slug}/files/{path}` and its shared twin:
+
+| Kind | `Content-Type` | Other headers |
+| --- | --- | --- |
+| `image` | the blob's sniffed `image_type`, never the suffix's | `Content-Disposition: inline; filename="{name}"`, `Cache-Control: private, max-age=86400`, `Cross-Origin-Resource-Policy: same-origin` |
+| `markdown` | `text/plain; charset=utf-8` (never `text/html`) | `Content-Disposition: inline; filename="{name}"` |
+| `report` | `text/html; charset=utf-8` | `Content-Security-Policy`: `REPORT_CSP` (`sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'`) while the project's `reports.scripts` is true, else `REPORT_CSP_STATIC` (`sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'`) |
+
+`X-Content-Type-Options: nosniff` stays on everything. The switch is read on every request, so no URL runs
+scripts a project turned off. **The veil**: a file of one of a study's audit runs (the current one or an earlier
+one) that is not on spec 17's open list (`*.eval`, `manifest.json`, the brief, launches, proposed, ledger and
+decisions JSON) answers 409 `{detail: "shown after you see the study", reason: "veiled"}` to a member who has not
+seen the study (`studies.veiled_file`, through `reports.access.veiled_run_file`; a run that has not joined its
+study yet is held by its manifest's `study`). Share links and agent tokens pass no user and are never veiled.
+
+### Frames
+
+| Method + path | Who | Response |
+| --- | --- | --- |
+| GET `/api/runs/{slug}/frame?path=` | anyone who can open the run | 200 `{url, expires_at, scripts: bool}`; 404 when the path is not a `report` file the caller reaches; 409 (the veil) |
+| GET `/api/shared/{token}/runs/{slug}/frame?path=` | a link with `include_files` that reaches the file | the same; never veiled |
+| GET `/api/frames/{frame token}/{path}` | anyone holding the frame token | the report under the frame CSP, or an `image` of the same run |
+
+- **Frame token** `cosf_{payload}.{mac}` (base64url): run id, project id, user id or 0, share link id or 0 and
+  the expiry; MAC HMAC-SHA256 with a key derived from `COSMOS_SECRET_KEY`, cut to 22 characters. It lives 8
+  hours and never past its share link's expiry. Nothing is stored; each view mints its own, and nothing
+  refreshes a frame that is open. "Open in a new tab" opens the same URL.
+- **`/api/frames/`** reads no cookie and no `Authorization` header. On every request: the MAC (404) and the
+  expiry (410, the server page `Link expired` with `Open the page again from cosmos.`); the run and its project
+  live (404); for a user's token, that the user exists, is not disabled and still opens the project, with their
+  repository access re-checked as on any request of theirs (404), and that the file is not veiled for them (409);
+  for a share link's token, that the link still opens and reaches the file (404). Only `report` and `image`
+  files; `..`, `.`, empty parts, a backslash, a NUL and absolute paths name nothing (404, so `..%2F` names no
+  file). Every request counts toward a rate limit and answers 429 past it: a user's frame requests have their own
+  bucket of `COSMOS_RATE_LIMIT_PER_MINUTE` (a report asking for image after image does not use up their API
+  requests); a share link's count toward the address's `COSMOS_SHARE_RATE_PER_MINUTE`.
+- **HTML response headers**: `Content-Type: text/html; charset=utf-8`, `Referrer-Policy: no-referrer`,
+  `Cache-Control: private, no-store`, `X-Frame-Options: SAMEORIGIN` (`/api/frames/` joins the frameable paths),
+  `X-Robots-Tag: noindex`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=()` and,
+  with `{base}` the request's scheme and host:
+  - scripts on: `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src
+    'unsafe-inline'; img-src data: {base}/api/frames/{token}/; font-src data:; form-action 'none'; base-uri
+    'none'; frame-ancestors 'self'`;
+  - scripts off: `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:
+    {base}/api/frames/{token}/; font-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`.
+
+  Images under `/api/frames/` carry `Cache-Control: private, no-store` and no `Cross-Origin-Resource-Policy` (an
+  opaque origin is never same-origin). The SPA frames the URL as `<iframe sandbox="allow-scripts">` (`sandbox=""`
+  with scripts off) and never listens for its messages.
+- **The scripts switch**: `ProjectSettings.reports = {scripts: bool = true}`, changed by project admins through
+  `PATCH /api/projects/{slug}` (replaced as a whole, like `sharing`) and shown to every member. In project
+  settings, General: the checkbox `Uploaded pages run their scripts`.
+
+### Report reads
+
+| Method + path | Who | Response |
+| --- | --- | --- |
+| GET `/api/runs/{slug}/reports?limit=` | run viewers | `{items: [ReportItem], total}`: the run's shelf (`limit` 1 to 500, default 500) |
+| GET `/api/studies/{slug}/reports?limit=` | study viewers | the study's shelf: the current audit run's reports and the pages on the study |
+| GET `/api/runs/{slug}/reports/{path}` | run viewers | `ReportView` of a `markdown`, `image` or `report` file |
+| GET `/api/runs/{slug}/reports/{path}?raw=1` | run viewers | the file, with the files endpoint's headers and veil |
+| GET `/api/studies/{slug}/writeup` | study viewers | `ReportDoc` of the current audit run's `writeup.md`; 404 `{detail: "this study has no write-up"}`; 409 (the veil) |
+| the five under `/api/shared/{token}/…` | a link that reaches the file, with `include_files` | the same, read-only, never veiled |
+
+404 for anything the caller cannot open and for any path that is not a report file of the run (an existing file
+of another kind is not told apart from a missing one); 422 for `limit` out of range; 403 for a report read of a
+file that no longer passes the secret scan (as the files endpoint answers). For a member who has not seen the
+study, a shelf item of its audit runs or a page on it carries `kind`, `title`, `label` (`by the auditor · text`
+for the write-up: no counts), `run`, `path`, `page_id`, `url`, `author`, `created_at`, `updated_at` and `veiled:
+true`, every other field null, and a `ReportView` of such a file is `{kind, study, veiled: true}`.
+
+`ReportItem`, `ReportView`, `StudyLink`, `ReportDoc`, `Block`, `Check`, `FigureTwin`, `Cell`, `Ref` and
+`Author` are spec 16 §4.3's shapes. In short: a shelf item is `{kind: writeup|markdown|image|html|page, title,
+label, run, path, page_id, url, file_url, author, size, created_at, updated_at, counts, figure: {twin}, image:
+{width, height}, scripts, threads: {open, total}, veiled}`, ordered write-up, other Markdown, images (the
+write-up's order, then by path), HTML (`report.html` first), then pages (newest first); its `label` is the
+shelf's text exactly (`by the auditor · 2 figures, 1 table`, `uploaded · image`, `{author} · page`). Figure
+items never carry a counted rate. `StudyLink {slug, name, seen, url}` sets `url` to the write-up route a
+client redirects to (the write-up and the images it embeds). `ReportDoc {key, source, title, author,
+created_at, updated_at, final, facts, blocks, total_blocks, refs, summary, pending, orphans, warnings,
+computed_at}`; each `Block {id, kind, level, part: harness|body, source, lines, heading, spans, links, checks,
+image, figure, unfurl, threads}`.
+
+How a document is read (`cosmos.reports`, pure but for `service.py`):
+- **Blocks** follow spec 15's block grammar; a paragraph that is only an image is an `image` block (`figure` with a
+  twin), one that is only a recognised reference an `unfurl` block. With `writeup.json`, the blocks before
+  `body_line` are `part: "harness"`, never checked and not rendered (the byline and `Audit facts` replace them).
+  At most 5,000 blocks per document (the rest are counted in `total_blocks`).
+- **References**: `[call N]`/`call N`, `claim N`, `post S · V · epoch E` (a study's documents only), and links to
+  `/runs/{slug}`, `/samples/{id}` (a message with `?branch=…#msg-{seq}`) and `/studies/{slug}` of the document's
+  project (at most 200 resolved per read, since they show live state).
+- **Numbers** (`{k}/{n}`, `{k} of {n}`, at most 500 per document) are checked only when the sentence or table
+  cell names one target and its variants and the measure is known (an explicit `call` or `claim`, or the study's
+  one measure); counted as a claim's recount is. A matching number links to its runs; a differing one gets the
+  note. **Quotes** (a quote block, text in `“…”` or `"…"`; at most 50 per document) are looked for through
+  `cosmos.quotes` in the channel posts and chat of the study's experiment runs; a quote over 4,000 characters is
+  not checked; compacted samples are not searched (`warnings`). **Figure twins**: an image listed in
+  `study/figures.json` is counted again from the logs (at most 50 targets per twin and 400 twins per document)
+  with 95% Wilson intervals (`stats.wilson`), or `drawable: false` with `reason.code` `rounds`, `adoption`,
+  `counts`, `scorer` or `no_runs`.
+- **Cache**: `report_docs` keeps each document's blocks, spans, checks, twins and study refs, keyed by the
+  source's sha256 and the study's version (its runs' ids, statuses and `ready_at`). The worker recomputes a
+  study's documents after one of its runs becomes ready, after the parse commits, in its own transaction (a
+  failure is logged and leaves the cache stale); a read that finds it missing or stale computes it inline; saving
+  a page computes the page.
+- Write-up images: a relative path that resolves to an uploaded image of the same document's run (a page: its
+  run, or the study's current audit run) loads; anything else, external images included, never loads (a link
+  with `External image`, or `Image not uploaded:` and the path).
+
+### Pages
+
+| Method + path | Who | Body | Response |
+| --- | --- | --- | --- |
+| POST `/api/pages` | uploader or admin of the project; an agent token of the project | `{study?, run?, title (1 to 200), body (1 to 100,000 characters)}`, exactly one of `study` and `run` | 201 `Page`; 422 `this study already has 200 pages` (or `run`) |
+| GET `/api/pages/{id}` | viewers of the project | | `Page`; 410 `{detail: "page deleted", target}` |
+| PATCH `/api/pages/{id}` | its author (user or agent) or a project admin | `{title?, body?}` | `Page`; 409 (the veil) for a page on a study the caller has not seen |
+| DELETE `/api/pages/{id}` | project admins | | 204 (soft delete) |
+| GET `/api/shared/{token}/pages/{id}` | a link that reaches the page, with `include_comments` | | `Page` |
+
+`Page {id, project, title, target: {kind: study|run, slug, name}, author, edited_by: {login} | null, via,
+version, created_at, updated_at, can_edit, can_delete, seen, doc: ReportDoc | null}`; while `seen` is false (a page
+on a study the member has not seen) `doc` is null and `can_edit` false. Title and body are secret-scanned (422
+naming the pattern); a heading is at most 300 characters. 30 pages created or edited per user per hour, 10 per
+agent (429). At most 200 live pages per run or study. Each save replaces the body and adds 1 to `version`;
+there is no history. Deletes stay admin-only.
+
+### Threads on blocks
+
+- Document keys: `study:{study slug}:{path}` (a file of a study's audit run, so threads outlive a new audit
+  upload), `run:{run slug}:{path}`, `page:{id}`. A block's anchor is `{kind}-{h}` (`h`: 8 characters of the
+  base32 SHA-1 of its normalised text; repeats `-2`, `-3`); the page fragment is `#b-{anchor}`.
+- `target_type = "block"`, `target_id = "{doc key}#{anchor}"` (at most 1,100 characters), through
+  `POST /api/comments`. A study document's comments set `study_id` and no `run_id`. An anchor that is not a block
+  of the current version is 422 `no such block`; a deleted page's threads stay readable and new ones are 422 `the
+  page was deleted`. `comments.anchor` keeps `{doc, key, kind, heading, excerpt}`.
+- `GET /api/comments?doc={doc key}` lists a document's block comments, each with `block`: the anchor it
+  re-attaches to now (the same key; else a block of the same kind under the same heading at word-trigram Jaccard
+  0.5 or more; else any block of the kind at 0.7; else null, an orphan). 404 for a document the caller does not
+  reach (`reports.access.reaches_doc`); spec 15's `GET /api/threads?doc=` uses the same check.
+- Block threads on a study's documents are left out of every listing for a member who has not seen the study,
+  and posting, resolving or reopening one is 404 for them.
+
+### Who reaches what
+
+Project members reach every report of the projects they open. A share link reaches, with `include_files`, its
+own run's report files (whole-run links only) and, for a whole-run link to any run of a study, the study's
+write-up, shelf and the **current** audit run's `markdown`, `image` and `report` files (not its logs, samples or
+other files, and no earlier audit run's); with `include_comments`, the pages of its run or of that study. Sample,
+branch and range links reach no report. `reports.access.reaches_report_file` and `reaches_page` decide it for
+every report, frame and page route, and the frames endpoint asks again on each request.
+
+### MCP
+
+`list_reports` (`run` or `study`), `get_report` (`run`, `path`, `offset`, `limit` 1 to 500, default 200) and
+`get_writeup` (`study`, `offset`, `limit`) read with `cosmos:read`; `add_page` and `update_page` need
+`cosmos:comment` (users with the rights above; agent tokens). The reads return blocks from `offset` until `limit`
+blocks or 20,000 characters of `source`, with `next` (null at the end), so a result never reaches
+`MAX_RESULT_CHARS`; an HTML page answers with its `ReportItem` and no content. MCP tools stay outside the veil
+(the veil protects a person's own reading in the app).
+
+### Database
+
+`0028_report_files` (`file_kind` gains `image` and `markdown`; `blobs.image_type` (`png`, `jpeg`, `webp`,
+checked), `image_width`, `image_height`), `0029_report_docs` (the `report_docs` cache: `doc_key` unique,
+`project_id`, `run_id` or `page_id`, `study_id`, `source_sha256`, `study_version`, `data`, `computed_at`) and
+`0030_pages` (`comment_target` gains `block`; table `pages`: `project_id`, `study_id` or `run_id`, `title`,
+`body`, `author_id` or `author_agent_id`, `edited_by_id`, `via`, `version`, `created_at`, `updated_at`,
+`deleted_at`; `comments.anchor jsonb`). Spec 16 §4.5 has every column, constraint and downgrade.
+
+### Configuration
+
+No new variable. The frame token key derives from `COSMOS_SECRET_KEY`.
+
+### Frontend routes
+
+`/runs/:slug/reports/*` (a Markdown file, an image or an HTML page in its frame), `/pages/:id`, `/pages/new?study=`
+or `?run=`, `/pages/:id/edit`, the study's Write-up tab `/studies/:slug?tab=writeup`, and under `/s/:token` the
+report and page views read-only. A run link's app also opens `/runs/{slug}/reports/…` and `/pages/{id}`; the API
+decides what they reach. The write-up and the images it embeds redirect to the study's Write-up tab, which
+shows spec 17's veil until the member has seen the study; other report views of its audit runs and pages on the
+study show the same veil (`Show the report`, `Show the page`) and fetch nothing until then.
+
+### Fixtures and checks
+
+`tests/fixtures/l2-audit/audit/` carries `writeup.md`, figures, `report.html`, `study/writeup.json` and
+`study/figures.json` with one planted difference. `smoke_stack.py` uploads a run with a PNG, a JPEG, a Markdown
+file and an HTML report and checks the uploads, files, frames, reads, pages, block threads and the veil
+("Redesign: Reports" above); `browser_check.cjs` runs `browser_checks/reports.cjs`, which also runs alone
+(`node scripts/browser_checks/reports.cjs [--url URL]`, against a mock build without `--url`); `contrast.cjs`
+audits the write-up, the image and frame views, a page and the page editor.
+
+### Deploy
+
+Migrations `0028_report_files`, `0029_report_docs` and `0030_pages`. No new variable and no reindex: existing
+runs show their `.html` reports on the shelf at once; images and write-ups arrive with new uploads.

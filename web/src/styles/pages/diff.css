@@ -182,35 +182,42 @@
   }
 }
 
-/* the compare page: with nothing to compare, the pickers, the recently viewed samples and the paste form */
+/* the compare page (docs/specs/18 2.5), in the Diff tab's language: with nothing to compare, the picker (its two
+   sides as plain groups, no fieldset box), the recently viewed samples and the paste form as a quiet disclosure;
+   with two sides, the sides as hairline cards, the kind switch and the agent as an unboxed row, the shared start
+   folded above a hairline split and the rows of components/DiffRows.tsx under sticky side heads */
 .compare-start {
   display: flex;
   flex-direction: column;
-  gap: var(--s-12);
+  gap: var(--s-16);
 }
 .compare-pick-intro {
-  margin: 0 0 var(--s-12);
+  margin: 0 0 var(--s-16);
 }
 .compare-pick-sides {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--s-12) var(--s-16);
+  gap: var(--s-16) var(--s-32);
 }
 .compare-pick-side {
   display: flex;
   flex-direction: column;
   min-width: 0;
   margin: 0;
-  padding: var(--s-12);
-  border: 1px solid var(--border);
-  border-radius: var(--r-6);
+  padding: 0;
+  border: 0;
 }
+/* the side's name: its letter and "Side A" over a hairline, as a group's head */
 .compare-pick-side legend {
   display: flex;
   align-items: center;
   gap: var(--s-6);
-  padding: 0 var(--s-4);
+  width: 100%;
+  margin: 0 0 var(--s-12);
+  padding: 0 0 var(--s-6);
+  border-bottom: 1px solid var(--border);
   font-size: var(--text-13);
+  line-height: var(--lh-13);
   font-weight: 600;
 }
 .compare-pick-side select {
@@ -220,7 +227,7 @@
 .compare-pick-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--s-8);
+  gap: var(--s-12);
   margin-top: var(--s-16);
 }
 /* fields side by side: the kit's 16 between stacked fields does not apply */
@@ -233,12 +240,18 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-8) var(--s-12);
-  margin-top: var(--s-12);
+  margin-top: var(--s-16);
+  padding-top: var(--s-12);
+  border-top: 1px solid var(--border);
 }
 .compare-recent-title {
   margin: 0 0 var(--s-8);
-  font-size: var(--text-14);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
   font-weight: 600;
+}
+.compare-recent > p {
+  margin: 0;
 }
 .compare-recent-list {
   margin: 0;
@@ -250,6 +263,7 @@
   grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--s-4) var(--s-12);
+  min-height: var(--h-row-dense);
   padding: var(--s-4) 0;
   border-top: 1px solid var(--border);
 }
@@ -263,8 +277,15 @@
   display: flex;
   gap: var(--s-4);
 }
+/* the paste form: a disclosure line under the cards, no box of its own */
+.side-block.compare-paste {
+  padding: 0 var(--s-2);
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
 .compare-paste > form {
-  padding-top: var(--s-8);
+  padding: var(--s-4) 0 0;
 }
 .compare-paste p {
   margin: 0;
@@ -287,25 +308,30 @@
 .compare-sides {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: var(--s-8);
-  margin-bottom: var(--s-12);
+  align-items: stretch;
+  gap: var(--s-12);
+  margin-bottom: var(--s-16);
 }
+/* a side: a hairline card at the panels' radius */
 .compare-side {
   min-width: 0;
-  padding: var(--s-12);
+  padding: var(--s-12) var(--s-16);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-6);
+  border-radius: var(--r-14);
 }
 .compare-side-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--s-8);
   min-width: 0;
 }
 .compare-title {
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+.compare-title .mono {
+  font-weight: 500;
 }
 .compare-label,
 .compare-side .diff-side-label {
@@ -318,11 +344,12 @@
   border-radius: var(--r-4);
   background: var(--surface-3);
   font-size: var(--text-11);
+  line-height: var(--lh-11);
   font-weight: 600;
   color: var(--fg-muted);
 }
 .compare-meta {
-  margin: var(--s-4) 0 var(--s-6);
+  margin: var(--s-4) 0 var(--s-8);
   overflow-wrap: anywhere;
 }
 .compare-branch {
@@ -331,19 +358,41 @@
   align-items: center;
   gap: var(--s-6) var(--s-8);
 }
+.compare-branch .field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+}
 .compare-side .sample-tags {
-  margin-top: var(--s-6);
+  margin-top: var(--s-8);
 }
 .compare-swap {
   align-self: center;
 }
-.compare-ops {
+/* the kind switch and the agent: a plain row, as the Diff tab's controls */
+.toolbar.compare-toolbar {
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+.compare-toolbar .field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+}
+/* the ops that shaped each side: a disclosure line, its cards under it in two columns */
+.side-block.compare-ops {
   margin-bottom: var(--s-12);
+  padding: 0 var(--s-2);
+  background: none;
+  border: 0;
+  border-radius: 0;
 }
 .compare-ops-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--s-12);
+  gap: var(--s-12) var(--s-24);
 }
 .compare-ops-side {
   display: flex;
@@ -351,30 +400,45 @@
   gap: var(--s-6);
   min-width: 0;
 }
+.compare-ops-side > .small {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+}
+/* where the two transcripts part: a label between two hairlines */
 .compare-split {
   display: flex;
   align-items: center;
   gap: var(--s-12);
   margin: var(--s-12) 0;
   color: var(--fg-muted);
-  font-size: var(--text-11);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 500;
 }
 .compare-split::before,
 .compare-split::after {
   content: "";
   flex: 1;
-  border-top: 1px dashed var(--border-strong);
+  border-top: 1px solid var(--border);
 }
 .diff-head .clip {
   min-width: 0;
+}
+/* the folded start opens under the side heads' hairline */
+.compare-page .diff-expand {
+  margin-top: var(--s-8);
 }
 @media (max-width: 720px) {
   .compare-sides,
   .compare-pick-sides {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .compare-pick-sides {
+    row-gap: var(--s-24);
+  }
+  .compare-side {
+    padding: var(--s-12);
   }
   .compare-recent-list li {
     grid-template-columns: minmax(0, 1fr) auto;

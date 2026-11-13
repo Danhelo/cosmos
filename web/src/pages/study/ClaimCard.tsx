@@ -1,9 +1,12 @@
 // The open claim on the study page's Claims tab (spec 17 §2.2): its words and kind line, three cells side by side
 // (the auditor, the recount, people), every citation, and the member's own answer. One card is open at a time;
-// its head button folds it back to its row. 1, 2 and 3 answer while focus is inside the card.
+// its head button folds it back to its row. 1, 2 and 3 answer while focus is inside the card. Once the member
+// has seen the study, `Comment on this claim` opens the claim's thread in the side panel.
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api, type Claim, type ClaimJudgement } from "../../api";
+import { openThread } from "../../components/threads/store";
+import { Button } from "../../components/ui";
 import { judgementForKey, judgementLabel, peopleLine } from "../../lib/claims";
 import { formatP } from "../../lib/results";
 import { AnswerButtons, CitationList, KindLine, VerdictBadge } from "./ClaimParts";
@@ -156,8 +159,9 @@ function inField(target: EventTarget): boolean {
   return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable);
 }
 
-/** The open claim. `share`: read-only (no answers, citations as text, no people). */
-export function ClaimCard({ claim, slug, share, onChange, onFold }: { claim: Claim; slug: string; share: boolean; onChange: (c: Claim) => void; onFold: () => void }) {
+/** The open claim. `share`: read-only (no answers, citations as text, no people). `comment`: offers the claim's
+ * thread (the member has seen the study, so the side panel is not held). */
+export function ClaimCard({ claim, slug, share, comment, onChange, onFold }: { claim: Claim; slug: string; share: boolean; comment: boolean; onChange: (c: Claim) => void; onFold: () => void }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const id = `claim-${claim.idx}`;
@@ -213,6 +217,11 @@ export function ClaimCard({ claim, slug, share, onChange, onFold }: { claim: Cla
             ) : null}
           </div>
         )}
+        {comment && !share ? (
+          <Button variant="ghost" size="sm" className="claim-comment" onClick={() => openThread({ target_type: "claim", target_id: `${slug}:${claim.idx}`, compose: true })}>
+            Comment on this claim
+          </Button>
+        ) : null}
       </div>
     </article>
   );

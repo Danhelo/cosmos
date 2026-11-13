@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session, joinedload
 from cosmos import visits
 from cosmos.agents.service import activity
 from cosmos.api.deps import AuthContext, CallerDep, DbSession, SettingsDep, current_auth
-from cosmos.api.runs import page_runs, run_summaries
+from cosmos.api.runs import held_health, page_runs, run_summaries, withheld_warnings
 from cosmos.api.uploads import stalled_uploads
 from cosmos.auth import utcnow
 from cosmos.models import Agent, Claim, ClaimReview, Highlight, ProjectMember, ProjectRepo, Run, Sample, Study
@@ -189,7 +189,7 @@ def get_home(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDep)
         "study": home_study(db, user_id, study, since) if study is not None else None,
         "runs": [
             {**summary, "new": since is not None and run.created_at > since}
-            for run, summary in zip(runs, run_summaries(db, runs, settings), strict=True)
+            for run, summary in zip(runs, run_summaries(db, runs, settings, caller), strict=True)
         ],
         "runs_total": total,
         "project": {
@@ -218,6 +218,7 @@ def get_shell(slug: str, caller: CallerDep, db: DbSession) -> dict:
         .order_by(Run.created_at.desc(), Run.id.desc())
         .limit(PINNED)
     ).all()
+    held = withheld_warnings(db, caller, pinned)
     return {
         "counts": {
             "studies": _count(db, Study.id, Study.project_id == project.id),
@@ -238,7 +239,9 @@ def get_shell(slug: str, caller: CallerDep, db: DbSession) -> dict:
                 "slug": run.slug,
                 "name": run.name,
                 "status": run.status,
-                "level": (run.health or {}).get("level") if run.status == "ready" else None,
+                "level": held_health(run.health, held.get(run.id, [])).get("level")
+                if run.status == "ready"
+                else None,
             }
             for run in pinned
         ],

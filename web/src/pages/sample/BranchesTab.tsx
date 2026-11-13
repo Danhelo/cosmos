@@ -259,7 +259,7 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
                     ) : null}
                   </td>
                   <td className="branch-cell-status">
-                    <BranchStatusBadge status={b.status} />
+                    <BranchStatusBadge status={b.status} adopted />
                     {b.reason ? <div className="muted small">{b.reason}</div> : null}
                   </td>
                   <td className="mono small nowrap hide-sm">{b.parent ?? "–"}</td>

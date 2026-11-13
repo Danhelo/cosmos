@@ -991,8 +991,20 @@ a.branch-node-link:hover {
   min-width: 0;
   color: var(--fg-muted);
 }
-.event-rev {
+/* where and revision wrap together: on a narrow card they drop to their own line first */
+.event-at {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s-8);
   margin-left: auto;
+  white-space: nowrap;
+}
+.event-where {
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.event-rev {
   color: var(--fg-muted);
 }
 .event-text {
@@ -1059,20 +1071,24 @@ a.branch-node-link:hover {
   margin: var(--s-4) 0 var(--s-2);
   color: var(--fg-2);
 }
-/* a card where an op stands alone (Diff, Timeline, Compare transcripts, a message's provenance): a light box */
+/* a card where an op stands alone (Diff, Timeline, Compare transcripts, a message's provenance): a hairline card
+   with the event row's radius (dashed edges are the veil's and drop targets') */
 .event-compact {
   display: block;
   max-width: none;
   padding: var(--s-6) var(--s-12) var(--s-8);
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--r-6);
-  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-14);
+  background: var(--surface);
 }
 .event-op.event-compact.outcome-rejected {
   border-color: color-mix(in srgb, var(--op-rejected) 55%, transparent);
 }
 .msg-prov-body .event {
   padding: var(--s-4) 0;
+}
+.msg-prov-body .event-compact {
+  padding: var(--s-6) var(--s-12) var(--s-8);
 }
 /* quiet wakes: one muted 30px row in the text column */
 .event-quiet {

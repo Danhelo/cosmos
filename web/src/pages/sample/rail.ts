@@ -1,6 +1,6 @@
 // The sample page's side rail (Notes | Details), kept where there is no side panel (a share link): the header's
 // outcome strip asks the Transcript tab to show a rail tab (and an element in it); on phones the rail is a sheet,
-// so asking opens it. Only the sample page provides it: a transcript without it is shown elsewhere.
+// so asking opens it. The sample page provides it; elsewhere asking does nothing.
 import { createContext, useContext } from "react";
 
 export type RailTab = "notes" | "details";
@@ -21,7 +21,7 @@ export interface Rail {
 }
 
 /** The context's value outside the sample page (a study's Transcript tab, a blind frame). */
-export const NO_RAIL: Rail = { request: null, show: () => undefined, done: () => undefined };
+const NO_RAIL: Rail = { request: null, show: () => undefined, done: () => undefined };
 
 export const RailContext = createContext<Rail>(NO_RAIL);
 

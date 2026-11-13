@@ -184,6 +184,20 @@ mention shows "Waking …" and tool calls as progress, the reply is posted as th
 | Hosted, OpenAI and OpenRouter | the same with those keys | `max_completion_tokens` (OpenAI) and `max_tokens` (OpenRouter) accepted | not yet |
 | Webhook | an `external` agent with a webhook URL | the receiver verifies `X-Cosmos-Signature` with the secret shown once | not yet |
 
+Spec 15 adds the header `X-Cosmos-Mention: <mention id>` to the cosmos MCP server in each CLI's config, so
+cosmos records the agent's reads as steps of the mention it answers. Whether a CLI sends a configured header
+depends on its version; without it, cosmos still records the calls when the agent has exactly one open mention
+(the bridge answers one at a time unless `--concurrency` is raised). Check by hand that the mention's trace
+lists the reads ("Get a run", "Read messages") and put the date in the last column.
+
+| CLI | Where the bridge writes the header | Last checked |
+| --- | --- | --- |
+| Claude Code | `headers` beside `Authorization` in the `mcpServers` config (`--mcp-config`) | not yet |
+| Codex CLI | `http_headers = { "X-Cosmos-Mention" = "<id>" }` in `[mcp_servers.cosmos]` of the temporary `config.toml` | not yet |
+| Gemini CLI | `headers` of the `cosmos` server in its system settings | not yet |
+| ACP agents | `session/new` `mcpServers[].headers` | the tests' fake ACP agent receives it (`agent_bridge_check.py`, 2026-11-12); real agents not yet |
+| `--exec` | none: the command gets `COSMOS_MCP_URL` and the mention's `id` on stdin, and sends the header itself | `agent_bridge_check.py`, 2026-11-12 |
+
 Merged into v2 afterwards: the migration became `0016_agents` (after `0015_job_retry_after`, and it adds the
 `highlights.author_agent_id` foreign key); mentions of people and agents' answers reach people through spec
 08's notifications (one mention parser, `cosmos.agents.mentions`; `told` keeps anyone from hearing of one
@@ -230,6 +244,40 @@ secret-looking error line printed it and left the mention `working` (it now send
 integrated stack passed again afterwards: `smoke_stack.py` 2033 checks (an admin's disable that its owner
 cannot undo among them), `browser_check.cjs` 325 page loads, `agent_bridge_check.py` 40 and the agents check
 133 (the webhook retried after a 500 as a queued job), and every other extra check.
+
+## v2: Threads, traces, Ask and the live stream
+
+[`docs/specs/15-threads-agents.md`](specs/15-threads-agents.md), checked on 2026-11-12 (contract in SPEC.md,
+"v2: Threads, traces, Ask and the live stream"). A throwaway Postgres 16 cluster, `cosmos migrate` (to 0031),
+`cosmos serve` and `cosmos worker` on the host with `COSMOS_DEV_LOGIN=true`, the fixtures uploaded by
+`smoke_stack.py`.
+
+New checks. `smoke_stack.py` (`check_threads`) posts a run thread and lists it in each scope (`run`, `sample`,
+the target, the paged project scope; no scope or two is 400, another project's caller gets 404), resolves it
+(`ThreadState` and its marks; idempotent; the open list leaves it out), reopens it by a new comment (the mark
+names the comment) and by `reopen`; refuses an `ask` target on `POST /api/comments`; then plays a bridge agent:
+`whoami` lists the features `steps`, `stop` and `asks`, a batch of steps (the mention becomes `working`, the
+running step is its step, a retried batch adds nothing, a secret-looking label is 422 naming the step and not
+the match, a bad key, a `read` kind or an empty label is 422), `GET /api/mentions/{id}/steps` in `idx` order
+(404 for an outsider), ask again while open (409), stop by who asked (the running step stops; the runner's
+next post is 409 with `status: "stopped"`), ask again (`again_of`), a reply with `usage` (the answer's `turn`),
+the new fields of `Agent` and mention rows; an ask (private comment and mention; listed for its asker only; 404
+for a second member, a site admin and an outsider; a follow-up while the agent works is 409; an off-app URL, an
+unknown agent, an unreachable context and a NUL refused), moved into a sample thread (then not deletable), and
+a project ask deleted; the live stream (`GET /api/live/thread/run:<slug>` holds the comment events, nothing after
+the head, `limit` above 500 is 422, an unregistered kind and an outsider 404, an ask's stream 404 for anyone but
+its asker; `GET /api/live` says `hello`, 400 without a scope, 404 for a scope the caller cannot open, and refuses
+an agent token). The share links block checks that `GET /api/shared/{token}/comments` sends one `threads` entry
+per target. `agent_bridge_check.py` adds the `--exec` answer's steps (the bridge's note "Waking …", a
+`{"step": …}` line, stderr lines as notes, and cosmos's read of the run for the `get_run` call the command made
+with `X-Cosmos-Mention`), the header in the ACP agent's `session/new`, and a listening bridge whose mention a
+person stops (it prints "mention <id>: stopped by <login> in <n> s"; the mention stays stopped with no reply).
+
+| Step | Result |
+| --- | --- |
+| `smoke_stack.py`, spec 15's checks (`check_threads` and the share links block, run alone) | **147 checks, 0 failed** |
+| `smoke_stack.py`, whole | stops in the studies checks before reaching spec 15's (spec 17's veil changed the claim shapes; spec 17's checks package updates them) |
+| `agent_bridge_check.py` | **48 checks, 0 failed** |
 
 ## v2: MCP server
 
@@ -1151,6 +1199,38 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   cosmos does not limit what a bridge's CLI does on its owner's machine beyond the tools and sandbox flags it
   passes (Claude Code: cosmos's tools only; Codex: a read-only sandbox; Gemini CLI: no shell tool; ACP: edit,
   delete, move, execute and fetch permissions refused).
+- Threads and agent steps (v2, spec 15): deleting an ask while its mention is open sends the runner no `stop`
+  event; the runner learns of it from the 404 on its next post (step, progress or reply) and stops then.
+- Agent steps (v2, spec 15): an ACP agent's tool step is labelled with the tool call's `title` as the agent
+  wrote it (scanned, cut to 200 characters), so its wording is the agent's, not cosmos's.
+- Agent steps (v2, spec 15): the bridge's stream readers for Claude Code (`stream-json`), Codex (`--json`) and
+  Gemini CLI (`stream-json`) are tested against hand-written event fixtures that follow each CLI's documented
+  format, not against recorded output of the real CLIs (see "Real agent CLIs" above).
+
+- Study review (v2, spec 17): `blind` means "had not seen the study before this answer", not "saw nothing".
+  Before answering, without recording a reveal, a member can read the raw record: the raw counts of a count
+  claim (and whether a claim shows dots or citations, which says whether cosmos could count it), the Brief,
+  Search, Ledger and Transcript tabs, the audit run's own page (but its Findings block) and file names, its
+  `.eval` log and sample page (L2's `request_review` call holds its draft claims and the checker's reading of
+  them, `end_audit` the final claims and the conclusions), and the experiment runs and their samples. MCP tools
+  are never veiled, so a member who asks an agent reads the verdicts with no reveal recorded, and a member who
+  opens a share link of a study's run reads them too (a share link is never veiled). These are accepted (spec 17
+  §7.2, decision 11).
+- Study review (v2): the checks do not cover the Write-up tab's veil and Home's two doors in a browser (the
+  l2-audit fixture has no write-up; Home is spec 14's), the review layout's palette state, an agent
+  connection's `seen: true` over MCP (pytest only), or the review queue's caps (200 quote cards and 4,000,000
+  characters searched per queue; quotes up to 4,000 characters in posts up to 100,000 and 100,000,000 characters
+  per claims refresh) and the 404 and 400 answers to a NUL character, which only pytest exercises. A share link's
+  `POST …/studies/{slug}/reveal` answers 405, not 404 (no route takes a POST there).
+- Reports (spec 16): the pixels of uploaded images are not scanned for secrets (their bytes and PNG metadata
+  text are); a key visible in a screenshot is uploaded. The CLI says so on every upload with images.
+- Reports (spec 16): a sandboxed report can still navigate its own frame to another site, and CSP has no
+  directive that stops it. What it could carry out is what it can read: its own content, its run's images and
+  its frame URL.
+- Reports (spec 16): a frame URL opens its report and that run's images for 8 hours to whoever holds it (the
+  owner's ruling: "Open in a new tab" keeps it), and only while its minting user still opens the project or its
+  share link still opens. Frame responses send `Referrer-Policy: no-referrer`, and access logs blank the token.
+- Reports (spec 16): MCP report tools are outside the veil, as spec 17's other MCP tools are.
 
 ## How to repeat
 

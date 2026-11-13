@@ -121,8 +121,8 @@ export function ConsentPage() {
         <EmptyState
           variant="page"
           heading="h1"
-          icon="link"
-          title={refused === "expired" ? "This request expired." : "This request is not valid."}
+          drawing="away"
+          title={refused === "expired" ? "This request expired" : "This request is not valid"}
           action={
             <ButtonLink to="/settings/agents/connect" size="sm">
               How to connect an app
@@ -140,8 +140,8 @@ export function ConsentPage() {
         <EmptyState
           variant="page"
           heading="h1"
-          icon="link"
-          title="Nothing to approve here."
+          drawing="clear"
+          title="Nothing to approve"
           action={
             <ButtonLink to="/settings/agents/connect" size="sm">
               How to connect an app
