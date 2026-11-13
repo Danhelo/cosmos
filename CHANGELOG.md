@@ -290,13 +290,13 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `docker compose run web github-sync` tried to run a program of that name.
 - **UI refresh** of the web app (SPEC.md, "v2: UI refresh", and the frontend part of each feature's section;
   [`docs/ui.md`](docs/ui.md) for the tokens and the kit):
-  - **Look.** One meaning per colour: the accent (starlight in dark, ink navy in light) for the primary action
-    and the selection, a blue for links; green, amber and red for status only; aurora teal only for what
-    is live; neutral outlines for metadata; violet and amber edges only for authorship (the @-mention bots are
-    neutral, so violet means the auditor); a tag's hue only on that tag. Raised surfaces and one scrim behind
-    every dialog, AA contrast for text, field edges and status graphics in both themes, a fixed type scale, and
-    every font served by cosmos itself (no font or stylesheet from another host). The brand mark is a ring with
-    a star, also in the favicon and on the welcome page.
+  - **Look.** One meaning per colour: the accent (starlight in dark, ink navy in light) for the primary
+    action and the selection, a blue for links; green, amber and red for status only; aurora teal only for
+    project agents and what is live; neutral outlines for metadata; violet and amber edges only for authorship
+    (violet means the auditor); a tag's hue only on that tag. Raised surfaces and one scrim behind every
+    dialog, AA contrast for text, field edges and status graphics in both themes, a fixed type scale, and
+    every font served by cosmos itself (no font or stylesheet from another host). The brand mark is a ring
+    with a star, also in the favicon and on the welcome page.
   - **Kit** (`web/src/components/ui/`, shown at `/dev/kit` in dev and mock builds): one disabled look for every
     button, field and checkbox, danger and danger-ghost buttons, 40px touch targets on phones (32px for small
     controls), stacked fields, tables with a row floor and stacked rows on phones, page headers with at most
@@ -308,31 +308,29 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   - **Shell.** A site admin's bell and avatar show what waits. Account settings, site admin (with new
     **Users** and **Server** sections; `/setup` sends a signed-in site admin to Server once the server is
     claimed) and project settings (sections in groups) have a section nav; the consent page, project requests
-    and the welcome page a focused layout. Every page has a header with crumbs, and page titles and signed-in link previews name the
-    page, then where it sits (`Members · Settings · default · cosmos`). A missing project, run, sample or page
-    is a calm page with a way back.
+    and the welcome page a focused layout. Every page has a header with crumbs, and page titles and signed-in
+    link previews name the page, then where it sits (`Members · Settings · default · cosmos`). A missing
+    project, run, sample or page is a calm page with a way back.
   - **Lists and runs.** The runs list has one filter bar (health chips with counts, More filters, the active
     filters as chips) and a pull request rail; the run page has Share and ⋯ (Compare two samples…, Reproduce…,
-    the upload manifest, files, search), the pin beside the title, and Samples, Results, Interventions and Files
-    tabs; the run
-    grid can colour its samples by health, by score (a bare check or cross for a pass or a fail, else the
-    value) or by ops ("Colour by", kept in `?colour=`). Compare runs links each changed cell and regression to
-    the samples on both sides and to Compare transcripts. Interventions and search get facet rails with saved
-    searches; search folds identical hits, names each hit's run and looks at the agents and the auditor by
-    default; the inbox is in sections by kind, with each run's name and PR.
-  - **Reading.** The sample page's header steps to the sample before and after it in the grid, with Share and
-    ⋯ (Compare with…, Reproduce…, Copy link); an outcome strip gives the health and flags, the scores, the
+    the upload manifest, files, search), the pin beside the title, and Samples, Results, Interventions and
+    Files tabs; the run grid can colour its samples by health, by score (a bare check or cross for a pass or a
+    fail, else the value) or by ops ("Colour by", kept in `?colour=`). Compare runs links each changed cell
+    and regression to the samples on both sides and to Compare transcripts. Interventions and search get facet
+    rails with saved searches; search folds identical hits, names each hit's run and looks at the agents and
+    the auditor by default; the inbox is in sections by kind, with each run's name and PR.
+  - **Reading.** The sample page's header steps to the sample before and after it in the grid, with Share
+    and ⋯ (Compare with…, Reproduce…, Copy link); an outcome strip gives the health and flags, the scores, the
     answer (linked to its message), the ops and the limit; on a share link Notes and Details sit in a rail
     beside the transcript, or in one sheet on smaller screens, and the first message is on a phone's first
-    screen. The
-    toolbar has a View control (Channel posts | Model chat | One agent; "All (chat)" is now Model chat) and
-    agent chips; each agent of a multi-agent sample has a hue and an initial; the auditor's ops and seat turns
-    fold into a provenance row on the message they wrote, and long prompts fold to two lines. A selected range
-    has Comment, Highlight and Share…; new keys Shift+J/K, Esc, y, s, 1–5 and Shift+E; a triage bar for
-    `?queue=health:<level>` (the run's Health panel links there). The timeline says where each wake was and
-    folds quiet ones; the branch table has Diff with parent; Compare with… puts the scenario's other conditions
-    first; Compare transcripts picks each side by run, cell and epoch, or from the samples viewed lately in this
-    browser; highlights are neutral cards with Open in transcript on the range.
+    screen. The toolbar has a View control (Channel posts | Model chat | One agent; "All (chat)" is now Model
+    chat) and agent chips; each agent of a multi-agent sample has a hue and an initial; the auditor's ops and
+    seat turns fold into a provenance row on the message they wrote, and long prompts fold to two lines. A
+    selected range has Comment, Highlight and Share…; new keys Shift+J/K, Esc, y, s, 1–5 and Shift+E; a triage
+    bar for `?queue=health:<level>` (the run's Health panel links there). The timeline says where each wake
+    was and folds quiet ones; the branch table has Diff with parent; Compare with… puts the scenario's other
+    conditions first; Compare transcripts picks each side by run, cell and epoch, or from the samples viewed
+    lately in this browser; highlights are neutral cards with Open in transcript on the range.
   - **Settings, site admin and account** ask before anything that removes, revokes or deletes and say what they
     did in a toast, keep a save bar in view while a form has changes, and name a share link's sample by
     scenario, condition and epoch; a new API token shows once with how to use it on a laptop and in CI.
