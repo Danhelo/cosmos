@@ -269,7 +269,7 @@ def test_frame_requests_are_rate_limited(
 ):
     """A frame URL is not a way around the limits: its requests count toward a limit of the minting user's,
     apart from their own requests (a report asks for as many images as it likes), or, through a share link,
-    toward the address's shared requests."""
+    toward the address's frames, apart from its shared requests."""
     url = mint(viewer_client, slug)["url"]
     on = admin_client.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
     assert on.status_code == 200
@@ -280,6 +280,7 @@ def test_frame_requests_are_rate_limited(
     vera = bearer(make_token(db.scalar(select(User).where(User.login == "vera"))))
 
     limited = make_app(settings.model_copy(update={"rate_limit_per_minute": 2, "share_rate_per_minute": 2}))
+    limited.state.share_frame_limiter.per_minute = 2
     with TestClient(limited) as one, TestClient(limited, client=("203.0.113.7", 1)) as two:
         assert [one.get(url).status_code for _ in range(2)] == [200, 200]
         over = one.get(f"{folder(url)}/figures/a.png")
@@ -290,8 +291,31 @@ def test_frame_requests_are_rate_limited(
         assert [one.get(shared_url).status_code for _ in range(2)] == [200, 200]
         over = one.get(shared_url)
         assert over.status_code == 429 and int(over.headers["retry-after"]) >= 1
-        assert one.get(f"/api/shared/{link['token']}").status_code == 429  # one count for the address
+        assert one.get(f"/api/shared/{link['token']}").status_code == 200  # a bucket of its own
         assert two.get(shared_url).status_code == 200
+
+
+def test_a_shared_report_with_many_images_loads(
+    uploader_client: TestClient, admin_client: TestClient, settings: Settings, make_app
+):
+    """A report's images through a share link count toward a bucket sized for a run's images, so a report
+    with more images than the address's shared requests still loads, and the page's own calls still answer."""
+    count = 130
+    images_html = "".join(f"<img src='figures/{i}.png'>" for i in range(count))
+    files = {"report.html": f"<!doctype html><title>r</title>{images_html}".encode()}
+    files |= {f"figures/{i}.png": PNG for i in range(count)}
+    slug = send(uploader_client, files)
+    on = admin_client.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
+    assert on.status_code == 200
+    link = uploader_client.post(
+        "/api/share-links", json={"target_type": "run", "target_id": slug, "include_files": True}
+    ).json()
+    app = make_app(settings.model_copy(update={"share_rate_per_minute": 120}))
+    with TestClient(app) as one:
+        url = mint(one, slug, prefix=f"/api/shared/{link['token']}")["url"]
+        assert one.get(url).status_code == 200
+        assert {one.get(f"{folder(url)}/figures/{i}.png").status_code for i in range(count)} == {200}
+        assert one.get(f"/api/shared/{link['token']}").status_code == 200
 
 
 def test_share_link_frames(

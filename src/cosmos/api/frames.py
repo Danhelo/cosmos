@@ -13,6 +13,7 @@ both here and when minting (`reports.access.veiled_run_file`); a share link is n
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import Annotated
@@ -23,10 +24,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from cosmos import page_style
+from cosmos import filetypes, page_style
 from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
 from cosmos.api.runs import file_response
-from cosmos.api.shared import SharedLink, limit_rate
+from cosmos.api.shared import SharedLink, client_ip
 from cosmos.auth import count_request, ensure_access
 from cosmos.config import Settings
 from cosmos.models import Blob, Run, RunFile, ShareLink, User
@@ -42,6 +43,9 @@ shared_router = APIRouter(prefix="/api/shared/{token}", tags=["frames"])
 FRAME_KINDS = ("report", "image")
 """What the frames endpoint serves: the report itself and its run's images."""
 NOT_FOUND = "not found"
+SHARE_FRAMES_PER_MINUTE = 2 * (filetypes.MAX_IMAGES + 1)
+"""The least a share-link address may load through frames in a minute (its own bucket, apart from its shared
+requests): a report and every image a run may hold, twice."""
 FramePath = Annotated[str, Query(min_length=1, max_length=1024)]
 
 FRAME_CSP = (
@@ -124,7 +128,8 @@ def _token_caller(
 
     The request counts as theirs (429 over the limit): toward a rate limit of the user's frames, apart from
     their own requests, which a report asking for image after image must not use up; or, through a share
-    link, toward the address's shared requests (`COSMOS_SHARE_RATE_PER_MINUTE`)."""
+    link, toward the address's frames, apart from its shared requests (`COSMOS_SHARE_RATE_PER_MINUTE`), for
+    the same reason (`SHARE_FRAMES_PER_MINUTE`, or that limit when it is higher)."""
     if frame.user_id is not None:
         user = db.get(User, frame.user_id)
         if user is None or user.disabled:
@@ -138,11 +143,22 @@ def _token_caller(
             return None
         return load_caller(db, settings, user)
     if frame.link_id is not None:
-        limit_rate(request)
+        _limit_link_frames(request)
         link = db.get(ShareLink, frame.link_id)
         opened = open_row(db, settings, link) if link is not None else None
         return opened.caller if opened is not None else None
     return None
+
+
+def _limit_link_frames(request: Request) -> None:
+    """429 once this address has loaded its bucket's worth of share-link frames in a minute."""
+    wait = request.app.state.share_frame_limiter.hit(client_ip(request))
+    if wait is not None:
+        raise HTTPException(
+            429,
+            "too many requests through share links; try again in a minute",
+            headers={"Retry-After": str(max(1, math.ceil(wait)))},
+        )
 
 
 def _safe(path: str) -> bool:
