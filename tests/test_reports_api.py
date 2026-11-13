@@ -279,6 +279,11 @@ def test_a_file_a_rescan_found_a_secret_in_is_not_read_as_a_document(
         slug = upload_run(uploader_client, folder)
     before = ok(uploader_client, f"/api/runs/{slug}/reports/notes.md")
     assert key in str(before) and db.scalar(select(ReportDoc.id).where(ReportDoc.run_id.is_not(None)))
+    block = next(b for b in before["doc"]["blocks"] if key in str(b))
+    on = {"target_type": "block", "target_id": f"{before['doc']['key']}#{block['id']}", "body": "this one"}
+    assert uploader_client.post("/api/comments", json=on).status_code == 201
+    listed = ok(uploader_client, "/api/threads", run=slug)
+    assert "0" * 32 in listed["items"][0]["anchor"]["excerpt"]  # the excerpt is the block's plain text
     [report] = rescan(settings).reports
     assert list(report.files) == ["notes.md"]
     db.expire_all()  # the rescan drops what was computed from the file before anything reads it again
@@ -294,6 +299,13 @@ def test_a_file_a_rescan_found_a_secret_in_is_not_read_as_a_document(
     assert ok(uploader_client, f"/api/runs/{slug}/reports/clean.md")["doc"]["title"] == "Clean"
     db.expire_all()
     assert key not in str(list(db.scalars(select(ReportDoc.data))))
+    # the block thread stays, by its key, with nothing of the file in its anchor
+    for scope in ({"run": slug}, {"project": "default"}):
+        listed = uploader_client.get("/api/threads", params=scope)
+        assert listed.status_code == 200 and "0" * 32 not in listed.text and "Notes" not in listed.text, scope
+        [item] = listed.json()["items"]
+        assert item["anchor"]["excerpt"] == "" and item["anchor"]["heading"] is None
+        assert item["anchor"]["key"] == block["id"]
 
 
 def share(uploader_client, admin_client, slug: str, **body) -> str:

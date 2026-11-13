@@ -68,7 +68,7 @@ from cosmos.reports.access import (
 )
 from cosmos.reports.blocks import Block, heading_text, split
 from cosmos.reports.refs import name
-from cosmos.reports.threads import MAX_TITLE, in_doc
+from cosmos.reports.threads import MAX_TITLE, blank_anchors, in_doc
 from cosmos.scan import TooLarge, scan_file
 from cosmos.storage import BlobStore
 from cosmos.studies import current_audit, has_seen
@@ -180,7 +180,7 @@ class Refused(Exception):
 def _read(db: Session, store: BlobStore, path: str, blob: Blob | None) -> str:
     """The file's text. A blob without `scanned_at` (stored before every file was scanned, or hit by a later
     `cosmos rescan`) is scanned once first; with a secret it is `Refused`, and what was computed from it
-    before is dropped from `report_docs`."""
+    before is dropped from `report_docs` and from the anchors of its block threads."""
     if blob is None or blob.storage_key is None:
         return ""
     if blob.scanned_at is None:
@@ -190,6 +190,7 @@ def _read(db: Session, store: BlobStore, path: str, blob: Blob | None) -> str:
             except TooLarge as exc:
                 raise Refused(f"{path}: its {exc}; not served") from None
         if hit is not None:
+            blank_anchors(db, [blob.sha256])
             db.execute(delete(ReportDoc).where(ReportDoc.source_sha256 == blob.sha256))
             db.commit()
             raise Refused(f"{path}: contains a secret matching {hit.describe()}; not served")

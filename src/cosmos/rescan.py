@@ -9,7 +9,8 @@ that hit, never the matched text.
 
 A blob that hits loses its `scanned_at`, so the server scans it again, and refuses it, before it serves the file,
 reuses it for another upload or parses it; what the report views computed from it (`report_docs`: a Markdown
-file's blocks) is dropped with it, so no part of it is served from there. With `quarantine`, each run with a hit
+file's blocks) is dropped with it, and the heading and excerpt block threads keep of it are blanked, so no part
+of it is served from there. With `quarantine`, each run with a hit
 is soft-deleted as a project admin's delete does (`DELETE /api/runs/{slug}`): hidden from every page, search,
 share link and MCP tool, its share links revoked. A project admin restores it (`POST /api/runs/{slug}/restore`) once its owner has decided;
 otherwise `cosmos compact` purges it 30 days later. cosmos keeps no audit trail of runs, so the command's output
@@ -45,6 +46,7 @@ from cosmos.models import (
     RunFile,
     Sample,
 )
+from cosmos.reports.threads import blank_anchors
 from cosmos.scan import Hit, labels_in, scan_all
 from cosmos.sharing import revoke_run_links
 from cosmos.storage import BlobStore, make_blob_store
@@ -244,6 +246,7 @@ class _Rescan:
                     .values(scanned_at=None)
                     .execution_options(synchronize_session=False)
                 )
+                blank_anchors(db, hits)
                 db.execute(
                     delete(ReportDoc)
                     .where(ReportDoc.source_sha256.in_(hits))
