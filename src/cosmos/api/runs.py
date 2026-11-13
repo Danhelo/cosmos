@@ -113,12 +113,8 @@ def withheld_warnings(db: Session, caller: Caller, runs: Sequence[Run]) -> dict[
         return {}
     studies = db.scalars(select(Study).where(Study.id.in_(wanted)))
     unseen = {study.id for study in studies if not has_seen(db, user_id, study)}
-    held: dict[int, list[str]] = {}
-    for run in audits:
-        if run.study_id in unseen and rows[run.id]:
-            veiled = set(rows[run.id])
-            held[run.id] = [w for w in (run.summary or {}).get("warnings", []) if w in veiled]
-    return {run_id: warnings for run_id, warnings in held.items() if warnings}
+    # every claim row warning, not only those among the warnings the summary keeps: the counts take them all
+    return {run.id: rows[run.id] for run in audits if run.study_id in unseen and rows[run.id]}
 
 
 def held_health(health: dict | None, withheld: Sequence[str]) -> dict:
@@ -445,7 +441,8 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
     # the counts hold only what is sent: a warning held back is in neither
     shown = run_summaries(db, [run], settings, caller)[0]
     withheld = withheld_warnings(db, caller, [run]).get(run.id, [])
-    warnings = [w for w in summary.get("warnings", []) if w not in withheld]
+    held_back = set(withheld)
+    warnings = [w for w in summary.get("warnings", []) if w not in held_back]
     if health is not None and withheld:
         health = held_health(health, withheld)
     detail = {

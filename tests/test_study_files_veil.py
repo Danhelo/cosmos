@@ -399,3 +399,79 @@ def test_every_count_and_level_leaves_out_the_held_back_warnings(
     made = uploader_client.post("/api/share-links", json={"target_type": "run", "target_id": audit})
     assert made.status_code == 201, made.text
     assert seen_by(new_client(), f"/api/shared/{made.json()['token']}") == shown[:1]
+
+
+def only_claim_warnings(db, audit: str, held: list[str], kept: list[str]) -> None:
+    """The audit run's warnings as only `held` claim row warnings, of which the summary keeps `kept`; every
+    sample clean, and a run-level warning raising the level to notice."""
+    run = db.scalar(select(Run).where(Run.slug == audit))
+    study = {**run.summary["study"], "row_warnings": {**run.summary["study"]["row_warnings"], "claims": held}}
+    summary = {**run.summary, "warnings": kept, "warning_count": len(held), "study": study}
+    samples = sum((run.health.get("samples") or {}).values())
+    health = {
+        **run.health,
+        "level": "notice",
+        "samples": {"clean": samples, "notice": 0, "dirty": 0},
+        "flags": {},
+        "severity": {"parse_warning": "notice"},
+        "warnings": len(held),
+    }
+    db.execute(update(Run).where(Run.id == run.id).values(summary=summary, health=health, pinned=True))
+    db.commit()
+
+
+def test_claim_row_warnings_past_the_kept_warnings_are_held_back_too(
+    uploader_client, upload_run, engine, settings, db, tmp_path, new_client
+):
+    """The summary keeps the first 200 warnings and counts them all: the claim row warnings past them leave
+    the counts and the level too."""
+    slug, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    held = [f"study/claims.json: claim {n}: verdict 'x' is not one cosmos knows" for n in range(250)]
+    only_claim_warnings(db, audit, held, held[:200])
+    vera = new_client("vera", role="viewer")
+
+    def seen_by() -> tuple:
+        detail = vera.get(f"/api/runs/{audit}").json()
+        listed = next(r for r in vera.get("/api/runs", params={"q": audit}).json()["items"])
+        pinned = next(r for r in vera.get("/api/projects/default/shell").json()["pinned"] if r["slug"] == audit)
+        notice = [r["slug"] for r in vera.get("/api/runs", params={"health": "notice"}).json()["items"]]
+        return (
+            len(detail["warnings"]),
+            detail["warning_count"],
+            detail["health"]["warnings"],
+            detail["health"]["level"],
+            listed["warning_count"],
+            listed["health"]["level"],
+            pinned["level"],
+            audit in notice,
+        )
+
+    assert seen_by() == (0, 0, 0, "clean", 0, "clean", "clean", False)
+    assert vera.post(f"/api/studies/{slug}/reveal").status_code == 200
+    assert seen_by() == (200, 250, 250, "notice", 250, "notice", "notice", True)
+
+
+def test_a_documents_run_reference_carries_the_level_the_reader_reads(
+    uploader_client, upload_run, engine, settings, db, tmp_path, new_client
+):
+    """A page on an experiment run that links the audit run: its reference gives the audit run's level as
+    the run's own page gives it to that reader."""
+    slug, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    held = ["study/claims.json: claim 2: verdict 'overturned' is not one cosmos knows; read as unchecked"]
+    only_claim_warnings(db, audit, held, held)
+    exp1 = db.scalar(select(Run.slug).where(Run.study_experiment == "exp-1"))
+    made = uploader_client.post(
+        "/api/pages", json={"run": exp1, "title": "x", "body": f"See [the audit](/runs/{audit})."}
+    )
+    assert made.status_code == 201, made.text
+    page = made.json()["id"]
+    vera = new_client("vera", role="viewer")
+
+    def level(client) -> str:
+        ref = client.get(f"/api/pages/{page}").json()["doc"]["refs"][f"run:{audit}"]
+        return ref["health"]["level"]
+
+    assert level(vera) == vera.get(f"/api/runs/{audit}").json()["health"]["level"] == "clean"
+    assert level(uploader_client) == "clean"  # uli has not seen it either
+    assert vera.post(f"/api/studies/{slug}/reveal").status_code == 200
+    assert level(vera) == "notice"
