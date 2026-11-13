@@ -25,11 +25,11 @@ import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare
 import { formatBytes, formatDate } from "../lib/format";
 import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
 import { hasRole, projectName, projectPath, roleIn } from "../lib/projects";
+import { isFramePath } from "../lib/reading";
 import { authorName, fileName, fileState, isFilePath, isSlug, reportRoute, shelfHeading } from "../lib/reports";
 import { knownProject, notePage, noteParent, noteStudyReport } from "../lib/scope";
 import { usePanel, usePanelState, type DetailsSection, type PanelScope } from "../lib/sidePanel";
 import { breakable } from "../lib/wrap";
-import { isFramePath } from "../lib/reading";
 import { hashBlock, isAppPath } from "../lib/writeup";
 import { NotFound } from "./NotFound";
 import { runCrumbs } from "./RunPage";

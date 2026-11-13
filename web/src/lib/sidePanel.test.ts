@@ -369,6 +369,15 @@ describe("reading mode", () => {
     expect(isReading()).toBe(false);
     expect(panelView()).toMatchObject({ open: true, tab: "details" });
   });
+  it("stays on when the URL changes and its thread link does not", () => {
+    decidePanel("?panel=threads&thread=block:x", 1400);
+    setReading(true);
+    followPanelParam("?panel=threads&thread=block:x");
+    followPanelParam("?tab=writeup&panel=threads&thread=block:x");
+    expect(isReading()).toBe(true);
+    followPanelParam("?tab=writeup&panel=threads&thread=block:y");
+    expect(isReading()).toBe(false);
+  });
   it("is left alone by closing the panel", () => {
     closePanel();
     expect(isReading()).toBe(true);

@@ -37,12 +37,17 @@ function load(): boolean {
   }
 }
 
-/** The address this tab was reloaded (or restored) on, else null: a reload in reading mode of a page whose URL
- * opens a thread (`?panel=`) keeps the mode, where a link to that thread followed from elsewhere ends it. */
+/** The history entry here: its address and the router's key (a link to the same address is a new entry). */
+function entry(): string {
+  return `${window.location.pathname}${window.location.search} ${(window.history?.state as { key?: string } | null)?.key ?? ""}`;
+}
+
+/** The entry this tab was reloaded (or restored) on, else null: a reload in reading mode of a page whose URL
+ * opens a thread (`?panel=`) keeps the mode, where a link to that thread ends it. */
 function reloadedAt(): string | null {
   try {
     const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-    return nav && nav.type !== "navigate" ? window.location.pathname + window.location.search : null;
+    return nav && nav.type !== "navigate" ? entry() : null;
   } catch {
     return null;
   }
@@ -70,12 +75,12 @@ export function setReading(next: boolean): void {
   for (const listener of [...listeners]) listener();
 }
 
-/** A new page whose URL opens the side panel (`?panel=`: a link to a thread) ends the mode, so the thread shows;
- * the page this tab was reloaded on keeps it. */
+/** A link that opens the side panel (`?panel=`: a link to a thread) ends the mode, so the thread shows; the
+ * entry this tab was reloaded on keeps it. */
 export function endReadingForPanelLink(): void {
   if (!on) return;
   try {
-    if (landing !== null && landing === window.location.pathname + window.location.search) return;
+    if (landing !== null && landing === entry()) return;
   } catch {
     // no address: end it
   }

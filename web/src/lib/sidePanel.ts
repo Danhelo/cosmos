@@ -359,12 +359,20 @@ export function setTabCount(_tab: "threads", n: number | null): void {
   set({ threads: n });
 }
 
+/** The panel's params the URL last held (decidePanel, followPanelParam): only a new link ends reading mode. */
+let followed = "";
+const panelLink = (search: string) => {
+  const params = new URLSearchParams(search);
+  return PANEL_PARAMS.map((key) => params.get(key) ?? "").join("\n");
+};
+
 /** A new page (or the page's kind changed): open as `?panel=` says, else by default for the kind and width. */
 export function decidePanel(search: string, width: number): void {
   const reg = currentRegistration();
   const { tab } = readPanelParams(search);
   const open = tab !== undefined || (!!reg && defaultOpen(reg.kind, width, loadPanelChoice(reg.kind), reg.defaultOpen));
   if (tab !== undefined) endReadingForPanelLink();
+  followed = panelLink(search);
   state = { ...CLOSED, open, tab: tab ?? null };
   emit();
 }
@@ -372,8 +380,10 @@ export function decidePanel(search: string, width: number): void {
 /** The URL gained `?panel=` on the same page (a link to a thread): open on that tab. */
 export function followPanelParam(search: string): void {
   const { tab } = readPanelParams(search);
-  // a link to a thread shows it, also when the panel is already open behind reading mode
-  if (tab) endReadingForPanelLink();
+  // a new link to a thread shows it, also when the panel is already open behind reading mode
+  const link = panelLink(search);
+  if (tab && link !== followed) endReadingForPanelLink();
+  followed = link;
   if (!tab || (state.open && state.tab === tab)) return;
   set({ open: true, leaving: false, tab });
 }

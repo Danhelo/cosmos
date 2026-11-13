@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endReadingForPanelLink, isFramePath, isReading, parseReading, READING_KEY, readingOffered, readingShown, resetReading, setReading, subscribeReading } from "./reading";
 
 /** A window with a sessionStorage that works or throws, at an address. */
-function fakeWindow(opts: { throws?: boolean; stored?: string; path?: string } = {}) {
+function fakeWindow(opts: { throws?: boolean; stored?: string; path?: string; key?: string } = {}) {
   const store = new Map<string, string>(opts.stored ? [[READING_KEY, opts.stored]] : []);
   const guard = () => {
     if (opts.throws) throw new Error("blocked");
@@ -13,7 +13,7 @@ function fakeWindow(opts: { throws?: boolean; stored?: string; path?: string } =
     removeItem: (k: string) => (guard(), void store.delete(k)),
   };
   const [pathname, search = ""] = (opts.path ?? "/pages/12").split(/(?=\?)/);
-  vi.stubGlobal("window", { sessionStorage, location: { pathname, search } });
+  vi.stubGlobal("window", { sessionStorage, location: { pathname, search }, history: { state: { key: opts.key ?? "k1" } } });
   return store;
 }
 
@@ -123,6 +123,14 @@ describe("endReadingForPanelLink", () => {
     endReadingForPanelLink();
     expect(isReading()).toBe(true);
     fakeWindow({ stored: "on", path: "/pages/13?panel=threads" });
+    endReadingForPanelLink();
+    expect(isReading()).toBe(false);
+  });
+  it("ends it on a link to the address the tab was reloaded on (a new history entry)", () => {
+    vi.stubGlobal("performance", { getEntriesByType: () => [{ type: "reload" }] });
+    fakeWindow({ stored: "on", path: "/pages/12?panel=threads", key: "k1" });
+    resetReading();
+    fakeWindow({ stored: "on", path: "/pages/12?panel=threads", key: "k2" });
     endReadingForPanelLink();
     expect(isReading()).toBe(false);
   });
