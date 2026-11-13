@@ -450,9 +450,10 @@ function studyName(slug: string): string {
 }
 
 /** Spec 17's `has_seen`, as the studies mock keeps it: blind review never started, every claim answered, or a
- * reveal (`?mock_seen=1`, or a Show button), so one rule decides the veil in the mock. */
+ * reveal (`?mock_seen=1`, or a Show button), so one rule decides the veil in the mock. A study the studies mock
+ * does not keep was never reviewed blind, so it shows. */
 function seen(slug: string): boolean {
-  return studySeen(slug) ?? false;
+  return studySeen(slug) ?? true;
 }
 
 /** The study a thread is on: a study's, a claim's, or a block's of a study's document (`study:{slug}:{path}#…`). */
@@ -461,7 +462,8 @@ function studyOf(t: ThreadRef): string | null {
   return t.target_type === "study" ? t.target_id : t.target_type === "claim" ? t.target_id.split(":")[0]! : null;
 }
 
-/** Spec 15 §4.12: a study's own thread and a block's of its documents until seen; before that, a claim's until the viewer answered it. */
+/** Spec 15 §4.12: while the viewer reviews the study blind, a study's own thread and a block's of its documents, and a
+ * claim's until the viewer answered it. */
 function veiled(t: ThreadRef): boolean {
   const study = studyOf(t);
   if (!study) return false;

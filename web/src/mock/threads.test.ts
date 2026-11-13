@@ -157,6 +157,9 @@ describe("mock asks (spec 15 §4.5)", () => {
     const { ask: other } = await mockRequest<AskConversation>("POST", "/api/asks", base);
     await mockRequest("DELETE", `/api/asks/${other.id}`);
     await expect(mockRequest("GET", `/api/asks/${other.id}`)).rejects.toMatchObject({ status: 404 });
+    // a study the viewer never reviewed blind shows, so an ask about it is taken
+    const { ask: study } = await mockRequest<AskConversation>("POST", "/api/asks", { ...base, context_type: "study", context_id: "p3nd1ng0", context_url: "/studies/p3nd1ng0" });
+    await mockRequest("DELETE", `/api/asks/${study.id}`);
   });
 });
 
