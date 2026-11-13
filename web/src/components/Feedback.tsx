@@ -1,5 +1,5 @@
 // The feedback dialog (docs/specs/07-feedback.md): a bug, an idea or a question from any page, with the page
-// details shown, part by part, before they are sent. The header's Help menu opens it.
+// details shown, part by part, before they are sent. The account menu opens it.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { ApiError, api, type FeedbackContext as ReportContext, type FeedbackKind } from "../api";
@@ -346,7 +346,7 @@ function FeedbackDialog({ open, opened, onClose }: { open: boolean; opened: numb
   );
 }
 
-/** Puts the feedback dialog on the page and gives every component a way to open it (the Help menu, My
+/** Puts the feedback dialog on the page and gives every component a way to open it (the account menu, My
  * feedback). Closing it puts focus back on what opened it (the kit's Dialog does that). */
 export function FeedbackProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
