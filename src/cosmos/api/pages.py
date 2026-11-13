@@ -9,6 +9,8 @@ it answers spec 17's 409.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,10 +24,11 @@ from cosmos.api.shared import SharedLink
 from cosmos.api.studies import get_study
 from cosmos.auth import optional_auth
 from cosmos.config import Settings
-from cosmos.models import Agent
+from cosmos.models import Agent, Study
 from cosmos.projects import Caller, load_caller
 from cosmos.reports import pages, service
 from cosmos.reports.access import VEILED
+from cosmos.studies import note_seen
 
 router = APIRouter(tags=["pages"])
 shared_router = APIRouter(prefix="/api/shared/{token}", tags=["pages"])
@@ -62,8 +65,11 @@ def _who(request: Request, db: Session, settings: Settings) -> tuple[Caller, Age
     return load_caller(db, settings, ctx.user, ctx.project_id), None
 
 
-def _reader(caller: Caller, token: str | None = None) -> service.Reader:
-    return service.Reader(caller, f"/api/shared/{token}" if token is not None else "/api")
+def _reader(caller: Caller, token: str | None = None, agent: Agent | None = None) -> service.Reader:
+    """An agent reads as its caller without the user, as over MCP: no level or `seen` in the document follows
+    its owner's reveal (spec 15 §4.12)."""
+    reader = replace(caller, user=None) if agent is not None else caller
+    return service.Reader(reader, f"/api/shared/{token}" if token is not None else "/api")
 
 
 @router.post("/api/pages", status_code=201)
@@ -86,7 +92,7 @@ def create_page(body: PageCreate, request: Request, db: DbSession, settings: Set
         agent=agent,
         origin=settings.public_url,
     )
-    return pages.page_json(db, caller, page, _reader(caller), settings.public_url, agent)
+    return pages.page_json(db, caller, page, _reader(caller, agent=agent), settings.public_url, agent)
 
 
 @router.get("/api/pages/{page_id}", response_model=None)
@@ -96,7 +102,11 @@ def get_page(page_id: int, request: Request, db: DbSession, settings: SettingsDe
     page = pages.find(db, caller, page_id)
     if page.deleted_at is not None:
         return pages.gone(db, page)
-    return pages.page_json(db, caller, page, _reader(caller), settings.public_url, agent)
+    body = pages.page_json(db, caller, page, _reader(caller, agent=agent), settings.public_url, agent)
+    reader = caller.user.id if agent is None and caller.share is None and caller.user is not None else None
+    if page.study_id is not None and note_seen(db, reader, db.get(Study, page.study_id)):
+        db.commit()  # a page on a study is veiled until seen
+    return body
 
 
 @router.patch("/api/pages/{page_id}", response_model=None)
@@ -114,7 +124,7 @@ def patch_page(
         )
     except pages.Veiled:
         return JSONResponse(VEILED, status_code=409)
-    return pages.page_json(db, caller, page, _reader(caller), settings.public_url, agent)
+    return pages.page_json(db, caller, page, _reader(caller, agent=agent), settings.public_url, agent)
 
 
 @router.delete("/api/pages/{page_id}", status_code=204)

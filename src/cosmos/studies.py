@@ -24,7 +24,7 @@ from cosmos.ingest.study import EXPERIMENT, study_ref
 from cosmos.models import Claim, ClaimReview, JudgeAudit, ResultCheck, Run, Sample, Study, StudyReveal
 
 SECTIONS = ("claims", "ledger", "brief", "decisions", "proposed", "launches", "review")
-REVEAL_VIA = ("answered", "chose")
+REVEAL_VIA = ("answered", "chose", "no_claims")
 """The reveal causes cosmos writes today (spec 17 §4.1); an open set: a later feature records its own."""
 OPEN_FILES = (
     "manifest.json",
@@ -258,6 +258,25 @@ def has_seen(db: Session, user_id: int | None, study: Study) -> bool:
         return claims <= answered_idx(db, user_id, study)
     audit = current_audit(db.scalars(select(Run).where(Run.study_id == study.id, Run.deleted_at.is_(None))))
     return audit is not None and not (_data(audit).get("warnings") or {}).get("claims")
+
+
+def note_seen(
+    db: Session, user_id: int | None, study: Study | None = None, *, run: Run | None = None
+) -> bool:
+    """Record the member's reveal (`no_claims`) when has_seen holds only because the study has no claims, so
+    a newer audit run with claims does not veil again what they read. The member routes that serve a study's
+    veiled content call it (with `run`: the study of that audit run); never for a share link or a caller with
+    no user. Returns whether it recorded one; the caller commits then."""
+    if run is not None:
+        study = db.get(Study, run.study_id) if run.study_role == "audit" and run.study_id else None
+    if study is None or user_id is None or reveal_of(db, user_id, study) is not None:
+        return False
+    if db.scalar(select(Claim.id).where(Claim.study_id == study.id).limit(1)) is not None:
+        return False
+    if not has_seen(db, user_id, study):
+        return False
+    record_reveal(db, user_id, study, "no_claims")
+    return True
 
 
 def veiled_idx(db: Session, user_id: int | None, study: Study) -> set[int]:

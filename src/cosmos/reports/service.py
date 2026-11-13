@@ -774,6 +774,8 @@ def _live_refs(
 ) -> dict[str, dict[str, Any]]:
     """`run`, `sample` and `message` refs of the document's project, at most `MAX_LIVE_REFS`. A share link sees
     only those of its own run."""
+    from cosmos.api.runs import held_health, withheld_warnings  # it imports the reports: not at the top
+
     out: dict[str, dict[str, Any]] = {}
     share = reader.caller.share
     for key in list(dict.fromkeys(keys))[:MAX_LIVE_REFS]:
@@ -784,13 +786,17 @@ def _live_refs(
             )
             if run is None or (share is not None and run.id != share.run_id):
                 continue
+            health = run_health_summary(run)
+            # the level the reader reads on the run's own page: without the warnings held back from them
+            if health is not None and (withheld := withheld_warnings(db, reader.caller, [run]).get(run.id)):
+                health = {**health, "level": held_health(run.health, withheld)["level"]}
             out[key] = {
                 "kind": "run",
                 "slug": run.slug,
                 "name": name(run.name),
                 "status": run.status,
                 "samples": (run.summary or {}).get("samples", 0),
-                "health": run_health_summary(run),
+                "health": health,
                 "url": f"/runs/{run.slug}",
             }
         elif kind in ("sample", "message"):

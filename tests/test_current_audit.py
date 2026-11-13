@@ -16,7 +16,7 @@ from test_studies import EXP1, EXP2, copy_audit, parse_all
 
 from cosmos import jobs
 from cosmos.claims import StudyContext, load_study, refresh_claims, resolve_ref
-from cosmos.models import Claim, Run, Sample, Study
+from cosmos.models import Claim, ClaimReview, Run, Sample, Study
 from cosmos.studies import current_audit, link_study
 
 T0 = datetime(2026, 11, 1, tzinfo=UTC)
@@ -167,3 +167,50 @@ def test_load_study_resolves_references_for_every_target(
     post = resolve_ref(ctx, {"variant": "V1", "epoch": 2, "post": 9999}, None)
     assert post["resolved"] is None and post["reason"] == "V1 epoch 2 has no post 9999"
     assert resolve_ref(ctx, "call 4", None)["reason"] == "not a call or a post"
+
+
+def test_an_answer_stays_with_its_claim_only_while_the_claim_reads_the_same(
+    uploader_client, viewer_client, upload_run, engine, settings, db, tmp_path
+):
+    """Answers are kept by idx across audit runs (spec 17 §4.1); a newer audit run whose claim at an answered
+    idx says something else drops the answers to it, so no one is shown it as answered or scored on it."""
+    exp2 = upload_run(uploader_client, EXP2)
+    upload_run(uploader_client, EXP1)
+    parse_all(engine, settings)
+    upload_run(uploader_client, audit_copy(tmp_path, "a", exp2, name_as="s", brief="b", claims=6))
+    parse_all(engine, settings)
+    study = db.scalar(select(Study))
+    for idx in (1, 3):
+        answered = viewer_client.post(
+            f"/api/studies/{study.slug}/claims/{idx}/reviews", json={"judgement": "supported", "blind": True}
+        )
+        assert answered.status_code == 200, answered.text
+
+    newer = audit_copy(tmp_path, "b", exp2, name_as="s", brief="b", claims=6)
+    rows = json.loads((newer / "study" / "claims.json").read_text())
+    rows[0]["verdict"], rows[0]["reasons"] = "lead", ["read again"]  # same claim, a new verdict
+    rows[2] = {**rows[2], "kind": "other", "text": "Something else entirely.", "verdict": "unchecked"}
+    (newer / "study" / "claims.json").write_text(json.dumps(rows))
+    upload_run(uploader_client, newer)
+    parse_all(engine, settings)
+    db.expire_all()
+
+    items = {c["idx"]: c for c in viewer_client.get(f"/api/studies/{study.slug}/claims").json()["items"]}
+    assert items[3]["veiled"] is True and items[3]["mine"] is None
+    assert not {"verdict", "reasons", "people"} & set(items[3])
+    assert items[1]["veiled"] is False and items[1]["mine"]["blind"] is True
+    assert items[1]["verdict"] == "lead"
+    assert viewer_client.get(f"/api/studies/{study.slug}").json()["claims_answered"] == 1
+    assert uploader_client.post(f"/api/studies/{study.slug}/reveal").status_code == 200
+    for idx in (1, 3):
+        posted = uploader_client.post(
+            "/api/comments", json={"target_type": "claim", "target_id": f"{study.slug}:{idx}", "body": "x"}
+        )
+        assert posted.status_code == 201, posted.text
+    for idx, status in ((1, 200), (3, 404)):  # a veiled thread is told apart from none by no one
+        thread = viewer_client.get(
+            "/api/comments", params={"target_type": "claim", "target_id": f"{study.slug}:{idx}"}
+        )
+        assert thread.status_code == status
+    three = db.scalar(select(Claim).where(Claim.study_id == study.id, Claim.idx == 3))
+    assert db.scalar(select(func.count(ClaimReview.id)).where(ClaimReview.claim_id == three.id)) == 0

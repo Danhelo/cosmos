@@ -36,7 +36,7 @@ from cosmos.health.rules import LEVELS
 from cosmos.health.store import SAMPLE_WARNING
 from cosmos.models import Blob, Commit, Project, Run, RunFile, Sample, Study
 from cosmos.projects import Caller, project_settings
-from cosmos.reports.access import VEILED, awaited_veil, raw_record, veiled_run_file
+from cosmos.reports.access import VEILED, awaited_veil, note_seen, raw_record, veiled_run_file
 from cosmos.results import measures
 from cosmos.scan import MetadataTooLarge, scan_file
 from cosmos.sharing import revoke_run_links
@@ -113,12 +113,8 @@ def withheld_warnings(db: Session, caller: Caller, runs: Sequence[Run]) -> dict[
         return {}
     studies = db.scalars(select(Study).where(Study.id.in_(wanted)))
     unseen = {study.id for study in studies if not has_seen(db, user_id, study)}
-    held: dict[int, list[str]] = {}
-    for run in audits:
-        if run.study_id in unseen and rows[run.id]:
-            veiled = set(rows[run.id])
-            held[run.id] = [w for w in (run.summary or {}).get("warnings", []) if w in veiled]
-    return {run_id: warnings for run_id, warnings in held.items() if warnings}
+    # every claim row warning, not only those among the warnings the summary keeps: the counts take them all
+    return {run.id: rows[run.id] for run in audits if run.study_id in unseen and rows[run.id]}
 
 
 def held_health(health: dict | None, withheld: Sequence[str]) -> dict:
@@ -445,10 +441,11 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
     # the counts hold only what is sent: a warning held back is in neither
     shown = run_summaries(db, [run], settings, caller)[0]
     withheld = withheld_warnings(db, caller, [run]).get(run.id, [])
-    warnings = [w for w in summary.get("warnings", []) if w not in withheld]
+    held_back = set(withheld)
+    warnings = [w for w in summary.get("warnings", []) if w not in held_back]
     if health is not None and withheld:
         health = held_health(health, withheld)
-    return {
+    detail = {
         **shown,
         "manifest": run.manifest,
         "files": [
@@ -473,6 +470,9 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
         "factors": run.factors or [],
         "measures": measures(samples),
     }
+    if not unseen and note_seen(db, caller, run):
+        db.commit()
+    return detail
 
 
 def _unseen_audit(db: Session, user_id: int | None, run: Run) -> bool:
@@ -701,6 +701,8 @@ def run_file(slug: str, path: str, caller: CallerDep, db: DbSession, store: Blob
     kind, blob = row
     if veiled_run_file(db, caller, run, path):
         return JSONResponse(VEILED, status_code=409)
+    if note_seen(db, caller, run, path):
+        db.commit()
     return file_response(db, store, path, kind, blob, report_csp=report_csp(run.project))
 
 

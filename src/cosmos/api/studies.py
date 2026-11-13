@@ -23,6 +23,7 @@ from cosmos.studies import (
     answered_idx,
     has_seen,
     judge_audits,
+    note_seen,
     record_reveal,
     reveal_of,
     study_detail,
@@ -144,7 +145,10 @@ def detail_json(db: Session, study: Study, caller: Caller, *, blind: bool, veil:
 @router.get("/api/studies/{slug}")
 def get_study_detail(slug: str, caller: CallerDep, db: DbSession, blind: Blind = False) -> dict:
     study = get_study(db, slug, caller)
-    return detail_json(db, study, caller, blind=blind, veil=not has_seen(db, _user_id(caller), study))
+    seen = has_seen(db, _user_id(caller), study)
+    if seen and note_seen(db, _user_id(caller), study):
+        db.commit()
+    return detail_json(db, study, caller, blind=blind, veil=not seen)
 
 
 @router.get("/api/studies/{slug}/claims")

@@ -155,6 +155,31 @@ def test_a_study_without_claims_is_seen_only_once_its_claims_were_read(viewer_cl
     assert items == {"waiting": False, "parsing": False, "unread": False, "empty": True}
 
 
+def test_reading_a_study_without_claims_records_the_reveal(viewer_client, db):
+    """Seen because it has no claims, a study read stays seen once a newer audit run brings claims: the
+    member's answers after reading its conclusions are not blind."""
+    vera = user_of(db, "vera").id
+    empty = add_study(db, "empty")
+    add_audit(db, empty, summary={"study": {"conclusions": "it holds", "ledger": {}, "proposed": []}})
+    assert viewer_client.get("/api/projects/default/studies").status_code == 200
+    assert db.scalar(select(StudyReveal)) is None  # a list serves nothing veiled
+    detail = viewer_client.get(f"/api/studies/{empty.slug}").json()
+    assert detail["conclusions"] == "it holds"
+    reveal = db.scalar(select(StudyReveal))
+    assert (reveal.user_id, reveal.via) == (vera, "no_claims")
+    db.add(Claim(study_id=empty.id, idx=1, kind="other", verdict="checked", text="a late claim"))
+    db.commit()
+    assert has_seen(db, vera, empty)
+    body = claims(viewer_client, empty.slug)
+    assert body["seen"] is True and body["items"][0]["veiled"] is False
+    assert post_answer(viewer_client, empty.slug, 1, blind=True)["mine"]["blind"] is False
+    # the audit run's page serves its findings: reading it is reading the study too
+    other = add_study(db, "other")
+    audit = add_audit(db, other)
+    assert viewer_client.get(f"/api/runs/{audit.slug}").status_code == 200
+    assert db.scalar(select(StudyReveal.via).where(StudyReveal.study_id == other.id)) == "no_claims"
+
+
 def test_the_detail_veils_conclusions_and_carries_the_new_fields(
     uploader_client, upload_run, engine, settings, db, tmp_path
 ):
@@ -244,6 +269,31 @@ def test_an_agent_token_does_not_carry_its_owners_reveal(
     for study in (before, after):
         assert study["seen"] is True and study["revealed_at"] is None
     assert listed_before["seen"] is True and listed_after["seen"] is True
+
+
+def test_an_agent_token_does_not_carry_its_owners_answers(
+    app, uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    """A member's answers are theirs alone: their agent, which answers whoever mentions it, reads no `mine`
+    and no `claims_answered` of its owner's, and a blind read veils every claim."""
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    made = uploader_client.post("/api/projects/default/agents", json={"handle": "scout", "runner": "bridge"})
+    assert made.status_code == 201, made.text
+    token = made.json()["token"]
+    post_answer(uploader_client, slug, 1, blind=True)
+
+    listed = ok(call(app, token, "list_claims", study=slug))["items"]
+    assert len(listed) == 6 and all(c["mine"] is None for c in listed)
+    assert ok(call(app, token, "get_claim", study=slug, idx=1))["mine"] is None
+    assert all(
+        c["veiled"] is True for c in ok(call(app, token, "list_claims", study=slug, blind=True))["items"]
+    )
+    assert ok(call(app, token, "get_study", study=slug))["claims_answered"] == 0
+    [study] = ok(call(app, token, "list_studies", project="default"))["items"]
+    assert study["claims_answered"] == 0
+    # the owner's own reads keep them
+    assert by_idx(claims(uploader_client, slug)["items"])[1]["mine"]["judgement"] == "supported"
+    assert uploader_client.get(f"/api/studies/{slug}").json()["claims_answered"] == 1
 
 
 def test_blind_is_decided_by_the_server(
