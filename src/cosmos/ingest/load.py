@@ -52,6 +52,8 @@ from cosmos.studies import link_study
 SEATLESS_OPS = frozenset({"halt", "rollback"})
 """Ops that act on the whole run, never "in" someone's seat."""
 MAX_SUMMARY_WARNINGS = 200
+MAX_SUMMARY_FINDINGS = 200
+"""The findings `runs.summary` keeps; past it a warning names how many there were."""
 
 SampleKey = tuple[str, str, int, str]
 
@@ -311,7 +313,7 @@ def summarize(
         "interventions": {"applied": outcomes["applied"], "rejected": outcomes["rejected"]},
         "warnings": warnings[:MAX_SUMMARY_WARNINGS],
         "warning_count": len(warnings),
-        "findings": clean_json(findings),
+        "findings": clean_json(findings[:MAX_SUMMARY_FINDINGS]),
         "adapters": dict(sorted(adapters.items())),
         "layout": layout,
     }
@@ -376,6 +378,8 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
     refresh_highlight_authors(db, reused)
 
     warnings.extend(link_study(db, run, parsed.study))
+    if len(parsed.findings) > MAX_SUMMARY_FINDINGS:
+        warnings.append(f"{len(parsed.findings)} findings; the first {MAX_SUMMARY_FINDINGS} are kept")
     run.summary = summarize(samples, warnings, parsed.findings, parsed.layout)
     if parsed.study is not None:
         run.summary["study"] = clean_json(parsed.study)

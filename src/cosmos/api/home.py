@@ -14,7 +14,8 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, cast, func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos import visits
@@ -23,6 +24,7 @@ from cosmos.api.deps import AuthContext, CallerDep, DbSession, SettingsDep, curr
 from cosmos.api.runs import held_health, page_runs, run_summaries, withheld_warnings
 from cosmos.api.uploads import stalled_uploads
 from cosmos.auth import utcnow
+from cosmos.ingest.load import MAX_SUMMARY_FINDINGS
 from cosmos.models import Agent, Claim, ClaimReview, Highlight, ProjectMember, ProjectRepo, Run, Sample, Study
 from cosmos.projects import effective_quota, usage_bytes
 from cosmos.reports.service import has_writeup
@@ -368,11 +370,18 @@ def find(
     return found
 
 
+def _first_findings() -> Any:
+    """A run's first `MAX_SUMMARY_FINDINGS` findings, sliced in SQL: a run parsed before the loader kept only
+    those may still store more, and the rest are never read."""
+    path = f"$.findings[0 to {MAX_SUMMARY_FINDINGS - 1}]"
+    return func.jsonb_path_query_array(Run.summary, cast(path, JSONPATH), type_=JSONB)
+
+
 def _findings(db: Session, user_id: int, project_id: int, q: str) -> list[dict[str, Any]]:
     """Findings whose title (else summary) contains `q`, over the project's newest ready runs. A study's
     audit run's findings are left out for a person who has not seen that study."""
     rows = db.execute(
-        select(Run.slug, Run.name, Run.summary["findings"], Run.study_id, Run.study_role)
+        select(Run.slug, Run.name, _first_findings(), Run.study_id, Run.study_role)
         .where(Run.project_id == project_id, Run.deleted_at.is_(None), Run.status == "ready")
         .order_by(Run.created_at.desc(), Run.id.desc())
         .limit(FINDING_RUNS)

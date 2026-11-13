@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from test_home import T0, add_audit, add_run, add_study, answer, user_of
 
+from cosmos.ingest.load import MAX_SUMMARY_FINDINGS
 from cosmos.models import Highlight, Run, Sample
 
 EMPTY = {"studies": [], "runs": [], "samples": [], "findings": [], "highlights": []}
@@ -195,6 +196,14 @@ def test_findings(viewer_client, db):
             "url": f"/runs/{old.slug}#finding-1",
         },
     ]
+
+
+def test_findings_past_the_stored_cap_are_never_read(viewer_client, db):
+    """A run parsed before the loader capped its findings may store more; the find reads the first ones."""
+    findings = [{"title": "filler"}] * MAX_SUMMARY_FINDINGS + [{"title": "the needle"}]
+    add_run(db, summary={"findings": findings})
+    assert find(viewer_client, "needle")["findings"] == []
+    assert len(find(viewer_client, "filler")["findings"]) == 3
 
 
 def test_findings_of_an_unseen_study_audit_run_are_left_out(viewer_client, db):
