@@ -165,3 +165,11 @@ record a reveal for their own reasons.
 - The stars keep to the side margins (x at most 16% or at least 84%), so a centred column never has one behind it.
 - The stars show only above 1100px; at 1100px and below (where blind review's column covers more than 80% of the
   width) only the glows are painted.
+
+## Fifth round: where the build left spec 18 (2026-11-13)
+
+- Run grid, coloured by ops: a rejected op's star is drawn in `--star-dirty` and an applied-only star in
+  `--star-pass`, not `--op-rejected` and `--op-applied`, because `--op-rejected` is under 3:1 on a selected tile
+  in dark (`styles/pages/stars.css`, docs/ui.md). Spec 18 §2.1's table says so.
+- The facet rails of the Runs, Interventions, Search and Highlights pages are `var(--w-nav)` (216px, the
+  sidebar's width), not 220px, so every page title shares one left edge. Spec 18 §2.3 and §2.4 say so.

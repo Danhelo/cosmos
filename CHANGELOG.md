@@ -121,7 +121,7 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   read and triage, highlight, comment and @-mention, share a link) and **Connect an agent** (`/guide/agents`:
   the MCP URL, sign-in and steps for Claude, ChatGPT, Codex and other clients, an API token instead, the tools,
   and agents in threads with `cosmos agent run`), with this server's commands to copy and screenshots in the
-  theme on screen. Linked from Help (the avatar menu on phones), the empty runs list and a dismissible "New to
+  theme on screen. Linked from the account menu (Menu on phones), the empty runs list and a dismissible "New to
   cosmos?" note on the projects and runs pages. `GET /api/me` adds `mcp` and `oauth_dcr`, so the guide and
   Connect an app say when MCP or dynamic client registration is off; with MCP off neither shows the MCP URL,
   and the guide offers the bridge only with `--exec`. The welcome page of someone in no project links to
@@ -263,7 +263,7 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 
 - The web app has a new look, the "night sky": an ink ground with a faint starfield, a starlight primary
   button, softer corners and Geist as its typeface (self-hosted, with Instrument Serif for display type). It
-  starts dark until someone picks a theme in the avatar menu (Auto and Light stay there), and the server's own
+  starts dark until someone picks a theme in the account menu (Auto and Light stay there), and the server's own
   pages (sign-in, access, a gone share link) are dark too. The light theme gets the same palette in daylight.
 - The server commands (`serve`, `worker`, `migrate`, `health`, ...) need the `server` extra; without it they
   say so.
@@ -290,13 +290,13 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `docker compose run web github-sync` tried to run a program of that name.
 - **UI refresh** of the web app (SPEC.md, "v2: UI refresh", and the frontend part of each feature's section;
   [`docs/ui.md`](docs/ui.md) for the tokens and the kit):
-  - **Look.** One meaning per colour: a blue accent for actions, links and the selection; green, amber and red
-    for status only; neutral outlines for metadata; violet and amber edges only for authorship (the @-mention
-    bots are neutral, so violet means the auditor); a tag's hue only on that tag. A darker primary blue in dark
-    mode, raised surfaces and one scrim behind every dialog, AA contrast for text, field edges and status
-    graphics in both themes, a fixed type scale with tabular numbers, and IBM Plex Mono served by cosmos
-    itself (no font or stylesheet from another host). The brand mark is a ring with an accent dot, also in the
-    favicon and on the welcome page.
+  - **Look.** One meaning per colour: the accent (starlight in dark, ink navy in light) for the primary
+    action and the selection, a blue for links; green, amber and red for status only; aurora teal only for
+    project agents and what is live; neutral outlines for metadata; violet and amber edges only for authorship
+    (violet means the auditor); a tag's hue only on that tag. Raised surfaces and one scrim behind every
+    dialog, AA contrast for text, field edges and status graphics in both themes, a fixed type scale, and
+    every font served by cosmos itself (no font or stylesheet from another host). The brand mark is a ring
+    with a star, also in the favicon and on the welcome page.
   - **Kit** (`web/src/components/ui/`, shown at `/dev/kit` in dev and mock builds): one disabled look for every
     button, field and checkbox, danger and danger-ghost buttons, 40px touch targets on phones (32px for small
     controls), stacked fields, tables with a row floor and stacked rows on phones, page headers with at most
@@ -305,36 +305,32 @@ v2 turns cosmos from one team's server into something any lab can install and ru
     short notes after an action ("toasts", with Undo where it applies; they pause under the pointer or the
     focus and sit above an open dialog), and one confirmation dialog for whatever removes, revokes or deletes
     (the name typed where it matters). A failed copy holds the text to copy by hand.
-  - **Shell.** The header shows a project's switcher, pages and search only on that project's pages ("All
-    projects" elsewhere, never the project opened last); a **Help** menu holds the keyboard shortcuts, Send
-    feedback (the header's Feedback button is gone), My feedback and the docs; the avatar menu holds Settings,
-    Site admin, the theme and Sign out, and a site admin's bell and avatar show what waits. Account settings,
-    site admin (with new **Users** and **Server** sections; `/setup` sends a signed-in site admin to Server once
-    the server is claimed) and project settings (sections in groups) have a section nav; the consent page,
-    project requests and the welcome page a focused layout; phones a one-row header with a strip of the
-    project's pages. Every page has a header with crumbs, and page titles and signed-in link previews name the
-    page, then where it sits (`Members · Settings · default · cosmos`). A missing project, run, sample or page
-    is a calm page with a way back.
+  - **Shell.** A site admin's bell and avatar show what waits. Account settings, site admin (with new
+    **Users** and **Server** sections; `/setup` sends a signed-in site admin to Server once the server is
+    claimed) and project settings (sections in groups) have a section nav; the consent page, project requests
+    and the welcome page a focused layout. Every page has a header with crumbs, and page titles and signed-in
+    link previews name the page, then where it sits (`Members · Settings · default · cosmos`). A missing
+    project, run, sample or page is a calm page with a way back.
   - **Lists and runs.** The runs list has one filter bar (health chips with counts, More filters, the active
-    filters as chips) and a pull request rail; the run page has Compare…, Share and ⋯ (Reproduce…, the upload
-    manifest, files, search), the pin beside the title, and Samples, Interventions and Files tabs; the run
-    grid can colour its samples by health, by score (a bare check or cross for a pass or a fail, else the
-    value) or by ops ("Colour by", kept in `?colour=`). Compare runs links each changed cell and regression to
-    the samples on both sides and to Compare transcripts. Interventions and search get facet rails with saved
-    searches; search folds identical hits, names each hit's run and looks at the agents and the auditor by
-    default; the inbox is in sections by kind, with each run's name and PR.
-  - **Reading.** The sample page's header shows the run and the sample's place in the grid (‹ n of N ›), with
-    Compare with…, Share and ⋯ (Reproduce…, Copy link); an outcome strip gives the health and flags, the
-    scores, the answer (linked to its message), the ops and the limit; Notes and Details sit in a rail beside
-    the transcript, or in one sheet on smaller screens, and the first message is on a phone's first screen. The
-    toolbar has a View control (Channel posts | Model chat | One agent; "All (chat)" is now Model chat) and
-    agent chips; each agent of a multi-agent sample has a hue and an initial; the auditor's ops and seat turns
-    fold into a provenance row on the message they wrote, and long prompts fold to two lines. A selected range
-    has Comment, Highlight and Share…; new keys Shift+J/K, Esc, y, s, 1–5 and Shift+E; a triage bar for
-    `?queue=health:<level>` (the run's Health panel links there). The timeline says where each wake was and
-    folds quiet ones; the branch table has Diff with parent; Compare with… puts the scenario's other conditions
-    first; Compare transcripts picks each side by run, cell and epoch, or from the samples viewed lately in this
-    browser; highlights are neutral cards with Open in transcript on the range.
+    filters as chips) and a pull request rail; the run page has Share and ⋯ (Compare two samples…, Reproduce…,
+    the upload manifest, files, search), the pin beside the title, and Samples, Results, Interventions and
+    Files tabs; the run grid can colour its samples by health, by score (a bare check or cross for a pass or a
+    fail, else the value) or by ops ("Colour by", kept in `?colour=`). Compare runs links each changed cell
+    and regression to the samples on both sides and to Compare transcripts. Interventions and search get facet
+    rails with saved searches; search folds identical hits, names each hit's run and looks at the agents and
+    the auditor by default; the inbox is in sections by kind, with each run's name and PR.
+  - **Reading.** The sample page's header steps to the sample before and after it in the grid, with Share
+    and ⋯ (Compare with…, Reproduce…, Copy link); an outcome strip gives the health and flags, the scores, the
+    answer (linked to its message), the ops and the limit; on a share link Notes and Details sit in a rail
+    beside the transcript, or in one sheet on smaller screens, and the first message is on a phone's first
+    screen. The toolbar has a View control (Channel posts | Model chat | One agent; "All (chat)" is now Model
+    chat) and agent chips; each agent of a multi-agent sample has a hue and an initial; the auditor's ops and
+    seat turns fold into a provenance row on the message they wrote, and long prompts fold to two lines. A
+    selected range has Comment, Highlight and Share…; new keys Shift+J/K, Esc, y, s, 1–5 and Shift+E; a triage
+    bar for `?queue=health:<level>` (the run's Health panel links there). The timeline says where each wake
+    was and folds quiet ones; the branch table has Diff with parent; Compare with… puts the scenario's other
+    conditions first; Compare transcripts picks each side by run, cell and epoch, or from the samples viewed
+    lately in this browser; highlights are neutral cards with Open in transcript on the range.
   - **Settings, site admin and account** ask before anything that removes, revokes or deletes and say what they
     did in a toast, keep a save bar in view while a form has changes, and name a share link's sample by
     scenario, condition and epoch; a new API token shows once with how to use it on a laptop and in CI.

@@ -2873,6 +2873,7 @@ def check_threads(
     run_target = {"target_type": "run", "target_id": run_slug}
     r = viewer.post("/api/comments", json=run_target | {"body": f"thread **{tag}**"})
     smoke.status(r, 201, "POST /api/comments (a thread for spec 15)")
+    thread_comment = r.json().get("id")
     smoke.shape(r.json(), COMMENT_V15, "Comment (spec 15)")
     smoke.check(
         r.json().get("thread_status") == "open" and r.json().get("turn") is None, "a new thread is open"
@@ -3173,19 +3174,35 @@ def check_threads(
     smoke.status(viewer.delete(f"/api/asks/{other_ask}"), 204, "DELETE /api/asks/{id}")
     smoke.status(viewer.get(f"/api/asks/{other_ask}"), 404, "a deleted ask is gone")
 
-    # --- the live stream
+    # --- the live stream, read as a client reads it: a page at a time from the start, each after the last
+    # event seen, until this section's own comment shows (on a used stack the run's stream holds more than one
+    # page of 200), or the stream ends
     key = f"run:{run_slug}"
     r = viewer.get(f"/api/live/thread/{key}", params={"after": 0})
     smoke.status(r, 200, "GET /api/live/{kind}/{key}")
     read = r.json()
     smoke.shape(read, LIVE_READ, "live read")
+    events = read.get("events", [])
+    # `reset` from 0 says events were swept, so the oldest kept one is past seq 1
+    oldest = events[0]["seq"] if events else read.get("stream", {}).get("seq", 0) + 1
+    seen = list(events)
+
+    def own_comment(e: dict) -> bool:
+        return e.get("data", {}).get("type") == "comment" and e["data"].get("id") == thread_comment
+
+    for _ in range(50):
+        if not events or any(own_comment(e) for e in seen):
+            break
+        r = viewer.get(f"/api/live/thread/{key}", params={"after": events[-1]["seq"]})
+        events = r.json().get("events", []) if r.status_code == 200 else []
+        seen += events
     smoke.check(
         read.get("stream", {}).get("key") == key
-        and read.get("reset") is False
-        and all(set(e) == {"seq", "at", "data"} for e in read.get("events", []))
-        and any(e["data"].get("type") == "comment" for e in read.get("events", [])),
+        and read.get("reset") is (oldest > 1)
+        and all(set(e) == {"seq", "at", "data"} for e in seen)
+        and any(own_comment(e) for e in seen),
         "the run's thread stream holds its comment events",
-        str(read)[:300],
+        f"{len(seen)} events read; {str(read)[:300]}",
     )
     head = read.get("stream", {}).get("seq", 0)
     r = viewer.get(f"/api/live/thread/{key}", params={"after": head})
