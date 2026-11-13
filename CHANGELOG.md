@@ -373,11 +373,42 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `blind: true` answer is stored blind only for a first answer before the caller has seen the study; a claim
   index past the column's range answers 404. A member who has not seen a study gets no `row_warnings.claims` in
   its detail, and the study's audit run reaches them with `findings: []` and without the claims' row warnings
-  (`warning_count` still counts them). Blind review's queue reads at most 200 quote cards and searches at most
-  4,000,000 characters; a claims refresh checks quotes up to 4,000 characters in posts up to 100,000 characters
-  and 100,000,000 characters in all (a quote past them is not checked, and its claim shows its citations in
-  blind review); `GET …/claims` returns quotes in full. A scores call's transcript row reads "in the auditor's
-  transcript".
+  (in no count or level either: see the hardening entry below). Blind review's queue reads at most 200 quote
+  cards and searches at most 4,000,000 characters; a claims refresh checks quotes up to 4,000 characters in
+  posts up to 100,000 characters and 100,000,000 characters in all (a quote past them is not checked, and its
+  claim shows its citations in blind review); `GET …/claims` returns quotes in full. A scores call's
+  transcript row reads "in the auditor's transcript".
+- Hardening of the redesign's server (contract in `docs/SPEC.md`):
+  - `/api/live` keeps at most 8 open connections per member per server process; a ninth closes the oldest
+    with `closed` `{detail: "opened elsewhere"}`. MCP tools answer a NUL character in any argument as the
+    REST API does (`holds a NUL character (HTTP 400)`).
+  - Held-back warnings: for a member who has not seen a study, its audit run's claim row warnings are left out
+    of `warnings`, `warning_count`, `health.level`, `health.warnings`, the `?health=` filter and the
+    `parse_warning` severity (when every run-level warning is held back and no sample has one), in the runs
+    list, the run's detail, compare, pin, unpin and restore, Home's runs, the sidebar's pinned runs and a
+    document's run reference. Share links and MCP are unchanged.
+  - Studies: when a newer audit changes a claim's kind, text or fields, people's answers to the old claim at
+    that index are dropped. A member who reads a study's veiled content while it is seen only because it has
+    no claims gets a reveal recorded (`via: "no_claims"`), so a later audit with claims does not veil it again.
+    An agent's study and claim reads over MCP and its `GET /api/pages/{id}` carry none of its owner's state
+    (`mine` null, `claims_answered` 0, `seen` true, `revealed_at` null).
+  - Reports: a page whose body has a heading over 300 characters is 422; a block keeps 300 characters of its
+    heading, a document's title 200, a reference's names 200, and a document at most 1,000 references; a
+    document takes at most 500 block threads, and a Markdown file nobody has opened takes no new thread until it
+    is served; a block target splits at its last `#`; an earlier audit run's file is keyed `run:{slug}:{path}`
+    (threads under the old `study:` key stay readable); `GET /api/threads?doc=` is 404 for a file of a run
+    awaiting its study; a share link sees page authors with `avatar_url` null; one document's quote checks
+    search at most 20,000,000 characters (then a warning); a run keeps its first 200 findings (`{n} findings;
+    the first 200 are kept`). MCP's `update_page` is marked `destructiveHint: true`.
+  - Moving an ask into a block thread can answer 422 (`the page was deleted`, `no such block`, `this document
+    already has 500 threads`). An agent's page writes are `write` steps on the page, and its report reads name
+    their run or study.
+  - Secrets: upload file paths are scanned on both sides (the CLI never prints a matching path; the server
+    answers 422 naming the pattern), `cosmos rescan` scans stored paths too and, for a refused Markdown file,
+    drops its cached document and blanks the block-thread anchors copied from it. Share-link frames have their
+    own per-address bucket of `max(COSMOS_SHARE_RATE_PER_MINUTE, 802)` a minute.
+  - `cosmos agent run` prints each message on one line; a command cut inside a quote shows only what stands
+    before it, and an ACP step of kind `execute` shows the program only.
 - Per-agent values no longer warn about score keys starting with `seat_`: ma-auto-evals' `counts` score names
   the auditor's seat (`seat_mentions`) next to the agents, and each such sample warned "names agents outside the
   roster (seat_mentions)", which made its run dirty.
@@ -443,7 +474,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   and exits 1 if anything did; then rotate those keys and run `cosmos rescan --quarantine` to hide those runs
   until their owners decide (a project admin restores a run with `POST /api/runs/<slug>/restore`; `cosmos
   compact` purges it 30 days after otherwise). Keep the output: cosmos keeps no audit trail of why a run was
-  deleted. It reads every stored blob once, so it takes about as long as reading the blob store.
+  deleted. It reads every stored blob once, so it takes about as long as reading the blob store. It also scans
+  the paths of stored files, which uploads now refuse when they hold a key, so runs stored before have theirs
+  scanned (a path hit is named `(a file whose name matches)`, never the path).
 - New variables, all optional:
   - projects: `COSMOS_ACCESS_CHECK_MINUTES`, `COSMOS_PROJECT_CREATION` (default `approval`: any GitHub
     account can sign in and request a project; set `admin` to keep sign-in closed),
@@ -495,7 +528,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   variable (frame tokens are signed with a key derived from `COSMOS_SECRET_KEY`, so changing it ends the open
   frame URLs) and no reindex: existing runs show their `.html` reports on the shelf at once; images and
   write-ups arrive with new uploads. A reverse proxy must pass `/api/frames/` like the rest of `/api` (no
-  cookie is needed there).
+  cookie is needed there). The report cache is at version 2: documents cached before are computed again on
+  their next read, so no reindex is needed.
 
 ## [0.1.0] - v1, never tagged
 

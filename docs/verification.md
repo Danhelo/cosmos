@@ -1231,6 +1231,15 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   owner's ruling: "Open in a new tab" keeps it), and only while its minting user still opens the project or its
   share link still opens. Frame responses send `Referrer-Policy: no-referrer`, and access logs blank the token.
 - Reports (spec 16): MCP report tools are outside the veil, as spec 17's other MCP tools are.
+- Reports (spec 16): MCP `get_report` of an image or an HTML page builds the run's whole shelf to find its one
+  item.
+- Studies (spec 17): `GET /api/projects/{slug}/studies` computes each study's summary on its own, a few queries
+  per study.
+- Study review (spec 17): a held-back claim row warning that names a sample still counts in that sample's stored
+  health level; only the run's own counts and level leave it out.
+- Study review (spec 17): the run-ready webhook text names the stored health level of an audit run, its
+  held-back warnings included.
+- Mock mode: the mock viewer is always an admin, and the mock does not veil block threads on a study page.
 
 ## How to repeat
 

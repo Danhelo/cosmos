@@ -1006,7 +1006,7 @@ null, `thread.url` null, `hidden: true`.
 | POST `/api/asks` | member, not a CI bot user, not a share link | `{project, agent (handle), context_type, context_id, context_url, body (1–20,000)}` | 201 `{ask: Ask, comments: [Comment]}`; 422 an unknown or switched-off agent, a body or URL that looks like a secret, a `context_url` that is not an in-app path; 409 `{detail: "shown after you see the study", reason: "veiled"}` (4.12); 404 a context the caller cannot open |
 | GET `/api/asks/{id}` | its asker | | `{ask: Ask, comments: [Comment]}` (with `mention_states` and `turn`) |
 | POST `/api/asks/{id}/messages` | its asker | `{body}` | 201 `Comment`; 409 "wait for the answer, or stop it" while its mention is open; 409 once moved; 409 `reason: "veiled"` as above |
-| POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on, in the ask's project; not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved |
+| POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on, in the ask's project; not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved; into a block (spec 16 §4.7), the anchor is taken as a new block comment takes it: 422 `the page was deleted`, `no such block` or `this document already has 500 threads` |
 | DELETE `/api/asks/{id}` | its asker | | 204; stops an open mention, deletes the notifications about the ask's comments (as `comment_changed` does), then the ask's comments, mentions and steps (a hard delete); 409 once moved |
 
 `Ask`: `{id, project, agent: {handle, display_name, avatar_url, runner, owner}, context: {type, id, url,
@@ -1152,8 +1152,8 @@ endpoint, and `moved` stays the only SSE event. Later features (the brief's live
 `registry.call_tool` (`mcp/registry.py:152`) gets `ctx.mention_id` (a new `ToolContext` field). When it is
 set, `cosmos.agents.steps.record(ctx, tool, arguments, result | error, started, finished)` records the call
 in its own short transaction (and appends to the `mention` stream): `source = cosmos`, `kind = read` for read
-tools and `write` for `post_comment`, `add_highlight`, `tag`, `untag`; `label` = the tool's `title` ("Read
-messages", "Get a run"); `target` from a table in `steps.py`:
+tools and `write` for `post_comment`, `add_highlight`, `tag`, `untag`, `add_page`, `update_page`; `label` = the
+tool's `title` ("Read messages", "Get a run"); `target` from a table in `steps.py`:
 
 | Tool | Target |
 | --- | --- |
@@ -1167,6 +1167,10 @@ messages", "Get a run"); `target` from a table in `steps.py`:
 | `list_comments` | comments |
 | `list_studies`, `get_study`, `list_claims`, `get_claim` | study / claim |
 | `list_highlights`, `add_highlight` | highlights |
+| `list_reports` | its run or study |
+| `get_report` | run, labelled with the file's name |
+| `get_writeup` | study, labelled `Write-up` |
+| `add_page`, `update_page` | page: `{type: "page", id, label: "page", url}` |
 | anything else | null target, the tool's title |
 
 Failed calls are recorded as `failed` with the title only (no error text). `mentions.reads` is recomputed

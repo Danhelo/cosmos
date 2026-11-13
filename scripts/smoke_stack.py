@@ -229,9 +229,9 @@ MCP_TOOLS = {
     "get_branch_tree", "get_branch_diff", "list_interventions", "get_timeline", "search", "list_comments",
     "get_health", "compare_runs", "compare_samples", "post_comment", "list_highlights", "add_highlight",
     "get_results", "compare_cells", "get_judge_audit", "list_studies", "get_study", "list_claims", "get_claim",
-    "tag", "untag", "list_tags",
+    "tag", "untag", "list_tags", "list_reports", "get_report", "get_writeup", "add_page", "update_page",
 }  # fmt: skip
-MCP_WRITE_TOOLS = {"post_comment", "add_highlight", "tag", "untag"}
+MCP_WRITE_TOOLS = {"post_comment", "add_highlight", "tag", "untag", "add_page", "update_page"}
 MCP_LOGGED_TOOLS = {"compare_cells"}  # not read-only (the check is logged), yet in a read scope
 AGENT = {
     "handle", "project", "display_name", "description", "avatar_url", "runner", "model_label", "owner",
@@ -2431,7 +2431,11 @@ def check_mcp(
             t["annotations"]["readOnlyHint"] is (t["name"] not in MCP_WRITE_TOOLS | MCP_LOGGED_TOOLS)
             for t in tools
         ),
-        "only post_comment, add_highlight, tag, untag and compare_cells are not read-only",
+        "only post_comment, add_highlight, tag, untag, add_page, update_page and compare_cells are not read-only",
+    )
+    smoke.check(
+        {t["name"] for t in tools if t["annotations"]["destructiveHint"]} == {"untag", "update_page"},
+        "only untag and update_page are destructive",
     )
     smoke.check(
         all(t.get("outputSchema") and t.get("title") for t in tools),
@@ -3440,7 +3444,9 @@ def check_agents(
         and item["status"] == "delivered"
         and item["run"] == run_slug
         and item["from"] == {"kind": "user", "login": "e2e-viewer"}
-        and item["thread"]["url"].endswith(f"/runs/{run_slug}"),
+        and urlsplit(item["thread"]["url"]).path.endswith(f"/runs/{run_slug}")
+        and parse_qs(urlsplit(item["thread"]["url"]).query)
+        == {"panel": ["threads"], "thread": [f"run:{run_slug}"]},
         "GET /api/agent/inbox hands out the mention",
         item,
     )
