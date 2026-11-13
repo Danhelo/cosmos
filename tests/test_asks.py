@@ -576,6 +576,78 @@ def test_asks_about_a_study_wait_until_it_is_seen(team: Team):
     assert labels == {"project": "this project", "study": "drift", "claim": "claim 1"}
 
 
+def test_an_ask_about_a_study_is_held_while_its_asker_reviews_the_study_blind(team: Team):
+    """Blind review can start after the ask (RULINGS sixth round): from then until the asker has seen the
+    study, the server sends nothing of the conversation, of its mentions' steps or of its answers' text."""
+    agent = runner(team)
+    study = add_study(team.db, "drift")
+    add_audit(team.db, study, claims=2)
+    about_run = answered(team, agent)
+    made = ask(
+        team,
+        "What did it find?",
+        context_type="study",
+        context_id=study.slug,
+        context_url=f"/studies/{study.slug}",
+    )
+    assert made.status_code == 201, made.text
+    ask_id, mention_id = made.json()["ask"]["id"], made.json()["comments"][0]["mention_states"][0]["id"]
+    answer(team, agent, "Claim 1 is refuted.")
+    reads = (f"/api/asks/{ask_id}", f"/api/live/ask/{ask_id}", f"/api/mentions/{mention_id}/steps")
+    move = {"target_type": "run", "target_id": team.run}
+
+    def listed() -> list[int]:
+        return [a["id"] for a in team.vera.get("/api/asks?project=default").json()["items"]]
+
+    def excerpts() -> list[str | None]:
+        items = team.vera.get("/api/notifications").json()["items"]
+        return sorted((n["payload"].get("excerpt") for n in items), key=str)
+
+    def row() -> tuple[str | None, str | None]:
+        rows = team.vera.get("/api/projects/default/mentions").json()["items"]
+        (found,) = [r for r in rows if r["id"] == mention_id]
+        return found["comment"]["body"], found["thread"]["url"]
+
+    assert [team.vera.get(path).status_code for path in reads] == [200, 200, 200]
+    assert "Claim 1 is refuted." in team.vera.get(reads[0]).text
+    assert row()[0] == "What did it find?" and row()[1] is not None
+    assert listed() == [ask_id, about_run] and excerpts() == ["Claim 1 is refuted.", "Yes, it is."]
+
+    start_blind(team.vera, study.slug)
+    held = team.vera.get(reads[0])
+    assert held.status_code == 409
+    assert held.json() == {"detail": "shown after you see the study", "reason": "veiled"}
+    assert [team.vera.get(path).status_code for path in reads[1:]] == [404, 404]
+    assert team.vera.get(f"/api/live/mention/{mention_id}").status_code == 404
+    assert listed() == [about_run] and excerpts() == [None, "Yes, it is."]
+    assert row() == (None, None)  # as someone else's private question
+    refused = team.vera.post(f"/api/asks/{ask_id}/move", json=move)
+    assert refused.status_code == 409 and refused.json()["reason"] == "veiled"
+    assert team.vera.get(f"/api/asks/{about_run}").status_code == 200  # an ask about a run is not held
+
+    assert team.vera.post(f"/api/studies/{study.slug}/reveal").status_code == 200
+    assert [team.vera.get(path).status_code for path in reads] == [200, 200, 200]
+    assert listed() == [ask_id, about_run] and excerpts() == ["Claim 1 is refuted.", "Yes, it is."]
+
+
+def test_an_ask_moved_into_a_study_thread_is_held_with_that_thread(team: Team):
+    """Its comments are the thread's now, veiled for a member reviewing the study blind: the ask does not show
+    them either."""
+    agent = runner(team)
+    study = add_study(team.db, "drift")
+    add_audit(team.db, study, claims=2)
+    ask_id = answered(team, agent)
+    target = {"target_type": "study", "target_id": study.slug}
+    assert team.vera.post(f"/api/asks/{ask_id}/move", json=target).status_code == 200
+    assert "Yes, it is." in team.vera.get(f"/api/asks/{ask_id}").text
+    start_blind(team.vera, study.slug)
+    assert team.vera.get("/api/comments", params=target).status_code == 404
+    assert team.vera.get(f"/api/asks/{ask_id}").status_code == 409
+    assert team.vera.get("/api/asks?project=default").json()["items"] == []
+    assert team.vera.post(f"/api/studies/{study.slug}/reveal").status_code == 200
+    assert team.vera.get(f"/api/asks/{ask_id}").status_code == 200
+
+
 PAGE = "# Notes\n\nThe first finding holds for every agent.\n\nA second paragraph here."
 
 

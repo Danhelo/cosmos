@@ -249,7 +249,11 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `StudySummary` gains `question` and `seen`, `StudyDetail` `question`, `claims_answered`, `seen`,
   `revealed_at`, `has_writeup`, `reports` and `judge_audits`, `Claim` `veiled` and `GET …/claims` `seen`,
   `HomeStudy` `seen`; `blind` (`none`, `open` or `closed`) is sent beside `seen` everywhere. MCP tools and
-  share links are never veiled; an agent's connection reads `seen: true` and `blind: "none"`.
+  share links are never veiled; an agent's connection reads `seen: true` and `blind: "none"`. Blind review can
+  start after a notification or an ask about the study was written, so both are asked again at each read:
+  while a member reviews a study blind, their notifications about its threads come without `body` and
+  `excerpt` (on the web and by email), and their asks about it are held (409 `reason: "veiled"` to read or
+  move, left out of `GET /api/asks`, 404 for their streams and steps).
 - **Reports** ([spec 16](docs/specs/16-reports.md)): `cosmos upload` takes PNG, JPEG and WebP images and
   Markdown files (validated on both sides, their metadata text scanned; an invalid image or one past a limit is
   left out with a line, never a failed upload; `/healthz` lists the suffixes a server takes). A run and a study

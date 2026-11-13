@@ -2608,7 +2608,7 @@ only that project's.
 | GET `/api/highlights/export` | member | the list's filters + `format=md\|csv\|jsonl` (md) | the file as an attachment |
 | GET `/api/projects/{slug}/tags` | member | | `{items:[ProjectTag], colors:[name]}`: the vocabulary A to Z, then the other tags highlights use (`defined: false`, `gray`) |
 | PUT `/api/projects/{slug}/tags` | uploader | `{items:[{tag, color=gray, description≤300}] (≤100)}` | the same shape; replaces the vocabulary (highlights keep their tags); 422 for a bad tag, a duplicate, an unknown colour or a secret |
-| GET `/api/notifications` | any user | `?unread=1&kind=&limit=30(≤200)&offset=0` | `{items:[Notification], total, unread}`; only kinds the user wants on the web, about projects they can open now (and none, for a bound token: only its project) |
+| GET `/api/notifications` | any user | `?unread=1&kind=&limit=30(≤200)&offset=0` | `{items:[Notification], total, unread}`; only kinds the user wants on the web, about projects they can open now (and none, for a bound token: only its project); a `mention` or `reply` about a comment in a thread veiled for the caller now, or in an ask held from them, comes without `body` and `excerpt` (v2 "The veil" under threads) |
 | POST `/api/notifications/read` | any user | `{ids:[id]}` (≤500) or `{all: true}` | `{unread}`; 400 with neither; ids that are not the caller's (or not visible: another project, or a kind kept off the web, whose email must still go out) are ignored, and `all` marks only the visible ones |
 | GET `/api/notifications/prefs` | any user, not a bound token (403) | | `NotificationPrefs` |
 | PUT `/api/notifications/prefs` | any user, not a bound token (403) | `{email?: "" clears, items?:[{kind, web?, email?}]}` | `NotificationPrefs`; what is left out stays; 422 for an address that is not one |
@@ -3495,9 +3495,9 @@ relays progress lines as before. `cosmos agent run` has no new options.
 | --- | --- | --- | --- |
 | GET `/api/asks` | member | `project` (required), `context_type`, `context_id` | `{items: [AskSummary]}`: the caller's own asks, newest first, at most 50 with or without a context; `context_id` is compared with the stored id, which is normalised as a comment target is (a range is stored low–high) |
 | POST `/api/asks` | member, not a CI bot user, not a share link | `{project, agent (handle), context_type, context_id, context_url, body (1–20,000)}` | 201 `{ask: Ask, comments: [Comment]}`; 422 an unknown or switched-off agent, a body or URL that looks like a secret, a `context_url` that is not an in-app path (≤ 500, one leading `/`); 409 `{detail: "shown after you see the study", reason: "veiled"}`; 404 a context the caller cannot open |
-| GET `/api/asks/{id}` | its asker | | `{ask, comments}` with `mention_states` and `turn` |
+| GET `/api/asks/{id}` | its asker | | `{ask, comments}` with `mention_states` and `turn`; 409 `reason: "veiled"` while it is held (The veil, below) |
 | POST `/api/asks/{id}/messages` | its asker | `{body}` | 201 `Comment`; 409 while its mention is open, once moved, or `reason: "veiled"` |
-| POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on in the ask's project, not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved; into a block, the anchor is taken as a new block comment takes it: 422 `the page was deleted`, `no such block` or `this document already has 500 threads` |
+| POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on in the ask's project, not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved, or `reason: "veiled"`; into a block, the anchor is taken as a new block comment takes it: 422 `the page was deleted`, `no such block` or `this document already has 500 threads` |
 | DELETE `/api/asks/{id}` | its asker | | 204: stops an open mention, deletes the notifications about its comments, then its comments, mentions and steps; 409 once moved |
 
 `Ask`: `{id, project, agent: {handle, display_name, avatar_url, runner, owner}, context: {type, id, url, label},
@@ -3521,9 +3521,16 @@ A study-bound thread (the study's own, its claims', its documents' block threads
 reviewing the study blind (spec 17's `studies.has_seen`; a claim thread while its idx is in
 `studies.veiled_idx`): it is left out of every thread list, 404 for its target, its stream and its mentions'
 steps, and posting, resolving and reopening there are 404; mention rows hide it; notifications about it carry
-no body or excerpt. An ask about a study, claim or study document during blind review is 409 `reason:
-"veiled"`; an
-ask about the project is allowed. Agents, MCP tools and share links are not veiled.
+no body or excerpt: one is written without them while its recipient is veiled, and one written with them is
+sent without them (`GET /api/notifications`, and the email of a mention) while its reader is veiled, since
+blind review can start after it was written. An ask about a study, claim or study document during blind
+review is 409 `reason: "veiled"`; an
+ask about the project is allowed. An ask started before blind review of its study is held until the asker
+has seen the study, and so is one moved into a thread that is veiled for them: 409 `reason: "veiled"` to read
+(`GET /api/asks/{id}`) and to move, left out of `GET /api/asks`, 404 for its stream and its mentions' steps and
+streams, no thread or step on `Agent.now`, a mention row that reads as someone else's private question, and
+its answers' notifications sent without their excerpt. Deleting it stays
+open. Agents, MCP tools and share links are not veiled.
 
 ### The live stream
 

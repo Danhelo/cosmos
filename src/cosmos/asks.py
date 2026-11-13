@@ -8,8 +8,10 @@ and the agent's answer's, wake and notify nobody, and only the asker hears of an
 
 Every ask path is the asker's alone: 404 for everyone else, project and site admins included. An ask about a
 study (its own page, a claim, a block of one of its documents) is refused while the asker has not seen the
-study (409, spec 15 §4.12). Moving an ask publishes its turns in a thread; deleting it removes its comments,
-mentions, steps and their notifications. Asks are kept until their asker deletes them.
+study (409, spec 15 §4.12). Blind review of a study can start after an ask about it, so an ask is also held
+while its asker reviews its study blind (`veiled`): it is 409 to read, to follow up and to move, and no list,
+stream or mention of it is sent. Moving an ask publishes its turns in a thread; deleting it removes its
+comments, mentions, steps and their notifications. Asks are kept until their asker deletes them.
 
 The live stream of kind `ask` (key: the ask's id) carries the events a thread's does and reaches its asker only.
 """
@@ -90,7 +92,9 @@ def own(db: Session, caller: Caller, ask_id: int, *, lock: bool = False) -> Ask:
 def _ask_readable(db: Session, caller: Caller, stream: LiveStream) -> bool:
     key = stream.key
     ask = db.get(Ask, int(key)) if key.isascii() and key.isdigit() and 0 < int(key) <= MAX_ID else None
-    return ask is not None and ask.project_id == stream.project_id and asker_of(caller, ask)
+    if ask is None or ask.project_id != stream.project_id or not asker_of(caller, ask):
+        return False
+    return not veiled(db, caller, ask)
 
 
 live.register_kind("ask", readable=_ask_readable)
@@ -287,6 +291,8 @@ def list_asks(
     if context_id is not None:
         query = query.where(Ask.context_id == context_id)
     rows = list(db.scalars(query.order_by(Ask.updated_at.desc(), Ask.id.desc()).limit(LIST_LIMIT)))
+    veil = threads.Veil(db, threads.viewer_id(caller))
+    rows = [a for a in rows if not veiled(db, caller, a, veil)]
     busy = _open(db, [a.id for a in rows])
     firsts: dict[int, Comment] = {}
     if rows:
@@ -343,6 +349,54 @@ def check_veil(db: Session, caller: Caller, study: Study | None) -> None:
     """409 (`Veiled`) for an ask about a study the asker has not seen, whatever claims they answered."""
     if study is not None and not has_seen(db, threads.viewer_id(caller), study):
         raise Veiled()
+
+
+def study_of(db: Session, caller: Caller, ask: Ask) -> Study | None:
+    """The study an existing ask is about (None outside one), from its stored context: a study or a claim by
+    the study's slug (a claim a newer audit dropped is still its study's), a block as `resolve_context` finds
+    it (None once its document is gone or out of the asker's reach)."""
+    if ask.context_type in ("study", "claim"):
+        slug = ask.context_id if ask.context_type == "study" else ask.context_id.rpartition(":")[0]
+        return db.scalar(select(Study).where(Study.project_id == ask.project_id, Study.slug == slug))
+    if ask.context_type != "block":
+        return None
+    project = db.get(Project, ask.project_id)
+    assert project is not None
+    try:
+        return resolve_context(db, caller, project, ask.context_type, ask.context_id)[1]
+    except HTTPException:
+        return None
+
+
+def veiled(db: Session, caller: Caller, ask: Ask, veil: threads.Veil | None = None) -> bool:
+    """Whether an ask is held from its asker now (spec 15 §4.12): it is about a study they are reviewing
+    blind, whatever claims they answered, or it was moved into a thread that is veiled for them. Blind review
+    can start after the ask, so every read asks again. `veil`: the asker's, when many asks are checked."""
+    veil = veil or threads.Veil(db, threads.viewer_id(caller))
+    study = study_of(db, caller, ask)
+    if study is not None and veil.hides("study", study.slug, study.id):
+        return True
+    if ask.moved_at is None or ask.moved_target_type is None or ask.moved_target_id is None:
+        return False
+    moved_to = db.scalar(
+        select(Comment.study_id)
+        .where(
+            Comment.ask_id == ask.id,
+            Comment.target_type == ask.moved_target_type,
+            Comment.target_id == ask.moved_target_id,
+            Comment.study_id.is_not(None),
+        )
+        .limit(1)
+    )
+    return veil.hides(ask.moved_target_type, ask.moved_target_id, moved_to)
+
+
+def shown(db: Session, caller: Caller, ask_id: int) -> Ask:
+    """The caller's own ask to read; 409 (`Veiled`) while it is held from them."""
+    ask = own(db, caller, ask_id)
+    if veiled(db, caller, ask):
+        raise Veiled()
+    return ask
 
 
 def _agent(db: Session, project_id: int, handle: str) -> Agent:
@@ -448,8 +502,8 @@ def move(
     thread's target, run and study, in one transaction; the thread reopens if it was resolved and its
     stream hears of each moved comment. The mentions in the moved bodies stay text; their steps and states
     come along. A block thread takes its anchor as a new block comment does (spec 16 §4.7: 422 on a deleted
-    page, an unknown block, or a document at its bound of threads). 409 while its agent is at work and once
-    moved. Commits; returns `{thread}`."""
+    page, an unknown block, or a document at its bound of threads). 409 while its agent is at work, once
+    moved, and while it is held from its asker (`veiled`). Commits; returns `{thread}`."""
     from cosmos.api.comments import ASK_REFUSED, _block_anchor, resolve_target
 
     ask = own(db, caller, ask_id, lock=True)
@@ -458,6 +512,8 @@ def move(
         raise HTTPException(409, MOVED)
     if is_open(db, ask):
         raise HTTPException(409, WAIT)
+    if veiled(db, caller, ask):
+        raise Veiled()
     if target_type == "ask":
         raise HTTPException(422, ASK_REFUSED)
     if NUL in target_id:
