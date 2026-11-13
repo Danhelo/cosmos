@@ -353,9 +353,10 @@ def test_a_file_a_rescan_found_a_secret_in_is_not_read_as_a_document(
         assert item["anchor"]["key"] == block["id"]
 
 
-def test_blanking_reaches_a_studys_key_only_through_its_current_audit_run(db: Session, client):
-    """An earlier audit run's file with the refused blob blanks its own run key, never the study key, which is
-    the current audit run's file; the current one's blanks both."""
+def test_blanking_reaches_a_studys_key_through_any_of_its_audit_runs(db: Session, client):
+    """A refused blob blanks the run key of each file holding it, and the study's key for a file of any of its
+    audit runs: a thread under the study's key may have copied its anchor from an earlier one, while that was
+    the current one. Another run's key keeps its anchors."""
     study = add_study(db)
     older = add_audit(db, study, ready_at=T0)
     newer = add_audit(db, study, ready_at=T0 + timedelta(hours=2))
@@ -386,7 +387,7 @@ def test_blanking_reaches_a_studys_key_only_through_its_current_audit_run(db: Se
 
     blank_anchors(db, [bad])
     db.commit()
-    assert excerpts() == ["", "text", "text"]
+    assert excerpts() == ["", "", "text"]
     blank_anchors(db, [good])
     db.commit()
     assert excerpts() == ["", "", ""]

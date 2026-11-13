@@ -45,6 +45,9 @@ LOG_SUFFIXES = (".eval", ".json")
 MANIFEST_SCHEMA = "cosmos.manifest/2"
 """What the CLI writes when it builds a manifest; `cosmos.manifest/1` (ma-auto-evals) stays valid."""
 SKIPPED_DIRS = frozenset({".git", "__pycache__", "node_modules", ".venv"})
+SECRET_NAME = "(a file whose name matches a secret pattern)"
+"""What the list of skipped files shows instead of a path that matches a pattern: the path would show the
+secret."""
 CHUNK = 1024 * 1024
 TIMEOUT = httpx.Timeout(30.0, read=300.0, write=300.0)
 OIDC_REQUEST_URL = "ACTIONS_ID_TOKEN_REQUEST_URL"
@@ -313,27 +316,29 @@ def collect_files(run_dir: Path) -> Collected:
 
     ``run_dir`` may be a single log (``.eval`` or ``.json``): it is uploaded under its own name.
     Raises CliError naming the file and the pattern; the secret itself is never included. A path that holds
-    a secret is refused naming the pattern only.
+    a secret is refused naming the pattern only, and listed as `SECRET_NAME` when it is only skipped.
     """
     result = Collected()
     single = run_dir.is_file()
     base = run_dir.parent if single else run_dir
     for abspath in [run_dir] if single else _walk(run_dir):
         rel = abspath.relative_to(base).as_posix()
+        label = scan_text(os.fsencode(rel))
+        shown = rel if label is None else SECRET_NAME
         if abspath.is_symlink() or not abspath.is_file():
-            result.skipped.append(rel)
+            result.skipped.append(shown)
             continue
         suffix = abspath.suffix.lower()
+        if label is not None and suffix in ALLOWED_SUFFIXES:
+            _fail(f"a file's name matches secret pattern {label}; refusing to upload")
         if secret_like_name(abspath.name):
             if suffix in ALLOWED_SUFFIXES:
                 _fail(f"{rel}: file name looks like a secret (.env*, *.pem, a key file); refusing to upload")
-            result.skipped.append(rel)
+            result.skipped.append(shown)
             continue
         if suffix not in ALLOWED_SUFFIXES:
-            result.skipped.append(rel)
+            result.skipped.append(shown)
             continue
-        if label := scan_text(rel):
-            _fail(f"a file's name matches secret pattern {label}; refusing to upload")
         try:
             found = scan_for_secrets(abspath)
         except MetadataTooLarge as exc:

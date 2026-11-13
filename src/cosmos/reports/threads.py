@@ -132,25 +132,24 @@ BLANK_ANCHOR = {"heading": None, "excerpt": ""}
 def blank_anchors(db: Session, shas: Iterable[str]) -> None:
     """Blank the heading and excerpt that block threads keep (`new_anchor`) on every document computed from a
     blob in `shas`, one a scan refused: the anchor keeps `doc`, `key` and `kind`, so each thread stays reachable
-    and re-attaches by its key, but no text copied from the file is served from it. Does not commit."""
+    and re-attaches by its key, but no text copied from the file is served from it. Does not commit.
+
+    A thread under a study's key copied its anchor from the audit run that was the current one when it started,
+    which nothing records: the study's key is blanked for a file of any of its audit runs, an earlier one too,
+    though the current one's file may be clean."""
     shas = list(shas)
     if not shas:
         return
     keys = set(db.scalars(select(ReportDoc.doc_key).where(ReportDoc.source_sha256.in_(shas))))
     files = db.execute(
-        select(Run, RunFile.path, Study.slug)
+        select(Run.slug, RunFile.path, Run.study_role, Study.slug)
         .join(Run, Run.id == RunFile.run_id)
         .outerjoin(Study, Study.id == Run.study_id)
         .where(RunFile.sha256.in_(shas))
-    ).all()
-    audits: dict[int, Run | None] = {}
-    for run, path, study in files:
-        keys.add(f"run:{run.slug}:{path}")
-        if study is None or run.study_role != "audit":
-            continue
-        if run.study_id not in audits:  # a study's key is its current audit run's file, not an earlier one's
-            audits[run.study_id] = current_audit(db.scalars(select(Run).where(Run.study_id == run.study_id)))
-        if (audit := audits[run.study_id]) is not None and audit.id == run.id:
+    )
+    for slug, path, role, study in files:
+        keys.add(f"run:{slug}:{path}")
+        if study is not None and role == "audit":
             keys.add(f"study:{study}:{path}")
     ordered = sorted(keys)
     for start in range(0, len(ordered), 100):
