@@ -28,7 +28,7 @@ from cosmos import threads as _threads  # noqa: F401  (registers the kinds `thre
 from cosmos.config import Settings
 from cosmos.models import Agent, Ask, LiveEvent, LiveStream, Run, Sample, StudyReveal, User, WebSession
 from cosmos.projects import load_caller
-from cosmos.studies import has_seen
+from cosmos.studies import has_seen, seen_studies
 
 Access = live_stream.Access
 
@@ -359,8 +359,8 @@ def test_seen_studies_answers_as_has_seen_does(db: Session, new_client: Callable
     studies = [revealed, answered, partly, unanswered, read, unread, older, bare, deleted]
     expected = {s.id for s in studies if has_seen(db, vera.id, s)}
     assert expected == {revealed.id, answered.id, read.id}
-    assert live_stream.seen_studies(db, vera.id, [s.id for s in studies]) == expected
-    assert live_stream.seen_studies(db, otto.id, [s.id for s in studies]) == {
+    assert seen_studies(db, vera.id, [s.id for s in studies]) == expected
+    assert seen_studies(db, otto.id, [s.id for s in studies]) == {
         s.id for s in studies if has_seen(db, otto.id, s)
     }
 

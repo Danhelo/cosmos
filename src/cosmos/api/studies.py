@@ -25,6 +25,7 @@ from cosmos.studies import (
     judge_audits,
     record_reveal,
     reveal_of,
+    seen_studies,
     study_detail,
     study_runs,
     study_summary,
@@ -106,6 +107,7 @@ def list_studies(slug: str, caller: CallerDep, db: DbSession) -> dict:
         .order_by(Study.created_at.desc(), Study.id.desc())
     ).all()
     assert caller.user is not None  # share links never open a project by slug
+    seen = seen_studies(db, caller.user.id, [study.id for study in studies])
     items = []
     for study in studies:
         runs = study_runs(db, study)
@@ -113,7 +115,7 @@ def list_studies(slug: str, caller: CallerDep, db: DbSession) -> dict:
             {
                 **study_summary(db, study, runs),
                 **list_fields(db, caller.user.id, study, runs),
-                "seen": has_seen(db, caller.user.id, study),
+                "seen": study.id in seen,
             }
         )
     return {"items": items}

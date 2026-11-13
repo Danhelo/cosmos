@@ -8,7 +8,14 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from cosmos.ingest.load import MAX_SUMMARY_FINDINGS, clean_json, is_off_seat, load_run, resolve_seat, scenario_seats
+from cosmos.ingest.load import (
+    MAX_SUMMARY_FINDINGS,
+    clean_json,
+    is_off_seat,
+    load_run,
+    resolve_seat,
+    scenario_seats,
+)
 from cosmos.ingest.parse import ParsedRun, match_results, parse_run_dir
 from cosmos.models import AuditorTurn, Branch, Intervention, Message, Run, Sample
 
