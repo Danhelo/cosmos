@@ -191,7 +191,9 @@ def run_report(
             db.commit()
         return file_response(db, store, path, kind, blob, report_csp=report_csp(run.project))
     try:
-        view = service.report_view(db, store, run, path, kind, blob, _reader(caller, token), _origin(settings))
+        view = service.report_view(
+            db, store, run, path, kind, blob, _reader(caller, token), _origin(settings)
+        )
     except service.Refused as refused:
         raise HTTPException(403, str(refused)) from None
     if not view["veiled"] and note_seen(db, caller, run, path):

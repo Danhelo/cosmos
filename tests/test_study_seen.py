@@ -271,6 +271,31 @@ def test_an_agent_token_does_not_carry_its_owners_reveal(
     assert listed_before["seen"] is True and listed_after["seen"] is True
 
 
+def test_an_agent_token_does_not_carry_its_owners_answers(
+    app, uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    """A member's answers are theirs alone: their agent, which answers whoever mentions it, reads no `mine`
+    and no `claims_answered` of its owner's, and a blind read veils every claim."""
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    made = uploader_client.post("/api/projects/default/agents", json={"handle": "scout", "runner": "bridge"})
+    assert made.status_code == 201, made.text
+    token = made.json()["token"]
+    post_answer(uploader_client, slug, 1, blind=True)
+
+    listed = ok(call(app, token, "list_claims", study=slug))["items"]
+    assert len(listed) == 6 and all(c["mine"] is None for c in listed)
+    assert ok(call(app, token, "get_claim", study=slug, idx=1))["mine"] is None
+    assert all(
+        c["veiled"] is True for c in ok(call(app, token, "list_claims", study=slug, blind=True))["items"]
+    )
+    assert ok(call(app, token, "get_study", study=slug))["claims_answered"] == 0
+    [study] = ok(call(app, token, "list_studies", project="default"))["items"]
+    assert study["claims_answered"] == 0
+    # the owner's own reads keep them
+    assert by_idx(claims(uploader_client, slug)["items"])[1]["mine"]["judgement"] == "supported"
+    assert uploader_client.get(f"/api/studies/{slug}").json()["claims_answered"] == 1
+
+
 def test_blind_is_decided_by_the_server(
     uploader_client, upload_run, engine, settings, db, tmp_path, new_client
 ):

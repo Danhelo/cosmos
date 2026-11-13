@@ -433,7 +433,9 @@ def test_claim_row_warnings_past_the_kept_warnings_are_held_back_too(
     def seen_by() -> tuple:
         detail = vera.get(f"/api/runs/{audit}").json()
         listed = next(r for r in vera.get("/api/runs", params={"q": audit}).json()["items"])
-        pinned = next(r for r in vera.get("/api/projects/default/shell").json()["pinned"] if r["slug"] == audit)
+        pinned = next(
+            r for r in vera.get("/api/projects/default/shell").json()["pinned"] if r["slug"] == audit
+        )
         notice = [r["slug"] for r in vera.get("/api/runs", params={"health": "notice"}).json()["items"]]
         return (
             len(detail["warnings"]),

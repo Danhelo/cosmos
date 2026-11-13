@@ -9,6 +9,7 @@ characters (see `cosmos.mcp.registry`).
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from urllib.parse import urlencode
@@ -73,6 +74,7 @@ from cosmos.mcp.registry import (
 )
 from cosmos.models import Agent, Branch, Comment, Highlight, Message, Run, Sample, Tag
 from cosmos.oauth import COMMENT
+from cosmos.projects import Caller
 from cosmos.results import measures
 from cosmos.scan import scan_text
 
@@ -2120,12 +2122,20 @@ def _claim_out(ctx: ToolContext, slug: str, claim: dict[str, Any]) -> dict[str, 
 
 
 def _own_state(ctx: ToolContext, study: dict[str, Any]) -> dict[str, Any]:
-    """A study with the reveal state the connection may read. An agent acts as its owner and answers whoever
-    mentions it, and a member's reveal of a study is theirs alone (spec 17 §7.1): an agent gets what a caller
-    with no user gets."""
+    """A study with the reveal state and answer count the connection may read. An agent acts as its owner and
+    answers whoever mentions it, and a member's reveal of a study and their answers are theirs alone (spec 17
+    §7.1): an agent gets what a caller with no user gets."""
     if ctx.agent_id is None:
         return study
-    return {**study, "seen": True} | ({"revealed_at": None} if "revealed_at" in study else {})
+    own = {"seen": True, "claims_answered": 0} | ({"revealed_at": None} if "revealed_at" in study else {})
+    return {**study, **own}
+
+
+def _study_reader(ctx: ToolContext) -> Caller:
+    """The caller a study's claims and detail are read as: `ctx.caller`, or for an agent the same without its
+    owner's user, so no answer of the owner's reaches whoever mentions it (`mine` null, every claim veiled in
+    a blind read). The access check stays with `ctx.caller`."""
+    return ctx.caller if ctx.agent_id is None else replace(ctx.caller, user=None)
 
 
 @tool(
@@ -2156,7 +2166,7 @@ def list_studies(ctx: ToolContext, project: str) -> dict[str, Any]:
 )
 def get_study(ctx: ToolContext, study: str, blind: bool = False) -> dict[str, Any]:
     found = studies_api.get_study(ctx.db, study, ctx.caller)
-    detail = studies_api.detail_json(ctx.db, found, ctx.caller, blind=blind)
+    detail = studies_api.detail_json(ctx.db, found, _study_reader(ctx), blind=blind)
     return {**_own_state(ctx, detail), "url": _study_url(ctx, found.slug)}
 
 
@@ -2178,7 +2188,7 @@ def list_claims(
 ) -> Paged:
     offset = decode_cursor("list_claims", cursor).get("o", 0)
     found = studies_api.get_study(ctx.db, study, ctx.caller)
-    items = studies_api.claims_json(ctx.db, found, ctx.caller, blind=blind)
+    items = studies_api.claims_json(ctx.db, found, _study_reader(ctx), blind=blind)
     page = [_claim_out(ctx, found.slug, c) for c in items[offset : offset + limit]]
     return Paged({"items": page, "total": len(items)}, offset_cursor("list_claims", offset, len(items)))
 
@@ -2193,9 +2203,8 @@ def list_claims(
 )
 def get_claim(ctx: ToolContext, study: str, idx: int, blind: bool = False) -> dict[str, Any]:
     found = studies_api.get_study(ctx.db, study, ctx.caller)
-    claim = next(
-        (c for c in studies_api.claims_json(ctx.db, found, ctx.caller, blind=blind) if c["idx"] == idx), None
-    )
+    items = studies_api.claims_json(ctx.db, found, _study_reader(ctx), blind=blind)
+    claim = next((c for c in items if c["idx"] == idx), None)
     if claim is None:
         raise ToolError(f"study {study} has no claim {idx}")
     return _claim_out(ctx, found.slug, claim)
