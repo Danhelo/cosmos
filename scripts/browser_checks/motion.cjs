@@ -21,29 +21,20 @@
 //    with [data-reading] on the page) and at most one live loop (orbit on a live satellite or twinkle on a live
 //    selected star). Layout shift without recent input from settle to rest stays under 0.02; the shift from
 //    the second navigation to settle (placeholder to content) is printed per page, not gated.
-// 3. Movements (motion on, dark-1280 and light-390): content arrival, menus, dialogs, the palette, the side
+// 3. Movements (motion on, every configuration): content arrival, menus, dialogs, the palette, the side
 //    panel, the drawn figure, the tab marker, the theme's view transition, the sample stars' stagger and a
 //    still sky beside reading, each with its keyframes and duration token.
 //
-// Surfaces that later packages build are in WAITING: until the named checks package deletes its line, a step
-// whose surface is missing is skipped and said once per run; after that a missing surface is a problem.
+// A step whose surface is missing (no palette, no side panel, no figure drawn from the logs) is a problem.
 "use strict";
 
 const { PAGES, MOCK_PAGES, MOCK_ONLY } = require("./contrast.cjs");
 const { mockDist, serve } = require("./mock.cjs");
 const { checkContext } = require("./theme.cjs");
 
-// what each surface waits for: the checks package that switches its step on (and deletes the line)
-const WAITING = {
-  writeup: "16-K", // the write-up page ("writeup") with a figure drawn from the logs (16-F, 16-G)
-};
-// running animations that are not this check's to judge yet
-const SKIPPED = [
-];
-
 // a step's state is reached within this; then nothing may move, at once and 50 ms later
 const STATE_MS = 3000;
-// how long a surface a later package builds (WAITING) gets to show up before its step is skipped
+// how long a surface (the palette, the side panel) gets to show up before its step is a problem
 const PRESENT_MS = 600;
 const SHIFT_GATE = 0.02;
 const REST_MS = 1000;
@@ -54,7 +45,6 @@ const CONFIGS = [
   { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
   { name: "dark-390", viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true },
 ];
-const MOVEMENT_CONFIGS = ["dark-1280", "light-390"];
 
 // ------------------------------------------------------------------ in the page
 
@@ -111,7 +101,7 @@ function recorder() {
 }
 
 /** The running animations of the page, each with what it is and whether part 2 allows it. */
-function running(skipped) {
+function running() {
   return document
     .getAnimations()
     .filter((a) => a.playState === "running")
@@ -125,7 +115,6 @@ function running(skipped) {
         target: window.__describe(el, pseudo),
         sky: name === "twinkle" && is(".sky-star"),
         live: (name === "orbit" && is(".satellite[data-live=on] .satellite-orbit")) || (name === "twinkle" && pseudo === "::after" && is(".star-selected[data-live=on]")),
-        skipped: skipped.some((sel) => is(sel)),
       };
     });
 }
@@ -141,7 +130,7 @@ async function settle(page, url, selector) {
 
 const resetLog = (page) => page.evaluate(() => Object.assign(window.__motion, { events: [], views: 0 }));
 const logOf = (page) => page.evaluate(() => window.__motion);
-const runningOn = (page) => page.evaluate(running, SKIPPED);
+const runningOn = (page) => page.evaluate(running);
 const blur = (page) => page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
 const visible = (page, sel) => page.locator(`${sel} >> visible=true`).first();
 const has = async (page, sel) => (await page.locator(`${sel} >> visible=true`).count()) > 0;
@@ -163,12 +152,11 @@ const restoreTheme = (page) =>
     }
   });
 
-/** Collects problems and the WAITING surfaces that were skipped (said once per run). */
+/** Collects problems, the steps checked and the layout shifts reported. */
 class Findings {
   constructor(cfg) {
     this.cfg = cfg;
     this.problems = [];
-    this.waits = new Set();
     this.shifts = [];
     this.steps = new Map();
   }
@@ -179,10 +167,9 @@ class Findings {
   problem(where, msg) {
     this.problems.push(`motion.cjs@${this.cfg.name}: ${where}: ${msg}`);
   }
-  /** A surface `key` is missing: skipped while it is WAITING, else a problem. */
+  /** A surface the step needs (`key`: the palette, the side panel, ...) is missing. */
   missing(key, where, msg) {
-    if (WAITING[key]) this.waits.add(`${key} (until ${WAITING[key]})`);
-    else this.problem(where, msg);
+    this.problem(where, msg);
   }
 }
 
@@ -353,7 +340,7 @@ async function atRest(page, f, label, url, selector) {
   if (sky.length > skyAllowed) f.problem(where, `${sky.length} sky twinkles (at most ${skyAllowed}${reading ? ", the page carries data-reading" : ""})`);
   const live = moving.filter((a) => a.live);
   if (live.length > 1) f.problem(where, `${live.length} live loops (one at most): ${live.map((a) => `${a.name} on ${a.target}`).join(", ")}`);
-  const other = moving.filter((a) => !a.sky && !a.live && !a.skipped);
+  const other = moving.filter((a) => !a.sky && !a.live);
   if (other.length) f.problem(where, `still running after ${REST_MS} ms: ${other.map((a) => `${a.name} on ${a.target}`).slice(0, 4).join(", ")}`);
   const { shifts } = await logOf(page);
   const sum = (list) => Math.round(list.filter((s) => !s.recent).reduce((n, s) => n + s.value, 0) * 1000) / 1000;
@@ -615,7 +602,7 @@ async function check(browser, cfg, pages, { parts = [1, 2, 3], mock = false, con
     const { context, page } = await make("no-preference");
     await each(atRest, page).finally(() => context.close());
   }
-  if (parts.includes(3) && MOVEMENT_CONFIGS.includes(name)) {
+  if (parts.includes(3)) {
     const { context, page } = await make("no-preference");
     try {
       await movements(page, f, pages, mock);
@@ -629,7 +616,7 @@ async function check(browser, cfg, pages, { parts = [1, 2, 3], mock = false, con
 }
 
 function report(f) {
-  console.log(`motion@${f.cfg.name}: ${f.problems.length} problem(s)${f.waits.size ? `; skipped, waiting: ${[...f.waits].join(", ")}` : ""}`);
+  console.log(`motion@${f.cfg.name}: ${f.problems.length} problem(s)`);
   console.log(`  checked: ${[...f.steps].map(([step, n]) => `${step} ×${n}`).join(", ")}`);
   if (f.shifts.length) console.log(`  placeholder to content (layout shift, not gated): ${f.shifts.join("; ")}`);
 }
@@ -676,7 +663,6 @@ async function main(argv) {
       if (parts.includes(3)) {
         const g = await check(browser, cfg, all, { parts: [3], mock: true });
         f.problems.push(...g.problems);
-        for (const w of g.waits) f.waits.add(w);
         for (const [step, n] of g.steps) f.steps.set(step, (f.steps.get(step) ?? 0) + n);
       }
       report(f);
@@ -701,4 +687,4 @@ if (require.main === module) {
   );
 }
 
-module.exports = { run, check, WAITING };
+module.exports = { run, check };

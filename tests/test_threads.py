@@ -19,7 +19,7 @@ from sqlalchemy import Engine, select, text, update
 from sqlalchemy.orm import Session
 from test_home import add_audit, add_run, add_study
 
-from cosmos import reports, threads
+from cosmos import threads
 from cosmos.agents.inbox import _anchor
 from cosmos.api.app import create_app
 from cosmos.api.comments import thread_label, thread_url
@@ -41,9 +41,6 @@ from cosmos.worker import run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
-BLOCKS = pytest.mark.skipif(
-    not hasattr(reports, "place_blocks"), reason="block threads need spec 16's resolver (16-E)"
-)
 
 
 @dataclass
@@ -392,7 +389,6 @@ def test_the_doc_scope_needs_a_document_the_caller_reaches(world: World):
     assert world.vera.get("/api/threads", params={"doc": "page:999999"}).status_code == 404
 
 
-@BLOCKS
 def test_block_threads_list_by_their_document_and_carry_their_anchor(world: World):
     with Session(world.engine) as db:
         run = db.scalar(select(Run).where(Run.slug == world.run))

@@ -5,7 +5,7 @@ import { SHARE_DEMO_TOKEN, SHARE_RUN_TOKEN } from "./fixtures";
 import { mockRequest } from "./server";
 import { AUDIT_RUN, resetStudyMock } from "./studies";
 
-// The mock's share links and run threads (docs/specs/18 §6.4, package 18-K).
+// The mock's share links and run threads (docs/specs/18 §6.4).
 describe("mock share links and run threads (spec 18 §6.4)", () => {
   it("opens a shared run with comments and files at a fixed token", async () => {
     const info = await mockRequest<SharedInfo>("GET", `/api/shared/${SHARE_RUN_TOKEN}`);

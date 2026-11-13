@@ -114,7 +114,7 @@ def _where(
 
         return [Comment.study_id == get_study(db, study, caller).id]
     if doc is not None:
-        from cosmos.reports.access import reaches_doc  # spec 16 (16-L)
+        from cosmos.reports.access import reaches_doc  # spec 16
         from cosmos.reports.threads import in_doc
 
         if not reaches_doc(db, caller, doc):

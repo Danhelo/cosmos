@@ -4,7 +4,7 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v2: UI refresh](#v2-ui-refresh), [v2: Secret rescan](#v2-secret-rescan), [v2: First run with Docker
+[Sandbox limits](#sandbox-limits). [v2: Night sky redesign](#v2-night-sky-redesign), [v2: UI refresh](#v2-ui-refresh), [v2: Secret rescan](#v2-secret-rescan), [v2: First run with Docker
 Compose](#v2-first-run-with-docker-compose), [v2: Agents in threads](#v2-agents-in-threads), [v2: MCP server](#v2-mcp-server), [v2: GitHub App](#v2-github-app), [v2:
 Reading tools](#v2-reading-tools), [v2 wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2:
 Projects](#v2-projects) and [v1.1](#v11) come first; the sections after them are the v1 run, except [Known
@@ -34,6 +34,41 @@ The screenshots come from a Playwright tool outside the repository that opens ev
 mock build (menus, dialogs, sheets, toasts, phone layouts, the dev kit) in Chromium at 1280×800 and at 390×844
 with touch, waits until it stops moving, and compares sets by pixel; before-and-after montages against the
 build the refresh started from were looked at page by page in each wave.
+
+## v2: Night sky redesign
+
+The redesign of specs 14 to 19 (the sidebar, Home, palette and side panel; threads, Ask and the live stream;
+reports; the study page and blind review; the run, sample and list pages; motion and detail), checked on
+2026-11-13 when its last package had landed. Every check module of `scripts/browser_checks/` ran alone against
+the mock build (`npm run build:mock`), one configuration per command, with its output outside the repository.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean (322 files) |
+| `uv run pytest -q` | **2152 passed, 1 skipped** (the real ma-auto-evals export is not on the machine), 13 min 48 s |
+| `web`: `lint`, `test`, `build`, `build:mock` | all pass; **985 vitest tests** (76 files), `styles.test.ts` with the motion rules among them |
+| `kit.cjs` | 0 problems in each configuration (about 11 s each) |
+| `shell.cjs --shell`, `--run`, `--guide` | ok in each configuration (50 to 80 s, 30 s and 15 s each) |
+| `palette.cjs`, `panel.cjs` | ok in all four configurations (about 80 s each, all four in one command) |
+| `reading.cjs` | ok in each configuration (about 1 min each) |
+| `reports.cjs` | 0 problems in each configuration (about 15 s each) |
+| `contrast.cjs`, gate on every owner | **116 to 119 pages and parts** audited per configuration, **0 failures** in all four, the sky's budget included (about 2 min each) |
+| `motion.cjs`, parts 1 to 3 | **0 problems** in all four configurations (about 7.5 min each): 87 pages still after the load and after each step under reduced motion (palette, menu, side panel, tab, star, blind review answer, theme), still at rest with motion on, and the movements with their keyframes and tokens |
+
+Each module runs alone on a mock build as `node scripts/browser_checks/<module>.cjs [--dist web/dist-mock]
+[--out DIR] [--configs light-1280,dark-1280,light-390,dark-390]` (`shell.cjs` with `--shell`, `--run` or
+`--guide`; `palette.cjs` and `panel.cjs` always run the four configurations; `motion.cjs` takes `--parts
+1,2,3` and `--only REGEX` and writes no files). The modules alone took about 55 minutes for the four
+configurations, `motion.cjs` 30 of them. The whole `scripts/browser_check.cjs` against a stack (the tour, its
+flows and every module, in four configurations) takes more than 50 minutes; while working on one area, run the
+module that checks it, one configuration at a time.
+
+`motion.cjs` also prints, without gating it, the layout shift from a page's placeholder to its content. Over
+0.02 (the bar of spec 19 §10.2) at dark-1280: `connect-agent` 0.105, `admin-feedback-report` 0.08,
+`admin-projects` 0.051, `transcript-rollback` and `admin-feedback` 0.049, `run-rollback` and
+`run-rollback-ops` 0.04, `interventions` 0.031, `search-events` 0.03, `thread-agent` 0.029, `guide` and
+`connect-agent-mcp-off` 0.027, `study-brief` 0.026, `project-agents` 0.023 and `project-agent` 0.021: those
+pages' placeholders are not yet shaped like what replaces them.
 
 ## v2: Secret rescan
 
@@ -958,6 +993,18 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   `writeup.md`, which spec 16's veil covers), so on a stack the run aside's check sees the Findings veil before
   the study is seen but has no finding to find after the reveal; the mock's audit run has one, and
   `shell.cjs --run` checks both sides there.
+- Night sky redesign (v2, specs 14 to 19): the full `scripts/browser_check.cjs` was never run in one go over
+  the four configurations on a stack after the redesign (it takes more than 50 minutes); its modules and flows
+  ran one configuration at a time, and on a stack the flows were never run at dark-1280 or light-390. The
+  check modules ran alone on the mock build in all four configurations
+  ([v2: Night sky redesign](#v2-night-sky-redesign)).
+- Motion (v2, spec 19): `motion.cjs` reads animations through `document.getAnimations()` and the
+  `animationstart` and `transitionrun` events in Chromium; the view transition of a theme switch is checked as
+  one call of `startViewTransition`, not as pixels. Reduced motion is Playwright's emulation of the media
+  query, not a system setting.
+- Night sky redesign (v2): fifteen pages shift by more than 0.02 when their content replaces the placeholder
+  (listed in [v2: Night sky redesign](#v2-night-sky-redesign)); spec 19 asks each page's skeleton to keep it
+  under 0.02, and the check reports it without gating it.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.
@@ -1268,9 +1315,19 @@ uv run python scripts/smoke_stack.py --url http://localhost:8000
 uv run python scripts/mcp_oauth_check.py --url http://localhost:8000
 uv run python scripts/agent_bridge_check.py --url http://localhost:8000   # runs `cosmos agent run` locally
 
-# 5: browser check (screenshots into ./screens)
+# 5: browser check (screenshots into ./screens); over 50 minutes for the four configurations
 NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
   node scripts/browser_check.cjs --url http://localhost:8000 --out screens
+# each module alone on a mock build (npm run build:mock in web/ first), output outside the repository
+O=/tmp/checks
+node scripts/browser_checks/kit.cjs --out $O/kit
+node scripts/browser_checks/shell.cjs --shell --out $O/shell   # and --run, --guide
+node scripts/browser_checks/palette.cjs --out $O/palette
+node scripts/browser_checks/panel.cjs --out $O/panel
+node scripts/browser_checks/reading.cjs --out $O/reading
+node scripts/browser_checks/reports.cjs --out $O/reports
+node scripts/browser_checks/contrast.cjs --out $O/contrast
+node scripts/browser_checks/motion.cjs --parts 1,2,3   # --configs dark-1280 for one configuration
 
 # 6
 docker stats --no-stream && (cd deploy && docker compose down -v)

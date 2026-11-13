@@ -29,6 +29,10 @@ src/cosmos/
   results.py         pure: a run's results by target (measures, factors, count rules, cells; spec 11)
   stats.py           pure: Fisher's exact test, Holm, the smallest detectable count, Cohen's kappa (stdlib only)
   judge_audits.py    pure: a judge audit's seeded draw, each person's order, agreement with the judge (spec 12)
+  threads.py, asks.py threads (states, marks, order) and private asks (spec 15)
+  live.py            the live feed's write side (named streams, `emit`); live_stream.py its read side (/api/live)
+  reports/           a run's and a study's reports: the shelf, frames, write-ups, checks, pages, access (spec 16)
+  quotes.py          pure: the one quote rule (spec 17); visits.py: when a person last opened a project (spec 14)
   page_style.py      the colours, brand and layout of the pages the server writes itself (404, sign-in, OAuth)
   agents/            agents in threads: mentions (the one @-mention parser), inbox, hosted runner, the
                      `cosmos agent run` bridge (bridge.py, acp.py: CLI-only, no server imports), templates/
@@ -42,10 +46,14 @@ web/                 React 18 + Vite + TypeScript app (see web/README.md)
                      lib/fixtures/ holds API responses for tests (scripts/make_web_fixtures.py writes them)
   src/components/ui/ the component kit (Button, Dialog, Menu, PageHeader, SectionNav, FilterBar, Toast, ...;
                      index.ts exports it), shown at /dev/kit (pages/DevKitPage.tsx) in dev and mock builds only
-  src/components/    the app's shared components (Layout: the header and shells; comments, share, ...)
-  src/pages/         one file per route; pages/sample/ holds the transcript, comment panel, branch tree, diff
+  src/components/    the app's shared components (Layout, Sidebar, PhoneBar, Palette, SidePanel: the shell;
+                     BrandMark, Sky, RouteMark; Stars, Veil; comments, share, ...); threads/, ask/, home/,
+                     panel/ and reports/ hold the threads, Ask, Home, side panel and reports parts
+  src/pages/         one file per route; pages/sample/ holds the transcript, comment panel, branch tree, diff;
+                     run/, study/, agents/ and settings/ the parts of those pages
   src/styles/        index.css imports tokens.css (the only literal colours), base.css, ui/ (the kit),
-                     shell.css and pages/ (one per page), each in its cascade layer; docs/ui.md explains them
+                     shell.css, pages/ (one per page) and motion.css (every animation, last), each in its
+                     cascade layer; docs/ui.md explains them
   src/mock/          fixtures and an in-browser API for mock mode
 action/              the upload action (`uses: Danhelo/cosmos/action@v2`): action.yml, install.sh, upload.sh
 deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh,
@@ -54,7 +62,8 @@ scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.
                      make_l2_audit_fixture.py,
                      make_web_fixtures.py, compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
                      OAuth flow), browser_check.cjs (Playwright check; browser_checks/ holds its kit, shell,
-                     reading and contrast modules), github_app_check.py (the GitHub App
+                     palette, panel, reading, reports, contrast and motion modules, theme.cjs and mock.cjs),
+                     github_app_check.py (the GitHub App
                      end to end, against tests/github_fake.py), setup_check.py (first-run setup),
                      agent_bridge_check.py (`cosmos agent run` against a running stack)
 tests/               pytest; conftest.py documents the shared fixtures; support/ holds fake agents for the

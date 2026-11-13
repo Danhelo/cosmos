@@ -8,7 +8,7 @@ How the web app's styles are organised, how to build a page with the kit, and ho
 `web/src/main.tsx` imports `web/src/styles/index.css`, which declares the layers once and imports every file:
 
 ```css
-@layer tokens, base, ui, shell, pages;
+@layer tokens, base, ui, shell, pages, motion;
 ```
 
 A later layer wins over an earlier one whatever the selectors' specificity, so a page rule beats a kit rule
@@ -21,6 +21,7 @@ and a kit rule beats a base rule. Each file wraps all of its rules in its layer 
 | `ui` | `ui/*.css` | the kit: button, badge, chip, avatar, overlay, page (frame, widths, header), forms, tabs, panel, table, states, icon, toast |
 | `shell` | `shell.css`, `palette.css`, `side-panel.css` | `shell.css`: the sidebar and rail (brand, project switcher, Search or ask, places, Pinned, Inbox row, account menu, toggle), the overlay sidebar, the phone bar and Menu sheet, the focused chrome, the shells (focused, account, site admin, project settings), the feedback dialog; `palette.css`: the command palette; `side-panel.css`: the side panel, its drawer, sheet and Details blocks (docs/specs/14) |
 | `pages` | `pages/*.css` | one file per page or area; `vendor/xyflow.css` (React Flow, loaded with the branch tree) |
+| `motion` | `motion.css` | every `@keyframes` and every `animation` in the app, the motion utility classes and the overlays' entries (see "Motion"); imported last, so no other layer can remove a glow, a twinkle or an arrival |
 
 A rule goes in the file of the thing it styles. Do not fix a cascade problem with `!important` or a longer
 selector: move the rule to the right layer.
@@ -60,17 +61,25 @@ configuration in its own colour scheme, so every context they make picks Auto fi
 | `--fg` / `--fg-2` / `--fg-muted` | `#0e1326` `#3d4763` `#5b6582` | `#eceffa` `#b7bfd9` `#8d97b7` | text; secondary text; metadata (4.5:1 on every surface) |
 | `--accent` / `--accent-hover` | `#141c40` `#26306a` | `#e3e9ff` `#c8d3f5` | primary buttons (ink navy in light, starlight in dark, with `--on-accent` `#ffffff` / `#0a1024` text), selection edges; hover moves toward the surface |
 | `--accent-fg` / `--accent-soft` | `#2f47c2` `#e8ecfb` | `#afc3ff` `#1a2444` | links and selected text; selected fills |
-| `--focus` | `#3d5ae0` | `#9db1ff` | the 2px focus outline |
+| `--focus` | `#3d5ae0` | `#c7d6ff` | the 2px focus outline (starlight in dark: 13.6:1 on `--bg`); it never animates or blurs |
+| `--selection` | `#cfd9ff` | `#2b3966` | `::selection` behind `--fg` text (inside a toast: `--bg`) |
+| `--skeleton` | `#e3e7f0` | `#161e38` | still placeholders, one step above `--surface-2`, so they read on `--bg`, `--surface` and `--surface-2` |
 | `--ok-*`, `--notice-*`, `--danger-*` | `fg` `bg` `solid` `on-solid` | ok `#63d69a`, notice `#f0b95b`, danger `#ff8791` (`-fg`) | status: text, soft fill, solid fill, text on the solid fill |
 | `--info-*`, `--neutral-*` | aliases | | info is the accent; neutral is the grey of `--fg-muted` |
 | `--shadow-1` / `-pop` / `-overlay` | | | cards on hover; popovers and menus; dialogs and sheets |
 | `--scrim` | `rgb(15 20 30 / 40%)` | `rgb(3 5 12 / 65%)` | every dialog's `::backdrop` (one rule, `ui/overlay.css`) |
 | `--toast-ok` / `--toast-danger` | `#5fcf8e` `#ff7b84` | `#1d7a46` `#b4232c` | a toast's icon, on its inverted (`--fg`) fill |
 | `--rate-0` … `--rate-4` | `--surface` `#ebeffb` `#d8def8` `#c0cbf3` `#a7b5ef` | `--surface` `#18213d` `#1f2b52` `#273668` `#30427e` | a Results cell's fill by k/n (spec 11), from the surface toward periwinkle; the counts and every label on it stay in `--fg` (9.2:1 on `--rate-4` in light, 8.3:1 in dark) |
-| `--aurora` / `--aurora-soft` | `#0b7f78` `#ddf5f3` | `#6fe7dd` `#0d2a30` | reserved for project agents (not used yet) |
+| `--aurora` / `--aurora-soft` | `#0b7f78` `#ddf5f3` | `#6fe7dd` `#0d2a30` | live: a working agent's satellite and a running sample's star; nothing else is teal |
+| `--agent-1` | `#b4460c` | `#ff9b57` | the first model's hue: apricot, away from aurora teal so no model reads as live (`--agent-2` to `-6` blue, pink, cyan, lime and slate) |
+| `--glow-brand` | `none` | `drop-shadow(0 0 2.5px rgb(199 214 255 / 90%))` | the brand star (a `filter`) |
+| `--glow-star` | `0 0 0 3px rgb(20 28 64 / 16%)` | `0 0 10px 0 rgb(199 214 255 / 70%)` | the selected star's halo and the current claim's mark (a `box-shadow`); glow is for these and the brand star only |
+| `--sky-star` | `transparent` | `rgb(236 239 250)` | the sky's four twinkling stars (`.sky-star`, their opacity animates) |
+| `--satellite-path` / `--satellite-rest` | `rgb(11 127 120 / 40%)` `rgb(20 28 64 / 25%)` | `rgb(111 231 221 / 40%)` `rgb(164 184 255 / 30%)` | a working agent's ring (aurora at 40 %); an idle one's still ring |
+| `--brand-ring` / `--brand-dot` | `var(--fg)` `var(--accent)` | `#c7d6ff` `#ffffff` | the brand mark: an ink ring and star in daylight, a starlight ring and a white star in dark |
 | `--side-a` / `--side-b` | `#3d5ae0` `#a23ab0` | `#9db1ff` `#e08ae6` | the two sides of a comparison (blind review, spec 16's figures): periwinkle and an orchid kept 30° or more from `--notice-fg` and `--danger-fg` and away from aurora teal, each at least 3:1 on `--surface` and `--surface-2` as graphics; spec 19's parity pass may move the values, not the names |
-| `--sky-glow` | `none` | two faint glows (starlight top right, periwinkle bottom left) | the night sky's glows, painted by `base.css` on a fixed `body::before` behind every page (body keeps a solid `--bg`, and no element with text gets an image, which `contrast.cjs` would stop auditing) |
-| `--sky-stars` | `none` | twelve 1 to 1.4px stars | the still stars, painted on a fixed `body::after` only while the root carries `data-sky="open"` (`useOpenSky` in `lib/sky.ts`: the focused and review shells, `/setup`, a page that is not found there; never in the app shell, a project's first run and share links included), and only above 1100px; stars never sit behind text or data, and keep to the side margins (x at most 16% or at least 84%). The rules live in [`specs/redesign/RULINGS.md`](specs/redesign/RULINGS.md) (fourth round), `base.css` (`body::before` and `body::after`) and `lib/sky.ts` |
+| `--sky-glow` | `none` | two faint glows (starlight top right, periwinkle bottom left, each at most 8 %, never aurora) | the night sky's glows, painted by `base.css` on a fixed `body::before` behind every page (body keeps a solid `--bg`, and no element with text gets an image, which `contrast.cjs` would stop auditing) |
+| `--sky-stars` | `none` | twelve 1 to 1.4px stars, each at most 40 % | the still stars, painted on a fixed `body::after` only while the root carries `data-sky="open"` (`useOpenSky` in `lib/sky.ts`: the focused and review shells, `/setup`, a page that is not found there; never in the app shell, a project's first run and share links included), and only above 1100px; stars never sit behind text or data, and keep to the side margins (x at most 16% or at least 84%). The rules live in [`specs/redesign/RULINGS.md`](specs/redesign/RULINGS.md) (fourth round), `base.css` (`body::before` and `body::after`) and `lib/sky.ts` |
 | `--report-paper` | `#ffffff` | `#ffffff` | the paper under an uploaded page, an image view and the auditor's figure (spec 16): they bring their own light surfaces |
 | `--show-light` / `--show-dark` | `block` `none` | `none` `block` | `display` of an image made for one theme (the guide's screenshots: `.guide-shot-light`, `.guide-shot-dark`), so a page never asks `prefers-color-scheme` itself |
 | `--star-clean` / `-pass` / `-notice` / `-dirty` | aliases | aliases | the run grid's star marks (spec 18): clean is `--accent` (starlight in dark, ink in light), pass is `--health-clean`, notice and dirty their health; a rejected op's star takes `--star-dirty` and an applied-only star `--star-pass` (`--op-rejected`, the dark solid, is under 3:1 on a selected tile in dark) |
@@ -104,17 +113,32 @@ Metadata badges are neutral outlines; status badges are soft fills; solid badges
 Selection is a soft accent fill with an accent edge, never a ring: a ring only ever means keyboard focus.
 
 **Type.** Geist at 400, 500 and 600 (`--font`; its 600 face also answers 700), Instrument Serif 400 and its
-italic (`--serif`, for display type; unused so far) and IBM Plex Mono 400 and 500 (`--mono`) for identifiers,
+italic (`--serif`, for authored display type only) and IBM Plex Mono 400 and 500 (`--mono`) for identifiers,
 code and keys, all self-hosted from `web/src/assets/fonts` (Latin subset; OFL licences in `OFL-Geist.txt`,
 `OFL-InstrumentSerif.txt` and `OFL.txt` for Plex), the system fonts as fallbacks. Sizes are
 `--text-11` to `--text-24` with matching `--lh-*` line heights (11/16, 12/16, 13/18, 14/20, 16/22, 20/28,
-24/32); the body is 14/20, tables and controls 13, the page title 20/600. `--text-code` (0.92em) sizes inline
+24/32), and `--text-32` (38) and `--text-40` (44) for authored serif display only; the body is 14/20, tables and controls 13, the page title 20/600. `--text-code` (0.92em) sizes inline
 mono to its text. The transcript (spec 18) reads at 16 on `--lh-prose` 26 (`--text-16`), at most 68ch wide,
 with no box around a message and no serif inside it; its meta line (`#n`, author, route, `rN`) is 12/16 and a
 tool call's line 13 in mono; the branch path's facts are 12/16 in `--fg-muted`; `--lh-prose-14` (22) is
-prose at 14, as in a fork reason. Numbers that line up (counts, sizes, durations) use `.num` (tabular figures). Plex has no
+prose at 14, as in a fork reason. `body` has tabular figures, so every counted number lines up (`.num` stays, as an alias that changes
+nothing); authored text (`.prose`, `.serif`) resets to proportional figures. Plex has no
 bold: its Medium face also answers 600 and 700 and mono text has `font-synthesis-weight: none`, so the browser
 never draws a fake bold; identifiers in titles and in `<strong>` are mono 500.
+
+**Authored text** (`base.css`; serif means somebody wrote this). `.serif` is authored display (a claim, a
+finding, an agent answer's lead, a write-up heading): Instrument Serif 400, balanced, at `--text-20`,
+`--text-24`, `--text-32` or `--text-40` only, never under 20px, never bold, never on a control, a label, a
+count or anything cosmos computed. `.prose` is authored body (comments, agent answers; spec 15's Markdown
+renders into it): 14 on `--lh-prose-14`, at most 68ch wide, paragraphs `--s-12` apart; `.prose-lg` (the
+write-up) 16 on `--lh-prose`, paragraphs `--s-16` apart. Authored text is never rewritten (no smart quotes or
+dashes): quotes are checked against transcripts character for character. Transcript text stays plain text.
+
+**Focus, selection, scrollbars.** `:focus-visible` is a 2px `--focus` outline 2px out (fields keep their inset
+ring), round on a star; a ring means keyboard focus only, and the marks that are not focus (the message a link
+landed on, the auditor-event cursor) are a 2px `--accent` left bar on `--surface-selected`. `::selection` is
+`--selection` behind `--fg`. Scrollbars are thin in `--border-strong` on the page and the kit's scroll
+containers (one rule in `base.css`); nothing scrolls smoothly.
 
 **Space and size.** Spacing is `--s-2` to `--s-48`; radii `--r-3`, `--r-4`, `--r-6` (8px: controls; the step
 keeps its name), `--r-10` (overlays; the checks expect 10px), `--r-14` (panels and cards, `ui/panel.css`) and
@@ -123,13 +147,114 @@ buttons and `--h-touch-sm` 32 for small buttons, chips, segments and list items;
 `--h-row-dense` 32 (floors, over 720px); widths `--w-wide` 1440, `--w-reading` 960,
 `--w-form` 560, `--w-rail` 320, `--w-nav` 200. Breakpoints are 480, 720 (phone layout, sheets) and 1100 only.
 
-**Brand.** The mark is a ring in `--fg` with a dot in `--accent` (`--brand-ring`, `--brand-dot`), in the top
-bar, the welcome page's larger mark (`.hero-mark`) and the server's own pages. The favicon (`web/index.html`)
+**Brand.** The mark (`components/BrandMark.tsx`, `.brand-mark`: `.brand-ring` and `.brand-dot` in a 16-unit
+box, drawn at 22px, 18 in the phone bar) is a ring with a star (`--brand-ring`, `--brand-dot`): ink and the
+accent in daylight, a starlight ring and a white star with `--glow-brand` in dark. It sits in the sidebar, the
+rail, the focused chrome, share pages, the phone bar and the welcome page's larger mark (`.hero-mark`); while a
+route loads for more than 300ms its star turns (M7). The server's own pages draw the same mark without the
+glow. The favicon (`web/index.html`)
 is the mark in starlight on an ink disc: a `#c7d6ff` ring and a white dot.
 
 **Project avatars** take one of seven hues from the slug, none amber (30 to 60 degrees) or in the violet
 family (235 to 295), which mean authorship, and none green (100 to 170) or red (350 to 20), which mean ok
 and danger (`components/Projects.tsx`).
+
+## Motion
+
+The app is a quiet sky: a few movements, each of which means live, selected, arrived or done
+([`specs/19-motion-detail.md`](specs/19-motion-detail.md) is the whole list).
+
+**Rules.**
+
+- Only `transform` and `opacity` animate; the drawn check animates its `stroke-dashoffset`, and controls ease
+  their hover and press colours (`background-color`, `border-color`, `color`, `fill`, `stroke`). No height,
+  width, position, margin, padding, shadow, filter or background moves, and nothing shifts the layout.
+- Durations, easings and travel are tokens. Travel is 4px (arrivals, overlays, rows) or 8px (the side panel,
+  sheets), never more. No bounce, overshoot or spring.
+- Numbers never count up, tick or roll; text never types itself out.
+- At rest a page is still, apart from the sky's twinkle and at most one live indicator: a working agent's
+  satellite, else the selected star (the live slot, below).
+- Glow only on the brand star, the selected star and the current claim's mark.
+- Under `prefers-reduced-motion: reduce` every duration and travel token is `0ms` / `0px`, no loop is declared
+  and the theme switch has no view transition: every state still changes, at once.
+- Daylight has the same motion without the sky's stars and without blurred glows.
+- No sound, confetti, sparkles, shooting stars, parallax, cursor effects, gradient text, shimmer, pulsing
+  badges, smooth scrolling or attention loops.
+
+**Tokens** (`tokens.css`, the motion block of `:root`, the same in both themes):
+
+| Token | Value | For |
+|---|---|---|
+| `--dur-120` | `120ms` | control responses (hover and press colours, chevrons, row actions, star hover, dimming), `.leave` |
+| `--dur-140` | `140ms` | overlays in (palette, menus, popovers, dialogs, toasts, the Highlight button), a trace step, `.arrive-fade`, a sample star |
+| `--dur-180` | `180ms` | the side panel in and out, sheets, the sliding tab and sidebar markers, the brand star's return |
+| `--dur-200` | `200ms` | content arrival (`.arrive`), the theme cross-fade, the drawn check |
+| `--dur-300` | `300ms` | a figure drawn from the logs rising from its baseline |
+| `--dur-600` | `600ms` | a satellite's ring fading once as an answer lands; the brand star's shortest loading turn |
+| `--stagger-step` | `20ms` | the sample stars' eight delay buckets (0 to 140ms) |
+| `--period-busy` | `1.2s` | one turn of `.spinner` |
+| `--period-load` | `2.4s` | one turn of the brand star while a route loads |
+| `--period-orbit` | `6s` | one turn of a working agent's satellite |
+| `--period-twinkle` | `3.2s` | the selected star's halo |
+| `--period-sky` | `9s` | the sky's twinkle (its four stars at 0.8, 1, 1.2 and 1.45 of it, out of phase) |
+| `--ease` | `cubic-bezier(0.2, 0.8, 0.2, 1)` | everything that arrives or responds |
+| `--ease-in-out` | `cubic-bezier(0.45, 0, 0.55, 1)` | twinkles, cross-fades, the theme switch |
+| `--travel-4` / `--travel-8` | `4px` / `8px` | arrivals, overlays and rows / the side panel and sheets |
+
+The `prefers-reduced-motion: reduce` block sets every `--dur-*` and `--stagger-step` to `0ms` and every
+`--travel-*` to `0px`; the periods are left alone because their loops are not declared under reduce.
+`linear` is the easing of rotation.
+
+**`motion.css`** holds every `@keyframes` (`rise-in`, `fade-in`, `fade-out`, `slide-in-end`, `slide-out-end`,
+`slide-in-start`, `sheet-in`, `rise-from-baseline`, `draw-check`, `twinkle`, `orbit`, `brand-orbit`,
+`ring-land`) and every `animation` declaration, in the last layer. Its utility classes, which other files put
+on their elements: `.arrive` (content arrival), `.arrive-row` (a trace step), `.arrive-fade`, `.leave` (the
+owner removes the element on `animationend`, or at once when `getAnimations()` is empty), `.arrive-star` with
+`.arrive-d0` to `-d7`, `.star-selected` (the halo, on `::after`; it twinkles only with `data-live="on"`),
+`.check-draw` (a path with `pathLength="1"`), `.rise-from-baseline` with `.is-drawing`, `.sky` and
+`.sky-star-1` to `-4`, `.brand-mark[data-loading] .brand-dot`, `.satellite` and its parts, and the overlays'
+entries (`.popover-panel`, `.bell-menu`, `.dialog[open]`, sheets, the palette, the overlay sidebar, the side
+panel and its `data-closing` exit, `dialog[open]::backdrop`, `.toast-enter`, `.toast-moved`, `.hl-float`).
+Other files do not set `animation`, `box-shadow`, `opacity` or `transform` on these classes. Transitions (a
+control's colours, a chevron, a marker) stay in the file of what they style, under the token rules. Every loop
+sits inside `@media (prefers-reduced-motion: no-preference)`, and every one-shot fills `backwards` (`.leave`
+and the panel's exit `forwards`, since their elements go), so at rest no element keeps a transform or a lowered
+opacity.
+
+**The movements**, by the ids the specs cite: M1 the sky's twinkle (`.sky-star`: dark, above 1100px, in an
+open layout, never while the page has `[data-reading]`); M2 content arrival; M3 the sample stars coming out;
+M4 star hover; M5 a group's dim; M6 the selected star; M7 the brand star while a route loads; M8 still
+placeholders; M9 the sliding tab and sidebar markers; M10 overlays in; M11 the side panel, sheets and the
+overlay sidebar; M12 a working agent's satellite; M13 an answer landing; M14 a trace step arriving; M15 a
+thread folding and unfolding; M16 a blind review answer; M17 a figure drawn from the logs; M18 the theme
+cross-fade; M19 Copied; M20 a control's response; M21 busy (`.spinner`). Overlays close at once; only the
+side panel has an exit. Nothing else moves, in CSS or in script.
+
+**Kit parts.**
+
+- `useArrival(ready, key?)` (`components/ui/arrival.ts`) returns `"arrive"` from the first render with data
+  for `key` until `key` changes; a tab switch, a refetch or polling replays nothing. Put it on the element
+  that replaces the placeholder (the page root: `<div className={cx("page", useArrival(ready, key))}>`), never
+  on one that was showing while loading. Its pure core is `nextArrival`.
+- `Skeleton` is still (`--skeleton`, no shimmer) and hidden for its first 200ms (`.skeleton-wait`, holding its
+  space), so a quick load shows no placeholder at all. It registers each placeholder with `routeLoads`
+  (`lib/loading.ts`); `RouteMark` records each navigation, and `BrandMark`'s star turns once a route's loads
+  have run 300ms, for at least 600ms, then glides home.
+- `useSlidingMarker(container, axis)` (`components/ui/marker.ts`) moves `.tabs-marker` (kit `Tabs`) and the
+  sidebar's `.nav-marker` to the current item with `transform`, writing the measured values with
+  `style.setProperty`; the first placement does not slide.
+- `Satellite` (`state` `working`, `idle`, `away` or `done`; `avatarSize` 20 beside a line of text, 28 in a list
+  row, 40 on a card or page) rings an agent's avatar; `working` orbits while it holds the live slot, and a
+  `working` turn that receives `done` lands once (`satellitePhase`). It is decorative: the state is in the
+  words beside it.
+- The live slot (`lib/live.ts`, `useLiveSlot(kind, active)`): at most one live indicator moves; any active
+  satellite outranks the selected star. The holder renders `data-live="on"`, the rest stay still.
+- `switchTheme(choice)` (`lib/theme.ts`) cross-fades the themes with a view transition where the browser has
+  one and motion is allowed (setting `data-theme-switching`, which turns every transition off meanwhile), and
+  switches at once otherwise. Every theme control calls it.
+
+**Adding a movement.** You cannot without changing the list in spec 19 first: a new movement needs a meaning
+the list lacks. Otherwise reuse a class above.
 
 ## The kit
 
@@ -193,8 +318,13 @@ What the kit adds for pages:
   `badge-agent`, a grey mention chip and reply rail), since their violet read as the auditor's.
 - **EmptyState**: `heading` (`"h1"`, `"h2"` or `"h3"`) makes the title a heading; a page that is only an
   empty state (a not-found or gone page) uses `h1`. `components/States.tsx`'s `Empty` passes it through, and
-  `pages/NotFound.tsx`'s `ItemNotFound` is the not-found page for a run or sample (`EmptyState` page, search
-  icon, `h1`, a way back).
+  `pages/NotFound.tsx`'s `ItemNotFound` is the not-found page for a run or sample (`EmptyState` page, the
+  `away` drawing, `h1`, a way back).
+  `drawing` (`EmptyDrawingName`: `clear`, nothing waiting for you; `first`, nothing made yet; `nomatch`,
+  nothing matches; `pair`, nothing to compare; `done`, you finished; `away`, not here or gone) puts a still
+  constellation (`EmptyDrawing`, an `aria-hidden` SVG) in the same 40px `.empty-state-icon` box in place of
+  the icon; `Empty` takes it too. The label is short and never ends in a full stop; "Clear sky" is only for the
+  inbox and its bell panel. Spec 19 §2.5 lists every empty place with its label and drawing.
   Spec 15's empty places and their drawings (spec 19 §2.5): "No threads here" (`clear`), "This thread is gone"
   (`away`), the Ask tab's "Ask about <context.label>" (`first`), "No agents in this project" (`first`), "Every
   agent is switched off" (`away`) and "No agents yet" (`first`).
@@ -212,11 +342,11 @@ What the kit adds for pages:
   box anyway), so a check waits for something inside `.popover-panel`, or uses `checkVisibility()`, not
   the panel itself.
 - **Menus**: when a Popover's panel holds a `role="menu"`, opening it moves focus to the first item (Escape
-  returns it to the button); with `menu` (OverflowMenu and the topbar's Help and avatar menus pass it) the
+  returns it to the button); with `menu` (OverflowMenu and the account menu pass it) the
   button says `aria-haspopup="menu"` and ArrowDown and ArrowUp on it open it at the first and the last item.
   Choosing an item that moves focus nowhere (Copy link, a link in a new tab) closes the menu and gives focus
   back to the button. A `Menu` entry can be a radio group (`MenuRadios`: `menuitemradio` buttons in a
-  `role="group"` inside the menu, reached by the arrow keys like any item, the menu staying open); the avatar
+  `role="group"` inside the menu, reached by the arrow keys like any item, the menu staying open); the account
   menu's theme choice is one.
 - **Focus after a control goes away**: a control that replaces itself (the run page's "Two samples of this run…"
   that becomes a pick bar, "Approve…" that becomes a form, "Mark all read" once nothing is unread, a revoked link's Revoke) hands
@@ -261,7 +391,7 @@ Two details of the contract:
 - **Disabled controls** are drawn by the tokens alone (`--fg-muted` on `--surface-2`, 5.1:1 light, 5.9 dark);
   `base.css` sets `opacity: 1` on them, which undoes the browser's own fade of a disabled select (Chromium's
   0.7 takes its text under 3:1). The lint allows that reset and no other opacity on `:disabled`.
-- **Icons**: `log-out` is the avatar menu's Sign out.
+- **Icons**: `log-out` is the account menu's Sign out.
 
 ### Toasts and confirmations
 
@@ -330,15 +460,43 @@ passes through to the outer one, so there is never a second stack. Then:
   from data or a measurement and never a colour (the strings in a `style={{ }}` are scanned, and the test
   checks that scanner on examples). `INLINE_ALLOWED` lists them per file: the health bar's segments, the
   project avatar's hue and the usage bar's width, React Flow's edge labels and the flow's height, the
-  virtualized transcript's height and rows, the floating Highlight button, and the agents timeline's ticks, bars
-  and post dots at their times. A tag's hue
+  virtualized transcript's height and rows, the floating Highlight button, the agents timeline's ticks, bars
+  and post dots at their times, and the study's budget bar's fill (the sliding markers write their measured
+  position and size with `style.setProperty`, not `style={{ }}`). A tag's hue
   (`--tag-<hue>-*`) is only for that tag's rules. Every rule holds in every file: a break anywhere fails the
   test, which names the file, the rule and the count. Where a rule is wrong for a real case, narrow the rule
   in the test with a comment (a hanging indent in `em`, a padding the rule's negative `text-indent` takes
   back, is one) rather than work around it in the CSS. It also fails when the two dark token blocks differ or
   `package.json`'s dependencies change. A font face's descriptors (`@font-face`) are not checked.
-- `scripts/browser_checks/{kit,shell,palette,panel,reading,contrast}.cjs` run inside `scripts/browser_check.cjs`, once per
-  configuration (light and dark, 1280 and 390), with the tour's page list in `ctx.pages`.
+- The same test checks motion ("Motion"), each rule with a self-test on examples: `duration not a --dur-* or
+  --period-* token` (a literal time in `transition*` or `animation*` outside `tokens.css`; `0s`, `0ms` and a
+  `calc()` of a token pass), `easing not a token` (`cubic-bezier(`, `steps(`, `ease`, `ease-in`, `ease-out`,
+  `ease-in-out`; `linear` passes), `transition of a property that moves layout` (anything but `opacity`,
+  `transform`, `color`, `background-color`, `border-color`, `fill` and `stroke`; `all` and the `background`
+  shorthand too), `animation outside motion.css`, `@keyframes outside motion.css`, `keyframes animate more
+  than transform and opacity` (`stroke-dashoffset` in `draw-check` only), `endless animation outside
+  reduced-motion: no-preference`, `motion class styled outside motion.css`, `scroll-behavior: smooth` and
+  `smooth scroll in script` (`behavior: "smooth"` in any `.ts` or `.tsx` but a test). It also checks that
+  the reduce block zeroes every `--dur-*`, `--stagger-step` and `--travel-*` token, and the sky's budget in
+  both dark blocks: every star in `--sky-stars` at most 40 %, every glow in `--sky-glow` at most 8 % and none
+  in the aurora's colour, the stars only under `data-sky="open"` and only in the side margins.
+- `scripts/browser_checks/{kit,shell,palette,panel,reading,contrast,motion,reports}.cjs` run inside
+  `scripts/browser_check.cjs`, once per configuration (light and dark, 1280 and 390), with the tour's page
+  list in `ctx.pages`. Every browser context they make comes from `checkContext` (`theme.cjs`): reduced motion
+  on and the system's theme followed, so a screenshot of a page is the same picture each time; only
+  `motion.cjs`'s parts 2 and 3 turn motion on.
+  - `motion.cjs` proves the app is still: (1) under reduced motion, in every configuration and on every page of
+    contrast.cjs's list, nothing runs, no animation or transition takes time and no view transition starts,
+    after the load and after each step the page offers (the palette, the first menu, the side panel, a tab
+    with ArrowRight, a sample star hovered and focused, a blind review answer, the other theme), while each
+    step's state still changes; (2) at rest with motion on, a second after a page settles only the sky's four
+    twinkles (none in light, at 390 or beside `[data-reading]`) and at most one live loop run, and the layout
+    shift from settle to rest is under 0.02; (3) in every configuration, the movements run with their
+    keyframes and tokens (an arrival once, menus, dialogs, sheets, the palette, the side panel, the tab
+    marker, the drawn figure, the theme's view transition, the sample stars' stagger, a still sky beside
+    reading).
+  - `reports.cjs` checks spec 16's reports: the shelves, the framed report, the image view, the write-up and
+    its margin, pages and the veil on them.
   - `kit.cjs` checks that the server's build does not serve `/dev/kit`, then, when a mock build is there
     (`npm run build:mock`, or `KIT_DIST`), serves it on a free loopback port and checks `/dev/kit`: no console
     error and no request to another host, unique ids, the tabs, the section nav, no sideways scroll with each
@@ -385,9 +543,15 @@ passes through to the outer one, so there is never a second stack. Then:
     `--out DIR`, `--configs light-1280,…`, `--only REGEX`, `--gate A,B,C`) audits the mock app's pages of
     the same list and parts (`MOCK_PAGES`), and `node scripts/browser_checks/kit.cjs` runs the gallery
     checks; each exits 1 on a problem. `mock.cjs` serves the build for both.
+  - `node scripts/browser_checks/motion.cjs` (`--dist DIR`, `--configs …`, `--only REGEX`, `--parts 1,2,3`) and
+    `reading.cjs` and `reports.cjs` (`--dist`, `--out`, `--configs`) run alone on the mock build too.
+  - `contrast.cjs` also checks the sky's budget in the dark configurations: the computed glows and stars
+    within their alphas, no glow in aurora, and `--fg-muted` over `--bg` under the brightest glow at 4.5:1;
+    `motion.css` is owned by A.
   - `node scripts/browser_checks/shell.cjs --guide` runs the guide's checks alone on the mock build (both
     guide pages, the account menu's link, the welcome callout's dismissal) in the four configurations, and
-    `--shell` the shell's checks (the sidebar, rail, phone bar, menus, Home, the studies list);
+    `--shell` the shell's checks (the sidebar, rail, phone bar, menus, Home, the studies list) and `--run` the
+    run page's;
     `node scripts/browser_checks/palette.cjs` and `panel.cjs` run alone on the mock build the same way.
   - On touch configurations `shell.cjs` checks 44px controls in the phone bar and the Menu sheet and 32px run page actions, and
     `reading.cjs` 32px controls in the sample header, the transcript toolbar, a note's "Show the replayed ops",
@@ -406,7 +570,7 @@ The refresh was built in three packages, and the split still says where a change
 
 | Package | Owns |
 |---|---|
-| A: tokens, kit, checks | `styles/index.css`, `tokens.css`, `base.css`, `ui/*.css`, `pages/dev-kit.css`; `components/ui/*` and the generic components (`Badges`, `Health`, `States`, `Forms`, `CopyButton`, `Command`, `Pager`, `DebouncedInput`, `Projects`, `Popover`); `pages/DevKitPage.tsx`; `lib/theme.ts`, `lib/wrap.tsx`, `lib/format.ts`, `lib/styles.test.ts`; `scripts/browser_checks/kit.cjs` and `contrast.cjs`; this file |
+| A: tokens, kit, checks | `styles/index.css`, `tokens.css`, `base.css`, `motion.css`, `ui/*.css`, `pages/dev-kit.css`; `components/ui/*` and the generic components (`Badges`, `Health`, `States`, `Forms`, `CopyButton`, `Command`, `Pager`, `DebouncedInput`, `Projects`, `Popover`); `pages/DevKitPage.tsx`; `lib/theme.ts`, `lib/wrap.tsx`, `lib/format.ts`, `lib/styles.test.ts`; `scripts/browser_checks/kit.cjs` and `contrast.cjs`; this file |
 | B: shell, lists, run, settings, admin, account | `shell.css`, `palette.css`, `side-panel.css`; `pages/{home,projects,studies,runs,run,run-compare,interventions,search,inbox,settings,admin,account,setup,guide}.css`; `App.tsx`, `hooks.ts`, `api.ts`, `mock/*`, `Layout.tsx` and the pages of those areas; `scripts/browser_checks/shell.cjs`, `palette.cjs` and `panel.cjs` |
 | C: reading | `pages/{sample,transcript,diff,branches,timeline,exposure,highlights,share,comments}.css` and `vendor/xyflow.css`; the sample page, its tabs, the transcript compare, highlights and shared pages and their components; `scripts/browser_checks/reading.cjs` |
 

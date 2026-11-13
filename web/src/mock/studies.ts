@@ -101,7 +101,7 @@ export function studyRunDetail(slug: string): RunDetail | undefined {
     samples: audit ? [auditSample().summary] : experimentSamples(slug).map((s) => s.summary),
     error: null,
     warnings: [],
-    // the audit run's finding (spec 18 §6.4); left out until seen, as `run_detail` does (17-H)
+    // the audit run's finding (spec 18 §6.4); left out until seen, as `run_detail` does
     findings: audit && hasSeen() ? [AUDIT_FINDING] : [],
   };
 }

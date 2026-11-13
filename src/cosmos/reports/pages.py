@@ -2,7 +2,7 @@
 or one run, shown with the run's or the study's reports.
 
 Uploaders and admins of the project write pages, and so do agents of the project (an agent token, or a user's
-`cosmos:comment` grant over MCP, package 16-I). A page is edited in place by its author or a project admin, and
+`cosmos:comment` grant over MCP). A page is edited in place by its author or a project admin, and
 each save adds 1 to its `version` (no history); project admins delete it (softly: its threads stay readable).
 Title and body are text, secret-scanned like comments and rendered only by the web's safe Markdown renderer;
 a heading in the body is at most `MAX_HEADING` characters (each block under it carries it).

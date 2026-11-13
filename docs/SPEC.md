@@ -3613,27 +3613,57 @@ documents the tokens, the kit, how to use them and the checks.
   app", a comment "via Claude"); an **agent** is spec 05's @-mentionable bot of a project (Project settings ›
   Agents, `@triage`). The UI uses the two words only so; routes keep their names (`/settings/agents/connect`).
 - **Styles** (`web/src/styles/`): one stylesheet per owner in cascade layers (`@layer tokens, base, ui, shell,
-  pages`, a later layer winning): `tokens.css` (the only file with literal colours: semantic roles per theme,
+  pages, motion`, a later layer winning): `tokens.css` (the only file with literal colours: semantic roles per theme,
   then domain aliases for authorship, health, op outcomes, branch statuses, diff, tags, agents, timeline kinds
   and the brand), `base.css`, the kit's `ui/*.css` (page frame and width classes included), `shell.css`, and
-  one file per page in `pages/`. The kit is `web/src/components/ui/` (`index.ts` exports it), shown at
+  one file per page in `pages/`, and `motion.css` last (every animation). The kit is `web/src/components/ui/` (`index.ts` exports it), shown at
   `/dev/kit` in dev and mock builds only (never in a production build).
 - **Names.** The two compare pages are **Compare runs** (`RunComparePage`, `/runs/:slug/compare`, the health
   comparison) and **Compare transcripts** (`TranscriptComparePage`, `/compare`, two samples side by side).
-- **Colours**: one meaning per colour. The accent (`#3b5bdb` light, `#4a67e8` dark) marks actions, links and
-  the selection; ok, notice and danger are status; metadata (adapters, layouts, models, roles, the mock badge)
+- **Colours**: one meaning per colour. The accent (ink navy `#141c40` in light, starlight `#e3e9ff` in dark; links in
+  `--accent-fg`) marks actions, links and the selection; aurora teal (`--aurora`) means live only; ok, notice and danger are status; metadata (adapters, layouts, models, roles, the mock badge)
   is a neutral outline; violet and amber edges mean authorship only (violet the auditor, amber the auditor
   writing as an agent), and a tag's hue marks that tag only (the @-mention bots' badge, mention chips and reply
   rail are neutral). Dark mode has raised surfaces for overlays, a selected-row fill, a 3:1 field edge
   (`--border-field`), one `--scrim` behind every dialog, and notice solids with dark text. Branch statuses
   (rolled back is slate), tag dots, six agent hues, the timeline kinds and the highlight marker (`--mark`) have
   their own tokens.
-- **Brand**: the mark is a ring in the text colour with an accent dot, in the top bar, the welcome page, the
-  favicon and the server's own pages.
-- **Type**: sizes 11 to 24 on a fixed scale, tabular figures for numbers, and IBM Plex Mono for identifiers,
+- **Brand**: the mark (`BrandMark`) is a ring with a star: ink with the accent's star in daylight, a starlight
+  ring (`#c7d6ff`) and a white star with a soft glow (`--glow-brand`) in dark. It sits in the sidebar and rail,
+  the phone bar, the focused and shared headers and the welcome page, and is the favicon; while a route loads
+  for more than 300 ms its star orbits the centre (at least 600 ms once started) and glides home when the load
+  ends. The server's own pages use the same mark without the glow.
+- **Type**: sizes 11 to 24 on a fixed scale for the UI, and 32 and 40 for authored serif display only;
+  tabular figures by default on `body` (authored text proportional), and IBM Plex Mono for identifiers, all
   served by the app itself (`web/src/assets/fonts`, OFL); no font or stylesheet comes from another host. Mono
   text is never emboldened by the browser and never heavier than 500: identifiers in titles and bold text are
-  its 500 weight.
+  its 500 weight. `.serif` (Instrument Serif 400 at 20, 24, 32 or 40, never bold, never on a control, a label
+  or anything cosmos computed) is for what somebody wrote: a claim, a finding, an agent answer's lead, a
+  write-up heading; `.prose` (14 on 22, at most 68ch) is authored body, `.prose-lg` (16 on 26) the write-up.
+  Authored text is never rewritten (no smart quotes or dashes).
+- **Motion and detail** ([spec 19](specs/19-motion-detail.md), [`ui.md`](ui.md) "Motion"): a movement means
+  live, selected, arrived or done; only `transform` and `opacity` animate (and the drawn check's stroke, and a
+  control's hover colours); durations, easings and travel are tokens (`--dur-120` to `--dur-600`,
+  `--stagger-step`, the periods `--period-busy`, `-load`, `-orbit`, `-twinkle` and `-sky`, `--ease`,
+  `--ease-in-out`, `--travel-4` and `--travel-8`); every `@keyframes` and `animation` is in `motion.css`, the
+  last layer; numbers never count up and text never types itself out. The movements are M1 to M21: the sky's
+  twinkle, content arrival, the sample stars coming out, star hover, a group's dim, the selected star, route
+  loading, still placeholders, the navigation markers, overlays in, the side panel and sheets, the satellite,
+  an answer landing, a trace step arriving, a thread folding, a blind review answer, a figure drawn from the
+  logs, the theme cross-fade, Copied, a control's response and busy. Overlays close at once; only the side
+  panel has an exit. At rest a page is still but for the sky and at most one live indicator (`useLiveSlot`,
+  `web/src/lib/live.ts`: a working agent's satellite outranks the selected star). Under `prefers-reduced-motion:
+  reduce` every duration and travel is zero, no loop is declared and the theme switches without a view
+  transition; every state still changes. The sky (dark only) is two faint glows behind every page and, only in
+  open layouts (the focused and review shells, `/setup`; `data-sky="open"`) above 1100 px and in the side
+  margins, twelve still stars and four that twinkle (none while the page has `[data-reading]`); its budget is
+  stars at most 40 % alpha, glows at most 8 % and never aurora, and `--fg-muted` on `--bg` under the brightest
+  glow at 4.5:1. Placeholders are still and show after 200 ms; content fades in 4 px once when its data lands
+  (`useArrival`), never on a tab switch, a refetch or polling. Empty places show a still constellation
+  (`EmptyState`'s `drawing`: `clear`, `first`, `nomatch`, `pair`, `done`, `away`) and a short label without a
+  full stop ("Clear sky" for an empty inbox). The focus ring is a 2 px starlight outline in dark (`#c7d6ff`)
+  that never animates; text selection (`--selection`) and thin scrollbars are drawn in both themes; nothing
+  scrolls smoothly. Themes cross-fade in 200 ms (`switchTheme`, a view transition where the browser has one).
 - **Kit**: buttons have one disabled look in every variant (ghost and row actions included; no fade, also on a
   select), darken on hover, a solid danger variant for confirmations and a ghost danger variant for row
   actions, and are at least 40px tall on touch screens (small buttons, chips, segments, list facets and the
@@ -3686,7 +3716,20 @@ documents the tokens, the kit, how to use them and the checks.
     hanging indent in `em`); the 480, 720 and 1100 breakpoints; no `filter: brightness`, no opacity on
     `:disabled`, one `::backdrop`; no `dangerouslySetInnerHTML`; inline styles only for values from data or a
     measurement (its `INLINE_ALLOWED`), never a colour in one; and `web/package.json`'s dependencies those of
-    the refresh's base.
+    the refresh's base. For motion it fails on a literal duration or easing outside `tokens.css`, a transition
+    of anything but opacity, transform and colours, an `animation` or `@keyframes` outside `motion.css`,
+    keyframes of anything but transform and opacity (the drawn check's stroke aside), an endless animation
+    outside `prefers-reduced-motion: no-preference`, a motion class styled elsewhere, and smooth scrolling in
+    CSS or script; it checks that the reduce block zeroes every motion token and that the sky keeps its budget.
+  - Every browser context of the checks runs under reduced motion (`checkContext` in
+    `scripts/browser_checks/theme.cjs`), so nothing waits for an animation and screenshots repeat.
+    `scripts/browser_checks/motion.cjs` (inside `browser_check.cjs` and alone on a mock build) checks on every
+    page of contrast.cjs's list that under reduce nothing moves after the load and after each step (palette,
+    menu, side panel, tab, star, blind review answer, theme) while its state still changes; that with motion on
+    a page at rest runs only the sky's twinkles and at most one live loop, with a layout shift under 0.02; and,
+    in every configuration, that the movements run with their keyframes and tokens. `contrast.cjs`
+    checks the sky's budget in the dark configurations. `scripts/browser_checks/reports.cjs` checks spec
+    16's reports (shelves, frames, the image view, the write-up, pages, the veil).
   - `scripts/browser_checks/kit.cjs` checks `/dev/kit` in a mock build in every configuration;
     `shell.cjs` the shell, menus, page headers, widths, focus and touch sizes, the skip link on a fresh load's
     first Tab, and a switch of `data-theme` (no text in its background's colour, no asset loaded);

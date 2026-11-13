@@ -424,6 +424,17 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   message shows without a click. The runs list draws each run's health as a strip of stars, and the facet
   rails of the runs, interventions, search and highlights pages are as wide as the sidebar, so page titles
   share one edge. Share links keep the rail on a sample and show the run's comments under its grid.
+- **Motion and detail** ([spec 19](docs/specs/19-motion-detail.md), [`docs/ui.md`](docs/ui.md) "Motion"): a
+  calmer app with one list of movements (M1 to M21), each meaning live, selected, arrived or done, with
+  durations, easings and travel as tokens and every animation in `motion.css`. Placeholders are still (no
+  shimmer) and show only after 200 ms; a page's content fades in once when its data lands; menus, dialogs and
+  the palette rise 4 px and close at once; the side panel slides in and out; tab and sidebar markers slide; the
+  brand star turns while a route takes longer than 300 ms. At rest a page is still but for four twinkling
+  stars of the sky (dark, wide, open layouts only) and at most one live thing. Under reduced motion nothing
+  moves and every state still changes. The focus ring is starlight in dark, text selection and scrollbars are
+  drawn in both themes, numbers have tabular figures, empty places show a small still constellation and a
+  short label ("Clear sky" for an empty inbox), night and daylight cross-fade, and the first model's hue is
+  apricot instead of teal.
 - The `hf_` and `gho_/ghs_/ghu_/ghr_` secret patterns now match a whole word only (nothing but an escape
   before it, no letter, digit, `_` or `-` after it). OpenAI's encrypted reasoning, which Inspect logs keep as a
   reasoning signature, is base64url and sometimes holds `-hf_` or `ghs_` followed by a long alphanumeric run, so
@@ -467,16 +478,22 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - `0020_claims` adds `claims`, `claim_reviews`, `users.review_blind` and `messages.sequence`. Then run `cosmos
   reindex` on the runs of existing studies: the audit run, so its claims and L2's call trace are read, and the
   experiment runs, so their posts get their Orbit sequence and post citations resolve. No new variable.
+- `0022_judge_audits` adds the tables `judge_audits`, `judge_audit_items` and `judge_audit_labels` (and the
+  enum `judge_audit_label`). Nothing existing changes: no reindex, no backfill, no new variable.
+- `0024_project_visits` (spec 14) records when each person last opened a project, for Home's "since you
+  were here". No reindex, no new variable.
 - `0025_threads`, `0026_agent_steps` and `0027_asks` (spec 15) add thread states and marks, the live stream's
   tables, agent steps and the new mention columns, and asks. No reindex. New variable `COSMOS_LIVE` (default
   `true`). A reverse proxy must not buffer `/api/live` and must let its responses stay open up to 10 minutes,
   as for `/api/agent/events`; Caddy and Traefik need no change. Behind a proxy that buffers streams, set
   `COSMOS_LIVE=false` and the web app polls every 4 s.
-- `0022_judge_audits` adds the tables `judge_audits`, `judge_audit_items` and `judge_audit_labels` (and the
-  enum `judge_audit_label`). Nothing existing changes: no reindex, no backfill, no new variable.
-- Migration 0024 (`project_visits`): when each person last opened a project, for Home's "since you were
-  here". No reindex, no new variable.
-- `0031_study_reveals` adds the `study_reveals` table (no backfill: a member who had answered every claim is
+- `0028_report_files`, `0029_report_docs` and `0030_pages` (spec 16, reports) run on start. No new
+  variable (frame tokens are signed with a key derived from `COSMOS_SECRET_KEY`, so changing it ends the open
+  frame URLs) and no reindex: existing runs show their `.html` reports on the shelf at once; images and
+  write-ups arrive with new uploads. A reverse proxy must pass `/api/frames/` like the rest of `/api` (no
+  cookie is needed there). The report cache is at version 2: documents cached before are computed again on
+  their next read, so no reindex is needed.
+- `0031_study_reveals` (spec 17) adds the `study_reveals` table (no backfill: a member who had answered every claim is
   seen by the rule). Then run `cosmos reindex --run <audit run slug>` for each existing study's audit run (or a
   whole `cosmos reindex`): its claims refresh stores the recounts' runs and the post citations' `branch`, `seq`
   and `quote_found`; until then those claims show their citations in blind review and no quote checks on the
@@ -536,12 +553,6 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - The image now installs `cosmos-evals[server,s3]`; a custom image that runs `uv sync` needs `--extra server`.
 - Releases: PyPI trusted publishing must be configured once for `cosmos-evals` (publisher `Danhelo/cosmos`,
   workflow `release.yml`, environment `pypi`) before the first `v2.0.0` tag.
-- Reports (spec 16): migrations `0028_report_files`, `0029_report_docs` and `0030_pages` run on start. No new
-  variable (frame tokens are signed with a key derived from `COSMOS_SECRET_KEY`, so changing it ends the open
-  frame URLs) and no reindex: existing runs show their `.html` reports on the shelf at once; images and
-  write-ups arrive with new uploads. A reverse proxy must pass `/api/frames/` like the rest of `/api` (no
-  cookie is needed there). The report cache is at version 2: documents cached before are computed again on
-  their next read, so no reindex is needed.
 
 ## [0.1.0] - v1, never tagged
 

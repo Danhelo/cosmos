@@ -2613,7 +2613,7 @@ export interface ProjectHome {
   project: { repos: number; members: number; bytes: number; quota_bytes: number | null; created_at: string };
 }
 
-/** Spec 15's agent activity; null until spec 15's backend computes it. */
+/** Spec 15's agent activity (`satelliteState` in lib/agents.ts maps it to a satellite). */
 export type AgentActivity = "working" | "ready" | "away" | "needs_key" | "off";
 
 export interface ShellAgent {
