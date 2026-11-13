@@ -73,6 +73,9 @@ configuration in its own colour scheme, so every context they make picks Auto fi
 | `--sky-stars` | `none` | twelve 1 to 1.4px stars | the still stars, painted on a fixed `body::after` only while the root carries `data-sky="open"` (`useOpenSky` in `lib/sky.ts`: the focused and review shells, `/setup`, a page that is not found there; never in the app shell, a project's first run and share links included), and only above 1100px; stars never sit behind text or data, and keep to the side margins (x at most 16% or at least 84%). The rules live in [`specs/redesign/RULINGS.md`](specs/redesign/RULINGS.md) (fourth round), `base.css` (`body::before` and `body::after`) and `lib/sky.ts` |
 | `--report-paper` | `#ffffff` | `#ffffff` | the paper under an uploaded page, an image view and the auditor's figure (spec 16): they bring their own light surfaces |
 | `--show-light` / `--show-dark` | `block` `none` | `none` `block` | `display` of an image made for one theme (the guide's screenshots: `.guide-shot-light`, `.guide-shot-dark`), so a page never asks `prefers-color-scheme` itself |
+| `--star-clean` / `-pass` / `-notice` / `-dirty` | aliases | aliases | the run grid's star marks (spec 18): clean is `--accent` (starlight in dark, ink in light), pass is `--health-clean`, notice and dirty their health; a rejected op's star takes `--star-dirty` and an applied-only star `--star-pass` (`--op-rejected`, the dark solid, is under 3:1 on a selected tile in dark) |
+| `--star-none` | `#7c859e` | `#56628f` | a star without a value (dim, 3:1 as a graphic on `--bg` and `--surface`) |
+| `--star-1` … `--star-4`, `--star-strip` | `8px` `11px` `14px` `16px`, `5px` | the same | a star's box by its sample's branches (1, 2, 3, 4 or more), each centred in a 20px slot; a strip's star |
 
 Notice solid fills take dark text (`--notice-on-solid`, 5:1): white on amber is 3.6:1. In dark the ok and
 notice solids also take ink text (`#070a14`).
@@ -88,6 +91,14 @@ notice solids also take ink text (`#070a14`).
 | neutral (grey) | metadata: adapters, layouts, models, roles, mock, triaged, won't fix | a state that needs action |
 | amber and violet edges | authorship only: the auditor writing as an agent, the auditor | anything else |
 | tag dots, agent hues | the colour someone gave a tag; telling agents apart | status |
+| starlight (`--star-clean`) | a clean sample's star, the run grid's default | a pass (green is only an explicit pass or an applied op) |
+
+**Star marks** (`pages/stars.css`, spec 18). A sample's star says its level by shape as well as colour, so it
+reads without colour: clean, a score's value, a pass and applied ops only are a filled disc; notice is an open
+ring (1.5px; 1px in a strip); dirty is a diamond (a square at 45 degrees inside the box); a fail and a rejected
+op are a ring with a centre dot; not started is a thin ring, running a disc in `--aurora`. The mark's colour is
+its `currentColor`, and `contrast.cjs` checks every `.star-mark`, `.strip-star` and `.level-star` at 3:1
+against what is behind it. Glow (`--glow-star`) is only for the selected star.
 
 Metadata badges are neutral outlines; status badges are soft fills; solid badges are counts that need action.
 Selection is a soft accent fill with an accent edge, never a ring: a ring only ever means keyboard focus.
@@ -98,7 +109,10 @@ code and keys, all self-hosted from `web/src/assets/fonts` (Latin subset; OFL li
 `OFL-InstrumentSerif.txt` and `OFL.txt` for Plex), the system fonts as fallbacks. Sizes are
 `--text-11` to `--text-24` with matching `--lh-*` line heights (11/16, 12/16, 13/18, 14/20, 16/22, 20/28,
 24/32); the body is 14/20, tables and controls 13, the page title 20/600. `--text-code` (0.92em) sizes inline
-mono to its text. Numbers that line up (counts, sizes, durations) use `.num` (tabular figures). Plex has no
+mono to its text. The transcript (spec 18) reads at 16 on `--lh-prose` 26 (`--text-16`), at most 68ch wide,
+with no box around a message and no serif inside it; its meta line (`#n`, author, route, `rN`) is 12/16 and a
+tool call's line 13 in mono; the branch path's facts are 12/16 in `--fg-muted`; `--lh-prose-14` (22) is
+prose at 14, as in a fork reason. Numbers that line up (counts, sizes, durations) use `.num` (tabular figures). Plex has no
 bold: its Medium face also answers 600 and 700 and mono text has `font-synthesis-weight: none`, so the browser
 never draws a fake bold; identifiers in titles and in `<strong>` are mono 500.
 
@@ -134,7 +148,11 @@ Every primitive lives in `web/src/components/ui/` and is exported from `componen
 The domain wrappers keep their files and names: `HealthBadge`, `HealthGlyph` and `HealthBar` (it stretches to
 its container, in a row taking the room its neighbours leave; `wide` spans a panel at 8px; `compact` is 64px) in
 `components/Health.tsx`; `OutcomeBadge`, `RunStatusBadge`, `BranchStatus`, `MetaBadge` and `CountBadge` in
-`components/Badges.tsx`; `RoleBadge` and `ProjectAvatar` in `components/Projects.tsx`.
+`components/Badges.tsx`; `RoleBadge` and `ProjectAvatar` in `components/Projects.tsx`; and spec 18's star marks
+in `components/Stars.tsx`: `StarMark` (one sample's mark, `mark` and its branch `step` 1 to 4; `size` `grid`,
+`strip` or `level`), `StarStrip` (a run's samples as 5px stars in level order, twelve to a row, to scale over
+`max`; running and not started stars after them) and `LevelStar` (one 8px star for a level: the runs list's
+phone rows, Needs a look).
 
 Their props are a contract: they only grow. `/dev/kit` (in `npm run dev` and in mock builds) shows
 each one in its variants and states.
