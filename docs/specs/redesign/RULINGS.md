@@ -220,3 +220,59 @@ from, so the one component, the one server rule, the 409 shape and every place t
   (the veil); `?mock_seen=1` opens it with blind review closed.
 - **Principle 4** of the brief reads: a person's independent judgement is offered first. Home's first door is
   blind review, and a person reviewing blind sees no conclusion and no agent until they are done.
+
+## Seventh round: six comforts (the owner asked for them, 2026-11-13)
+
+The owner saw the redesign and asked for six additions: resizable columns, an evidence peek, reading mode, an
+outline for long write-ups, picking up where you left off, and print. Each was designed against the code and
+then corrected by a critic; the build follows that corrected design. The rulings below settle its open
+questions and what the designs share. The same restraint holds: each addition is one mechanism in the kit or
+`web/src/lib`, used by every surface that needs it, and at rest none of them is seen.
+
+- **Resizable columns.** One kit component, `ColumnHandle`, and `lib/columns.ts`. Three columns have it: the
+  side panel (`panel`), the reports rail of the study's Write-up tab and of the report view (`reports`, one
+  remembered width for both homes), and the share link's notes rail (`notes`). Not the left sidebar, the
+  study's and the run's asides, the drawer, phone sheets or the review layout. Limits live in CSS only (the
+  handle measures them); the reading column beside a handle keeps 480px (`--w-read-min`); the reports rail
+  opens at 340px (`--w-reports-rail`) on both homes; the panel stops at `--w-reading`. Nothing changes at
+  1100px and under.
+- **Pick up where you left off.** `ScrollMemory` and `lib/scrollMemory.ts`: Back, Forward and reload return to
+  the place and, after keyboard use, the focus; a fresh navigation starts at the top. The old place is held
+  while content arrives (the hold on `.app`); a page goes to top-then-jump only if `motion.cjs` measures more
+  than 0.02 for it. No data router.
+- **Evidence peek.** One kit hook, `usePeek`, and `lib/peek.ts`: a card on hover intent or focus, one at a
+  time, no links inside, closed by Escape, scroll or leaving; none on touch, none in blind review, none where
+  the evidence is already printed beside the text (quotes' margin notes, the Claims tab's citations). First on
+  checked numbers and reference chips in write-ups, Markdown reports and pages, from data in hand. Then on
+  message citations in threads, agent answers and trace steps, which need one message by its place: the read
+  route `GET /api/samples/{id}/branches/{key}/messages/{seq}` and its share twin are added for it (package
+  E-7; content capped at 4,000 characters; the same access rules as the messages list; text or safe Markdown
+  in the card, never HTML).
+- **Outline.** `lib/outline.ts`, `DocOutline`, `useReadingRow`: first in the reports rail, from three
+  headings, two levels, the reading row marked with `aria-current="location"`; a fold at the top where the
+  rail is not beside the text. The report view's rail becomes sticky with its own scroll above 1100px, as the
+  Write-up tab's is.
+- **Reading mode.** `lib/reading.ts`, `ReadingMode.tsx`: the key `f`, a quiet toggle in the page header and a
+  palette command, on write-ups, report views (the HTML frame included, at full width) and pages. It is one
+  attribute on the mounted shell, never a third layout; it hides the sidebar, the panel and the rail, keeps the
+  header, and shows the outline's fold. No sky. Not on phones. `useRailShowing()` is the one place that says
+  whether a rail shows.
+- **Print.** `styles/print.css` in a `print` layer before `motion`, `lib/print.ts`, `Print.tsx`: write-ups,
+  Markdown reports, images and pages print as light paper whatever the theme, marks legible without colour,
+  one source line at the end; `Print` in the document's menu and the palette. An uploaded HTML page is not
+  printed from Cosmos (`Uploaded page not printed`). `docs/ui.md` and the share dialog's help say that the
+  browser's own header and footer print the address, which on a share link holds its token.
+- **Fixed labels** are the designs' lists, word for word: `Side panel width`, `Reports width`,
+  `Notes and details width`; `Matches the logs`; `Outline`; `Reading mode`, `Leave reading mode`,
+  `Enter or leave reading mode`; `Print`, `Uploaded page not printed`.
+- **Shared files.** Each package touches a shared file only in its own small hunk. `StudyWriteup.tsx`,
+  `ReportPage.tsx`, `WriteupView.tsx`, `reports.css` and `writeup.css` are edited by several: the outline's
+  rail rules land first in their track, the handle keeps the rail's `align-self`, `position`, `top`,
+  `max-height` and `overflow`, and `--col-reserve` is the outline's hook into the rail's limit. `main.tsx`
+  gains three one-line calls (column widths, `ScrollMemory`, `installPrintPrep`). The peek does not open on a
+  focus that `ScrollMemory` gives back (`restoringFocus()`); the handle and the peek are hidden on paper.
+- **Checks and docs.** The page packages (E-1 to E-6) prove their work with vitest, a throwaway browser probe
+  and screenshots, and list the assertions they need; they do not edit `scripts/browser_check*.cjs`,
+  `docs/ui.md`, `docs/SPEC.md`, `CHANGELOG.md` or the specs. Package E-8 adds those assertions, `print.cjs`,
+  the docs, and the spec sections (resizing and the restored place in 14, the peek, outline, reading mode and
+  print in 16, the motion notes in 19) as built.
