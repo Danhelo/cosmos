@@ -22,10 +22,11 @@ from cosmos.api.shared import SharedLink
 from cosmos.api.studies import get_study
 from cosmos.auth import optional_auth
 from cosmos.config import Settings
-from cosmos.models import Agent
+from cosmos.models import Agent, Study
 from cosmos.projects import Caller, load_caller
 from cosmos.reports import pages, service
 from cosmos.reports.access import VEILED
+from cosmos.studies import note_seen
 
 router = APIRouter(tags=["pages"])
 shared_router = APIRouter(prefix="/api/shared/{token}", tags=["pages"])
@@ -96,7 +97,11 @@ def get_page(page_id: int, request: Request, db: DbSession, settings: SettingsDe
     page = pages.find(db, caller, page_id)
     if page.deleted_at is not None:
         return pages.gone(db, page)
-    return pages.page_json(db, caller, page, _reader(caller), settings.public_url, agent)
+    body = pages.page_json(db, caller, page, _reader(caller), settings.public_url, agent)
+    reader = caller.user.id if agent is None and caller.share is None and caller.user is not None else None
+    if page.study_id is not None and note_seen(db, reader, db.get(Study, page.study_id)):
+        db.commit()  # a page on a study is veiled until seen
+    return body
 
 
 @router.patch("/api/pages/{page_id}", response_model=None)

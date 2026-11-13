@@ -36,7 +36,7 @@ from cosmos.health.rules import LEVELS
 from cosmos.health.store import SAMPLE_WARNING
 from cosmos.models import Blob, Commit, Project, Run, RunFile, Sample, Study
 from cosmos.projects import Caller, project_settings
-from cosmos.reports.access import VEILED, awaited_veil, raw_record, veiled_run_file
+from cosmos.reports.access import VEILED, awaited_veil, note_seen, raw_record, veiled_run_file
 from cosmos.results import measures
 from cosmos.scan import MetadataTooLarge, scan_file
 from cosmos.sharing import revoke_run_links
@@ -448,7 +448,7 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
     warnings = [w for w in summary.get("warnings", []) if w not in withheld]
     if health is not None and withheld:
         health = held_health(health, withheld)
-    return {
+    detail = {
         **shown,
         "manifest": run.manifest,
         "files": [
@@ -473,6 +473,9 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
         "factors": run.factors or [],
         "measures": measures(samples),
     }
+    if not unseen and note_seen(db, caller, run):
+        db.commit()
+    return detail
 
 
 def _unseen_audit(db: Session, user_id: int | None, run: Run) -> bool:
@@ -701,6 +704,8 @@ def run_file(slug: str, path: str, caller: CallerDep, db: DbSession, store: Blob
     kind, blob = row
     if veiled_run_file(db, caller, run, path):
         return JSONResponse(VEILED, status_code=409)
+    if note_seen(db, caller, run, path):
+        db.commit()
     return file_response(db, store, path, kind, blob, report_csp=report_csp(run.project))
 
 

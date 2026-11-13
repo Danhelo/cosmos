@@ -122,6 +122,13 @@ def awaited_veil(db: Session, caller: Caller, run: Run) -> bool:
     return studies.awaited_veil(db, _user_id(caller), run)
 
 
+def note_seen(db: Session, caller: Caller, run: Run, path: str | None = None) -> bool:
+    """`studies.note_seen` once a run's veiled content (its page's findings, or the file at `path`) is served
+    to the caller: a study read while it had no claims stays seen. The raw record is open whoever asks, so
+    reading it is no reading of the study. Returns whether it recorded a reveal; the caller commits then."""
+    return (path is None or not raw_record(path)) and studies.note_seen(db, _user_id(caller), run=run)
+
+
 def _user_id(caller: Caller) -> int | None:
     return caller.user.id if caller.share is None and caller.user is not None else None
 

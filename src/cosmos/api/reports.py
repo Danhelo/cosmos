@@ -26,7 +26,7 @@ from cosmos.config import Settings
 from cosmos.models import Blob, Run, RunFile, Study
 from cosmos.projects import Caller
 from cosmos.reports import service
-from cosmos.reports.access import VEILED, reaches_report_file, veiled_run_file
+from cosmos.reports.access import VEILED, note_seen, reaches_report_file, veiled_run_file
 from cosmos.storage import BlobStore
 from cosmos.studies import current_audit
 
@@ -187,13 +187,16 @@ def run_report(
     if raw:
         if veiled_run_file(db, caller, run, path):
             return JSONResponse(VEILED, status_code=409)
+        if note_seen(db, caller, run, path):
+            db.commit()
         return file_response(db, store, path, kind, blob, report_csp=report_csp(run.project))
     try:
-        return service.report_view(
-            db, store, run, path, kind, blob, _reader(caller, token), _origin(settings)
-        )
+        view = service.report_view(db, store, run, path, kind, blob, _reader(caller, token), _origin(settings))
     except service.Refused as refused:
         raise HTTPException(403, str(refused)) from None
+    if not view["veiled"] and note_seen(db, caller, run, path):
+        db.commit()
+    return view
 
 
 @router.get("/api/runs/{slug}/reports/{path:path}", response_model=None)
@@ -245,6 +248,8 @@ def writeup(
         raise HTTPException(404, "this study has no write-up")
     if veiled_run_file(db, caller, audit, service.WRITEUP):
         return JSONResponse(VEILED, status_code=409)
+    if note_seen(db, caller, audit, service.WRITEUP):
+        db.commit()
     try:
         return service.writeup_doc(db, store, study, audit, row[1], _reader(caller, token), _origin(settings))
     except service.Refused as refused:

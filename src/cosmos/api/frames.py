@@ -32,7 +32,7 @@ from cosmos.config import Settings
 from cosmos.models import Blob, Run, RunFile, ShareLink, User
 from cosmos.projects import Caller, load_caller, project_settings
 from cosmos.reports import frames
-from cosmos.reports.access import VEILED, reaches_report_file, veiled_run_file
+from cosmos.reports.access import VEILED, note_seen, reaches_report_file, veiled_run_file
 from cosmos.sharing import open_row
 
 router = APIRouter(tags=["frames"])
@@ -83,6 +83,8 @@ def frame_url(
     run = row[0]
     if veiled_run_file(db, caller, run, path):
         return JSONResponse(VEILED, status_code=409)
+    if note_seen(db, caller, run, path):
+        db.commit()
     token, frame = frames.mint(
         settings.secret_key,
         run_id=run.id,
