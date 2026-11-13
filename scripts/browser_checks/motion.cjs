@@ -35,11 +35,6 @@ const { checkContext } = require("./theme.cjs");
 
 // what each surface waits for: the checks package that switches its step on (and deletes the line)
 const WAITING = {
-  palette: "14-F", // ⌘K opens dialog.palette (14-B, 14-E)
-  panel: "14-F", // ⌘J opens aside.side-panel, a dialog.panel-sheet on phones (14-B, 14-D)
-  accountMenu: "14-F", // the account menu's theme radios on phones: the Menu sheet (14-B)
-  switchTheme: "14-F", // the account menu's theme radios call switchTheme (14-B)
-  home: "14-F", // Home in the page list ("home"), its content arriving (14-B, 14-C)
   arrive: "18-J", // the run page's content arriving (.arrive, 18-A)
   stars: "18-J", // the run page's sample stars and their stagger (.sample-star, .arrive-star, 18-B)
   reading: "18-J", // [data-reading] on the sample page's Transcript tab (14-B's shell root, 18-E)
@@ -213,6 +208,17 @@ async function stillStep(page, f, where, step, act, state, arg) {
   if (log.views) f.problem(where, `${step}: startViewTransition was called under reduced motion`);
 }
 
+/** Where the shell's surfaces belong (spec 14 §2.6, §2.7, §2.12): the palette in the app shell and the review
+ * layout; the side panel on a page of the app shell that shows its toggle (or has it open already); theme and
+ * sign-out in the palette's Do group in the review layout, so no account menu or theme button there. */
+async function shellOf(page) {
+  return page.evaluate(() => {
+    const app = !!document.querySelector("div.app[data-nav]");
+    const panelOpen = !!document.querySelector("aside.side-panel:not([data-closing]), dialog.panel-sheet[open]");
+    return { app, review: !!document.querySelector("div.app-review"), panelOpen, panel: app && (panelOpen || !!document.querySelector("button.panel-toggle")) };
+  });
+}
+
 async function still(page, f, label, url, selector, mock) {
   const where = `still ${label}`;
   await page.goto("about:blank");
@@ -220,6 +226,16 @@ async function still(page, f, label, url, selector, mock) {
   const loaded = (await logOf(page)).events.filter((e) => e.duration > 0);
   if (loaded.length) f.problem(where, `load: ${loaded.map((e) => `${e.kind} ${e.name} ${e.duration}ms on ${e.target}`).slice(0, 4).join(", ")}`);
   await stillStep(page, f, where, "settled", async () => undefined);
+  const shell = await shellOf(page);
+  // the side panel: ⌘J opens and closes it (a sheet on phones); one open by default (Home and a sample page above
+  // 1100px) or by the address is closed first, so it covers nothing and the panel step opens it itself
+  const panel = (want) => !!document.querySelector("aside.side-panel:not([data-closing]), dialog.panel-sheet[open]") === want;
+  const closePanel = () => page.keyboard.press(page.viewportSize().width <= 720 ? "Escape" : "ControlOrMeta+j");
+  if (shell.panelOpen) {
+    await blur(page);
+    await closePanel();
+    await reached(page, panel, false);
+  }
 
   // the palette: ⌘K opens it, Escape closes it (a first ⌘K finds out whether it is there; it is closed again so
   // that the step itself opens it and its opening is what is measured)
@@ -230,7 +246,7 @@ async function still(page, f, label, url, selector, mock) {
     await reached(page, palette, false);
     await stillStep(page, f, where, "palette open", () => page.keyboard.press("ControlOrMeta+k"), palette, true);
     await stillStep(page, f, where, "palette closed", () => page.keyboard.press("Escape"), palette, false);
-  } else {
+  } else if (shell.app || shell.review) {
     f.missing("palette", where, "⌘K opens no dialog.palette");
   }
 
@@ -247,9 +263,7 @@ async function still(page, f, label, url, selector, mock) {
     await stillStep(page, f, where, "menu closed", () => page.keyboard.press("Escape"), menu, false);
   }
 
-  // the side panel: ⌘J opens and closes it (a sheet on phones); found and closed again as the palette is
-  const panel = (want) => !!document.querySelector("aside.side-panel:not([data-closing]), dialog.panel-sheet[open]") === want;
-  const closePanel = () => page.keyboard.press(page.viewportSize().width <= 720 ? "Escape" : "ControlOrMeta+j");
+  // the side panel: found and closed again as the palette is
   await blur(page);
   await page.keyboard.press("ControlOrMeta+j");
   if (await reached(page, panel, true, PRESENT_MS)) {
@@ -258,7 +272,7 @@ async function still(page, f, label, url, selector, mock) {
     await blur(page);
     await stillStep(page, f, where, "panel open", () => page.keyboard.press("ControlOrMeta+j"), panel, true);
     await stillStep(page, f, where, "panel closed", closePanel, panel, false);
-  } else {
+  } else if (shell.panel) {
     f.missing("panel", where, "⌘J opens no side panel");
   }
 
@@ -297,13 +311,22 @@ async function still(page, f, label, url, selector, mock) {
     }
     await page.keyboard.press("Escape");
   }
+  // phones: the Menu sheet's Theme buttons
+  if (await has(page, "header.topbar-phone button[aria-label='Menu']")) {
+    await visible(page, "header.topbar-phone button[aria-label='Menu']").click();
+    const button = page.locator("dialog.menu-sheet[open] .menu-sheet-theme button", { hasText: other }).first();
+    if (await button.waitFor({ timeout: STATE_MS }).then(() => true, () => false)) {
+      await stillStep(page, f, where, "theme", () => button.click(), flipped, other.toLowerCase());
+    }
+    await page.keyboard.press("Escape");
+  }
   if (await page.evaluate((want) => document.documentElement.dataset.theme !== want, other.toLowerCase())) {
     if (await has(page, ".theme-toggle")) {
       const cycle = async () => {
         for (let i = 0; i < 3 && (await page.evaluate((want) => document.documentElement.dataset.theme !== want, other.toLowerCase())); i++) await visible(page, ".theme-toggle").click();
       };
       await stillStep(page, f, where, "theme", cycle, flipped, other.toLowerCase());
-    } else {
+    } else if (!shell.review) {
       f.missing("accountMenu", where, "no account menu or theme button to choose the theme in");
     }
   }
@@ -386,8 +409,21 @@ async function movements(page, f, pages, mock) {
     }
   }
 
-  // M10: a menu rises in 140 ms
-  if (await open("runs")) {
+  // M10: a menu rises in 140 ms; M11: on phones the shell's menus are the Menu sheet, which comes in in 180 ms
+  const MENU = "header.topbar-phone button[aria-label='Menu']";
+  if (!wide && (await open("runs"))) {
+    if (await has(page, MENU)) {
+      await resetLog(page);
+      await visible(page, MENU).click();
+      await page.waitForTimeout(300);
+      const came = named(await logOf(page), "sheet-in", /menu-sheet/);
+      f.ran("menu in");
+      if (came.length !== 1 || came[0].duration !== 180) f.problem(where, `the Menu sheet: want one 180 ms sheet-in, got ${JSON.stringify(came.map((e) => [e.target, e.duration]))}`);
+      await page.keyboard.press("Escape");
+    } else {
+      f.problem(where, "runs: no Menu button in the phone bar");
+    }
+  } else if (await open("runs")) {
     if (await has(page, "[aria-haspopup=menu]")) {
       await resetLog(page);
       await visible(page, "[aria-haspopup=menu]").click();
@@ -447,11 +483,16 @@ async function movements(page, f, pages, mock) {
       }
     }
 
-    // M18: the theme cross-fades through one view transition, with no transition while it switches
-    if (await has(page, ".user-menu > summary")) {
-      await visible(page, ".user-menu > summary").click();
+    // M18: the theme cross-fades through one view transition, with no transition while it switches (on phones
+    // from the Menu sheet's Theme buttons)
+    const themeFrom = wide
+      ? [".user-menu > summary", page.locator(".user-menu [role=menuitemradio]", { hasText: OTHER_THEME(f.cfg) })]
+      : [MENU, page.locator("dialog.menu-sheet[open] .menu-sheet-theme button", { hasText: OTHER_THEME(f.cfg) })];
+    if (await has(page, themeFrom[0])) {
+      await visible(page, themeFrom[0]).click();
+      await themeFrom[1].first().waitFor({ timeout: STATE_MS });
       await resetLog(page);
-      await page.locator(".user-menu [role=menuitemradio]", { hasText: OTHER_THEME(f.cfg) }).first().click();
+      await themeFrom[1].first().click();
       await page.waitForTimeout(500);
       const log = await logOf(page);
       const hasViews = await page.evaluate(() => typeof document.startViewTransition === "function");

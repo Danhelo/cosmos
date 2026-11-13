@@ -29,7 +29,7 @@
 // agent's token), opens the Agents page and an agent's page (the run command per CLI; adding an agent on
 // /agents/new and switching it off; the old settings URL redirects), opens the
 // first-run setup page (/setup) as the site admin and signed out at every size, reads the guide (/guide,
-// /guide/agents: its screenshots by theme, the MCP URL, the Help menu's link and the welcome callout's
+// /guide/agents: its screenshots by theme, the MCP URL, the account menu's link and the welcome callout's
 // dismissal, in browser_checks/shell.cjs), ticks two cells of the Results tab into a check and a family at
 // every size (resultsFlow), creates a judge audit there, labels two items in its blind frame and reads the
 // reveal at every size (judgeAuditFlow), opens the L2 study (its tabs, the crumb from its run, the runs list's
@@ -44,11 +44,12 @@ const { chromium, request } = require("playwright");
 const { checkContext } = require("./browser_checks/theme.cjs");
 
 // The UI refresh's checks: one module per package (A: kit and contrast, B: shell, C: reading; motion: spec 19's
-// movements; reports: spec 16's write-up, report views and pages), each exporting run(page, cfg, ctx). They run
-// once per configuration, after the page tour and before the flows; ctx.pages is the tour's [label, url, selector]
-// list. Every context of this script runs under reduced motion (checkContext); only motion.cjs makes contexts
-// with motion on.
-const REFRESH_CHECKS = ["kit", "shell", "reading", "contrast", "motion", "reports"].map((name) => ({ name, ...require(`./browser_checks/${name}.cjs`) }));
+// movements; palette and panel: spec 14's palette and side panel; reports: spec 16's write-up, report views
+// and pages), each exporting run(page, cfg, ctx). They run once per configuration, after the page tour and before
+// the flows; ctx.pages is the tour's [label, url, selector, lands] list (lands: the end of the address a redirect
+// lands on). Every context of this script runs under reduced motion (checkContext); only motion.cjs makes
+// contexts with motion on.
+const REFRESH_CHECKS = ["kit", "shell", "palette", "panel", "reading", "contrast", "motion", "reports"].map((name) => ({ name, ...require(`./browser_checks/${name}.cjs`) }));
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -258,6 +259,8 @@ async function linksOutside(page, allowed) {
 async function readOnly(page, allowed, what) {
   await page.locator(".shared-banner", { hasText: "read-only" }).waitFor({ timeout: 10000 });
   if (await page.locator(".topbar a, .topbar nav, .switcher").count()) throw new Error(`${what}: the header has navigation`);
+  // spec 14: a share link has none of the app's shell (no sidebar, side panel, palette or Inbox)
+  if (await page.locator("nav.app-nav, .side-panel, dialog.palette, .bell").count()) throw new Error(`${what}: the app's sidebar, side panel, palette or Inbox`);
   if (await page.locator("textarea, .share-button, form").count()) throw new Error(`${what}: a form, comment box or Share button`);
   if (await page.getByRole("button", { name: /^(Comment on|Pin|Unpin)/ }).count()) throw new Error(`${what}: a comment or pin button`);
   const outside = await linksOutside(page, allowed);
@@ -633,9 +636,13 @@ function pages(ids) {
   return [
     ["projects", "/", "ul.project-grid .project-card"],
     ["project-empty", `/p/${SECOND}`, EMPTY_PROJECT],
-    ["runs", p, "table.table tbody tr"],
-    ["runs-pr", `${p}?pr=22`, "table.table tbody tr"],
-    ["runs-old-link", "/?pr=22", "table.table tbody tr"],
+    // spec 14: the project opens Home; the runs list is /runs, and a runs filter on Home's address (or the old
+    // /?pr= link) lands on it with the same query (runsRedirects checks the address)
+    ["home", p, "main .home-runs"],
+    ["runs", `${p}/runs`, "table.table tbody tr"],
+    ["runs-pr", `${p}?pr=22`, "table.table tbody tr", "/runs?pr=22"],
+    ["runs-old-link", "/?pr=22", "table.table tbody tr", "/runs?pr=22"],
+    ["studies", `${p}/studies`, "main .studies-table, main .studies-card, main .empty-title"],
     ["run-mockrun", `/runs/${ids.mock}`, "main h1"],
     ["run-rollback", `/runs/${ids.roll}`, "main h1"],
     ["transcript-mockrun", `/samples/${ids.mockSample}`, "[id^=msg-]"],
@@ -670,7 +677,7 @@ function pages(ids) {
     ["project-members", `${p}/settings/members`, "section[aria-labelledby=members-heading] table tbody tr"],
     ["project-storage", `${p}/settings/storage`, "section[aria-labelledby=storage-heading]"],
     ["project-health", `${p}/settings/health`, "section[aria-labelledby=flags-heading] table tbody tr"],
-    ["runs-dirty", `${p}?health=dirty`, "table.table tbody tr [data-level=dirty]:visible"],
+    ["runs-dirty", `${p}/runs?health=dirty`, "table.table tbody tr [data-level=dirty]:visible"],
     ["compare-rollback", `/runs/${ids.roll}/compare`, ".verdict"],
     ["project-sharing", `${p}/settings/sharing`, "section[aria-labelledby=share-links-heading] .share-link-list li"],
     ["highlights", `${p}/highlights`, "main .hl-card, main .hl-welcome"],
@@ -876,50 +883,80 @@ async function studyFlow(page, ids, timings, name) {
   timings[`study@${name}`] = Date.now() - t0;
 }
 
-// The project switcher lists every project, marks the current one, fits the screen, and switches.
+// The project switcher (spec 14: in the sidebar, the rail or the phone bar) lists every project, marks the
+// current one, fits the screen without sideways scroll, and switches: the other project opens on its Home. Its
+// panel lines up with the button's left edge (placement down-start) at 1280 and from the rail's avatar at 1000.
 async function switcher(page, ids, timings, name) {
   const t0 = Date.now();
+  const root = name.endsWith("390") ? "header.topbar-phone" : "nav.app-nav";
   const open = async () => {
-    await page.locator(".switcher > summary").click();
+    await page.locator(`${root} .switcher > summary`).click();
     await page.locator(".switcher-menu .switcher-list li").first().waitFor({ timeout: 10000 });
   };
+  const fits = async (what) => {
+    const menu = page.locator(".switcher-menu").first();
+    const box = await menu.boundingBox();
+    if (!box || box.x < 0 || box.x + box.width > page.viewportSize().width + 0.5 || box.y + box.height > page.viewportSize().height + 0.5) {
+      throw new Error(`${what}: the switcher's panel leaves the screen: ${JSON.stringify(box)}`);
+    }
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`${what}: the open switcher scrolls the page sideways by ${wide}px`);
+    return box;
+  };
   await page.goto(`${BASE}/p/${ids.project}`);
-  await settle(page, "table.table tbody tr");
+  await settle(page, "main .home-runs");
   await open();
   const menu = page.locator(".switcher-menu");
   const slugs = await menu.locator(".switcher-list li .mono").allTextContents();
   if (!slugs.includes(ids.project) || !slugs.includes(SECOND)) throw new Error(`switcher lists ${slugs.join(", ")}`);
   const current = await menu.locator("a[aria-current=true] .mono").textContent();
   if (current !== ids.project) throw new Error(`switcher marks ${current} as current, not ${ids.project}`);
-  const box = await menu.boundingBox();
-  if (!box || box.x < 0 || box.x + box.width > page.viewportSize().width + 0.5) {
-    throw new Error(`switcher menu leaves the screen: ${JSON.stringify(box)}`);
+  const box = await fits(name);
+  if (root === "nav.app-nav") {
+    // down-start: the panel's left edge is the button's (both inside the 12px gutter)
+    const button = await page.locator(`${root} .switcher > summary`).boundingBox();
+    if (Math.abs(box.x - Math.max(12, button.x)) > 1.5) throw new Error(`the switcher's panel starts at ${box.x}px, not at its button's left edge (${button.x}px)`);
   }
-  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  if (wide > 0) throw new Error(`the open switcher scrolls the page sideways by ${wide}px`);
   await page.screenshot({ animations: "disabled", path: path.join(OUT, `switcher-${name}.png`) });
 
   await menu.locator(`a[href='/p/${SECOND}']`).click();
   await page.waitForURL(new RegExp(`/p/${SECOND}$`), { timeout: 10000 });
   await settle(page, EMPTY_PROJECT);
-  if (await page.locator(".switcher").getAttribute("open")) throw new Error("switcher stays open after a switch");
-  const label = await page.locator(".switcher > summary").getAttribute("aria-label");
+  if (await page.locator(`${root} .switcher`).getAttribute("open")) throw new Error("switcher stays open after a switch");
+  const label = await page.locator(`${root} .switcher > summary`).getAttribute("aria-label");
   if (!label.includes("Browser check")) throw new Error(`switcher shows ${label} after switching`);
   await open();
   await menu.locator(`a[href='/p/${ids.project}']`).click();
   await page.waitForURL(new RegExp(`/p/${ids.project}$`), { timeout: 10000 });
-  await settle(page, "table.table tbody tr");
+  await settle(page, "main .home-runs");
 
-  // Into a project page from a run page: the page's own title stays (the project gate sets none of its own).
   if (page.viewportSize().width >= 1000) {
+    // Into a project page from a run page, through the sidebar's place: the page's own title stays (the project
+    // gate sets none of its own).
     await page.goto(`${BASE}/runs/${ids.roll}`);
     await settle(page, "main h1");
-    await page.locator("nav.nav").getByRole("link", { name: "Interventions" }).click();
+    await page.locator("nav.app-nav").getByRole("link", { name: "Interventions" }).click();
     await page.waitForURL(new RegExp(`/p/${ids.project}/interventions`), { timeout: 10000 });
     await page.locator("#audit-heading").waitFor({ timeout: 10000 });
     await page.waitForFunction(() => document.title.startsWith("Interventions · "), null, { timeout: 5000 }).catch(() => {});
     const title = await page.title();
     if (!title.startsWith("Interventions · ")) throw new Error(`the interventions page is titled "${title}" after in-app navigation`);
+
+    // at 1000 the switcher is the rail's avatar, and its panel opens to the rail's right, on screen
+    const saved = page.viewportSize();
+    try {
+      await page.setViewportSize({ width: 1000, height: saved.height });
+      await page.goto(`${BASE}/p/${ids.project}`);
+      await settle(page, "main .home-runs");
+      await page.locator("nav.app-nav-rail .switcher > summary").click();
+      await page.locator(".switcher-menu .switcher-list li").first().waitFor({ timeout: 10000 });
+      const inRail = await fits("1000px");
+      const avatar = await page.locator("nav.app-nav-rail .switcher > summary").boundingBox();
+      if (Math.abs(inRail.x - Math.max(12, avatar.x)) > 1.5) throw new Error(`at 1000px the switcher's panel starts at ${inRail.x}px, not at the rail avatar's left edge (${avatar.x}px)`);
+      await page.keyboard.press("Escape");
+    } finally {
+      await page.setViewportSize(saved);
+    }
   }
   timings[`switcher@${name}`] = Date.now() - t0;
 }
@@ -945,6 +982,14 @@ async function phoneProjects(page, ids) {
   await page.locator("main .command code", { hasText: "--project" }).waitFor({ timeout: 10000 });
   const broken = await brokenWords(page, "main .command code .nowrap");
   if (broken.length) throw new Error(`the upload command breaks mid-word: ${broken.join(", ")}`);
+  // spec 14: a project's first run (on Home) keeps each command and its Copy on one row
+  const apart = await page.locator("main .first-run .command").evaluateAll((els) =>
+    els
+      .map((el) => ({ code: el.querySelector("code")?.getBoundingClientRect(), copy: el.querySelector("button")?.getBoundingClientRect(), text: el.textContent.trim().slice(0, 30) }))
+      .filter(({ code, copy }) => code && copy && (copy.top >= code.bottom - 0.5 || code.top >= copy.bottom - 0.5))
+      .map(({ text }) => text),
+  );
+  if (apart.length) throw new Error(`a first-run command and its Copy are on two rows: ${apart.join(", ")}`);
 }
 
 // Hosts an app page may load from besides its own (plan 7.2): GitHub's avatars. Anything else is a problem.
@@ -1035,7 +1080,7 @@ async function setupPage(page, ids, timings, name) {
     const text = await signedOut.locator(".setup-closed").innerText();
     if (!text.includes("This server is set up")) throw new Error(`signed out /setup says: ${text}`);
     // Neither the feedback button nor any project UI is shown to someone who is not signed in.
-    const leaked = await signedOut.locator(".feedback-button, .switcher, .user-menu, .nav").count();
+    const leaked = await signedOut.locator(".feedback-button, .switcher, .user-menu, .nav, nav.app-nav, .app-search").count();
     if (leaked) throw new Error(`signed out /setup shows ${leaked} signed-in control(s)`);
     await signedOut.screenshot({ animations: "disabled", path: path.join(OUT, `setup-signed-out-${name}.png`) });
   } finally {
@@ -1239,11 +1284,16 @@ async function oauthConsent(page, ids, timings, name) {
   timings[`oauthConsent@${name}`] = Date.now() - t0;
 }
 
-/** Open the feedback dialog: Send feedback in the header's Help menu, or in the user menu on a phone. */
+/** Open the feedback dialog: Send feedback in the account menu on wide screens, or in the phone bar's Menu sheet on
+ * a phone (spec 14). */
 async function openFeedback(page, name) {
-  const menu = name.endsWith("390") ? ".user-menu" : ".help-menu";
-  await page.locator(`${menu} > summary`).click();
-  await page.locator(`${menu} .menu`).getByRole("menuitem", { name: "Send feedback" }).click();
+  if (name.endsWith("390")) {
+    await page.locator("header.topbar-phone").getByRole("button", { name: "Menu", exact: true }).click();
+    await page.locator("dialog.menu-sheet[open]").getByRole("button", { name: "Send feedback" }).click();
+  } else {
+    await page.locator(".user-menu > summary").click();
+    await page.locator(".user-menu .menu").getByRole("menuitem", { name: "Send feedback" }).click();
+  }
   await page.locator(".fb-dialog[open]").waitFor({ timeout: 10000 });
 }
 
@@ -1665,17 +1715,25 @@ async function notificationFlow(page, ids, timings, name) {
   if (posted.status() !== 201) throw new Error(`friend comment -> ${posted.status()}`);
   await friend.close();
 
-  await page.goto(`${BASE}/p/${ids.project}`);
+  // spec 14: the bell is the sidebar's Inbox row (the phone bar's bell on a phone); its panel opens upward
+  await page.goto(`${BASE}/p/${ids.project}/runs`);
   await settle(page, "table.table tbody tr");
-  const count = page.locator(".bell-count");
+  const phoneBar = name.endsWith("390");
+  const bell = page.locator(phoneBar ? "header.topbar-phone .bell" : "nav.app-nav .bell");
+  const count = bell.locator(".bell-count");
   await count.waitFor({ timeout: 10000 });
   const before = (await count.textContent()).trim();
-  await page.locator(".bell-button").click();
-  const menu = page.locator(".bell-menu");
+  await bell.locator(".bell-button").click();
+  const menu = bell.locator(".bell-menu");
   await menu.waitFor({ timeout: 5000 });
   const row = menu.locator(".note-row.note-unread", { hasText: friendLogin }).first();
   await row.waitFor({ timeout: 10000 });
   await onScreen(page, menu, "the bell menu");
+  if (!phoneBar) {
+    const [panelBox, button] = [await menu.boundingBox(), await bell.locator(".bell-button").boundingBox()];
+    if (!panelBox || !button || panelBox.y + panelBox.height > button.y + 0.5) throw new Error(`the Inbox panel does not open upward from its row: ${JSON.stringify({ panelBox, button })}`);
+    if (panelBox.y < -0.5) throw new Error(`the Inbox panel leaves the top of the screen (${panelBox.y}px)`);
+  }
   await noSideways(page, "the open bell menu");
   await page.screenshot({ animations: "disabled", path: path.join(OUT, `bell-${name}.png`) });
   await row.click();
@@ -1836,7 +1894,7 @@ async function targetTagsFlow(page, ids, timings, name) {
   await page.screenshot({ animations: "disabled", path: path.join(OUT, `tag-message-${name}.png`) });
 
   // the runs list: `tag:` in the query box becomes the tag filter
-  await page.goto(`${BASE}/p/${ids.project}`);
+  await page.goto(`${BASE}/p/${ids.project}/runs`);
   await settle(page, "main table tbody tr");
   const query = page.locator(".runs-filters input[type=search]");
   await query.fill(`tag:${tag}`);
@@ -2171,7 +2229,7 @@ async function factorGrid(page, ids, timings, name) {
 /** The run health pages: [label, url, selector] (the comparison with a regression when there is one). */
 function healthPages(ids) {
   return [
-    ["runs", `/p/${ids.project}`, "table.table tbody tr"],
+    ["runs", `/p/${ids.project}/runs`, "table.table tbody tr"],
     ["run-rollback", `/runs/${ids.roll}`, ".health-panel .flag-row"],
     ["run-swarm", `/runs/${ids.swarm}`, ".health-panel .flag-row"],
     // the outcome strip's flags; on phones the health banner (the strip leaves the health out there, so its
@@ -2305,7 +2363,7 @@ async function judgeAuditFlow(page, ids, timings, name) {
 // baseline picker, unchanged values, a regression's tinted row) and the Health rules tab's editor.
 async function health(page, ids) {
   const p = `/p/${ids.project}`;
-  await page.goto(`${BASE}${p}`);
+  await page.goto(`${BASE}${p}/runs`);
   await settle(page, "table.table tbody tr");
   const levels = (sel) => page.locator(sel).evaluateAll((els) => els.map((el) => el.dataset.level));
   const badges = await levels("table.table tbody tr .run-health[data-level]");
@@ -2395,7 +2453,7 @@ async function health(page, ids) {
 
 // Phones: with the Health column hidden, each ready run's health glyph leads its row, in one column.
 async function healthPhone(page, ids) {
-  await page.goto(`${BASE}/p/${ids.project}`);
+  await page.goto(`${BASE}/p/${ids.project}/runs`);
   await settle(page, "table.table tbody tr");
   const lefts = await page.locator("table.table tbody tr .run-row-lead").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
   if (!(await page.locator("table.table tbody tr .run-row-lead .health-icon:visible").count())) throw new Error("no health glyph leads a row of the runs list on a phone");
@@ -2582,10 +2640,23 @@ async function readingTools(page, ids, timings, name) {
     await page.keyboard.press("c");
     await page.locator(`.thread-view[data-target$=':${focused}'][data-target^='message:'] form.composer textarea`).waitFor({ timeout: 10000 });
 
-    // / focuses the header's search; g i and g r leave for the run's interventions and the run
+    // spec 14: ⌘K / Ctrl+K opens the palette while a comment box has focus, and Esc closes it
+    const mod = await page.evaluate(() => (/Mac|iPhone|iPad|iPod/.test(navigator.userAgentData?.platform ?? navigator.platform) ? "Meta" : "Control"));
+    await page.locator("textarea:visible").first().focus();
+    await page.keyboard.press(`${mod}+k`);
+    await page.locator("dialog.palette[open] .palette-input").waitFor({ timeout: 5000 });
+    if (!(await page.evaluate(() => document.activeElement?.classList.contains("palette-input")))) throw new Error("⌘K from a comment box leaves focus outside the palette's input");
+    await page.keyboard.press("Escape");
+    await page.locator("dialog.palette").waitFor({ state: "detached", timeout: 5000 });
+    // / on the sample page (no search box of its own) opens the palette with focus in its input; Esc closes it and
+    // focus is back on the page; g i and g r leave for the run's interventions and the run
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press("/");
-    await page.waitForFunction(() => document.activeElement?.id === "global-search", null, { timeout: 5000 });
+    await page.locator("dialog.palette[open]").waitFor({ timeout: 5000 });
+    if (!(await page.evaluate(() => document.activeElement?.classList.contains("palette-input")))) throw new Error("/ on a sample page leaves focus outside the palette's input");
+    await page.keyboard.press("Escape");
+    await page.locator("dialog.palette").waitFor({ state: "detached", timeout: 5000 });
+    if (!(await page.evaluate(() => document.activeElement === document.body || !document.activeElement?.closest("dialog")))) throw new Error("closing the palette leaves focus in a dialog");
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press("g");
     await page.keyboard.press("i");
@@ -2706,11 +2777,13 @@ async function readingTools(page, ids, timings, name) {
     await login(context);
     const page = await context.newPage();
     watch(page, name);
-    for (const [label, url, selector] of pages(ids)) {
+    for (const [label, url, selector, lands] of pages(ids)) {
       const t0 = Date.now();
       try {
         await page.goto(`${BASE}${url}`);
         await settle(page, selector);
+        // a redirect (spec 14: runs filters on Home's address, the old /?pr= link) ends on its address
+        if (lands && !page.url().endsWith(lands)) throw new Error(`${url} lands on ${page.url()}, not one ending ${lands}`);
       } catch (err) {
         problems.push(`${name}/${label}: ${err.message.split("\n")[0]}`);
       }

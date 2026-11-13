@@ -57,18 +57,19 @@ const SHOTS = [
     clip: (page) => around(page, ["main .first-run"], { pad: 8 }),
   },
   {
+    // the sidebar's switcher (spec 14), open over the top of the sidebar
     name: "switcher",
     url: "/p/ma-auto-evals",
-    ready: "table.runs-table tbody tr",
+    ready: "main .home-runs",
     steps: async (page) => {
-      await page.locator(".switcher > summary").click();
+      await page.locator("nav.app-nav .switcher > summary").click();
       await page.locator(".switcher-menu .switcher-list li").first().waitFor();
     },
-    clip: async (page) => ({ ...(await around(page, [".topbar-start", ".switcher-menu"], { pad: 16 })), x: 0, y: 0 }),
+    clip: async (page) => ({ ...(await around(page, ["nav.app-nav .switcher", ".switcher-menu"], { pad: 16 })), x: 0, y: 0 }),
   },
   {
     name: "runs",
-    url: "/p/ma-auto-evals",
+    url: "/p/ma-auto-evals/runs",
     ready: "table.runs-table tbody tr",
     clip: (page) => around(page, ["main .page-split"], { pad: 0, maxHeight: 440 }),
   },
@@ -129,7 +130,7 @@ const SHOTS = [
     name: "agents",
     url: "/p/ma-auto-evals/settings/agents",
     ready: ".agent-list .agent-card",
-    clip: (page) => around(page, ["main .shell-body"], { pad: 8, maxHeight: 560 }),
+    clip: (page) => around(page, ["main .agents-page, main .shell-body"], { pad: 8, maxHeight: 560 }),
   },
 ];
 

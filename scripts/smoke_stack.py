@@ -2051,6 +2051,8 @@ def main() -> int:
     # --- L2 studies (spec 12 §12.1) ---------------------------------------------------------
     check_studies(smoke, admin, viewer, bearer, first)
     check_reports(smoke, admin, viewer, bearer, first)
+    # --- Home, the shell and the palette's search (spec 14 §4.2) -----------------------------
+    check_home(smoke, admin, viewer, bearer, first)
 
     # --- run health (v2) --------------------------------------------------------------------
     check_health(smoke, admin, viewer, bearer, first, mock, roll)
@@ -3968,6 +3970,104 @@ def check_studies(
     smoke.status(viewer.get("/api/studies/nosuchstudy"), 404, "unknown study is a 404")
     smoke.status(viewer.get("/api/projects/no-such-project/studies"), 404, "studies of an unknown project")
     check_claims(smoke, admin, viewer, uploader, first, study["slug"], detail)
+
+
+HOME = {"since", "new", "study", "runs", "runs_total", "project"}
+HOME_STUDY = {
+    "slug", "name", "created_at", "experiment_count", "spent_usd", "budget_usd", "audit", "ended_at", "ready_at",
+    "launches", "auditor_calls", "tested", "more", "claims", "marks", "seen", "has_writeup", "new",
+}  # fmt: skip
+HOME_PROJECT = {"repos", "members", "bytes", "quota_bytes", "created_at"}
+SHELL = {"counts", "agents", "pinned", "pinned_total"}
+FIND = {
+    "studies": {"slug", "name", "url"},
+    "runs": {"slug", "name", "status", "samples", "url"},
+    "samples": {"id", "run", "run_name", "scenario", "condition", "epoch", "sample_id", "url"},
+    "findings": {"run", "run_name", "index", "title", "url"},
+    "highlights": {"id", "quote", "sample", "branch_key", "seq_from", "seq_to", "message_kind", "agent"},
+}
+STUDY_LIST_FIELDS = {"audit_status", "ended_at", "ready_at", "claims_answered"}
+
+
+def check_home(
+    smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, bearer: httpx.Client, first: str
+) -> None:
+    """A project's Home, the shell's counts, the palette's search and the visit (docs/SPEC.md "v2: Home,
+    palette and side panel")."""
+    base = f"/api/projects/{first}"
+    smoke.status(viewer.post(f"{base}/visit"), 204, "POST /api/projects/{slug}/visit")
+    smoke.status(viewer.post(f"{base}/visit"), 204, "a second visit within a minute is a 204 too")
+    smoke.status(bearer.post(f"{base}/visit"), 204, "a token's visit is a 204 and writes nothing")
+    r = viewer.get(f"{base}/home")
+    if smoke.status(r, 200, "GET /api/projects/{slug}/home"):
+        home = r.json()
+        smoke.shape(home, HOME, "GET /api/projects/{slug}/home")
+        smoke.shape(home["project"], HOME_PROJECT, "Home.project")
+        smoke.shape(home["new"], {"runs", "studies"}, "Home.new")
+        smoke.shapes(home["runs"], RUN_SUMMARY | {"new"}, "Home.runs")
+        smoke.check(len(home["runs"]) <= 5, "Home lists at most 5 runs", len(home["runs"]))
+        smoke.check(home["runs_total"] >= len(home["runs"]), "Home's runs_total counts them all")
+        stamps = [(run["created_at"], run["slug"]) for run in home["runs"]]
+        smoke.check(
+            [t for t, _ in stamps] == sorted((t for t, _ in stamps), reverse=True),
+            "Home's runs: newest first",
+        )
+        if smoke.check(home["study"] is not None, "Home shows the project's newest study"):
+            study = home["study"]
+            smoke.shape(study, HOME_STUDY, "HomeStudy")
+            smoke.shape(study["claims"], {"total", "answered_by_you"}, "HomeStudy.claims")
+            smoke.shape(study["launches"], {"total", "rejected"}, "HomeStudy.launches")
+            smoke.check(len(study["marks"]) == study["claims"]["total"], "a mark for each claim", study)
+            smoke.check(len(study["tested"]) <= 4, "at most 4 tested variants", study["tested"])
+            smoke.check(
+                not ({"verdict", "recount", "people", "conclusions"} & study.keys()),
+                "HomeStudy carries no outcome",
+            )
+    r = viewer.get(f"{base}/shell")
+    if smoke.status(r, 200, "GET /api/projects/{slug}/shell"):
+        shell = r.json()
+        smoke.shape(shell, SHELL, "GET /api/projects/{slug}/shell")
+        smoke.shape(shell["counts"], {"studies", "runs", "agents"}, "Shell.counts")
+        smoke.shapes(shell["agents"], {"handle", "display_name", "avatar_url", "activity"}, "Shell.agents")
+        smoke.shapes(shell["pinned"], {"slug", "name", "status", "level"}, "Shell.pinned")
+        smoke.check(
+            len(shell["pinned"]) == min(5, shell["pinned_total"]), "at most 5 pinned runs listed", shell
+        )
+        smoke.check(shell["counts"]["agents"] == len(shell["agents"]), "counts.agents counts the agents")
+    r = viewer.get(f"{base}/find", params={"q": "a"})
+    if smoke.status(r, 200, "GET /api/projects/{slug}/find (short q)"):
+        smoke.check(all(r.json().get(g) == [] for g in FIND), "a one-character q finds nothing", r.json())
+    r = viewer.get(f"{base}/find", params={"q": "release"})
+    if smoke.status(r, 200, "GET /api/projects/{slug}/find"):
+        found = r.json()
+        smoke.check(set(FIND) <= found.keys(), "find has every group", sorted(found))
+        for group, keys in FIND.items():
+            smoke.shapes(found.get(group, []), keys, f"find.{group}")
+        smoke.check(
+            all(
+                item["url"].startswith("/")
+                for g in ("studies", "runs", "samples", "findings")
+                for item in found[g]
+            ),
+            "find's urls are in-app paths",
+        )
+    smoke.status(viewer.get(f"{base}/find", params={"q": "x" * 201}), 422, "find with q over 200 is a 422")
+    items = viewer.get(f"{base}/studies").json()["items"]
+    smoke.shapes(items, STUDY_SUMMARY | STUDY_LIST_FIELDS, "the studies list's fields")
+    # a person outside the project gets 404 from every endpoint
+    stamp = int(time.time())
+    elsewhere = f"sm-home-{stamp}"
+    smoke.status(
+        admin.post("/api/projects", json={"slug": elsewhere, "name": "Smoke home outsider"}),
+        201,
+        "a project for the home outsider",
+    )
+    outsider = smoke.login(f"e2e-home-out-{stamp}", "viewer", project=elsewhere)
+    for method, path in (("POST", "visit"), ("GET", "home"), ("GET", "shell"), ("GET", "find?q=release")):
+        smoke.status(
+            outsider.request(method, f"{base}/{path}"), 404, f"{method} {path} for a non-member is a 404"
+        )
+    smoke.status(viewer.get("/api/projects/no-such-project/home"), 404, "Home of an unknown project is a 404")
 
 
 def check_study_veil(smoke: Smoke, fresh: httpx.Client, first: str, slug: str, audit: str) -> None:
@@ -6069,7 +6169,11 @@ def check_reading_tools(
         ),
         ("/compare", "Compare transcripts"),
         (f"/runs/{slug}/compare", f"Compare runs · {run_title} · {run_project}"),
-        (f"/p/{first}", f"Runs · {name}"),
+        # Home names the project alone; the runs list and its old filter links are "Runs" (spec 14)
+        (f"/p/{first}", name),
+        (f"/p/{first}?pr=22", f"Runs · {name}"),
+        (f"/p/{first}/runs", f"Runs · {name}"),
+        (f"/p/{first}/studies", f"Studies · {name}"),
         (f"/p/{first}/interventions", f"Interventions · {name}"),
         (f"/p/{first}/highlights", f"Highlights · {name}"),
         (f"/p/{first}/settings", f"General · Settings · {name}"),

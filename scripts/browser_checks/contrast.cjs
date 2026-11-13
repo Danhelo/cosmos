@@ -33,7 +33,9 @@ const STYLES = path.join(REPO, "web", "src", "styles");
 // The pages of the contrast list (labels of browser_check.cjs's page tour; MOCK_PAGES has the same labels).
 const PAGES = [
   "projects",
+  "home",
   "runs",
+  "studies",
   "run-rollback",
   "run-swarm",
   "run-results",
@@ -124,6 +126,11 @@ const PAGES = [
 const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer", "highlights-proposals", "highlights-not-right", "judge-audit", "judge-audit-item", "study-seen", "study-review-quote", "study-review-frame", "study-review-results", "study-review-many"]);
 for (const label of ["writeup", "report-image", "report-frame", "page", "page-editor"]) MOCK_ONLY.add(label);
 
+// Opens (PANEL_OPEN) or closes (PANEL_SHUT) the side panel with the page header's toggle, whichever way it starts.
+const panelTo = (open) => `(() => { const b = document.querySelector('main .panel-toggle'); if (b && b.getAttribute('aria-expanded') === '${!open}') b.click(); })()`;
+const PANEL_OPEN = panelTo(true);
+const PANEL_SHUT = panelTo(false);
+
 // Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
 // label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
 // key; wait: a selector), `root` limits the audit to it (a modal dialog makes the page behind it inert, so
@@ -131,10 +138,15 @@ for (const label of ["writeup", "report-image", "report-frame", "page", "page-ed
 const OPENED = [
   { from: "project-agent-off", label: "project-agent-off-open", steps: [{ click: ".agent-page summary:has-text('Switch on')" }, { wait: ".agent-page .agent-switch" }] },
   { from: "thread-agent", label: "thread-agent-trace", steps: [{ click: ".agent-turn .trace-toggle" }, { wait: ".agent-turn .trace-step" }] },
-  { from: "runs", label: "switcher-open", steps: [{ click: ".switcher > summary" }, { wait: ".switcher-menu" }], root: ".switcher-menu" },
-  { from: "runs", label: "help-menu-open", only: "1280", steps: [{ click: ".help-menu > summary" }, { wait: ".help-menu [role=menu]" }], root: ".help-menu .popover-panel" },
-  { from: "runs", label: "avatar-menu-open", steps: [{ click: ".user-menu > summary" }, { wait: ".user-menu [role=menu]" }], root: ".user-menu .popover-panel" },
-  { from: "runs", label: "bell-open", steps: [{ click: ".bell > summary" }, { wait: ".bell-menu" }], root: ".bell-menu" },
+  // the shell (spec 14): the sidebar's switcher, account menu and bell, the palette, the side panel, the phone's
+  // Menu sheet and the rail's overlay sidebar (at 1000px: `width` resizes the page for the part)
+  { from: "home", label: "switcher-open", steps: [{ click: ".switcher > summary" }, { wait: ".switcher[open] .switcher-menu" }], root: ".switcher[open] .switcher-menu" },
+  { from: "home", label: "avatar-menu-open", only: "1280", steps: [{ click: ".user-menu > summary" }, { wait: ".user-menu [role=menu]" }], root: ".user-menu .popover-panel" },
+  { from: "home", label: "bell-open", steps: [{ click: ".bell > summary" }, { wait: ".bell[open] .bell-menu" }], root: ".bell[open] .bell-menu" },
+  { from: "home", label: "palette-open", steps: [{ blur: true }, { press: "Control+k" }, { wait: "dialog.palette[open] .palette-row" }], root: "dialog.palette" },
+  { from: "home", label: "panel-open", only: "1280", steps: [{ eval: PANEL_OPEN }, { wait: "aside.side-panel .side-panel-body" }], root: ".side-panel" },
+  { from: "home", label: "menu-sheet-open", only: "390", steps: [{ click: "header.topbar-phone button[aria-label='Menu']" }, { wait: "dialog.menu-sheet[open]" }], root: "dialog.menu-sheet" },
+  { from: "home", label: "sidebar-overlay", only: "1280", steps: [{ eval: PANEL_SHUT }, { width: 1000 }, { click: "nav.app-nav-rail .app-nav-toggle" }, { wait: "nav.app-nav-overlay" }], root: "nav.app-nav-overlay" },
   { from: "runs", label: "runs-filters-sheet", only: "390", steps: [{ click: "main .filter-bar-open" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   {
     from: "run-results",
@@ -151,12 +163,13 @@ const OPENED = [
     from: "transcript-rollback",
     label: "feedback-dialog",
     steps: [
-      { click: ".help-menu > summary", only: "1280" },
-      { click: ".user-menu > summary", only: "390" },
-      { click: "[role=menuitem]:has-text('Send feedback')" },
-      { wait: "dialog[open]" },
+      { click: ".user-menu > summary", only: "1280" },
+      { click: "[role=menuitem]:has-text('Send feedback')", only: "1280" },
+      { click: "header.topbar-phone button[aria-label='Menu']", only: "390" },
+      { click: "dialog.menu-sheet .menu-sheet-item:has-text('Send feedback')", only: "390" },
+      { wait: "dialog[open]:not(.menu-sheet)" },
     ],
-    root: "dialog[open]",
+    root: "dialog[open]:not(.menu-sheet)",
   },
   { from: "transcript-rollback", label: "sample-share-dialog", steps: [{ click: "main .sample-head button:has-text('Share')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   { from: "transcript-rollback", label: "sample-overflow-menu", steps: [{ click: "main .sample-head .overflow-menu > summary" }, { wait: ".overflow-menu-panel [role=menuitem]" }], root: ".overflow-menu-panel" },
@@ -185,7 +198,9 @@ const SHARED_OPENED = [{ label: "shared-sample-notes", only: "390", steps: [{ cl
 // The mock app's pages for the same labels (web/src/mock fixtures), for the command line.
 const MOCK_PAGES = [
   ["projects", "/", "ul.project-grid .project-card"],
-  ["runs", "/p/ma-auto-evals", "table.table tbody tr"],
+  ["home", "/p/ma-auto-evals", "main .home-runs"],
+  ["runs", "/p/ma-auto-evals/runs", "table.table tbody tr"],
+  ["studies", "/p/ma-auto-evals/studies", "main .studies-table, main .studies-card, main .empty-title"],
   ["run-rollback", "/runs/k7q2m4xa", ".grid-table"],
   ["run-swarm", "/runs/s8w4rm2x", ".grid-table .sample-chip"],
   ["run-results", "/runs/l2gr1d4m?tab=results", ".results-table .results-count"],
@@ -276,7 +291,7 @@ const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 const OWNERS = { A: "tokens and kit", B: "shell, lists, run, settings, admin, account", C: "reading" };
 const OWNED = {
   A: ["tokens.css", "base.css", "index.css", "motion.css", "ui/", "pages/dev-kit.css"],
-  B: ["shell.css", ...["home", "runs", "run", "run-compare", "interventions", "search", "inbox", "settings", "admin", "account", "setup", "guide"].map((p) => `pages/${p}.css`)],
+  B: ["shell.css", "palette.css", "side-panel.css", ...["projects", "studies", "home", "runs", "run", "run-compare", "interventions", "search", "inbox", "settings", "admin", "account", "setup", "guide"].map((p) => `pages/${p}.css`)],
   C: [...["sample", "transcript", "diff", "branches", "timeline", "exposure", "highlights", "share", "comments", "judge-audit", "study", "review"].map((p) => `pages/${p}.css`), "vendor/"],
 };
 
@@ -1038,6 +1053,7 @@ async function open(page, part, cfg) {
     if (step.click) await page.locator(`${step.click} >> visible=true`).first().click({ timeout: 5000 }); else if (step.press) await page.keyboard.press(step.press);
     else if (step.blur) await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
     else if (step.eval) await page.evaluate(step.eval);
+    else if (step.width) await page.setViewportSize({ width: step.width, height: page.viewportSize().height });
     else if (step.wait) await page.locator(step.wait).first().waitFor({ timeout: 10000 });
   }
 }
@@ -1060,12 +1076,15 @@ async function auditPages(page, cfg, pages, report) {
       continue;
     }
     for (const part of OPENED.filter((p) => p.from === label && fits(p, cfg))) {
+      const size = page.viewportSize();
       try {
         await load(page, url, selector);
         await open(page, part, cfg);
         report.add(part.label, await audit(page, part.root ?? "body"));
       } catch (err) {
         report.miss(part.label, `(from ${label}) ${err.message.split("\n")[0]}`);
+      } finally {
+        if (part.steps.some((s) => s.width)) await page.setViewportSize(size);
       }
     }
   }

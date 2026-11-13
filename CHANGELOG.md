@@ -213,6 +213,21 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   API: `POST`/`GET /api/runs/{slug}/judge-audits`, `GET /api/judge-audits/{id}`, `.../next`,
   `.../items/{position}` (and its branches' messages and events), `POST .../items/{position}/label`,
   `.../reveal`; MCP tool `get_judge_audit`. Share links reach no audits.
+- **The sidebar, Home, palette and side panel** ([spec 14](docs/specs/14-shell-home-palette.md)): a sidebar
+  replaces the header: the brand, the project switcher (now with Project settings), **Search or ask**, the six
+  places of every project (Home, Studies, Runs, Interventions, Highlights, Agents) with counts, your pinned
+  runs, the **Inbox** row (the bell, opening upward) and the account menu, which takes in the Help menu's
+  items. It folds to a 56px rail on reading pages and from 721 to 1100px (where the toggle opens it over the
+  page); phones get a 48px bar with Search or ask, the bell and **Menu**. A project opens on **Home**
+  (`/p/<project>`): what is new since you were here, the newest study's card (what it tested in the auditor's
+  words, its facts, your answers so far, "Review them blind" or "See the claims", and "Read the write-up" when
+  there is one, with the reports it made beside it) and the five newest runs; the runs list moves to
+  `/p/<project>/runs` (old links with its filters redirect there), and `/p/<project>/studies` lists the
+  project's studies. **⌘K** (Ctrl+K) opens the command palette: go to a place, project, study, run, sample,
+  finding or highlight, run the page's actions, switch the theme, or ask an agent. **⌘J** (Ctrl+J) opens the
+  side panel beside the page, with Threads, Ask and Details (`?panel=` opens it from a link); Home's lists the
+  project's agents. API: `POST /api/projects/{slug}/visit`, `GET /api/projects/{slug}/home`, `.../shell` and
+  `.../find`; the studies list gains `audit_status`, `ended_at`, `ready_at` and `claims_answered`.
 - **Study page and blind review** ([spec 17](docs/specs/17-study-review.md)): a study's page leads with its
   question (from the brief) and its claims grouped by recount outcome (`Doesn't hold on recount`, `Can't be
   recounted`, `Holds on recount`), one claim open with the auditor's verdict, the recount and people's answers
@@ -412,6 +427,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `COSMOS_LIVE=false` and the web app polls every 4 s.
 - `0022_judge_audits` adds the tables `judge_audits`, `judge_audit_items` and `judge_audit_labels` (and the
   enum `judge_audit_label`). Nothing existing changes: no reindex, no backfill, no new variable.
+- Migration 0024 (`project_visits`): when each person last opened a project, for Home's "since you were
+  here". No reindex, no new variable.
 - `0031_study_reveals` adds the `study_reveals` table (no backfill: a member who had answered every claim is
   seen by the rule). Then run `cosmos reindex --run <audit run slug>` for each existing study's audit run (or a
   whole `cosmos reindex`): its claims refresh stores the recounts' runs and the post citations' `branch`, `seq`
