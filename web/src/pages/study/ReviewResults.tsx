@@ -94,7 +94,7 @@ export function ReviewResults({
       {state.error ? (
         <ErrorBox error={state.error} onRetry={state.reload} />
       ) : !state.data ? (
-        <Skeleton variant="rows" rows={4} label="Loading your answers" />
+        <Skeleton variant="rows" rows={Math.max(1, Math.min(done, 8))} label="Loading your answers" className="review-results-skeleton" />
       ) : (
         groups.map((group) => (
           <section key={group.key} className="review-results-group" aria-labelledby={`review-group-${group.key}`}>

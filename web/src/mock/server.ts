@@ -1246,7 +1246,7 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/samples\/(\d+)$/,
     (m) => {
       const detail = fx.mockSample(Number(m[1]))?.detail ?? notFound("sample");
-      return { ...detail, health: sampleHealth(detail, detail.project), score: sampleScore(detail.id) };
+      return { ...detail, health: sampleHealth(detail, detail.project), score: sampleScore(detail.id), tags: tg.namesOn("sample", String(detail.id)) };
     },
   ],
   [

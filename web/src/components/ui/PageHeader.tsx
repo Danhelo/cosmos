@@ -34,7 +34,7 @@ export function Crumbs({ items, className }: { items: Crumb[]; className?: strin
  * after the meta line too, unless the header is `compact`. The `aside` (the side panel's toggle) comes after the
  * actions, apart from them, at the row's end.
  */
-export function PageHeader({ crumbs, title, badges, pin, actions, overflow, aside, meta, live = false, tabs, compact = false, className }: {
+export function PageHeader({ crumbs, title, badges, pin, actions, overflow, aside, meta, metaLoading = false, live = false, tabs, compact = false, className }: {
   crumbs?: Crumb[];
   title: ReactNode;
   /** Inline after the title. */
@@ -49,6 +49,9 @@ export function PageHeader({ crumbs, title, badges, pin, actions, overflow, asid
   aside?: ReactNode;
   /** Items of the meta line, joined with " · ". */
   meta?: ReactNode[];
+  /** The meta line's items are still loading (a list's count): the line is held, empty, so what sits under the
+   * header stays put when they land. */
+  metaLoading?: boolean;
   /** The meta line is a polite status region (a list's result count): a screen reader hears it change as the
    * filters change. It is in the page from the start, so the first count is announced too. */
   live?: boolean;
@@ -67,14 +70,16 @@ export function PageHeader({ crumbs, title, badges, pin, actions, overflow, asid
             {title}
             {badges}
           </h1>
-          {items.length || live ? (
+          {items.length || live || metaLoading ? (
             <p className="page-header-meta small muted" role={live ? "status" : undefined}>
-              {items.map((m, i) => (
-                <Fragment key={i}>
-                  {i ? " · " : null}
-                  {m}
-                </Fragment>
-              ))}
+              {items.length || !metaLoading
+                ? items.map((m, i) => (
+                    <Fragment key={i}>
+                      {i ? " · " : null}
+                      {m}
+                    </Fragment>
+                  ))
+                : "\u00a0"}
             </p>
           ) : null}
           {pin || actions || overflow ? (

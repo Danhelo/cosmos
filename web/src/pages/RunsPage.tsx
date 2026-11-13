@@ -244,13 +244,17 @@ export function RunsPage() {
   const arrive = useArrival(runs.data !== undefined, project);
 
   const prFacets: Facet[] = [{ value: "", label: "All runs" }, ...(prs.data?.items ?? []).map((p) => ({ value: String(p.pr), label: prLabel(p) }))];
+  // while the counts load, each chip holds the width of its figures (the total's for All, one fewer for a level)
+  // so More filters does not wrap onto a second row under the runs when they land
+  const allDigits = String(runs.data?.total ?? 10).length;
+  const held = (digits: number) => (counts.data || counts.error ? undefined : Math.max(1, digits));
   const healthChips = (
     <div className="health-chips chip-list" role="group" aria-label="Health">
-      <FilterChip active={!level} onClick={() => set({ health: undefined })} count={counts.data?.all}>
+      <FilterChip active={!level} onClick={() => set({ health: undefined })} count={counts.data?.all} countHeld={held(allDigits)}>
         All
       </FilterChip>
       {CHIP_LEVELS.map((l) => (
-        <FilterChip key={l} active={level === l} onClick={() => set({ health: level === l ? undefined : l })} count={counts.data?.[l]} className={`health-chip health-chip-${l}`}>
+        <FilterChip key={l} active={level === l} onClick={() => set({ health: level === l ? undefined : l })} count={counts.data?.[l]} countHeld={held(allDigits - 1)} className={`health-chip health-chip-${l}`}>
           <LevelStar level={l} />
           {l}
         </FilterChip>
@@ -411,7 +415,7 @@ export function RunsPage() {
         </aside>
       ) : null}
       <section className="content" aria-label="Runs">
-        <PageHeader title="Runs" live meta={runs.data && !empty ? [filtering ? `${plural(runs.data.total, "run")} match` : plural(runs.data.total, "run")] : undefined} />
+        <PageHeader title="Runs" live meta={runs.data && !empty ? [filtering ? `${plural(runs.data.total, "run")} match` : plural(runs.data.total, "run")] : undefined} metaLoading={!runs.data && !runs.error} />
         {pr === null ? (
           <Callout tone="notice" role="status" className="runs-bad-pr">
             “{filters.pr}” is not a PR number, so it is ignored.{" "}

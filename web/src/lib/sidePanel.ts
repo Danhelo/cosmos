@@ -166,6 +166,8 @@ const CLOSED: State = { open: false, tab: null, full: false, ask: null, target: 
 let entries: Entry[] = [];
 let nextId = 0;
 let fallback: PanelRegistration | null = null;
+// the page's project is known but `/api/me`, which says whether the viewer is in it, is not yet
+let scopePending = false;
 let provided: ProvidedTabs = { threads: false, ask: false };
 let state: State = { ...CLOSED };
 let opener: HTMLElement | null = null;
@@ -199,9 +201,11 @@ export function pageRegistered(): boolean {
   return currentRegistration() !== null && entries.length > 0;
 }
 
-/** The live registration: the newest a page mounted, else the project's default, else none (outside a scope). */
+/** The live registration: the newest a page mounted, else the project's default, else none (outside a scope).
+ * While the scope waits for `/api/me`, a page that loaded its own data counts already, so its panel opens with
+ * its content instead of a frame later (which would shift the page). */
 export function currentRegistration(): PanelRegistration | null {
-  if (!fallback) return null;
+  if (!fallback) return scopePending ? (entries[entries.length - 1]?.reg ?? null) : null;
   return entries[entries.length - 1]?.reg ?? fallback;
 }
 
@@ -238,12 +242,13 @@ function sameRegistration(a: PanelRegistration, b: PanelRegistration): boolean {
 
 /** The registration of a page in a project's scope that registers nothing (kind `other`, the project's
  * context); null outside any project's scope, where the panel is not shown. */
-export function setPanelFallback(project: string | undefined): void {
+export function setPanelFallback(project: string | undefined, pending = false): void {
   const next: PanelRegistration | null = project
     ? { kind: "other", scope: { project }, context: { type: "project", id: project, url: `/p/${project}`, label: "this project" } }
     : null;
-  if (fallback?.context.id === next?.context.id) return;
+  if (fallback?.context.id === next?.context.id && scopePending === pending) return;
   fallback = next;
+  scopePending = pending;
   emit();
 }
 
@@ -387,6 +392,7 @@ function rememberOpener() {
 export function resetPanel(): void {
   entries = [];
   fallback = null;
+  scopePending = false;
   provided = { threads: false, ask: false };
   state = { ...CLOSED };
   opener = null;

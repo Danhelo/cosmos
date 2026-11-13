@@ -492,6 +492,17 @@
   height: var(--h-lg);
   border-radius: var(--r-6);
 }
+/* the search and the bell row: 34px, as .app-search and .bell-row > summary */
+.app-nav-skeleton-search,
+.app-nav-skeleton-bell {
+  padding: 0;
+}
+.app-nav-skeleton-search .skeleton,
+.app-nav-skeleton-bell .skeleton {
+  width: 100%;
+  height: 34px;
+  border-radius: var(--r-6);
+}
 .app-nav-skeleton-places {
   gap: var(--s-2);
 }
@@ -569,8 +580,23 @@
   flex: none;
 }
 .app-nav-rail .app-nav-skeleton-switcher,
+.app-nav-rail .app-nav-skeleton-search,
+.app-nav-rail .app-nav-skeleton-bell,
 .app-nav-rail .app-nav-skeleton-places {
   width: var(--h-touch);
+}
+.app-nav-rail .app-nav-skeleton-switcher,
+.app-nav-rail .app-nav-skeleton-switcher .skeleton,
+.app-nav-rail .app-nav-skeleton-search .skeleton,
+.app-nav-rail .app-nav-skeleton-bell .skeleton {
+  height: var(--h-touch);
+}
+/* the account menu's place in the rail: 40px high, as its button */
+.app-nav-rail .avatar-placeholder {
+  flex: none;
+  width: var(--s-24);
+  height: var(--s-24);
+  margin: var(--s-8) 0;
 }
 .app-nav-rail .app-nav-skeleton-places .skeleton {
   height: var(--h-touch);
@@ -880,6 +906,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* the person's name while /api/me loads: the head keeps its height, so the nav under it stays put */
+.shell-nav-skeleton {
+  flex: 1 1 auto;
+  padding: 0;
 }
 .shell-nav-head .icon {
   color: var(--fg-muted);

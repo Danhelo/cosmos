@@ -92,7 +92,7 @@ function Now({ agent, onChanged }: { agent: ProjectAgent; onChanged: () => void 
   );
 }
 
-function RecentWork({ project, handle, version }: { project: string; handle: string; version: number }) {
+function RecentWork({ project, handle, version, answered }: { project: string; handle: string; version: number; /** It has answered before, so its first page has rows. */ answered: boolean }) {
   const [rows, setRows] = useState<MentionRow[]>();
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<Error>();
@@ -143,7 +143,7 @@ function RecentWork({ project, handle, version }: { project: string; handle: str
         </Button>
       </Callout>
     );
-  } else body = <Skeleton variant="rows" rows={3} label="Loading the mentions" />;
+  } else body = <Skeleton variant="rows" rows={answered ? 3 : 1} label="Loading the mentions" className="agent-work-skeleton" />;
   return <Section title="Recent work">{body}</Section>;
 }
 
@@ -262,7 +262,7 @@ function AgentOf({ project, handle }: { project: string; handle: string }) {
       <div className="agents-layout">
         <div className="agents-main">
           {agent.now ? <Now agent={agent} onChanged={changed} /> : null}
-          <RecentWork project={project} handle={agent.handle} version={version} />
+          <RecentWork project={project} handle={agent.handle} version={version} answered={Boolean(agent.last_answer)} />
           <Section title="Use">
             <Usage agent={agent} />
           </Section>

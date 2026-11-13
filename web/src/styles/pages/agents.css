@@ -329,6 +329,11 @@
   .agent-page .agent-section {
     min-width: 0;
   }
+  /* while the mentions load: three rows the height of a mention's two lines */
+  .agent-work-skeleton .skeleton {
+    height: 43px;
+    border-radius: var(--r-6);
+  }
   .agent-section-title {
     margin: 0 0 var(--s-8);
     font-size: var(--text-14);
@@ -422,6 +427,10 @@
     margin: 0;
   }
   @media (max-width: 720px) {
+    /* a mention's lines wrap on phones */
+    .agent-work-skeleton .skeleton {
+      height: 83px;
+    }
     .agent-choices {
       grid-template-columns: minmax(0, 1fr);
     }

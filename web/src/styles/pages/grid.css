@@ -334,16 +334,27 @@
 
   /* ---------------------------------------------------------------- loading: still dim discs */
 
+  /* under the head row's 24px, rows of the grid's 89px; phones keep three short rows */
   .grid-skeleton {
     display: flex;
     flex-direction: column;
-    gap: var(--s-24);
-    padding: var(--s-16) 0;
+    padding: var(--s-24) 0 0;
   }
   .grid-skeleton-row {
     display: flex;
+    align-items: center;
     gap: var(--s-32);
+    height: 89px;
     padding-left: var(--s-8);
+  }
+  @media (max-width: 720px) {
+    .grid-skeleton {
+      gap: var(--s-24);
+      padding: var(--s-16) 0;
+    }
+    .grid-skeleton-row {
+      height: auto;
+    }
   }
   .grid-skeleton-star {
     width: var(--star-2);

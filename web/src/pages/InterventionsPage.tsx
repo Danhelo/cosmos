@@ -167,6 +167,8 @@ export function InterventionsPage() {
       facets={facetValues(f.key, facets?.[f.key], f.fallback, filters[f.key])}
       value={filters[f.key]}
       onPick={(v) => set({ [f.key]: v })}
+      // the operations come with the counts; the other sections have their values already
+      loading={f.key === "op" && !facets && !audit.error ? 8 : undefined}
       className={i === FACETS.length - 1 ? "saved-searches" : undefined}
       {...(i === FACETS.length - 1 ? { saved: savedFacets.facets, savedValue: saved.current?.id, onPickSaved: savedFacets.open } : {})}
     />
@@ -212,6 +214,7 @@ export function InterventionsPage() {
               </span>
             ) : null,
           ]}
+          metaLoading={!audit.data && !audit.error}
           actions={runnable(search) && !saved.current ? <SaveSearch project={project} query={search} onSaved={saved.reload} note={unsaved.length ? `The search keeps its words, run, cell and facets, not ${unsaved.join(" or ")}.` : undefined} /> : undefined}
         />
         {pr === null ? (

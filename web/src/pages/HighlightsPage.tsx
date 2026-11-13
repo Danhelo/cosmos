@@ -4,7 +4,7 @@ import { api, type Highlight, type HighlightFacets, type ProjectTag } from "../a
 import { DebouncedInput } from "../components/DebouncedInput";
 import { HighlightCard, HighlightDialog, TagChip, useProjectTags } from "../components/Highlights";
 import { Pager } from "../components/Pager";
-import { Async } from "../components/States";
+import { Async, Loading } from "../components/States";
 import { Button, ButtonLink, EmptyDrawing, EmptyState, FacetList, FilterBar, PageHeader, Segmented, useArrival, usePhone, type Facet } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
 import { useAsync, useDismiss, useDocumentTitle, useMe } from "../hooks";
@@ -212,7 +212,7 @@ export function HighlightsPage() {
       ) : null}
       <section className="content" aria-labelledby="board-heading">
         {/* as Runs and Interventions: no crumbs (the switcher names the project), the count on the meta line */}
-        <PageHeader compact live title={<span id="board-heading">Highlights</span>} meta={board.data ? [plural(board.data.total, "highlight")] : undefined} actions={<ExportMenu query={query} total={board.data?.total ?? 0} />} />
+        <PageHeader compact live title={<span id="board-heading">Highlights</span>} meta={board.data ? [plural(board.data.total, "highlight")] : undefined} metaLoading={!board.data && !board.error} actions={<ExportMenu query={query} total={board.data?.total ?? 0} />} />
         {phone ? (
           <>
             <FilterBar label="Filter highlights" query={search} controls={facetsPanel} count={filterCount} onClear={filterCount ? clear : undefined} />
@@ -237,7 +237,10 @@ export function HighlightsPage() {
         <div className={arrive}>
           <Async state={board} rows={8}>
             {(page) =>
-              page.items.length ? (
+              /* grouped by tag, the groups' names, order and descriptions come from the vocabulary: hold the rows until it lands */
+              page.items.length && group === "tag" && tags.data === undefined && !tags.error ? (
+                <Loading rows={8} />
+              ) : page.items.length ? (
                 <>
                   <Groups items={page.items} by={group} vocabulary={vocabulary} onEdit={setEditing} onChanged={changed} />
                   <Pager offset={offset} limit={LIMIT} total={page.total} onChange={(o) => set({ offset: String(o) })} />

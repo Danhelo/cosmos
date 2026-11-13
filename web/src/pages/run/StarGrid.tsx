@@ -343,13 +343,14 @@ function StarCaption({ s, names, generic, epochs, value, tag }: { s: SampleSumma
   );
 }
 
-/** Still dim discs in the grid's place while the run or the project's grid settings load: three rows of five. */
-export function GridSkeleton() {
+/** Still dim discs in the grid's place while the run or the project's grid settings load: a row of five per row
+ * of the grid (three until the run is known), each as tall as the grid's. */
+export function GridSkeleton({ rows = 3 }: { rows?: number }) {
   useEffect(() => routeLoads.begin(), []);
   return (
     <div className="grid-skeleton" role="status" aria-live="polite">
       <span className="sr-only">Loading…</span>
-      {Array.from({ length: 3 }, (_, r) => (
+      {Array.from({ length: rows }, (_, r) => (
         <div key={r} className="grid-skeleton-row" aria-hidden="true">
           {Array.from({ length: 5 }, (_, i) => (
             <span key={i} className="grid-skeleton-star" />

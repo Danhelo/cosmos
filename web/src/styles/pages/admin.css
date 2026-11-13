@@ -218,6 +218,29 @@
 .decided {
   margin-top: var(--s-16);
 }
+/* while the requests load: a card's height per waiting request, then the decided line */
+.request-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+.request-skeleton-cards {
+  flex-direction: column;
+  padding: 0;
+}
+.request-skeleton-cards .skeleton {
+  flex: none;
+  height: 229px;
+  border-radius: var(--r-10);
+}
+.request-skeleton-decided {
+  justify-content: center;
+  height: 26px;
+  padding: 0;
+}
+.request-skeleton-decided .skeleton {
+  width: 160px;
+}
 .decided > summary {
   padding: var(--s-4) 0;
   cursor: pointer;

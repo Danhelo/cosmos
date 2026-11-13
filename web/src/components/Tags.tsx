@@ -9,11 +9,17 @@ import { hasRole, roleIn } from "../lib/projects";
 import { groupByName, removable, TAGS_CHANGED, taggedBy } from "../lib/tags";
 import { errorMessage } from "./Forms";
 import { forgetProjectTags, TagChip, TagInput, useProjectTags } from "./Highlights";
-import { Dialog, Icon, Popover, useToast } from "./ui";
+import { Dialog, Icon, Popover, Skeleton, useToast } from "./ui";
 
 /** Tell every tag view of the page that tags changed (they reload). */
 export function tagsChanged(): void {
   window.dispatchEvent(new Event(TAGS_CHANGED));
+}
+
+/** A chip's still shape while the tags of a target known to carry some load, so the row is there before they
+ * land. */
+export function TagsPlaceholder() {
+  return <Skeleton variant="text" rows={1} label="Loading the tags" className="tags-skeleton" />;
 }
 
 /** The tags `query` lists, reloaded whenever a tag is added or removed anywhere on the page. */

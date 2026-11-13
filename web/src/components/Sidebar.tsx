@@ -223,10 +223,11 @@ export function SidebarToggle({ expand, onToggle, toggleRef }: { expand: boolean
   );
 }
 
-/** A still shape in place of the switcher, or of the places, while `/api/me` or the page's project loads. */
-function SidebarPlaceholder({ part, rail }: { part: "switcher" | "places"; rail: boolean }) {
-  return part === "switcher" ? (
-    <Skeleton variant="text" rows={1} label="Loading the project" className={cx("app-nav-skeleton-switcher", rail && "app-nav-skeleton-rail")} />
+/** A still shape in place of the switcher, the search, the places or the bell, while `/api/me` or the page's
+ * project loads; each takes the height of what replaces it, so nothing below moves when it lands. */
+function SidebarPlaceholder({ part, rail }: { part: "switcher" | "search" | "places" | "bell"; rail: boolean }) {
+  return part === "switcher" || part === "search" || part === "bell" ? (
+    <Skeleton variant="text" rows={1} label={part === "switcher" ? "Loading the project" : "Loading"} className={cx(`app-nav-skeleton-${part}`, rail && "app-nav-skeleton-rail")} />
   ) : (
     <Skeleton variant="rows" rows={6} label="Loading the places" className={cx("app-nav-skeleton-places", rail && "app-nav-skeleton-rail")} />
   );
@@ -268,7 +269,7 @@ export function Sidebar({
           <Brand size={22} word={!rail} />
         </Link>
         {loading ? <SidebarPlaceholder part="switcher" rail={rail} /> : <ProjectSwitcher project={project} variant={rail ? "rail" : "wide"} />}
-        {loading ? null : <SearchOrAsk rail={rail} />}
+        {loading ? <SidebarPlaceholder part="search" rail={rail} /> : <SearchOrAsk rail={rail} />}
       </div>
       {/* the places and the pinned runs scroll when the window is short; the top and the bottom stay */}
       <div className="app-nav-middle">
@@ -282,7 +283,7 @@ export function Sidebar({
         )}
       </div>
       <div className="app-nav-bottom">
-        {me ? <Bell variant={rail ? "rail" : "row"} /> : null}
+        {me ? <Bell variant={rail ? "rail" : "row"} /> : <SidebarPlaceholder part="bell" rail={rail} />}
         <div className="app-nav-foot">
           {me ? <AccountMenu me={me} rail={rail} /> : <span className="avatar-placeholder" aria-hidden="true" />}
           <SidebarToggle expand={expand} onToggle={onToggle} toggleRef={toggleRef} />

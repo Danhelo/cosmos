@@ -9,7 +9,7 @@ import { activityLabel, answeredLine, nowLine, satelliteState, seenLine } from "
 import { projectPath } from "../../lib/projects";
 import { AgentsLive } from "../../pages/agents/AgentsPage";
 import { activityOf } from "../../pages/agents/lines";
-import { Avatar, Satellite } from "../ui";
+import { Avatar, Satellite, Skeleton } from "../ui";
 
 /** The most agents the block lists. */
 export const HOME_AGENTS = 3;
@@ -81,6 +81,12 @@ export function AgentsBlock({ project }: { project: string }) {
               <AgentRow key={agent.handle} project={project} agent={agent} />
             ))}
           </ul>
+        </section>
+      ) : !items && !agents.error ? (
+        // the block's head and its rows, so the threads under it do not move when the agents land
+        <section className="home-agents" aria-label="Agents">
+          <Skeleton variant="text" rows={1} label="Loading the agents" className="home-agents-skeleton-head" />
+          <Skeleton variant="rows" rows={HOME_AGENTS} label="Loading the agents" className="home-agents-skeleton-rows" />
         </section>
       ) : null}
     </>

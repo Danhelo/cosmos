@@ -586,7 +586,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                 <>
                   {ready ? (
                     project.loading && !project.data ? (
-                      <GridSkeleton />
+                      <GridSkeleton rows={Math.min(8, new Set(run.samples.map((s) => s.scenario)).size || 3)} />
                     ) : tag && tagged.error ? (
                       <ErrorBox error={tagged.error} onRetry={tagged.reload} />
                     ) : tag && !tagged.data ? (

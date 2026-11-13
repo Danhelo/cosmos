@@ -51,7 +51,8 @@ export function PanelProvider({ children }: { children: ReactNode }) {
   const { slug: current } = useCurrentProject();
   const known = useSyncExternalStore(subscribeScope, () => knownProject(pathname));
   // shown on pages in a project's scope only: not on the inbox, settings, the guide or /compare
-  const project = shellScope(pathname, me, known, current).project;
+  const scope = shellScope(pathname, me, known, current);
+  const project = scope.project;
   useSyncExternalStore(subscribePanel, panelVersion);
 
   useLayoutEffect(() => {
@@ -63,7 +64,7 @@ export function PanelProvider({ children }: { children: ReactNode }) {
     });
     return () => setPanelNavigator(null);
   }, [navigate]);
-  useLayoutEffect(() => setPanelFallback(project), [project]);
+  useLayoutEffect(() => setPanelFallback(project, scope.pending), [project, scope.pending]);
   useLayoutEffect(() => () => setPanelFallback(undefined), []);
 
   // after the page's own registration (a child's layout effect runs first): a new page, or a page whose kind

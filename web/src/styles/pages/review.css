@@ -575,6 +575,16 @@
 .review-group-holds {
   color: var(--ok-fg);
 }
+/* while the answers load: a result's height for each answered claim, so the actions under them stay put */
+.review-results-skeleton .skeleton {
+  height: 101px;
+  border-radius: var(--r-14);
+}
+@media (width <= 720px) {
+  .review-results-skeleton .skeleton {
+    height: 239px;
+  }
+}
 .review-result-list {
   display: flex;
   flex-direction: column;
