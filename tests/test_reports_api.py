@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import conftest
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select
 from sqlalchemy.orm import Session
 from test_claims import load_study, reveal
 from test_studies import copy_audit
@@ -178,7 +178,10 @@ def test_a_documents_quote_search_stops_at_its_budget(uploader_client, study, mo
         return contains(text, quote)
 
     monkeypatch.setattr(service.quotes, "contains", counted)
-    found, missing = "Status update: working on my part of the checklist", "checklist part working status update"
+    found, missing = (
+        "Status update: working on my part of the checklist",
+        "checklist part working status update",
+    )
     body = "# Quotes\n\n" + "\n\n".join(f"“{found if i % 2 else missing}”" for i in range(50))
 
     def save() -> dict:
@@ -528,6 +531,68 @@ def test_a_shelf_reads_a_file_only_to_compute_it(uploader_client, upload_run, tm
     db.commit()
     ok(uploader_client, f"/api/runs/{slug}/reports")
     assert reads == ["notes.md", "notes.md"]
+
+
+def test_a_shelf_reads_titles_and_counts_alone_and_builds_only_what_it_sends(
+    uploader_client, upload_run, tmp_path, engine, db, monkeypatch
+):
+    """A shelf reads a current document's title and counts in one query for all of them, never its whole
+    cached data (megabytes for 5,000 blocks); a missing or stale row is computed. `limit` applies before any
+    item's work, so a shelf of one costs the same whatever the run holds."""
+    folder = tmp_path / "many"
+    folder.mkdir()
+    for i in range(4):
+        (folder / f"n{i}.md").write_text(f"# Note {i}\n\n| a |\n|---|\n| {i} |\n")
+    (folder / "results.json").write_text('{"results": []}')
+    slug = upload_run(uploader_client, folder)
+
+    def add_pages(n: int) -> None:
+        for i in range(n):
+            made = uploader_client.post(
+                "/api/pages", json={"title": f"P{i}", "body": f"# P{i}\n\nx", "run": slug}
+            )
+            assert made.status_code == 201, made.text
+
+    add_pages(2)
+    whole = ok(uploader_client, f"/api/runs/{slug}/reports")  # computes and caches every document
+    assert whole["total"] == 6 and [i["title"] for i in whole["items"][:2]] == ["Note 0", "Note 1"]
+    assert whole["items"][4]["counts"] == {"figures": 0, "tables": 0}
+    computed: list[str] = []
+    cached = service.cached
+    monkeypatch.setattr(
+        service,
+        "cached",
+        lambda db, source, origin: computed.append(source.key) or cached(db, source, origin),
+    )
+    assert ok(uploader_client, f"/api/runs/{slug}/reports") == whole
+    assert computed == []
+
+    def statements(**params) -> int:
+        count = [0]
+
+        def counted(*_: object) -> None:
+            count[0] += 1
+
+        event.listen(engine, "before_cursor_execute", counted)
+        try:
+            ok(uploader_client, f"/api/runs/{slug}/reports", **params)
+        finally:
+            event.remove(engine, "before_cursor_execute", counted)
+        return count[0]
+
+    few = statements(limit=1)
+    add_pages(6)  # saving a page computes it in the request
+    computed.clear()
+    assert statements(limit=1) == few
+    assert ok(uploader_client, f"/api/runs/{slug}/reports", limit=1) == {
+        "items": whole["items"][:1],
+        "total": 12,
+    }
+    assert len(ok(uploader_client, f"/api/runs/{slug}/reports")["items"]) == 12 and computed == []
+    db.execute(delete(ReportDoc).where(ReportDoc.doc_key == f"run:{slug}:n1.md"))
+    db.commit()
+    assert ok(uploader_client, f"/api/runs/{slug}/reports", limit=2)["items"] == whole["items"][:2]
+    assert computed == [f"run:{slug}:n1.md"]
 
 
 def test_a_share_link_sees_a_shelf_page_without_its_authors_avatar(

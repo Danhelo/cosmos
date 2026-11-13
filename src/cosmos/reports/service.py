@@ -30,6 +30,7 @@ import posixpath
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from typing import Any
 from urllib.parse import quote, unquote
 
@@ -491,7 +492,6 @@ class Facts:
                 out.add((sample, branch, seq))
         return out
 
-
     def _holds(self, row: Any, quote: str) -> bool:
         """Whether the message, or one of its rewritten texts, holds the quote; each text is charged first."""
         texts = [row.content or ""]
@@ -774,7 +774,7 @@ def page_source(db: Session, page: Page) -> Source:
     return Source(
         key=page_key(page),
         text=text,
-        sha256=hashlib.sha256((page.title + page.body).encode()).hexdigest(),
+        sha256=_page_sha(page),
         project_id=page.project_id,
         run=None,
         images=images,
@@ -782,6 +782,10 @@ def page_source(db: Session, page: Page) -> Source:
         study=study,
         page=page,
     )
+
+
+def _page_sha(page: Page) -> str:
+    return hashlib.sha256((page.title + page.body).encode()).hexdigest()
 
 
 def page_doc_data(db: Session, page: Page, origin: str | None) -> dict[str, Any]:
@@ -1126,9 +1130,53 @@ def writeup_label(counts: dict[str, int] | None) -> str:
 
 
 @dataclass
+class _Light:
+    """What a shelf reads of a document's cached data: its title and counts, and what says whether it is
+    current (as `cached` asks)."""
+
+    sha256: str
+    study_version: str
+    v: Any
+    origin: Any
+    title: Any
+    counts: Any
+
+    def fresh(self, sha256: str, version: str, origin: str | None) -> bool:
+        return (
+            self.sha256 == sha256
+            and self.study_version == version
+            and self.v == CACHE_VERSION
+            and self.origin == origin
+        )
+
+
+def _light(db: Session, keys: Sequence[str]) -> dict[str, _Light]:
+    """The title and counts of each document's cached row, in one query for all of them: never the rest of
+    its data (a document of 5,000 blocks caches megabytes)."""
+    if not keys:
+        return {}
+    data = ReportDoc.data
+    rows = db.execute(
+        select(
+            ReportDoc.doc_key,
+            ReportDoc.source_sha256,
+            ReportDoc.study_version,
+            data["v"],
+            data["origin"],
+            data["title"],
+            data["counts"],
+        ).where(ReportDoc.doc_key.in_(keys))
+    ).all()
+    return {key: _Light(*rest) for key, *rest in rows}
+
+
+@dataclass
 class _Item:
     order: tuple[Any, ...]
-    data: dict[str, Any]
+    build: Callable[[dict[str, _Light]], dict[str, Any]]
+    """The item, from the light reads of the shelf's kept items."""
+    key: str | None = None
+    """The document whose title and counts `build` reads, if any."""
 
 
 def _file_items(
@@ -1154,6 +1202,7 @@ def _file_items(
     entries = _figure_entries(run) if auditor else {}
     writeup: dict[str, Any] | None = None
     embeds: dict[str, str] = {}
+    version: list[str] = []
 
     def data_of(path: str, blob: Blob) -> dict[str, Any]:
         """The file's cached data; nothing of a file that is `Refused`, which is listed by its name alone."""
@@ -1162,6 +1211,17 @@ def _file_items(
         except Refused:
             return {}
 
+    def light_of(path: str, blob: Blob, key: str, light: dict[str, _Light]) -> dict[str, Any]:
+        """The file's title from its current cached row, else from `data_of` (a missing or stale row, or a
+        blob to scan again first)."""
+        row = light.get(key)
+        if row is not None and blob.scanned_at is not None:
+            if not version:
+                version.append(study_version(db, study))
+            if row.fresh(blob.sha256, version[0], origin):
+                return {"title": row.title, "counts": row.counts}
+        return data_of(path, blob)
+
     if WRITEUP in files and files[WRITEUP][0] == "markdown":
         writeup = data_of(WRITEUP, files[WRITEUP][1])
         for block in writeup.get("blocks") or []:
@@ -1169,8 +1229,8 @@ def _file_items(
             if block["part"] == "body" and image is not None and image.get("uploaded"):
                 embeds.setdefault(image["path"], block["id"])
     embed_order = list(embeds)
-    items = []
-    for path, (kind, blob) in files.items():
+
+    def build(path: str, kind: str, blob: Blob, key: str, light: dict[str, _Light]) -> dict[str, Any]:
         item: dict[str, Any] = {
             "kind": None,
             "title": None,
@@ -1191,10 +1251,9 @@ def _file_items(
             "threads": None,
             "veiled": veiled,
         }
-        key = doc_key(run, path, study if current else None)
         if kind == "markdown":
             is_writeup = auditor and path == WRITEUP
-            data = writeup if path == WRITEUP and writeup is not None else data_of(path, blob)
+            data = writeup if path == WRITEUP and writeup is not None else light_of(path, blob, key, light)
             item["kind"] = "writeup" if is_writeup else "markdown"
             item["title"] = "Write-up" if is_writeup else (data.get("title") or path)
             if is_writeup:
@@ -1204,7 +1263,6 @@ def _file_items(
                     item["url"] = f"/studies/{study.slug}?tab=writeup"
             else:
                 item["label"] = "by the auditor · text" if auditor else "uploaded · text"
-            order = (0, path != WRITEUP, path)
         elif kind == "image":
             twin = path in entries
             item["kind"] = "image"
@@ -1221,28 +1279,48 @@ def _file_items(
             )
             if current and study is not None and path in embeds:
                 item["url"] = f"/studies/{study.slug}?tab=writeup#b-{embeds[path]}"
-            order = (1, 0, embed_order.index(path), path) if path in embeds else (1, 1, 0, path)
         else:
             item["kind"] = "html"
             item["title"] = posixpath.basename(path)
             item["label"] = "uploaded · page"
             item["scripts"] = project_settings(run.project).reports.scripts
-            order = (2, path != REPORT, path)
         item["size"] = blob.size
         item["file_url"] = reader.file_url(run, path)
         item["threads"] = doc_threads(db, run.project_id, key) if reader.threads else {"open": 0, "total": 0}
         if veiled:
             for name in ("file_url", "size", "counts", "figure", "image", "scripts", "threads"):
                 item[name] = None
-        items.append(_Item(order, item))
+        return item
+
+    items = []
+    for path, (kind, blob) in files.items():
+        key = doc_key(run, path, study if current else None)
+        if kind == "markdown":
+            order: tuple[Any, ...] = (0, path != WRITEUP, path)
+        elif kind == "image":
+            order = (1, 0, embed_order.index(path), path) if path in embeds else (1, 1, 0, path)
+        else:
+            order = (2, path != REPORT, path)
+        light_key = key if kind == "markdown" and path != WRITEUP else None
+        items.append(_Item(order, partial(build, path, kind, blob, key), light_key))
     return items
 
 
 def _page_items(db: Session, pages: Sequence[Page], reader: Reader, origin: str | None) -> list[_Item]:
-    items = []
-    for page in pages:
-        if not reaches_page(db, reader.caller, page):
-            continue
+    versions: dict[int | None, str] = {}
+
+    def counts_of(page: Page, light: dict[str, _Light]) -> Any:
+        """The page's counts from its current cached row, else from `page_doc_data`."""
+        row = light.get(page_key(page))
+        if row is not None:
+            if page.study_id not in versions:
+                study = db.get(Study, page.study_id) if page.study_id is not None else None
+                versions[page.study_id] = study_version(db, study)
+            if row.fresh(_page_sha(page), versions[page.study_id], origin):
+                return row.counts
+        return page_doc_data(db, page, origin).get("counts")
+
+    def build(page: Page, light: dict[str, _Light]) -> dict[str, Any]:
         veiled = veiled_study(db, reader.caller, page=page) is not None
         author = page_author(db, page)
         if reader.shared and "avatar_url" in author:
@@ -1268,10 +1346,15 @@ def _page_items(db: Session, pages: Sequence[Page], reader: Reader, origin: str 
             "veiled": veiled,
         }
         if not veiled:
-            item["counts"] = page_doc_data(db, page, origin).get("counts")
+            item["counts"] = counts_of(page, light)
             item["threads"] = doc_threads(db, page.project_id, page_key(page))
-        items.append(_Item((3, -page.updated_at.timestamp(), -page.id), item))
-    return items
+        return item
+
+    return [
+        _Item((3, -page.updated_at.timestamp(), -page.id), partial(build, page), page_key(page))
+        for page in pages
+        if reaches_page(db, reader.caller, page)
+    ]
 
 
 def _live_pages(db: Session, *, run: Run | None = None, study: Study | None = None) -> list[Page]:
@@ -1279,9 +1362,12 @@ def _live_pages(db: Session, *, run: Run | None = None, study: Study | None = No
     return list(db.scalars(select(Page).where(where, Page.deleted_at.is_(None))))
 
 
-def _shelf(items: list[_Item], limit: int) -> dict[str, Any]:
-    ordered = [i.data for i in sorted(items, key=lambda i: i.order)]
-    return {"items": ordered[:limit], "total": len(ordered)}
+def _shelf(db: Session, items: list[_Item], limit: int) -> dict[str, Any]:
+    """The first `limit` items in order, built only now: one light read for all of them, and no work for an
+    item left out."""
+    kept = sorted(items, key=lambda i: i.order)[:limit]
+    light = _light(db, [i.key for i in kept if i.key is not None])
+    return {"items": [i.build(light) for i in kept], "total": len(items)}
 
 
 def run_shelf(
@@ -1292,7 +1378,7 @@ def run_shelf(
     veiled = veiled_run_file(db, reader.caller, run, WRITEUP)
     items = _file_items(db, store, run, reader, origin, veiled=veiled, study=study, current=current)
     items += _page_items(db, _live_pages(db, run=run), reader, origin)
-    return _shelf(items, limit)
+    return _shelf(db, items, limit)
 
 
 def study_shelf(
@@ -1305,7 +1391,7 @@ def study_shelf(
         veiled = veiled_run_file(db, reader.caller, audit, WRITEUP)
         items = _file_items(db, store, audit, reader, origin, veiled=veiled, study=study, current=True)
     items += _page_items(db, _live_pages(db, study=study), reader, origin)
-    return _shelf(items, limit)
+    return _shelf(db, items, limit)
 
 
 def has_writeup(db: Session, study: Study) -> bool:
