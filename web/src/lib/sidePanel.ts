@@ -5,6 +5,7 @@
 // Storage reads and writes are in try/catch: missing or unreadable means the defaults.
 import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { Message, MessageKind } from "../api";
+import { endReadingForPanelLink, isReading, setReading } from "./reading";
 
 export type PanelTab = "threads" | "ask" | "details";
 export type PanelKind = "home" | "list" | "run" | "sample" | "study" | "writeup" | "other";
@@ -284,6 +285,8 @@ export function panelView() {
 export function openPanel(tab: PanelTab, target?: string, opts?: { ask?: PendingAsk }): void {
   const reg = currentRegistration();
   if (!reg || !availableTabs(reg, provided).length) return;
+  // the panel shows what was asked for: reading mode, which hides it, ends
+  if (isReading()) setReading(false);
   const held = reg.hold !== undefined && reg.hold !== null;
   const drop = held && tab !== "details";
   const marked = !drop && (target !== undefined || opts?.ask !== undefined);
@@ -311,11 +314,12 @@ export function closePanel(): void {
   if (reg) savePanelChoice(reg.kind, false);
 }
 
-/** ⌘J and the page header's toggle: opens the panel on its tab, or closes it. Nothing where no tab is filled. */
+/** ⌘J and the page header's toggle: opens the panel on its tab, or closes it; in reading mode, which hides an
+ * open panel, shows it. Nothing where no tab is filled. */
 export function togglePanel(): void {
   const view = panelView();
   if (!view.available.length) return;
-  if (view.open) closePanel();
+  if (view.open && !isReading()) closePanel();
   else openPanel(view.tab);
 }
 
@@ -360,6 +364,7 @@ export function decidePanel(search: string, width: number): void {
   const reg = currentRegistration();
   const { tab } = readPanelParams(search);
   const open = tab !== undefined || (!!reg && defaultOpen(reg.kind, width, loadPanelChoice(reg.kind), reg.defaultOpen));
+  if (tab !== undefined) endReadingForPanelLink();
   state = { ...CLOSED, open, tab: tab ?? null };
   emit();
 }
@@ -367,6 +372,8 @@ export function decidePanel(search: string, width: number): void {
 /** The URL gained `?panel=` on the same page (a link to a thread): open on that tab. */
 export function followPanelParam(search: string): void {
   const { tab } = readPanelParams(search);
+  // a link to a thread shows it, also when the panel is already open behind reading mode
+  if (tab) endReadingForPanelLink();
   if (!tab || (state.open && state.tab === tab)) return;
   set({ open: true, leaving: false, tab });
 }

@@ -28,6 +28,15 @@
     flex-direction: column;
     gap: var(--s-24);
   }
+  /* reading mode (components/ReadingMode.tsx): the rail leaves and the view is one centred column, the reading
+     width plus its gutters; an HTML report keeps the whole width */
+  .app[data-reading-mode] .report-page:not(.report-page-frame) .report-main {
+    max-width: calc(var(--w-reading) + 2 * var(--s-20));
+    margin-inline: auto;
+  }
+  .app[data-reading-mode] .report-rail {
+    display: none;
+  }
 
   /* a file's name heads its view, small and in mono; a page's title is authored, in the serif */
   .report-head h1 .mono {

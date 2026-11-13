@@ -11,6 +11,7 @@ import { Navigate, useLocation, useParams } from "react-router-dom";
 import { api, ApiError, reportReader, type BlockKind, type PageDoc, type PageGone, type ReportView, type RunDetail } from "../api";
 import { Facts } from "../components/panel/Details";
 import { BlockThread, blockTarget } from "../components/reports/BlockThread";
+import { useRailShowing, useReadingToggle } from "../components/ReadingMode";
 import { FrameReport } from "../components/reports/FrameReport";
 import { ImageReport } from "../components/reports/ImageReport";
 import { ReportsShelf, useReportsShelf, type ShelfSource } from "../components/reports/ReportsShelf";
@@ -18,7 +19,7 @@ import { useBlockSelection, WriteupView } from "../components/reports/WriteupVie
 import { WriteupLoading } from "../components/reports/StudyWriteup";
 import { ErrorBox } from "../components/States";
 import { openThread } from "../components/threads/store";
-import { ButtonLink, EmptyState, OverflowMenu, PageHeader, Skeleton, useArrival, useConfirm, usePhone, useToast, type Crumb, type MenuEntry } from "../components/ui";
+import { ButtonLink, EmptyState, OverflowMenu, PageHeader, Skeleton, useArrival, useConfirm, useToast, type Crumb, type MenuEntry } from "../components/ui";
 import { Veil } from "../components/Veil";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare } from "../hooks";
 import { formatBytes, formatDate } from "../lib/format";
@@ -28,6 +29,7 @@ import { authorName, fileName, fileState, isFilePath, isSlug, reportRoute, shelf
 import { knownProject, notePage, noteParent, noteStudyReport } from "../lib/scope";
 import { usePanel, usePanelState, type DetailsSection, type PanelScope } from "../lib/sidePanel";
 import { breakable } from "../lib/wrap";
+import { isFramePath } from "../lib/reading";
 import { hashBlock, isAppPath } from "../lib/writeup";
 import { NotFound } from "./NotFound";
 import { runCrumbs } from "./RunPage";
@@ -76,13 +78,15 @@ function FileReport() {
       </div>
     );
   }
-  if (state === "loading") return <ReportLoading />;
+  if (state === "loading") return <ReportLoading frame={isFramePath(path)} />;
   return <FileBody key={at} slug={slug} run={state === "runless" ? null : runData!} path={path} view={data!} reload={view.reload} />;
 }
 
-function ReportLoading() {
+/** `frame`: an HTML report's (its view keeps full width in reading mode, so the class is set from the path, before
+ * the view's kind arrives). */
+function ReportLoading({ frame = false }: { frame?: boolean }) {
   return (
-    <div className="page report-page">
+    <div className={frame ? "page report-page report-page-frame" : "page report-page"}>
       <div className="report-layout">
         <div className="report-main">
           <Skeleton variant="text" rows={1} className="report-loading-title" />
@@ -97,10 +101,8 @@ function ReportLoading() {
 function useBlockComments(docKey: string | null) {
   const share = useShare();
   const me = useMe();
-  const phone = usePhone();
-  const panel = usePanelState();
   const canComment = !share && !!me;
-  const railShowing = !phone && !panel.open;
+  const railShowing = useRailShowing();
   const onCommentAway = (id: string) => {
     if (docKey) openThread({ ...blockTarget(docKey, id), compose: true });
   };
@@ -146,6 +148,7 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
   const docKey = view.veiled ? null : view.kind === "markdown" ? view.doc.key : view.kind === "image" ? (study ? `study:${study.slug}:${path}` : `run:${slug}:${path}`) : null;
   const selection = useBlockSelection();
   const { canComment, railShowing, onCommentAway } = useBlockComments(docKey);
+  const readingToggle = useReadingToggle();
   const selectedBlock =
     docKey && selection.selected && !view.veiled
       ? view.kind === "markdown"
@@ -188,12 +191,12 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
   if (view.veiled) {
     body = (
       <>
-        <PageHeader className="report-head" crumbs={crumbs} title={<span className="mono">{breakable(name)}</span>} overflow={overflow} />
+        <PageHeader className="report-head" crumbs={crumbs} title={<span className="mono">{breakable(name)}</span>} overflow={overflow} aside={readingToggle} />
         {veil}
       </>
     );
   } else if (view.kind === "html") {
-    body = <FrameReport run={slug} view={view} crumbs={crumbs} overflow={overflow} settingsHref={run && hasRole(role, "admin") ? projectPath(run.project, "/settings") : undefined} />;
+    body = <FrameReport run={slug} view={view} crumbs={crumbs} overflow={overflow} aside={readingToggle} settingsHref={run && hasRole(role, "admin") ? projectPath(run.project, "/settings") : undefined} />;
   } else if (view.kind === "image") {
     body = (
       <>
@@ -202,6 +205,7 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
           crumbs={crumbs}
           title={<span className="mono">{breakable(name)}</span>}
           overflow={overflow}
+          aside={readingToggle}
         />
         <ImageReport view={view} selection={selection} canComment={canComment} onComment={(id) => (railShowing ? selection.comment(id) : (selection.select(id), onCommentAway(id)))} />
       </>
@@ -209,14 +213,14 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
   } else {
     body = (
       <>
-        <PageHeader className="report-head report-head-doc" crumbs={crumbs} title={view.doc.title ? <span className="serif">{view.doc.title}</span> : <span className="mono">{breakable(name)}</span>} overflow={overflow} />
+        <PageHeader className="report-head report-head-doc" crumbs={crumbs} title={view.doc.title ? <span className="serif">{view.doc.title}</span> : <span className="mono">{breakable(name)}</span>} overflow={overflow} aside={readingToggle} />
         <WriteupView doc={view.doc} selection={selection} canComment={canComment} railShowing={railShowing} onCommentAway={onCommentAway} />
       </>
     );
   }
   const thread = selectedBlock && docKey && (canComment || share) ? <BlockThread key={selectedBlock.id} docKey={docKey} anchor={selectedBlock.id} kind={selectedBlock.kind} compose={selection.compose} /> : null;
   return (
-    <ReportFrame arrival={`${slug}/${path}`} source={source} heading={shelfHeading(study ? "study" : "run")} current={here} canAdd={canAdd} addHref={addHref} thread={thread}>
+    <ReportFrame arrival={`${slug}/${path}`} frame={isFramePath(path)} source={source} heading={shelfHeading(study ? "study" : "run")} current={here} canAdd={canAdd} addHref={addHref} thread={thread}>
       {body}
     </ReportFrame>
   );
@@ -267,6 +271,7 @@ function useOverflow(own: MenuEntry[]): ReactNode {
  * rail follows the view. */
 function ReportFrame({
   arrival,
+  frame = false,
   source,
   heading,
   current,
@@ -276,6 +281,8 @@ function ReportFrame({
   children,
 }: {
   arrival: string;
+  /** An HTML report's view (full width in reading mode). */
+  frame?: boolean;
   source: ShelfSource;
   heading: string;
   current: string;
@@ -293,7 +300,7 @@ function ReportFrame({
   const filesOf = "run" in source ? source.run : shelf?.items.find((i) => i.run !== null)?.run;
   const allHref = filesOf ? `/runs/${encodeURIComponent(filesOf)}?tab=files` : undefined;
   return (
-    <div className="page report-page">
+    <div className={frame ? "page report-page report-page-frame" : "page report-page"}>
       <div className="report-layout">
         <div className={["report-main", arrive].filter(Boolean).join(" ")}>{children}</div>
         {rail ? (
@@ -428,6 +435,7 @@ function PageBody({ page, reload }: { page: PageDoc; reload: () => void }) {
   const doc = page.seen ? page.doc : null;
   const selection = useBlockSelection();
   const { canComment, railShowing, onCommentAway } = useBlockComments(doc?.key ?? null);
+  const readingToggle = useReadingToggle();
   const selectedBlock = doc && selection.selected ? doc.blocks.find((b) => b.id === selection.selected && b.part === "body") : undefined;
   const blockFacts = selectedBlock && doc ? { ...blockTarget(doc.key, selectedBlock.id), label: `${page.title} · ${selectedBlock.kind}` } : null;
   usePanel({
@@ -460,6 +468,7 @@ function PageBody({ page, reload }: { page: PageDoc; reload: () => void }) {
           ) : undefined
         }
         overflow={overflow}
+        aside={readingToggle}
       />
       {veil ?? (doc ? <WriteupView doc={doc} page={page} selection={selection} canComment={canComment} railShowing={railShowing} onCommentAway={onCommentAway} /> : null)}
     </ReportFrame>

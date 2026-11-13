@@ -32,6 +32,13 @@
   grid-column: 2;
   min-width: 0;
 }
+/* reading mode (components/ReadingMode.tsx): the sidebar or the rail leaves, and main takes its column */
+.app[data-reading-mode][data-nav] {
+  --app-nav-w: 0px;
+}
+.app[data-reading-mode] > .app-nav {
+  display: none;
+}
 
 /* ------------------------------------------------------------------ the sidebar */
 

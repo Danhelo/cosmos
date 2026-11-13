@@ -29,6 +29,7 @@ import {
   type PanelTab,
 } from "../lib/sidePanel";
 import { AskTab } from "./ask/AskTab";
+import { useReadingMode } from "./ReadingMode";
 import { Details } from "./panel/Details";
 import { ThreadsTab } from "./threads/ThreadsTab";
 import { Button, COLUMNS_QUERY, Sheet, Tabs, tabId, useMediaQuery, usePhone } from "./ui";
@@ -83,8 +84,10 @@ export function PanelProvider({ children }: { children: ReactNode }) {
 /** The page header's toggle (`PageHeader`'s `aside` slot); not shown where the page fills no tab. */
 export function PanelToggle() {
   const { open, available } = usePanelState();
+  // reading mode hides an open panel: it is not expanded then, and a press shows it
+  const { shown: reading } = useReadingMode();
   if (!available.length) return null;
-  return <Button variant="ghost" icon="panel-right" iconOnly aria-label="Side panel" title="Side panel" aria-expanded={open} className="panel-toggle" onClick={togglePanel} />;
+  return <Button variant="ghost" icon="panel-right" iconOnly aria-label="Side panel" title="Side panel" aria-expanded={open && !reading} className="panel-toggle" onClick={togglePanel} />;
 }
 
 /** A text field that holds text keeps its own Esc (spec 15's composer). */

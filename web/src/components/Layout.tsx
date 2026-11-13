@@ -12,6 +12,7 @@ import { AccountMenu, ThemeToggle } from "./AccountMenu";
 import { FeedbackProvider } from "./Feedback";
 import { Palette, PaletteProvider } from "./Palette";
 import { PhoneBar } from "./PhoneBar";
+import { ReadingKeys, useReadingMode } from "./ReadingMode";
 import { ShortcutsProvider } from "./Shortcuts";
 import { PanelProvider, SidePanel } from "./SidePanel";
 import { Brand, Sidebar, SidebarOverlay, type SidebarScope } from "./Sidebar";
@@ -84,6 +85,7 @@ function AppChrome({ me }: { me: Me | undefined }) {
   const phone = usePhone();
   const wide = useMediaQuery(COLUMNS_QUERY);
   const reading = isReadingPage(pathname);
+  const { shown: readingMode } = useReadingMode();
   const [modes, setModes] = useState<SidebarModes>(loadSidebarModes);
   const [overlay, setOverlay] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -108,7 +110,7 @@ function AppChrome({ me }: { me: Me | undefined }) {
   return (
     <PaletteProvider>
       <PanelProvider>
-        <div className="app" data-nav={mode} data-reading={reading ? "" : undefined}>
+        <div className="app" data-nav={mode} data-reading={reading ? "" : undefined} data-reading-mode={readingMode ? "" : undefined}>
           <SkipLink />
           {mode === "phone" ? (
             <PhoneBar me={me} scope={sidebar} shell={shell} />
@@ -139,7 +141,11 @@ export function Layout() {
     // toasts ("Saved", "Copied", "Token created", deletes) and the shared confirmation behind useConfirm()
     <ToastProvider>
       <FeedbackProvider>
-        <ShortcutsProvider>{layout === "focused" ? <FocusedChrome me={me} /> : layout === "review" ? <ReviewChrome /> : <AppChrome me={me} />}</ShortcutsProvider>
+        <ShortcutsProvider>
+          {/* above the three chromes, so leaving the documents for blind review also ends reading mode */}
+          <ReadingKeys />
+          {layout === "focused" ? <FocusedChrome me={me} /> : layout === "review" ? <ReviewChrome /> : <AppChrome me={me} />}
+        </ShortcutsProvider>
       </FeedbackProvider>
     </ToastProvider>
   );

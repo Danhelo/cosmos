@@ -7,9 +7,10 @@ import { useAsync, useCurrentProject, useMe, useShare } from "../../hooks";
 import { hasRole, roleIn } from "../../lib/projects";
 import { shelfHeading } from "../../lib/reports";
 import { usePanelState } from "../../lib/sidePanel";
+import { useRailShowing } from "../ReadingMode";
 import { ErrorBox } from "../States";
 import { openThread } from "../threads/store";
-import { cx, Skeleton, useArrival, usePhone } from "../ui";
+import { cx, Skeleton, useArrival } from "../ui";
 import { BlockThread, blockTarget } from "./BlockThread";
 import { ReportsShelf, useReportsShelf } from "./ReportsShelf";
 import { useBlockSelection, WriteupView } from "./WriteupView";
@@ -34,7 +35,6 @@ function Shown({ slug }: { slug: string }) {
   const token = share?.token ?? null;
   const me = useMe();
   const project = useCurrentProject().slug;
-  const phone = usePhone();
   const panel = usePanelState();
   const doc = useAsync<ReportDoc | null>(
     () =>
@@ -54,7 +54,7 @@ function Shown({ slug }: { slug: string }) {
   const canComment = !share && !!me;
   const canAdd = !share && hasRole(roleIn(me, project), "uploader");
   const addHref = `/pages/new?study=${encodeURIComponent(slug)}`;
-  const railShowing = !phone && !panel.open;
+  const railShowing = useRailShowing();
 
   if (doc.error) return <ErrorBox error={doc.error} onRetry={doc.reload} />;
   if (doc.data === undefined) {

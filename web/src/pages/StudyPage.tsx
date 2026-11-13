@@ -7,6 +7,7 @@ import { Navigate, useParams, useSearchParams } from "react-router-dom";
 import { ApiError, api, type Claim, type ClaimAccuracy, type JudgeAuditResults, type StudyDetail, type StudyLaunch } from "../api";
 import { Facts } from "../components/panel/Details";
 import { ScopedLink as Link } from "../components/ScopedLink";
+import { useReadingToggle } from "../components/ReadingMode";
 import { PanelToggle } from "../components/SidePanel";
 import { ErrorBox } from "../components/States";
 import { ToolCallLinks } from "../components/toolCallLinks";
@@ -479,6 +480,7 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
     defaultOpen: false,
   });
 
+  const readingToggle = useReadingToggle();
   if (startBlind) return <Navigate to={reviewPath} replace />;
 
   const question = study.question;
@@ -535,7 +537,14 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
           ) : undefined
         }
         overflow={overflow.length ? <OverflowMenu items={overflow} label="More study actions" /> : undefined}
-        aside={share ? undefined : <PanelToggle />}
+        aside={
+          readingToggle || !share ? (
+            <>
+              {readingToggle}
+              {share ? null : <PanelToggle />}
+            </>
+          ) : undefined
+        }
         meta={meta}
       />
       <Tabs items={items} value={tab} onChange={setTab} label="Study" panelId={panelId} className="study-tabs" />

@@ -182,7 +182,7 @@ describe("the Write-up shortcuts", () => {
     expect(shortcutPage("/studies/st4dy7ab", "?tab=claims")).toBeNull();
     expect(shortcutPage("/runs/k7q2m4xa")).toBe("run");
     const rows = shownShortcuts("writeup", false).filter((s) => s.group === "Write-up");
-    expect(rows.map((s) => s.keys.join(" "))).toEqual(["j k", "c"]);
+    expect(rows.map((s) => s.keys.join(" "))).toEqual(["j k", "c", "f", "Esc"]);
     expect(shownShortcuts("run", false).some((s) => s.group === "Write-up")).toBe(false);
   });
 });
