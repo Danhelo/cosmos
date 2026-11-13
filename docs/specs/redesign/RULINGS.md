@@ -173,3 +173,50 @@ record a reveal for their own reasons.
   in dark (`styles/pages/stars.css`, docs/ui.md). Spec 18 §2.1's table says so.
 - The facet rails of the Runs, Interventions, Search and Highlights pages are `var(--w-nav)` (216px, the
   sidebar's width), not 220px, so every page title shares one left edge. Spec 18 §2.3 and §2.4 say so.
+
+## Sixth round: conclusions show by default (the owner's decision, 2026-11-13)
+
+The owner chose it on the pull request's open question: a study's conclusions show at once, and blind review
+is a choice per study, as before the redesign. This round replaces "The veil (human first)" above and every
+spec line that says a study is veiled until seen. The veil stays, as what a person reviewing blind is kept
+from, so the one component, the one server rule, the 409 shape and every place that asks the rule stay.
+
+- **The rule.** A study's conclusions show to a member unless that member is reviewing it blind. A member is
+  reviewing a study blind from the moment they start blind review of it until they have answered every claim
+  or pressed a reveal. Nothing is hidden from a member who never started.
+- **Stored.** A new table `study_blinds` (`study_id`, `user_id`, `started_at`; primary key both; both foreign
+  keys `ON DELETE CASCADE`; an index on `user_id`), model `StudyBlind`, records the start. It is added to
+  migration `0031` (not on `main` yet, never deployed), whose docstring names both tables; no `0032`.
+  `study_reveals` keeps its meaning and its `via` values.
+- **`has_seen(db, user_id, study)`** keeps its name, argument order and callers. It is true when `user_id` is
+  `None`; true when the member has no `study_blinds` row for the study; otherwise the rule of 17 §4.1 as built
+  (a reveal row, every claim answered, or no claims with the claims read). `seen_studies`, `veiled_idx`,
+  `veiled_file` and `note_seen` follow from it and stay in step. `seen` on every API shape keeps its name and
+  now reads "the conclusions show to you".
+- **Starting.** `POST /api/studies/{slug}/blind`: the same callers as `POST …/reveal` (a member's session or
+  full token; the answers for an agent token, an upload token and a share link are the ones `…/reveal` gives).
+  It inserts the member's `study_blinds` row if there is none (`ON CONFLICT DO NOTHING`) and answers
+  `200 {seen, blind}`. It writes nothing when the member has a reveal row for the study, has answered every
+  claim, or the study has no claims. A member cannot start again after a reveal.
+- **`blind`** is sent beside `seen` wherever `seen` is sent: `"none"` (never started: everything shows),
+  `"open"` (started and not seen: the veil holds), `"closed"` (started and seen).
+- **`POST …/reveal`** with `blind: "none"` writes nothing and answers 200 with its usual shape.
+- **Answers.** Unchanged in words: an answer is blind when the client says so, `has_seen` was false when the
+  request arrived and it is the member's first answer to the claim. Since `has_seen` is false only while blind
+  review is open, an answer given from the study page without starting is never blind.
+- **Web.** With `blind: "none"` every page shows what it showed after seen: the Claims tab of 17 §2.2, the
+  write-up, the reports, the findings, threads and Ask. The study header keeps `Review blind` and Home keeps
+  both doors in the same order, `Review them blind` first; `Read the write-up` opens the write-up, shown.
+  Every control that leads to blind review (Home's door, the study header, the palette's command, the unanswered
+  rows' links) calls `api.startBlind(slug)` and then opens `/studies/:slug/review`; the review page calls it
+  itself when opened directly with `blind: "none"` and a claim still unanswered. While `blind` is `"open"` the
+  veil shows exactly where and as 17 §2.3 says, with the same labels; its link reads `Continue blind review`
+  in place of `Review them blind first`. Home's first door reads `See the claims` when `blind` is `"closed"` or
+  the member has answered every claim. The side panel's `hold` applies only while `blind` is `"open"`.
+- **Blind review itself** does not change: one claim at a time, agents kept out, no reveal table after an
+  answer, citations that do not link out.
+- **Outside the veil**, as before: share links, MCP tools, agent tokens.
+- **Mock.** The fixture study opens shown (`blind: "none"`). `?mock_blind=1` opens it with blind review open
+  (the veil); `?mock_seen=1` opens it with blind review closed.
+- **Principle 4** of the brief reads: a person's independent judgement is offered first. Home's first door is
+  blind review, and a person reviewing blind sees no conclusion and no agent until they are done.
