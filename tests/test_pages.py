@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
-from conftest import bearer
+from conftest import bearer, start_blind
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 from sqlalchemy.orm import Session
@@ -143,8 +143,17 @@ def test_a_heading_has_a_bounded_length(team: Team):
 
 
 def test_a_page_on_a_study_is_veiled_until_seen(team: Team, db: Session):
+    shown = create(team.uli, study=team.study, body="# Shown")  # never started blind review: whole
+    assert (shown["seen"], shown["blind"], shown["can_edit"]) == (True, "none", True) and shown["doc"]
+    start_blind(team.uli, team.study)
+    start_blind(team.vera, team.study)
     made = create(team.uli, study=team.study, body="# Verdict\n\nIt holds.")
-    assert made["seen"] is False and made["doc"] is None and made["can_edit"] is False
+    assert (
+        made["seen"] is False
+        and made["blind"] == "open"
+        and made["doc"] is None
+        and made["can_edit"] is False
+    )
     path = f"/api/pages/{made['id']}"
     veiled = team.uli.patch(path, json={"body": "changed"})
     assert veiled.status_code == 409

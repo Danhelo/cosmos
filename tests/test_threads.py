@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from conftest import _truncate, bearer, dev_login, upload
+from conftest import _truncate, bearer, dev_login, start_blind, upload
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, text, update
 from sqlalchemy.orm import Session
@@ -422,13 +422,15 @@ def test_block_threads_list_by_their_document_and_carry_their_anchor(world: Worl
 def test_study_bound_threads_are_veiled_until_seen(world: World):
     st = world.study
     reveal(world.uli, st)
+    start_blind(world.vera, st)
+    start_blind(world.otto, st)
     post(world.uli, "study", st, "the study")
     post(world.uli, "claim", f"{st}:1", "claim one")
     post(world.uli, "claim", f"{st}:2", "claim two")
     every = [("study", st), ("claim", f"{st}:1"), ("claim", f"{st}:2")]
     assert keys(listed(world.uli, study=st)) == every
 
-    # vera has seen nothing: no scope lists them, and each is 404 by target
+    # vera reviews it blind and has seen nothing: no scope lists them, and each is 404 by target
     assert listed(world.vera, study=st)["items"] == []
     assert listed(world.vera, project="default")["items"] == []
     assert world.vera.get("/api/comments", params={"study": st}).json()["items"] == []
@@ -485,6 +487,7 @@ def test_the_thread_of_a_claim_a_newer_audit_dropped_stays_veiled(world: World):
         db.commit()
     assert keys(listed(world.uli, study=st)) == [("claim", f"{st}:9")]
 
+    start_blind(world.vera, st)
     answer(world.vera, st, 1)  # vera has not seen the study, whatever she answered
     for scope in ({"study": st}, {"project": "default"}):
         found = listed(world.vera, **scope)
@@ -510,7 +513,9 @@ def test_a_comment_in_a_veiled_thread_cannot_be_changed_or_told_apart_from_none(
             json={"target_type": "run", "target_id": world.run, "body": "x", "parent_id": parent_id},
         )
 
-    # pam (an admin) and vera have not seen the study: the comment is as one that does not exist
+    # pam (an admin) and vera review the study blind: the comment is as one that does not exist
+    start_blind(world.pam, st)
+    start_blind(world.vera, st)
     for client in (world.pam, world.vera):
         for response in (client.patch(path, json={"body": "changed"}), client.delete(path)):
             assert response.status_code == 404, response.text
@@ -572,6 +577,7 @@ def test_an_agent_answers_in_a_study_bound_thread_its_owner_has_not_seen(world: 
 def test_mentions_in_study_threads_carry_text_only_once_seen(world: World):
     st = world.study
     reveal(world.uli, st)
+    start_blind(world.vera, st)
     post(world.uli, "study", st, "@vera what do you make of this?")
     (veiled,) = notes(world, "vera")
     assert veiled.kind == "mention" and "body" not in veiled.payload
@@ -590,6 +596,7 @@ def test_mentions_in_study_threads_carry_text_only_once_seen(world: World):
 
 def test_a_reply_in_a_veiled_thread_carries_no_excerpt(world: World):
     st = world.study
+    start_blind(world.otto, st)
     answer(world.otto, st, 2)  # otto sees claim 2's thread, not the study
     reveal(world.uli, st)
     post(world.otto, "claim", f"{st}:2", "my view")

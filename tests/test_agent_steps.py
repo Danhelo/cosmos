@@ -16,7 +16,7 @@ from typing import Any
 import anyio
 import httpx
 import pytest
-from conftest import bearer, project_id, upload
+from conftest import bearer, project_id, start_blind, upload
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mcp import ClientSession
@@ -504,6 +504,7 @@ def test_a_veiled_thread_is_redacted_in_now_and_mention_rows(team: Team):
     study = add_study(team.db, "drift")
     add_audit(team.db, study, claims=2)
     _, token = team.make_agent("runner")
+    start_blind(team.vera, study.slug)
     assert team.uli.post(f"/api/studies/{study.slug}/reveal").status_code == 200
     mention_id = team.comment(team.uli, "@runner is the study right?", ("study", study.slug))[
         "mention_states"
@@ -547,6 +548,7 @@ def test_mention_rows_keep_the_agents_words_on_a_veiled_thread(team: Team):
     study = add_study(team.db, "drift")
     add_audit(team.db, study, claims=2)
     _, token = team.make_agent("runner")
+    start_blind(team.vera, study.slug)
     assert team.uli.post(f"/api/studies/{study.slug}/reveal").status_code == 200
     mention_id = team.comment(team.uli, "@runner does claim 2 hold?", ("study", study.slug))[
         "mention_states"

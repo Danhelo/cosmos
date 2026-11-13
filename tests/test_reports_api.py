@@ -41,8 +41,9 @@ def every_suffix(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def study(uploader_client, upload_run, engine, settings, tmp_path) -> tuple[str, str]:
-    """The study's slug and its audit run's slug, the study seen by the uploader."""
+    """The study's slug and its audit run's slug, the study seen by the uploader after blind review began."""
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    conftest.start_blind(uploader_client, slug)
     reveal(uploader_client, slug)
     return slug, uploader_client.get(f"/api/studies/{slug}").json()["audit"]["slug"]
 
@@ -226,6 +227,7 @@ def test_report_views_of_each_kind(uploader_client, study):
         "slug": slug,
         "name": markdown["study"]["name"],
         "seen": True,
+        "blind": "closed",
         "url": f"/studies/{slug}?tab=writeup",
     }
     assert markdown["doc"]["key"] == f"study:{slug}:{WRITEUP}"

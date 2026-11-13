@@ -11,6 +11,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from conftest import start_blind
 from sqlalchemy import func, select
 from test_studies import EXP1, EXP2, copy_audit, parse_all
 
@@ -180,6 +181,7 @@ def test_an_answer_stays_with_its_claim_only_while_the_claim_reads_the_same(
     upload_run(uploader_client, audit_copy(tmp_path, "a", exp2, name_as="s", brief="b", claims=6))
     parse_all(engine, settings)
     study = db.scalar(select(Study))
+    start_blind(viewer_client, study.slug)
     for idx in (1, 3):
         answered = viewer_client.post(
             f"/api/studies/{study.slug}/claims/{idx}/reviews", json={"judgement": "supported", "blind": True}

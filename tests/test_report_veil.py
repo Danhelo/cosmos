@@ -1,7 +1,8 @@
-"""The veil on report reads (spec 16 §4.3, spec 17 §4.1): for a member who has not seen the study, the write-up
+"""The veil on report reads (spec 16 §4.3, spec 17 §4.1): for a member reviewing the study blind, the write-up
 answers 409, a report view of any of its audit runs' files is `{kind, study, veiled: true}`, `?raw=1` answers
 409, and shelf items carry kind, title, label and author only. Experiment runs and their pages are not veiled,
-a share link never is, and everything is whole after the reveal.
+a share link never is, and everything is whole after the reveal (and for a member who never started blind
+review: test_study_blind.py).
 
 Fixture: tests/fixtures/l2-audit through `test_claims.load_study`, read by vera (a viewer).
 """
@@ -59,6 +60,7 @@ def get(client, url: str, status: int = 200, **params):
 
 def test_a_member_who_has_not_seen_the_study(viewer_client, study):
     slug, current, earlier = study["slug"], study["current"], study["earlier"]
+    conftest.start_blind(viewer_client, slug)
     assert get(viewer_client, f"/api/studies/{slug}/writeup", 409) == VEILED
     for run in (current, earlier):
         for path, kind in ((WRITEUP, "markdown"), (FIGURE, "image"), ("report.html", "html")):

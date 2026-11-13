@@ -1,8 +1,10 @@
 """The veil on a study's audit run files (spec 17 §4.1, §4.2): the run page lists every file and
-marks the result files `veiled`; the files endpoint answers 409 for them until the member has seen the study,
+marks the result files `veiled`; the files endpoint answers 409 for them while the member reviews the study
+blind,
 while the raw record (`.eval` logs, `manifest.json`, the brief, launches, proposed, ledger and decisions) stays
 open. The audit run's findings and its claims' row warnings wait for the reveal too. Share links are never
-veiled.
+veiled. Each member here starts blind review first (`conftest.start_blind`: `study_of` starts it for uli);
+test_study_blind.py covers a member who never starts.
 
 Fixture: tests/fixtures/l2-audit through `test_claims.load_study`, its audit run given a write-up, a figure,
 an HTML report, findings and a claim row warning that quotes a verdict.
@@ -51,8 +53,9 @@ def audit_folder(tmp_path: Path) -> Path:
 
 
 def study_of(uploader_client, upload_run, engine, settings, tmp_path) -> tuple[str, str]:
-    """The study's slug and its audit run's slug."""
+    """The study's slug and its audit run's slug, with uli's blind review of the study started."""
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path, audit=audit_folder(tmp_path))
+    conftest.start_blind(uploader_client, slug)
     return slug, uploader_client.get(f"/api/studies/{slug}").json()["audit"]["slug"]
 
 
@@ -82,6 +85,7 @@ def test_a_fresh_viewer_sees_the_names_and_the_raw_record_only(
 ):
     slug, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
     vera = new_client("vera", role="viewer")
+    conftest.start_blind(vera, slug)
     files = files_of(vera, audit)
     assert set(RESULT_FILES) | set(OPEN_FILES) <= set(files)
     for path in RESULT_FILES:
@@ -145,6 +149,8 @@ def test_an_audit_run_not_parsed_yet_is_veiled_by_the_study_it_names(
     study a member has not seen keeps its result files from them while it waits in the queue."""
     slug, _ = study_of(uploader_client, upload_run, engine, settings, tmp_path)
     vera, sam = new_client("vera", role="viewer"), new_client("sam", role="viewer")
+    conftest.start_blind(vera, slug)
+    conftest.start_blind(sam, slug)
     assert sam.post(f"/api/studies/{slug}/reveal").status_code == 200
     again = tmp_path / "again"
     again.mkdir()
@@ -177,31 +183,24 @@ def test_an_audit_run_not_parsed_yet_is_veiled_by_the_study_it_names(
 def test_an_audit_run_that_arrives_first_is_veiled_while_it_waits(
     uploader_client, upload_run, engine, settings, db, tmp_path, new_client
 ):
-    """Runs arrive in any order: the audit run can be the first of its study, and then there is no study to
-    have seen until it is parsed."""
+    """Runs arrive in any order: the audit run can be the first of its study, and then there is no study whose
+    blind review anyone has started, so nothing is held until it is parsed and a member starts."""
     vera = new_client("vera", role="viewer")
     audit = upload_run(uploader_client, audit_folder(tmp_path))
     assert db.scalar(select(Study.id)) is None
-    for status in ("uploading", "queued", "parsing"):
+    for status in ("uploading", "queued", "parsing", "failed"):
         db.execute(update(Run).where(Run.slug == audit).values(status=status))
         db.commit()
-        assert files_of(vera, audit)["writeup.md"]["veiled"] is True, status
-        assert_veiled(vera, audit, "writeup.md")
-        assert_veiled(vera, audit, "study/claims.json")
+        assert files_of(vera, audit)["writeup.md"]["veiled"] is False, status
+        assert_open(vera, audit, "writeup.md")
         assert_open(vera, audit, "manifest.json")
-    frame = vera.get(f"/api/runs/{audit}/frame", params={"path": "report.html"})
-    assert frame.status_code == 409 and frame.json() == VEILED
-
-    # a parse that failed leaves no study to see: the files of the failed run are not held for ever
-    db.execute(update(Run).where(Run.slug == audit).values(status="failed"))
-    db.commit()
-    assert files_of(vera, audit)["writeup.md"]["veiled"] is False
-    assert_open(vera, audit, "writeup.md")
 
     db.execute(update(Run).where(Run.slug == audit).values(status="queued"))
     db.commit()
     parse_all(engine, settings)
     slug = uploader_client.get("/api/projects/default/studies").json()["items"][0]["slug"]
+    assert_open(vera, audit, "writeup.md")
+    conftest.start_blind(vera, slug)
     assert_veiled(vera, audit, "writeup.md")
     assert vera.post(f"/api/studies/{slug}/reveal").status_code == 200
     assert_open(vera, audit, "writeup.md")
@@ -314,6 +313,7 @@ def test_a_page_on_the_study_is_veiled_until_seen(
     does not."""
     slug, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
     vera = new_client("vera", role="viewer")
+    conftest.start_blind(vera, slug)
     user = db.scalar(select(User).where(User.login == "vera"))
     study = db.scalar(select(Study).where(Study.slug == slug))
     run = db.scalar(select(Run).where(Run.slug == audit))
@@ -350,6 +350,7 @@ def test_every_count_and_level_leaves_out_the_held_back_warnings(
     db.execute(update(Run).where(Run.id == run.id).values(summary=summary, health=health, pinned=True))
     db.commit()
     vera = new_client("vera", role="viewer")
+    conftest.start_blind(vera, slug)
 
     def seen_by(client, prefix: str = "/api") -> list[tuple]:
         detail = client.get(f"{prefix}/runs/{audit}").json()
@@ -429,6 +430,7 @@ def test_claim_row_warnings_past_the_kept_warnings_are_held_back_too(
     held = [f"study/claims.json: claim {n}: verdict 'x' is not one cosmos knows" for n in range(250)]
     only_claim_warnings(db, audit, held, held[:200])
     vera = new_client("vera", role="viewer")
+    conftest.start_blind(vera, slug)
 
     def seen_by() -> tuple:
         detail = vera.get(f"/api/runs/{audit}").json()
@@ -463,6 +465,7 @@ def test_the_severity_map_does_not_tell_of_held_back_warnings(
     held = ["study/claims.json: claim 2: verdict 'overturned' is not one cosmos knows; read as unchecked"]
     only_claim_warnings(db, audit, held, held)
     vera = new_client("vera", role="viewer")
+    conftest.start_blind(vera, slug)
 
     def health() -> dict:
         return vera.get(f"/api/runs/{audit}").json()["health"]
@@ -498,6 +501,7 @@ def test_a_documents_run_reference_carries_the_level_the_reader_reads(
     assert made.status_code == 201, made.text
     page = made.json()["id"]
     vera = new_client("vera", role="viewer")
+    conftest.start_blind(vera, slug)
 
     def level(client) -> str:
         ref = client.get(f"/api/pages/{page}").json()["doc"]["refs"][f"run:{audit}"]

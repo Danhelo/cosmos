@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from conftest import begin_blind
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -209,6 +210,7 @@ def test_a_ready_study(viewer_client, db, make_user):
         claims=3,
     )
     answer(db, make_user("tess", role="viewer"), study, 1, 2, 3)  # a teammate's answers count for no one else
+    begin_blind(db, vera.id, study.id)
     answer(db, vera, study, 1, 3)
     card = get_home(viewer_client)["study"]
     assert card["slug"] == study.slug and card["name"] == "a study" and card["experiment_count"] == 1
@@ -222,10 +224,11 @@ def test_a_ready_study(viewer_client, db, make_user):
     assert [t["id"] for t in card["tested"]] == ["C0", "V1", "V5", "V6"] and card["more"] == 1
     assert card["tested"][1]["text"] == "x" * 600
     assert card["claims"] == {"total": 3, "answered_by_you": 2} and card["marks"] == [True, False, True]
-    assert card["seen"] is False and card["has_writeup"] is False and card["new"] is False
+    assert card["seen"] is False and card["blind"] == "open"
+    assert card["has_writeup"] is False and card["new"] is False
     answer(db, vera, study, 2)
     card = get_home(viewer_client)["study"]
-    assert card["seen"] is True and card["marks"] == [True, True, True]
+    assert card["seen"] is True and card["blind"] == "closed" and card["marks"] == [True, True, True]
 
 
 @pytest.mark.parametrize(
@@ -256,7 +259,11 @@ def test_a_study_whose_audit_is_not_uploaded(viewer_client, db):
     assert card["audit"] is None and card["ended_at"] is None and card["ready_at"] is None
     assert card["tested"] == [] and card["more"] == 0 and card["launches"] == {"total": 0, "rejected": 0}
     assert card["auditor_calls"] is None and card["claims"] == {"total": 0, "answered_by_you": 0}
-    assert card["marks"] == [] and card["seen"] is False and card["experiment_count"] == 1
+    assert card["marks"] == [] and card["seen"] is True and card["blind"] == "none"
+    assert card["experiment_count"] == 1
+    begin_blind(db, user_of(db, "vera").id, study.id)
+    card = get_home(viewer_client)["study"]
+    assert card["seen"] is False and card["blind"] == "open"
 
 
 def test_a_study_whose_audit_is_parsing(viewer_client, db):

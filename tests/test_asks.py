@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
+from conftest import start_blind
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mcp import ClientSession
@@ -556,6 +557,7 @@ def test_asks_about_a_study_wait_until_it_is_seen(team: Team):
     runner(team)
     study = add_study(team.db, "drift")
     add_audit(team.db, study, claims=2)
+    start_blind(team.vera, study.slug)
     contexts = (("study", study.slug), ("claim", f"{study.slug}:1"))
     for kind, value in contexts:
         response = ask(team, context_type=kind, context_id=value, context_url=f"/studies/{study.slug}")
@@ -607,9 +609,10 @@ def test_an_ask_about_a_block(team: Team):
     for bad in (f"page:{page_id}#paragraph-zzzzzzzz", f"page:{page_id + 1000}#{blocks[1]}"):
         refused = ask(team, context_type="block", context_id=bad, context_url="/")
         assert refused.status_code in (404, 422), (bad, refused.text)
-    # a block of a study's page: the asker who has not seen the study hears it is veiled
+    # a block of a study's page: the asker reviewing the study blind hears it is veiled
     study = add_study(team.db, "drift")
     add_audit(team.db, study, claims=1)
+    start_blind(team.vera, study.slug)
     assert team.uli.post(f"/api/studies/{study.slug}/reveal").status_code == 200
     study_page, study_blocks = page_blocks(team, study=study.slug)
     on_study = {"context_type": "block", "context_id": f"page:{study_page}#{study_blocks[1]}"}

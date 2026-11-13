@@ -21,7 +21,17 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos.ingest.study import EXPERIMENT, study_ref
-from cosmos.models import Claim, ClaimReview, JudgeAudit, ResultCheck, Run, Sample, Study, StudyReveal
+from cosmos.models import (
+    Claim,
+    ClaimReview,
+    JudgeAudit,
+    ResultCheck,
+    Run,
+    Sample,
+    Study,
+    StudyBlind,
+    StudyReveal,
+)
 
 SECTIONS = ("claims", "ledger", "brief", "decisions", "proposed", "launches", "review")
 REVEAL_VIA = ("answered", "chose", "no_claims")
@@ -34,9 +44,7 @@ OPEN_FILES = (
     "study/ledger.json",
     "study/decisions.json",
 )
-"""The audit run's raw record, open before a member has seen the study (with every `.eval` log)."""
-UNPARSED = ("uploading", "queued", "parsing")
-"""A run in one of these has never been parsed, so it has joined no study yet (`link_study`)."""
+"""The audit run's raw record, open while a member reviews the study blind (with every `.eval` log)."""
 QUESTION_CHARS = 300
 
 
@@ -247,11 +255,24 @@ def reveal_of(db: Session, user_id: int | None, study: Study) -> StudyReveal | N
     return db.get(StudyReveal, (study.id, user_id))
 
 
+def blind_of(db: Session, user_id: int | None, study: Study) -> StudyBlind | None:
+    if user_id is None:
+        return None
+    return db.get(StudyBlind, (study.id, user_id))
+
+
 def has_seen(db: Session, user_id: int | None, study: Study) -> bool:
-    """Whether the member has seen the study's conclusions: a reveal was recorded (whatever its `via`), every
-    claim is answered by them, or the study has no claims and its claims were read from a ready audit run.
-    True when user_id is None (a share link, a caller with no user)."""
-    if user_id is None or reveal_of(db, user_id, study) is not None:
+    """Whether the study's conclusions show to the member: true unless they are reviewing it blind. True when
+    user_id is None (a share link, a caller with no user) and when the member never started blind review (no
+    study_blinds row). After a start: a reveal was recorded (whatever its `via`), every claim is answered by
+    them, or the study has no claims and its claims were read from a ready audit run."""
+    if user_id is None or blind_of(db, user_id, study) is None:
+        return True
+    return _seen_since_start(db, user_id, study)
+
+
+def _seen_since_start(db: Session, user_id: int, study: Study) -> bool:
+    if reveal_of(db, user_id, study) is not None:
         return True
     claims = set(db.scalars(select(Claim.idx).where(Claim.study_id == study.id)))
     if claims:
@@ -260,16 +281,64 @@ def has_seen(db: Session, user_id: int | None, study: Study) -> bool:
     return audit is not None and not (_data(audit).get("warnings") or {}).get("claims")
 
 
+def blind_state(db: Session, user_id: int | None, study: Study) -> str:
+    """`blind` beside `seen`: `none` (never started blind review, or no user: everything shows), `open`
+    (started and not seen: the veil holds) or `closed` (started and seen)."""
+    if user_id is None or blind_of(db, user_id, study) is None:
+        return "none"
+    return "closed" if _seen_since_start(db, user_id, study) else "open"
+
+
+def blind_states(db: Session, user_id: int, study_ids: Iterable[int]) -> dict[int, str]:
+    """`blind_state` of each study of `study_ids`, in the queries of `seen_studies`."""
+    wanted = set(study_ids)
+    started = (
+        set(
+            db.scalars(
+                select(StudyBlind.study_id).where(
+                    StudyBlind.user_id == user_id, StudyBlind.study_id.in_(wanted)
+                )
+            )
+        )
+        if wanted
+        else set()
+    )
+    seen = seen_studies(db, user_id, started)
+    return {
+        study: "none" if study not in started else "closed" if study in seen else "open" for study in wanted
+    }
+
+
+def start_blind(db: Session, user_id: int, study: Study) -> bool:
+    """Insert the member's study_blinds row if there is none. Writes nothing when they have a reveal row for
+    the study, have answered every claim, or the study has no claims: a member cannot start again once they
+    have seen it. Returns whether it inserted one; the caller commits."""
+    if reveal_of(db, user_id, study) is not None:
+        return False
+    claims = set(db.scalars(select(Claim.idx).where(Claim.study_id == study.id)))
+    if not claims or claims <= answered_idx(db, user_id, study):
+        return False
+    inserted = db.execute(
+        insert(StudyBlind)
+        .values(study_id=study.id, user_id=user_id)
+        .on_conflict_do_nothing(index_elements=["study_id", "user_id"])
+    )
+    return bool(inserted.rowcount)
+
+
 def note_seen(
     db: Session, user_id: int | None, study: Study | None = None, *, run: Run | None = None
 ) -> bool:
     """Record the member's reveal (`no_claims`) when has_seen holds only because the study has no claims, so
     a newer audit run with claims does not veil again what they read. The member routes that serve a study's
     veiled content call it (with `run`: the study of that audit run); never for a share link or a caller with
-    no user. Returns whether it recorded one; the caller commits then."""
+    no user, nor for a member who never started blind review (nothing is veiled for them, and a reveal would
+    keep them from starting). Returns whether it recorded one; the caller commits then."""
     if run is not None:
         study = db.get(Study, run.study_id) if run.study_role == "audit" and run.study_id else None
     if study is None or user_id is None or reveal_of(db, user_id, study) is not None:
+        return False
+    if blind_of(db, user_id, study) is None:
         return False
     if db.scalar(select(Claim.id).where(Claim.study_id == study.id).limit(1)) is not None:
         return False
@@ -281,20 +350,23 @@ def note_seen(
 
 def seen_studies(db: Session, user_id: int, study_ids: Iterable[int]) -> set[int]:
     """The studies of `study_ids` the member has seen, as `has_seen` answers each (keep the two in step), in
-    three queries whatever their number: the member's reveals; each study's claim count against the member's
-    answered count; and, for a study without claims, its audit runs' few columns that pick the current one
-    (`current_audit`) and say whether its claims were read."""
+    three queries whatever their number: the member's blind starts with no reveal (every other study is seen);
+    each such study's claim count against the member's answered count; and, for one without claims, its
+    audit runs' few columns that pick the current one (`current_audit`) and say whether its claims were read."""
     wanted = set(study_ids)
     if not wanted:
         return set()
-    seen = set(
+    revealed = select(StudyReveal.study_id).where(StudyReveal.user_id == user_id)
+    rest = set(
         db.scalars(
-            select(StudyReveal.study_id).where(
-                StudyReveal.user_id == user_id, StudyReveal.study_id.in_(wanted)
+            select(StudyBlind.study_id).where(
+                StudyBlind.user_id == user_id,
+                StudyBlind.study_id.in_(wanted),
+                StudyBlind.study_id.not_in(revealed),
             )
         )
     )
-    rest = wanted - seen
+    seen = wanted - rest
     if not rest:
         return seen
     answered = select(ClaimReview.claim_id).where(ClaimReview.user_id == user_id).distinct().subquery()
@@ -374,16 +446,14 @@ def awaits_study(run: Run) -> bool:
 
 def awaited_veil(db: Session, user_id: int | None, run: Run) -> bool:
     """Whether a run that awaits its study keeps its result files (all but the raw record) from the member:
-    while they have not seen that study, and, when there is no such study yet, until the run is parsed (a
-    failed run that made no study is not held for ever). Never with no user (a share link)."""
+    while they review that study blind. Never when there is no such study yet (no one can have started blind
+    review of it), nor with no user (a share link)."""
     if user_id is None or not awaits_study(run):
         return False
     ref = study_ref(run.manifest)
     assert ref is not None
     study = db.scalar(select(Study).where(Study.project_id == run.project_id, Study.external_id == ref.id))
-    if study is None:
-        return run.status in UNPARSED
-    return not has_seen(db, user_id, study)
+    return study is not None and not has_seen(db, user_id, study)
 
 
 def judge_audits(db: Session, runs: list[Run]) -> list[dict[str, Any]]:

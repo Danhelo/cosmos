@@ -65,7 +65,7 @@ RUN_SUMMARY = {
 RUN_STUDY = {"slug", "name", "role", "experiment"}
 STUDY_SUMMARY = {
     "slug", "project", "name", "created_at", "experiment_count", "audit", "spent_usd", "budget_usd", "claim_count",
-    "question", "seen",
+    "question", "seen", "blind",
 }  # fmt: skip
 STUDY_DETAIL = STUDY_SUMMARY | {
     "brief", "audit_sample", "experiments", "ledger", "conclusions", "review", "checks_tried", "warnings",
@@ -76,7 +76,8 @@ CLAIM = {
 }  # fmt: skip
 RECOUNT_VEILED = {"p", "holds", "agrees", "reason"}
 VEILED_READ = {"detail": "shown after you see the study", "reason": "veiled"}
-REVIEW_QUEUE = {"study", "total", "answered", "seen", "claims"}
+REVIEW_QUEUE = {"study", "total", "answered", "seen", "blind", "claims"}
+BLIND = {"seen", "blind"}
 REVIEW_CLAIM = {"idx", "kind", "text", "fields", "citations", "evidence"}
 REVIEW_FORBIDDEN = {
     "verdict", "reasons", "people", "p", "holds", "agrees", "recount", "conclusions", "review", "transcript",
@@ -3911,9 +3912,9 @@ def check_feedback(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, firs
 def check_studies(
     smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, uploader: httpx.Client, first: str
 ) -> None:
-    """The l2-audit fixture's three runs make one study (docs/SPEC.md "v2: L2 studies"). A fresh viewer meets
-    the veil first (spec 17 §4.1), then reveals the study and reads the rest in place of `viewer`, who may
-    have seen it on an earlier run of this script."""
+    """The l2-audit fixture's three runs make one study (docs/SPEC.md "v2: L2 studies"). A fresh viewer reads
+    it shown, starts blind review and meets the veil (spec 17 §4.1), then reveals the study and reads the rest
+    in place of `viewer`, who may have seen it on an earlier run of this script."""
     audit = FIXTURES / "l2-audit"
     names = {
         part: json.loads((audit / part / "manifest.json").read_text())["name"]
@@ -3998,7 +3999,8 @@ def check_studies(
 HOME = {"since", "new", "study", "runs", "runs_total", "project"}
 HOME_STUDY = {
     "slug", "name", "created_at", "experiment_count", "spent_usd", "budget_usd", "audit", "ended_at", "ready_at",
-    "launches", "auditor_calls", "tested", "more", "claims", "marks", "seen", "has_writeup", "new",
+    "launches", "auditor_calls", "tested", "more", "claims", "marks", "seen", "blind", "has_writeup",
+    "new",
 }  # fmt: skip
 HOME_PROJECT = {"repos", "members", "bytes", "quota_bytes", "created_at"}
 SHELL = {"counts", "agents", "pinned", "pinned_total"}
@@ -4094,19 +4096,55 @@ def check_home(
 
 
 def check_study_veil(smoke: Smoke, fresh: httpx.Client, first: str, slug: str, audit: str) -> None:
-    """The veil (spec 17 §4.1, §6.5): until a member has seen the study, no study response carries a verdict,
-    the conclusions or reviewer accuracy, and the audit run's result files are listed but not served; one
-    `POST …/reveal` (idempotent) lifts all of it. `fresh` has never opened the study and reveals it here."""
+    """Blind review and its veil (spec 17 §4.1, §6.5): a member who never started sees the conclusions, and a
+    reveal then writes nothing. `POST …/blind` (idempotent) starts blind review: from then until they have
+    seen the study, no study response carries a verdict, the conclusions or reviewer accuracy, and the audit
+    run's result files are listed but not served; one `POST …/reveal` (idempotent) lifts all of it and
+    closes blind review for good. `fresh` has never opened the study."""
     base = f"/api/studies/{slug}"
     listed = next(
         (s for s in fresh.get(f"/api/projects/{first}/studies").json()["items"] if s["slug"] == slug), {}
     )
-    smoke.check(listed.get("seen") is False, "StudySummary.seen is false for a fresh viewer", listed)
+    smoke.check(
+        listed.get("seen") is True and listed.get("blind") == "none",
+        "StudySummary: a fresh viewer sees the study, blind none",
+        listed,
+    )
+    shown = fresh.get(f"{base}/claims").json()
+    smoke.check(
+        shown.get("seen") is True
+        and shown.get("blind") == "none"
+        and all(c["veiled"] is False and "verdict" in c for c in shown.get("items", [])),
+        "with blind none the claims carry their verdicts",
+        {k: shown.get(k) for k in ("seen", "blind")},
+    )
+    smoke.check("conclusions" in fresh.get(base).json(), "with blind none the detail has the conclusions")
+    smoke.status(fresh.get(f"/api/runs/{audit}/files/study/claims.json"), 200, "with blind none files open")
+    r = fresh.post(f"{base}/reveal")
+    smoke.check(
+        r.status_code == 200
+        and r.json() == {"seen": True, "blind": "none", "revealed_at": None, "via": None},
+        "a reveal with blind none writes nothing",
+        f"-> {r.status_code} {r.text[:200]}",
+    )
+    started, again = fresh.post(f"{base}/blind"), fresh.post(f"{base}/blind")
+    if smoke.status(started, 200, "POST /api/studies/{slug}/blind") and smoke.status(again, 200, "again"):
+        smoke.shape(started.json(), BLIND, "POST /api/studies/{slug}/blind")
+        smoke.check(
+            started.json() == again.json() == {"seen": False, "blind": "open"},
+            "starting blind review opens it, and a second start changes nothing",
+            [started.json(), again.json()],
+        )
+    smoke.status(fresh.post("/api/studies/nosuchstudy/blind"), 404, "blind review of an unknown study")
     r = fresh.get(f"{base}/claims")
     if not smoke.status(r, 200, "GET /api/studies/{slug}/claims (veiled)"):
         return
     veiled = r.json()
-    smoke.check(veiled.get("seen") is False, "a fresh viewer has not seen the study", veiled.get("seen"))
+    smoke.check(
+        veiled.get("seen") is False and veiled.get("blind") == "open",
+        "a viewer reviewing blind has not seen the study",
+        {k: veiled.get(k) for k in ("seen", "blind")},
+    )
     smoke.check(
         bool(veiled["items"])
         and all(
@@ -4157,11 +4195,17 @@ def check_study_veil(smoke: Smoke, fresh: httpx.Client, first: str, slug: str, a
     ):
         one, two = first_reveal.json(), again.json()
         smoke.check(
-            one["seen"] is True and one["via"] == "chose" and one["revealed_at"],
-            "the reveal records via chose",
+            one["seen"] is True and one["blind"] == "closed" and one["via"] == "chose" and one["revealed_at"],
+            "the reveal records via chose and closes blind review",
             one,
         )
         smoke.check(two == one, "a second reveal keeps the first time and via", [one, two])
+    r = fresh.post(f"{base}/blind")
+    smoke.check(
+        r.status_code == 200 and r.json() == {"seen": True, "blind": "closed"},
+        "blind review does not start again after a reveal",
+        f"-> {r.status_code} {r.text[:200]}",
+    )
     after = fresh.get(f"{base}/claims").json()
     smoke.check(
         after.get("seen") is True and all(c["veiled"] is False and "verdict" in c for c in after["items"]),
@@ -4274,6 +4318,7 @@ def check_claims(
 
     # blind review, as a reviewer of this run's own
     reviewer = smoke.login(f"smoke-reviewer-{int(time.time())}", "viewer", first)
+    smoke.status(reviewer.post(f"{base}/blind"), 200, "the reviewer starts blind review")
     r = reviewer.get(f"{base}/review")
     if smoke.status(r, 200, "GET /api/studies/{slug}/review"):
         queue = r.json()
@@ -4281,9 +4326,12 @@ def check_claims(
         smoke.shapes(queue["claims"], REVIEW_CLAIM, "ReviewClaim")
         shapes = {c["idx"]: c["evidence"]["shape"] for c in queue["claims"]}
         smoke.check(
-            queue["total"] == 6 and queue["answered"] == [] and queue["seen"] is False,
+            queue["total"] == 6
+            and queue["answered"] == []
+            and queue["seen"] is False
+            and queue["blind"] == "open",
             "a fresh reviewer's queue holds every claim",
-            {k: queue[k] for k in ("total", "answered", "seen")},
+            {k: queue[k] for k in ("total", "answered", "seen", "blind")},
         )
         smoke.check(
             shapes == {1: "runs", 2: "runs", 3: "runs", 4: "runs", 5: "quote", 6: "citations"},
@@ -4441,7 +4489,7 @@ REPORT_BLOCK = {
 }  # fmt: skip
 PAGE = {
     "id", "project", "title", "target", "author", "edited_by", "via", "version", "created_at", "updated_at",
-    "can_edit", "can_delete", "seen", "doc",
+    "can_edit", "can_delete", "seen", "blind", "doc",
 }  # fmt: skip
 FRAME_URL = {"url", "expires_at", "scripts"}
 VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
@@ -4814,8 +4862,8 @@ def check_reports(
 
 
 def check_study_reports(smoke: Smoke, admin: httpx.Client, uploader: httpx.Client, first: str) -> None:
-    """The l2-audit study's write-up, shelf and reports: whole for a member who has seen the study, veiled for
-    one who has not (409, `veiled: true`) until they press reveal; share links are never veiled, and an
+    """The l2-audit study's write-up, shelf and reports: whole for a member who never started blind review or
+    has seen the study, veiled for one reviewing it blind (409, `veiled: true`) until they press reveal; share links are never veiled, and an
     experiment run's link reaches the write-up and the current audit run's reports, nothing else of it."""
     anon = smoke.client()
     study = next(
@@ -4865,9 +4913,11 @@ def check_study_reports(smoke: Smoke, admin: httpx.Client, uploader: httpx.Clien
         "/api/pages", json={"study": slug, "title": "Smoke study page", "body": "Carol first."}
     ).json()
 
-    # the veil, for a member who has not seen the study
+    # the veil, for a member reviewing the study blind
     # a new member each time: a reveal is recorded for good
     blind = smoke.login(f"e2e-reports-blind-{secrets.token_hex(3)}", "viewer", first)
+    smoke.status(blind.get(f"/api/studies/{slug}/writeup"), 200, "the write-up shows before blind review")
+    smoke.status(blind.post(f"/api/studies/{slug}/blind"), 200, "the member starts blind review")
     r = blind.get(f"/api/studies/{slug}/writeup")
     smoke.check(r.status_code == 409 and r.json() == VEILED, "the write-up is 409 until seen", r.text[:200])
     r = blind.get(f"/api/runs/{audit}/reports/report.html")

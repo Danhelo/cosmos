@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from conftest import start_blind
 from sqlalchemy import select, update
 from test_claims import by_idx, load_study, reveal
 from test_studies import parse_all
@@ -57,10 +58,11 @@ def test_the_queue_carries_evidence_and_no_outcome(
     uploader_client, upload_run, engine, settings, db, tmp_path
 ):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    start_blind(uploader_client, slug)
     body = queue(uploader_client, slug)
     assert_no_leak(body)
     assert body["study"] == {"slug": slug, "name": "mfa-fixture-audit", "project": "default"}
-    assert (body["total"], body["answered"], body["seen"]) == (6, [], False)
+    assert (body["total"], body["answered"], body["seen"], body["blind"]) == (6, [], False, "open")
     claims = by_idx(body["claims"])
     assert sorted(claims) == [1, 2, 3, 4, 5, 6]
     shapes = {i: c["evidence"]["shape"] for i, c in claims.items()}
