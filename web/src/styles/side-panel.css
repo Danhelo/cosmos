@@ -10,7 +10,9 @@
   top: 0;
   display: flex;
   flex-direction: column;
-  width: var(--w-panel);
+  /* the person's width (ColumnHandle) between 360 and 960, main keeping 480 of text beside it; never under the
+     default, so a narrow window keeps today's panel */
+  width: clamp(var(--w-panel-min), var(--col-panel, var(--w-panel)), max(var(--w-panel), min(var(--w-reading), calc(100vw - var(--app-nav-w, 0px) - var(--w-read-min) - 2 * var(--s-20) - var(--s-16)))));
   height: 100dvh;
   background: var(--surface);
   border-left: 1px solid var(--border);

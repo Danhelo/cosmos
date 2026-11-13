@@ -23,6 +23,7 @@ import {
   Callout,
   Card,
   Checkbox,
+  ColumnHandle,
   ConfirmDialog,
   Crumbs,
   Dialog,
@@ -928,6 +929,7 @@ function Kit() {
       </Section>
 
       <StarsSection />
+      <ColumnSection />
     </div>
   );
 }
@@ -1106,6 +1108,23 @@ function MotionSection() {
             <Skeleton variant="text" rows={2} specimen />
           </div>
         ))}
+      </div>
+    </Section>
+  );
+}
+
+/** A resizable column (lib/columns.ts): this specimen keeps its width on its own box and stores nothing. */
+function ColumnSection() {
+  return (
+    <Section title="Column handle" note="the side panel, the reports rail and a share link's notes rail; unseen at rest, over 1100px only">
+      <div className="devkit-columns">
+        <div className="devkit-columns-main">
+          <Skeleton variant="text" rows={4} specimen />
+        </div>
+        <aside id="devkit-column" className="devkit-columns-rail" aria-label="Reports">
+          <ColumnHandle kind="reports" controls="devkit-column" demo />
+          <span className="small muted mono">--col-reports</span>
+        </aside>
       </div>
     </Section>
   );

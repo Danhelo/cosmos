@@ -8,7 +8,9 @@
     /* what sits above the frame: the topbar on phones, the page's top padding and the header */
     --report-frame-top: calc(var(--topbar-h) + 176px);
   }
+  /* the rail's width: as the write-up's (writeup.css), the main column keeping 480 inside its padding */
   .report-layout {
+    --reports-w: clamp(var(--w-col-min), var(--col-reports, var(--w-reports-rail)), max(var(--w-reports-rail), min(var(--w-col-max), calc(100% - var(--w-read-min) - 2 * var(--s-20) - var(--col-reserve, 0px)))));
     display: flex;
     align-items: stretch;
     min-height: calc(100dvh - var(--topbar-h));
@@ -20,8 +22,9 @@
   }
   /* the rail shares the right column with the side panel (hidden while the panel is open) */
   .report-rail {
-    flex: 1 0 348px;
-    max-width: 420px;
+    position: relative;
+    flex: 0 0 var(--reports-w);
+    max-width: none;
     border-left: 1px solid var(--border);
     padding: var(--s-24) var(--s-20) var(--s-20);
     display: flex;
