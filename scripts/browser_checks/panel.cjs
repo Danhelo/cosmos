@@ -178,7 +178,8 @@ async function params(page, cfg, ctx) {
   const home = `/p/${ctx.ids.project}`;
   for (const [query, tab] of [
     ["panel=details", "Details"],
-    ["panel=threads&thread=run%3Anone-such", "Threads"],
+    // a thread that is there, so spec 15's tab finds it (an unknown one would answer 404)
+    [`panel=threads&thread=${encodeURIComponent(`run:${ctx.ids.roll}`)}`, "Threads"],
   ]) {
     await open(page, ctx, `${home}?${query}`, "main .home-runs");
     await waitPanel(page, true, `?${query}`);
