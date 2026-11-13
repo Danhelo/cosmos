@@ -393,3 +393,34 @@ def test_an_earlier_audit_runs_file_is_keyed_by_its_run(world: World, db: Sessio
     assert [c["id"] for c in listed(world.uli, legacy)] == [kept["id"]]
     post(world.vera, f"{doc}#paragraph-abcdefgh", 404)
     assert listed(world.vera, doc) == []
+
+
+def test_a_refused_file_of_an_earlier_audit_run_blanks_what_the_study_key_copied(world: World, db: Session):
+    """A thread under the study's key copied its heading and excerpt from the audit run that was current when
+    it started. When a scan later refuses that run's file, a newer audit run being the current one by then,
+    the thread stays and serves nothing of the refused file."""
+    study = db.scalar(select(Study).where(Study.slug == world.study))
+    doc = f"study:{world.study}:notes.md"
+    add_writeup(db, world.audit, doc, path="notes.md", sha="3" * 64)
+    row = db.scalar(select(ReportDoc).where(ReportDoc.doc_key == doc))
+    said = {"id": "paragraph-abcdefgh", "kind": "paragraph", "part": "body", "heading": "Keys found"}
+    row.data = {"title": "Notes", "blocks": [{**said, "source": "the key is hunter2"}]}
+    db.commit()
+    post(world.uli, f"{doc}#paragraph-abcdefgh")
+    [thread] = world.uli.get("/api/threads", params={"doc": doc}).json()["items"]
+    assert thread["anchor"]["excerpt"] == "the key is hunter2"
+
+    newer = add_audit(db, study, ready_at=T0 + timedelta(hours=5))  # now the current one, its file clean
+    db.add(Blob(sha256="4" * 64, size=10))
+    db.flush()
+    db.add(RunFile(run_id=newer.id, path="notes.md", sha256="4" * 64, kind="markdown"))
+    row.run_id, row.source_sha256 = newer.id, "4" * 64  # the study's document, read again
+    row.data = {"title": "Notes", "blocks": [{**said, "id": "paragraph-zzzzzzzz", "source": "clean"}]}
+    db.commit()
+    threads.blank_anchors(db, ["3" * 64])  # what `cosmos rescan`, and a read that scans the file again, call
+    db.commit()
+    for scope in ({"doc": doc}, {"project": "default"}):
+        shown = world.uli.get("/api/threads", params=scope)
+        assert shown.status_code == 200 and "hunter2" not in shown.text and "Keys found" not in shown.text
+        [thread] = shown.json()["items"]
+        assert thread["anchor"]["key"] == "paragraph-abcdefgh" and thread["anchor"]["excerpt"] == ""
