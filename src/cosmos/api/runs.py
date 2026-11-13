@@ -118,9 +118,10 @@ def withheld_warnings(db: Session, caller: Caller, runs: Sequence[Run]) -> dict[
 
 
 def held_health(health: dict | None, withheld: Sequence[str]) -> dict:
-    """`runs.health` with the run-level warnings `withheld` taken out: their count, and the level they raise
-    (`health.flags.run_health`: the samples' worst level, and the `parse_warning` severity while a run-level
-    warning is left)."""
+    """`runs.health` with the run-level warnings `withheld` taken out: their count, the level they raise and
+    the `parse_warning` severity they alone put there (`health.flags.run_health`: the samples' worst level,
+    and the `parse_warning` severity while a run-level warning is left; with none left, the severity stays
+    only for a sample's own warning)."""
     health = dict(health or {})
     run_level = sum(1 for w in withheld if not SAMPLE_WARNING.match(w))
     if not health or not run_level:
@@ -128,10 +129,13 @@ def held_health(health: dict | None, withheld: Sequence[str]) -> dict:
     left = max(0, int(health.get("warnings") or 0) - run_level)
     samples = health.get("samples") or {}
     levels = [name for name in LEVELS if samples.get(name)]
-    severity = (health.get("severity") or {}).get("parse_warning")
+    severities = dict(health.get("severity") or {})
+    severity = severities.get("parse_warning")
     if left and severity in ("notice", "dirty"):
         levels.append(severity)
-    return {**health, "warnings": left, "level": worst(levels)}
+    elif not left and not (health.get("flags") or {}).get("parse_warning"):
+        severities.pop("parse_warning", None)
+    return {**health, "warnings": left, "level": worst(levels), "severity": severities}
 
 
 def sample_tags(db: Session, samples: Sequence[Sample]) -> dict[int, list[str]]:

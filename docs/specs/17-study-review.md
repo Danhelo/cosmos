@@ -1354,7 +1354,8 @@ page (spec 18), and the audit run's files outside the open list of `veiled_file`
 Spec 15 holds claim, study and block threads and asks on the study the same way. Every count and level of the
 audit run sent to that member (its warnings, `warning_count`, `health`, the `health` filter, Home's pins and a
 document's run reference) leaves out all its claim row warnings, not only those among the warnings its summary
-keeps.
+keeps; with no run-level warning left, the run page's `health.severity` holds `parse_warning` only for a
+sample's own warning.
 
 **Known and accepted.** `blind` means "had not seen the study before this answer" (§4.1), not "saw nothing".
 These are the raw record and stay readable without recording a reveal:
