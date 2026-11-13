@@ -11,6 +11,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import aclosing
+from datetime import timedelta
 from typing import Any
 
 import anyio
@@ -18,15 +19,16 @@ import pytest
 from conftest import bearer, dev_login
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, event, select, update
 from sqlalchemy.orm import Session, sessionmaker
-from test_home import add_audit, add_run, add_study
+from test_home import T0, add_audit, add_run, add_study, answer
 
 from cosmos import live, live_stream
 from cosmos import threads as _threads  # noqa: F401  (registers the kinds `thread` and `project`)
 from cosmos.config import Settings
 from cosmos.models import Agent, Ask, LiveEvent, LiveStream, Run, Sample, StudyReveal, User, WebSession
 from cosmos.projects import load_caller
+from cosmos.studies import has_seen
 
 Access = live_stream.Access
 
@@ -309,7 +311,7 @@ def test_access_is_lost_when_the_session_ends(
     )
 
 
-def test_a_heartbeat_asks_has_seen_only_of_studies_not_seen_yet(
+def test_a_heartbeat_asks_only_of_studies_not_seen_yet(
     db: Session, settings: Settings, new_client: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch
 ):
     new_client("vera", "viewer")
@@ -317,18 +319,79 @@ def test_a_heartbeat_asks_has_seen_only_of_studies_not_seen_yet(
     db.commit()
     session = db.scalar(select(WebSession))
     assert session is not None
-    asked: list[int] = []
+    asked: list[set[int]] = []
 
-    def has_seen(db: Session, user_id: int | None, study: Any) -> bool:
-        asked.append(study.id)
-        return False
+    def seen_studies(db: Session, user_id: int, study_ids: Any) -> set[int]:
+        asked.append(set(study_ids))
+        return set()
 
-    monkeypatch.setattr(live_stream, "has_seen", has_seen)
+    monkeypatch.setattr(live_stream, "seen_studies", seen_studies)
     access, _ = live_stream.still_open(
         db, settings, session.id, [("project", "default")], frozenset({drift.id})
     )
     assert access is not None and access.seen == {drift.id}
-    assert asked == [other.id]
+    assert asked == [{other.id}]
+
+
+def test_seen_studies_answers_as_has_seen_does(db: Session, new_client: Callable[..., TestClient]):
+    """Every case of `has_seen`: revealed, every claim answered, some answered, none; claimless with a ready
+    audit run, with one whose claims were not read, with only an older one that was, with none, with a deleted
+    one; and another member's answers and reveals."""
+    new_client("vera", "viewer")
+    new_client("otto", "viewer")
+    vera, otto = (db.scalars(select(User).where(User.login == name)).one() for name in ("vera", "otto"))
+    revealed, answered, partly, unanswered = (add_study(db, n) for n in ("rv", "all", "some", "none"))
+    for study in (revealed, answered, partly, unanswered):
+        add_audit(db, study, claims=2)
+    db.add(StudyReveal(study_id=revealed.id, user_id=vera.id, via="chose"))
+    db.add(StudyReveal(study_id=unanswered.id, user_id=otto.id, via="chose"))
+    db.commit()
+    answer(db, vera, answered, 1, 2)
+    answer(db, vera, partly, 1)
+    answer(db, otto, partly, 2)
+    read, unread, older, bare, deleted = (add_study(db, n) for n in ("read", "unread", "old", "bare", "del"))
+    add_audit(db, read)
+    add_audit(db, unread, summary={"study": {"warnings": {"claims": ["no claims.json"]}}})
+    add_audit(db, older, ready_at=T0)
+    add_audit(db, older, ready_at=T0 + timedelta(hours=2), summary={"study": {"warnings": {"claims": ["x"]}}})
+    add_audit(db, deleted, deleted_at=T0)
+    add_audit(db, deleted, status="parsing")
+    studies = [revealed, answered, partly, unanswered, read, unread, older, bare, deleted]
+    expected = {s.id for s in studies if has_seen(db, vera.id, s)}
+    assert expected == {revealed.id, answered.id, read.id}
+    assert live_stream.seen_studies(db, vera.id, [s.id for s in studies]) == expected
+    assert live_stream.seen_studies(db, otto.id, [s.id for s in studies]) == {
+        s.id for s in studies if has_seen(db, otto.id, s)
+    }
+
+
+def test_access_asks_a_constant_number_of_queries_whatever_the_studies(
+    db: Session, settings: Settings, new_client: Callable[..., TestClient]
+):
+    new_client("vera", "viewer")
+    session = db.scalar(select(WebSession))
+    assert session is not None
+
+    def statements() -> int:
+        count = [0]
+
+        def counted(*_: Any) -> None:
+            count[0] += 1
+
+        engine = db.get_bind()
+        event.listen(engine, "before_cursor_execute", counted)
+        try:
+            live_stream.still_open(db, settings, session.id, [("project", "default")])
+        finally:
+            event.remove(engine, "before_cursor_execute", counted)
+        return count[0]
+
+    for n in range(10):
+        add_audit(db, add_study(db, f"s{n}"), claims=n % 2)
+    few = statements()
+    for n in range(30):
+        add_audit(db, add_study(db, f"t{n}"), claims=n % 2)
+    assert statements() == few <= 12
 
 
 def test_scopes_are_one_to_three():

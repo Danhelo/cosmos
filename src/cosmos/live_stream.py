@@ -28,7 +28,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import anyio
@@ -39,9 +39,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from cosmos import live
 from cosmos.auth import utcnow
 from cosmos.config import Settings
-from cosmos.models import Ask, LiveStream, Study, User, WebSession
+from cosmos.models import Ask, Claim, ClaimReview, LiveStream, Run, Study, StudyReveal, User, WebSession
 from cosmos.projects import Caller, load_caller
-from cosmos.studies import has_seen
 
 log = logging.getLogger(__name__)
 
@@ -185,7 +184,7 @@ def access_for(
                 raise HTTPException(404, "ask not found")
             found[name].add(ask.id)
             projects.add(ask.project_id)
-    studies = db.scalars(select(Study).where(Study.project_id.in_(projects))) if projects else []
+    ids = set(db.scalars(select(Study.id).where(Study.project_id.in_(projects)))) if projects else set()
     return Access(
         user_id=user.id,
         projects=frozenset(projects),
@@ -194,9 +193,59 @@ def access_for(
         samples=frozenset(found["sample"]),
         studies=frozenset(found["study"]),
         asks=frozenset(found["ask"]),
-        seen=frozenset(s.id for s in studies if s.id in seen or has_seen(db, user.id, s)),
+        seen=frozenset((ids & seen) | seen_studies(db, user.id, ids - seen)),
         slugs=slugs,
     )
+
+
+def seen_studies(db: Session, user_id: int, study_ids: Iterable[int]) -> set[int]:
+    """The studies of `study_ids` the member has seen, as `studies.has_seen` answers each, in three queries
+    whatever their number: the member's reveals; each study's claim count against the member's answered count;
+    and, for a study without claims, its audit runs' few columns that pick the current one (`current_audit`)
+    and say whether its claims were read."""
+    wanted = set(study_ids)
+    if not wanted:
+        return set()
+    seen = set(
+        db.scalars(
+            select(StudyReveal.study_id).where(
+                StudyReveal.user_id == user_id, StudyReveal.study_id.in_(wanted)
+            )
+        )
+    )
+    rest = wanted - seen
+    if not rest:
+        return seen
+    answered = (
+        select(ClaimReview.claim_id)
+        .where(ClaimReview.user_id == user_id)
+        .distinct()
+        .subquery()
+    )
+    counts = db.execute(
+        select(Claim.study_id, func.count(Claim.id), func.count(answered.c.claim_id))
+        .outerjoin(answered, answered.c.claim_id == Claim.id)
+        .where(Claim.study_id.in_(rest))
+        .group_by(Claim.study_id)
+    ).all()
+    seen |= {study for study, claims, done in counts if done == claims}
+    claimless = rest - {study for study, _, _ in counts}
+    if not claimless:
+        return seen
+    audits = db.execute(
+        select(Run.study_id, Run.ready_at, Run.id, Run.summary["study"]["warnings"]["claims"]).where(
+            Run.study_id.in_(claimless),
+            Run.study_role == "audit",
+            Run.status == "ready",
+            Run.deleted_at.is_(None),
+        )
+    ).all()
+    current: dict[int, tuple[Any, ...]] = {}
+    for study, ready_at, run_id, warned in audits:
+        key = (ready_at or datetime.min.replace(tzinfo=UTC), run_id)
+        if study not in current or key > current[study][0]:
+            current[study] = (key, warned)
+    return seen | {study for study, (_, warned) in current.items() if not warned}
 
 
 def still_open(
