@@ -317,7 +317,6 @@
 }
 /* the specimen's own clamp: 160 to 400, its main keeping 200 */
 .devkit-columns-rail {
-  position: relative;
   flex: 0 0 clamp(160px, var(--col-reports, 240px), max(240px, min(400px, calc(100% - 200px))));
   padding: var(--s-16);
   border-left: 1px solid var(--border);

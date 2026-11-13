@@ -22,7 +22,6 @@
   }
   /* the rail shares the right column with the side panel (hidden while the panel is open) */
   .report-rail {
-    position: relative;
     flex: 0 0 var(--reports-w);
     max-width: none;
     border-left: 1px solid var(--border);

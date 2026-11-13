@@ -5,6 +5,10 @@
    text selection and lets the pointer cross an iframe. Touch widens the strip; 1100px and under, and on paper,
    there is no handle. */
 @layer ui {
+/* the column holds its handle; a page's own position for it (sticky, fixed) comes in a later layer and wins */
+:where(:has(> .column-handle)) {
+  position: relative;
+}
 .column-handle {
   position: absolute;
   inset-block: 0;
