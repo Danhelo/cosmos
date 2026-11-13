@@ -41,7 +41,7 @@ from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.models import Ask, LiveStream, Study, User, WebSession
 from cosmos.projects import Caller, load_caller
-from cosmos.studies import has_seen
+from cosmos.studies import seen_studies
 
 log = logging.getLogger(__name__)
 
@@ -185,7 +185,7 @@ def access_for(
                 raise HTTPException(404, "ask not found")
             found[name].add(ask.id)
             projects.add(ask.project_id)
-    studies = db.scalars(select(Study).where(Study.project_id.in_(projects))) if projects else []
+    ids = set(db.scalars(select(Study.id).where(Study.project_id.in_(projects)))) if projects else set()
     return Access(
         user_id=user.id,
         projects=frozenset(projects),
@@ -194,7 +194,7 @@ def access_for(
         samples=frozenset(found["sample"]),
         studies=frozenset(found["study"]),
         asks=frozenset(found["ask"]),
-        seen=frozenset(s.id for s in studies if s.id in seen or has_seen(db, user.id, s)),
+        seen=frozenset((ids & seen) | seen_studies(db, user.id, ids - seen)),
         slugs=slugs,
     )
 

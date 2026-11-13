@@ -774,7 +774,9 @@ case-insensitive substring (`ILIKE '%q%'` with `%`, `_` and `\` escaped); a pref
 | findings | each `runs.summary["findings"][i]` that is a dict: its `title` when a string, else its `summary` when a string, else skipped | the newest 200 ready, non-deleted runs | run `created_at DESC`, then index | 3 |
 | highlights | `quote`, `note` | `deleted_at` and `rejected_at` null, run not deleted | `created_at DESC`, `id DESC` | 3 |
 
-Each SQL query carries its `LIMIT`; findings are matched in Python over at most 200 summaries. `url` is an
+Each SQL query carries its `LIMIT`; findings are matched in Python over at most 200 summaries, of at most
+`load.MAX_SUMMARY_FINDINGS` (200) findings each: the loader keeps that many in `runs.summary` (a run with more
+gets one warning naming how many there were), and the find slices a run parsed before that in SQL. `url` is an
 in-app path: `/studies/{slug}`, `/runs/{slug}`, `/samples/{id}`, `/runs/{slug}#finding-{index}`. A highlight's
 link is built in the web with `rangeHref` (`lib/links.ts:26`). `quote` is cut to 140 characters. No trigram
 index: the expected size is up to about 100,000 samples and 2,000 runs per project, where a filtered

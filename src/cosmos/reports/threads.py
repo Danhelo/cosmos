@@ -36,10 +36,11 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy import ColumnElement, and_, func, literal, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
-from cosmos.models import Comment, Page, ReportDoc, Run, Study
+from cosmos.models import Comment, Page, ReportDoc, Run, RunFile, Study
 from cosmos.projects import Caller
 from cosmos.reports import anchors
 from cosmos.reports.access import MAX_PAGE_ID, PAGE_ID, _run_file, _study_file, reaches_doc
@@ -122,6 +123,47 @@ def in_doc(column: ColumnElement[str], key: str) -> ColumnElement[bool]:
         column.startswith(f"{key}#", autoescape=True),
         func.strpos(func.substr(column, len(key) + 2), "#") == 0,
     )
+
+
+BLANK_ANCHOR = {"heading": None, "excerpt": ""}
+"""What a block thread's anchor keeps of the file once a scan refused it: no text of it."""
+
+
+def blank_anchors(db: Session, shas: Iterable[str]) -> None:
+    """Blank the heading and excerpt that block threads keep (`new_anchor`) on every document computed from a
+    blob in `shas`, one a scan refused: the anchor keeps `doc`, `key` and `kind`, so each thread stays reachable
+    and re-attaches by its key, but no text copied from the file is served from it. Does not commit."""
+    shas = list(shas)
+    if not shas:
+        return
+    keys = set(db.scalars(select(ReportDoc.doc_key).where(ReportDoc.source_sha256.in_(shas))))
+    files = db.execute(
+        select(Run, RunFile.path, Study.slug)
+        .join(Run, Run.id == RunFile.run_id)
+        .outerjoin(Study, Study.id == Run.study_id)
+        .where(RunFile.sha256.in_(shas))
+    ).all()
+    audits: dict[int, Run | None] = {}
+    for run, path, study in files:
+        keys.add(f"run:{run.slug}:{path}")
+        if study is None or run.study_role != "audit":
+            continue
+        if run.study_id not in audits:  # a study's key is its current audit run's file, not an earlier one's
+            audits[run.study_id] = current_audit(db.scalars(select(Run).where(Run.study_id == run.study_id)))
+        if (audit := audits[run.study_id]) is not None and audit.id == run.id:
+            keys.add(f"study:{study}:{path}")
+    ordered = sorted(keys)
+    for start in range(0, len(ordered), 100):
+        db.execute(
+            update(Comment)
+            .where(
+                Comment.target_type == "block",
+                Comment.anchor.is_not(None),
+                or_(*(in_doc(Comment.target_id, key) for key in ordered[start : start + 100])),
+            )
+            .values(anchor=Comment.anchor.op("||")(literal(BLANK_ANCHOR, JSONB)))
+            .execution_options(synchronize_session=False)
+        )
 
 
 def split_target(target_id: str) -> tuple[str, str]:

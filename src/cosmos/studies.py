@@ -279,6 +279,51 @@ def note_seen(
     return True
 
 
+def seen_studies(db: Session, user_id: int, study_ids: Iterable[int]) -> set[int]:
+    """The studies of `study_ids` the member has seen, as `has_seen` answers each (keep the two in step), in
+    three queries whatever their number: the member's reveals; each study's claim count against the member's
+    answered count; and, for a study without claims, its audit runs' few columns that pick the current one
+    (`current_audit`) and say whether its claims were read."""
+    wanted = set(study_ids)
+    if not wanted:
+        return set()
+    seen = set(
+        db.scalars(
+            select(StudyReveal.study_id).where(
+                StudyReveal.user_id == user_id, StudyReveal.study_id.in_(wanted)
+            )
+        )
+    )
+    rest = wanted - seen
+    if not rest:
+        return seen
+    answered = select(ClaimReview.claim_id).where(ClaimReview.user_id == user_id).distinct().subquery()
+    counts = db.execute(
+        select(Claim.study_id, func.count(Claim.id), func.count(answered.c.claim_id))
+        .outerjoin(answered, answered.c.claim_id == Claim.id)
+        .where(Claim.study_id.in_(rest))
+        .group_by(Claim.study_id)
+    ).all()
+    seen |= {study for study, claims, done in counts if done == claims}
+    claimless = rest - {study for study, _, _ in counts}
+    if not claimless:
+        return seen
+    audits = db.execute(
+        select(Run.study_id, Run.ready_at, Run.id, Run.summary["study"]["warnings"]["claims"]).where(
+            Run.study_id.in_(claimless),
+            Run.study_role == "audit",
+            Run.status == "ready",
+            Run.deleted_at.is_(None),
+        )
+    ).all()
+    current: dict[int, tuple[Any, ...]] = {}
+    for study, ready_at, run_id, warned in audits:
+        key = (ready_at or datetime.min.replace(tzinfo=UTC), run_id)
+        if study not in current or key > current[study][0]:
+            current[study] = (key, warned)
+    return seen | {study for study, (_, warned) in current.items() if not warned}
+
+
 def veiled_idx(db: Session, user_id: int | None, study: Study) -> set[int]:
     """The idx of each claim veiled for that user: empty when has_seen is true."""
     if has_seen(db, user_id, study):

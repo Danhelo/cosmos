@@ -624,7 +624,10 @@ extends the same check to every path `veiled_file` names; this spec's routes bel
   expiry (410 with the server page `Link expired`, body `Open the page again from cosmos.`); that the run and
   its project are not deleted (404); for a user token, that the user exists, is not disabled and still opens
   the project (404) and has seen the study when the file is veiled (409, the same rule); for a share-link
-  token, that the link still opens and still reaches the file (404). It
+  token, that the link still opens and still reaches the file (404). A frame request counts toward a per-address
+  limit of its own, apart from the user's or the address's other requests, so a report's images never use those
+  up: through a share link, `frames.SHARE_FRAMES_PER_MINUTE` (a report and every image a run may hold, twice)
+  or `COSMOS_SHARE_RATE_PER_MINUTE` when that is higher (429 past it). It
   serves only run files of kind `report` and `image` (404 for any other path or kind). `..` and absolute paths
   are refused as in `check_path`.
 - **HTML response headers**: `Content-Type: text/html; charset=utf-8`, `Referrer-Policy: no-referrer`,
@@ -1376,16 +1379,25 @@ which have daylight values.
   name; trailing data refused (no polyglots); animated images refused; dimensions capped; served with
   `nosniff`. cosmos never decodes pixels on the server (no imaging library). SVG and GIF are refused.
 - **Secret scan, both sides.** Images: raw bytes and decompressed PNG text; Markdown: raw text; pages: title
-  and body. Pixels are not scanned, and the CLI says so on each upload with images. Frame tokens are `cosf_…`;
-  the scan learns the pattern, so a token pasted into a comment or a page is refused, and access logs redact it
-  (`logs.py`), as share tokens are.
+  and body; every file's relative path, which the CLI refuses and the server answers 422, naming the pattern and
+  never the path. When a stored Markdown blob fails a later scan (`cosmos rescan`, or a read that scans it
+  again), its `report_docs` rows are dropped and, in the same transaction, the heading and excerpt of block
+  threads on documents computed from it are blanked (the run's key of each file holding it, and the study's key
+  only for its current audit run's file; doc, key and kind stay, so each thread stays reachable). Pixels are
+  not scanned, and the CLI says so on each upload with images. Frame tokens are `cosf_…`; the scan learns the
+  pattern, so a token pasted into a comment or a page is refused, and access logs redact it (`logs.py`), as
+  share tokens are.
 - **Untrusted text.** Write-ups, pages, alt text, file names, quoted posts and every string in `ReportDoc` are
   rendered as text, through spec 15's renderer (no raw HTML, links only `http(s)` and in-app) or as plain text.
   External images are never loaded: they become links (and the SPA's CSP would block them anyway). An unfurl
   shows only objects of the document's own project.
 - **Denial of service.** Size and count limits (§4.1); at most 5,000 blocks, 500 numbers, 50 quotes and 200
   live refs per document; zlib output bounded; all patterns are linear scans; checks are cached per source and
-  study version and recomputed outside the parse transaction.
+  study version and recomputed outside the parse transaction. A document's quote checks search at most
+  `service.MAX_SEARCHED` (20,000,000) characters in all, each post, rewrite and earlier post charged with the
+  quote before it is folded; a quote after that is not checked (no check, rather than `missing`), and the
+  document's warnings say so once. A shelf reads a current document's title and counts alone (one query for
+  all its items), computes only a missing or stale one, and applies `limit` before any item's work.
 - **Agents.** Agents write pages only with an agent token of the project (or a user's `cosmos:comment` grant),
   are rate-limited, and their pages carry their name, the `agent` badge and their owner (spec 15). A page body
   that quotes a transcript is still only Markdown rendered as text.

@@ -68,7 +68,10 @@ class UploadCreate(BaseModel):
 
 
 def check_path(path: str) -> str:
-    """Validate an uploaded relative path; returns the normalised POSIX path or raises 400."""
+    """Validate an uploaded relative path; returns the normalised POSIX path or raises 400. A path that holds
+    a secret is 422 naming the pattern, never the path."""
+    if label := scan_text(path):
+        raise HTTPException(422, f"a file's path contains a secret matching pattern {label}; refusing upload")
     pure = PurePosixPath(path)
     if (
         "\\" in path

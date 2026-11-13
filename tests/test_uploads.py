@@ -244,6 +244,15 @@ def test_bad_paths_rejected(uploader_client: TestClient, path: str):
     assert announce(uploader_client, {path: b"{}"}).status_code == 400
 
 
+def test_a_path_holding_a_secret_is_refused_without_echoing_it(uploader_client: TestClient, db):
+    path = "notes/ghp_" + "a" * 36 + ".md"
+    response = announce(uploader_client, {path: b"# notes"})
+    assert response.status_code == 422
+    assert "ghp_" in response.json()["detail"] and path not in response.text
+    assert db.scalar(select(func.count()).select_from(RunFile)) == 0
+    assert announce(uploader_client, {"figures/plot.md": b"# plot", "mfa/l1/x.eval": b"x"}).status_code == 201
+
+
 def test_path_rules():
     assert check_path("mfa_rumor/l1/x.eval") == "mfa_rumor/l1/x.eval"
     assert check_path("keys.json") == "keys.json"

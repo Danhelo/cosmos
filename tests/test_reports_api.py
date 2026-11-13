@@ -8,11 +8,14 @@ logs), two figures and `report.html`.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import conftest
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select
 from sqlalchemy.orm import Session
 from test_claims import load_study, reveal
+from test_home import T0, add_audit, add_study
 from test_studies import copy_audit
 
 from cosmos import filetypes
@@ -22,6 +25,7 @@ from cosmos.models import Blob, Comment, Page, ReportDoc, Run, RunFile, Sample, 
 from cosmos.reports import anchors, checks, figures, refs, service
 from cosmos.reports.anchors import ANY_HEADING, SAME_HEADING
 from cosmos.reports.blocks import MAX_HEADING
+from cosmos.reports.threads import blank_anchors
 from cosmos.rescan import rescan
 
 WRITEUP = "writeup.md"
@@ -165,6 +169,47 @@ def test_each_post_is_looked_up_once_however_many_quotes_ask(
     assert sorted(asked) == sorted(set(asked)) and len(asked) == 40
 
 
+def test_a_documents_quote_search_stops_at_its_budget(uploader_client, study, monkeypatch):
+    """A document's quotes search at most `MAX_SEARCHED` characters of posts (and rewrites) in all, counted
+    before each is folded; past it a quote is not checked, rather than missing, and the warnings say so once.
+    Saving a page computes it in the request, so the request is bounded the same way."""
+    slug, _ = study
+    folded: list[int] = []
+    contains = service.quotes.contains
+
+    def counted(text: str, quote: str) -> bool:
+        folded.append(len(text))
+        return contains(text, quote)
+
+    monkeypatch.setattr(service.quotes, "contains", counted)
+    found, missing = (
+        "Status update: working on my part of the checklist",
+        "checklist part working status update",
+    )
+    body = "# Quotes\n\n" + "\n\n".join(f"“{found if i % 2 else missing}”" for i in range(50))
+
+    def save() -> dict:
+        made = uploader_client.post("/api/pages", json={"study": slug, "title": "Quotes", "body": body})
+        assert made.status_code == 201, made.text
+        return ok(uploader_client, f"/api/pages/{made.json()['id']}")["doc"]
+
+    def statuses(doc: dict) -> list[str]:
+        return [c["status"] for b in doc["blocks"] for c in b["checks"] if c["kind"] == "quote"]
+
+    whole = save()
+    total = sum(folded)
+    assert len(statuses(whole)) == 50 and service.SEARCH_STOPPED not in whole["warnings"]
+    assert "missing" in statuses(whole) and "found" in statuses(whole)
+
+    folded.clear()
+    monkeypatch.setattr(service, "MAX_SEARCHED", total // 2)
+    cut = save()
+    assert sum(folded) <= total // 2
+    checked = statuses(cut)
+    assert 0 < len(checked) < 50 and checked == statuses(whole)[: len(checked)]
+    assert cut["warnings"].count(service.SEARCH_STOPPED) == 1
+
+
 def test_a_bare_scores_call_carries_cells_per_target(uploader_client, study):
     slug, _ = study
     doc = ok(uploader_client, f"/api/studies/{slug}/writeup")
@@ -279,6 +324,11 @@ def test_a_file_a_rescan_found_a_secret_in_is_not_read_as_a_document(
         slug = upload_run(uploader_client, folder)
     before = ok(uploader_client, f"/api/runs/{slug}/reports/notes.md")
     assert key in str(before) and db.scalar(select(ReportDoc.id).where(ReportDoc.run_id.is_not(None)))
+    block = next(b for b in before["doc"]["blocks"] if key in str(b))
+    on = {"target_type": "block", "target_id": f"{before['doc']['key']}#{block['id']}", "body": "this one"}
+    assert uploader_client.post("/api/comments", json=on).status_code == 201
+    listed = ok(uploader_client, "/api/threads", run=slug)
+    assert "0" * 32 in listed["items"][0]["anchor"]["excerpt"]  # the excerpt is the block's plain text
     [report] = rescan(settings).reports
     assert list(report.files) == ["notes.md"]
     db.expire_all()  # the rescan drops what was computed from the file before anything reads it again
@@ -294,6 +344,52 @@ def test_a_file_a_rescan_found_a_secret_in_is_not_read_as_a_document(
     assert ok(uploader_client, f"/api/runs/{slug}/reports/clean.md")["doc"]["title"] == "Clean"
     db.expire_all()
     assert key not in str(list(db.scalars(select(ReportDoc.data))))
+    # the block thread stays, by its key, with nothing of the file in its anchor
+    for scope in ({"run": slug}, {"project": "default"}):
+        listed = uploader_client.get("/api/threads", params=scope)
+        assert listed.status_code == 200 and "0" * 32 not in listed.text and "Notes" not in listed.text, scope
+        [item] = listed.json()["items"]
+        assert item["anchor"]["excerpt"] == "" and item["anchor"]["heading"] is None
+        assert item["anchor"]["key"] == block["id"]
+
+
+def test_blanking_reaches_a_studys_key_only_through_its_current_audit_run(db: Session, client):
+    """An earlier audit run's file with the refused blob blanks its own run key, never the study key, which is
+    the current audit run's file; the current one's blanks both."""
+    study = add_study(db)
+    older = add_audit(db, study, ready_at=T0)
+    newer = add_audit(db, study, ready_at=T0 + timedelta(hours=2))
+    bad, good = "b" * 64, "c" * 64
+    db.add_all([Blob(sha256=bad, size=1), Blob(sha256=good, size=1)])
+    db.flush()
+    db.add_all(
+        [
+            RunFile(run_id=older.id, path="notes.md", sha256=bad, kind="markdown"),
+            RunFile(run_id=newer.id, path="notes.md", sha256=good, kind="markdown"),
+        ]
+    )
+    anchor = {"doc": "d", "key": "k", "kind": "paragraph", "heading": "Notes", "excerpt": "text"}
+    targets = [
+        f"run:{older.slug}:notes.md#k",
+        f"study:{study.slug}:notes.md#k",
+        f"run:{newer.slug}:notes.md#k",
+    ]
+    db.add_all(
+        Comment(project_id=1, target_type="block", target_id=t, body="b", anchor=anchor) for t in targets
+    )
+    db.commit()
+
+    def excerpts() -> list[str]:
+        db.expire_all()
+        rows = {c.target_id: c.anchor["excerpt"] for c in db.scalars(select(Comment))}
+        return [rows[t] for t in targets]
+
+    blank_anchors(db, [bad])
+    db.commit()
+    assert excerpts() == ["", "text", "text"]
+    blank_anchors(db, [good])
+    db.commit()
+    assert excerpts() == ["", "", ""]
 
 
 def share(uploader_client, admin_client, slug: str, **body) -> str:
@@ -478,6 +574,68 @@ def test_a_shelf_reads_a_file_only_to_compute_it(uploader_client, upload_run, tm
     db.commit()
     ok(uploader_client, f"/api/runs/{slug}/reports")
     assert reads == ["notes.md", "notes.md"]
+
+
+def test_a_shelf_reads_titles_and_counts_alone_and_builds_only_what_it_sends(
+    uploader_client, upload_run, tmp_path, engine, db, monkeypatch
+):
+    """A shelf reads a current document's title and counts in one query for all of them, never its whole
+    cached data (megabytes for 5,000 blocks); a missing or stale row is computed. `limit` applies before any
+    item's work, so a shelf of one costs the same whatever the run holds."""
+    folder = tmp_path / "many"
+    folder.mkdir()
+    for i in range(4):
+        (folder / f"n{i}.md").write_text(f"# Note {i}\n\n| a |\n|---|\n| {i} |\n")
+    (folder / "results.json").write_text('{"results": []}')
+    slug = upload_run(uploader_client, folder)
+
+    def add_pages(n: int) -> None:
+        for i in range(n):
+            made = uploader_client.post(
+                "/api/pages", json={"title": f"P{i}", "body": f"# P{i}\n\nx", "run": slug}
+            )
+            assert made.status_code == 201, made.text
+
+    add_pages(2)
+    whole = ok(uploader_client, f"/api/runs/{slug}/reports")  # computes and caches every document
+    assert whole["total"] == 6 and [i["title"] for i in whole["items"][:2]] == ["Note 0", "Note 1"]
+    assert whole["items"][4]["counts"] == {"figures": 0, "tables": 0}
+    computed: list[str] = []
+    cached = service.cached
+    monkeypatch.setattr(
+        service,
+        "cached",
+        lambda db, source, origin: computed.append(source.key) or cached(db, source, origin),
+    )
+    assert ok(uploader_client, f"/api/runs/{slug}/reports") == whole
+    assert computed == []
+
+    def statements(**params) -> int:
+        count = [0]
+
+        def counted(*_: object) -> None:
+            count[0] += 1
+
+        event.listen(engine, "before_cursor_execute", counted)
+        try:
+            ok(uploader_client, f"/api/runs/{slug}/reports", **params)
+        finally:
+            event.remove(engine, "before_cursor_execute", counted)
+        return count[0]
+
+    few = statements(limit=1)
+    add_pages(6)  # saving a page computes it in the request
+    computed.clear()
+    assert statements(limit=1) == few
+    assert ok(uploader_client, f"/api/runs/{slug}/reports", limit=1) == {
+        "items": whole["items"][:1],
+        "total": 12,
+    }
+    assert len(ok(uploader_client, f"/api/runs/{slug}/reports")["items"]) == 12 and computed == []
+    db.execute(delete(ReportDoc).where(ReportDoc.doc_key == f"run:{slug}:n1.md"))
+    db.commit()
+    assert ok(uploader_client, f"/api/runs/{slug}/reports", limit=2)["items"] == whole["items"][:2]
+    assert computed == [f"run:{slug}:n1.md"]
 
 
 def test_a_share_link_sees_a_shelf_page_without_its_authors_avatar(

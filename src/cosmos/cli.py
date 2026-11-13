@@ -312,7 +312,8 @@ def collect_files(run_dir: Path) -> Collected:
     """Pick uploadable files, refuse secret-looking names and scan text files for provider keys.
 
     ``run_dir`` may be a single log (``.eval`` or ``.json``): it is uploaded under its own name.
-    Raises CliError naming the file and the pattern; the secret itself is never included.
+    Raises CliError naming the file and the pattern; the secret itself is never included. A path that holds
+    a secret is refused naming the pattern only.
     """
     result = Collected()
     single = run_dir.is_file()
@@ -331,6 +332,8 @@ def collect_files(run_dir: Path) -> Collected:
         if suffix not in ALLOWED_SUFFIXES:
             result.skipped.append(rel)
             continue
+        if label := scan_text(rel):
+            _fail(f"a file's name matches secret pattern {label}; refusing to upload")
         try:
             found = scan_for_secrets(abspath)
         except MetadataTooLarge as exc:

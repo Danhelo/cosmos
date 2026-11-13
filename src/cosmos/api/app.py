@@ -19,6 +19,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from cosmos import MIN_CLI_VERSION, __version__, feedback, filetypes, notifications, page_style, site_secrets
 from cosmos.agents import notify as agent_notify
+from cosmos.api import frames as frames_api
 from cosmos.api.previews import anonymous_head_tags, head_tags, render_index
 from cosmos.api.shared import limit_rate
 from cosmos.auth import CurrentUser
@@ -310,6 +311,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.fetch_user_limiter = RateLimiter(FETCHES_PER_USER, 3600)
     app.state.fetch_host_limiter = RateLimiter(FETCHES_PER_HOST, 3600)
     app.state.share_limiter = ShareRateLimiter(settings.share_rate_per_minute)
+    app.state.share_frame_limiter = ShareRateLimiter(
+        max(settings.share_rate_per_minute, frames_api.SHARE_FRAMES_PER_MINUTE)
+    )
     app.state.share_views = ViewCounter()
     redact_access_logs()
     quiet_http_clients()
