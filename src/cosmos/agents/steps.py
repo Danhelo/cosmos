@@ -754,7 +754,7 @@ def thread_link(db: Session, settings: Settings, comment: Comment) -> dict[str, 
     from cosmos.api.comments import thread_label, thread_url
 
     if comment.target_type == "block":
-        from cosmos.reports import block_label  # spec 16 (16-E)
+        from cosmos.reports import block_label  # spec 16
 
         url, label = block_label(db, comment.target_id)
     else:

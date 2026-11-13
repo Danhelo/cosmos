@@ -395,7 +395,7 @@ def _blocks(
     blocks = [r.target_id for r in rows if r.target_type == "block"]
     if not blocks:
         return {}, {}
-    from cosmos.reports import block_label, place_blocks  # spec 16 (16-E)
+    from cosmos.reports import block_label, place_blocks  # spec 16
 
     by_doc: dict[str, list[str]] = {}
     for target_id in dict.fromkeys(blocks):

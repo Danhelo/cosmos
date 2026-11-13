@@ -1,4 +1,4 @@
-"""The veil on a study's audit run files (spec 17 §4.1, §4.2; package 17-H): the run page lists every file and
+"""The veil on a study's audit run files (spec 17 §4.1, §4.2): the run page lists every file and
 marks the result files `veiled`; the files endpoint answers 409 for them until the member has seen the study,
 while the raw record (`.eval` logs, `manifest.json`, the brief, launches, proposed, ledger and decisions) stays
 open. The audit run's findings and its claims' row warnings wait for the reveal too. Share links are never

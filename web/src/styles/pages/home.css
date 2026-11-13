@@ -363,7 +363,7 @@
   }
 }
 
-/* ---------------------------------------------------------------- the shelf column and the Agents block (14-G) */
+/* ---------------------------------------------------------------- the shelf column and the Agents block */
 @layer pages {
   /* "Made by this audit" beside the main part, behind a hairline; once the card wraps it sits under the doors
      and the same hairline runs across the top instead (the edge that meets the card's own border is clipped) */
