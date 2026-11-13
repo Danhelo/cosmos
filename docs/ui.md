@@ -318,13 +318,13 @@ What the kit adds for pages:
   `badge-agent`, a grey mention chip and reply rail), since their violet read as the auditor's.
 - **EmptyState**: `heading` (`"h1"`, `"h2"` or `"h3"`) makes the title a heading; a page that is only an
   empty state (a not-found or gone page) uses `h1`. `components/States.tsx`'s `Empty` passes it through, and
-  `pages/NotFound.tsx`'s `ItemNotFound` is the not-found page for a run or sample (`EmptyState` page, search
-  icon, `h1`, a way back).
+  `pages/NotFound.tsx`'s `ItemNotFound` is the not-found page for a run or sample (`EmptyState` page, the
+  `away` drawing, `h1`, a way back).
   `drawing` (`EmptyDrawingName`: `clear`, nothing waiting for you; `first`, nothing made yet; `nomatch`,
   nothing matches; `pair`, nothing to compare; `done`, you finished; `away`, not here or gone) puts a still
   constellation (`EmptyDrawing`, an `aria-hidden` SVG) in the same 40px `.empty-state-icon` box in place of
   the icon; `Empty` takes it too. The label is short and never ends in a full stop; "Clear sky" is only for the
-  inbox. Spec 19 §2.5 lists every empty place with its label and drawing.
+  inbox and its bell panel. Spec 19 §2.5 lists every empty place with its label and drawing.
   Spec 15's empty places and their drawings (spec 19 §2.5): "No threads here" (`clear`), "This thread is gone"
   (`away`), the Ask tab's "Ask about <context.label>" (`first`), "No agents in this project" (`first`), "Every
   agent is switched off" (`away`) and "No agents yet" (`first`).
