@@ -500,19 +500,17 @@ def refresh_claims(db: Session, study_id: int) -> int | None:
     # an answer stays with its idx only while the claim there reads the same (its kind, text and fields; a
     # verdict, reasons, citations and recount change on ordinary refreshes): one given to another claim goes
     stored = {
-        c.idx: c
-        for c in db.scalars(
-            select(Claim)
-            .where(Claim.study_id == study.id)
-            .options(load_only(Claim.id, Claim.idx, Claim.kind, Claim.text, Claim.fields))
+        idx: (claim_id, read)
+        for claim_id, idx, *read in db.execute(
+            select(Claim.id, Claim.idx, Claim.kind, Claim.text, Claim.fields).where(
+                Claim.study_id == study.id
+            )
         )
     }
     changed = [
-        stored[r["idx"]].id
+        stored[r["idx"]][0]
         for r in rows
-        if r["idx"] in stored
-        and (stored[r["idx"]].kind, stored[r["idx"]].text, stored[r["idx"]].fields)
-        != (r["kind"], r["text"], r["fields"])
+        if r["idx"] in stored and stored[r["idx"]][1] != [r["kind"], r["text"], r["fields"]]
     ]
     if changed:
         db.execute(delete(ClaimReview).where(ClaimReview.claim_id.in_(changed)))

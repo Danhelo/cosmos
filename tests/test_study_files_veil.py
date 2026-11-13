@@ -477,3 +477,9 @@ def test_a_documents_run_reference_carries_the_level_the_reader_reads(
     assert level(uploader_client) == "clean"  # uli has not seen it either
     assert vera.post(f"/api/studies/{slug}/reveal").status_code == 200
     assert level(vera) == "notice"
+    # uli's agent is outside the veil: it reads the stored level, whatever uli has seen
+    made = uploader_client.post("/api/projects/default/agents", json={"handle": "scout", "runner": "bridge"})
+    assert made.status_code == 201, made.text
+    agent = new_client()
+    agent.headers["Authorization"] = f"Bearer {made.json()['token']}"
+    assert level(agent) == "notice"

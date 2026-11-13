@@ -1300,7 +1300,9 @@ and MCP tools stay outside the veil (spec 17's decision 11, RULINGS "Second roun
 review entirely (spec 14's review layout has no panel). An agent's `list_studies`, `get_study`, `list_claims`
 and `get_claim` read as a caller with no user (the access check stays with the agent's caller), so they carry
 none of its owner's state: `mine` null, `claims_answered` 0, `seen` true, `revealed_at` null, and a blind read
-veils every claim; a person's own connection keeps reading their own. Share links are never veiled. 15-B depends on 17-A,
+veils every claim; a page an agent reads with its token (`GET /api/pages/{id}`) carries the same, so its
+run references give the stored level and its study reference `seen` true. A person's own connection keeps
+reading their own. Share links are never veiled. 15-B depends on 17-A,
 which adds `has_seen` and `veiled_idx`.
 
 ### 4.13 Notifications
