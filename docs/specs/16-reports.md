@@ -709,6 +709,7 @@ ReportItem {
 }
 Author = {kind: "auditor"} | {kind: "harness"} | {kind: "uploader", login: string | null}
        | {kind: "user", login, avatar_url} | {kind: "agent", handle, display_name, owner: string | null}
+         // through a share link, a user's avatar_url is null (on the shelf and in Page)
 
 ReportView =
     {kind: "markdown" | "image" | "html", study: StudyLink, veiled: true}   // not seen: nothing else
@@ -875,7 +876,8 @@ the write-up's own rules below).
 **When it is computed.**
 - `report_docs` (§4.5) caches, per document, the blocks, spans, checks, twins and the `call`, `claim` and
   `post` refs, keyed by the source's sha256 and the study's version (a hash of its runs' ids, statuses and
-  `ready_at`; `none` for a document outside a study). `run`, `sample` and `message` refs are resolved at read time
+  `ready_at`; `none` for a document outside a study), and by `service.CACHE_VERSION` (2): a row of another
+  version is computed again on its next read. `run`, `sample` and `message` refs are resolved at read time
   (at most 200 per document; the rest stay plain links), because they show live state.
 - The worker recomputes a study's documents after a run of the study becomes ready: after the parse
   transaction commits (`worker.py:191-194`), in its own transaction, so a slow write-up never holds the run's
@@ -1017,13 +1019,20 @@ This spec owns the `block` target: its id, anchors, the enum value (`0030`, §4.
 `TARGET_RESOLVERS` table, thread state, the Threads tab and `GET /api/threads`; it resolves, reopens and lists
 block threads through the functions below. Spec 15 §4.1's `block` row says the same.
 
-- **Document keys.** `study:{study slug}:{path}` for a file of a study's audit run (so it outlives a new audit
-  upload), `run:{run slug}:{path}` for a file of any other run, `page:{id}` for a page.
+- **Document keys.** `study:{study slug}:{path}` for a file of a study's current audit run (so it outlives a new
+  audit upload; it names an earlier audit run's file of that path when the current one has none, so threads kept
+  under it stay readable), `run:{run slug}:{path}` for a file of any other run, an earlier audit run included
+  (whose threads still belong to the study and its veil; a `run:` key of the current audit run names nothing),
+  `page:{id}` for a page. A file of a run that awaits its study is no document (404, `GET /api/threads?doc=`
+  too).
 - **Anchors** (`anchors.py`). A block's key is `{kind}-{h}` where `h` is the first 8 characters of the base32
   SHA-1 of its normalised text (lower case, whitespace collapsed, Markdown punctuation dropped); a repeat in
   the same document gets `-2`, `-3`.
 - **The target.** `target_type = "block"`, `target_id = "{doc key}#{anchor}"` (at most 1,100 characters: a
-  path is at most 1,024). The fragment on the page is `#b-{anchor}`.
+  path is at most 1,024). An anchor has no `#`, so the id splits at its last one (`page:N#a#b` names `page:N#a`,
+  404). The fragment on the page is `#b-{anchor}`. A new thread on a document that has 500 is 422 `this document
+  already has 500 threads`; a Markdown file's blocks are known once it was served, and until then a new thread
+  on it is 422 `no such block`.
 - **The resolver** (16-E, `src/cosmos/reports/threads.py`, re-exported as `cosmos.reports.resolve_block`), the
   `block` entry of spec 15's `TARGET_RESOLVERS`, with the arguments spec 15's table passes:
   `resolve_block(db, caller, target_id) -> Target`, `Target = (normalised_id, run | None, study | None)` as
@@ -1099,7 +1108,9 @@ beside `tools`):
 
 `get_report` and `get_writeup` add blocks from `offset` until `limit` blocks or 20,000 characters of `source`,
 whichever comes first, and set `next` to the next block's index (null at the end), so a result never reaches
-`MAX_RESULT_CHARS` (`registry.py:33`) and is never cut silently. Spec 05's safety rule "agents only write
+`MAX_RESULT_CHARS` (`registry.py:33`) and is never cut silently. `add_page` is `readOnlyHint: false,
+destructiveHint: false`; `update_page` is `destructiveHint: true` (the old title and body are gone, so a client
+asks first). Spec 05's safety rule "agents only write
 comments and highlights" becomes "comments, highlights and their own pages" (§6.5).
 
 ### 4.9 Project setting, CLI, configuration
@@ -1394,12 +1405,17 @@ which have daylight values.
   External images are never loaded: they become links (and the SPA's CSP would block them anyway). An unfurl
   shows only objects of the document's own project.
 - **Denial of service.** Size and count limits (§4.1); at most 5,000 blocks, 500 numbers, 50 quotes and 200
-  live refs per document; zlib output bounded; all patterns are linear scans; checks are cached per source and
-  study version and recomputed outside the parse transaction. A document's quote checks search at most
-  `service.MAX_SEARCHED` (20,000,000) characters in all, each post, rewrite and earlier post charged with the
-  quote before it is folded; a quote after that is not checked (no check, rather than `missing`), and the
-  document's warnings say so once. A shelf reads a current document's title and counts alone (one query for
-  all its items), computes only a missing or stale one, and applies `limit` before any item's work.
+  live refs per document; at most 1,000 reference spans and links kept and resolved (`service.MAX_REFS`; a
+  reference after that stays plain text or a plain link); a block keeps 300 characters of its nearest heading
+  (`blocks.MAX_HEADING`), a document's own title 200 (`threads.MAX_TITLE`), and a resolved reference, a check
+  or a twin 200 of each name (`refs.MAX_NAME`); a page whose body has a longer heading is 422 `body: a heading
+  is at most 300 characters`; at most 500 block threads per document (`threads.MAX_DOC_THREADS`); zlib output
+  bounded; all patterns are linear scans; checks are cached per source and study version and recomputed outside
+  the parse transaction. A document's quote checks search at most `service.MAX_SEARCHED` (20,000,000) characters
+  in all, each post, rewrite and earlier post charged with the quote before it is folded; a quote after that is
+  not checked (no check, rather than `missing`), and the document's warnings say so once. A shelf reads a
+  current document's title and counts alone (one query for all its items), computes only a missing or stale one,
+  and applies `limit` before any item's work.
 - **Agents.** Agents write pages only with an agent token of the project (or a user's `cosmos:comment` grant),
   are rate-limited, and their pages carry their name, the `agent` badge and their owner (spec 15). A page body
   that quotes a transcript is still only Markdown rendered as text.
