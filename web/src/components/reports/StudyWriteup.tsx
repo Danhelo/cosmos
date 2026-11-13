@@ -11,6 +11,7 @@ import { ErrorBox } from "../States";
 import { openThread } from "../threads/store";
 import { cx, Skeleton, useArrival, usePhone } from "../ui";
 import { BlockThread, blockTarget } from "./BlockThread";
+import { useDocOutline } from "./DocOutline";
 import { ReportsShelf, useReportsShelf } from "./ReportsShelf";
 import { useBlockSelection, WriteupView } from "./WriteupView";
 
@@ -55,6 +56,8 @@ function Shown({ slug }: { slug: string }) {
   const canAdd = !share && hasRole(roleIn(me, project), "uploader");
   const addHref = `/pages/new?study=${encodeURIComponent(slug)}`;
   const railShowing = !phone && !panel.open;
+  // the outline: first in the rail where the rail sits beside the text, else a fold at the top of the article
+  const outline = useDocOutline(doc.data ?? null);
 
   if (doc.error) return <ErrorBox error={doc.error} onRetry={doc.reload} />;
   if (doc.data === undefined) {
@@ -90,10 +93,12 @@ function Shown({ slug }: { slug: string }) {
           canComment={canComment}
           railShowing={railShowing}
           onCommentAway={(id) => openThread({ ...blockTarget(d.key, id), compose: true })}
+          outline={outline.fold}
         />
       </div>
       {panel.open ? null : (
         <aside className="report-rail writeup-rail" aria-label="Reports">
+          {outline.rail}
           <ReportsShelf items={shelf === undefined ? undefined : (shelf?.items ?? null)} total={shelf?.total} density="list" heading={shelfHeading("study")} current={studyRoute} canAdd={canAdd} addHref={addHref} />
           {thread}
         </aside>

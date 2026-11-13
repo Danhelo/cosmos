@@ -11,6 +11,7 @@ import { Navigate, useLocation, useParams } from "react-router-dom";
 import { api, ApiError, reportReader, type BlockKind, type PageDoc, type PageGone, type ReportView, type RunDetail } from "../api";
 import { Facts } from "../components/panel/Details";
 import { BlockThread, blockTarget } from "../components/reports/BlockThread";
+import { useDocOutline } from "../components/reports/DocOutline";
 import { FrameReport } from "../components/reports/FrameReport";
 import { ImageReport } from "../components/reports/ImageReport";
 import { ReportsShelf, useReportsShelf, type ShelfSource } from "../components/reports/ReportsShelf";
@@ -183,6 +184,7 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
   if (canAdd) palette.push({ id: "report.add-page", label: "Add a page", to: addHref });
   usePaletteActions(palette);
   const overflow = useOverflow([]);
+  const outline = useDocOutline(!view.veiled && view.kind === "markdown" ? view.doc : null);
 
   let body: ReactNode;
   if (view.veiled) {
@@ -210,13 +212,13 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
     body = (
       <>
         <PageHeader className="report-head report-head-doc" crumbs={crumbs} title={view.doc.title ? <span className="serif">{view.doc.title}</span> : <span className="mono">{breakable(name)}</span>} overflow={overflow} />
-        <WriteupView doc={view.doc} selection={selection} canComment={canComment} railShowing={railShowing} onCommentAway={onCommentAway} />
+        <WriteupView doc={view.doc} selection={selection} canComment={canComment} railShowing={railShowing} onCommentAway={onCommentAway} outline={outline.fold} />
       </>
     );
   }
   const thread = selectedBlock && docKey && (canComment || share) ? <BlockThread key={selectedBlock.id} docKey={docKey} anchor={selectedBlock.id} kind={selectedBlock.kind} compose={selection.compose} /> : null;
   return (
-    <ReportFrame arrival={`${slug}/${path}`} source={source} heading={shelfHeading(study ? "study" : "run")} current={here} canAdd={canAdd} addHref={addHref} thread={thread}>
+    <ReportFrame arrival={`${slug}/${path}`} source={source} heading={shelfHeading(study ? "study" : "run")} current={here} canAdd={canAdd} addHref={addHref} thread={thread} outline={outline.rail}>
       {body}
     </ReportFrame>
   );
@@ -273,6 +275,7 @@ function ReportFrame({
   canAdd,
   addHref,
   thread,
+  outline,
   children,
 }: {
   arrival: string;
@@ -282,13 +285,15 @@ function ReportFrame({
   canAdd: boolean;
   addHref: string;
   thread?: ReactNode;
+  /** The document's outline, the rail's first section. */
+  outline?: ReactNode;
   children: ReactNode;
 }) {
   const panel = usePanelState();
   const shelf = useReportsShelf(source);
   const arrive = useArrival(true, arrival);
   const hasShelf = shelf !== null && !(shelf && !shelf.items.length);
-  const rail = !panel.open && (hasShelf || !!thread);
+  const rail = !panel.open && (hasShelf || !!thread || !!outline);
   // past the server's 500 items: `All {n}` to the Files tab of the run that holds them
   const filesOf = "run" in source ? source.run : shelf?.items.find((i) => i.run !== null)?.run;
   const allHref = filesOf ? `/runs/${encodeURIComponent(filesOf)}?tab=files` : undefined;
@@ -298,6 +303,7 @@ function ReportFrame({
         <div className={["report-main", arrive].filter(Boolean).join(" ")}>{children}</div>
         {rail ? (
           <aside className="report-rail" aria-label="Reports">
+            {outline}
             <ReportsShelf items={shelf === undefined ? undefined : (shelf?.items ?? null)} total={shelf?.total} density="list" heading={heading} allHref={allHref} current={current} canAdd={canAdd} addHref={addHref} />
             {thread}
           </aside>
@@ -446,8 +452,9 @@ function PageBody({ page, reload }: { page: PageDoc; reload: () => void }) {
   const overflow = useOverflow(canDelete ? [{ label: "Delete page", icon: "trash", danger: true, onSelect: () => window.setTimeout(() => void remove(), 0) }] : []);
 
   const thread = selectedBlock && doc && (canComment || share) ? <BlockThread key={selectedBlock.id} docKey={doc.key} anchor={selectedBlock.id} kind={selectedBlock.kind} compose={selection.compose} /> : null;
+  const outline = useDocOutline(veil ? null : doc);
   return (
-    <ReportFrame arrival={here} source={onStudy ? { study: target.slug } : { run: target.slug }} heading={shelfHeading(target.kind)} current={here} canAdd={canAdd} addHref={addHref} thread={thread}>
+    <ReportFrame arrival={here} source={onStudy ? { study: target.slug } : { run: target.slug }} heading={shelfHeading(target.kind)} current={here} canAdd={canAdd} addHref={addHref} thread={thread} outline={outline.rail}>
       <PageHeader
         className="report-head report-head-page"
         crumbs={crumbs}
@@ -461,7 +468,7 @@ function PageBody({ page, reload }: { page: PageDoc; reload: () => void }) {
         }
         overflow={overflow}
       />
-      {veil ?? (doc ? <WriteupView doc={doc} page={page} selection={selection} canComment={canComment} railShowing={railShowing} onCommentAway={onCommentAway} /> : null)}
+      {veil ?? (doc ? <WriteupView doc={doc} page={page} selection={selection} canComment={canComment} railShowing={railShowing} onCommentAway={onCommentAway} outline={outline.fold} /> : null)}
     </ReportFrame>
   );
 }
