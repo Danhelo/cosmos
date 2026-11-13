@@ -206,6 +206,11 @@ def test_findings_past_the_stored_cap_are_never_read(viewer_client, db):
     assert len(find(viewer_client, "filler")["findings"]) == 3
 
 
+def test_findings_that_are_not_a_list_are_skipped(viewer_client, db):
+    add_run(db, summary={"findings": {"title": "the needle"}})
+    assert find(viewer_client, "needle")["findings"] == []
+
+
 def test_findings_of_an_unseen_study_audit_run_are_left_out(viewer_client, db):
     vera = user_of(db, "vera")
     study = add_study(db)

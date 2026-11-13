@@ -138,14 +138,19 @@ def blank_anchors(db: Session, shas: Iterable[str]) -> None:
         return
     keys = set(db.scalars(select(ReportDoc.doc_key).where(ReportDoc.source_sha256.in_(shas))))
     files = db.execute(
-        select(Run.slug, RunFile.path, Run.study_role, Study.slug)
+        select(Run, RunFile.path, Study.slug)
         .join(Run, Run.id == RunFile.run_id)
         .outerjoin(Study, Study.id == Run.study_id)
         .where(RunFile.sha256.in_(shas))
-    )
-    for slug, path, role, study in files:
-        keys.add(f"run:{slug}:{path}")
-        if study is not None and role == "audit":
+    ).all()
+    audits: dict[int, Run | None] = {}
+    for run, path, study in files:
+        keys.add(f"run:{run.slug}:{path}")
+        if study is None or run.study_role != "audit":
+            continue
+        if run.study_id not in audits:  # a study's key is its current audit run's file, not an earlier one's
+            audits[run.study_id] = current_audit(db.scalars(select(Run).where(Run.study_id == run.study_id)))
+        if (audit := audits[run.study_id]) is not None and audit.id == run.id:
             keys.add(f"study:{study}:{path}")
     ordered = sorted(keys)
     for start in range(0, len(ordered), 100):

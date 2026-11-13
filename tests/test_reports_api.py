@@ -8,11 +8,14 @@ logs), two figures and `report.html`.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import conftest
 import pytest
 from sqlalchemy import delete, event, select
 from sqlalchemy.orm import Session
 from test_claims import load_study, reveal
+from test_home import T0, add_audit, add_study
 from test_studies import copy_audit
 
 from cosmos import filetypes
@@ -22,6 +25,7 @@ from cosmos.models import Blob, Comment, Page, ReportDoc, Run, RunFile, Sample, 
 from cosmos.reports import anchors, checks, figures, refs, service
 from cosmos.reports.anchors import ANY_HEADING, SAME_HEADING
 from cosmos.reports.blocks import MAX_HEADING
+from cosmos.reports.threads import blank_anchors
 from cosmos.rescan import rescan
 
 WRITEUP = "writeup.md"
@@ -347,6 +351,45 @@ def test_a_file_a_rescan_found_a_secret_in_is_not_read_as_a_document(
         [item] = listed.json()["items"]
         assert item["anchor"]["excerpt"] == "" and item["anchor"]["heading"] is None
         assert item["anchor"]["key"] == block["id"]
+
+
+def test_blanking_reaches_a_studys_key_only_through_its_current_audit_run(db: Session, client):
+    """An earlier audit run's file with the refused blob blanks its own run key, never the study key, which is
+    the current audit run's file; the current one's blanks both."""
+    study = add_study(db)
+    older = add_audit(db, study, ready_at=T0)
+    newer = add_audit(db, study, ready_at=T0 + timedelta(hours=2))
+    bad, good = "b" * 64, "c" * 64
+    db.add_all([Blob(sha256=bad, size=1), Blob(sha256=good, size=1)])
+    db.flush()
+    db.add_all(
+        [
+            RunFile(run_id=older.id, path="notes.md", sha256=bad, kind="markdown"),
+            RunFile(run_id=newer.id, path="notes.md", sha256=good, kind="markdown"),
+        ]
+    )
+    anchor = {"doc": "d", "key": "k", "kind": "paragraph", "heading": "Notes", "excerpt": "text"}
+    targets = [
+        f"run:{older.slug}:notes.md#k",
+        f"study:{study.slug}:notes.md#k",
+        f"run:{newer.slug}:notes.md#k",
+    ]
+    db.add_all(
+        Comment(project_id=1, target_type="block", target_id=t, body="b", anchor=anchor) for t in targets
+    )
+    db.commit()
+
+    def excerpts() -> list[str]:
+        db.expire_all()
+        rows = {c.target_id: c.anchor["excerpt"] for c in db.scalars(select(Comment))}
+        return [rows[t] for t in targets]
+
+    blank_anchors(db, [bad])
+    db.commit()
+    assert excerpts() == ["", "text", "text"]
+    blank_anchors(db, [good])
+    db.commit()
+    assert excerpts() == ["", "", ""]
 
 
 def share(uploader_client, admin_client, slug: str, **body) -> str:

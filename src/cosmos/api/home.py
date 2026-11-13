@@ -372,9 +372,13 @@ def find(
 
 def _first_findings() -> Any:
     """A run's first `MAX_SUMMARY_FINDINGS` findings, sliced in SQL: a run parsed before the loader kept only
-    those may still store more, and the rest are never read."""
-    path = f"$.findings[0 to {MAX_SUMMARY_FINDINGS - 1}]"
-    return func.jsonb_path_query_array(Run.summary, cast(path, JSONPATH), type_=JSONB)
+    those may still store more, and the rest are never read. Null when `findings` is not an array (a lax path
+    would wrap an object in one)."""
+    findings = Run.summary["findings"]
+    path = cast(f"$[0 to {MAX_SUMMARY_FINDINGS - 1}]", JSONPATH)
+    return case(
+        (func.jsonb_typeof(findings) == "array", func.jsonb_path_query_array(findings, path, type_=JSONB))
+    )
 
 
 def _findings(db: Session, user_id: int, project_id: int, q: str) -> list[dict[str, Any]]:
