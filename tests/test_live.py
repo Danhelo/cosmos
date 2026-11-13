@@ -313,26 +313,22 @@ def test_access_is_lost_when_the_session_ends(
     )
 
 
-def test_a_heartbeat_asks_only_of_studies_not_seen_yet(
-    db: Session, settings: Settings, new_client: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch
+def test_a_heartbeat_asks_again_of_every_study(
+    db: Session, settings: Settings, new_client: Callable[..., TestClient]
 ):
+    """Seen is asked anew at each heartbeat: a member who starts blind review of a study stops hearing it."""
     new_client("vera", "viewer")
+    vera = db.scalars(select(User).where(User.login == "vera")).one()
     drift, other = add_study(db, "drift"), add_study(db, "other")
+    add_audit(db, drift, claims=2)
     db.commit()
     session = db.scalar(select(WebSession))
     assert session is not None
-    asked: list[set[int]] = []
-
-    def seen_studies(db: Session, user_id: int, study_ids: Any) -> set[int]:
-        asked.append(set(study_ids))
-        return set()
-
-    monkeypatch.setattr(live_stream, "seen_studies", seen_studies)
-    access, _ = live_stream.still_open(
-        db, settings, session.id, [("project", "default")], frozenset({drift.id})
-    )
-    assert access is not None and access.seen == {drift.id}
-    assert asked == [{other.id}]
+    access, _ = live_stream.still_open(db, settings, session.id, [("project", "default")])
+    assert access is not None and access.seen == {drift.id, other.id}
+    begin_blind(db, vera.id, drift.id)
+    access, _ = live_stream.still_open(db, settings, session.id, [("project", "default")])
+    assert access is not None and access.seen == {other.id}
 
 
 def test_seen_studies_answers_as_has_seen_does(db: Session, new_client: Callable[..., TestClient]):

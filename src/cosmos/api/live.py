@@ -55,7 +55,7 @@ async def live(request: Request) -> StreamingResponse:
     def recheck() -> tuple[live_stream.Access | None, str]:
         assert session_id is not None
         with sessions() as db:
-            return live_stream.still_open(db, settings, session_id, scopes, connection.access.seen)
+            return live_stream.still_open(db, settings, session_id, scopes)
 
     return StreamingResponse(
         live_stream.events(pump, connection, lambda: anyio.to_thread.run_sync(recheck)),

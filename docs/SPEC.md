@@ -3545,7 +3545,7 @@ own cursors. A response stays open up to 10 minutes, then the browser reconnects
 A member may hold at most 8 open connections per server process; a ninth closes their oldest with `closed`
 (`{detail: "opened elsewhere"}`). A connection more than 500 streams behind is closed (`{detail: "too far
 behind"}`). A stream with `private_user_id` reaches only that user, and one with a `study_id` reaches nobody
-reviewing the study blind. One pump per server process polls `live_streams` twice a second and holds no
+reviewing the study blind (asked again at each heartbeat). One pump per server process polls `live_streams` twice a second and holds no
 database connection while idle. The worker's hourly sweep deletes events older than their kind's `keep` (one
 hour here), raises each stream's floor, and deletes stream rows idle for a day.
 
@@ -4877,8 +4877,8 @@ the CLI), not variables.
 `X-Content-Type-Options: nosniff` stays on everything. The switch is read on every request, so no URL runs
 scripts a project turned off. **The veil**: a file of one of a study's audit runs (the current one or an earlier
 one) that is not on spec 17's open list (`*.eval`, `manifest.json`, the brief, launches, proposed, ledger and
-decisions JSON) answers 409 `{detail: "shown after you see the study", reason: "veiled"}` to a member who has not
-seen the study (`studies.veiled_file`, through `reports.access.veiled_run_file`; a run that has not joined its
+decisions JSON) answers 409 `{detail: "shown after you see the study", reason: "veiled"}` to a member reviewing the
+study blind (`studies.veiled_file`, through `reports.access.veiled_run_file`; a run that has not joined its
 study yet is held by its manifest's `study`). Share links and agent tokens pass no user and are never veiled.
 
 ### Frames

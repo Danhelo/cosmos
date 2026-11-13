@@ -143,12 +143,10 @@ def _number(value: str, what: str) -> int:
     return int(value)
 
 
-def access_for(
-    db: Session, caller: Caller, scopes: list[tuple[str, str]], seen: frozenset[int] = frozenset()
-) -> Access:
+def access_for(db: Session, caller: Caller, scopes: list[tuple[str, str]]) -> Access:
     """The access of a connection with these scopes: 404 for a scope the caller cannot open, as its own
-    endpoint answers. `seen`: studies the connection already knows the member has seen (asked again only for
-    the others: until the connection ends, a study once seen stays seen)."""
+    endpoint answers. The studies seen are asked again each time: a member who starts blind review of a study
+    stops hearing its streams at the next heartbeat."""
     from cosmos.api.shapes import get_run, get_sample
     from cosmos.api.studies import get_study
 
@@ -194,20 +192,16 @@ def access_for(
         samples=frozenset(found["sample"]),
         studies=frozenset(found["study"]),
         asks=frozenset(found["ask"]),
-        seen=frozenset((ids & seen) | seen_studies(db, user.id, ids - seen)),
+        seen=frozenset(seen_studies(db, user.id, ids)),
         slugs=slugs,
     )
 
 
 def still_open(
-    db: Session,
-    settings: Settings,
-    session_id: str,
-    scopes: list[tuple[str, str]],
-    seen: frozenset[int] = frozenset(),
+    db: Session, settings: Settings, session_id: str, scopes: list[tuple[str, str]]
 ) -> tuple[Access | None, str]:
     """A connection's access again (at each heartbeat): None and the reason when its session ended or a scope
-    is out of reach now. `seen` is what the connection's access already had."""
+    is out of reach now."""
     web_session = db.get(WebSession, session_id)
     if web_session is None or web_session.expires_at <= utcnow():
         return None, "the session ended"
@@ -215,7 +209,7 @@ def still_open(
     if user is None or user.disabled:
         return None, "the session ended"
     try:
-        return access_for(db, load_caller(db, settings, user), scopes, seen), ""
+        return access_for(db, load_caller(db, settings, user), scopes), ""
     except HTTPException:
         return None, "access was lost"
 

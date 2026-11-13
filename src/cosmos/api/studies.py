@@ -3,8 +3,8 @@ answers to them and the reviewers' accuracy (spec 12 §12.1 and §12.2).
 
 The member routes apply the veil (spec 17 §4.1): while a member reviews a study blind (from `POST
 .../blind` until `studies.has_seen`), its claims they have not answered, its conclusions and review and the
-reviewers' accuracy are left out; a member who never started sees them all. Share
-links and MCP tools call `claims_json` and `detail_json` without `veil`."""
+reviewers' accuracy are left out; a member who never started sees them all. Share links and MCP tools
+call `claims_json` and `detail_json` without `veil`."""
 
 from __future__ import annotations
 
@@ -129,8 +129,8 @@ def list_studies(slug: str, caller: CallerDep, db: DbSession) -> dict:
 
 
 def detail_json(db: Session, study: Study, caller: Caller, *, blind: bool, veil: bool = False) -> dict:
-    """`StudyDetail` with the caller's own fields: `claims_answered`, `seen`, `blind`, `revealed_at` and, for members,
-    `judge_audits`. With `veil` the conclusions and review are left out."""
+    """`StudyDetail` with the caller's own fields: `claims_answered`, `seen`, `blind`, `revealed_at` and, for
+    members, `judge_audits`. With `veil` the conclusions and review are left out."""
     blind = blind and caller.share is None
     user = _user_id(caller)
     detail = study_detail(
@@ -219,8 +219,8 @@ class ReviewBody(BaseModel):
 def post_review(slug: str, idx: int, body: ReviewBody, caller: CallerDep, db: DbSession) -> dict:
     """Record the caller's answer to a claim. Answering again adds a row whose `revision_of` is the
     caller's first answer, which is kept. The answer is stored blind only when the caller asked so, was
-    reviewing the study blind (`has_seen` false) and had not answered the claim before; the answer that completes every claim records a
-    reveal (`answered`). Returns the claim, as the caller now sees it."""
+    reviewing the study blind (`has_seen` false) and had not answered the claim before; the answer that
+    completes every claim records a reveal (`answered`). Returns the claim, as the caller now sees it."""
     study = get_study(db, slug, caller)
     if caller.user is None or caller.share is not None:
         raise HTTPException(404, "study not found")
