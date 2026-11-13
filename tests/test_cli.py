@@ -417,6 +417,20 @@ def test_a_file_name_holding_a_secret_is_refused_naming_only_the_pattern(run_dir
     assert name not in str(err.value) and "a" * 40 not in str(err.value)
 
 
+@pytest.mark.parametrize("name", [".env.{key}.json", "{key}.pem", "{key}.txt", "api_key.{key}.html"])
+def test_no_message_shows_a_name_that_holds_a_secret(runner: CliRunner, run_dir: Path, name: str) -> None:
+    """A name that holds a secret is never written out: not by the refusal of a secret-looking name, and not
+    by the dry run's list of the files it skips, which names it by a fixed label."""
+    key = "ghp_" + "a" * 36
+    (run_dir / name.format(key=key)).write_text("{}")
+    result = _upload(runner, run_dir, "--dry-run")
+    assert key not in result.output and "a" * 36 not in result.output
+    if name.endswith(cli.ALLOWED_SUFFIXES):
+        assert result.exit_code == 1 and "a file's name matches secret pattern ghp_" in result.stderr
+    else:
+        assert result.exit_code == 0 and f"skipped     {cli.SECRET_NAME}" in result.stdout
+
+
 def test_ordinary_names_pass_the_name_scan(run_dir: Path) -> None:
     (run_dir / "figures").mkdir()
     (run_dir / "figures" / "plot.md").write_text("# plot")
