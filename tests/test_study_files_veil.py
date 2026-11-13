@@ -453,6 +453,36 @@ def test_claim_row_warnings_past_the_kept_warnings_are_held_back_too(
     assert seen_by() == (200, 250, 250, "notice", 250, "notice", "notice", True)
 
 
+def test_the_severity_map_does_not_tell_of_held_back_warnings(
+    uploader_client, upload_run, engine, settings, db, tmp_path, new_client
+):
+    """`health.severity` holds `parse_warning` for the run-level warnings alone when no sample has a warning of
+    its own: with every one of them held back it leaves the map too, as on a run without warnings. One left
+    over, or a sample's own warning, keeps it."""
+    slug, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    held = ["study/claims.json: claim 2: verdict 'overturned' is not one cosmos knows; read as unchecked"]
+    only_claim_warnings(db, audit, held, held)
+    vera = new_client("vera", role="viewer")
+
+    def health() -> dict:
+        return vera.get(f"/api/runs/{audit}").json()["health"]
+
+    def store(**changes) -> None:
+        run = db.scalar(select(Run).where(Run.slug == audit).execution_options(populate_existing=True))
+        db.execute(update(Run).where(Run.id == run.id).values(health={**run.health, **changes}))
+        db.commit()
+
+    assert (health()["warnings"], health()["level"], health()["severity"]) == (0, "clean", {})
+    store(warnings=2)  # another run-level warning, which is not held back
+    assert (health()["warnings"], health()["level"]) == (1, "notice")
+    assert health()["severity"] == {"parse_warning": "notice"}
+    store(warnings=1, flags={"parse_warning": 1})  # a sample has a warning of its own
+    assert (health()["warnings"], health()["severity"]) == (0, {"parse_warning": "notice"})
+    store(flags={})
+    assert vera.post(f"/api/studies/{slug}/reveal").status_code == 200
+    assert (health()["warnings"], health()["severity"]) == (1, {"parse_warning": "notice"})
+
+
 def test_a_documents_run_reference_carries_the_level_the_reader_reads(
     uploader_client, upload_run, engine, settings, db, tmp_path, new_client
 ):
