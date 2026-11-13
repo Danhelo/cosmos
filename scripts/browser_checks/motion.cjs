@@ -35,9 +35,6 @@ const { checkContext } = require("./theme.cjs");
 
 // what each surface waits for: the checks package that switches its step on (and deletes the line)
 const WAITING = {
-  arrive: "18-J", // the run page's content arriving (.arrive, 18-A)
-  stars: "18-J", // the run page's sample stars and their stagger (.sample-star, .arrive-star, 18-B)
-  reading: "18-J", // [data-reading] on the sample page's Transcript tab (14-B's shell root, 18-E)
   writeup: "16-K", // the write-up page ("writeup") with a figure drawn from the logs (16-F, 16-G)
 };
 // running animations that are not this check's to judge yet

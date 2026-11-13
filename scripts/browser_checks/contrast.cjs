@@ -41,6 +41,10 @@ const PAGES = [
   "run-results",
   "run-l2",
   "run-l2-score",
+  // spec 18: the grid coloured by ops and by score, and the baseline line with no baseline (the mock's run only)
+  "run-rollback-ops",
+  "run-inspect-score",
+  "run-no-baseline",
   "sample-l2",
   "compare-rollback",
   "transcript-rollback",
@@ -125,6 +129,7 @@ const PAGES = [
 ];
 const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer", "highlights-proposals", "highlights-not-right", "judge-audit", "judge-audit-item", "study-seen", "study-review-quote", "study-review-frame", "study-review-results", "study-review-many"]);
 for (const label of ["writeup", "report-image", "report-frame", "page", "page-editor"]) MOCK_ONLY.add(label);
+MOCK_ONLY.add("run-no-baseline");
 
 // Opens (PANEL_OPEN) or closes (PANEL_SHUT) the side panel with the page header's toggle, whichever way it starts.
 const panelTo = (open) => `(() => { const b = document.querySelector('main .panel-toggle'); if (b && b.getAttribute('aria-expanded') === '${!open}') b.click(); })()`;
@@ -174,17 +179,23 @@ const OPENED = [
   { from: "transcript-rollback", label: "sample-share-dialog", steps: [{ click: "main .sample-head button:has-text('Share')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   { from: "transcript-rollback", label: "sample-overflow-menu", steps: [{ click: "main .sample-head .overflow-menu > summary" }, { wait: ".overflow-menu-panel [role=menuitem]" }], root: ".overflow-menu-panel" },
   { from: "transcript-rollback", label: "reproduce-dialog", steps: [{ click: "main .sample-head .overflow-menu > summary" }, { click: "[role=menuitem]:has-text('Reproduce')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
-  { from: "transcript-rollback", label: "compare-with-open", only: "1280", steps: [{ click: "main .compare-popover > summary" }, { wait: ".compare-popover .popover-panel" }], root: ".compare-popover .popover-panel" },
+  { from: "transcript-rollback", label: "compare-with-open", only: "1280", steps: [{ click: "main .sample-head .overflow-menu > summary" }, { click: "[role=menuitem]:has-text('Compare with')" }, { wait: "dialog.compare-with-dialog[open] .compare-choices" }], root: "dialog.compare-with-dialog[open]" },
   { from: "transcript-rollback", label: "keys-overlay", only: "1280", steps: [{ blur: true }, { press: "Shift+?" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   { from: "transcript-rollback", label: "highlight-dialog", steps: [{ click: "main button.msg-hl" }, { wait: "dialog[open]" }], root: "dialog[open]" },
-  { from: "transcript-rollback", label: "sample-rail-details", only: "1280", steps: [{ click: ".sample-rail [role=tab]:has-text('Details')" }, { wait: ".sample-rail .rail-details .side-block" }] },
-  { from: "transcript-rollback", label: "sample-sheet-notes", only: "390", steps: [{ click: "main .rail-open:has-text('Notes')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  // the sample's side panel (spec 18 §2.2: spec 14's panel on members' pages) on its Details tab, and on phones
+  // its sheet on Threads and on Details
+  { from: "transcript-rollback", label: "sample-panel-details", only: "1280", steps: [{ eval: PANEL_OPEN }, { click: "aside.side-panel [role=tab]:has-text('Details')" }, { wait: "aside.side-panel #side-panel-details .side-block" }], root: ".side-panel" },
+  { from: "transcript-rollback", label: "sample-sheet-threads", only: "390", steps: [{ click: "main button.panel-toggle" }, { wait: "dialog.panel-sheet[open] [role=tab]" }, { click: "dialog.panel-sheet[open] [role=tab]:has-text('Threads')" }, { wait: "dialog.panel-sheet[open] .threads-tab" }], root: "dialog.panel-sheet[open]" },
+  // the run page's grid view panel and its tag dialog (spec 18 §2.1)
+  { from: "run-rollback", label: "run-grid-view", steps: [{ click: ".grid-view > summary" }, { wait: ".grid-view[open] .grid-view-body" }], root: ".grid-view-panel" },
+  { from: "transcript-rollback", label: "message-actions-hover", only: "1280", steps: [{ hover: ".vrow[id^=msg-] .msg-head" }, { wait: ".vrow[id^=msg-]:hover .msg-actions" }], root: ".vrow[id^=msg-]:hover" },
+  { from: "run-rollback", label: "run-tag-dialog", steps: [{ click: "main .run-head .overflow-menu > summary" }, { click: "[role=menuitem]:has-text('Add a tag')" }, { wait: "dialog.tag-add-dialog[open]" }], root: "dialog.tag-add-dialog[open]" },
   {
     from: "timeline-agents",
     label: "timeline-agents-open",
     steps: [{ click: ".lanes-bar", only: "1280" }, { click: ".lanes-list-toggle", only: "390" }, { wait: ".lanes-detail" }],
   },
-  { from: "transcript-rollback", label: "sample-sheet-details", only: "390", steps: [{ click: "main .rail-open:has-text('Details')" }, { wait: "dialog[open] .side-block" }], root: "dialog[open]" },
+  { from: "transcript-rollback", label: "sample-sheet-details", only: "390", steps: [{ click: "main button.panel-toggle" }, { wait: "dialog.panel-sheet[open] [role=tab]" }, { click: "dialog.panel-sheet[open] [role=tab]:has-text('Details')" }, { wait: "dialog.panel-sheet[open] #side-panel-details .side-block" }], root: "dialog.panel-sheet[open]" },
 ];
 
 // The theme someone picks with the toggle (data-theme), against the system's: a rule that asks the system
@@ -202,10 +213,13 @@ const MOCK_PAGES = [
   ["runs", "/p/ma-auto-evals/runs", "table.table tbody tr"],
   ["studies", "/p/ma-auto-evals/studies", "main .studies-table, main .studies-card, main .empty-title"],
   ["run-rollback", "/runs/k7q2m4xa", ".grid-table"],
-  ["run-swarm", "/runs/s8w4rm2x", ".grid-table .sample-chip"],
+  ["run-swarm", "/runs/s8w4rm2x", ".grid-table .sample-star"],
   ["run-results", "/runs/l2gr1d4m?tab=results", ".results-table .results-count"],
   ["run-l2", "/runs/l2b0ard7", ".grid-factors"],
-  ["run-l2-score", "/runs/l2b0ard7?colour=score&target=carol", ".grid-table .chip-score-value"],
+  ["run-l2-score", "/runs/l2b0ard7?colour=score&target=carol", ".grid-table .star-value, .grid-stacked .sample-star"],
+  ["run-rollback-ops", "/runs/k7q2m4xa?colour=ops", ".grid-table .sample-star"],
+  ["run-inspect-score", "/runs/i5n3pq7t?colour=score", ".grid-table .sample-star"],
+  ["run-no-baseline", "/runs/n0b4s3ln", ".baseline-line:not([aria-busy])"],
   ["sample-l2", "/samples/801", ".meta-badge-factor"],
   ["compare-rollback", "/runs/k7q2m4xa/compare", ".verdict"],
   ["transcript-rollback", "/samples/101", "[id^=msg-]"],
@@ -291,7 +305,7 @@ const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 const OWNERS = { A: "tokens and kit", B: "shell, lists, run, settings, admin, account", C: "reading" };
 const OWNED = {
   A: ["tokens.css", "base.css", "index.css", "motion.css", "ui/", "pages/dev-kit.css"],
-  B: ["shell.css", "palette.css", "side-panel.css", ...["projects", "studies", "home", "runs", "run", "run-compare", "interventions", "search", "inbox", "settings", "admin", "account", "setup", "guide"].map((p) => `pages/${p}.css`)],
+  B: ["shell.css", "palette.css", "side-panel.css", ...["projects", "studies", "home", "runs", "run", "stars", "grid", "run-compare", "interventions", "search", "inbox", "settings", "admin", "account", "setup", "guide"].map((p) => `pages/${p}.css`)],
   C: [...["sample", "transcript", "diff", "branches", "timeline", "exposure", "highlights", "share", "comments", "judge-audit", "study", "review"].map((p) => `pages/${p}.css`), "vendor/"],
 };
 
@@ -850,18 +864,19 @@ async function audit(page, root = "body") {
         const value = Math.min(ratio(over(edge, fill), fill), ratio(over(edge, around), around));
         if (value + 0.005 < 3) fail("field", el, value, 3, "", [inkOf(el, "border-top-color"), backdropOf(el), backdropOf(el, false)]);
       }
-      const graphics = ".health-icon, .toast-icon, .health-seg, .status-dot, .chip-dot, .chip-agent-dot, .dot, .lanes-bar, .lanes-post";
+      // the health marks (spec 18: the stars of the grid, the level stars, the runs list's strips) draw their shape in
+      // currentColor, so their ink is their colour, against the tile or row behind them
+      const graphics = ".health-icon, .toast-icon, .star-mark, .level-star, .strip-star, .status-dot, .chip-dot, .chip-agent-dot, .dot, .lanes-bar, .lanes-post";
       for (const el of scope.querySelectorAll(graphics)) {
         if (!visible(el) || opacity(el) < 0.05) continue;
         const style = getComputedStyle(el);
         const icon = el.matches(".health-icon, .toast-icon");
-        const ink = parse(icon ? style.color : style.backgroundColor);
-        // a bar's segments fill its track, so they are seen against what is around the bar
-        const seg = el.matches(".health-seg");
-        const around = seg ? behind(el.parentElement, false) : behind(el, icon);
+        const star = el.matches(".star-mark, .level-star, .strip-star");
+        const ink = parse(icon || star ? style.color : style.backgroundColor);
+        const around = behind(el, icon);
         if (!ink || !around || ink.a === 0) continue;
         const value = ratio(over(ink, around), around);
-        if (value + 0.005 < 3) fail("graphic", el, value, 3, "", [inkOf(el, icon ? "color" : "background-color"), ...opacityOf(el), seg ? backdropOf(el.parentElement, false) : backdropOf(el, icon)]);
+        if (value + 0.005 < 3) fail("graphic", el, value, 3, "", [inkOf(el, icon || star ? "color" : "background-color"), ...opacityOf(el), backdropOf(el, icon)]);
       }
       return out;
     },
@@ -1053,6 +1068,7 @@ async function open(page, part, cfg) {
     if (step.click) await page.locator(`${step.click} >> visible=true`).first().click({ timeout: 5000 }); else if (step.press) await page.keyboard.press(step.press);
     else if (step.blur) await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
     else if (step.eval) await page.evaluate(step.eval);
+    else if (step.hover) await page.locator(`${step.hover} >> visible=true`).first().hover({ timeout: 5000 });
     else if (step.width) await page.setViewportSize({ width: step.width, height: page.viewportSize().height });
     else if (step.wait) await page.locator(step.wait).first().waitFor({ timeout: 10000 });
   }

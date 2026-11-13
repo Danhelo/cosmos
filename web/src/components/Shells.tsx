@@ -97,7 +97,7 @@ function SiteAdminsOnly() {
   useDocumentTitle("Site admins only");
   return (
     <div className="page page-reading">
-      <EmptyState variant="page" icon="gear" heading="h1" title="Site admins only.">
+      <EmptyState variant="page" icon="gear" heading="h1" title="Site admins only">
         These pages manage the whole server. A site admin can make you one.
       </EmptyState>
     </div>

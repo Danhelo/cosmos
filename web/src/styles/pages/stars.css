@@ -59,11 +59,13 @@
   .star-mark[data-mark="pass"] {
     color: var(--star-pass);
   }
+  /* an op's outcome takes the health reds and greens: --op-rejected (the dark solid) is under 3:1 on a selected
+     tile in dark, the lighter --star-dirty keeps it */
   .star-mark[data-mark="rejected"] {
-    color: var(--op-rejected);
+    color: var(--star-dirty);
   }
   .star-mark[data-mark="applied"] {
-    color: var(--op-applied);
+    color: var(--star-pass);
   }
   :is(.star-mark, .strip-star)[data-mark="running"] {
     color: var(--aurora);

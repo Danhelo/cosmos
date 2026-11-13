@@ -81,7 +81,7 @@ export function StudyReviewFramePage() {
       <>
         {header}
         <div className="page page-reading">
-          <ItemNotFound title="Sample not found." />
+          <ItemNotFound title="Sample not found" />
         </div>
       </>
     );

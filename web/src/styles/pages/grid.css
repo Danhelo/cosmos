@@ -198,7 +198,7 @@
     opacity: 0.85;
     transition: opacity var(--dur-120) var(--ease);
   }
-  .sample-star:is(:hover, :focus-visible, :focus-within) .star-mark {
+  .sample-star:is(:hover, :focus-visible, :focus-within, .is-selected) .star-mark {
     opacity: 1;
   }
 

@@ -23,16 +23,21 @@
 // Final review: the first Tab on a fresh load reaches the skip link (shown, its shadow only then), and a
 // switch of data-theme to the other theme draws no text in its background's colour and loads nothing.
 //
-// B2 (the pages) and B3 (the score): the run page's header (at most three actions and one overflow; Compare…
-// and ⋯ open on screen, ⋯ › Reproduce… and Upload manifest open their dialogs, Escape gives focus back),
-// `#health` landing on the Health panel with its heading below the top bar and its samples opening in their
-// level's queue, Colour by (score chips with a pass or a fail and no health glyph, the parameter kept and
-// dropped), Compare runs' cell links (desktop; once per cell), the event search moving to the interventions
-// page, a new API token shown once (focus on its Copy, then on the name after Done) and revoked through the
-// confirmation (Escape keeps it); at 1280, Clear never alone on a row of the runs and interventions filter
-// bars; on phones, the first run's row above 420px with "Filters (n)" after the title opening a sheet without
-// sideways scroll, on the run page the Health panel above 300px and the first grid row above 1000px, and the
-// grid never wider than its panel in any Colour by mode.
+// B2 (the pages) and B3 (the score): the run page as spec 18 drew it: its crumbs (`Runs /`, the PR a chip after the
+// name), its header (at most three actions and one ⋯; ⋯ opens on screen with Compare two samples…, Reproduce… and
+// Add a tag… and no trailing separator, ⋯ › Reproduce… and Show the upload manifest open their dialogs, Escape gives
+// focus back), `#health` landing on Needs a look with its heading below the top bar and its samples opening in
+// their level's queue, `#run-warnings` and `#finding-2` opening their Details section in the side panel, Colour by
+// in the grid view panel (stars with a pass or a fail mark and no health mark, the parameter kept and dropped), the
+// constellation (one tab stop, arrow keys, Enter, the selected star on the way back, the row dim, the arrival once,
+// a clean star in starlight), the baseline line (regressed, no baseline, absent on a share link, one height), the
+// aside (the thread card's pick, the study door, the findings' veil and the Files tab's links before and after
+// seen), Compare runs' cell links (desktop; once per cell), the event search moving to the interventions page, a
+// new API token shown once (focus on its Copy, then on the name after Done) and revoked through the confirmation
+// (Escape keeps it); at 1280, Clear never alone on a row of the runs and interventions filter bars; on phones, the
+// first run's row above 420px with "Filters (n)" after the title opening a sheet without sideways scroll, on the
+// run page Needs a look above 300px and the first grid row above 1000px, and the grid never wider than its panel
+// in any Colour by mode. `--run` runs the run page's checks alone against the mock build.
 //
 // The guide: Getting started (/guide) and Connect an agent (/guide/agents) open in the guide shell with their
 // title, never scroll sideways, show each screenshot in the theme on screen (loaded, the other theme's hidden,
@@ -70,6 +75,10 @@ async function run(page, cfg, ctx, only) {
     runHeader,
     healthAnchor,
     colourBy,
+    detailsAnchors,
+    starGrid,
+    baselineLine,
+    runAside,
     eventSearch,
     tokenOnce,
     skipLink,
@@ -183,7 +192,7 @@ async function missing(page, cfg, ctx) {
   try {
     for (const [url, title] of [
       ["/p/no-such-project", "Project not found"],
-      ["/runs/no-such-run", "Run not found."],
+      ["/runs/no-such-run", "Run not found"],
     ]) {
       await open(other, ctx, url, "main .empty-title");
       const h = await header(other);
@@ -469,10 +478,14 @@ async function githubApp(page, cfg, ctx) {
 // The run's crumbs end at the run, its PR a chip (as on a sample's page), with no "PR #n" level of their own.
 async function runCrumbs(page, cfg, ctx) {
   await open(page, ctx, `/runs/${ctx.ids.roll}`);
-  const crumbs = (await page.locator("main .page-head .crumbs").first().innerText()).replace(/\s+/g, " ").trim();
+  // spec 18: `Runs /` then the name as the h1 (a study's run has its study between them); the PR is a chip after
+  // the name, never a level
+  const crumbs = (await page.locator("main .run-crumbs").first().innerText()).replace(/\s+/g, " ").trim();
   if (/PR #\d+/.test(crumbs)) throw new Error(`the run's crumbs have a PR level: ${crumbs}`);
-  const levels = crumbs.split("›").map((t) => t.trim());
-  if (levels.length !== 3 || levels[1] !== "Runs") throw new Error(`the run's crumbs are ${JSON.stringify(levels)}`);
+  const levels = crumbs.split("/").map((t) => t.trim()).filter(Boolean);
+  if (levels.length !== 1 || levels[0] !== "Runs") throw new Error(`the run's crumbs are ${JSON.stringify(levels)}`);
+  const pr = await (await page.context().request.get(`${ctx.base}/api/runs/${ctx.ids.roll}`)).json().then((r) => r.pr).catch(() => null);
+  if (pr && !(await page.locator(".run-head .run-pr", { hasText: `PR #${pr}` }).count())) throw new Error(`the run's PR #${pr} is not a chip after its name`);
 }
 
 // Once the server is claimed, /setup takes a signed-in site admin to Site admin › Server, the same steps.
@@ -657,6 +670,23 @@ async function titleEdge(page, cfg, ctx) {
 // 768 and 1024 (a tablet, a small laptop window; desktop configurations only), spec 14 §2.2: the rail is 56px and
 // `main` starts at its edge; the rail's toggle opens the wide sidebar over the page, Esc closes it and focus goes
 // back to the toggle; no sideways scroll, and `/` opens the palette.
+/** The mock build's `mock` badge (spec 14's MockBadge): in the sidebar, in the rail at tablet widths and in the
+ * phone bar, on screen; a stack shows none. */
+async function mockBadge(page, cfg, ctx) {
+  const saved = page.viewportSize();
+  const where = cfg.viewport.width < 720 ? [[saved.width, "header.topbar-phone"]] : [[saved.width, "nav.app-nav"], [900, "nav.app-nav.app-nav-rail"]];
+  try {
+    for (const [width, holder] of where) {
+      if (width !== page.viewportSize().width) await page.setViewportSize({ width, height: saved.height });
+      await open(page, ctx, `/p/${ctx.ids.project}`);
+      const shown = await page.locator(`${holder} .mock-badge`).evaluateAll((els) => els.filter((el) => el.getClientRects().length > 0 && el.textContent.trim() === "mock").length);
+      if (ctx.mock ? shown !== 1 : shown !== 0) throw new Error(`at ${width}px ${holder} shows ${shown} mock badges`);
+    }
+  } finally {
+    if (page.viewportSize().width !== saved.width) await page.setViewportSize(saved);
+  }
+}
+
 async function tabletRail(page, cfg, ctx) {
   const saved = page.viewportSize();
   const p = `/p/${ctx.ids.project}`;
@@ -806,28 +836,30 @@ async function focusedOn(page, selector) {
   return page.evaluate((sel) => !!document.activeElement?.matches(sel), selector);
 }
 
-// The run page's header: at most three actions (the pin, Compare…, Share) and one ⋯; Compare… and ⋯ open on
-// screen without sideways scroll, ⋯ › Reproduce… opens the kit dialog, and Escape gives focus back each time.
+// The run page's header (spec 18 §2.1): at most three actions (the pin and Share) and one ⋯; ⋯ opens on screen
+// without sideways scroll with Compare two samples…, Reproduce… and Add a tag… and no trailing separator,
+// ⋯ › Reproduce… opens the kit dialog, and Escape gives focus back each time.
 async function runHeader(page, cfg, ctx) {
-  await open(page, ctx, `/runs/${ctx.ids.roll}`, ".grid-table .sample-chip");
+  await open(page, ctx, `/runs/${ctx.ids.roll}`, ".grid-table .sample-star");
   const found = await page.$$eval(".run-head .head-actions :is(a[href], button, summary)", (els) => {
     const shown = els.filter((el) => !el.closest(".popover-panel, dialog") && el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 0);
     return { overflow: shown.filter((el) => el.closest(".overflow-menu")).length, actions: shown.filter((el) => !el.closest(".overflow-menu")).map((el) => el.getAttribute("aria-label") || el.textContent.trim().slice(0, 24)) };
   });
   if (found.actions.length > 3 || found.overflow !== 1) throw new Error(`the run's header shows ${JSON.stringify(found)}, not at most three actions and one ⋯`);
-  for (const [summary, panel] of [
-    [".run-compare-menu > summary", ".run-compare-panel [role=menuitem]"],
-    [".run-head .overflow-menu > summary", ".overflow-menu-panel [role=menuitem]"],
-  ]) {
-    await page.locator(summary).click();
-    const item = page.locator(panel).first();
-    await item.waitFor({ timeout: 5000 });
-    await onScreen(page, item, `${summary}'s menu`);
-    const wide = await sideways(page);
-    if (wide > 0) throw new Error(`the run page scrolls sideways by ${wide}px with ${summary} open`);
-    await page.keyboard.press("Escape");
-    if (!(await focusedOn(page, summary))) throw new Error(`Escape does not give focus back to ${summary}`);
+  const summary = ".run-head .overflow-menu > summary";
+  await page.locator(summary).click();
+  const item = page.locator(".overflow-menu-panel [role=menuitem]").first();
+  await item.waitFor({ timeout: 5000 });
+  await onScreen(page, item, "⋯'s menu");
+  const wide0 = await sideways(page);
+  if (wide0 > 0) throw new Error(`the run page scrolls sideways by ${wide0}px with ⋯ open`);
+  const entries = await page.$$eval(".overflow-menu-panel :is([role=menuitem], [role=separator])", (els) => els.map((el) => (el.getAttribute("role") === "separator" ? "|" : el.textContent.trim())));
+  for (const want of ["Compare two samples…", "Reproduce…", "Add a tag…"]) {
+    if (!entries.includes(want)) throw new Error(`the run's ⋯ lists ${JSON.stringify(entries)}, without ${want}`);
   }
+  if (entries.at(-1) === "|") throw new Error(`the run's ⋯ ends in a separator: ${JSON.stringify(entries)}`);
+  await page.keyboard.press("Escape");
+  if (!(await focusedOn(page, summary))) throw new Error("Escape does not give focus back to ⋯");
   await page.locator(".run-head .overflow-menu > summary").click();
   await page.locator(".overflow-menu-panel [role=menuitem]", { hasText: "Reproduce" }).click();
   await page.locator("dialog.repro-dialog[open] .repro-line").first().waitFor({ timeout: 10000 });
@@ -837,53 +869,65 @@ async function runHeader(page, cfg, ctx) {
   await page.locator("dialog.repro-dialog[open]").waitFor({ state: "detached", timeout: 5000 }).catch(() => undefined);
   if (await page.locator("dialog.repro-dialog[open]").count()) throw new Error("Escape does not close Reproduce…");
   if (!(await focusedOn(page, ".run-head .overflow-menu > summary"))) throw new Error("closing Reproduce… does not give focus back to ⋯");
-  // ⋯ › Upload manifest (a run uploaded with one) closes the same way
+  // ⋯ › Show the upload manifest (a run uploaded with one) closes the same way
   await page.locator(".run-head .overflow-menu > summary").click();
-  const manifest = page.locator(".overflow-menu-panel [role=menuitem]", { hasText: "Upload manifest" });
+  const manifest = page.locator(".overflow-menu-panel [role=menuitem]", { hasText: "Show the upload manifest" });
   if (await manifest.count()) {
     await manifest.click();
     await page.locator("dialog.manifest-dialog[open]").waitFor({ timeout: 5000 });
     await page.keyboard.press("Escape");
     await page.locator("dialog.manifest-dialog[open]").waitFor({ state: "detached", timeout: 5000 }).catch(() => undefined);
-    if (!(await focusedOn(page, ".run-head .overflow-menu > summary"))) throw new Error("closing Upload manifest does not give focus back to ⋯");
+    if (!(await focusedOn(page, ".run-head .overflow-menu > summary"))) throw new Error("closing Show the upload manifest does not give focus back to ⋯");
   } else {
     await page.keyboard.press("Escape");
   }
 }
 
-// A CI check's Details link (/runs/<slug>#health) lands on the Health panel, and its flagged samples open in
-// their level's queue (the sample page's triage bar steps through it).
+// A CI check's Details link (/runs/<slug>#health) lands on Needs a look (spec 18 §2.1), and its flagged samples
+// open in their level's queue (the sample page's triage bar steps through it).
 async function healthAnchor(page, cfg, ctx) {
-  await open(page, ctx, `/runs/${ctx.ids.roll}#health`, ".health-panel .flag-row");
+  await open(page, ctx, `/runs/${ctx.ids.roll}#health`, "section#health.needs-look .look-row");
   await page.waitForTimeout(300);
   const top = await page.locator("#health").evaluate((el) => Math.round(el.getBoundingClientRect().top));
-  const heading = await page.locator("#health .health-title").evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  const heading = await page.locator("#health .needs-look-title").evaluate((el) => Math.round(el.getBoundingClientRect().top));
   // spec 14: no top bar above 720px; on phones the phone bar
-  const bar = (await page.locator("header.topbar-phone").boundingBox())?.height ?? 0;
-  if (top < -1 || top > Math.max(bar + 80, cfg.viewport.height / 3)) throw new Error(`#health leaves the Health panel's top at ${top}px`);
-  // the sticky top bar never covers the panel's heading
-  if (heading < bar - 0.5) throw new Error(`#health puts the Health heading at ${heading}px, under the ${bar}px top bar`);
-  const links = await page.locator(".health-panel a.flag-sample").evaluateAll((els) => els.map((a) => a.getAttribute("href") ?? ""));
-  if (!links.length) throw new Error("the Health panel lists no flagged sample");
+  const bar = (await page.locator("header.topbar-phone").count()) ? ((await page.locator("header.topbar-phone").boundingBox())?.height ?? 0) : 0;
+  // a short page cannot scroll the section higher: then it is on screen with the page scrolled to its end
+  const end = await page.evaluate(() => Math.ceil(window.scrollY + window.innerHeight) >= document.documentElement.scrollHeight - 1);
+  if (top < -1 || (top > Math.max(bar + 80, cfg.viewport.height / 3) && !(end && top < cfg.viewport.height - 80))) throw new Error(`#health leaves Needs a look's top at ${top}px`);
+  // the sticky top bar never covers the section's heading
+  if (heading < bar - 0.5) throw new Error(`#health puts the Needs a look heading at ${heading}px, under the ${bar}px top bar`);
+  const links = await page.locator(".needs-look a.look-sample").evaluateAll((els) => els.map((a) => a.getAttribute("href") ?? ""));
+  if (!links.length) throw new Error("Needs a look lists no flagged sample");
+  // each flagged sample's link names its cell in a title (the link's text is the cell's short form)
+  const untitled = await page.locator(".needs-look a.look-sample:not([title])").count();
+  if (untitled) throw new Error(`${untitled} flagged sample links in Needs a look have no title`);
   const bare = links.filter((href) => !/[?&]queue=health:(notice|dirty|clean)\b/.test(href));
   if (bare.length) throw new Error(`flagged samples without their queue: ${bare.join(", ")}`);
 }
 
-// Colour by: the inspect run (one scorer, C or I) colours its chips by score with a pass or a fail glyph (and the
-// words for screen readers), keeps ?colour=score, and going back to the default drops the parameter.
+/** Opens the run's grid view panel (`.grid-view > summary`) and returns its Colour by group. */
+async function gridView(page) {
+  if (!(await page.locator(".grid-view[open]").count())) await page.locator(".grid-view > summary").click();
+  await page.locator(".grid-view[open] .grid-view-panel .grid-view-body").waitFor({ timeout: 5000 });
+  return page.locator(".grid-view-panel .grid-colour [role=group]");
+}
+
+// Colour by (in the grid view panel, spec 18 §2.1): the inspect run (one scorer, C or I) colours its stars by score
+// with a pass or a fail mark (data-mark, a shape of its own) and the words for screen readers, keeps
+// ?colour=score, and going back to the default drops the parameter.
 async function colourBy(page, cfg, ctx) {
-  await open(page, ctx, `/runs/${ctx.ids.inspect}`, ".grid-table .sample-chip");
-  const group = page.locator(".grid-colour [role=group]");
-  if (!(await group.count())) throw new Error("the inspect run's grid offers no Colour by");
+  await open(page, ctx, `/runs/${ctx.ids.inspect}`, ".grid-table .sample-star");
+  let group = await gridView(page);
+  if (!(await group.count())) throw new Error("the inspect run's grid view offers no Colour by");
   await group.getByRole("button", { name: "Score" }).click();
   await page.waitForURL(/[?&]colour=score\b/, { timeout: 5000 });
-  const marks = await page.$$eval(".grid-table .sample-chip", (els) =>
-    els.map((el) => ({ pass: el.classList.contains("chip-score-pass"), fail: el.classList.contains("chip-score-fail"), said: el.querySelector(".sr-only")?.textContent ?? "" })),
-  );
-  if (!marks.length || marks.some((m) => !m.pass && !m.fail)) throw new Error(`score chips: ${JSON.stringify(marks.slice(0, 4))}`);
-  // a pass or a fail has marks of its own: the health glyphs (circle-check, triangle, octagon-x) mean health only
-  if (await page.locator(".grid-table .sample-chip .health-icon").count()) throw new Error("a chip coloured by score draws a health glyph");
-  if (marks.some((m) => !/passed|failed/.test(m.said))) throw new Error("a score chip does not say passed or failed to screen readers");
+  const marks = await page.$$eval(".grid-table .sample-star", (els) => els.map((el) => ({ mark: el.dataset.mark, said: el.getAttribute("aria-label") ?? "" })));
+  if (!marks.length || marks.some((m) => m.mark !== "pass" && m.mark !== "fail")) throw new Error(`stars coloured by score: ${JSON.stringify(marks.slice(0, 4))}`);
+  // a pass or a fail has a shape of its own: the health marks (clean, notice, dirty) mean health only
+  if (await page.locator(".grid-table .sample-star :is([data-mark=clean], [data-mark=notice], [data-mark=dirty])").count()) throw new Error("a star coloured by score has a health mark");
+  if (marks.some((m) => !/\((pass|fail)\)/.test(m.said))) throw new Error(`a score star's name does not say (pass) or (fail): ${marks[0].said}`);
+  group = await gridView(page);
   if ((await group.getByRole("button", { name: "Score" }).getAttribute("aria-pressed")) !== "true") throw new Error("Score is not marked as chosen");
   const wide = await sideways(page);
   if (wide > 0) throw new Error(`the run page scrolls sideways by ${wide}px when coloured by score`);
@@ -979,23 +1023,28 @@ async function runsFold(page, cfg, ctx) {
   if (!(await focusedOn(page, "main .filter-bar-open"))) throw new Error("closing the filters sheet does not give focus back to Filters");
 }
 
-// Phones: on the run page the Health panel starts above 300px and the first grid row above 1000px.
+// Phones: on the run page Needs a look starts above 300px and the first grid row (the stacked grid's first h3)
+// above 1000px, with the findings and the shelf present where the run has them.
 async function runFold(page, cfg, ctx) {
-  await open(page, ctx, `/runs/${ctx.ids.roll}`, ".health-panel .flag-row");
-  await page.locator(".grid-table tbody tr").first().waitFor({ timeout: 10000 });
+  await open(page, ctx, `/runs/${ctx.ids.roll}`, ".needs-look .look-row");
+  await page.locator(".grid-stacked h3").first().waitFor({ timeout: 10000 });
   const health = await topOf(page.locator("#health"));
-  const row = await topOf(page.locator(".grid-table tbody tr"));
-  if (health > 300 || row > 1000) throw new Error(`the Health panel starts at ${health}px and the first grid row at ${row}px`);
+  const row = await topOf(page.locator(".grid-stacked h3"));
+  if (health > 300 || row > 1000) throw new Error(`Needs a look starts at ${health}px and the first grid row at ${row}px`);
 }
 
-// Phones: the run grid fits its panel whatever the chips are coloured by (no chip cut at the panel's edge).
+// Phones: the run grid fits its panel whatever the stars are coloured by (no star cut at the panel's edge); each
+// colouring is picked in the grid view panel.
 async function gridFits(page, cfg, ctx) {
   for (const slug of [...new Set([ctx.ids.roll, ctx.ids.mock, ctx.ids.inspect].filter(Boolean))]) {
-    await open(page, ctx, `/runs/${slug}`, ".grid-table .sample-chip");
-    const group = page.locator(".grid-colour [role=group]");
-    const modes = (await group.count()) ? await group.getByRole("button").allInnerTexts() : [""];
+    await open(page, ctx, `/runs/${slug}`, ".grid-table .sample-star");
+    const modes = (await page.locator(".grid-view > summary").count()) && (await (await gridView(page)).count()) ? await (await gridView(page)).getByRole("button").allInnerTexts() : [""];
+    if (await page.locator(".grid-view[open]").count()) await page.keyboard.press("Escape");
     for (const mode of modes) {
-      if (mode) await group.getByRole("button", { name: mode.trim() }).click();
+      if (mode) {
+        await (await gridView(page)).getByRole("button", { name: mode.trim(), exact: true }).click();
+        if (await page.locator(".grid-view[open]").count()) await page.keyboard.press("Escape");
+      }
       await page.waitForTimeout(150);
       const over = await page.locator(".grid-wrap").evaluate((el) => el.scrollWidth - el.clientWidth);
       if (over > 1) throw new Error(`${slug}'s grid${mode ? ` coloured by ${mode.trim()}` : ""} is ${over}px wider than its panel`);
@@ -1003,16 +1052,232 @@ async function gridFits(page, cfg, ctx) {
   }
 }
 
+/** The project's ready runs, each with its detail (at most `limit`), read through the app's own API (on the mock,
+ * whose API answers inside the app, the facts the checks need: MOCK_RUNS). */
+async function runDetails(page, ctx, limit = 25) {
+  if (ctx.mock) return MOCK_RUNS;
+  return page.evaluate(
+    async ({ project, limit }) => {
+      const list = await (await fetch(`/api/runs?project=${encodeURIComponent(project)}&status=ready&limit=${limit}`)).json();
+      return Promise.all(list.items.map(async (r) => (await fetch(`/api/runs/${r.slug}`)).json()));
+    },
+    { project: ctx.ids.project, limit },
+  );
+}
+
+// Details anchors (spec 18 §2.1): `#run-warnings` opens the side panel's Details tab with #run-warnings open and in
+// view; `#finding-2` on a run with three findings opens #run-findings with #finding-2 in view. Each where the
+// project has such a run.
+async function detailsAnchors(page, cfg, ctx) {
+  await open(page, ctx, `/runs/${ctx.ids.roll}`, ".grid-table .sample-star, .grid-stacked .sample-star");
+  const runs = (await runDetails(page, ctx)).filter((r) => !r.study);
+  const warned = runs.find((r) => r.warnings?.length);
+  const found = runs.find((r) => (r.findings ?? []).length >= 3);
+  const panelOn = async (id, inner) => {
+    await page.locator(`:is(aside.side-panel, dialog.panel-sheet[open]) [role=tab][aria-selected=true]`, { hasText: "Details" }).waitFor({ timeout: 10000 });
+    await page.locator(`:is(aside.side-panel, dialog.panel-sheet[open]) details#${id}[open]`).waitFor({ timeout: 10000 });
+    await page.locator(`#${inner}`).waitFor({ timeout: 10000 });
+    await page.waitForTimeout(400);
+    const box = await page.locator(`#${inner}`).evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      return { top: Math.round(b.top), bottom: Math.round(b.bottom) };
+    });
+    if (box.bottom <= 0 || box.top >= cfg.viewport.height) throw new Error(`#${inner} is not in view (${JSON.stringify(box)})`);
+  };
+  for (const [run, hash, id, inner] of [
+    [warned, "run-warnings", "run-warnings", "run-warnings"],
+    [found, "finding-2", "run-findings", "finding-2"],
+  ]) {
+    if (!run) {
+      console.log(`shell.cjs note@${cfg.name}: no ready run for #${hash}; not checked`);
+      continue;
+    }
+    await open(page, ctx, `/runs/${run.slug}#${hash}`, ".grid-table .sample-star, .grid-stacked .sample-star");
+    try {
+      await panelOn(id, inner);
+    } catch (err) {
+      throw new Error(`/runs/${run.slug}#${hash}: ${err.message.split("\n")[0]}`);
+    }
+  }
+}
+
+// The constellation (spec 18 §2.1, M3 to M6): one tab stop; ArrowRight moves focus to the next star; Enter opens it;
+// back on the run page the star is a.sample-star.is-selected with focus and its mark has .star-selected; a row
+// header's hover dims every star outside its row to 0.3 or less; the stars arrive (.arrive-star) on a first load and
+// not on the way back; coloured by health a clean star is starlight (--star-clean), never green.
+async function starGrid(page, cfg, ctx) {
+  const other = await page.context().newPage();
+  try {
+    await other.addInitScript(() => {
+      window.__arrived = false;
+      new MutationObserver(() => {
+        if (document.querySelector(".sample-star.arrive-star")) window.__arrived = true;
+      }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    });
+    await open(other, ctx, `/runs/${ctx.ids.roll}`, ".grid-table .sample-star, .grid-stacked .sample-star");
+    if (!(await other.evaluate(() => window.__arrived))) throw new Error("the run's stars do not arrive (.arrive-star) on a first load");
+    const stops = await other.$$eval(".grid-table .sample-star", (els) => els.filter((el) => el.tabIndex === 0).length);
+    if (stops !== 1) throw new Error(`the grid has ${stops} tab stops, not one`);
+    const first = other.locator(".grid-table .sample-star[tabindex='0']");
+    await first.focus();
+    const from = await first.getAttribute("data-star");
+    await other.keyboard.press("ArrowRight");
+    const to = await other.evaluate(() => document.activeElement?.closest(".sample-star")?.getAttribute("data-star") ?? null);
+    if (!to || to === from) throw new Error("ArrowRight does not move focus to the next star");
+    await other.evaluate(() => {
+      window.__arrived = false;
+    });
+    await other.keyboard.press("Enter");
+    await other.waitForURL((url) => url.pathname === `/samples/${to}`, { timeout: 10000 });
+    await other.locator(".vrow[id^=msg-]").first().waitFor({ timeout: 15000 });
+    await other.goBack();
+    await other.locator(".grid-table .sample-star, .grid-stacked .sample-star").first().waitFor({ timeout: 15000 });
+    await other.waitForTimeout(400);
+    const back = await other.evaluate((id) => {
+      const star = document.querySelector(`a.sample-star[data-star="${id}"]`);
+      return { selected: Boolean(star?.classList.contains("is-selected")), focus: document.activeElement === star, mark: Boolean(star?.querySelector(".star-mark.star-selected")), arrived: window.__arrived };
+    }, to);
+    if (!back.selected || !back.focus || !back.mark) throw new Error(`back on the run page the opened star is ${JSON.stringify(back)}`);
+    if (back.arrived) throw new Error("the stars arrive again on the way back from a sample");
+    if (cfg.viewport.width >= 720) {
+      const header = other.locator(".grid-table tbody th[data-dim-row]").first();
+      await header.hover();
+      await other.waitForTimeout(300);
+      const dim = await header.evaluate((th) => {
+        const row = th.closest("tr");
+        const table = th.closest("table");
+        const seen = (el) => {
+          let o = 1;
+          for (let e = el; e && e !== table.parentElement; e = e.parentElement) o *= Number(getComputedStyle(e).opacity);
+          return o;
+        };
+        return [...table.querySelectorAll(".sample-star")].filter((s) => !row.contains(s)).map(seen).filter((o) => o > 0.31).length;
+      });
+      if (dim) throw new Error(`a row header's hover leaves ${dim} stars outside its row brighter than 0.3`);
+      await other.mouse.move(0, 0);
+    }
+    const clean = await other.evaluate(() => {
+      const mark = document.querySelector(".sample-star .star-mark[data-mark=clean]");
+      if (!mark) return null;
+      const probe = document.createElement("span");
+      probe.style.color = "var(--star-clean)";
+      document.body.append(probe);
+      const want = getComputedStyle(probe).color;
+      probe.remove();
+      const s = getComputedStyle(mark);
+      return { want, has: [s.backgroundColor, s.color, s.borderTopColor].includes(want), got: s.backgroundColor };
+    });
+    if (clean && !clean.has) throw new Error(`a clean star is ${clean.got}, not --star-clean (${clean.want})`);
+  } finally {
+    await other.close();
+  }
+}
+
+// The baseline line (spec 18 §2.1): a run that regressed shows `regressions vs` and a.baseline-compare; a run with no
+// baseline shows `No baseline run`; a share link shows no .baseline-line; the line keeps its height from loading
+// to loaded.
+async function baselineLine(page, cfg, ctx) {
+  const other = await page.context().newPage();
+  try {
+    await other.addInitScript(() => {
+      window.__lineHeights = [];
+      new MutationObserver(() => {
+        const line = document.querySelector(".baseline-line");
+        if (line) window.__lineHeights.push(Math.round(line.getBoundingClientRect().height * 10) / 10);
+      }).observe(document, { subtree: true, childList: true, characterData: true });
+    });
+    const runs = await (async () => {
+      await open(other, ctx, `/runs/${ctx.ids.roll}`, ".baseline-line:not([aria-busy])");
+      return runDetails(other, ctx);
+    })();
+    const regressed = ctx.ids.regressed ?? (ctx.mock ? ctx.ids.roll : null);
+    if (regressed) {
+      await open(other, ctx, `/runs/${regressed}`, ".baseline-line:not([aria-busy])");
+      const text = await other.locator(".baseline-line").innerText();
+      if (!/regressions? vs /.test(text) || !(await other.locator(".baseline-line a.baseline-compare").count())) throw new Error(`the regressed run's baseline line reads ${JSON.stringify(text)}`);
+      const heights = await other.evaluate(() => window.__lineHeights);
+      if (new Set(heights).size > 1) throw new Error(`the baseline line changes height from loading to loaded: ${heights.join(", ")}`);
+    } else console.log(`shell.cjs note@${cfg.name}: no run with a regression; its baseline line not checked`);
+    let lone = ctx.mock ? MOCK_NO_BASELINE : null;
+    for (const run of ctx.mock ? [] : runs) {
+      const cmp = await other.evaluate(async (slug) => (await fetch(`/api/runs/${slug}/compare?base=auto`)).json().catch(() => null), run.slug);
+      if (cmp && cmp.base === null) {
+        lone = run.slug;
+        break;
+      }
+    }
+    if (lone) {
+      await open(other, ctx, `/runs/${lone}`, ".baseline-line:not([aria-busy])");
+      const text = await other.locator(".baseline-line").innerText();
+      if (!text.includes("No baseline run")) throw new Error(`/runs/${lone}'s baseline line reads ${JSON.stringify(text)}, not No baseline run`);
+    } else console.log(`shell.cjs note@${cfg.name}: no run without a baseline; No baseline run not checked`);
+    const token = ctx.ids.share?.run?.token ?? (ctx.mock ? MOCK_SHARE_RUN : null);
+    if (token) {
+      await open(other, ctx, `/s/${token}`, "main h1");
+      await other.locator(".grid-table .sample-star, .grid-stacked .sample-star").first().waitFor({ timeout: 15000 });
+      if (await other.locator(".baseline-line").count()) throw new Error("a share link's run page shows a baseline line");
+    }
+  } finally {
+    await other.close();
+  }
+}
+
+// The run's aside (spec 18 §2.1): the newest thread card picks a thread that mentions the viewer over a newer one
+// and opens the panel's Threads tab with thread= in the URL; on a study's audit run the study door and, in
+// .run-findings, the veil with no finding while the viewer has not seen the study, and neither once seen (its
+// finding shows); on its Files tab study/claims.json has no link before seen and one after.
+async function runAside(page, cfg, ctx) {
+  await open(page, ctx, `/runs/${ctx.ids.roll}`, ".grid-table .sample-star, .grid-stacked .sample-star");
+  const threads = ctx.mock ? MOCK_THREADS : await page.evaluate(async (slug) => (await (await fetch(`/api/threads?run=${slug}&status=open`)).json()).items ?? [], ctx.ids.roll);
+  if (threads.length) {
+    const mention = threads.filter((t) => t.mentions_me).sort((a, b) => (a.last_at < b.last_at ? 1 : -1))[0];
+    const want = mention ?? [...threads].sort((a, b) => (a.last_at < b.last_at ? 1 : -1))[0];
+    const card = page.locator("a.run-thread-card");
+    await card.waitFor({ timeout: 10000 });
+    const href = new URL((await card.getAttribute("href")) ?? "", page.url());
+    const key = `${want.target_type}:${want.target_id}`;
+    if (href.searchParams.get("thread") !== key) throw new Error(`the thread card opens ${href.searchParams.get("thread")}, not ${key}${mention ? " (the thread that mentions the viewer)" : ""}`);
+    await card.click();
+    await page.waitForURL((url) => url.searchParams.get("thread") === key, { timeout: 10000 });
+    await page.locator(":is(aside.side-panel, dialog.panel-sheet[open]) [role=tab][aria-selected=true]", { hasText: "Threads" }).waitFor({ timeout: 10000 });
+  } else console.log(`shell.cjs note@${cfg.name}: the run has no open thread; its card not checked`);
+  // the study's audit run, before and after the viewer has seen the study (the mock's ?mock_seen=1)
+  const audit = ctx.mock ? { slug: MOCK_AUDIT_RUN, seen: false } : await page.evaluate(async (project) => {
+    const items = (await (await fetch(`/api/projects/${encodeURIComponent(project)}/studies`)).json()).items ?? [];
+    const study = items.find((s) => s.name === "mfa-fixture-audit") ?? items[0];
+    return study?.audit ? { slug: study.audit.slug, seen: study.seen } : null;
+  }, ctx.ids.project);
+  if (!audit) return;
+  for (const seen of ctx.mock ? [false, true] : [audit.seen]) {
+    const q = ctx.mock && seen ? "?mock_seen=1" : "";
+    await open(page, ctx, `/runs/${audit.slug}${q}`, ".run-findings");
+    await page.waitForTimeout(300);
+    const aside = await page.evaluate(() => ({ door: document.querySelectorAll(".run-study-door").length, veil: document.querySelectorAll(".run-findings .study-veil").length, findings: document.querySelectorAll(".run-findings .finding").length }));
+    const want = seen ? { door: 0, veil: 0 } : { door: 1, veil: 1, findings: 0 };
+    if (aside.door !== want.door || aside.veil !== want.veil || (!seen && aside.findings) || (seen && ctx.mock && !aside.findings)) throw new Error(`the audit run's aside ${seen ? "after" : "before"} seen: ${JSON.stringify(aside)}`);
+    await open(page, ctx, `/runs/${audit.slug}?tab=files${ctx.mock && seen ? "&mock_seen=1" : ""}`, ".file-table");
+    const claims = page.locator(".file-table tbody tr", { hasText: "claims.json" }).first();
+    if (await claims.count()) {
+      const links = await claims.locator(".file-path a[href]").count();
+      if (seen ? !links : links) throw new Error(`the audit run's study/claims.json has ${links ? "a link" : "no link"} ${seen ? "after" : "before"} seen`);
+    }
+  }
+}
+
 // Desktop: a list page's filter row keeps Clear on the row of its controls (no lone control on a second row).
+// Clear shows only while a filter is set, so each list opens filtered.
 async function filterRow(page, cfg, ctx) {
-  for (const url of [`/p/${ctx.ids.project}/runs`, `/p/${ctx.ids.project}/interventions`]) {
+  for (const url of [`/p/${ctx.ids.project}/runs?health=dirty`, `/p/${ctx.ids.project}/interventions?outcome=rejected`]) {
     await open(page, ctx, url, "main .filter-bar-row");
     const tops = await page.locator("main .filter-bar-row").first().evaluate((row) =>
       [...row.children].filter((el) => el.getBoundingClientRect().width > 0).map((el) => ({ what: el.className || el.tagName, top: Math.round(el.getBoundingClientRect().top), bottom: Math.round(el.getBoundingClientRect().bottom) })),
     );
     const clear = tops.find((t) => /filter-bar-clear/.test(t.what));
     const first = tops[0];
-    if (clear && first && clear.top >= first.bottom) throw new Error(`${url}: Clear wraps to a row of its own (${JSON.stringify(tops)})`);
+    if (!clear) throw new Error(`${url}: a filter is set and the row shows no Clear (${JSON.stringify(tops.map((t) => t.what))})`);
+    // the row may wrap; Clear never ends up alone on a row
+    const alone = first && clear.top >= first.bottom && !tops.some((t) => t !== clear && t.top < clear.bottom && t.bottom > clear.top);
+    if (alone) throw new Error(`${url}: Clear wraps to a row of its own (${JSON.stringify(tops)})`);
   }
 }
 
@@ -1172,12 +1437,33 @@ async function guideMockStates(page, cfg, ctx) {
 
 /** The shell's checks of spec 14 that also run alone against the mock build (`--shell`), at one configuration. */
 function shellMockChecks(phone) {
-  return [scope, missing, menus, accountHelp, overlayFeedback, focusedShell, skipLink, themeSwitch, homePage, studiesPage, guideLink, welcomeCallout, ...(phone ? [phoneTopbar, touchTargets] : [titleEdge, tabletRail])];
+  return [scope, missing, menus, accountHelp, overlayFeedback, focusedShell, skipLink, themeSwitch, homePage, studiesPage, guideLink, welcomeCallout, mockBadge, ...(phone ? [phoneTopbar, touchTargets] : [titleEdge, tabletRail])];
+}
+
+/** The run page's checks of spec 18 that also run alone against the mock build (`--run`), at one configuration: the
+ * mock has the states they read (three findings, a run with parse warnings, one without a baseline, a thread that
+ * mentions the viewer, the study's audit run before and after `?mock_seen=1`). */
+function runMockChecks(phone) {
+  return [runCrumbs, runHeader, healthAnchor, colourBy, detailsAnchors, starGrid, baselineLine, runAside, ...(phone ? [runFold, gridFits] : [compareCells])];
 }
 
 /** What the mock's data says (web/src/mock/home.ts): ma-auto-evals' newest study, not seen, with a write-up
  * and items on its shelf; Orbit dev, a project with no run. */
-const MOCK_IDS = { project: "ma-auto-evals", roll: "k7q2m4xa", empty: "orbit-dev" };
+const MOCK_IDS = { project: "ma-auto-evals", roll: "k7q2m4xa", empty: "orbit-dev", inspect: "i5n3pq7t", regressed: "k7q2m4xa" };
+/** The mock's share link to the rich run and its study's audit run (web/src/mock: fixtures.ts, studies.ts). */
+const MOCK_SHARE_RUN = "css_demo0003_0123456789abcdefghijklmnopqrstuv";
+const MOCK_AUDIT_RUN = "a7u2d1ts";
+/** What runDetails needs of the mock's runs: the one with parse warnings and the rich run's three findings. */
+const MOCK_RUNS = [
+  { slug: "a9d4k1ze", warnings: ["malformed orbit_audit_intervention record"], findings: [] },
+  { slug: "k7q2m4xa", warnings: [], findings: [{}, {}, {}] },
+];
+const MOCK_NO_BASELINE = "n0b4s3ln";
+/** The rich run's open threads as the run aside reads them: the one that mentions the viewer is older (shared.test.ts). */
+const MOCK_THREADS = [
+  { target_type: "message", target_id: "101:branch-2:9", mentions_me: true, last_at: "1" },
+  { target_type: "run", target_id: "k7q2m4xa", mentions_me: false, last_at: "2" },
+];
 const MOCK_FACTS = { study: { slug: "st4dy7ab", audit: { status: "ready" }, claims: { total: 9 }, seen: false, has_writeup: true }, shelf: 5 };
 
 async function main(argv) {
@@ -1186,7 +1472,8 @@ async function main(argv) {
     return i >= 0 ? argv[i + 1] : fallback;
   };
   const shell = argv.includes("--shell");
-  if (!argv.includes("--guide") && !shell) throw new Error("only the guide's and the shell's checks run alone: pass --guide or --shell");
+  const runPage = argv.includes("--run");
+  if (!argv.includes("--guide") && !shell && !runPage) throw new Error("only the guide's, the shell's and the run page's checks run alone: pass --guide, --shell or --run");
   const { mockDist, serve } = require("./mock.cjs");
   const dist = mockDist(arg("dist"));
   if (!dist) throw new Error("no mock build: run `npm run build:mock` in web/, or pass --dist DIR");
@@ -1203,16 +1490,16 @@ async function main(argv) {
       { name: "dark-1280", viewport: { width: 1280, height: 800 }, colorScheme: "dark" },
       { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
       { name: "dark-390", viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true },
-    ]) {
+    ].filter((c) => !arg("configs") || arg("configs").split(",").includes(c.name))) {
       const context = await checkContext(browser, options);
       const page = await context.newPage();
       page.on("pageerror", (err) => problems.push(`${name}: page error: ${err.message}`));
       const found = [];
-      const checks = shell ? shellMockChecks(options.viewport.width < 720) : [...GUIDE_CHECKS, guideMockStates];
+      const checks = runPage ? runMockChecks(options.viewport.width < 720) : shell ? shellMockChecks(options.viewport.width < 720) : [...GUIDE_CHECKS, guideMockStates];
       await run(page, { name, ...options }, { base, out, ids: MOCK_IDS, facts: MOCK_FACTS, mock: true, timings: {}, problems: found }, checks);
       await context.close();
       problems.push(...found);
-      console.log(`shell.cjs ${shell ? "--shell" : "--guide"}@${name}: ${found.length ? `${found.length} problem(s)` : "ok"}`);
+      console.log(`shell.cjs ${runPage ? "--run" : shell ? "--shell" : "--guide"}@${name}: ${found.length ? `${found.length} problem(s)` : "ok"}`);
     }
   } finally {
     await browser.close();
