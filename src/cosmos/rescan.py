@@ -4,8 +4,8 @@ The server scans a blob once, when it arrives (`blobs.scanned_at`), and parses i
 so a run stored before a pattern was added or fixed keeps whatever the scan of its day missed. `rescan` reads
 the chosen runs' blobs again as the upload scan does (`.eval` members decompressed, an image's compressed
 metadata text too), streamed from the store in chunks (`BlobStore.open`: ranged reads on S3, nothing downloaded
-whole), then each run's manifest and the parsed text of its samples, and reports per run and file the patterns
-that hit, never the matched text.
+whole), then each run's manifest, the paths of its files (a run stored before uploads scanned them) and the
+parsed text of its samples, and reports per run and file the patterns that hit, never the matched text.
 
 A blob that hits loses its `scanned_at`, so the server scans it again, and refuses it, before it serves the file,
 reuses it for another upload or parses it; what the report views computed from it (`report_docs`: a Markdown
@@ -269,7 +269,8 @@ class _Rescan:
         self._quarantine()
 
     def texts(self) -> None:
-        """Scan each chosen run's manifest and the parsed text of its samples, a run at a time."""
+        """Scan each chosen run's manifest, its files' paths and the parsed text of its samples, a run at a
+        time."""
         done, last = 0, 0
         while True:
             with self.sessions() as db:
@@ -289,6 +290,11 @@ class _Rescan:
                 if named := labels_in(json.dumps(manifest or {}, ensure_ascii=False)):
                     found["manifest"] = named
                 with self.sessions() as db:
+                    in_paths: set[str] = set()
+                    for path in db.scalars(select(RunFile.path).where(RunFile.run_id == run_id)):
+                        in_paths |= labels_in(path)
+                    if in_paths:
+                        self._report(*run).add(FILE_NAME, [Hit(label) for label in sorted(in_paths)])
                     for log, texts in parsed_text(db, run_id):
                         self.result.rows += 1
                         for text in texts:

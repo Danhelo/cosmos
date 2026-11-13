@@ -1378,13 +1378,15 @@ which have daylight values.
   `nosniff`. cosmos never decodes pixels on the server (no imaging library). SVG and GIF are refused.
 - **Secret scan, both sides.** Images: raw bytes and decompressed PNG text; Markdown: raw text; pages: title
   and body; every file's relative path, which the CLI refuses and the server answers 422, naming the pattern and
-  never the path. When a stored Markdown blob fails a later scan (`cosmos rescan`, or a read that scans it
-  again), its `report_docs` rows are dropped and, in the same transaction, the heading and excerpt of block
-  threads on documents computed from it are blanked (the run's key of each file holding it, and the study's key
-  only for its current audit run's file; doc, key and kind stay, so each thread stays reachable). Pixels are
-  not scanned, and the CLI says so on each upload with images. Frame tokens are `cosf_…`; the scan learns the
-  pattern, so a token pasted into a comment or a page is refused, and access logs redact it (`logs.py`), as
-  share tokens are.
+  never the path (the CLI lists a skipped file whose path matches under a fixed label, and `cosmos rescan` reads
+  the paths of the runs stored before, naming such a run and no path). When a stored Markdown blob fails a later
+  scan (`cosmos rescan`, or a read that scans it again), its `report_docs` rows are dropped and, in the same
+  transaction, the heading and excerpt of block threads on documents computed from it are blanked (the run's
+  key of each file holding it, and the study's key for a file of any of its audit runs, since a thread under
+  that key copied its anchor from whichever was the current one when it started; doc, key and kind stay, so
+  each thread stays reachable). Pixels are not scanned, and the CLI says so on each upload with images. Frame
+  tokens are `cosf_…`; the scan learns the pattern, so a token pasted into a comment or a page is refused, and
+  access logs redact it (`logs.py`), as share tokens are.
 - **Untrusted text.** Write-ups, pages, alt text, file names, quoted posts and every string in `ReportDoc` are
   rendered as text, through spec 15's renderer (no raw HTML, links only `http(s)` and in-app) or as plain text.
   External images are never loaded: they become links (and the SPA's CSP would block them anyway). An unfurl
