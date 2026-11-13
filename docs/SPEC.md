@@ -813,13 +813,13 @@ Changed:
   left with 24px before the page; the runs and interventions facet rails are as wide as the section nav, so at
   1280 page titles start at only two x positions.
 - **Focus.** A control that replaces itself hands focus to what replaces it, and back on Cancel: "Mark all
-  read" in the bell to "all caught up", the run page's "Two samples of this run…" (in Compare…) to the grid's first tick box, a project
+  read" in the bell to "all caught up", the run page's "Compare two samples…" (in ⋯) to the grid's first tick box, a project
   request's "Approve…" and "Decline…" to the form's first field. On touch screens the run page's header
   actions and its "Upload manifest" disclosure are 32px high.
 - **Confirmations and toasts.** Every confirmation is the kit's `ConfirmDialog` (`useConfirm`), and what a page
   did is said in a toast (`useToast`; the provider is in `Layout`, on `/setup` and on shared pages): "Saved",
   "Token created", "Revoked …", "Removed …", "Linked …", "Unlinked …", "Deleted …", "Link copied", pinning and
-  unpinning a run, a saved search. On phones the toasts sit above the sample page's floating Notes bar
+  unpinning a run, a saved search. On phones the toasts sit above a shared sample page's floating Notes bar
   (`--toast-lift`).
 - **Document titles** name the page, then its crumbs from the nearest to the farthest (leaving out "Runs" and
   a PR), then "cosmos": `Members · Settings · default · cosmos`, `<run> · <project> · cosmos`, `Compare runs ·
@@ -842,16 +842,15 @@ Changed:
   (`3 scenarios × 2 conditions`, or tasks × models for Inspect logs) and then its slug; it names no models for
   ma-auto-evals runs and no PR title, which `RunSummary` does not carry (the PR and commit have a column of their own). A
   project with no runs shows the three ways to upload the first one.
-- **Run page** (`/runs/:slug`): the header has at most two actions and **⋯**: **Compare…** (a menu as narrow as
-  ⋯'s: with the baseline, or two samples of the grid), Share, and ⋯ with Reproduce… (the kit dialog the sample
-  page opens), Open report, Upload manifest (a dialog that gives focus back to ⋯ when it closes), Download
-  files, Search this run and Interventions of this run; the pin is a toggle beside the title. Under it the
-  health bar runs the page's width, then tabs **Samples · Interventions · Files**
+- **Run page** (`/runs/:slug`, spec 18 §2.1): the header has at most two actions and **⋯**: Share, and ⋯ with
+  Compare two samples… (tick two stars of the grid), Reproduce… (the kit dialog the sample page opens), Open
+  report, Show the upload manifest (a dialog that gives focus back to ⋯ when it closes), Download files, Add a
+  tag…, Search this run and Interventions of this run; the pin is a toggle beside the title. Under it the
+  counted header and the baseline line (which links to Compare runs), then tabs **Samples · Interventions · Files**
   (`?tab=interventions|files`; Interventions only on an audited, ready run; inside it the run is left out of
   each row, and the tab's foot counts the run's interventions). `?scenario=&condition=` narrows the grid to
-  one cell (Compare runs links there), with a way back to the whole run. On phones a grid chip wraps its parts
-  rather than widen the grid past its panel. The grid's colours and the Health panel are in "v2: Run health ›
-  Frontend".
+  one cell (Compare runs links there), with a way back to the whole run. On phones the grid is stacked and
+  never wider than its panel. The grid's stars, Needs a look and Details are in "v2: Run health › Frontend".
 - **Interventions** (`/p/:project/interventions`) have the runs list's frame: a facet rail (op, outcome, actor,
   off-seat; on phones **Filters (n active)**) with the project's saved searches, run and cell filters, and
   **Search interventions** (`q`); the bar keeps four inline controls (the PR select is in More filters). Each
@@ -2354,7 +2353,7 @@ it would ask for a token.
 
 - A CI upload queues `github_check` when it starts (an `in_progress` check run named `cosmos` on the head sha,
   whose `external_id` is the run and whose "Details" link, `details_url`, opens the comparison
-  (`/runs/<slug>/compare?base=<base>`) when a regression rule fired, the run's Health panel
+  (`/runs/<slug>/compare?base=<base>`) when a regression rule fired, the run's Needs a look
   (`/runs/<slug>#health`) when the run is not clean, else the run; `health.store.check_summary`,
   `github_app.checks.summarize`) and again when the run becomes `ready` or `failed`
   (completed). Deleting a CI run (`DELETE /api/runs/{slug}`), the stale-upload sweep removing an abandoned
@@ -2844,7 +2843,7 @@ The sample page (`/samples/:id`, and a shared sample under `/s/<token>`):
   tag…**. A shared page shows **Copy link** only. A sample that is not there is a calm "Sample not found" page
   with a way back, like a run.
 - **Triage bar.** A sample opened with `?queue=health:<level>` (`clean`, `notice` or `dirty`; anything else
-  shows nothing; the run's Health panel links so) has a bar above its header: the level's badge ("Notice
+  shows nothing; the run's Needs a look links so) has a bar above its header: the level's badge ("Notice
   queue"), "n of N in this run" (or "This sample is not notice; the queue has N samples"), previous and next in
   the queue (the links keep the parameter, as `e` and `Shift+E` do) and **Back to run**. The bar holds the
   position, so the header leaves its ‹ n of N › out. On phones the bar is one row: the badge, "n/N" ("–/N"
