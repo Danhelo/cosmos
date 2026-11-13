@@ -993,9 +993,9 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   design is the pick bar's "Audit this cell…" / "Audit these cells…". The `1`, `2`, `3` and `e` keys of the blind
   frame reuse the sample page's tab and next-sample shortcuts, so the `?` overlay still names those.
 - Run and sample pages (v2, spec 18): the `l2-audit` fixture's audit run has no findings (its write-up is
-  `writeup.md`, which spec 16's veil covers), so on a stack the run aside's check sees the Findings veil before
-  the study is seen but has no finding to find after the reveal; the mock's audit run has one, and
-  `shell.cjs --run` checks both sides there.
+  `writeup.md`, which spec 16's veil covers), so on a stack the run aside's check follows the viewer's own
+  state (the Findings veil only while blind review is open) but has no finding to find; the mock's audit run
+  has one, and `shell.cjs --run` checks its three states there (by default, `?mock_blind=1`, `?mock_seen=1`).
 - Night sky redesign (v2, specs 14 to 19): the full `scripts/browser_check.cjs` was never run in one go over
   the four configurations on a stack after the redesign (it takes more than 50 minutes); its modules and flows
   ran one configuration at a time, and on a stack the flows were never run at dark-1280 or light-390. The

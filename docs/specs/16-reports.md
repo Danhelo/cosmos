@@ -301,9 +301,10 @@ heading, sans otherwise) and the thread link.
 
 **States.**
 - Loading: the byline row and four still paragraph shapes (`Skeleton`), and the rail's shelf placeholders.
-- Not seen yet (members only). On the Write-up tab spec 17 draws its `Veil` (`Shows the auditor's
+- Reviewing blind (members only; spec 17's `blind` is `open`, so `seen` is false). By default the write-up
+  shows. While the member reviews blind, on the Write-up tab spec 17 draws its `Veil` (`Shows the auditor's
   conclusions`, the button `Show the write-up`, or `Show the reports` when the tab is labelled `Reports`, and
-  the link `Review them blind first`), and `StudyWriteup` with `veiled` renders and fetches nothing. On
+  the link `Continue blind review`), and `StudyWriteup` with `veiled` renders and fetches nothing. On
   `ReportPage` (another document of one of the study's audit runs, or a page on the study) this spec draws the
   same component in place of the view: `<Veil study={slug} label="Shows the auditor's conclusions"
   button="Show the report" blindLink onShown={reload} />`, with `button="Show the page"` for a page. Nothing of
@@ -432,7 +433,9 @@ on phones).
 
 The rule is the rulings' one: before a person has seen a study's conclusions, cosmos does not show them; one
 press shows them, and that press is recorded. Spec 17 owns the rule (`studies.has_seen`, `study_reveals`, the
-`Veil` component); this spec asks it and never decides it. Veiled until seen, for a member:
+`Veil` component); this spec asks it and never decides it. A study's conclusions show by default; `seen` is
+false only while the member reviews the study blind (spec 17's `blind` is `open`). Veiled until seen, for a
+member:
 
 - the study's write-up (the Write-up tab and every route to it);
 - every report view of the study's audit runs, the current one or an earlier one: Markdown, images and
@@ -447,11 +450,13 @@ listed without a link, spec 17-H and spec 18), experiment runs and their files, 
 How each door keeps it:
 - Home's `Read the write-up` (spec 14) and the shelf's write-up item open `/studies/{slug}?tab=writeup`; the
   run route of the write-up or of an embedded image redirects there (§2.2). On that tab spec 17 draws the
-  veil while the study is not seen, and `StudyWriteup` renders nothing (§2.3).
+  veil only while the member reviews the study blind (`seen` false), and `StudyWriteup` renders nothing
+  (§2.3); otherwise the write-up shows.
 - `ReportPage` draws the same `Veil` (`Show the report`, `Show the page`) while `ReportView.veiled` is true or
   `Page.seen` is false.
 - The veil's button is spec 17's: it calls `api.revealStudy(slug)` (recorded with `via: "chose"`), then
-  `onShown`, and the view reloads. The link `Review them blind first` opens `/studies/{slug}/review`.
+  `onShown`, and the view reloads. The link `Continue blind review` starts blind review (spec 17's
+  `api.startBlind`, a no-op while it is open) and opens `/studies/{slug}/review`.
 - The server sends nothing veiled to a member who has not seen the study (§4.2, §4.3, §4.8): report reads
   answer without the document, raw files and frame URLs answer spec 17's 409 `{detail: "shown after you see
   the study", reason: "veiled"}`, shelf items carry only kind, title and author.
@@ -1234,7 +1239,7 @@ the two block actions while it shows a document. None sets `overflow`. The `?` o
   `study_id` for study documents, the enum value in `0030`); the renderer's `renderText`, `renderLink`,
   `renderImage` and `headingBase: 1`; `threadKey` for `Comment` where the rail is hidden; `CitationChip`.
 - Spec 17 (Write-up tab): renders `<StudyWriteup slug veiled={!seen} share />` and draws its own `Veil` on the
-  tab while not seen; the rail replaces its aside on that tab; with shelf items but no write-up the tab is
+  tab while the member reviews blind (`seen` false only while `blind` is `open`); the rail replaces its aside on that tab; with shelf items but no write-up the tab is
   labelled `Reports` and `StudyWriteup` shows the cards density; `ReportPage` draws `Veil` with the props of
   §2.3; spec 17 owns `studies.has_seen`, `studies.veiled_file`, `study_reveals`, `api.revealStudy`, the 409
   shape, `--side-a`, `--side-b`, `ClaimMark` and `cosmos.quotes` (17-Q); 17-H adds the 409 on the files
@@ -1268,9 +1273,10 @@ A new module `scripts/browser_checks/reports.cjs`, called once from `browser_che
   call chip; the harness's heading and sentence are absent and `Audit facts` is present;
 - keyboard: `j` selects the next block, `c` opens a thread, Tab from the article's first link to its last
   visits only links, chips, numbers and the figure's controls;
-- the veil: as a member who has not seen the study, Home's `Read the write-up` and
-  `/runs/{audit}/reports/writeup.md` land on the study's Write-up tab showing `Shows the auditor's
-  conclusions`, `Show the write-up` and `Review them blind first`, and no request for the write-up is made;
+- the veil: as a member reviewing the study blind (`?mock_blind=1`, or blind review started on a stack),
+  Home's `Read the write-up` and `/runs/{audit}/reports/writeup.md` land on the study's Write-up tab showing
+  `Shows the auditor's conclusions`, `Show the write-up` and `Continue blind review`, and no request for the
+  write-up is made;
   `report.html` shows `Show the report`; the shelf's items show no counts and no image; after `Show the
   write-up` the write-up renders;
 - the image view and the frame view (the iframe's `sandbox` is exactly `allow-scripts`, a script in the fixture
@@ -1309,7 +1315,8 @@ which have daylight values.
   paragraph with `call 4`, a matching `8/20` and a differing `17/20`, a figure with a twin that differs, a
   figure that cannot be drawn (`rounds`), a found quote with an earlier copy, a missing quote, an unfurled post,
   a run link, an external image, an image that is not uploaded, and one orphan thread; two images,
-  `report.html`, and a page by an agent. The mock study's `seen` (spec 17's `?mock_seen=1`) drives the veil:
+  `report.html`, and a page by an agent. The mock study's `seen` drives the veil: it is
+  true by default and false only while blind review is open (spec 17's `?mock_blind=1`, or `POST .../blind`);
   while it is false the mock answers the veiled shapes of §4.3 and §4.8 (409 for the write-up).
   `server.ts` routes the new endpoints (16-F's block). In mock mode the frame URL is `/mock/report.html` (a
   static file in `web/public/mock/`); the CSP is not exercised in mock mode, only in the server checks.

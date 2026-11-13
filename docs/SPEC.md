@@ -1531,7 +1531,8 @@ GitHub App's check run shows for a run, from its auto comparison:
   scrolls to the section once the run has loaded. Details in the side panel holds Health, Parse warnings
   (`#run-warnings` opens it), Findings (`#finding-<i>` opens it at that finding), Run, Tags and Factors. On a
   study's audit run the findings (beside the grid and in Details) and the Files tab's links to the study's
-  files wait until the viewer has seen the study (spec 17's veil); the aside links the study instead.
+  files show by default and wait only while the viewer reviews the study blind (spec 17's veil); the aside
+  links the study instead.
 - The grid draws one star per sample (`a.sample-star[data-mark]`, its mark `.star-mark`), one row per
   scenario and one column per condition, with a row's worst level by its name; it is one tab stop (the arrow
   keys move between stars, Home and End to a row's ends, Enter opens one), and coming back from a sample
@@ -3565,7 +3566,7 @@ nesting 8 deep. Transcripts stay text.
   "Resolved <n>"), "New thread" where the page passes targets, and the thread view (`.thread-view`, labelled
   "Thread on <anchor label>") with Resolve and Reopen, the composer (`form.composer`, Send) and each agent's
   turn (`.agent-turn`: "Waiting for @<handle>", then its live step; the answer with its trace, Stop, Ask
-  again). A study's Threads and Ask tabs show spec 17's veil until the member has seen the study.
+  again). A study's Threads and Ask tabs show spec 17's veil while the member reviews the study blind.
 - The **Ask** tab (`.ask-tab`): a private conversation with one agent of the project about the page,
   `?panel=ask&ask=<id>` opens one, and "Move to a thread" publishes it.
 - `/p/:project/agents` (the Agents page: each agent with what it is doing now), `/p/:project/agents/new`
@@ -4141,8 +4142,9 @@ is `exp-<n>` and whose value looks like a run slug.
 - **`/studies/:slug`** (spec 17 §2.1; `?tab=writeup|claims|search|ledger|transcript|brief`, Claims the
   default; `?tab=timeline` is replaced by `?tab=search`): crumbs `Studies` › the study's name (mono) with the
   outline badge `L2 audit` in auditor violet, inside `span.study-marks` (a list later features add marks to);
-  `Review blind` (primary) while the member has unanswered claims and has not seen the study; the `⋯` menu
-  (`Open the audit run`, `Show the verdicts` while not seen, `Always start in blind review: on/off`, then spec
+  `Review blind` (primary) while the member has unanswered claims and blind review is not closed (it starts
+  blind review with `POST /api/studies/{slug}/blind`, then opens it; a failed start shows `Couldn't start
+  blind review. Try again.`); the `⋯` menu (`Open the audit run`, `Show the verdicts` while reviewing blind, `Always start in blind review: on/off`, then spec
   14's page actions); the `h1` is the study's question (Instrument Serif), else its name; the meta line `from
   the brief · {n} experiments · $spent of $budget · {n} claims, {m} answered by you · {n} extra checks`. The tabs
   are data (`STUDY_TABS` in `web/src/lib/studies.ts`, each `{key, label, count?, shown}`), so a later feature
@@ -4157,15 +4159,15 @@ is `exp-<n>` and whose value looks like a run slug.
     its run's Results tab ("Open exp-<n>");
   - **Brief**: the brief's text, then `The auditor's conclusions` and `Review of the audit` (`review.json`),
     each badged "interpretation, unchecked".
-- **The veil** (`components/Veil.tsx`, one component; its rules in `pages/study.css`): until the member has
-  seen the study, the Claims tab, the Brief tab's conclusions and review, the Write-up tab and the side panel
+- **The veil** (`components/Veil.tsx`, one component; its rules in `pages/study.css`): a study's conclusions
+  show by default; only while the member reviews it blind (`blind` is `open`, so `seen` is false) the Claims tab, the Brief tab's conclusions and review, the Write-up tab and the side panel
   (its Threads and Ask tabs, through spec 14's `hold`) show `.study-veil`: a lock, the fixed label, the button
-  and `Later answers are not blind.`; the Write-up veil adds `Review them blind first`. Labels: `Hidden until
+  and `Later answers are not blind.`; the Write-up veil adds `Continue blind review`. Labels: `Hidden until
   you answer: the auditor's verdicts, the recount, teammates' answers.` / `Show the verdicts` (Claims, the
   panel), `Hidden until you answer: the auditor's conclusions and the review of the audit.` / `Show the
   conclusions` (Brief), `Shows the auditor's conclusions` / `Show the write-up` (Write-up). One press reveals
   the study and lifts every veil of the page; a failed reveal says `Couldn't show them. Try again.`. The palette
-  offers no Ask on the page until then. The Search, Ledger and Transcript tabs and the brief are never veiled,
+  offers no Ask on the page while it is veiled. The Search, Ledger and Transcript tabs and the brief are never veiled,
   nor is a share link.
 - **The aside** (`aside.study-aside`, `About this study`, on the Claims tab; under the claims at 1100px and
   narrower): `What it tried` (up to five launches with their state: rejected, launched with a warning,
@@ -4364,7 +4366,7 @@ same way: `seen` true, and its run references carry the stored level.
 
 ### Frontend
 
-- **Claims tab** (`/studies/:slug`, the default; spec 17 §2.2), once the member has seen the study: groups
+- **Claims tab** (`/studies/:slug`, the default; spec 17 §2.2), shown by default: groups
   `Doesn't hold on recount · n`, `Can't be recounted · n` and `Holds on recount · n` (`h2.claims-group-title`,
   folded by default for the last unless the open claim is in it; an empty one left out), within each the
   claims where the recount disagrees with L2 first, then by index. A row (`.claim-row`, `#claim-<idx>`) shows the
@@ -4375,15 +4377,16 @@ same way: `seen` true, and its run references carry the stored level.
   links to its cells, message or transcript row; a post with a checked quote says `The quote is not in this
   post.` or lists `The same words earlier:`; an unresolved one shows its reference, the notice outline badge
   `unresolved` and the reason), and `Your view` (Supported, Not supported, Can't tell, `1`/`2`/`3` while focus is
-  in the card; not blind). Before the member has seen it the tab shows the veil ("v2: L2 studies") and every
+  in the card; not blind). While the member reviews the study blind the tab shows the veil ("v2: L2 studies") and every
   claim in index order, an unanswered one as a link to blind review (`Answer claim {idx} blind`), with no groups
   and no reviewer accuracy. No claims: `No claims in this audit`.
 - **Reviewer accuracy**: the aside's `Blind reviewers` section (`.study-accuracy`), once seen and only when the
   API returns data: "Blind reviewers caught k of n claims L2 got wrong (q₀)", "On claims L2 got right, they
   agreed k of n (q₁)", the median time per claim, and a notice badge "small n" on a line whose n is under 20.
-- **Header**: `Review blind` while the member has unanswered claims and has not seen the study and, in the menu,
-  "Always start in blind review: on/off". With the preference set, arriving on `/studies/:slug` without `?tab=`
-  while claims are unanswered and the study is not seen opens blind review.
+- **Header**: `Review blind` while the member has unanswered claims and blind review is not closed and, in the
+  menu, "Always start in blind review: on/off". With the preference set, arriving on `/studies/:slug` without
+  `?tab=` while claims are unanswered and blind review is not closed opens blind review, which the review page
+  starts itself.
 - **`/studies/:slug/review`** (spec 17 §2.9, in spec 14's review layout: no sidebar, no side panel, no Ask, no
   inbox): the header `Blind review · {study}`, `Claim i of N` (`.review-progress`), a mark per claim (filled when
   answered, the current one a still star; drawn up to 24 claims, 18 on phones) and `Leave`. One claim at a time
@@ -4752,7 +4755,8 @@ nothing here carries a claim outcome, a verdict, a recount or another person's a
   audit", its name, "new", the audit's state ("ended {time}", "uploaded {time}", "audit {status}", "audit
   failed", "{n} experiments so far · audit not uploaded"), what it tested in the auditor's words, the facts
   (launches, experiments, calls by the auditor, spend), the claims line and the caller's marks, and the doors:
-  "Review them blind" (not seen) or "See the claims" (seen) as the one primary button, then "Read the
+  "Review them blind" (while the member has unanswered claims and blind review is not closed; it starts blind
+  review, then opens it) or "See the claims" as the one primary button, then "Read the
   write-up" when the study has one, else "Open the study"; "Open the study" alone before the audit is ready,
   "Open the audit run" when it failed. Beside it above 1100px (under it when narrow) the shelf "Made by this
   audit" when the audit made any reports. Then Runs: "All {n}" and the 5 newest runs (stars, name, "new",
@@ -5044,8 +5048,8 @@ No new variable. The frame token key derives from `COSMOS_SECRET_KEY`.
 or `?run=`, `/pages/:id/edit`, the study's Write-up tab `/studies/:slug?tab=writeup`, and under `/s/:token` the
 report and page views read-only. A run link's app also opens `/runs/{slug}/reports/…` and `/pages/{id}`; the API
 decides what they reach. The write-up and the images it embeds redirect to the study's Write-up tab, which
-shows spec 17's veil until the member has seen the study; other report views of its audit runs and pages on the
-study show the same veil (`Show the report`, `Show the page`) and fetch nothing until then.
+shows spec 17's veil only while the member reviews the study blind; other report views of its audit runs and
+pages on the study show the same veil (`Show the report`, `Show the page`) and fetch nothing until then.
 
 ### Fixtures and checks
 

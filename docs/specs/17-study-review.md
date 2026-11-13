@@ -28,8 +28,11 @@ door. Principle 4 of the brief turns this around: a person's own judgement comes
 
 What changes:
 
-- **Conclusions wait for your answer.** One rule everywhere: before a member has seen a study's conclusions,
-  cosmos does not show them; one press shows them, and that press is recorded. Veiled until seen: the
+- **Blind review is a choice; conclusions show by default** (RULINGS, "Sixth round", which replaces the first
+  rule here). One rule everywhere: while a member is reviewing a study blind (from the moment they start until
+  they have answered every claim or pressed a reveal), cosmos does not show its conclusions; one press shows
+  them, and that press is recorded. Nothing is hidden from a member who never started. Veiled while reviewing
+  blind: the
   auditor's verdicts, the recount outcome, teammates' answers, reviewer accuracy, the auditor's conclusions,
   the Write-up tab, the audit run's reports and the files that carry results. The server leaves them out of
   its responses (§4.1). The Brief, Search, Ledger and Transcript tabs, the audit run's page and its file names
@@ -81,8 +84,11 @@ The page sits in spec 14's shell: the sidebar marks **Studies** active. The main
    The badges sit in `span.study-marks`, a list that later features add to after `L2 audit` (a "steered · n"
    mark from live steering); the page passes them as one `marks: ReactNode[]` array, empty today.
 2. Actions at the right of the crumb row: `Review blind` (primary, the starlight fill) while the member has
-   unanswered claims and has not seen the study; and the `⋯` menu (`More study actions`). After the member has
-   seen the study there is no primary action. On a share link neither is shown.
+   unanswered claims and blind review is not closed (`blind` is `none` or `open`); it starts blind review
+   (`api.startBlind`, §4.3) and then opens `/studies/:slug/review`; and the `⋯` menu (`More study actions`).
+   Once blind review is closed, or every claim is answered, there is no primary action. On a share link neither
+   is shown. A failed start stays on the page with the kit's error toast `Couldn't start blind review. Try
+   again.`
 3. `h1`: the study's question (§4.2 `question`), Instrument Serif `--text-32`, max width 760px. With no
    question the `h1` is the study's name in Geist 600 `--text-24` (an identifier, not authored text).
 4. The meta line, `--text-13`, `--fg-muted`, items separated by ` · `, every number in tabular mono:
@@ -98,8 +104,8 @@ The board's five-step "How the audit went" row is not built (decision 9).
 **`⋯` menu** (kit `OverflowMenu`, label `More study actions`), in this order:
 
 - `Open the audit run` (to `/runs/<audit slug>`; absent until the audit run exists);
-- `Show the verdicts` (only while the member has not seen the study; the same action as the veil's button,
-  §2.3);
+- `Show the verdicts` (only while the member is reviewing the study blind, `blind` `open`; the same action as
+  the veil's button, §2.3);
 - `Always start in blind review: on` / `Always start in blind review: off` (toggles `users.review_blind`;
   toast `Studies open in blind review while you have claims to answer.` or `Studies open in the Read view.`
   as today, `StudyPage.tsx:256`);
@@ -127,14 +133,18 @@ after Claims) with one entry and its panel component.
 Claims for everyone (decision 4). Choosing a tab keeps `claim` only on Claims and drops the transcript's
 `branch`, `kind` and `agent` (today `StudyPage.tsx:226-238`).
 
-**Seen and not seen.** A member has *seen* a study by the rule of §4.1. Until then the Claims tab, the
-Write-up tab and the conclusions on the Brief tab show the veil (§2.3), the aside leaves out `Blind reviewers`
-and `Ask about this study`, and the side panel is held: its Threads and Ask tabs show the veil (§5.5). The
-Search, Ledger and Transcript tabs and the brief itself are never veiled. Share links are never veiled.
+**Shown, and while reviewing blind.** By default the page shows everything: the Claims tab of §2.2 in full
+(groups, counts, accuracy), the write-up, the conclusions, the aside and the side panel, to a member who has
+answered nothing as to one who has answered every claim. A member's `blind` (§4.1, RULINGS "Sixth round") is
+`none` (never started), `open` (started and not seen) or `closed` (started and seen); `seen` is false only
+while it is `open`. Then the Claims tab, the Write-up tab and the conclusions on the Brief tab show the veil
+(§2.3), the aside leaves out `Blind reviewers` and `Ask about this study`, and the side panel is held: its
+Threads and Ask tabs show the veil (§5.5). The Search, Ledger and Transcript tabs and the brief itself are
+never veiled. Share links are never veiled.
 
 **Preference.** With `users.review_blind` set, arriving on `/studies/:slug` without `?tab=` while the member
-has unanswered claims and has not seen the study opens `/studies/:slug/review` (`replace`). This is today's
-rule (`StudyPage.tsx:225`), now also skipped once the member has seen the study.
+has unanswered claims and blind review is not closed opens `/studies/:slug/review` (`replace`), which starts
+blind review itself (§2.9).
 
 **States of the whole page**
 
@@ -156,7 +166,10 @@ page never scrolls sideways. The Claims aside comes after the claim list.
 strip (arrow keys move between tabs, kit behaviour) → the tab panel → the aside. Every control has the
 starlight focus ring.
 
-### 2.2 Claims tab, after the member has seen the study
+### 2.2 Claims tab (the default view)
+
+What every member sees by default, and once blind review is closed. With nothing answered yet, `People` reads
+`You have not answered` and the claim's own answer row (`Your view`) offers the three answers, not blind.
 
 Layout at 1280: main column (`flex: 999 1 480px`) and the aside (`flex: 1 0 280px`, max 340px), gap `--s-32`.
 At or under 1100px the aside goes under the main column.
@@ -236,11 +249,11 @@ No shadow: it does not float (brief: "shadows only on things that float").
    supported`, `Can't tell` (`.claim-answers`, kit `Button` secondary, size sm, `aria-pressed` on the member's
    answer, a `Kbd` `1`, `2`, `3` in each, hidden on touch screens). A failed save shows under them in
    `role="alert"`: `Couldn't save your answer. Try again.` Answers here are stored as not blind (§4.1).
-5. `Comment on this claim` (kit `Button` ghost, size sm; members only, once seen): calls spec 15's
+5. `Comment on this claim` (kit `Button` ghost, size sm; members only, unless reviewing blind): calls spec 15's
    `openThread({target_type: "claim", target_id: "{slug}:{idx}", compose: true})`
    (`components/threads/store.ts`), which calls spec 14's `openPanel("threads", threadKey(...))` and focuses
-   the composer: the side panel's Threads tab opens on the claim's thread. Absent before the member has seen the study (the
-   panel is held, §5.5) and on share links. Absent until 15-G lands.
+   the composer: the side panel's Threads tab opens on the claim's thread. Absent while the member reviews the
+   study blind (the panel is held, §5.5) and on share links. Absent until 15-G lands.
 
 The card shows no dot rows (decision 14).
 
@@ -270,7 +283,7 @@ nothing.
    `--fg-muted` (validator text, not the auditor's); else the auditor's stated reason in Instrument Serif
    `--text-14` `--fg-2` (authored). Each links to the launch on the Search tab (`?tab=search#launch-<i>`, `i`
    its position in `study.experiments`). More than five: `All {n} launches` (link).
-2. `Blind reviewers` (only once seen): today's reviewer accuracy lines (`accuracyLines`,
+2. `Blind reviewers` (unless reviewing blind): today's reviewer accuracy lines (`accuracyLines`,
    `web/src/lib/claims.ts:141`), each with the notice badge `small n` under 20. Absent while
    `GET …/accuracy` is `null` (no empty state, no nudge, as today). Class `.study-accuracy` stays on it.
 3. `Judge audits`: one line per judge audit on the study's experiment runs (§4.2 `judge_audits`):
@@ -278,7 +291,7 @@ nothing.
    `/p/:project/review/:id`, and `small n` under 20. The line's counts load after the page from each run's
    `GET /api/runs/{slug}/judge-audits` (one call per run that has audits); until they arrive the line is
    `{experiment} · {scorer}.{field}`. Absent when there are none.
-4. `Ask about this study` (only once seen, members only): an 8px `--aurora` dot with no glow,
+4. `Ask about this study` (unless reviewing blind, members only): an 8px `--aurora` dot with no glow,
    the label, and a `Kbd` `⌘J`; calls spec 14's `openPanel("ask")`.
 
 The spend is not repeated in the aside (it is in the meta line and on the Ledger tab).
@@ -294,9 +307,9 @@ The spend is not repeated in the aside (it is in the meta line and on the Ledger
 - Very long: claim words wrap (no clamp; they are the claim); reasons clamp at four lines; a study with 200
   claims renders all rows (rows are light; no virtualisation under 500).
 
-### 2.3 The veil (not seen yet)
+### 2.3 The veil (while reviewing blind)
 
-While the member has not seen the study: on the Claims tab, in place of the Brief tab's conclusions and
+While the member is reviewing the study blind (`blind` `open`; RULINGS "Sixth round"): on the Claims tab, in place of the Brief tab's conclusions and
 review, on the Write-up tab (around spec 16's `StudyWriteup`, §2.4), and as the side panel's `hold` (§5.5).
 Spec 16's `ReportPage` shows the same component on the report views of a study's audit runs and on pages on a
 study; spec 18 shows it in the Findings block of a study's audit run page.
@@ -308,7 +321,7 @@ export function Veil(p: {
   study: string;          // the study's slug
   label: string;          // the fixed line
   button: string;         // the reveal button's label
-  blindLink?: boolean;    // adds the link "Review them blind first" to /studies/{study}/review
+  blindLink?: boolean;    // adds the link "Continue blind review" to /studies/{study}/review
   onShown: () => void;    // called after the reveal succeeds; the caller reloads what it shows
 }): JSX.Element;
 ```
@@ -330,18 +343,23 @@ edge, `--r-14`, padding `--s-16` `--s-20`, `--fg-2` (board `Review.dc.html:73-77
 | Spec 16's `ReportPage` for a page on a study | `Shows the auditor's conclusions` | `Show the page` | yes |
 | Spec 18's Findings block on a study's audit run page | `Shows the auditor's conclusions` | `Show the findings` | yes |
 
+The link (`blindLink`) reads `Continue blind review` (it replaces `Review them blind first`: the veil shows
+only while blind review is open). It calls `api.startBlind` like every control that leads to blind review
+(§5.3), then opens `/studies/{study}/review`; a failed start shows `Couldn't start blind review. Try again.` in
+the veil's `role="alert"` line and stays.
+
 The button calls `api.revealStudy(study)` (`POST /api/studies/{slug}/reveal`, §4.3), then `onShown`. On the
 study page `onShown` reloads the study and its claims, and every veil on the page lifts at once. A failed
 reveal shows `Couldn't show them. Try again.` in `role="alert"` under the button. No dialog: the consequence is
 printed beside the button (decision 7). On a share link no veil is drawn.
 
-**Claims tab, not seen**: the veil block, then every claim in index order as a `.claim-row`:
+**Claims tab, while reviewing blind**: the veil block, then every claim in index order as a `.claim-row`:
 
 - `#idx`, the claim's words (serif `--text-20`), the kind line (as §2.2 item 1) under them;
 - at the right: `You: {answer}` for a claim the member answered; nothing for an unanswered one.
 - An answered claim's row opens in place like §2.2 (its verdict, recount and people are returned: the member
   answered it, §4.1). An unanswered row is a link to `/studies/:slug/review?claim=<idx>` with `aria-label`
-  `Answer claim {idx} blind`.
+  `Answer claim {idx} blind`; it calls `api.startBlind` first, as every control that leads to blind review.
 
 No groups, no counts of outcomes, no reviewer accuracy (it would say how many claims the auditor got wrong).
 The aside keeps `What it tried` and `Judge audits`.
@@ -358,8 +376,8 @@ is false and `StudyDetail.reports` is 0, so this page shows no "no write-up" emp
 tab that is not shown is replaced by `?tab=claims` (`replace: true`). The tab panel carries `data-reading`
 (spec 19: the sky keeps still behind text being read).
 
-**Not seen.** This page draws the Write-up veil of §2.3 (`Shows the auditor's conclusions`, `Show the
-write-up` or `Show the reports`, `Review them blind first`) and nothing else; `StudyWriteup` with `veiled`
+**While reviewing blind.** This page draws the Write-up veil of §2.3 (`Shows the auditor's conclusions`, `Show
+the write-up` or `Show the reports`, `Continue blind review`) and nothing else; `StudyWriteup` with `veiled`
 renders nothing and fetches nothing, and the server sends no write-up and no shelf facts beyond kind, title and
 author to this member (§4.1). No reading notice is drawn. The header keeps `Review blind`.
 
@@ -403,10 +421,10 @@ drawing, `Transcript not ready`; the audit run not uploaded: its section warning
   (`components/ui/Markdown.tsx`: headings, lists, code, links http(s) and in-app only) inside `.study-text`. Until spec 15's renderer lands, the body
   stays plain text in `.study-text` as today. Empty: kit `EmptyState`, `first` drawing, `No brief`.
 - `The auditor's conclusions` (today "L2's conclusions"), Instrument Serif `--text-16`, the notice outline
-  badge `interpretation, unchecked` (unchanged: the browser check reads it). While not seen: the Brief veil
-  block in its place (the server leaves `conclusions` out, §4.2).
+  badge `interpretation, unchecked` (unchanged: the browser check reads it). While reviewing blind: the Brief
+  veil block in its place (the server leaves `conclusions` out, §4.2).
 - `Review of the audit` (`review.json`), same badge, as text (or pretty JSON, today `StudyPage.tsx:200`). While
-  not seen: covered by the same veil block (left out by the server too).
+  reviewing blind: covered by the same veil block (left out by the server too).
 - Section warnings in place as today.
 
 ### 2.9 Blind review (`/studies/:slug/review`)
@@ -451,8 +469,11 @@ apart; phone: `--s-24` `--s-16`, sections `--s-24` apart). The claim is `section
    out of blind review.` and at the right, `--text-13` muted: `e to set aside` (`e` in mono). On touch screens
    the hint is a ghost button `Set aside`.
 
-After the member has seen the study (a reveal was recorded earlier, §4.1), the page still works but the lock
-line reads `You have seen the verdicts of this study. Answers here do not count as blind.` (icon
+Opened directly (a new tab, a typed address) while blind review was never started (`blind` `none`) and a claim
+is unanswered, the page starts it itself (`api.startBlind`, once) and then reads the queue again; a failed start
+shows the kit's `ErrorBox` titled `Couldn't start blind review. Try again.` with `Retry`. With every claim
+answered there is nothing to start. Once blind review is closed (a reveal was recorded earlier, §4.1), the page
+still works but the lock line reads `You have seen the verdicts of this study. Answers here do not count as blind.` (icon
 `--notice-fg`).
 
 **Answering.** One click or `1`/`2`/`3` (through `useShortcuts`: `tab.1`, `tab.2`, `tab.3`) sends the answer.
@@ -636,12 +657,12 @@ Judge audits keep their routes and their content (§3.3). What changes:
 | Title = study name (`StudyPage.tsx:273`) | Crumb current item; `h1` is the question (name when none) |
 | Badge outline "L2 audit" (`StudyPage.tsx:277`) | Same text, auditor violet outline |
 | Meta: experiments, spend, claims, checks tried (`StudyPage.tsx:245-250`) | Meta line, plus byline and `answered by you`; `extra checks` |
-| "Review N claims blind" (`StudyPage.tsx:281-285`) | `Review blind` primary (count in the meta line); hidden after seen and on share links |
+| "Review N claims blind" (`StudyPage.tsx:281-285`) | `Review blind` primary (count in the meta line), starting blind review; hidden once blind review is closed or every claim is answered, and on share links |
 | ⋯ "Open the audit run" (`StudyPage.tsx:264`) | ⋯ `Open the audit run`; also a palette page action (§5.5) |
 | ⋯ "Always start in blind review: on/off" + toasts (`StudyPage.tsx:251-265`) | ⋯, unchanged copy; also a palette page action |
-| Preference redirect to review (`StudyPage.tsx:225, 268`) | Same, skipped once seen |
+| Preference redirect to review (`StudyPage.tsx:225, 268`) | Same, skipped once blind review is closed |
 | Share mode: no transcript tab, no answers, citations as text (`StudyPage.tsx:220`, `Claims.tsx:266`) | Unchanged; share links are never veiled |
-| Accuracy fetch (`StudyPage.tsx:218`) | Same call, made only once seen (`null` before, §4.2) |
+| Accuracy fetch (`StudyPage.tsx:218`) | Same call, made unless reviewing blind (`null` then, §4.2) |
 | 404 page and document title (`StudyPage.tsx:306-313`) | Unchanged copy |
 | `SectionWarning` callouts (`StudyPage.tsx:20-29`) | Each tab, in place |
 | Timeline: launch link, status badge, call n, spend, reason, launch reason (`StudyPage.tsx:31-49`) | Search tab, restyled (§2.5) |
@@ -650,7 +671,7 @@ Judge audits keep their routes and their content (§3.3). What changes:
 | Ledger: stopped notice, budget table, by experiment table, empty (`StudyPage.tsx:116-161`) | Ledger tab, plus the budget bar; empty `No ledger` |
 | L2 transcript with `run_experiment` links (`StudyPage.tsx:163-180`, `lib/studies.ts:43`) | Transcript tab (not veiled); empty `Transcript not ready` |
 | Brief text, "No brief." (`StudyPage.tsx:186-191`) | Brief tab; front matter as `Rules`, body via spec 15's renderer; empty `No brief` |
-| L2's conclusions, `review.json`, "interpretation, unchecked" (`StudyPage.tsx:193-203`) | Brief tab (veiled until seen) |
+| L2's conclusions, `review.json`, "interpretation, unchecked" (`StudyPage.tsx:193-203`) | Brief tab (veiled while reviewing blind) |
 | Claims sections disagree / no recount / agree (`Claims.tsx:262-270`, `lib/claims.ts:23-42`) | Groups by recount outcome, disagreements first in each (§2.2) |
 | Disagreeing rows' citations open by default (`Claims.tsx:266`) | The open claim shows all citations; the first open claim is a disagreement when there is one |
 | Claim head: `#idx` chip, kind badge, target badge, fields (`Claims.tsx:124-144`) | Row and card head: `#idx`, serif words, kind line with fields (`kindLine`) |
@@ -664,10 +685,10 @@ Judge audits keep their routes and their content (§3.3). What changes:
 | "Your view" three buttons, error (`Claims.tsx:199-211`) | Card, with `Kbd` 1/2/3 and keys inside the card |
 | `claims.json` warning and row warnings (`Claims.tsx:245-260`) | Unchanged, above the groups |
 | Empty "L2 made no claims in this audit." (`Claims.tsx:261`) | `No claims in this audit` with the `first` drawing |
-| Reviewer accuracy panel beside claims (`Claims.tsx:217-234, 272-276`) | Aside `Blind reviewers` (only when seen and the API has data) |
+| Reviewer accuracy panel beside claims (`Claims.tsx:217-234, 272-276`) | Aside `Blind reviewers` (unless reviewing blind, and when the API has data) |
 | `#claim-<idx>` anchors (`Claims.tsx:164`) | `?claim=` and `#claim-<idx>` both open that claim |
 | New | The page's link: spec 14's palette row "Copy the link to this page" (the URL holds tab and claim) |
-| New | Side panel scope `{study: slug}` with Details sections, held until seen (§5.5) |
+| New | Side panel scope `{study: slug}` with Details sections, held while reviewing blind (§5.5) |
 | New | `Comment on this claim` in the open card (spec 15's claim thread) |
 
 ### 3.2 Blind review
@@ -1078,6 +1099,10 @@ item rows stay as they are.
 
 New:
 
+- `web/src/lib/blind.ts` and `blind.test.ts`, `web/src/components/BlindReview.tsx` (RULINGS, sixth round):
+  `canReviewBlind(blind, total, answered)`, `startBlindReview` (start, then open; a failed start opens
+  nothing), the palette's `blindReviewAction`, `START_FAILED`, and the hooks `useStartBlind` and
+  `useBlindClick` every control that leads to blind review uses.
 - `web/src/components/Veil.tsx` (17-E): `Veil` (§2.3), used by the study page (Claims, Write-up and Brief
   tabs), by the side panel's `hold`, by spec 16's `ReportPage` and by spec 18's Findings block. Its rules (`.study-veil`) are
   a block in `web/src/styles/pages/study.css`, which 17-E adds before 17-C restyles the rest of the file; no
@@ -1117,7 +1142,8 @@ Changed:
   `SECTION_TITLES` removed with their last caller (17-C).
 - `web/src/lib/studies.ts` and its test: `launchState`, `STUDY_TABS` (17-E).
 - `web/src/api.ts` (study section): types and calls of §4 (`StudySummary`, `StudyDetail`, `Claim.veiled`,
-  `RunFile.veiled`, `ReviewQueue` and its parts, `revealStudy`, `studyReview`, `reviewReader(slug, sample)`).
+  `RunFile.veiled`, `ReviewQueue` and its parts, `revealStudy`, `studyReview`, `reviewReader(slug, sample)`);
+  `StudyBlind` and `blind` beside every `seen`, and `startBlind(slug)` (RULINGS, sixth round).
 - `web/src/mock/studies.ts`, `web/src/mock/server.ts` (study routes): §6.4.
 - `web/src/styles/pages/study.css`; `web/src/styles/pages/judge-audit.css` (the item header).
 - `web/src/styles/tokens.css` and `docs/ui.md`: `--side-a`, `--side-b` (§6.2).
@@ -1125,18 +1151,26 @@ Changed:
 - `web/src/lib/styles.test.ts`: §6.2.
 
 Deleted: nothing. (`Reveal` and `announcement` inside `StudyReviewPage.tsx` go with the rewrite.) No reading
-notice is built for spec 16's rail: the Write-up tab's veil carries `Review them blind first`.
+notice is built for spec 16's rail: the Write-up tab's veil carries `Continue blind review`.
 
 ### 5.3 State and data flow
 
 - **Study page**: `Promise.all([reader.study(slug), reader.claims(slug)])` as today (`StudyPage.tsx:305`).
-  `seen` comes from the claims response, except that a share link is always treated as seen whatever the
-  response says. A veil's `onShown` reloads both. Answering in a card calls `api.reviewClaim` (`blind: false`)
-  and replaces that claim in state (as today, `StudyPage.tsx:292`); after an answer that leaves no claim
-  unanswered the page reloads both (the study is now seen). The open claim is in the URL (`claim`); the holds
-  group's fold is local state. Accuracy is fetched only when `seen`; judge audit results load after first
-  paint, one `api.runJudgeAudits(run)` (`web/src/api.ts:2043`) per run that has audits.
-- **Blind review**: `api.studyReview(slug)` once on arrival. Passes are built by `lib/review.ts`. Answers post
+  `seen` and `blind` come from the claims response, except that a share link is always treated as seen and
+  never blind whatever the response says. A veil's `onShown` reloads both. Answering in a card calls
+  `api.reviewClaim` (`blind: false`) and replaces that claim in state (as today, `StudyPage.tsx:292`); after an
+  answer that leaves no claim unanswered while reviewing blind the page reloads both (the study is now seen).
+  The open claim is in the URL (`claim`); the holds group's fold is local state. Accuracy is fetched only when
+  `seen`; judge audit results load after first paint, one `api.runJudgeAudits(run)` (`web/src/api.ts:2043`) per
+  run that has audits.
+- **Starting blind review** (RULINGS, sixth round): every control that leads to `/studies/:slug/review` (Home's
+  `Review them blind`, the header's `Review blind`, the palette's `Review blind`, the unanswered rows while
+  reviewing blind, the veil's `Continue blind review`, spec 18's study door) calls `api.startBlind(slug)` and
+  then opens the page; a link keeps its `href`, so a new tab follows it and the review page starts blind review
+  itself. A failed start does not navigate: the kit's error toast `Couldn't start blind review. Try again.`, or
+  the same line in the veil's alert.
+- **Blind review**: `api.studyReview(slug)` on arrival; with `blind` `none` and a claim unanswered,
+  `api.startBlind(slug)` once and `api.studyReview(slug)` again (§2.9). Passes are built by `lib/review.ts`. Answers post
   one at a time; the page keeps answered idx in memory. When a pass ends, `api.claims(slug)` for the results.
   `sessionStorage` (try/catch) holds the set-aside list and per-claim start times only.
 - **Run frame**: `reviewReader(slug, sample)` through `ReaderContext` (as `JudgeAuditItemPage`,
@@ -1177,19 +1211,21 @@ usePanel({
 });
 ```
 
-- **Held** (not seen): spec 14's panel shows the `hold` node in place of the Threads and Ask tabs' content,
+- **Held** (while reviewing blind, `blind` `open`): spec 14's panel shows the `hold` node in place of the Threads and Ask tabs' content,
   hides the Threads count, mounts nothing of spec 15's (so nothing of it loads), and the palette has no Ask row
-  for the page. Spec 15 draws no empty state of its own there. Once seen, `hold` is not passed and both tabs
-  are spec 15's. Claim threads open with spec 15's `openThread` (§2.2).
+  for the page. Spec 15 draws no empty state of its own there. Otherwise (`none` or `closed`) `hold` is not
+  passed and both tabs are spec 15's. Claim threads open with spec 15's `openThread` (§2.2).
 - **Closed by default** (`defaultOpen: false`): the study page has its own aside; the member's stored choice
   per kind still wins (14 §5.5).
 - **Details sections** (`DetailsSection[]`, each body a `Facts` from spec 14's `components/panel/Details.tsx`):
   - `study` titled `Study` (open): `Name` (mono), `Audit run` (link, or `not uploaded`), `Created`,
     `Experiments`, `Spent` (`spendLine`), `Extra checks`, `Claims` (`{n}, {m} answered by you`).
   - `judge-audits` titled `Judge audits` (when any): one row per audit as the aside's line.
-  - `blind-reviewers` titled `Blind reviewers` (once seen, when accuracy is not null): the `accuracyLines`.
+  - `blind-reviewers` titled `Blind reviewers` (unless reviewing blind, when accuracy is not null): the
+    `accuracyLines`.
 - **Page actions** (`PaletteAction[]`, shown first in the palette's Do group), in order: `Review blind`
-  (`to`; while unanswered and not seen), `Show the verdicts` (`run`: reveal, then reload; while not seen),
+  (`run`: `api.startBlind`, then open the review; while a claim is unanswered and blind review is not closed),
+  `Show the verdicts` (`run`: reveal, then reload; while reviewing blind),
   `Open the audit run` (`to`; when it exists), `Always start in blind review: on|off` (`run`), `Go to Write-up`
   (when shown), `Go to Claims`, `Go to Search`, `Go to Ledger`, `Go to Transcript` (members), `Go to Brief`.
   None on share links except the `Go to` actions. The page's link is the palette's own "Copy the link to this
@@ -1218,11 +1254,11 @@ usePanel({
 | `.study-launch`, `.study-launch .badge`, `a.study-launch-name` (`browser_check.cjs:660, 721-726`; `contrast.cjs:210`) | Kept (the name is `span.study-launch-name` when not launched, as today, `StudyPage.tsx:40`) | `?tab=timeline` → expect URL `?tab=search` |
 | `.study-ledger table tbody tr` (`browser_check.cjs:662`) | Kept | none |
 | `[id^=msg-]` on the transcript tab, `a.tool-call-link` count 2 (`browser_check.cjs:663, 733-736`) | Kept, never veiled | none |
-| `.study-text` and "interpretation, unchecked" (`browser_check.cjs:664, 739-740`) | `.study-text` kept (the brief); the conclusions are veiled until seen | Read the label as the user who pressed `Show the verdicts` |
+| `.study-text` and "interpretation, unchecked" (`browser_check.cjs:664, 739-740`) | `.study-text` kept (the brief); the conclusions are veiled while reviewing blind | Read the label as the user who pressed `Show the verdicts` |
 | `.runs-study-row a` on `/p/${project}` (`browser_check.cjs:727-731`) | The runs list is `/p/:project/runs` (spec 14) | Path changed |
 | `.crumbs a[href="/studies/…"]` from the run (`browser_check.cjs:683`) | Spec 18's crumb | none |
 | `.audit-ask`, `#audit-ask-question`, `.audit-reveal`, `.audit-line`, `.audit-results` (`browser_check.cjs:2132-2175`) | Kept | none |
-| (new) the Write-up tab before seen | `.study-veil` with `Show the write-up` and the link `Review them blind first` | Added to `studyFlow` when the mock or the stack study has a write-up (spec 16's fixture); spec 16's `reports.cjs` covers `ReportPage`'s `Show the report` |
+| (new) the Write-up tab while reviewing blind | `.study-veil` with `Show the write-up` and the link `Continue blind review` | Added to `studyFlow` when the mock or the stack study has a write-up (spec 16's fixture); spec 16's `reports.cjs` covers `ReportPage`'s `Show the report` |
 | (new) the audit run's Files tab before seen | `study/claims.json` listed, with no link to its content | Added: as the fresh viewer, the file's name shows and `GET …/files/study/claims.json` is 409 |
 
 New class names other scripts may read: `.claims-group`, `.claims-group-title`, `.claim-card`, `.claim-cell`,
@@ -1253,20 +1289,22 @@ New class names other scripts may read: `.claims-group`, `.claims-group-title`, 
 
 ### 6.3 Contrast and ownership (`scripts/browser_checks/contrast.cjs`)
 
-- `MOCK_PAGES` (`contrast.cjs:205-219`): keep `study` (`/studies/st4dy7ab`, wait `.study-veil`: the veiled
-  list); add `study-seen` (`/studies/st4dy7ab?mock_seen=1`, `.claim-card`); keep `study-timeline` with the
-  path `?tab=search`; keep `study-ledger` and `study-transcript`; `study-brief` becomes
-  `?tab=brief&mock_seen=1` (`.study-text`, so the conclusions are measured); keep `study-review` with
+- `MOCK_PAGES` (`contrast.cjs:205-219`): `study` (`/studies/st4dy7ab`, wait `.claim-card`: the default, shown);
+  `study-blind` (`/studies/st4dy7ab?mock_blind=1`, `.study-veil`: the veiled list); `study-seen`
+  (`/studies/st4dy7ab?mock_seen=1`, `.claim-card`: blind review closed); keep `study-timeline` with the
+  path `?tab=search`; keep `study-ledger` and `study-transcript`; `study-brief` is `?tab=brief` (`.study-text`,
+  so the conclusions are measured); keep `study-review` with
   `?claim=7` (`.review-claim`, the runs shape); add `study-review-quote` (`/studies/st4dy7ab/review?claim=5`,
   `.quote-card`), `study-review-frame` (`/studies/st4dy7ab/review/samples/101?claim=5`, `[id^=msg-]`),
   `study-review-results` (`/studies/st4dy7ab/review?mock_answered=all`, `.review-results`) and
   `study-review-many` (`/studies/st4dy7ab/review?mock_claims=24`, `.review-claim`; at 390 the marks are not
   drawn and nothing scrolls sideways).
-- `PAGES` (`contrast.cjs:78-83`): the same new labels: `study-seen`, `study-review-quote`,
+- `PAGES` (`contrast.cjs:78-83`): the same new labels: `study-blind`, `study-seen`, `study-review-quote`,
   `study-review-frame`, `study-review-results`, `study-review-many`.
 - `OPENED`: `study-review-answered` becomes `[{click: ".review-answers button:has-text(\"Can't tell\")"},
   {wait: ".review-mark-done"}]`; add `{from: "study", label: "study-veil-open", steps: [{click: ".study-veil
-  button"}, {wait: ".claim-card"}]}`.
+  button"}, {wait: ".claim-card"}]}` (on a stack, where the tour's admin started blind review at
+  `study-review`) and `{from: "study-blind", label: "study-blind-open", …}` the same on the mock.
 - `OWNED`: `pages/study.css` (which holds the veil's rules) and `pages/review.css` under C (reading).
   `study.css` is in no owner list today.
 
@@ -1281,15 +1319,20 @@ The mock study `st4dy7ab` already has every claim kind (`web/src/mock/studies.ts
 - Claim 5's post 13 citation gains `branch`, `seq`, `channel: "town"`, `quote_found: true` and one `earlier`
   post (post 5 by `agent:bob`, another author than post 13's), and its quote evidence has two context posts
   before and one after, with `marks` on the cited and earlier posts.
-- `seen` per mock session (false at start; `?mock_seen=1` starts seen; `?mock_answered=all` starts with every
-  claim answered; `?mock_claims=24` pads the study to 24 claims with `other` claims), `POST …/reveal`,
+- `blind` and `seen` per mock session (RULINGS, sixth round): `none` and seen at start; `?mock_blind=1` starts
+  with blind review open (the veil); `?mock_seen=1` with it closed (a reveal); `?mock_answered=all` with every
+  claim answered blind; `?mock_claims=24` pads the study to 24 claims with `other` claims), `POST …/blind`
+  (starts it once, nothing after a reveal or with every claim answered), `POST …/reveal` (nothing written while
+  `none`),
   `GET …/review`, the frame's three reads (sample 101 stands in for the variant samples, as `POST_SAMPLE` does
   today; the audit sample answers 404), `StudyDetail.question` (from the brief), `claims_answered`, `seen`,
   `revealed_at`, `has_writeup: false`, `reports: 0` (until spec 16's mock fills them), `judge_audits` (one
   audit on `exp-1`, from `mock/judgeAudits.ts`), `StudySummary.question`, `seen`, `HomeStudy.seen` (in spec
-  14's `mock/home.ts`, read from the same session flag), and the audit run's `files[].veiled` with the 409 for
-  a veiled file. `POST …/reveal` answers `{seen: true, revealed_at, via: "chose"}`.
-- `web/src/mock/server.test.ts`: veiled claims carry none of the removed keys; reveal unveils; the review
+  14's `mock/home.ts`, read from the same session state, with `blind` beside it), and the audit run's
+  `files[].veiled` with the 409 for a veiled file. `POST …/reveal` answers `{seen: true, blind, revealed_at,
+  via: "chose"}`.
+- `web/src/mock/server.test.ts`: the three states (shown by default, `POST …/blind` veils, a reveal closes and
+  nothing starts it again); veiled claims carry none of the removed keys; reveal unveils; the review
   payload carries no forbidden key and no `url` starting with `/runs/` or `/samples/` (the same walk as the
   API test).
 
@@ -1422,7 +1465,8 @@ Only movements from the brief's list, with spec 19's tokens and names.
 - `data-reading` on `main.review`, on `.review-frame` and on the study page's Write-up tab panel (the sky keeps
   still behind text being read).
 - Opening a claim, folding the holds group and lifting a veil are instant: no height animation, and none of
-  them is on the brief's list.
+  them is on the brief's list. Starting blind review (`api.startBlind`, then the route) adds no movement and no
+  busy state of its own: the review page arrives as any route does.
 - Details that do not move: the starlight focus ring on every row, dot, mark and button; tabular figures in
   every count, k/n, p and dollar amount; hairlines of the cells meeting the card's padding exactly; the lock
   icon optically centred on the first line of the veil text; the facts line under the dots keeping its height;
@@ -1506,7 +1550,14 @@ Only movements from the brief's list, with spec 19's tokens and names.
   of N` with prior answers; the legend for probe, outcome, differing `count_as` and no-value runs; dot labels
   with the run name; `markedPieces` on spans at the start, the end, two spans, and spans past the string's end
   (clamped).
-- `mock/server.test.ts`: §6.4.
+- `mock/server.test.ts`: §6.4; `mock/reports.test.ts`, `threads.test.ts`, `shared.test.ts`: shown by default,
+  veiled under `resetStudyMock({ blind: true })`.
+- `lib/blind.test.ts`: `canReviewBlind`; `startBlindReview` starts before it opens and opens nothing when the
+  start fails; the palette's `Review blind` runs the start; `plainClick`. `lib/home.test.ts`: Home's doors for
+  `none`, `open` and `closed` and with every claim answered. `components/Veil.test.ts`: the link reads
+  `Continue blind review`. `pages/study/ClaimCard.test.ts`: the Claims tab grouped with nothing answered, the
+  veil while open, grouped again once closed. `lib/runAside.test.ts`: the study door while blind review may
+  still be done, the findings veiled only while it is open.
 - `lib/styles.test.ts`: passes with the new tokens, `AUTHOR_FILES` and the one inline style.
 - `components/ui/kit.test.ts`: `lock` is in `ICON_NAMES`.
 
@@ -1515,14 +1566,17 @@ Only movements from the brief's list, with spec 19's tokens and names.
 - `browser_check.cjs` `studyFlow` (rewritten as §6.1), at 1280 and 390 in both themes. Each configuration
   uses fresh users, so no configuration inherits another's reveal:
   - the admin arrives from the run's crumb (`.claim-row` loads), then the veil part runs in a new context as
-    `dev-login?login=veil-${name}&role=viewer`: the Claims tab shows `.study-veil` and `.claim-row`s and no
+    `dev-login?login=veil-${name}&role=viewer`: the study shows grouped (`.claims-group-title`, no
+    `.study-veil`); the header's `Review blind` opens blind review (which starts it); back on the study the
+    Claims tab shows `.study-veil` and `.claim-row`s and no
     verdict word (`holds on recount`, `doesn't hold`, `checked`, `contradicted`) in `main`; no
     `.study-aside` Ask entry; `Show the verdicts` → groups, first title `Doesn't hold on recount`, one
     `.claim-card`; opening claim 5 shows the `unresolved` badge; the accuracy section matches the API; the
     Brief tab shows `interpretation, unchecked`. Before that press, as the same viewer: the side panel shows
     `.study-veil` in its Threads tab; the audit run's Files tab lists `study/claims.json` and its read is 409;
   - as `reviewer-${name}` (a new context, as today): blind review shows `.review-claim` and `.evidence-dot`s
-    for a count claim and no verdict; every `/api/` request the page and the frame make is one of §7.2
+    for a count claim and no verdict (opened directly, the page starts blind review itself: `POST …/blind` is
+    allowed); every `/api/` request the page and the frame make is one of §7.2
     (recorded with `page.on("request")`, other paths ignored); `3` fills a mark and moves focus to the next
     `h1`; `e` sets a claim aside (words change, `.review-progress` does not); a dot opens the frame with
     `[id^=msg-]` and no `.comment`, `.tag-chip` or `.msg-hl`; `Back to the claim` returns to it; answering the
@@ -1533,7 +1587,10 @@ Only movements from the brief's list, with spec 19's tokens and names.
   - no page scrolls sideways.
 - The stack page list (`browser_check.cjs:659-665`): `study` waits for `.claim-row`; `study-timeline` uses
   `?tab=search`; the others unchanged.
-- `contrast.cjs`: §6.3.
+- `contrast.cjs`: §6.3. `reports.cjs`, `panel.cjs`, `palette.cjs` and `shell.cjs` reach the veiled states
+  with `?mock_blind=1` on the mock and, on a stack, by starting blind review through the page (the header's
+  `Review blind`, or opening the review page); the shown states are the default. `palette.cjs` also chooses the
+  study's `Review blind` and lands in blind review.
 - Spec 19's motion check covers `study-review` (the cross-fade and mark fill are instant under reduce).
 
 ## 10. Work packages
