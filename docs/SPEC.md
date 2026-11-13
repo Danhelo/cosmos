@@ -3727,7 +3727,7 @@ documents the tokens, the kit, how to use them and the checks.
     page of contrast.cjs's list that under reduce nothing moves after the load and after each step (palette,
     menu, side panel, tab, star, blind review answer, theme) while its state still changes; that with motion on
     a page at rest runs only the sky's twinkles and at most one live loop, with a layout shift under 0.02; and,
-    at dark-1280 and light-390, that the movements run with their keyframes and tokens. `contrast.cjs`
+    in every configuration, that the movements run with their keyframes and tokens. `contrast.cjs`
     checks the sky's budget in the dark configurations. `scripts/browser_checks/reports.cjs` checks spec
     16's reports (shelves, frames, the image view, the write-up, pages, the veil).
   - `scripts/browser_checks/kit.cjs` checks `/dev/kit` in a mock build in every configuration;

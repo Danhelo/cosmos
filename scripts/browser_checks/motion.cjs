@@ -21,7 +21,7 @@
 //    with [data-reading] on the page) and at most one live loop (orbit on a live satellite or twinkle on a live
 //    selected star). Layout shift without recent input from settle to rest stays under 0.02; the shift from
 //    the second navigation to settle (placeholder to content) is printed per page, not gated.
-// 3. Movements (motion on, dark-1280 and light-390): content arrival, menus, dialogs, the palette, the side
+// 3. Movements (motion on, every configuration): content arrival, menus, dialogs, the palette, the side
 //    panel, the drawn figure, the tab marker, the theme's view transition, the sample stars' stagger and a
 //    still sky beside reading, each with its keyframes and duration token.
 //
@@ -45,7 +45,6 @@ const CONFIGS = [
   { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
   { name: "dark-390", viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true },
 ];
-const MOVEMENT_CONFIGS = ["dark-1280", "light-390"];
 
 // ------------------------------------------------------------------ in the page
 
@@ -603,7 +602,7 @@ async function check(browser, cfg, pages, { parts = [1, 2, 3], mock = false, con
     const { context, page } = await make("no-preference");
     await each(atRest, page).finally(() => context.close());
   }
-  if (parts.includes(3) && MOVEMENT_CONFIGS.includes(name)) {
+  if (parts.includes(3)) {
     const { context, page } = await make("no-preference");
     try {
       await movements(page, f, pages, mock);

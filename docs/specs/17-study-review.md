@@ -753,17 +753,22 @@ veiled (§4.5).
 **The functions** (`src/cosmos/studies.py`, 17-A; every other spec calls these and decides nothing itself):
 
 ```python
-REVEAL_VIA = ("answered", "chose", "no_claims")   # the values cosmos writes today; an open set (text column, no enum)
+# the values cosmos writes today; an open set (text column, no enum)
+REVEAL_VIA = ("answered", "chose", "no_claims")
+
 
 def has_seen(db: Session, user_id: int | None, study: Study) -> bool:
     """The rule above. True when user_id is None (a share link, a caller with no user)."""
 
+
 def veiled_idx(db: Session, user_id: int | None, study: Study) -> set[int]:
     """The idx of each claim veiled for that user: empty when has_seen is true."""
+
 
 def record_reveal(db: Session, user_id: int, study: Study, via: str) -> datetime:
     """Insert the user's study_reveals row if there is none (INSERT ... ON CONFLICT DO NOTHING) and return
     its revealed_at. A second call keeps the first row, its time and its via. The caller commits."""
+
 
 def veiled_file(db: Session, user_id: int | None, run: Run, path: str) -> bool:
     """True when run is an audit run of a study (study_role "audit"; the current one or an earlier one),

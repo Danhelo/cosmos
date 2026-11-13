@@ -491,7 +491,7 @@ passes through to the outer one, so there is never a second stack. Then:
     with ArrowRight, a sample star hovered and focused, a blind review answer, the other theme), while each
     step's state still changes; (2) at rest with motion on, a second after a page settles only the sky's four
     twinkles (none in light, at 390 or beside `[data-reading]`) and at most one live loop run, and the layout
-    shift from settle to rest is under 0.02; (3) at dark-1280 and light-390, the movements run with their
+    shift from settle to rest is under 0.02; (3) in every configuration, the movements run with their
     keyframes and tokens (an arrival once, menus, dialogs, sheets, the palette, the side panel, the tab
     marker, the drawn figure, the theme's view transition, the sample stars' stagger, a still sky beside
     reading).
