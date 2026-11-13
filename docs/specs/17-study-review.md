@@ -28,11 +28,13 @@ door. Principle 4 of the brief turns this around: a person's own judgement comes
 
 What changes:
 
-- **Conclusions wait for your answer.** One rule everywhere: before a member has seen a study's conclusions,
-  cosmos does not show them; one press shows them, and that press is recorded. Veiled until seen: the
+- **Conclusions wait for your answer while you review blind.** A study's conclusions show at once; blind
+  review is a choice per study (the owner's decision, §11). One rule everywhere: from the moment a member
+  starts blind review of a study until they have answered every claim or pressed a reveal, cosmos does not
+  show them its conclusions; one press shows them, and that press is recorded. Veiled during blind review: the
   auditor's verdicts, the recount outcome, teammates' answers, reviewer accuracy, the auditor's conclusions,
   the Write-up tab, the audit run's reports and the files that carry results. The server leaves them out of
-  its responses (§4.1). The Brief, Search, Ledger and Transcript tabs, the audit run's page and its file names
+  its responses (§4.1). Nothing is hidden from a member who never started. The Brief, Search, Ledger and Transcript tabs, the audit run's page and its file names
   stay open: they are the raw record (decision 13).
 - **The study page has six tabs**: Write-up, Claims, Search, Ledger, Transcript, Brief. The tab list is data,
   so a later feature can add a tab (a "Hypotheses" tab after Claims). The header is the question in its
@@ -45,8 +47,8 @@ What changes:
   row; a quote claim shows the quoted post in its transcript with any earlier post by another author that has
   the same words; anything else shows its citations. Keys 1, 2 and 3 answer, e sets a claim aside. The
   results come once, at the end of a pass.
-- **The server decides whether an answer is blind**, from whether the person had seen the study before the
-  answer (§4.1). A reveal is recorded per person and study with the reason it happened (`via`), so a later
+- **The server decides whether an answer is blind**, from whether the person was reviewing the study blind
+  when they answered (§4.1). A reveal is recorded per person and study with the reason it happened (`via`), so a later
   feature can record one for its own reason (opening a live audit, for example).
 
 Nothing is removed. §3 lists where every existing control goes.
@@ -731,7 +733,11 @@ Judge audits keep their routes and their content (§3.3). What changes:
 
 ### 4.1 The seen rule (server-enforced)
 
-**Rule.** For a signed-in member, a study is *seen* when any of these holds:
+**Rule** (RULINGS, sixth round). A study's conclusions show to a member unless that member is reviewing it
+blind. A member is reviewing a study blind from the moment they start blind review of it (`POST
+…/blind`, a `study_blinds` row) until they have seen it. Nothing is hidden from a member who never started.
+`has_seen` is true for a member with no `study_blinds` row for the study; after a start, a study is *seen*
+when any of these holds:
 
 - a `study_reveals` row exists for the member and the study (whatever its `via`);
 - the study has claims and the member has answered every one;
@@ -740,11 +746,19 @@ Judge audits keep their routes and their content (§3.3). What changes:
 
 When a member's answer completes every claim of a study, the server writes their `study_reveals` row with
 `via = "answered"` in the same transaction, so a later refresh that adds claims does not make the study unseen
-again. `POST …/reveal` writes it with `via = "chose"`. A member route that serves the study's veiled content
-(its detail, write-up, report views, frames, pages on it, the audit run's page or a veiled file) while the
-study is seen only because it has no claims writes it with `via = "no_claims"` (`studies.note_seen`), so
-claims a newer audit run brings do not veil again what the member read; never for an agent, a share link or a
-caller with no user.
+again. `POST …/reveal` writes it with `via = "chose"` while the member reviews the study blind, and writes
+nothing when they never started. A member route that serves the study's veiled content (its detail, write-up,
+report views, frames, pages on it, the audit run's page or a veiled file) to a member who started blind
+review, while the study is seen only because it has no claims, writes it with `via = "no_claims"`
+(`studies.note_seen`), so claims a newer audit run brings do not veil again what the member read; never for an
+agent, a share link, a caller with no user or a member who never started (a reveal would keep them from
+starting).
+
+**Starting.** `POST …/blind` (§4.3) inserts the member's `study_blinds` row if there is none (`INSERT … ON
+CONFLICT DO NOTHING`). It writes nothing when the member has a reveal row for the study, has answered every
+claim, or the study has no claims, so a member cannot start again once they have seen it. `blind`, sent
+beside `seen` wherever `seen` is sent, reads `"none"` (never started: everything shows), `"open"` (started and
+not seen: the veil holds) or `"closed"` (started and seen).
 
 A claim is *veiled* for the member when they have not answered it and the study is not seen. Share links are
 never veiled (they follow spec 16's reach rule; a share link is a deliberate showing). MCP tools are never
@@ -758,7 +772,21 @@ REVEAL_VIA = ("answered", "chose", "no_claims")
 
 
 def has_seen(db: Session, user_id: int | None, study: Study) -> bool:
-    """The rule above. True when user_id is None (a share link, a caller with no user)."""
+    """The rule above. True when user_id is None (a share link, a caller with no user) and when the member
+    never started blind review of the study."""
+
+
+def seen_studies(db: Session, user_id: int, study_ids: Iterable[int]) -> set[int]:
+    """has_seen for many studies at once, in three queries whatever their number (keep the two in step)."""
+
+
+def blind_state(db: Session, user_id: int | None, study: Study) -> str:
+    """"none", "open" or "closed" (above); blind_states(db, user_id, study_ids) answers it for many."""
+
+
+def start_blind(db: Session, user_id: int, study: Study) -> bool:
+    """Insert the member's study_blinds row unless they have seen the study or it has no claims (above).
+    Returns whether it inserted one. The caller commits."""
 
 
 def veiled_idx(db: Session, user_id: int | None, study: Study) -> set[int]:
@@ -771,8 +799,8 @@ def record_reveal(db: Session, user_id: int, study: Study, via: str) -> datetime
 
 
 def veiled_file(db: Session, user_id: int | None, run: Run, path: str) -> bool:
-    """True when run is an audit run of a study (study_role "audit"; the current one or an earlier one),
-    has_seen is false for the user, and path is not on the open list (the raw record): *.eval,
+    """True when run is an audit run of a study (study_role "audit"; the current one or an earlier one, or
+    one that awaits the study its manifest names), has_seen is false for the user, and path is not on the open list (the raw record): *.eval,
     manifest.json, study/brief.json, study/launches.json, study/proposed.json, study/ledger.json,
     study/decisions.json. Everything else of the audit run is veiled: study/claims.json, study/review.json,
     the write-up, figures, reports and any other file."""
@@ -802,8 +830,8 @@ A later feature records a reveal for its own reason by calling `record_reveal` w
 panel); one that does not carry them cannot. (2) The same member on two devices sees the same thing. (3)
 Whether an answer is blind decides q₀, q₁ and the time per claim; the page claiming `blind: true` is not
 enough. What the server can know is whether a reveal was recorded or the member had answered everything
-before; it cannot know what else they read. So `blind` means exactly that: "had not seen the study before this
-answer" (§7.2 lists what stays readable).
+before; it cannot know what else they read. So `blind` means exactly that: "was reviewing the study blind and
+had not seen it before this answer" (§7.2 lists what stays readable).
 
 **What veiled removes** (from `Claim`): `verdict`, `reasons`, `people`, and from `recount`: `p`, `holds`,
 `agrees`, `reason`. This is today's `blind=1` set (`src/cosmos/claims.py:710-714`) plus `recount.reason` (it
@@ -814,7 +842,8 @@ names why a claim cannot be recounted, which places the claim in a group). Kept:
 
 **Answers.** `POST …/reviews` stores `blind = body.blind AND has_seen was false for the caller when the request
 arrived AND this is the caller's first answer to the claim`. A client cannot make an answer blind; it can only
-make one not blind. Answers stay with a claim's idx across audit runs only while its `kind`, `text` and
+make one not blind. Since `has_seen` is false only while blind review is open, an answer given without starting
+is never blind. Answers stay with a claim's idx across audit runs only while its `kind`, `text` and
 `fields` read the same: a refresh (`claims.refresh_claims`) that changes any of them deletes that claim's
 answers first (a new verdict, reasons, citations or recount keeps them), and a reveal already recorded stays.
 
@@ -827,30 +856,30 @@ answers first (a new verdict, reasons, citations or recount keeps them), and a r
   line, Markdown heading marks `#` dropped, whitespace collapsed), else `null`. At most 300 characters, cut at
   a word with `…`. The write-up's title is not used: the write-up is behind the veil, and its title can state a
   conclusion.
-- `seen: bool`: `has_seen` for the caller (`true` on a share link).
+- `seen: bool`: `has_seen` for the caller (`true` on a share link), and `blind` beside it (§4.1).
 
 No outcome of any claim is in a summary.
 
 **`GET /api/studies/{slug}?blind=`** → `StudyDetail` gains `question`, `claims_answered` (the caller's
-answered claims; 0 on a share link), `seen`, `revealed_at` (ISO time or `null`), `has_writeup`, `reports` and
+answered claims; 0 on a share link), `seen`, `blind`, `revealed_at` (ISO time or `null`), `has_writeup`, `reports` and
 `judge_audits`:
 
 - `has_writeup: bool` and `reports: int` (the number of items on the study's shelf): counts only, so they are
-  sent whether or not the caller has seen the study. 17-A adds them as `false` and `0`; spec 16's 16-D
+  sent whether or not the caller reviews the study blind. 17-A adds them as `false` and `0`; spec 16's 16-D
   replaces the two stub lines in `studies.py` with `reports.service.has_writeup(db, study)` and its shelf count.
 - `judge_audits: [{id, run, experiment, scorer, field, count_as}]`: the audits of the study's experiment runs,
   newest first, built with `api/judge_audits.py`'s `_short` plus the run's slug and experiment name; members
   only, `[]` on a share link. Results are not computed here (the aside loads them, §2.2).
 
-`conclusions` and `review` are left out when the member route's `veil` is set (not seen); `blind=1` keeps
+`conclusions` and `review` are left out when the member route's `veil` is set (blind review open); `blind=1` keeps
 today's meaning (left out while any claim is unanswered, `src/cosmos/studies.py:183`).
 
-**`GET /api/studies/{slug}/claims?blind=`** → `{items: [Claim], seen: bool}`. Each `Claim` gains `veiled:
+**`GET /api/studies/{slug}/claims?blind=`** → `{items: [Claim], seen: bool, blind}`. Each `Claim` gains `veiled:
 bool`. Veiled claims as §4.1. `blind=1` veils every unanswered claim even when the caller has seen the study
 (the MCP and older clients use it). Post citations gain fields (§4.4). On a share link (`shared.py`) every item
-has `veiled: false` and the response has `seen: true`.
+has `veiled: false` and the response has `seen: true` and `blind: "none"`.
 
-**`GET /api/studies/{slug}/accuracy`** → `null` while the caller has not seen the study (q₀ says how many
+**`GET /api/studies/{slug}/accuracy`** → `null` while the caller reviews the study blind (q₀ says how many
 claims the auditor got wrong); otherwise unchanged.
 
 **`POST /api/studies/{slug}/claims/{idx}/reviews`** `{judgement, blind = false, ms_to_answer?, revision_of?}`:
@@ -858,11 +887,10 @@ request unchanged; `blind` stored as §4.1; writes the reveal row when this answ
 Response unchanged: the claim as the caller now sees it (not veiled after the answer). Status codes unchanged
 (404 unknown claim or share link, 422 bad `revision_of` or judgement).
 
-**`GET /api/projects/{slug}/home`** (spec 14): `HomeStudy` gains `seen: bool`, from `has_seen` (one line in
-`api/home.py`, after 14-A). Home keeps both doors, with one primary button on the card at any time: while
-`seen` is false and the study has claims, the first door is the primary `Review them blind`; once `seen` is
-true it is the primary `See the claims`. The second door, `Read the write-up`, is secondary and opens the
-Write-up tab, which shows the veil until seen (§2.4).
+**`GET /api/projects/{slug}/home`** (spec 14): `HomeStudy` gains `seen: bool`, from `has_seen`, and `blind`
+(§4.1). Home keeps both doors, in the same order: the first door is the primary `Review them blind`, and `See
+the claims` once `blind` is `"closed"` or the member has answered every claim. The second door, `Read the
+write-up`, is secondary and opens the Write-up tab, shown unless blind review is open (§2.4).
 
 **`GET /api/runs/{slug}`** (17-H): each item of `files` gains `veiled: bool` (`veiled_file`, §4.1); always
 `false` outside a study's audit runs and on share links. **`GET /api/runs/{slug}/files/{path}`**: 409
@@ -874,9 +902,15 @@ file's name (with its size) without a link to its content or its report view.
 All are for signed-in members of the study's project (viewer and up). A share link, an outsider and an unknown
 study get 404 (as `get_study`, `src/cosmos/api/studies.py:28-42`).
 
-**`POST /api/studies/{slug}/reveal`** (no body) → 200 `{seen: true, revealed_at, via}`. Calls
-`record_reveal(…, via="chose")`; a second call keeps the first row, so its `revealed_at` and `via` come back
-unchanged (idempotent, 200).
+**`POST /api/studies/{slug}/blind`** (no body) → 200 `{seen, blind}`. Calls `start_blind` (§4.1): starts the
+caller's blind review, or writes nothing (after a reveal, every claim answered, or a study without claims);
+idempotent, 200. Callers as `…/reveal`: a member's session or full token; an upload token, an agent token and
+a share link get what `…/reveal` gives them.
+
+**`POST /api/studies/{slug}/reveal`** (no body) → 200 `{seen: true, blind, revealed_at, via}`. While blind
+review is open, calls `record_reveal(…, via="chose")`; a second call keeps the first row, so its `revealed_at`
+and `via` come back unchanged (idempotent, 200). With `blind: "none"` it writes nothing; `revealed_at` and
+`via` are then the caller's earlier reveal, if any, else `null`.
 
 **`GET /api/studies/{slug}/review`** → `ReviewQueue`. Built from an allowlist: nothing is copied from a claim
 row without being named here.
@@ -887,6 +921,7 @@ ReviewQueue {
   total: int,                     // claims in the study
   answered: [int],                // idx the caller has answered, in the order of their first answers
   seen: bool,
+  blind: "none" | "open" | "closed",
   claims: [ReviewClaim]           // the caller's unanswered claims, by idx
 }
 ReviewClaim {
@@ -997,9 +1032,10 @@ with empty lists or 404, like `blindReader`).
 
 - MCP: `list_studies`, `get_study`, `list_claims`, `get_claim` keep their `blind?` parameter and today's
   default (full). They never pass `veil`, so a member's MCP results carry verdicts and conclusions whether or
-  not the member has seen the study (decision 11; RULINGS lists this under "Known and accepted", and the owner
+  not the member reviews the study blind (decision 11; RULINGS lists this under "Known and accepted", and the owner
   can change it). `StudySummary` and `StudyDetail` in MCP results gain the
-  new fields of §4.2 (they share the shapes; `seen` is the caller's own state). Agents still do not answer
+  new fields of §4.2 (they share the shapes; `seen` and `blind` are the caller's own state; an agent reads
+  `seen: true`, `blind: "none"`). Agents still do not answer
   claims.
 - CLI: no change. Configuration: no new variable.
 
@@ -1052,6 +1088,13 @@ and `Create Date`.
   above; then `op.create_index(op.f("ix_study_reveals_user_id"), "study_reveals", ["user_id"])`. No backfill:
   a member who answered every claim before this migration is seen by the second clause of the rule, and their
   row is written with their next answer to the study.
+- The same migration then adds **`study_blinds`** (model `StudyBlind`, after `StudyReveal`; RULINGS sixth
+  round): `study_id` and `user_id` as above (foreign keys `fk_study_blinds_study_id_studies` and
+  `fk_study_blinds_user_id_users`, `ON DELETE CASCADE`; primary key `pk_study_blinds` on both), `started_at`
+  (`DateTime(timezone=True)`, not null, server default `now()`) and index `ix_study_blinds_user_id`. One row per
+  member who started blind review of the study; never removed. No backfill: no member has started blind
+  review, so every study shows. `downgrade()` drops `study_blinds` first, then `study_reveals`. The docstring
+  names both tables.
 - `downgrade()`: drop the index, then the table. Nothing else depends on it.
 - `tests/test_jobs.py::test_migration_matches_models` passes with it.
 
@@ -1328,8 +1371,8 @@ not veiled with `seen: true`, `review` 404, `reveal` 404.
   404 everywhere, as today.
 - Share links of a whole run reach its study read-only: the Read view (all verdicts), no `people`, `mine` null,
   no answers, no reveal, no review route, no frame reads, no accuracy (today's rule, SPEC "v2: L2 claims").
-- Whether, when and why a member revealed a study is visible only to that member (`revealed_at`, `seen` and the
-  reveal's `via` in their own responses). No endpoint lists other people's reveals; reviewer accuracy stays
+- Whether, when and why a member started blind review of or revealed a study is visible only to that member
+  (`revealed_at`, `seen`, `blind` and the reveal's `via` in their own responses). No endpoint lists other people's reveals; reviewer accuracy stays
   aggregated.
 
 ### 7.2 No leak before the answer
@@ -1350,7 +1393,8 @@ The review layout makes no other `/api/` request: no inbox, notifications, agent
 on these routes (spec 14 seam). A browser check records every `/api/` request the review page and the frame
 make and fails on any other path (§9.4).
 
-**What the server veils** for a member who has not seen the study (one rule, §4.1): claim outcomes (the
+**What the server veils** for a member reviewing the study blind (one rule, §4.1; nothing for a member who
+never started): claim outcomes (the
 auditor's verdict and reasons, the recount outcome, teammates' answers), reviewer accuracy, the conclusions
 and `review.json` on the Brief tab, the Write-up tab and every report view of the study's audit runs (spec 16:
 no document, figure or frame is sent; shelf items carry kind, title and author only, and a figure thumbnail is
@@ -1362,7 +1406,8 @@ document's run reference) leaves out all its claim row warnings, not only those 
 keeps; with no run-level warning left, the run page's `health.severity` holds `parse_warning` only for a
 sample's own warning.
 
-**Known and accepted.** `blind` means "had not seen the study before this answer" (§4.1), not "saw nothing".
+**Known and accepted.** `blind` means "was reviewing the study blind and had not seen it before this answer"
+(§4.1), not "saw nothing". A member who never started sees the conclusions, so their answers are never blind.
 These are the raw record and stay readable without recording a reveal:
 
 - the raw counts of a count claim (`k of n`, the dots), as in spec 12; whether a claim shows dots or citations
@@ -1383,7 +1428,7 @@ drawn from.
 
 On `/studies/:slug/review`, `/studies/:slug/review/samples/:id` and `/p/:project/review/:audit/:item`: no side
 panel and no `⌘J`; the palette is in spec 14's review state (places, theme, copy link, sign out; no Ask, no
-server rows, no request); no agent presence. On the study page before seen, the panel is held: its Threads and
+server rows, no request); no agent presence. On the study page while blind review is open, the panel is held: its Threads and
 Ask tabs show the veil and the palette offers no Ask (§5.5). Agents never answer claims or label audit items (unchanged).
 
 ### 7.4 Untrusted text
@@ -1447,8 +1492,24 @@ Only movements from the brief's list, with spec 19's tokens and names.
 
 ### 9.2 API (pytest against Postgres)
 
+- `tests/test_study_blind.py` (new; RULINGS sixth round): a member who never started gets verdicts, the
+  recount, people, the conclusions, the write-up, report views, frames, files, the shelf and findings, with no
+  press and no `study_reveals` or `study_blinds` row written; `POST …/blind` veils all of those at once
+  (`blind: "open"`); answering every claim or a reveal lifts it and `blind` reads `"closed"`; `POST …/blind` is
+  idempotent and writes nothing after a reveal, after every claim is answered, and for a study with no claims;
+  a reveal with `blind: "none"` writes nothing; every kind of caller of `POST …/blind` (session, full token,
+  upload token, agent token, share link, outsider, anonymous, unknown slug) gets what `…/reveal` gives; an
+  answer given without starting is stored not blind whatever the client says, and one given while open is
+  blind on the first answer only; two members of one study are independent; a study thread shows to a member
+  who never started and is 404 once they start.
+- `tests/test_live.py`: `has_seen`, `seen_studies` and `blind_states` agree on a table of cases, with and
+  without `study_blinds` rows, for two members; the live access asks a constant number of queries with blind
+  rows on every study.
+- The tests below that mean a member reviewing blind start blind review first (`conftest.start_blind`, or
+  `conftest.begin_blind` for a study without claims, which the route will not start); none of their assertions
+  on what is withheld while blind review is open is weakened.
 - `tests/test_study_seen.py` (new):
-  - a fresh viewer's `GET …/claims` has `seen: false` and every claim `veiled` without the removed keys; after
+  - a viewer reviewing blind: `GET …/claims` has `seen: false` and every claim `veiled` without the removed keys; after
     one answer, that claim is not veiled and the rest are;
   - `POST …/reveal` → 200, `seen: true`, `via: "chose"`; twice keeps the first `revealed_at` and `via`;
     afterwards nothing is veiled and `GET …/accuracy` is no longer forced to `null`;
@@ -1460,14 +1521,15 @@ Only movements from the brief's list, with spec 19's tokens and names.
   - `blind=1` still veils unanswered claims after a reveal;
   - `GET /api/studies/{slug}` leaves out `conclusions` and `review` until seen; `has_writeup` is `false` and
     `reports` 0 without spec 16; `judge_audits` lists an audit made on `exp-1` with `count_as`;
-  - `POST …/reviews` with `blind: true`: stored blind for a first answer before any reveal; not blind after a
-    reveal; not blind for a second answer; `blind: false` stays not blind;
-  - `StudySummary.question` from the brief (front matter skipped, 300 characters, cut at a word); `seen`;
-  - `HomeStudy.seen` follows the reveal;
-  - share link: `GET …/claims` has `seen: true` and every item `veiled: false` with verdicts; `reveal` 404,
-    `review` 404; outsider 404.
-- `tests/test_study_files_veil.py` (new, 17-H): on the fixture's audit run, a fresh viewer's `GET
-  /api/runs/{audit}` lists every file, `study/claims.json` with `veiled: true` and the `.eval` log, `manifest.json`
+  - `POST …/reviews` with `blind: true`: stored blind for a first answer during blind review before any
+    reveal; not blind after a reveal; not blind for a second answer; `blind: false` stays not blind;
+  - `StudySummary.question` from the brief (front matter skipped, 300 characters, cut at a word); `seen` and
+    `blind` (`none`, then `open`, then `closed`);
+  - `HomeStudy.seen` and `blind` follow the start and the reveal;
+  - share link: `GET …/claims` has `seen: true` and every item `veiled: false` with verdicts; `reveal`, `blind`
+    and `review` 404 or 405; outsider 404.
+- `tests/test_study_files_veil.py` (new, 17-H): on the fixture's audit run, a viewer reviewing blind:
+  `GET /api/runs/{audit}` lists every file, `study/claims.json` with `veiled: true` and the `.eval` log, `manifest.json`
   and `study/brief.json` with `veiled: false`; `GET …/files/study/claims.json` is 409 `{detail: "shown after you see
   the study", reason: "veiled"}`; after a reveal both are open; an experiment run's files are never veiled;
   an agent token and the shared files route read the file.
@@ -1485,7 +1547,7 @@ Only movements from the brief's list, with spec 19's tokens and names.
     with a `request_review` tool call to the fixture's audit sample and checks no review endpoint returns it);
     a sample of another study 404; unknown branch 404; share link 404.
 - `tests/test_mcp.py` (extended): `get_study` returns `conclusions` and `get_claim` without `blind` returns
-  the verdict for a viewer who has not seen the study; `list_studies` items carry `question` and `seen`.
+  the verdict for a viewer reviewing the study blind; `list_studies` items carry `question` and `seen`.
 - `tests/test_studies.py` (extended): the shared study and claims endpoints carry `seen: true`, `veiled:
   false`, `conclusions`.
 - `tests/test_jobs.py::test_migration_matches_models` passes with `0031`.
@@ -1597,7 +1659,9 @@ replaces the `has_writeup` and `reports` stubs in `studies.py` with one hunk) an
 
 ## Deploy notes
 
-- Migration `0031_study_reveals` (runs at start, as every migration; written by package 00-schema).
+- Migration `0031_study_reveals` (runs at start, as every migration; written by package 00-schema), which
+  adds `study_reveals` and `study_blinds` (RULINGS sixth round). No backfill: no member has started blind
+  review, so every study's conclusions show to every member until they start it.
 - Reindex the audit run of each existing study (`cosmos reindex --run <audit run slug>`; a whole `cosmos
   reindex` also works): the parse ends with `refresh_claims` (`src/cosmos/worker.py:192`), which stores the
   per-run lists and the quote checks. Until then those claims show the `citations` shape in blind review and
@@ -1655,6 +1719,14 @@ replaces the `has_writeup` and `reports` stubs in `studies.py` with one hunk) an
 19. **`Veil` is one component in `components/`, with its label passed in.** The study page, the side panel's
     `hold`, the Write-up tab, spec 16's report views and pages and spec 18's Findings block show the same box, so a
     reveal reads the same everywhere. Its rules live in `pages/study.css`, so no stylesheet is added.
+20. **Conclusions show by default; the veil holds only during blind review (2026-11-13, the owner's choice on
+    the pull request's open question; RULINGS sixth round).** A study's conclusions show at once and blind
+    review is a choice per study, as before the redesign. A member reviews a study blind from `POST …/blind`
+    until they have answered every claim or pressed a reveal (`study_blinds`, added to migration `0031`);
+    nothing is hidden from a member who never started, and `blind` (`none`, `open`, `closed`) is sent beside
+    `seen`. This replaces decision 13's "before a member has seen a study's conclusions, cosmos does not show
+    them" and decision 4's "behind the veil until seen": the veil, its one component, its one server rule, its
+    409 and every place that asks it stay, for a member reviewing blind. Deploy: the migration only.
 
 ### Open questions
 

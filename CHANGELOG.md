@@ -231,13 +231,16 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - **Study page and blind review** ([spec 17](docs/specs/17-study-review.md)): a study's page leads with its
   question (from the brief) and its claims grouped by recount outcome (`Doesn't hold on recount`, `Can't be
   recounted`, `Holds on recount`), one claim open with the auditor's verdict, the recount and people's answers
-  side by side; an aside with what the audit tried, the blind reviewers, the judge audits and Ask. **The veil**:
-  until a member has seen a study (answered every claim, or pressed a Show button), the server sends them no
+  side by side; an aside with what the audit tried, the blind reviewers, the judge audits and Ask. A study's
+  conclusions show at once; blind review is a choice per study. **The veil**: from the moment a member starts
+  blind review of a study (`POST /api/studies/{slug}/blind`, table `study_blinds`) until they have seen it
+  (answered every claim, or pressed a Show button), the server sends them no
   verdict, recount outcome, teammate's answer, reviewer accuracy, conclusion or review, and none of the audit
   run's result files (listed by name, `files[].veiled`, 409 `{detail: "shown after you see the study", reason:
   "veiled"}` on read, also while the run is queued) or findings; the page shows the veil in their place and
-  holds the side panel. One press records the reveal (`POST /api/studies/{slug}/reveal`, table `study_reveals`
-  with its cause, `via`). **Blind review** (`/studies/<slug>/review`) shows one claim at a time with the
+  holds the side panel. Nothing is hidden from a member who never started. One press records the reveal (`POST
+  /api/studies/{slug}/reveal`, table `study_reveals` with its cause, `via`; it writes nothing for a member who
+  never started). **Blind review** (`/studies/<slug>/review`) shows one claim at a time with the
   evidence it rests on: a dot per run of each side (`--side-a`, `--side-b`), each opening the run's transcript
   in a blind frame (`/studies/<slug>/review/samples/<id>`), or the cited post with the quoted words marked and
   the same words posted earlier by someone else (`cosmos.quotes`), or the citations; `1`, `2`, `3` answer, `e`
@@ -245,7 +248,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   server decides whether an answer is blind. API: `GET /api/studies/{slug}/review` and the frame's three reads;
   `StudySummary` gains `question` and `seen`, `StudyDetail` `question`, `claims_answered`, `seen`,
   `revealed_at`, `has_writeup`, `reports` and `judge_audits`, `Claim` `veiled` and `GET …/claims` `seen`,
-  `HomeStudy` `seen`. MCP tools and share links are never veiled; an agent's connection reads `seen: true`.
+  `HomeStudy` `seen`; `blind` (`none`, `open` or `closed`) is sent beside `seen` everywhere. MCP tools and
+  share links are never veiled; an agent's connection reads `seen: true` and `blind: "none"`.
 - **Reports** ([spec 16](docs/specs/16-reports.md)): `cosmos upload` takes PNG, JPEG and WebP images and
   Markdown files (validated on both sides, their metadata text scanned; an invalid image or one past a limit is
   left out with a line, never a failed upload; `/healthz` lists the suffixes a server takes). A run and a study
@@ -256,7 +260,7 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   the logs, its numbers and quotes checked in the margin, its references to calls, claims, posts, runs and
   samples unfurled. People and agents add pages to a run or a study (edited in place, a version number, no
   history; deletes stay admin-only), and any block of a document carries a thread. Everything an audit
-  concluded stays behind spec 17's veil until the member has seen the study; share links reach a run's reports
+  concluded stays behind spec 17's veil while the member reviews the study blind; share links reach a run's reports
   with `Include files`. MCP tools `list_reports`, `get_report`, `get_writeup`, `add_page`, `update_page`.
 
 ### Changed
@@ -365,9 +369,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   a branch key or an agent handle it answers 404; in any other query value or a request body, 400 `holds a NUL
   character`; `POST /api/uploads` answers 400 `manifest: holds a NUL character`, and 400 `invalid path` for one
   in a file's path. The production image no longer ships the mock mode's `/mock/` files.
-- Studies (spec 17): `GET /api/studies/{slug}/accuracy` is `null` until the caller has seen the study; a
-  `blind: true` answer is stored blind only for a first answer before the caller has seen the study; a claim
-  index past the column's range answers 404. A member who has not seen a study gets no `row_warnings.claims` in
+- Studies (spec 17): `GET /api/studies/{slug}/accuracy` is `null` while the caller reviews the study blind; a
+  `blind: true` answer is stored blind only for a first answer during the caller's blind review; a claim
+  index past the column's range answers 404. A member reviewing a study blind gets no `row_warnings.claims` in
   its detail, and the study's audit run reaches them with `findings: []` and without the claims' row warnings
   (in no count or level either: see the hardening entry below). Blind review's queue reads at most 200 quote
   cards and searches at most 4,000,000 characters; a claims refresh checks quotes up to 4,000 characters in
@@ -489,8 +493,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   write-ups arrive with new uploads. A reverse proxy must pass `/api/frames/` like the rest of `/api` (no
   cookie is needed there). The report cache is at version 2: documents cached before are computed again on
   their next read, so no reindex is needed.
-- `0031_study_reveals` (spec 17) adds the `study_reveals` table (no backfill: a member who had answered every claim is
-  seen by the rule). Then run `cosmos reindex --run <audit run slug>` for each existing study's audit run (or a
+- `0031_study_reveals` (spec 17) adds the `study_reveals` and `study_blinds` tables (no backfill: no member has
+  started blind review, so every study's conclusions show to every member until they start it). Then run `cosmos reindex --run <audit run slug>` for each existing study's audit run (or a
   whole `cosmos reindex`): its claims refresh stores the recounts' runs and the post citations' `branch`, `seq`
   and `quote_found`; until then those claims show their citations in blind review and no quote checks on the
   Claims tab. No new variable.

@@ -29,8 +29,8 @@ Threads become the place where people and agents work together, on the model of 
   page per agent that keeps every setting of today's settings tab.
 - One generic live stream (named streams with sequence numbers, read after a cursor, one SSE endpoint)
   carries threads and agent traces now and live runs later.
-- Human first: on a study the person has not seen (spec 17's veil), its threads and the Ask tab are held, and
-  the server sends nothing of them.
+- Human first: on a study the person is reviewing blind (spec 17's veil; RULINGS sixth round), its threads and
+  the Ask tab are held, and the server sends nothing of them.
 
 What does not change: who may comment (any member who can open the project), who may mention whom, the loop
 guards, the credentials policy, the inbox API and MCP tools of spec 05 (they only grow), and the secret scan
@@ -699,7 +699,7 @@ and `range` targets and returns nulls otherwise.
 
 | Method + path | Who | Body / query | Response |
 | --- | --- | --- | --- |
-| GET `/api/threads` | member | one scope: `project=<slug>`, `run=<slug>`, `sample=<id>`, `study=<slug>`, `doc=<doc key>` (spec 16's document key: that document's block threads), or `target_type=&target_id=`; `status=open\|resolved\|all` (default `open`); project scope only: `limit` 1–100 (default 50), `offset` | `{items: [ThreadSummary], total, counts: {open, resolved}, truncated}`; 400 with no scope or two; 404 a scope the caller cannot open, and a veiled target (4.12); every scope leaves out veiled threads, so a `study` scope before seen answers only the threads of claims the member has answered |
+| GET `/api/threads` | member | one scope: `project=<slug>`, `run=<slug>`, `sample=<id>`, `study=<slug>`, `doc=<doc key>` (spec 16's document key: that document's block threads), or `target_type=&target_id=`; `status=open\|resolved\|all` (default `open`); project scope only: `limit` 1–100 (default 50), `offset` | `{items: [ThreadSummary], total, counts: {open, resolved}, truncated}`; 400 with no scope or two; 404 a scope the caller cannot open, and a veiled target (4.12); every scope leaves out veiled threads, so a `study` scope during blind review answers only the threads of claims the member has answered |
 | POST `/api/threads/resolve` | member who may comment (not a CI bot user, not an agent token, not a share link) | `{target_type, target_id}` | 200 `ThreadState`; idempotent; 422 "nothing to resolve" when the thread has no live comment; 404 a hidden thread |
 | POST `/api/threads/reopen` | same | `{target_type, target_id}` | 200 `ThreadState`; idempotent |
 
@@ -1817,7 +1817,7 @@ Only movements from spec 19's list, with its tokens and classes:
   (stream X's transaction open while stream Y's commits and the pump runs; then X commits) and both `moved`
   events arrive; two writers to one stream commit in seq order; scope routing (project, run, sample, study,
   ask); private streams reach only their user; a study-bound stream reaches no connection of a member who
-  has not seen the study, and does after a reveal; `hello` first; the read endpoint's `after`, `limit`,
+  reviews the study blind, and does after a reveal (and for a member who never started); `hello` first; the read endpoint's `after`, `limit`,
   `reset` below `floor`, and access per kind; queue overflow closes with `closed`; the 10-minute end;
   `COSMOS_LIVE=false` is 503; an `emit` inside a rolled-back transaction sends nothing.
 - `tests/test_bridge.py` additions: the MCP config of each preset carries `X-Cosmos-Mention`; Claude, Codex

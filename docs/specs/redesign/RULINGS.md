@@ -30,6 +30,8 @@ Names settled:
 
 ## The veil (human first)
 
+Replaced by the sixth round below: conclusions show by default, and the veil holds only during blind review.
+
 One rule everywhere: **before a person has seen a study's conclusions, Cosmos does not show them; one press
 shows them, and that press is recorded.** A person has "seen" a study when they have answered every claim
 blind, or pressed a reveal. `study_reveals` records it per person and study, with a `via` column
