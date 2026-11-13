@@ -1,7 +1,7 @@
 // Mock data for an L2 study (spec 12 §12.1), shaped like what the server makes of tests/fixtures/l2-audit: two
 // experiment runs, the audit run (L2's own log and study/*.json) and the study that groups them, with one launch
 // L2 asked for that was rejected between the two experiments.
-import type { Citation, Claim, ClaimAccuracy, ClaimJudgement, ClaimRecount, EvidencePost, Message, ReviewCitation, ReviewClaim, ReviewQueue, ReviewSample, ReviewTarget, RunDetail, RunFile, RunSummary, SampleDetail, SampleSummary, StudyDetail, StudyLaunch, StudySummary } from "../api";
+import type { Citation, Claim, ClaimAccuracy, ClaimJudgement, ClaimRecount, EvidencePost, Message, ReviewCitation, ReviewClaim, ReviewQueue, ReviewSample, ReviewTarget, RunDetail, RunFile, RunSummary, SampleDetail, SampleSummary, StudyBlind, StudyDetail, StudyLaunch, StudySummary } from "../api";
 import type { MockSampleLike } from "./inspect";
 import { judgeAudits } from "./judgeAudits";
 import { L2_RUN } from "./l2";
@@ -315,14 +315,17 @@ export const studies: StudySummary[] = [
 ];
 
 // ---------------------------------------------------------------- the seen rule (spec 17 §4.1)
-// One mock viewer: `seen` once they pressed a Show button or answered every claim. `?mock_seen=1` starts seen,
-// `?mock_answered=all` starts with every claim answered (blind), `?mock_claims=24` pads the study to 24 claims
-// with `other` claims.
+// One mock viewer, the study shown (`blind` "none") until they start blind review; then veiled (`open`) until
+// they press a Show button or answer every claim (`closed`). `?mock_blind=1` starts with blind review open,
+// `?mock_seen=1` with it closed, `?mock_answered=all` with every claim answered blind, `?mock_claims=24` pads the
+// study to 24 claims with `other` claims.
 
 const QUERY = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
 
 /** The mock viewer's reveal, the first one kept. */
 let reveal: { revealed_at: string; via: string } | null = null;
+/** When the mock viewer started blind review (their `study_blinds` row); null: never. */
+let started: string | null = null;
 
 /** The study's question (spec 17 §4.2): the brief's first paragraph after the front matter. */
 function questionOf(brief: string | null): string | null {
@@ -363,6 +366,7 @@ export function studyDetail(slug: string, blind: boolean, share = false): StudyD
     question: questionOf(BRIEF),
     claims_answered: share ? 0 : claims.filter((c) => c.mine).length,
     seen,
+    blind: share ? "none" : blindState(),
     revealed_at: share ? null : (reveal?.revealed_at ?? null),
     // the write-up, and the shelf's count: the audit run's four report files and its one page (mock/reports.ts)
     has_writeup: true,
@@ -582,14 +586,38 @@ export function setReviewBlind(value: boolean) {
   reviewBlind = value;
 }
 
-/** Whether the mock viewer has seen the study: a reveal, or every claim answered. */
+/** Every claim answered by the mock viewer (false without claims). */
+function allAnswered(): boolean {
+  return claims.length > 0 && claims.every((c) => c.mine);
+}
+
+/** Whether the study's conclusions show to the mock viewer: blind review never started, a reveal, or every claim
+ * answered. */
 function hasSeen(): boolean {
-  return reveal !== null || (claims.length > 0 && claims.every((c) => c.mine));
+  return started === null || reveal !== null || allAnswered();
+}
+
+/** The mock viewer's blind review: never started, open (the veil holds) or closed. */
+function blindState(): StudyBlind {
+  return started === null ? "none" : hasSeen() ? "closed" : "open";
 }
 
 /** Home's and the studies list's `seen` for this mock's study; undefined for any other slug. */
 export function studySeen(slug: string): boolean | undefined {
   return slug === STUDY ? hasSeen() : undefined;
+}
+
+/** Home's and the studies list's `blind` for this mock's study; undefined for any other slug. */
+export function studyBlind(slug: string): StudyBlind | undefined {
+  return slug === STUDY ? blindState() : undefined;
+}
+
+/** `POST /api/studies/{slug}/blind`: starts blind review once; nothing after a reveal, with every claim answered
+ * or without claims. */
+export function startBlind(slug: string): { seen: boolean; blind: StudyBlind } | undefined {
+  if (!studies.some((s) => s.slug === slug)) return undefined;
+  if (reveal === null && !allAnswered() && claims.length > 0) started ??= new Date().toISOString();
+  return { seen: hasSeen(), blind: blindState() };
 }
 
 /** Records the viewer's reveal once (`via` of the first one kept). */
@@ -598,10 +626,11 @@ function recordReveal(via: string): { revealed_at: string; via: string } {
   return reveal;
 }
 
-/** `POST /api/studies/{slug}/reveal`. */
-export function revealStudy(slug: string): { seen: true; revealed_at: string; via: string } | undefined {
+/** `POST /api/studies/{slug}/reveal`: writes nothing while blind review was never started. */
+export function revealStudy(slug: string): { seen: true; blind: StudyBlind; revealed_at: string; via: string } | undefined {
   if (!studies.some((s) => s.slug === slug)) return undefined;
-  return { seen: true, ...recordReveal("chose") };
+  const kept = started === null ? (reveal ?? { revealed_at: new Date().toISOString(), via: "chose" }) : recordReveal("chose");
+  return { seen: true, blind: blindState(), ...kept };
 }
 
 /** A claim as the viewer may read it: veiled (no verdict, reasons, people or recount outcome) while unanswered
@@ -613,10 +642,10 @@ function asRead(c: Claim, veil: boolean): Claim {
   return { ...rest, recount: recountOut as ClaimRecount | null, veiled: true };
 }
 
-export function studyClaims(slug: string, blind: boolean, share = false): { items: Claim[]; seen: boolean } | undefined {
+export function studyClaims(slug: string, blind: boolean, share = false): { items: Claim[]; seen: boolean; blind: StudyBlind } | undefined {
   if (!studies.some((s) => s.slug === slug)) return undefined;
   const seen = share || hasSeen();
-  return { items: claims.map((c) => asRead(c, !share && (blind || !seen))), seen };
+  return { items: claims.map((c) => asRead(c, !share && (blind || !seen))), seen, blind: share ? "none" : blindState() };
 }
 
 export function reviewClaim(slug: string, idx: number, body: { judgement: ClaimJudgement; blind?: boolean; ms_to_answer?: number }): Claim | undefined {
@@ -651,18 +680,21 @@ export function claimAccuracy(slug: string): ClaimAccuracy | null | undefined {
   return { q0: { k: wrong.filter(caught).length, n: wrong.length }, q1: { k: right.filter(caught).length, n: right.length }, median_ms: times.length ? times[Math.floor(times.length / 2)]! : null };
 }
 
-/** Puts the mock back to a session's start (tests): not seen, nothing answered, unless asked. */
-export function resetStudyMock({ seen = false, answered = false }: { seen?: boolean; answered?: boolean } = {}) {
+/** Puts the mock back to a session's start (tests): blind review never started, nothing answered, unless asked:
+ * `blind` starts it (the veil), `seen` starts it and reveals (closed), `answered` answers every claim blind. */
+export function resetStudyMock({ blind = false, seen = false, answered = false }: { blind?: boolean; seen?: boolean; answered?: boolean } = {}) {
   reveal = null;
+  started = null;
   answerOrder.length = 0;
   blindAnswers.length = 0;
   for (let i = 0; i < claims.length; i++) claims[i] = { ...claims[i]!, mine: null, people: CLAIMS.find((c) => c.idx === claims[i]!.idx)?.people ?? none };
+  if (blind || seen || answered) startBlind(STUDY);
   if (answered) for (const c of [...claims]) reviewClaim(STUDY, c.idx, { judgement: "cant_tell", blind: true, ms_to_answer: 30_000 });
   if (seen) recordReveal("chose");
 }
 
-if (QUERY.get("mock_answered") === "all") resetStudyMock({ answered: true });
-if (QUERY.get("mock_seen") === "1") recordReveal("chose");
+const START = { blind: QUERY.get("mock_blind") === "1", seen: QUERY.get("mock_seen") === "1", answered: QUERY.get("mock_answered") === "all" };
+if (START.blind || START.seen || START.answered) resetStudyMock(START);
 
 // ---------------------------------------------------------------- blind review (spec 17 §4.3)
 // Built from an allowlist, as the server's: nothing of a claim row is copied without being named here.
@@ -763,6 +795,7 @@ export function studyReview(slug: string): ReviewQueue | undefined {
     total: claims.length,
     answered: [...answerOrder],
     seen: hasSeen(),
+    blind: blindState(),
     claims: claims.filter((c) => !c.mine).map(reviewClaimOf),
   };
 }

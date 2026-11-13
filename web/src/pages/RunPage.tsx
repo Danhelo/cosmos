@@ -302,7 +302,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   }, [pending, stalled, reload]);
 
   // what loads after the run, each on its own, members only: the baseline, the run's tags and (a study's audit
-  // run) the studies list whose `seen` the study door and the findings' veil ask
+  // run) the studies list whose `seen` and `blind` the study door and the findings' veil ask
   const baseline = useBaseline(run.slug, !share && ready);
   const tags = useTags(share ? null : { target_type: "run", target_id: run.slug });
   const audit = !share && run.study?.role === "audit";

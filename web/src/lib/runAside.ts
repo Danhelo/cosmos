@@ -1,7 +1,8 @@
 // The run page's aside (docs/specs/18 §2.1, "Aside"): which thread its card shows, whether the study door
-// shows, and whether a study's audit run may show its findings. The page asks the veil (spec 17's `seen` on the
-// study's row of the project's studies list) and never decides it. Pure.
+// shows, and whether a study's audit run may show its findings. The page asks the veil (spec 17's `seen` and
+// `blind` on the study's row of the project's studies list) and never decides it. Pure.
 import type { RunSummary, StudySummary, ThreadSummary } from "../api";
+import { canReviewBlind } from "./blind";
 
 type AuditRun = Pick<RunSummary, "study">;
 
@@ -19,10 +20,12 @@ function auditRow(run: AuditRun, studies: readonly StudySummary[] | null | undef
   return studies.find((s) => s.slug === run.study!.slug) ?? null;
 }
 
-/** Whether the study door shows: a study's audit run whose study the viewer has not seen. Not while the list
- * loads, never on an experiment run, never without the study's row. */
+/** Whether the study door shows: a study's audit run whose study the viewer may still review blind (a claim
+ * unanswered and blind review not closed, as Home's first door). Not while the list loads, never on an experiment
+ * run, never without the study's row. */
 export function studyDoor(run: AuditRun, studies: readonly StudySummary[] | null | undefined): boolean {
-  return auditRow(run, studies)?.seen === false;
+  const row = auditRow(run, studies);
+  return row !== null && canReviewBlind(row.blind ?? "none", row.claim_count ?? 0, row.claims_answered ?? 0);
 }
 
 /**

@@ -14,8 +14,17 @@ async function status(call: Promise<unknown>): Promise<number | null> {
 }
 
 describe("mock reports (spec 16)", () => {
-  it("veils the study's shelf, write-up, report views and pages until the viewer has seen the study", async () => {
+  it("shows the study's shelf by default", async () => {
     resetStudyMock();
+    const shelf = await mockRequest<ReportShelf>("GET", `/api/studies/${STUDY}/reports`);
+    expect(shelf.items.some((i) => i.veiled)).toBe(false);
+    const view = await mockRequest<ReportView>("GET", `/api/runs/${AUDIT_RUN}/reports/report.html`);
+    expect(view.study).toMatchObject({ seen: true, blind: "none" });
+    expect(await status(mockRequest(`GET`, `/api/studies/${STUDY}/writeup`))).toBeNull();
+  });
+
+  it("veils the study's shelf, write-up, report views and pages while the viewer reviews the study blind", async () => {
+    resetStudyMock({ blind: true });
     const shelf = await mockRequest<ReportShelf>("GET", `/api/studies/${STUDY}/reports`);
     expect(shelf.items.map((i) => [i.kind, i.label])).toEqual([
       ["writeup", "by the auditor · text"],
@@ -32,7 +41,7 @@ describe("mock reports (spec 16)", () => {
     expect(await status(mockRequest(`GET`, `/api/studies/${STUDY}/writeup`))).toBe(409);
     expect(await status(mockRequest("GET", `/api/runs/${AUDIT_RUN}/frame?path=report.html`))).toBe(409);
     const view = await mockRequest<ReportView>("GET", `/api/runs/${AUDIT_RUN}/reports/report.html`);
-    expect(view).toEqual({ kind: "html", study: { slug: STUDY, name: expect.any(String), seen: false, url: null }, veiled: true });
+    expect(view).toEqual({ kind: "html", study: { slug: STUDY, name: expect.any(String), seen: false, blind: "open", url: null }, veiled: true });
     const page = await mockRequest<PageDoc>("GET", "/api/pages/31");
     expect([page.seen, page.doc, page.can_edit]).toEqual([false, null, false]);
 
@@ -66,8 +75,8 @@ describe("mock reports (spec 16)", () => {
     resetStudyMock();
   });
 
-  it("holds the write-up's block threads until the study is seen, then lists them on their blocks", async () => {
-    resetStudyMock();
+  it("holds the write-up's block threads while the viewer reviews blind, then lists them on their blocks", async () => {
+    resetStudyMock({ blind: true });
     const doc = `study:${STUDY}:writeup.md`;
     expect((await mockRequest<{ items: Comment[] }>("GET", `/api/comments?doc=${encodeURIComponent(doc)}`)).items).toEqual([]);
     const veiled = await mockRequest<ThreadPage>("GET", "/api/threads?project=ma-auto-evals&status=all&limit=100");

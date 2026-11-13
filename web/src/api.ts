@@ -331,9 +331,15 @@ export interface StudySummary {
   claim_count: number | null;
   /** The brief's first paragraph (front matter skipped, at most 300 characters), or null (spec 17 §4.2). */
   question?: string | null;
-  /** Whether the caller has seen the study's conclusions (spec 17 §4.1); true on a share link. */
+  /** Whether the study's conclusions show to the caller (spec 17 §4.1); true on a share link. */
   seen?: boolean;
+  /** The caller's blind review of the study (RULINGS, sixth round). */
+  blind?: StudyBlind;
 }
+
+/** A member's blind review of a study: `none` (never started: everything shows), `open` (started and not seen:
+ * the veil holds), `closed` (started and seen). Sent beside `seen` wherever `seen` is sent. */
+export type StudyBlind = "none" | "open" | "closed";
 
 /** A variant L2 proposed in one launch. `warned` ran with warnings; `rejected` never ran. */
 export interface StudyVariant {
@@ -402,6 +408,7 @@ export interface StudyDetail extends StudySummary {
   /** The claims the caller has answered; 0 on a share link. */
   claims_answered: number;
   seen: boolean;
+  blind: StudyBlind;
   /** When the caller first saw the study (an answer that completed every claim, or a reveal); null before. */
   revealed_at: string | null;
   /** Counts only, sent whether or not the caller has seen the study (spec 16 fills them). */
@@ -426,6 +433,7 @@ export interface StudyJudgeAudit {
 /** `POST /api/studies/{slug}/reveal`: the caller's reveal, the first one kept. */
 export interface StudyReveal {
   seen: true;
+  blind?: StudyBlind;
   revealed_at: string;
   /** Why: `answered` (every claim) or `chose` (a Show button) today; an open set. */
   via: string;
@@ -544,6 +552,7 @@ export interface ReviewQueue {
   /** The idx the caller has answered, in the order of their first answers. */
   answered: number[];
   seen: boolean;
+  blind: StudyBlind;
   /** The caller's unanswered claims, by idx. */
   claims: ReviewClaim[];
 }
@@ -2195,9 +2204,13 @@ export const api = {
     }),
   study: (slug: string, blind = false) =>
     noting(get<StudyDetail>(`/api/studies/${enc(slug)}`, blind ? { blind: 1 } : {}), (st) => noteStudyProject(st.slug, st.project), () => noteStudyProject(slug, null)),
-  claims: (slug: string, blind = false) => get<{ items: Claim[]; seen?: boolean }>(`/api/studies/${enc(slug)}/claims`, blind ? { blind: 1 } : {}),
-  /** Records that the caller has seen the study (spec 17 §4.3); a second call keeps the first. */
+  claims: (slug: string, blind = false) => get<{ items: Claim[]; seen?: boolean; blind?: StudyBlind }>(`/api/studies/${enc(slug)}/claims`, blind ? { blind: 1 } : {}),
+  /** Records that the caller has seen the study (spec 17 §4.3); a second call keeps the first. Writes nothing
+   * while the caller has not started blind review. */
   revealStudy: (slug: string) => request<StudyReveal>("POST", `/api/studies/${enc(slug)}/reveal`),
+  /** Starts the caller's blind review of the study (RULINGS, sixth round); writes nothing after a reveal, with
+   * every claim answered or without claims. */
+  startBlind: (slug: string) => request<{ seen: boolean; blind: StudyBlind }>("POST", `/api/studies/${enc(slug)}/blind`),
   /** Blind review's claims (spec 17 §4.3). */
   studyReview: (slug: string) => get<ReviewQueue>(`/api/studies/${enc(slug)}/review`),
   /** The run frame's sample and its facts; `claim` adds that claim's value on it. */
@@ -2596,8 +2609,9 @@ export interface HomeStudy {
   claims: { total: number; answered_by_you: number };
   /** Per claim, in claim order: answered by the caller. */
   marks: boolean[];
-  /** Spec 17's `has_seen`: the caller has answered every claim blind or pressed a reveal. */
+  /** Spec 17's `has_seen`: the conclusions show to the caller (no blind review open). */
   seen: boolean;
+  blind: StudyBlind;
   has_writeup: boolean;
   new: boolean;
 }
@@ -2988,6 +3002,7 @@ export interface StudyLink {
   slug: string;
   name: string;
   seen: boolean;
+  blind: StudyBlind;
   url: string | null;
 }
 
@@ -3139,6 +3154,7 @@ export interface PageDoc {
   can_edit: boolean;
   can_delete: boolean;
   seen: boolean;
+  blind: StudyBlind;
   doc: ReportDoc | null;
 }
 

@@ -27,7 +27,8 @@ const thread = (id: string, last_at: string, over: Partial<ThreadSummary> = {}):
 
 const audit: { study: RunStudy } = { study: { slug: "st", name: "Study", role: "audit", experiment: null } };
 const experiment: { study: RunStudy } = { study: { slug: "st", name: "Study", role: "experiment", experiment: "exp-1" } };
-const row = (seen: boolean): StudySummary => ({
+/** The study's row: `blind` "open" is the only state where `seen` is false. */
+const row = (seen: boolean, blind: StudySummary["blind"] = seen ? "none" : "open", answered = 0): StudySummary => ({
   slug: "st",
   project: "p",
   name: "Study",
@@ -37,7 +38,9 @@ const row = (seen: boolean): StudySummary => ({
   spent_usd: null,
   budget_usd: null,
   claim_count: 3,
+  claims_answered: answered,
   seen,
+  blind,
 });
 
 describe("pickThreadCard", () => {
@@ -61,11 +64,13 @@ describe("pickThreadCard", () => {
 });
 
 describe("studyDoor", () => {
-  it("shows on an audit run whose study is not seen", () => {
-    expect(studyDoor(audit, [row(false)])).toBe(true);
+  it("shows on an audit run whose study the viewer may still review blind", () => {
+    expect(studyDoor(audit, [row(true, "none")])).toBe(true);
+    expect(studyDoor(audit, [row(false, "open", 2)])).toBe(true);
   });
-  it("hides once seen, on experiment runs, without a row and while the list loads", () => {
-    expect(studyDoor(audit, [row(true)])).toBe(false);
+  it("hides once blind review is closed or every claim is answered, on experiment runs, without a row and while the list loads", () => {
+    expect(studyDoor(audit, [row(true, "closed")])).toBe(false);
+    expect(studyDoor(audit, [row(true, "none", 3)])).toBe(false);
     expect(studyDoor(experiment, [row(false)])).toBe(false);
     expect(studyDoor(audit, [])).toBe(false);
     expect(studyDoor(audit, null)).toBe(false);
@@ -82,9 +87,10 @@ describe("findingsState", () => {
     expect(findingsState(audit, null)).toBe("wait");
     expect(findingsState(audit, undefined)).toBe("wait");
   });
-  it("is veiled while the study is not seen, open once it is", () => {
+  it("is veiled only while blind review is open, open by default and once it is closed", () => {
     expect(findingsState(audit, [row(false)])).toBe("veiled");
-    expect(findingsState(audit, [row(true)])).toBe("open");
+    expect(findingsState(audit, [row(true, "none")])).toBe("open");
+    expect(findingsState(audit, [row(true, "closed")])).toBe("open");
   });
   it("is open on a share link", () => {
     expect(findingsState(audit, null, true)).toBe("open");

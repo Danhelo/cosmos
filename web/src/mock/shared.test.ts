@@ -36,8 +36,10 @@ describe("mock share links and run threads (spec 18 §6.4)", () => {
     expect(pickThreadCard(open.items)).toMatchObject({ target_type: mention.target_type, target_id: mention.target_id });
   });
 
-  it("sends the audit run's finding only once the viewer has seen the study", async () => {
+  it("sends the audit run's finding by default and once the viewer has seen the study, not while reviewing blind", async () => {
     resetStudyMock();
+    expect((await mockRequest<RunDetail>("GET", `/api/runs/${AUDIT_RUN}`)).findings).toHaveLength(1);
+    resetStudyMock({ blind: true });
     expect((await mockRequest<RunDetail>("GET", `/api/runs/${AUDIT_RUN}`)).findings).toEqual([]);
     resetStudyMock({ seen: true });
     const seen = await mockRequest<RunDetail>("GET", `/api/runs/${AUDIT_RUN}`);

@@ -49,7 +49,7 @@ import * as l2 from "./l2";
 import { judgeAudits } from "./judgeAudits";
 import { autoBaseline, checkRules, compare, gradedScorers, primaryScore, runHealth, rulesJson, sampleFlags, scoreValues, transcriptPairs, weigh, type Point } from "./health";
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
-import { claimAccuracy, isReviewSample, revealStudy, reviewClaim, reviewSample, setReviewBlind, studies, studyClaims, studyDetail, studyReview, studyRunFile, studyRuns } from "./studies";
+import { claimAccuracy, isReviewSample, revealStudy, reviewClaim, reviewSample, setReviewBlind, startBlind, studies, studyClaims, studyDetail, studyReview, studyRunFile, studyRuns } from "./studies";
 import * as rx from "./researcher";
 import * as tg from "./tags";
 import { extraStudyDetail, findIn, homeOf, shellOf, studyList } from "./home";
@@ -712,7 +712,7 @@ function sharedAnswer(link: ShareLink, rest: string, answer: unknown): unknown {
   const sharedClaims = rest.match(/^\/studies\/([^/]+)\/claims$/);
   if (sharedClaims) {
     const all = studyClaims(decodeURIComponent(sharedClaims[1]!), false, true) ?? (answer as { items: Claim[] });
-    return { items: all.items.map(({ people: _p, ...c }) => ({ ...c, mine: null })), seen: true };
+    return { items: all.items.map(({ people: _p, ...c }) => ({ ...c, mine: null })), seen: true, blind: "none" };
   }
   if (rest === "/comments") {
     const branch = link.target_type === "branch" ? link.target_id : null;
@@ -1553,11 +1553,12 @@ routes.unshift(
   ["GET", /^\/api\/studies\/([^/]+)\/claims$/, (m, q) => (extraStudyDetail(m[1]!) ? { items: [] } : (studyClaims(m[1]!, q.get("blind") === "1") ?? notFound("study")))],
 );
 
-// Spec 17 (the veil and blind review): the reveal, blind review's claims, the run frame's reads (sample 101
+// Spec 17 (the veil and blind review): the reveal, the start of blind review, blind review's claims, the run frame's reads (sample 101
 // stands in for the study's experiment samples; their branches read as the sample's own) and a study run's files,
 // whose veiled ones answer 409 until the mock viewer has seen the study.
 routes.unshift(
   ["POST", /^\/api\/studies\/([^/]+)\/reveal$/, (m) => revealStudy(decodeURIComponent(m[1]!)) ?? notFound("study")],
+  ["POST", /^\/api\/studies\/([^/]+)\/blind$/, (m) => startBlind(decodeURIComponent(m[1]!)) ?? notFound("study")],
   ["GET", /^\/api\/studies\/([^/]+)\/review$/, (m) => studyReview(decodeURIComponent(m[1]!)) ?? notFound("study")],
   ["GET", /^\/api\/studies\/([^/]+)\/review\/samples\/(\d+)$/, (m, q) => reviewSample(decodeURIComponent(m[1]!), Number(m[2]), q.get("claim") ? Number(q.get("claim")) : null, fx.mockSample(Number(m[2]))?.detail) ?? notFound("sample")],
   [

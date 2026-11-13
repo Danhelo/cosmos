@@ -2,10 +2,10 @@
 // page by a person or an agent (`/pages/:id`), with crumbs, the ⋯ menu, the rail (the shelf in its list
 // density) and the side panel's registration. A study's write-up and the images it embeds redirect to the
 // study's Write-up tab, so spec 17's veil applies whichever door a person takes; every other document of a
-// study's audit runs, and a page on a study, shows the same veil until the person has seen the study. A Markdown
-// file and a page render as the write-up (WriteupView), an image as the image view; the selected block's thread
-// sits in the rail under the shelf. A route, file URL or frame URL the server sends is used only when it is a
-// path of this app.
+// study's audit runs, and a page on a study, shows the same veil while the person reviews the study blind. A
+// Markdown file and a page render as the write-up (WriteupView), an image as the image view; the selected
+// block's thread sits in the rail under the shelf. A route, file URL or frame URL the server sends is used only
+// when it is a path of this app.
 import { useCallback, useEffect, useMemo, type ReactNode } from "react";
 import { Navigate, useLocation, useParams } from "react-router-dom";
 import { api, ApiError, reportReader, type BlockKind, type PageDoc, type PageGone, type ReportView, type RunDetail } from "../api";

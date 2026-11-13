@@ -1,5 +1,5 @@
 // The run page's aside (docs/specs/18 §2.1, "Aside"): the study door, Needs a look, the run's findings (spec 17's
-// Veil in their place on a study's audit run until seen), the reports it made (spec 16's shelf) and the newest
+// Veil in their place on a study's audit run while its viewer reviews it blind), the reports it made (spec 16's shelf) and the newest
 // thread. On a share link, which has no side panel, it also holds the Details sections as closed disclosures
 // (the link's comments go under the tab panel, RunPage's `SharedComments`). Wide screens draw it beside the tab
 // panel; narrow ones above the tab row, its sections side by side when there is room; phones split it around the
@@ -7,11 +7,13 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type Finding, type RunDetail, type StudySummary, type ThreadSummary } from "../../api";
+import { useBlindClick } from "../../components/BlindReview";
 import { Details } from "../../components/panel/Details";
 import { ReportsShelf, useReportsShelf } from "../../components/reports/ReportsShelf";
 import { Avatar, cx, Satellite, usePhone } from "../../components/ui";
 import { useAsync, useShare } from "../../hooks";
 import { turnSatellite } from "../../lib/agents";
+import { blindReviewPath } from "../../lib/blind";
 import { formatDate, plural, timeAgo } from "../../lib/format";
 import { toPlainText } from "../../lib/markdown";
 import { shelfHeading } from "../../lib/reports";
@@ -34,16 +36,17 @@ function useOpenDetails(): (tab: PanelTab, id: string) => void {
   return (tab, id) => (share ? revealDisclosure(id) : openPanel(tab, id));
 }
 
-/** One line: the study's name and `Review them blind`, while the viewer has not seen it (Principle 4). */
+/** One line: the study's name and `Review them blind`, while the viewer may still review it blind (Principle 4);
+ * the link starts blind review before it opens. */
 function StudyDoor({ run }: { run: RunDetail }) {
   const study = run.study!;
-  const slug = encodeURIComponent(study.slug);
+  const start = useBlindClick(study.slug);
   return (
     <p className="run-study-door">
-      <Link to={`/studies/${slug}`} className="run-study-name">
+      <Link to={`/studies/${encodeURIComponent(study.slug)}`} className="run-study-name">
         {study.name}
       </Link>
-      <Link to={`/studies/${slug}/review`} className="run-study-blind">
+      <Link to={blindReviewPath(study.slug)} className="run-study-blind" onClick={start}>
         Review them blind
       </Link>
     </p>
@@ -77,7 +80,7 @@ function Clamped({ finding, id }: { finding: Finding; id: string }) {
   );
 }
 
-/** The run's findings, with their byline: from the run's files. `veil` takes their place until seen. */
+/** The run's findings, with their byline: from the run's files. `veil` takes their place while veiled. */
 function RunFindings({ run, veil }: { run: RunDetail; veil: ReactNode | null }) {
   const openDetails = useOpenDetails();
   const findings = run.findings ?? [];

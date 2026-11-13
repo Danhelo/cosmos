@@ -3,13 +3,14 @@
 // missing quote, an unfurled post, a run link, an external image, an image that is not uploaded, one orphan
 // thread, and two block threads: one on the figure, and one on a paragraph where @vera answered with a trace),
 // its two figures, its `report.html` and a page by an agent; the rich run's `report.html`, a screenshot
-// and two pages (one deleted). The mock viewer's `seen` (spec 17's `?mock_seen=1`) drives the veil: until it is
-// true the study's items are veiled shapes and the write-up, its reports and frames answer 409. On a share link
+// and two pages (one deleted). The mock viewer's `seen` drives the veil: while it is false (blind review open,
+// spec 17's `?mock_blind=1`) the study's items are veiled shapes and the write-up, its reports and frames answer
+// 409. On a share link
 // (the app under `/s/…`) nothing is veiled. Frames load `/mock/report.html`; images are files in `/mock/`.
-import { ApiError, type Block, type BlockKind, type CellCount, type Comment, type FigureTwin, type FrameUrl, type PageCreate, type PageDoc, type ReportAuthor, type ReportCheck, type ReportDoc, type ReportItem, type ReportRef, type ReportShelf, type ReportView, type StudyLink } from "../api";
+import { ApiError, type Block, type BlockKind, type CellCount, type Comment, type FigureTwin, type FrameUrl, type PageCreate, type PageDoc, type ReportAuthor, type ReportCheck, type ReportDoc, type ReportItem, type ReportRef, type ReportShelf, type ReportView, type StudyBlind, type StudyLink } from "../api";
 import { reportRoute, shelfLabel } from "../lib/reports";
 import * as fx from "./fixtures";
-import { AUDIT_RUN, AUDIT_SAMPLE, EXP1_RUN, STUDY, studies, studyRuns, studySeen } from "./studies";
+import { AUDIT_RUN, AUDIT_SAMPLE, EXP1_RUN, STUDY, studies, studyBlind, studyRuns, studySeen } from "./studies";
 import { seedThread } from "./threads";
 
 const HOUR = 3_600_000;
@@ -31,6 +32,11 @@ function shared(): boolean {
 /** Whether the mock viewer may see the study's conclusions. */
 function seen(): boolean {
   return shared() || studySeen(STUDY) === true;
+}
+
+/** The mock viewer's blind review of the study; never started on a share link. */
+function blind(): StudyBlind {
+  return shared() ? "none" : (studyBlind(STUDY) ?? "none");
 }
 
 function veiledError(): never {
@@ -339,7 +345,7 @@ function scripts(): boolean {
 }
 
 function studyLink(run: string, url: string | null): StudyLink | null {
-  return isAudit(run) ? { slug: STUDY, name: STUDY_NAME, seen: seen(), url } : null;
+  return isAudit(run) ? { slug: STUDY, name: STUDY_NAME, seen: seen(), blind: blind(), url } : null;
 }
 
 /** Where a file's shelf item opens: the study's Write-up tab for the write-up and the images it embeds. */
@@ -496,6 +502,7 @@ function pageOf(p: MockPage): PageDoc {
     can_edit: open && !shared() && (mine || ADMIN()),
     can_delete: !shared() && ADMIN(),
     seen: open,
+    blind: p.target.kind === "study" ? blind() : "none",
     doc: open ? pageDoc(p) : null,
   };
 }

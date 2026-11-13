@@ -1,10 +1,12 @@
 // The study page (spec 17 §2.1 to §2.8): the question in its author's words and one line of counted facts, then
-// the tabs of STUDY_TABS (Claims by default). Until the member has seen the study, its conclusions are veiled:
-// the Claims tab and the Brief's conclusions show the veil, the aside keeps to the raw record and the side panel
-// is held. Share links are never veiled.
+// the tabs of STUDY_TABS (Claims by default). The conclusions show unless the member is reviewing the study blind
+// (`blind` "open"): then the Claims tab and the Brief's conclusions show the veil, the aside keeps to the raw
+// record and the side panel is held. `Review blind` starts blind review before it opens. Share links are never
+// veiled.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Navigate, useParams, useSearchParams } from "react-router-dom";
-import { ApiError, api, type Claim, type ClaimAccuracy, type JudgeAuditResults, type StudyDetail, type StudyLaunch } from "../api";
+import { ApiError, api, type Claim, type ClaimAccuracy, type JudgeAuditResults, type StudyBlind, type StudyDetail, type StudyLaunch } from "../api";
+import { useBlindClick, useStartBlind } from "../components/BlindReview";
 import { Facts } from "../components/panel/Details";
 import { ScopedLink as Link } from "../components/ScopedLink";
 import { PanelToggle } from "../components/SidePanel";
@@ -14,6 +16,7 @@ import { StudyWriteup } from "../components/reports/StudyWriteup";
 import { Veil } from "../components/Veil";
 import { Badge, ButtonLink, Callout, cx, EmptyState, Markdown, OverflowMenu, PageHeader, Panel, Skeleton, Tabs, tabId, useArrival, useToast, type MenuEntry, type TabItem } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useReloadMe, useShare } from "../hooks";
+import { blindReviewAction, canReviewBlind } from "../lib/blind";
 import { accuracyLines } from "../lib/claims";
 import { formatDate, pretty } from "../lib/format";
 import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
@@ -300,7 +303,7 @@ function useAuditResults(study: StudyDetail, share: boolean): AuditResults {
   return loaded.data ?? null;
 }
 
-function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetail; initialClaims: Claim[]; seen: boolean; onReload: () => void }) {
+function StudyBody({ study, initialClaims, seen, blind: blindReview, onReload }: { study: StudyDetail; initialClaims: Claim[]; seen: boolean; blind: StudyBlind; onReload: () => void }) {
   const me = useMe();
   const share = Boolean(useShare());
   const reloadMe = useReloadMe();
@@ -309,7 +312,6 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
   const [claims, setClaims] = useState(initialClaims);
   useEffect(() => setClaims(initialClaims), [initialClaims]);
   const answered = share ? 0 : claims.filter((c) => c.mine).length;
-  const unanswered = share ? 0 : claims.length - answered;
   const accuracy = useAsync<ClaimAccuracy | null>(() => (share || !seen ? Promise.resolve(null) : api.claimAccuracy(study.slug)), [study.slug, share, seen, answered]);
   const audits = useAuditResults(study, share);
   const [params, setParams] = useSearchParams();
@@ -329,8 +331,11 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
       { replace: true },
     );
   }, [replaceTab, setParams]);
-  // the preference opens blind review on arrival only (not when the Claims tab is picked later), and not once seen
-  const [startBlind] = useState(() => !share && Boolean(me?.review_blind) && !seen && unanswered > 0 && !params.get("tab"));
+  // blind review stays open to the member while a claim is unanswered and they have not closed it (a reveal)
+  const reviewable = !share && canReviewBlind(blindReview, claims.length, answered);
+  // the preference opens blind review on arrival only (not when the Claims tab is picked later); the review page
+  // starts it
+  const [arriveBlind] = useState(() => reviewable && Boolean(me?.review_blind) && !params.get("tab"));
 
   const slug = study.slug;
   const studyPath = `/studies/${encodeURIComponent(slug)}`;
@@ -383,7 +388,8 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
   };
   const blindLabel = blind ? "Always start in blind review: on" : "Always start in blind review: off";
   const auditPath = study.audit ? `/runs/${encodeURIComponent(study.audit.slug)}` : null;
-  const reviewable = !share && !seen && unanswered > 0;
+  const startReview = useStartBlind();
+  const reviewClick = useBlindClick(slug);
 
   const extra = usePageOverflowActions();
   // after the menu has closed and given focus back to ⋯
@@ -403,7 +409,7 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
     share
       ? goTo
       : [
-          ...(reviewable ? [{ id: "study.review", label: "Review blind", to: reviewPath }] : []),
+          ...(reviewable ? [blindReviewAction(() => void startReview(slug))] : []),
           ...(!seen ? [{ id: "study.reveal", label: "Show the verdicts", run: () => void reveal() }] : []),
           ...(auditPath ? [{ id: "study.audit", label: "Open the audit run", to: auditPath }] : []),
           { id: "study.blind", label: blindLabel, run: () => void toggleBlind() },
@@ -411,7 +417,7 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
         ],
   );
 
-  // the side panel: the study and its open claim; held behind the veil until seen
+  // the side panel: the study and its open claim; held behind the veil while the member reviews blind
   const [openClaim, setOpenClaim] = useState<number | null>(null);
   const spend = spendLine(study.spent_usd, study.budget_usd);
   const claimsFact = `${claims.length}${share ? "" : `, ${answered} answered by you`}`;
@@ -479,7 +485,7 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
     defaultOpen: false,
   });
 
-  if (startBlind) return <Navigate to={reviewPath} replace />;
+  if (arriveBlind) return <Navigate to={reviewPath} replace />;
 
   const question = study.question;
   const titleLength = (question ?? study.name).length;
@@ -529,7 +535,7 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
         title={question ?? breakable(study.name)}
         actions={
           reviewable ? (
-            <ButtonLink to={reviewPath} variant="primary">
+            <ButtonLink to={reviewPath} variant="primary" onClick={reviewClick}>
               Review blind
             </ButtonLink>
           ) : undefined
@@ -541,7 +547,7 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
       <Tabs items={items} value={tab} onChange={setTab} label="Study" panelId={panelId} className="study-tabs" />
       <div id={`${panelId}-${tab}`} role="tabpanel" aria-labelledby={tabId(panelId, tab)} className={cx("study-panel", `study-panel-${tab}`)} data-reading={tab === "writeup" ? "" : undefined}>
         {tab === "writeup" ? (
-          // spec 16's write-up behind the Write-up veil until seen (spec 17 §2.4); it fetches nothing while veiled
+          // spec 16's write-up, behind the Write-up veil while reviewing blind (spec 17 §2.4); it fetches nothing then
           <>
             {!seen ? <Veil study={slug} label="Shows the auditor's conclusions" button={study.has_writeup || !study.reports ? "Show the write-up" : "Show the reports"} blindLink onShown={onReload} /> : null}
             <StudyWriteup slug={slug} veiled={!seen} share={share} />
@@ -604,9 +610,15 @@ export function StudyPage() {
       ) : !data ? (
         <StudySkeleton />
       ) : (
-        // `seen` comes with the claims; a share link is always seen
+        // `seen` and `blind` come with the claims; a share link is always seen and never blind
         <div className={cx("study-body", arrive)}>
-          <StudyBody study={data[0]} initialClaims={data[1].items} seen={Boolean(share) || ((data[1] as { seen?: boolean }).seen ?? data[0].seen)} onReload={study.reload} />
+          <StudyBody
+            study={data[0]}
+            initialClaims={data[1].items}
+            seen={Boolean(share) || ((data[1] as { seen?: boolean }).seen ?? data[0].seen)}
+            blind={share ? "none" : ((data[1] as { blind?: StudyBlind }).blind ?? data[0].blind ?? "none")}
+            onReload={study.reload}
+          />
         </div>
       )}
     </div>

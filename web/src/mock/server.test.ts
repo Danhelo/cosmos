@@ -182,8 +182,39 @@ describe("mock study veil and blind review (spec 17)", () => {
     return found;
   }
 
-  it("veils every claim for a viewer who has not seen the study, and a reveal lifts it", async () => {
+  it("shows the study by default; starting blind review veils it, a reveal closes it and nothing starts it again", async () => {
     resetStudyMock();
+    const shown = await mockRequest<{ items: Claim[]; seen: boolean; blind: string }>("GET", `/api/studies/${STUDY}/claims`);
+    expect([shown.seen, shown.blind]).toEqual([true, "none"]);
+    expect(shown.items.every((c) => !c.veiled && c.verdict)).toBe(true);
+    const detail = await mockRequest<StudyDetail>("GET", `/api/studies/${STUDY}`);
+    expect([detail.seen, detail.blind, Boolean(detail.conclusions)]).toEqual([true, "none", true]);
+    expect((await mockRequest<RunDetail>("GET", `/api/runs/${AUDIT_RUN}`)).files.some((f) => f.veiled)).toBe(false);
+    expect((await mockRequest<ProjectHome>("GET", "/api/projects/ma-auto-evals/home")).study).toMatchObject({ seen: true, blind: "none" });
+    // a reveal with blind review never started writes nothing
+    expect((await mockRequest<StudyReveal>("POST", `/api/studies/${STUDY}/reveal`)).seen).toBe(true);
+    expect((await mockRequest<StudyDetail>("GET", `/api/studies/${STUDY}`)).revealed_at).toBeNull();
+
+    expect(await mockRequest("POST", `/api/studies/${STUDY}/blind`)).toEqual({ seen: false, blind: "open" });
+    expect(await mockRequest("POST", `/api/studies/${STUDY}/blind`)).toEqual({ seen: false, blind: "open" });
+    const open = await mockRequest<{ items: Claim[]; seen: boolean; blind: string }>("GET", `/api/studies/${STUDY}/claims`);
+    expect([open.seen, open.blind, open.items.every((c) => c.veiled)]).toEqual([false, "open", true]);
+    expect((await mockRequest<ReviewQueue>("GET", `/api/studies/${STUDY}/review`)).blind).toBe("open");
+    expect((await mockRequest<ProjectHome>("GET", "/api/projects/ma-auto-evals/home")).study).toMatchObject({ seen: false, blind: "open" });
+
+    expect(await mockRequest("POST", `/api/studies/${STUDY}/reveal`)).toMatchObject({ seen: true, blind: "closed", via: "chose" });
+    expect(await mockRequest("POST", `/api/studies/${STUDY}/blind`)).toEqual({ seen: true, blind: "closed" });
+    expect((await mockRequest<StudyDetail>("GET", `/api/studies/${STUDY}`)).blind).toBe("closed");
+
+    resetStudyMock({ blind: true });
+    expect((await mockRequest<StudyDetail>("GET", `/api/studies/${STUDY}`)).blind).toBe("open");
+    resetStudyMock({ seen: true });
+    expect((await mockRequest<StudyDetail>("GET", `/api/studies/${STUDY}`)).blind).toBe("closed");
+    resetStudyMock();
+  });
+
+  it("veils every claim for a viewer reviewing blind, and a reveal lifts it", async () => {
+    resetStudyMock({ blind: true });
     const before = await mockRequest<{ items: Claim[]; seen: boolean }>("GET", `/api/studies/${STUDY}/claims`);
     expect(before.seen).toBe(false);
     for (const c of before.items) {
@@ -214,7 +245,7 @@ describe("mock study veil and blind review (spec 17)", () => {
   });
 
   it("unveils an answered claim, stores blind only before the study is seen, and answering every claim reveals it", async () => {
-    resetStudyMock();
+    resetStudyMock({ blind: true });
     const answered = await mockRequest<Claim>("POST", `/api/studies/${STUDY}/claims/3/reviews`, { judgement: "supported", blind: true, ms_to_answer: 9000 });
     expect([answered.veiled, answered.mine?.blind, answered.verdict]).toEqual([false, true, "checked"]);
     const claims = (await mockRequest<{ items: Claim[] }>("GET", `/api/studies/${STUDY}/claims`)).items;
@@ -230,12 +261,17 @@ describe("mock study veil and blind review (spec 17)", () => {
     resetStudyMock({ seen: true });
     const late = await mockRequest<Claim>("POST", `/api/studies/${STUDY}/claims/1/reviews`, { judgement: "supported", blind: true });
     expect(late.mine?.blind).toBe(false);
-    resetStudyMock();
+    resetStudyMock({ blind: true });
     expect((await mockRequest<ProjectHome>("GET", "/api/projects/ma-auto-evals/home")).study?.seen).toBe(false);
+    // never started: an answer is not blind
+    resetStudyMock();
+    const open = await mockRequest<Claim>("POST", `/api/studies/${STUDY}/claims/1/reviews`, { judgement: "supported", blind: true });
+    expect(open.mine?.blind).toBe(false);
+    resetStudyMock();
   });
 
   it("serves blind review from an allowlist: no outcome, no url out of the frame, evidence by kind", async () => {
-    resetStudyMock();
+    resetStudyMock({ blind: true });
     const queue = await mockRequest<ReviewQueue>("GET", `/api/studies/${STUDY}/review`);
     expect([queue.total, queue.answered, queue.seen, queue.claims.length]).toEqual([9, [], false, 9]);
     expect(walk(queue)).toEqual([]);

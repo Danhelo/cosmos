@@ -1,10 +1,12 @@
-// The study page's Claims tab (spec 17 §2.2, §2.3). Once the member has seen the study: the claims grouped by
-// what the recount found, disagreements first in each group, one claim open at a time, and the aside. Before:
-// the veil, then every claim in index order, an unanswered one a link to blind review.
+// The study page's Claims tab (spec 17 §2.2, §2.3). By default (`seen`): the claims grouped by what the recount
+// found, disagreements first in each group, one claim open at a time, and the aside. While the member reviews the
+// study blind: the veil, then every claim in index order, an unanswered one a link back to blind review.
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { Claim, ClaimAccuracy, StudyDetail } from "../../api";
+import { useBlindClick } from "../../components/BlindReview";
 import { Veil } from "../../components/Veil";
+import { blindReviewPath } from "../../lib/blind";
 import { Callout, EmptyState } from "../../components/ui";
 import { judgementLabel, outcomeGroups, OUTCOME_TITLES, rowNote } from "../../lib/claims";
 import { ClaimCard } from "./ClaimCard";
@@ -32,10 +34,11 @@ function ClaimRow({ claim, note, kind, onOpen }: { claim: Claim; note: string | 
   );
 }
 
-/** A claim the member has not answered and not seen: a link to answer it blind. */
+/** A claim the member has not answered while reviewing blind: a link to answer it blind. */
 function BlindRow({ claim, slug }: { claim: Claim; slug: string }) {
+  const start = useBlindClick(slug, claim.idx);
   return (
-    <Link to={`/studies/${encodeURIComponent(slug)}/review?claim=${claim.idx}`} className="claim-row" aria-label={`Answer claim ${claim.idx} blind`}>
+    <Link to={blindReviewPath(slug, claim.idx)} className="claim-row" aria-label={`Answer claim ${claim.idx} blind`} onClick={start}>
       <span className="claim-idx mono">#{claim.idx}</span>
       <span className="claim-row-text">
         <span className={claim.text ? "claim-words" : "claim-words claim-words-empty"}>{claim.text || "The auditor gave no words for this claim."}</span>
@@ -71,7 +74,8 @@ function Warnings({ study }: { study: StudyDetail }) {
   );
 }
 
-/** The Claims tab. `seen`: the member has seen the study (always on a share link); `share`: read-only. */
+/** The Claims tab. `seen`: the conclusions show (false only while the member reviews blind; always true on a share
+ * link); `share`: read-only. */
 export function ClaimsTab({
   study,
   claims,

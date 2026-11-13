@@ -21,7 +21,8 @@ const study = (over: Partial<HomeStudy> = {}): HomeStudy => ({
   more: 0,
   claims: { total: 9, answered_by_you: 0 },
   marks: Array(9).fill(false),
-  seen: false,
+  seen: true,
+  blind: "none",
   has_writeup: true,
   new: true,
   ...over,
@@ -75,22 +76,38 @@ describe("claimsLine", () => {
 describe("studyDoors", () => {
   const primaries = (doors: ReturnType<typeof studyDoors>) => doors.filter((d) => d.primary).length;
 
-  it("offers blind review first before the viewer has seen the study", () => {
+  it("offers blind review first while it was never started, starting it, the write-up second", () => {
     const doors = studyDoors(study());
     expect(doors).toEqual([
-      { label: "Review them blind", to: "/studies/st4dy7ab/review", primary: true },
+      { label: "Review them blind", to: "/studies/st4dy7ab/review", primary: true, blind: true },
       { label: "Read the write-up", to: "/studies/st4dy7ab?tab=writeup", primary: false },
     ]);
     expect(primaries(doors)).toBe(1);
   });
 
-  it("offers the claims first once seen, the write-up still second", () => {
-    const doors = studyDoors(study({ seen: true }));
+  it("offers blind review first while it is open", () => {
+    const doors = studyDoors(study({ seen: false, blind: "open", claims: { total: 9, answered_by_you: 4 } }));
+    expect(doors.map((d) => [d.label, d.primary, d.blind])).toEqual([
+      ["Review them blind", true, true],
+      ["Read the write-up", false, undefined],
+    ]);
+  });
+
+  it("offers the claims first once blind review is closed, the write-up still second", () => {
+    const doors = studyDoors(study({ blind: "closed" }));
     expect(doors.map((d) => [d.label, d.primary])).toEqual([
       ["See the claims", true],
       ["Read the write-up", false],
     ]);
     expect(doors[0]!.to).toBe("/studies/st4dy7ab?tab=claims");
+    expect(doors[0]!.blind).toBeUndefined();
+  });
+
+  it("offers the claims first once every claim is answered, blind or not", () => {
+    for (const blind of ["none", "closed"] as const) {
+      const doors = studyDoors(study({ blind, claims: { total: 9, answered_by_you: 9 }, marks: Array(9).fill(true) }));
+      expect(doors.map((d) => d.label)).toEqual(["See the claims", "Read the write-up"]);
+    }
   });
 
   it("opens the study in place of a write-up it does not have", () => {
@@ -117,7 +134,7 @@ describe("studyDoors", () => {
   });
 
   it("never offers more than one primary door", () => {
-    for (const seen of [true, false]) for (const has_writeup of [true, false]) expect(primaries(studyDoors(study({ seen, has_writeup })))).toBe(1);
+    for (const blind of ["none", "open", "closed"] as const) for (const has_writeup of [true, false]) expect(primaries(studyDoors(study({ blind, has_writeup })))).toBe(1);
   });
 });
 

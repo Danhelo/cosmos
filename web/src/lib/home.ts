@@ -1,8 +1,9 @@
 // Home and the studies list (docs/specs/14 §2.8, §2.9): the header rule, the study card's state, facts, claims
 // line and doors, and a run row's note. Pure: pages/HomePage.tsx, components/home/ and pages/StudiesPage.tsx draw
 // what these return. Every word is a fixed label or a count; nothing here decides the veil (spec 17's `seen`
-// does).
+// and `blind` do).
 import type { HomeStudy, InterventionCounts, ProjectHome, RunHealthSummary, StudySummary } from "../api";
+import { canReviewBlind } from "./blind";
 import { plural, timeAgo } from "./format";
 import { usd } from "./studies";
 
@@ -85,17 +86,19 @@ export function claimsLine(claims: HomeStudy["claims"]): { count: string; answer
 /** Over this many claims the marks are not drawn. */
 export const MAX_MARKS = 24;
 
-/** A door of the study card. */
+/** A door of the study card. `blind`: it starts the viewer's blind review (`api.startBlind`) before it opens. */
 export interface Door {
   label: string;
   to: string;
   primary: boolean;
+  blind?: true;
 }
 
-/** The card's doors, first door first. With claims, the first is primary: "Review them blind" until the viewer
- * has seen the study (spec 17's `seen`), then "See the claims"; "Read the write-up" (or "Open the study") is
- * always second. An audit not read yet, or failed, gives one secondary door. Never more than one primary. */
-export function studyDoors(study: Pick<HomeStudy, "slug" | "audit" | "claims" | "seen" | "has_writeup">): Door[] {
+/** The card's doors, first door first. With claims, the first is primary: "Review them blind" while the viewer
+ * may still review the study blind (spec 17's `blind` not "closed" and a claim unanswered), else "See the
+ * claims"; "Read the write-up" (or "Open the study") is always second. An audit not read yet, or failed, gives one
+ * secondary door. Never more than one primary. */
+export function studyDoors(study: Pick<HomeStudy, "slug" | "audit" | "claims" | "blind" | "has_writeup">): Door[] {
   const base = `/studies/${encodeURIComponent(study.slug)}`;
   const open: Door = { label: "Open the study", to: base, primary: false };
   const audit = study.audit;
@@ -103,7 +106,11 @@ export function studyDoors(study: Pick<HomeStudy, "slug" | "audit" | "claims" | 
   if (audit.status === "failed") return [{ label: "Open the audit run", to: `/runs/${encodeURIComponent(audit.slug)}`, primary: false }];
   const doors: Door[] = [];
   if (study.claims.total > 0) {
-    doors.push(study.seen ? { label: "See the claims", to: `${base}?tab=claims`, primary: true } : { label: "Review them blind", to: `${base}/review`, primary: true });
+    doors.push(
+      canReviewBlind(study.blind, study.claims.total, study.claims.answered_by_you)
+        ? { label: "Review them blind", to: `${base}/review`, primary: true, blind: true }
+        : { label: "See the claims", to: `${base}?tab=claims`, primary: true },
+    );
   }
   doors.push(study.has_writeup ? { label: "Read the write-up", to: `${base}?tab=writeup`, primary: false } : open);
   return doors;

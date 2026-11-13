@@ -1,13 +1,13 @@
 // Mock data for the shell and Home (spec 14 §4.2, §6.4): what `/home`, `/shell`, `/find` and the studies list's
 // new fields answer, shaped as the server makes them. ma-auto-evals' newest study is the L2 study of ./studies
-// (ended, nine claims, not seen; it has an older study whose audit is not uploaded); Red team's newest study is
-// seen (every claim answered); Orbit dev has none. Seven of ma-auto-evals' runs are pinned; it has five agents
+// (ended, nine claims, shown until blind review starts; it has an older study whose audit is not uploaded); Red
+// team's newest study is reviewed (every claim answered blind); Orbit dev has none. Seven of ma-auto-evals' runs are pinned; it has five agents
 // (./fixtures and @scribe from ./threads), four switched on, one of them working.
-import type { AgentActivity, FindResult, HomeStudy, ProjectHome, RunSummary, ShellData, StudyDetail, StudySummary } from "../api";
+import type { AgentActivity, FindResult, HomeStudy, ProjectHome, RunSummary, ShellData, StudyBlind, StudyDetail, StudySummary } from "../api";
 import * as fx from "./fixtures";
 import { studyShelf } from "./reports";
 import { listHighlights } from "./researcher";
-import { STUDY, studies, studyClaims, studyDetail, studySeen } from "./studies";
+import { STUDY, studies, studyBlind, studyClaims, studyDetail, studySeen } from "./studies";
 
 const HOUR = 3600_000;
 const NOW = Date.now();
@@ -98,15 +98,21 @@ function auditOf(summary: StudySummary): { status: StudySummary["audit_status"];
 export function studyList(project: string): StudySummary[] {
   return projectStudies(project).map((s) => {
     const audit = auditOf(s);
-    return { ...s, audit_status: audit.status, ended_at: audit.ended_at, ready_at: audit.ready_at, claims_answered: marksOf(s.slug).filter(Boolean).length, question: studyDetail(s.slug, false)?.question ?? null, seen: seenOf(s.slug) };
+    return { ...s, audit_status: audit.status, ended_at: audit.ended_at, ready_at: audit.ready_at, claims_answered: marksOf(s.slug).filter(Boolean).length, question: studyDetail(s.slug, false)?.question ?? null, seen: seenOf(s.slug), blind: blindOf(s.slug) };
   });
 }
 
-/** Spec 17's `seen` for the mock viewer: ./studies' study from its session flag, Home's own studies when every
- * claim is answered. */
-function seenOf(slug: string): boolean {
+/** The mock viewer's blind review: ./studies' study from its session, Home's own studies closed when every claim
+ * is answered (blind) and never started otherwise. */
+function blindOf(slug: string): StudyBlind {
   const marks = marksOf(slug);
-  return studySeen(slug) ?? (marks.length > 0 && marks.every(Boolean));
+  return studyBlind(slug) ?? (marks.length > 0 && marks.every(Boolean) ? "closed" : "none");
+}
+
+/** Spec 17's `seen` for the mock viewer: ./studies' study from its session, Home's own studies always (their
+ * blind review is never open). */
+function seenOf(slug: string): boolean {
+  return studySeen(slug) ?? true;
 }
 
 /** A Home study's page, for the studies only Home's mock has (./studies answers its own). */
@@ -114,7 +120,7 @@ export function extraStudyDetail(slug: string): StudyDetail | undefined {
   const extra = extras.find((e) => e.summary.slug === slug);
   if (!extra) return undefined;
   const answered = extra.claims.filter(Boolean).length;
-  return { ...extra.summary, brief: null, audit_sample: null, experiments: extra.experiments, ledger: null, checks_tried: 0, warnings: {}, question: null, claims_answered: answered, seen: seenOf(slug), revealed_at: null, has_writeup: false, reports: 0, judge_audits: [] };
+  return { ...extra.summary, brief: null, audit_sample: null, experiments: extra.experiments, ledger: null, checks_tried: 0, warnings: {}, question: null, claims_answered: answered, seen: seenOf(slug), blind: blindOf(slug), revealed_at: null, has_writeup: false, reports: 0, judge_audits: [] };
 }
 
 function homeStudy(summary: StudySummary, since: string | null): HomeStudy {
@@ -141,6 +147,7 @@ function homeStudy(summary: StudySummary, since: string | null): HomeStudy {
     claims: { total: marks.length, answered_by_you: marks.filter(Boolean).length },
     marks,
     seen: seenOf(summary.slug),
+    blind: blindOf(summary.slug),
     has_writeup: Boolean(studyShelf(summary.slug)?.items.some((i) => i.kind === "writeup")),
     new: since !== null && summary.created_at > since,
   };

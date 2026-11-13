@@ -2,6 +2,7 @@
 // shaped by its kind (§2.10), no verdict, no recount outcome and nobody's answer until a pass ends. One click or
 // 1, 2 or 3 answers and the next claim cross-fades in; e (or Set aside on touch screens) sets a claim aside for
 // a second pass. The results come once, at the end of each pass. The server decides whether an answer is blind.
+// Opened before blind review started (a new tab, a typed address), the page starts it itself.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { ApiError, api, type ClaimJudgement, type ReviewQueue } from "../api";
@@ -9,6 +10,7 @@ import { useShortcuts } from "../components/Shortcuts";
 import { ErrorBox } from "../components/States";
 import { Button, ButtonLink, cx, EmptyState, Icon, Kbd, Skeleton, useArrival, useTouch } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
+import { START_FAILED } from "../lib/blind";
 import { JUDGEMENTS, judgementLabel } from "../lib/claims";
 import { answered, firstPass, keptAside, nextPass, passEnded, progressText, setAside, type PassState } from "../lib/review";
 import { ItemNotFound } from "./NotFound";
@@ -70,9 +72,25 @@ function forgetShown(slug: string, idx: number): void {
   writeSession(shownKey(slug), rest);
 }
 
+/** Blind review could not be started on arrival. */
+class StartFailed extends Error {}
+
+/** The caller's queue; with blind review never started and a claim unanswered, it starts it (once) and reads the
+ * queue again. Closed, or every claim answered: the queue as it is. */
+async function loadQueue(slug: string): Promise<ReviewQueue> {
+  const queue = await api.studyReview(slug);
+  if (queue.blind !== "none" || queue.claims.length === 0) return queue;
+  try {
+    await api.startBlind(slug);
+  } catch {
+    throw new StartFailed();
+  }
+  return api.studyReview(slug);
+}
+
 export function StudyReviewPage() {
   const { slug = "" } = useParams();
-  const state = useAsync(() => api.studyReview(slug), [slug]);
+  const state = useAsync(() => loadQueue(slug), [slug]);
   const notFound = state.error instanceof ApiError && state.error.status === 404;
   const queue = state.data;
   useEnterProject(queue?.study.project);
@@ -106,7 +124,7 @@ function Waiting({ slug, error, onRetry }: { slug: string; error: Error | undefi
       <ReviewHeader project={null} name={null} progress={null} action={<LeaveLink slug={slug} />} />
       <div className="review" data-reading="">
         {error ? (
-          <ErrorBox error={error} onRetry={onRetry} />
+          <ErrorBox error={error} onRetry={onRetry} title={error instanceof StartFailed ? START_FAILED : undefined} />
         ) : (
           <div className="review-claim review-claim-loading">
             <Skeleton variant="text" rows={3} label="Loading the claim" className="review-skeleton-words" />
