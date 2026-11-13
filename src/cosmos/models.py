@@ -395,8 +395,9 @@ class Study(Base):
 
 class Claim(Base):
     """One of an L2 study's claims (spec 12 §12.2), from its audit run's `study/claims.json`: rebuilt by
-    `cosmos.claims.refresh_claims` whenever a run of the study is loaded, in place by `idx`, so people's
-    answers stay with it."""
+    `cosmos.claims.refresh_claims` whenever a run of the study is loaded, in place by `idx`. People's answers
+    stay with it only while its `kind`, `text` and `fields` read the same: a refresh that changes any of them
+    deletes its answers first."""
 
     __tablename__ = "claims"
     __table_args__ = (UniqueConstraint("study_id", "idx"),)

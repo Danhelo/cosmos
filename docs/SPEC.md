@@ -231,9 +231,10 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
   after DATE: `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`, UTC unless it names a zone). It reads each stored blob of those
   runs once, as the upload scan reads it (`.eval` members decompressed) but streamed from the store in chunks
   (`BlobStore.open`: ranged GETs on S3, never a whole download; memory stays at a chunk or two), then each run's
-  manifest and the text parsed from its logs (samples, messages, branches, interventions and auditor turns; JSON
-  columns as `json.dumps` writes them, so text a log held escaped is found once parsed). Every page of blobs or
-  runs is its own short transaction, so it runs next to a live server.
+  manifest, the paths of its files (a run stored before uploads scanned paths keeps them, and every file list
+  shows them) and the text parsed from its logs (samples, messages, branches, interventions and auditor turns;
+  JSON columns as `json.dumps` writes them, so text a log held escaped is found once parsed). Every page of blobs
+  or runs is its own short transaction, so it runs next to a live server.
   - Output: for each run with a hit, `run SLUG in project P:` and one line per file, `  PATH: LABEL (in
     MEMBER, ...); LABEL` (the files are run paths, `manifest` and `LOG (parsed text)`); then `scanned N run(s):
     B blob(s) (SIZE) and R row(s) of parsed text; H run(s) with a hit` (or `no pattern hit`). Pattern names
@@ -246,10 +247,13 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
     its share links are revoked and a CI run's check run says it was deleted. It is gone from every list, page,
     search, share link and MCP tool; project admins still see it (`?deleted=true` and its run page), restore it
     with `POST /api/runs/{slug}/restore` once its owner has decided, and `cosmos compact` purges it 30 days after
-    otherwise. cosmos keeps no audit trail of runs, so the command's output is the record of why.
+    otherwise. cosmos keeps no audit trail of runs, so the command's output is the record of why. A path's
+    hit counts as a file's: `--quarantine` hides its run, and without it the hit is only reported.
+  - A Markdown blob that hits also loses its `report_docs` rows, and the block threads on documents computed
+    from it lose the heading and excerpt they copied ("Redesign: Reports", "Uploads").
   - Exit 1 when anything hit or could not be read, else 0; an unknown project or run is `error: ... not found`
     (exit 1). Not covered: feedback (its context was scanned as JSON too; site admins read it on Admin →
-    Feedback) and blobs no run uses.
+    Feedback), pages and comments (scanned when written) and blobs no run uses.
 
 ## Frontend routes (React Router)
 
@@ -364,9 +368,11 @@ Additions:
   `b`, so non parent/child pairs report the real divergence.
 - **Secret scanning** is by content for every file, `.eval` logs included (zip members decompressed, bounded
   by `COSMOS_MAX_LOG_MB`), on the CLI and on every received blob; the manifest JSON is scanned too. The
-  patterns `scan.py` checks "not inside a word" (`sk-…`, `sk-or-v1-`, `sk-ant-`, `hf_`, `css_`, `coa_`, `cor_`,
-  `cos_`) also match after an escape that ends in a letter or digit (`\n`, `\t`, `\r`, `\b`, `\f`, `\uXXXX`,
-  `%XX`): every log is JSON, so a key at the start of a line follows `\n`. cosmos's own API tokens
+  patterns `scan.py` checks "not inside a word" (`sk-…`, `sk-or-v1-`, `sk-ant-`, `gho_/ghs_/ghu_/ghr_`, `hf_`,
+  `css_`, `coa_`, `cor_`, `cos_`) also match after an escape that ends in a letter or digit (`\n`, `\t`, `\r`,
+  `\b`, `\f`, `\uXXXX`, `%XX`): every log is JSON, so a key at the start of a line follows `\n`.
+  `gho_/ghs_/ghu_/ghr_` and `hf_` must also end their word (no letter, digit, `_` or `-` after it), so a base64url
+  blob such as OpenAI's encrypted reasoning does not match. cosmos's own API tokens
   (`cos_<prefix8>_<secret32>`) and CI upload tokens (`cos_up_<payload>.<mac>`) are secrets too (`cos_`).
   Comments are scanned too: `POST` and `PATCH /api/comments` refuse a body holding a secret with 422 "body:
   contains a secret matching pattern X; ..." (naming the pattern, never the text), as feedback, highlights and
@@ -413,6 +419,8 @@ Additions:
 - **Reusable upload workflow**: `COSMOS_TOKEN` is in the environment of the config check and upload steps
   only (not checkout, artifact download, `setup-uv` or the CLI build); without `cosmos-ref` the CLI still
   comes from `main`, now with a warning in the job log.
+- **Production build**: `npm run build` leaves out `web/public/mock/` (the mock's report and images,
+  `web/vite.config.ts`), so the image serves no `/mock/` files; `npm run build:mock` keeps them.
 
 ### Timelines (v1.2)
 
@@ -1201,16 +1209,20 @@ Rules:
 ### Tools
 
 Each tool has a `title`, an `inputSchema`, an `outputSchema` and annotations: the read tools `readOnlyHint:
-true, openWorldHint: false`; `post_comment`, `add_highlight` and `compare_cells` (which logs a check, with the
-read scope) `readOnlyHint: false, destructiveHint: false, idempotentHint: false`. Results are `structuredContent` plus the same JSON as text. Every item carries `url`, its cosmos page.
-Lists take an opaque `cursor` and return `next_cursor` (null on the last page). A result stays under 25,000
-characters: long message bodies and tool output are cut (`truncated: true`) and lists shrink to fit (saying
-so). An error (unknown id, missing scope, bad argument) is a tool result with `isError: true`, not a protocol
-error. `tools/list` leaves out the tools the connection has no scope for (`post_comment` and `add_highlight`
-without `cosmos:comment`); calling one anyway says which scope to allow. The registry (`cosmos.mcp.registry`: `TOOLS`,
-`tool()`, `call_tool(ctx, name, arguments)`, `ToolContext`) is importable without MCP, for spec 05's agents.
-Cursors are not signed: one whose offsets are not integers from 0 to 2³¹−1 is "invalid cursor", and so are ids,
-seqs, PR numbers and offsets beyond that range in arguments ("invalid arguments", or "not found").
+true, openWorldHint: false`; `post_comment`, `add_highlight`, `add_page` and `compare_cells` (which logs a
+check, with the read scope) `readOnlyHint: false, destructiveHint: false, idempotentHint: false`; `update_page`
+(it replaces a page's title or body, which keeps no history) `destructiveHint: true`. Results are
+`structuredContent` plus the same JSON as text. Every item carries `url`, its cosmos page. Lists take an opaque
+`cursor` and return `next_cursor` (null on the last page). A result stays under 25,000 characters: long message
+bodies and tool output are cut (`truncated: true`) and lists shrink to fit (saying so). An error (unknown id,
+missing scope, bad argument) is a tool result with `isError: true`, not a protocol error. `tools/list` leaves
+out the tools the connection has no scope for (`post_comment`, `add_highlight`, `tag`, `untag`, `add_page` and
+`update_page` without `cosmos:comment`); calling one anyway says which scope to allow. The registry (`cosmos.mcp.registry`:
+`TOOLS`, `tool()`, `call_tool(ctx, name, arguments)`, `ToolContext`) is importable without MCP, for spec 05's
+agents. Cursors are not signed: one whose offsets are not integers from 0 to 2³¹−1 is "invalid cursor", and so
+are ids, seqs, PR numbers and offsets beyond that range in arguments ("invalid arguments", or "not found"). A
+NUL character anywhere in the arguments is the error `holds a NUL character (HTTP 400)`, as the REST API answers
+it.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
@@ -1239,6 +1251,11 @@ seqs, PR numbers and offsets beyond that range in arguments ("invalid arguments"
 | `list_claims` | `study, blind?, limit≤100, cursor?` | the study's claims with verdict, recount, resolved citations and people's answers; `blind` as the API ("v2: L2 claims") |
 | `get_claim` | `study, idx, blind?` | one claim, as `list_claims` ("v2: L2 claims") |
 | `get_judge_audit` | `id` | a judge audit: question, cells, total and its agreement (`n`, `agree`, `kappa`, `small_n`, errors by direction as counts) and `url` ("v2: Judge audits") |
+| `list_reports` | `run` or `study` | the reports shelf, `{items: [ReportItem], total}` ("Redesign: Reports") |
+| `get_report` | `run, path, offset?, limit≤500` (default 200) | a Markdown file as `{path, title, total_blocks, blocks: [{id, kind, lines, source, checks}], refs, next}`; an image or an HTML page as its `ReportItem` (and an image's `twin`), no content ("Redesign: Reports") |
+| `get_writeup` | `study, offset?, limit≤500` | the study's write-up, as `get_report` gives a Markdown file ("Redesign: Reports") |
+| `add_page` | `study` or `run`, `title≤200, body≤100000` | the `Page` without `doc`; needs `cosmos:comment` ("Redesign: Reports") |
+| `update_page` | `id, title?, body?` | the `Page` without `doc`; needs `cosmos:comment`; its author or a project admin ("Redesign: Reports") |
 | `add_highlight` | `sample, branch, seq_from, seq_to?, quote?≤2000, tags?≤12, note?≤4000` | the `Highlight`; needs `cosmos:comment`; a proposal (`via` = the app's name, `MCP` for an API token; `confirmed: false`) until a person confirms it on the web; `cosmos.highlights.create_highlight` with the blob store, so a compacted sample is restored; secret-scanned like the API (422 naming the pattern); 60 an hour per user through MCP |
 
 Health: the tools read what spec 06 stores ("v2: Run health"; `cosmos.mcp.health`, `source: "stored"`):
@@ -3212,16 +3229,18 @@ answer first, each message relied on cited by its `url`):
   environment; stdout is the reply (empty: `ack`), stderr lines are progress.
 
 The token is only ever in the environment (`COSMOS_AGENT_TOKEN`) and the config files reference it by name; it
-is never in the prompt, the command line or a file, and nothing secret is printed. Progress goes out at most once per
-5 s ("Waking Claude Code", "Calling get_run"). The reply carries `via` (the CLI's name) and the model label
-the CLI reported. A reply that the local scan flags, a non-zero exit ("<command> exited with status N: <first
-stderr line>"), a timeout ("no answer within 10 minutes (--timeout)") or the hourly cap fails the mention with
-that note, and so does a reply the server does not take or that cannot be sent ("couldn't post the answer:
-<reason>"). A note that looks like it holds a secret (an error line quoting a key) is neither sent nor printed:
-the bridge sends what comes before its first ": " (when that part is clean) and "its message looked like it
-contained a secret (pattern X)"; a note the server refuses all the same is sent again as a plain one, so the
-mention is not left open. Stopping the bridge leaves mentions in progress open: the inbox and a fresh event stream hand
-them to the next run.
+is never in the prompt, the command line or a file, and nothing secret is printed. What the bridge prints to its
+owner's terminal has its control characters and escape sequences stripped and is one line per message: a line
+break in what it quotes (a branch key, which comes from an uploaded log) becomes a space. Progress goes out at
+most once per 5 s ("Waking Claude Code", "Calling get_run"). The reply carries `via` (the CLI's name) and the
+model label the CLI reported. A reply that the local scan flags, a non-zero exit ("<command> exited with status
+N: <first stderr line>"), a timeout ("no answer within 10 minutes (--timeout)") or the hourly cap fails the
+mention with that note, and so does a reply the server does not take or that cannot be sent ("couldn't post the
+answer: <reason>"). A note that looks like it holds a secret (an error line quoting a key) is neither sent nor
+printed: the bridge sends what comes before its first ": " (when that part is clean) and "its message looked
+like it contained a secret (pattern X)"; a note the server refuses all the same is sent again as a plain one, so
+the mention is not left open. Stopping the bridge leaves mentions in progress open: the inbox and a fresh event
+stream hand them to the next run.
 
 **Hosted**: the worker's `agent_reply` job runs a tool-calling loop over the registry's read tools in process
 (no HTTP), plus `add_highlight` (spec 08b; `hosted.WRITE_TOOLS`, offered only when registered: the highlight
@@ -3425,7 +3444,9 @@ A `Step` is `{key, idx, kind: read|write|think|tool|note, source: runner|cosmos,
 label, url} | null, status: running|done|failed|stopped, started_at, finished_at, input_tokens,
 output_tokens}`. Runners post `think`, `tool` and `note`; cosmos records `read` and `write` itself for each
 `/mcp` tool call made for a mention (label: the tool's title; target derived from the call; arguments and
-results are never stored; a failed call keeps the title only).
+results are never stored; a failed call keeps the title only). `add_page` and `update_page` are `write` steps
+whose target is the page (`{type: "page", id, label: "page", url}`); `list_reports` targets its run or study,
+`get_report` its run (labelled with the file's name) and `get_writeup` its study (labelled `Write-up`).
 
 | Method + path | Who | Response |
 | --- | --- | --- |
@@ -3457,7 +3478,9 @@ Runners: the hosted runner posts a `think` step "Model call" per model call with
 (`cosmos agent run`), against a server whose `whoami` lists `steps`, puts `X-Cosmos-Mention` into each
 CLI's MCP config (Claude, Codex, Gemini, ACP), posts a note "Waking <via>", one `think` step per model call
 with its tokens (Claude, Codex), a `tool` step per tool that is not cosmos's (by name only; a Codex command
-step names the program only; an ACP step is the tool call's title), `--exec` stderr lines as notes and
+step names the program only, leading `NAME=value` words skipped and `bash -lc` unwrapped, and a command line cut
+inside a quote or an escape is read only up to the first of them; an ACP step is the tool call's own title as
+the agent wrote it, and for kind `execute` the program only, by the same rule), `--exec` stderr lines as notes and
 `{"step": {...}}` lines as steps; steps go out at most once a second, 20 a request, at most 200 a mention,
 each label scanned before it is cut and replaced by its kind when flagged. Replies are cut to 12,000
 characters (8,000 to a server without `steps`). A `stop` event, or a 409 with `status: "stopped"`, stops the
@@ -3473,7 +3496,7 @@ relays progress lines as before. `cosmos agent run` has no new options.
 | POST `/api/asks` | member, not a CI bot user, not a share link | `{project, agent (handle), context_type, context_id, context_url, body (1–20,000)}` | 201 `{ask: Ask, comments: [Comment]}`; 422 an unknown or switched-off agent, a body or URL that looks like a secret, a `context_url` that is not an in-app path (≤ 500, one leading `/`); 409 `{detail: "shown after you see the study", reason: "veiled"}`; 404 a context the caller cannot open |
 | GET `/api/asks/{id}` | its asker | | `{ask, comments}` with `mention_states` and `turn` |
 | POST `/api/asks/{id}/messages` | its asker | `{body}` | 201 `Comment`; 409 while its mention is open, once moved, or `reason: "veiled"` |
-| POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on in the ask's project, not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved |
+| POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on in the ask's project, not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved; into a block, the anchor is taken as a new block comment takes it: 422 `the page was deleted`, `no such block` or `this document already has 500 threads` |
 | DELETE `/api/asks/{id}` | its asker | | 204: stops an open mention, deletes the notifications about its comments, then its comments, mentions and steps; 409 once moved |
 
 `Ask`: `{id, project, agent: {handle, display_name, avatar_url, runner, owner}, context: {type, id, url, label},
@@ -3999,9 +4022,10 @@ is `exp-<n>` and whose value looks like a run slug.
 - It revises `0018_l2_results`.
 - **`study_reveals`** (`0031_study_reveals`, spec 17): `(study_id → studies on delete cascade, user_id → users
   on delete cascade)` primary key, `revealed_at` (default now) and `via` text (`answered`: the member's answer
-  completed every claim, written in the same transaction; `chose`: a Show button; an open set, no enum, so a
-  later feature records its own cause without a migration), index on `user_id`. A refresh that adds claims never
-  makes a revealed study unseen again. Who revealed what, and why, is in no response but the member's own.
+  completed every claim, written in the same transaction; `chose`: a Show button; `no_claims`: the study was
+  seen only because it has no claims; an open set, no enum, so a later feature records its own cause without a
+  migration), index on `user_id`. A refresh that adds claims never makes a revealed study unseen again. Who
+  revealed what, and why, is in no response but the member's own.
 
 ### HTTP API
 
@@ -4034,7 +4058,11 @@ is `exp-<n>` and whose value looks like a run slug.
   no user: a share link). Until then no member response carries its conclusions: the member routes of
   `api/studies.py` pass `veil`, and `has_seen` and `veiled_idx` are the only rule every other spec asks. Share
   links and MCP tools are never veiled. One body answers every veiled read: 409 `{detail: "shown after you see
-  the study", reason: "veiled"}`.
+  the study", reason: "veiled"}`. A member route that serves the study's veiled content while the study is seen
+  only because it has no claims records the member's reveal with `via: "no_claims"` (`studies.note_seen`), so
+  claims a newer audit run brings do not veil again what they read: the study's detail, its write-up, the report
+  views and frame URLs of its audit runs, a page on it, the audit run's page and its veiled files. Never for an
+  agent, a share link or a caller with no user.
 - **`StudySummary`** gains `question` (the brief's first paragraph after any front matter, heading marks
   dropped, whitespace collapsed, at most 300 characters cut at a word with `…`; `null` without one; never the
   write-up's title) and `seen` (the caller's; `true` on a share link). No claim outcome is in a summary.
@@ -4054,9 +4082,15 @@ is `exp-<n>` and whose value looks like a run slug.
   (`*.eval`, `manifest.json`, `study/brief.json`, `study/launches.json`, `study/proposed.json`,
   `study/ledger.json`, `study/decisions.json`; `studies.veiled_file`), and `false` everywhere else and on share
   links. `GET /api/runs/{slug}/files/{path}` and the frames endpoint answer such a file with the 409 above (the
-  names stay listed). For the same member `GET /api/runs/{slug}` of the audit run sends `findings: []` and
-  leaves the claims' row warnings out of `warnings` (`warning_count` still counts them). The shared files route
-  and agent tokens are never veiled.
+  names stay listed). For the same member `GET /api/runs/{slug}` of the audit run sends `findings: []`.
+- **Held-back warnings** (`api.runs.withheld_warnings`): for a member who has not seen the study, every claim row
+  warning of its audit run is held back, not only those among the warnings its summary keeps. They are left out
+  of `warning_count` and `health.level` in `GET /api/runs` items, compare's runs, pin, unpin and restore, Home's
+  `runs[]`, the shell's `pinned[].level` and a document's run reference (`Ref.run.health.level`, the level its
+  reader reads); the run's detail also leaves them out of `warnings`, `health.warnings` and
+  `health.severity.parse_warning` (`held_health`: dropped when every run-level warning is held back and no sample
+  has a warning of its own). `GET /api/runs?health=` finds an audit run under the level the member reads
+  (`held_levels`). Share links (the shared files route too) and the MCP tools get them all.
 
 ### Frontend
 
@@ -4169,8 +4203,10 @@ and the reviewer accuracy panel.
   delete cascade, created_at)`, index `(claim_id, user_id)`.
 - `users.review_blind boolean default false`; `messages.sequence integer null`.
 - **Loading**: when any run of a study is ready (`cosmos.worker`, so a reindex too), `cosmos.claims
-  .refresh_claims` rebuilds the study's claims from its ready audit run, upserting by `idx` (people's answers
-  stay with their claim) and deleting claims whose index is gone. While the audit run is missing, not ready,
+  .refresh_claims` rebuilds the study's claims from its ready audit run, upserting by `idx` and deleting claims
+  whose index is gone. People's answers stay with an `idx` only while its claim's `kind`, `text` and `fields`
+  read the same: a refresh that changes any of them deletes that claim's answers first (a new verdict, reasons,
+  citations or recount keeps them); a reveal already recorded stays. While the audit run is missing, not ready,
   or its `claims.json` unreadable, the rows are left as they are.
 - **Citations** (`[{ref, text, resolved, reason?}]`; `text` the reference in words, `call 41` or `post 14 · V1 ·
   epoch 2`): `{call: N}` finds L2's call N in `trace`; a `scores` call resolves to `{kind: "cells", url, label,
@@ -4277,8 +4313,10 @@ and the reviewer accuracy panel.
 `/studies/<slug>?tab=claims#claim-<idx>`). Agents do not answer claims. MCP tools are never veiled (spec 17
 decision 11): they return verdicts and conclusions whether or not the member has seen the study, unless
 `blind` is asked. Studies carry `question` and `seen` (and the detail `claims_answered` and `revealed_at`): the
-member's own state for a member's connection; an agent's connection gets `seen: true` and `revealed_at: null`
-(a member's reveal is theirs alone).
+member's own state for a member's connection; an agent's connection reads as a caller with no user (the access
+check stays its owner's), so it carries none of its owner's state: `mine` null, `claims_answered` 0, `seen:
+true` and `revealed_at: null`, and a blind read veils every claim. An agent's `GET /api/pages/{id}` reads the
+same way: `seen` true, and its run references carry the stored level.
 
 ### Frontend
 
@@ -4656,7 +4694,9 @@ nothing here carries a claim outcome, a verdict, a recount or another person's a
   findings (the title, else the summary, of `summary.findings` over the 200 newest ready runs) and 3 highlights
   (quote or note; not deleted or rejected; quote cut to 140 characters). `url`s are in-app paths
   (`/studies/{slug}`, `/runs/{slug}`, `/samples/{id}`, `/runs/{slug}#finding-{index}`). A study's audit
-  findings stay out for a member who has not seen the study.
+  findings stay out for a member who has not seen the study. The loader keeps a run's first 200 findings in
+  `runs.summary` (`load.MAX_SUMMARY_FINDINGS`), with the run warning `{n} findings; the first 200 are kept` past
+  that, so `RunDetail.findings` holds at most 200, and the find reads at most that many of each run.
 - **`GET /api/projects/{slug}/studies`** gains `audit_status`, `ended_at`, `ready_at` and `claims_answered`
   ("v2: L2 studies").
 
@@ -4743,7 +4783,15 @@ the CLI), not variables.
 - **Secret scan.** Images are scanned as raw bytes like every file; PNG `zTXt` and compressed `iTXt` chunks are
   also inflated (at most 1 MB per chunk and 8 MB per file, else `TooLarge`) and scanned, by `scan_file` and
   `scan_all` on both sides. Pixels are not scanned. Markdown is scanned as raw text. Frame tokens (`cosf_…`) are
-  a pattern. `cosmos rescan` covers images through `scan_all`.
+  a pattern. `cosmos rescan` covers images through `scan_all`. File paths are scanned too, on both sides: the CLI
+  refuses a file whose path matches with `a file's name matches secret pattern {label}; refusing to upload` and
+  never prints the path, for a file it would upload (`--dry-run` lists a skipped one as `(a file whose name
+  matches a secret pattern)`); `POST /api/uploads` answers 422 `a file's path contains a secret matching pattern
+  {label}; refusing upload`, naming the pattern, never the match. When a stored Markdown blob fails a later scan
+  (`cosmos rescan`, or a read that scans it again), its `report_docs` rows are dropped and, in the same
+  transaction, the heading and excerpt of the block threads on documents computed from it are blanked (the run's
+  key of each file holding it, and the study's key for a file of any of its audit runs); `doc`, `key` and `kind`
+  stay, so each thread stays reachable.
 - `/healthz` gains `uploads: [".eval", ".json", ".html", ".png", ".jpg", ".jpeg", ".webp", ".md"]`.
 
 ### Serving files
@@ -4783,7 +4831,9 @@ study yet is held by its manifest's `study`). Share links and agent tokens pass 
   files; `..`, `.`, empty parts, a backslash, a NUL and absolute paths name nothing (404, so `..%2F` names no
   file). Every request counts toward a rate limit and answers 429 past it: a user's frame requests have their own
   bucket of `COSMOS_RATE_LIMIT_PER_MINUTE` (a report asking for image after image does not use up their API
-  requests); a share link's count toward the address's `COSMOS_SHARE_RATE_PER_MINUTE`.
+  requests); a share link's have a bucket of their own per client address, apart from its shared requests, of
+  `max(COSMOS_SHARE_RATE_PER_MINUTE, 802)` a minute (`frames.SHARE_FRAMES_PER_MINUTE`: a report and the 400
+  images a run may hold, twice).
 - **HTML response headers**: `Content-Type: text/html; charset=utf-8`, `Referrer-Policy: no-referrer`,
   `Cache-Control: private, no-store`, `X-Frame-Options: SAMEORIGIN` (`/api/frames/` joins the frameable paths),
   `X-Robots-Tag: noindex`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=()` and,
@@ -4817,7 +4867,8 @@ of another kind is not told apart from a missing one); 422 for `limit` out of ra
 file that no longer passes the secret scan (as the files endpoint answers). For a member who has not seen the
 study, a shelf item of its audit runs or a page on it carries `kind`, `title`, `label` (`by the auditor · text`
 for the write-up: no counts), `run`, `path`, `page_id`, `url`, `author`, `created_at`, `updated_at` and `veiled:
-true`, every other field null, and a `ReportView` of such a file is `{kind, study, veiled: true}`.
+true`, every other field null, and a `ReportView` of such a file is `{kind, study, veiled: true}`. Through a share
+link a page's `author` (on the shelf and in `Page`) has `avatar_url` null.
 
 `ReportItem`, `ReportView`, `StudyLink`, `ReportDoc`, `Block`, `Check`, `FigureTwin`, `Cell`, `Ref` and
 `Author` are spec 16 §4.3's shapes. In short: a shelf item is `{kind: writeup|markdown|image|html|page, title,
@@ -4835,24 +4886,33 @@ How a document is read (`cosmos.reports`, pure but for `service.py`):
 - **Blocks** follow spec 15's block grammar; a paragraph that is only an image is an `image` block (`figure` with a
   twin), one that is only a recognised reference an `unfurl` block. With `writeup.json`, the blocks before
   `body_line` are `part: "harness"`, never checked and not rendered (the byline and `Audit facts` replace them).
-  At most 5,000 blocks per document (the rest are counted in `total_blocks`).
+  At most 5,000 blocks per document (the rest are counted in `total_blocks`). Each block keeps the first 300
+  characters of its nearest heading (`blocks.MAX_HEADING`), and an uploaded document's title (its first
+  heading) the first 200 (`threads.MAX_TITLE`), so one long heading over thousands of blocks stays small.
 - **References**: `[call N]`/`call N`, `claim N`, `post S · V · epoch E` (a study's documents only), and links to
   `/runs/{slug}`, `/samples/{id}` (a message with `?branch=…#msg-{seq}`) and `/studies/{slug}` of the document's
-  project (at most 200 resolved per read, since they show live state).
+  project (at most 200 resolved per read, since they show live state). A document keeps at most 1,000
+  reference spans and links and resolves at most 1,000 references (`service.MAX_REFS`); one past that stays plain
+  text or a plain link. A resolved reference, a check and a twin keep the first 200 characters of each name they
+  carry (an agent, a variant, a measure, a run; `refs.MAX_NAME`).
 - **Numbers** (`{k}/{n}`, `{k} of {n}`, at most 500 per document) are checked only when the sentence or table
   cell names one target and its variants and the measure is known (an explicit `call` or `claim`, or the study's
   one measure); counted as a claim's recount is. A matching number links to its runs; a differing one gets the
   note. **Quotes** (a quote block, text in `“…”` or `"…"`; at most 50 per document) are looked for through
   `cosmos.quotes` in the channel posts and chat of the study's experiment runs; a quote over 4,000 characters is
-  not checked; compacted samples are not searched (`warnings`). **Figure twins**: an image listed in
+  not checked; compacted samples are not searched (`warnings`). One document's quote checks search at most
+  20,000,000 characters (`service.MAX_SEARCHED`, each post and rewrite charged with the quote before it); later
+  quotes are not checked and `warnings` says once `quote search stopped at 20,000,000 characters; later quotes not
+  checked`. **Figure twins**: an image listed in
   `study/figures.json` is counted again from the logs (at most 50 targets per twin and 400 twins per document)
   with 95% Wilson intervals (`stats.wilson`), or `drawable: false` with `reason.code` `rounds`, `adoption`,
   `counts`, `scorer` or `no_runs`.
 - **Cache**: `report_docs` keeps each document's blocks, spans, checks, twins and study refs, keyed by the
-  source's sha256 and the study's version (its runs' ids, statuses and `ready_at`). The worker recomputes a
-  study's documents after one of its runs becomes ready, after the parse commits, in its own transaction (a
-  failure is logged and leaves the cache stale); a read that finds it missing or stale computes it inline; saving
-  a page computes the page.
+  source's sha256 and the study's version (its runs' ids, statuses and `ready_at`), and versioned
+  (`service.CACHE_VERSION`, now 2): a row of another version is computed again on its next read. The worker
+  recomputes a study's documents after one of its runs becomes ready, after the parse commits, in its own
+  transaction (a failure is logged and leaves the cache stale); a read that finds it missing or stale computes
+  it inline; saving a page computes the page.
 - Write-up images: a relative path that resolves to an uploaded image of the same document's run (a page: its
   run, or the study's current audit run) loads; anything else, external images included, never loads (a link
   with `External image`, or `Image not uploaded:` and the path).
@@ -4870,23 +4930,35 @@ How a document is read (`cosmos.reports`, pure but for `service.py`):
 `Page {id, project, title, target: {kind: study|run, slug, name}, author, edited_by: {login} | null, via,
 version, created_at, updated_at, can_edit, can_delete, seen, doc: ReportDoc | null}`; while `seen` is false (a page
 on a study the member has not seen) `doc` is null and `can_edit` false. Title and body are secret-scanned (422
-naming the pattern); a heading is at most 300 characters. 30 pages created or edited per user per hour, 10 per
+naming the pattern); a heading in the body is at most 300 characters (422 `body: a heading is at most 300
+characters`). 30 pages created or edited per user per hour, 10 per
 agent (429). At most 200 live pages per run or study. Each save replaces the body and adds 1 to `version`;
 there is no history. Deletes stay admin-only.
 
 ### Threads on blocks
 
-- Document keys: `study:{study slug}:{path}` (a file of a study's audit run, so threads outlive a new audit
-  upload), `run:{run slug}:{path}`, `page:{id}`. A block's anchor is `{kind}-{h}` (`h`: 8 characters of the
-  base32 SHA-1 of its normalised text; repeats `-2`, `-3`); the page fragment is `#b-{anchor}`.
+- Document keys: `study:{study slug}:{path}` (a file of the study's current audit run, so threads outlive a new
+  audit upload), `run:{run slug}:{path}` (a file of any other run, an earlier audit run included, as the shelf and
+  the report view key it), `page:{id}`. A `study:` key names the current audit run's file, else the same path of
+  an earlier one, so threads kept under it stay readable; a `run:` key of the current audit run names nothing.
+  Threads on an earlier audit run's file still belong to the study (`study_id`, and its veil). A file of a run
+  that awaits its study (its manifest names one it has not joined yet) is no document. A block's anchor is
+  `{kind}-{h}` (`h`: 8 characters of the base32 SHA-1 of its normalised text; repeats `-2`, `-3`); the page
+  fragment is `#b-{anchor}`.
 - `target_type = "block"`, `target_id = "{doc key}#{anchor}"` (at most 1,100 characters), through
-  `POST /api/comments`. A study document's comments set `study_id` and no `run_id`. An anchor that is not a block
-  of the current version is 422 `no such block`; a deleted page's threads stay readable and new ones are 422 `the
-  page was deleted`. `comments.anchor` keeps `{doc, key, kind, heading, excerpt}`.
+  `POST /api/comments`. An anchor has no `#`, so the id splits at its last one: a path may hold a `#`, and
+  `page:N#a#b` names the document `page:N#a`, which does not exist (404). A study document's comments set
+  `study_id` and no `run_id`. An anchor that is not a block of the current version is 422 `no such block`; a
+  deleted page's threads stay readable and new ones are 422 `the page was deleted`. A document takes at most 500
+  block threads (422 `this document already has 500 threads`). A Markdown file's blocks are known once it was
+  served (its `report_docs` row computed from the file as it is now): until then a new thread on it is 422 `no
+  such block`, and its threads keep their own anchors in the lists. `comments.anchor` keeps `{doc, key, kind,
+  heading, excerpt}`.
 - `GET /api/comments?doc={doc key}` lists a document's block comments, each with `block`: the anchor it
   re-attaches to now (the same key; else a block of the same kind under the same heading at word-trigram Jaccard
   0.5 or more; else any block of the kind at 0.7; else null, an orphan). 404 for a document the caller does not
-  reach (`reports.access.reaches_doc`); spec 15's `GET /api/threads?doc=` uses the same check.
+  reach (`reports.access.reaches_doc`), a file of a run awaiting its study included; spec 15's `GET
+  /api/threads?doc=` uses the same check.
 - Block threads on a study's documents are left out of every listing for a member who has not seen the study,
   and posting, resolving or reopening one is 404 for them.
 
@@ -4905,8 +4977,9 @@ every report, frame and page route, and the frames endpoint asks again on each r
 `get_writeup` (`study`, `offset`, `limit`) read with `cosmos:read`; `add_page` and `update_page` need
 `cosmos:comment` (users with the rights above; agent tokens). The reads return blocks from `offset` until `limit`
 blocks or 20,000 characters of `source`, with `next` (null at the end), so a result never reaches
-`MAX_RESULT_CHARS`; an HTML page answers with its `ReportItem` and no content. MCP tools stay outside the veil
-(the veil protects a person's own reading in the app).
+`MAX_RESULT_CHARS`; an HTML page answers with its `ReportItem` and no content. `add_page` is `readOnlyHint:
+false, destructiveHint: false`, `update_page` `destructiveHint: true` (the old title and body are gone). MCP
+tools stay outside the veil (the veil protects a person's own reading in the app).
 
 ### Database
 
@@ -4942,4 +5015,6 @@ audits the write-up, the image and frame views, a page and the page editor.
 ### Deploy
 
 Migrations `0028_report_files`, `0029_report_docs` and `0030_pages`. No new variable and no reindex: existing
-runs show their `.html` reports on the shelf at once; images and write-ups arrive with new uploads.
+runs show their `.html` reports on the shelf at once; images and write-ups arrive with new uploads. The report
+cache is at version 2: documents cached before are computed again on their next read (no reindex). Run `cosmos
+rescan` once, so the paths of stored runs are scanned.
