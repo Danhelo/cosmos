@@ -35,11 +35,6 @@ const { checkContext } = require("./theme.cjs");
 
 // what each surface waits for: the checks package that switches its step on (and deletes the line)
 const WAITING = {
-  palette: "14-F", // ⌘K opens dialog.palette (14-B, 14-E)
-  panel: "14-F", // ⌘J opens aside.side-panel, a dialog.panel-sheet on phones (14-B, 14-D)
-  accountMenu: "14-F", // the account menu's theme radios on phones: the Menu sheet (14-B)
-  switchTheme: "14-F", // the account menu's theme radios call switchTheme (14-B)
-  home: "14-F", // Home in the page list ("home"), its content arriving (14-B, 14-C)
   arrive: "18-J", // the run page's content arriving (.arrive, 18-A)
   stars: "18-J", // the run page's sample stars and their stagger (.sample-star, .arrive-star, 18-B)
   reading: "18-J", // [data-reading] on the sample page's Transcript tab (14-B's shell root, 18-E)
