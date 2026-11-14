@@ -40,6 +40,7 @@ import {
   type ShareLink,
   type ShareLinkCreate,
 } from "../api";
+import { hasChannelPosts } from "../lib/adapters";
 import { handleProblem } from "../lib/agents";
 import { rowStatus } from "../lib/diff";
 import { defaultBranch } from "../lib/tree";
@@ -1269,11 +1270,12 @@ const routes: [string, RegExp, Handler][] = [
     "GET",
     /^\/api\/samples\/(\d+)\/branches\/([^/]+)\/messages\/(\d+)$/,
     (m, q) => {
-      // one message by its place, as the server gives it: in the transcript `kind` names (without it, the
-      // channel posts when the branch has any), its content cut at 4,000 characters
-      const branch = fx.mockSample(Number(m[1]))?.branches.find((b) => b.summary.key === decodeURIComponent(m[2]!)) ?? notFound("branch");
-      const kind = q.get("kind");
-      const items = kind === "agent" ? (branch.agent ?? []) : kind === "chat" ? branch.chat : kind === "channel" ? branch.channel : branch.channel.length ? branch.channel : branch.chat;
+      // one message by its place, as the server gives it: in the transcript `kind` names (without it, the one
+      // the sample page opens on), its content cut at 4,000 characters
+      const sample = fx.mockSample(Number(m[1])) ?? notFound("sample");
+      const branch = sample.branches.find((b) => b.summary.key === decodeURIComponent(m[2]!)) ?? notFound("branch");
+      const kind = q.get("kind") ?? (hasChannelPosts(sample.detail) ? "channel" : "chat");
+      const items = kind === "agent" ? (branch.agent ?? []) : kind === "chat" ? branch.chat : branch.channel;
       const found = (MISSING ? undefined : items.find((msg) => msg.seq === Number(m[3]))) ?? notFound(`message ${m[3]}`);
       return { ...found, content: found.content.slice(0, MESSAGE_CHARS), truncated: found.content.length > MESSAGE_CHARS };
     },

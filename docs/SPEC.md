@@ -161,7 +161,8 @@ A NUL character (`%00`, which no Postgres text or jsonb value can hold) never re
 a study slug, a branch key or an agent handle it names nothing and answers 404; in any other query value or in a
 request body it answers 400 `{"detail": "holds a NUL character"}`. `POST /api/uploads` answers 400 `manifest:
 holds a NUL character` for one anywhere in the manifest (a key or a string) and 400 `invalid path …` for one in a
-file's path.
+file's path. A whole number past a bigint is the same kind of mistake: as an id in the path it names nothing and
+answers 404 `{"detail": "not found"}`; anywhere else it answers 400 `{"detail": "a number is out of range"}`.
 
 | Method + path | Body / query | Response |
 | --- | --- | --- |
@@ -1031,8 +1032,9 @@ behaviour.
 - `GET /api/samples/{id}/branches/{key}/messages/{seq}` (redesign, the evidence peek on message citations):
   the message at `seq` in the transcript `kind` names, as an item of the list above gives it, with `content`
   cut to its first 4,000 characters and `truncated: true` when it was cut (false otherwise). Without `kind`
-  the place is in the transcript the Transcript tab opens on: the channel posts when the branch has any,
-  else the chat; an agent's own conversation is asked for with `kind=agent` (its `seq`s follow the chat's,
+  the place is in the transcript the Transcript tab opens on, so a card shows the message a click on the same
+  link lands on: the channel posts of a sample Orbit read (its `adapters` name `orbit` or `orbit_audit`, or
+  it predates adapters), else the chat; an agent's own conversation is asked for with `kind=agent` (its `seq`s follow the chat's,
   so no `agent` is needed). The same access as the list, by the same checks: 404 for a sample, branch or
   place the caller cannot reach or that does not exist (a sample of another project, a branch a share link
   does not cover); blind review does not change what it gives, as it does not change the list. `seq` is a

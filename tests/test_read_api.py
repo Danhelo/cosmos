@@ -742,8 +742,8 @@ def test_messages(world: World):
 
 def test_one_message_by_its_place(world: World, engine: Engine):
     """`…/messages/{seq}`: an item of the list, by its place in the transcript `kind` names (without it, the
-    channel posts when the branch has any; test_inspect_api has the chat), its content cut at 4,000
-    characters."""
+    one the sample page opens on: an Orbit sample's channel posts; test_inspect_api has the chat), its content
+    cut at 4,000 characters."""
     sample_id = l1_sample(world)["id"]
     base = f"/api/samples/{sample_id}/branches/branch-1/messages"
     for kind in ("channel", "chat", "agent"):
@@ -751,6 +751,10 @@ def test_one_message_by_its_place(world: World, engine: Engine):
             assert get(world.vera, f"{base}/{item['seq']}", kind=kind) == {**item, "truncated": False}
     posts = get(world.vera, base, kind="channel")["items"]
     assert all(get(world.vera, f"{base}/{m['seq']}") == {**m, "truncated": False} for m in posts)
+    # a place past the posts is no place, though the chat has a message there: the page opens on the posts
+    chat = get(world.vera, base, kind="chat")["items"]
+    beyond = next(m["seq"] for m in chat if m["seq"] not in {p["seq"] for p in posts})
+    get(world.vera, f"{base}/{beyond}", expect=404)
     # the cap: the first 4,000 characters, and `truncated`
     first = posts[0]
     with engine.begin() as conn:
@@ -780,6 +784,13 @@ def test_one_message_by_its_place(world: World, engine: Engine):
     assert world.anon.get(f"{base}/0").status_code == 401
     upload_only = world.anon.get(f"{base}/0", headers={"Authorization": f"Bearer {world.upload_token}"})
     assert upload_only.status_code == 403
+
+
+def test_an_id_past_a_bigint_names_nothing(world: World):
+    """A sample id no bigint holds is a 404 like any other id that names nothing, never a server error."""
+    for sample_id in (2**63, 10**30):
+        for path in ("", "/branches/branch-1/messages", "/branches/branch-1/messages/0", "/timelines"):
+            get(world.vera, f"/api/samples/{sample_id}{path}", expect=404)
 
 
 def test_orbit_agent_conversations(world: World):

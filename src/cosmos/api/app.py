@@ -333,12 +333,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse({"detail": "; ".join(parts) or "invalid request"}, status_code=422)
 
     @app.exception_handler(DataError)
-    async def nul_character(_: Request, exc: DataError) -> JSONResponse:
-        """A NUL in a query value or a body (a Postgres text or jsonb value cannot hold it) is the caller's
-        mistake: 400, not a server error. Any other data error stays one."""
-        if "NUL" not in str(exc.orig) and "\\u0000" not in str(exc.orig):
-            raise exc
-        return JSONResponse({"detail": "holds a NUL character"}, status_code=400)
+    async def value_postgres_cannot_hold(request: Request, exc: DataError) -> JSONResponse:
+        """A value Postgres cannot hold is the caller's mistake, not a server error. A NUL in a query value or
+        a body (no text or jsonb value holds it): 400. A whole number past a bigint: 404 where it is an id in
+        the path, which names nothing, else 400. Any other data error stays one."""
+        if "NUL" in str(exc.orig) or "\\u0000" in str(exc.orig):
+            return JSONResponse({"detail": "holds a NUL character"}, status_code=400)
+        if getattr(exc.orig, "sqlstate", None) == "22003":
+            ids = (str(v) for v in request.path_params.values())
+            if any(v.isascii() and v.isdigit() and int(v) >= 2**63 for v in ids):
+                return JSONResponse({"detail": "not found"}, status_code=404)
+            return JSONResponse({"detail": "a number is out of range"}, status_code=400)
+        raise exc
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict:

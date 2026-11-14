@@ -92,6 +92,11 @@ function whole(text: string | null): number | null {
   return text !== null && DIGITS.test(text) ? Number(text) : null;
 }
 
+/** A message's place in its transcript: a whole number from 0, as the server counts them. */
+function place(text: string | null): number | null {
+  return text === "0" ? 0 : whole(text);
+}
+
 /**
  * The citation an in-app path makes, or null: `/samples/<id>` with `#msg-<n>` (a message), `#msg-<a>-<b>` (a
  * range), `?rev=<r>` (a moment) or `?branch=<k>` (a branch), or alone (the sample); `/runs/<slug>`;
@@ -117,8 +122,8 @@ export function citation(path: string): Citation | null {
     const where = `${branch ? ` on ${branch}` : ""} of sample ${sample}`;
     if (hash.startsWith("msg-")) {
       const [a, b, ...rest] = hash.slice(4).split("-");
-      const from = whole(a ?? null);
-      const to = b === undefined ? null : whole(b);
+      const from = place(a ?? null);
+      const to = b === undefined ? null : place(b);
       if (from === null || rest.length || (b !== undefined && (to === null || to < from))) return null;
       if (to === null) return { kind: "message", href: path, label: `#${from}`, title: `message #${from}${where}`, sample, branch, seq: from };
       return { kind: "range", href: path, label: `#${from}–${to}`, title: `messages #${from}–${to}${where}`, sample, branch, seq: from, to };

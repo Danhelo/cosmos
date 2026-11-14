@@ -110,7 +110,7 @@ def test_agent_conversations(uploader_client: TestClient, runs: Runs):
     said = [m for m in one["items"] if m["role"] == "assistant"]
     assert said and {m["author"] for m in said} == {"agent:react-2"}
     assert get(uploader_client, base, kind="agent", agent="nobody")["total"] == 0
-    # one message by its place: a branch with no channel posts places it in the chat, and an agent's own
+    # one message by its place: a sample Orbit did not read opens on the chat, and an agent's own
     # conversation is asked for by name
     for m in transcript["items"]:
         assert get(uploader_client, f"{base}/{m['seq']}") == {**m, "truncated": False}

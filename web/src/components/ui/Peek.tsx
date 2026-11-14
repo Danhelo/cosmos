@@ -189,7 +189,8 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
         <div ref={cardEl} id={id} role="tooltip" className="peek" onPointerEnter={() => send({ type: "enter-card" })} onPointerLeave={() => send({ type: "leave-card" })}>
           {card()}
         </div>,
-        document.body,
+        // a modal dialog is in the top layer: a card of something inside it is drawn there, or it would sit behind
+        triggerEl.current?.closest<HTMLElement>("dialog[open]") ?? document.body,
       )
     : null;
   return { trigger, layer };

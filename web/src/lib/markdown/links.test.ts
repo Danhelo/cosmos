@@ -82,6 +82,8 @@ describe("citation", () => {
     const cases: [string, object][] = [
       ["/samples/12?branch=branch-1#msg-16", { kind: "message", label: "#16", title: "message #16 on branch-1 of sample 12", sample: 12, branch: "branch-1", seq: 16 }],
       ["/samples/12#msg-16", { kind: "message", label: "#16", title: "message #16 of sample 12", branch: null }],
+      ["/samples/12#msg-0", { kind: "message", label: "#0", title: "message #0 of sample 12", seq: 0 }],
+      ["/samples/12#msg-0-3", { kind: "range", label: "#0–3", title: "messages #0–3 of sample 12", seq: 0, to: 3 }],
       ["/samples/12?branch=branch-1#msg-12-18", { kind: "range", label: "#12–18", title: "messages #12–18 on branch-1 of sample 12", seq: 12, to: 18 }],
       ["/samples/12?branch=branch-1&rev=11", { kind: "moment", label: "r11", title: "r11 on branch-1 of sample 12", rev: "11" }],
       ["/samples/12?branch=branch-1", { kind: "branch", label: "branch-1", title: "branch-1 of sample 12" }],
@@ -105,6 +107,8 @@ describe("citation", () => {
       "/samples/0",
       "/samples/12#msg-x",
       "/samples/12#msg-18-12",
+      "/samples/12#msg-00",
+      "/samples/12#msg-3-0",
       "/samples/12#notes",
       "/samples/12?rev=x",
       "/runs/abc/files",
