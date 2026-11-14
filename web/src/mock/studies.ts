@@ -627,9 +627,10 @@ function recordReveal(via: string): { revealed_at: string; via: string } {
 }
 
 /** `POST /api/studies/{slug}/reveal`: writes nothing while blind review was never started. */
-export function revealStudy(slug: string): { seen: true; blind: StudyBlind; revealed_at: string; via: string } | undefined {
+export function revealStudy(slug: string): { seen: true; blind: StudyBlind; revealed_at: string | null; via: string | null } | undefined {
   if (!studies.some((s) => s.slug === slug)) return undefined;
-  const kept = started === null ? (reveal ?? { revealed_at: new Date().toISOString(), via: "chose" }) : recordReveal("chose");
+  // never started: the server writes nothing and answers the earlier reveal, if any
+  const kept = started === null ? (reveal ?? { revealed_at: null, via: null }) : recordReveal("chose");
   return { seen: true, blind: blindState(), ...kept };
 }
 

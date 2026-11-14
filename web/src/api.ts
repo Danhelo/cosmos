@@ -434,9 +434,10 @@ export interface StudyJudgeAudit {
 export interface StudyReveal {
   seen: true;
   blind?: StudyBlind;
-  revealed_at: string;
-  /** Why: `answered` (every claim) or `chose` (a Show button) today; an open set. */
-  via: string;
+  /** null when nothing was revealed (blind review never started and no earlier reveal). */
+  revealed_at: string | null;
+  /** Why: `answered` (every claim) or `chose` (a Show button) today; an open set. null as `revealed_at`. */
+  via: string | null;
 }
 
 export type ClaimKind = "difference" | "no_difference" | "rate" | "existence" | "other";
