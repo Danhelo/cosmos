@@ -19,8 +19,10 @@ export function useOutlineBeside(): boolean {
  * and `fold`, the entries for WriteupView's fold everywhere else (one of the two is empty). */
 export function useDocOutline(doc: ReportDoc | null): { rail: ReactNode; fold: OutlineEntry[] | undefined } {
   const beside = useOutlineBeside();
-  const rows = useMemo(() => (doc ? shownBlocks(doc).map((b) => b.id) : []), [doc]);
-  const entries = useMemo(() => (doc ? outlineOf(shownBlocks(doc)) : []), [doc]);
+  const { rows, entries } = useMemo(() => {
+    const shown = doc ? shownBlocks(doc) : [];
+    return { rows: shown.map((b) => b.id), entries: outlineOf(shown) };
+  }, [doc]);
   if (!entries.length) return { rail: null, fold: undefined };
   return beside ? { rail: <DocOutline entries={entries} rows={rows} />, fold: undefined } : { rail: null, fold: entries };
 }
