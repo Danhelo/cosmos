@@ -41,11 +41,7 @@ export function createLoadCache<T>(max = MESSAGE_CACHE_MAX) {
 
   function load(key: string, fetch: (signal: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<T> {
     if (signal.aborted) return Promise.reject(abortError());
-    if (kept.has(key)) {
-      const value = kept.get(key) as T;
-      keep(key, value);
-      return Promise.resolve(value);
-    }
+    if (kept.has(key)) return Promise.resolve(peek(key) as T);
     let flight = flying.get(key);
     if (!flight) {
       const abort = new AbortController();
@@ -91,7 +87,15 @@ export function createLoadCache<T>(max = MESSAGE_CACHE_MAX) {
     });
   }
 
-  return { load, has: (key: string) => kept.has(key), size: () => kept.size };
+  /** The kept value, read now (and so kept longer), or undefined. */
+  function peek(key: string): T | undefined {
+    if (!kept.has(key)) return undefined;
+    const value = kept.get(key) as T;
+    keep(key, value);
+    return value;
+  }
+
+  return { load, peek, has: (key: string) => kept.has(key), size: () => kept.size };
 }
 
 /** A place's cache key: who reads it (`""` for the member, a share link's token) and the place. */
@@ -125,4 +129,9 @@ export async function cachedMessage<M>(source: MessageSource<M>, place: MessageP
   const branch =
     place.branch ?? (messages.has(key) ? "" : await branches.load(`${source.key}|${place.sample}`, (s) => source.defaultBranch(place.sample, s), signal));
   return messages.load(key, (s) => source.message(place.sample, branch, place.seq, place.kind, s), signal) as Promise<M>;
+}
+
+/** The message at a place if the page has read it already: the card shows it at once, with no loading state. */
+export function keptMessage<M>(source: MessageSource<M>, place: MessagePlace): M | undefined {
+  return messages.peek(placeKey(source.key, place)) as M | undefined;
 }

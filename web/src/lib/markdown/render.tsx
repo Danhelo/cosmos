@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { CopyButton } from "../../components/CopyButton";
 import { ScopedLink } from "../../components/ScopedLink";
-import { CitationChip } from "../../components/ui/CitationChip";
+import { CiteChip } from "../../components/CiteChip";
 import { hostOf, safeHref, type Citation } from "./links";
 import { plainOf } from "./inline";
 import type { Align, Block, ImageNode, Inline, LinkNode } from "./types";
@@ -131,7 +131,7 @@ function inline(n: Inline, key: number, o: RenderOptions): ReactNode {
       const children = inlines(n.children, o);
       const custom = o.renderLink?.(n, children);
       if (custom !== undefined) return <Keyed key={key}>{custom}</Keyed>;
-      if (n.citation) return <CitationChip key={key} citation={n.citation} onCitation={o.onCitation} />;
+      if (n.citation) return <CiteChip key={key} citation={n.citation} onCitation={o.onCitation} />;
       // a link that shows its own address prints no second one (print.css)
       const only = n.children.length === 1 ? n.children[0] : undefined;
       const bare = only?.type === "text" && /^https?:/i.test(only.value);

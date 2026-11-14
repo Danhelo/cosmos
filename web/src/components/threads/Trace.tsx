@@ -3,7 +3,8 @@ import type { MentionReads, Step } from "../../api";
 import { localPath } from "../../lib/agents";
 import { citation, type Citation } from "../../lib/markdown";
 import { clockTime, stepMark, stepNumbers, traceFooter, traceLabel } from "../../lib/trace";
-import { CitationChip, cx, DisclosureIcon, Skeleton } from "../ui";
+import { CiteChip } from "../CiteChip";
+import { cx, DisclosureIcon, Skeleton } from "../ui";
 
 export interface TraceFacts {
   steps: number;
@@ -20,7 +21,7 @@ function StepTarget({ step, onCitation }: { step: Step; onCitation?: (c: Citatio
   const target = step.target;
   if (!target) return null;
   const cited = target.url ? citation(localPath(target.url)) : null;
-  return cited ? <CitationChip citation={cited} label={target.label} onCitation={onCitation} /> : <span className="trace-target">{target.label}</span>;
+  return cited ? <CiteChip citation={cited} label={target.label} onCitation={onCitation} /> : <span className="trace-target">{target.label}</span>;
 }
 
 /**
