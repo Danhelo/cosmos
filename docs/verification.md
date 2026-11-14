@@ -84,8 +84,8 @@ specimens, `contrast.cjs` audits the focused handle, the peeks and the outline, 
 handle and the peeks hold still under reduced motion, that stored widths, reading mode and Back stay at rest, and
 the peek's rise. The new `print.cjs` prints the write-up, an image, a page and their share links to A4 PDFs from
 the ⋯ menu and the palette, and checks the paper (screen-only parts hidden, light colours, notes after their
-block, links and the source line). With a stored side panel of 600 at 1280 the sample's crumbs wrap when its
-actions land (0.029, allowed in `SHIFT_ALLOWED`). The checks that need the mock's data are skipped on a stack, and
+block, links and the source line). `motion.cjs` stores the side panel at 520: from about 560 the sample's crumbs
+wrap to a second line when its header's actions land (0.02 to 0.09 at 600, a known gap). The checks that need the mock's data are skipped on a stack, and
 the stack paths of `print.cjs` and the panel's handle have not been run against one.
 
 ## v2: Secret rescan
