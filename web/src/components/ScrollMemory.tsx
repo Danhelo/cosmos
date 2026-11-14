@@ -293,6 +293,7 @@ function startRestore(m: Memory, rec: ScrollRecord): Restore {
     if (ready === "stop") return end(false);
     if (ready === "go") {
       set(target(anchor));
+      root.setAttribute("data-restoring", "pin");
       pinFrames = 0;
     }
     raf = window.requestAnimationFrame(tick);
@@ -303,7 +304,7 @@ function startRestore(m: Memory, rec: ScrollRecord): Restore {
     tolerant: () => id !== null && revealFor(id) !== undefined,
   };
   const bound = window.setTimeout(() => end(false), RESTORE_MS + 100);
-  root.setAttribute("data-restoring", "");
+  root.setAttribute("data-restoring", "hold");
   root.style.setProperty("--restore-h", `${rec.h}px`);
   setScrollRestoring(true);
   set(rec.y);
