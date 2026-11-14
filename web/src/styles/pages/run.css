@@ -11,11 +11,13 @@
   gap: var(--s-12);
   margin-bottom: var(--s-24);
 }
-/* the crumbs, then the h1 and the actions on the same row; on a narrow row the header wraps under the crumbs */
+/* the crumbs, then the h1 and the actions on the same row; on a narrow row the header wraps under the crumbs.
+   The crumbs sit on the name's baseline, so they stay beside it when the header's own row wraps (a narrow
+   column: the actions or the panel's toggle under the name) */
 .run-title-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   column-gap: var(--s-8);
   row-gap: var(--s-4);
 }
@@ -833,6 +835,10 @@ a.run-count {
 @media (max-width: 720px) {
   .run-band {
     gap: var(--s-8);
+  }
+  /* the crumb row holds buttons here, not the name: centred */
+  .run-title-row {
+    align-items: center;
   }
   /* the actions share the crumb row and the name takes the row under it, so the band keeps its fold budget
      (#health within 300px): the header's own boxes give their parts to the row */

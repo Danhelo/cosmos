@@ -2,8 +2,8 @@
    At rest nothing shows. Hover thickens the edge to a 2px --border-strong line after a short delay, so a pointer
    passing by never flashes it; focus draws the line in --focus at once (the strip's only focus look, no ring);
    a drag draws it in --accent. While a drag runs, :root[data-resizing] keeps the resize cursor everywhere, stops
-   text selection and lets the pointer cross an iframe. Touch widens the strip; 1100px and under, and on paper,
-   there is no handle. */
+   text selection and lets the pointer cross an iframe. Touch widens the strip; 1100px and under there is no
+   handle; on paper print.css hides it. */
 @layer ui {
 /* the column holds its handle; a page's own position for it (sticky, fixed) comes in a later layer and wins */
 :where(:has(> .column-handle)) {
@@ -56,11 +56,6 @@
   }
 }
 @media (max-width: 1100px) {
-  .column-handle {
-    display: none;
-  }
-}
-@media print {
   .column-handle {
     display: none;
   }

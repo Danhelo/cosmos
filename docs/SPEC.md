@@ -723,7 +723,18 @@ Changed:
     only (a study page passes closed); the viewer's choice is kept per page kind in localStorage
     `cosmos.panel.{kind}` and applies above 1100px. Shown on pages in a project's scope only. A page whose
     registration holds (a study the viewer is reviewing blind) shows its hold node in Threads and Ask, hides the
-    count, and the palette has no Ask row for it.
+    count, and the palette has no Ask row for it. Above 1100px beside `main` (not at full width) its left edge
+    is the kit's `ColumnHandle` (`role="separator"`, `Side panel width`): a drag, or with focus ArrowLeft and
+    ArrowRight (16px, 64 with Shift), Home and End, sets the width from 360px to `--w-reading`, and past the
+    default never so wide that `main` falls under 480px; Enter or a double-click returns to the default
+    (`clamp(440px, 34vw, 520px)`). The width is kept in localStorage `cosmos.column.panel` (in try/catch) and
+    applied before the first paint; nothing changes at 1100px and under (docs/specs/14 §2.7).
+  - **Restored place** (`components/ScrollMemory.tsx`, `lib/scrollMemory.ts`; docs/specs/14 §2.7.1): a new page
+    starts at the top; Back, Forward and reload return to the old place and, after keyboard use, to the control
+    the person left. While the page draws, the old height is held and `main` waits out of sight
+    (`data-restoring` on the root); the person's input or a new navigation cancels. Places are kept per history
+    entry in sessionStorage `cosmos.scroll` (at most 50, per tab, in try/catch); pages' own deep-link scrolls
+    yield while a restore runs. The share link's router has the same.
   - **Review layout** (`/studies/:slug/review`, `/studies/:slug/review/samples/:id` and
     `/p/:project/review/:audit/:item`): no sidebar, phone bar or side panel; the skip link and a full-width
     `main` with the page's own header. The palette works in its review state (the places, the theme rows,
@@ -2989,8 +3000,10 @@ The reading tools:
   `g i` search and interventions (filtered to the run on run and sample pages), `?` an overlay listing every
   key (also the account menu's Keyboard shortcuts, `openShortcutHelp()`), which ends with three short hints:
   typing (Ctrl+Enter, Cmd+Enter, saves a comment, a highlight or feedback), @-mentions, and Send feedback in
-  the account menu (on a phone, in Menu). Keys are ignored while typing in a text field, with Ctrl, Cmd or
-  Alt, and while a dialog is open. The focused message has a
+  the account menu (on a phone, in Menu). On a report view, a page and the study's Write-up tab (also under
+  `/s/:token`), `f` enters and leaves reading mode and Esc leaves it (the overlay's `Write-up` group:
+  `Enter or leave reading mode`, `Leave reading mode`; "Redesign: Reports › Frontend routes"). Keys are ignored
+  while typing in a text field, with Ctrl, Cmd or Alt, and while a dialog is open. The focused message has a
   visible outline. On a shared page only the reading keys work (`SHARED_ACTIONS`: `j`, `k`, `n`, `p`, `[`,
   `]`, the range keys, `y`, the tab keys, `c` for a thread with comments, and `?`, whose overlay lists only
   them and no feedback hint).
@@ -5103,6 +5116,33 @@ report and page views read-only. A run link's app also opens `/runs/{slug}/repor
 decides what they reach. The write-up and the images it embeds redirect to the study's Write-up tab, which
 shows spec 17's veil only while the member reviews the study blind; other report views of its audit runs and
 pages on the study show the same veil (`Show the report`, `Show the page`) and fetch nothing until then.
+
+What a document page shows besides the document (docs/specs/16 §2.2, §2.3, §2.10, §2.11):
+
+- **The rail** (`aside.report-rail`, the outline, the shelf, the thread): 340px by default; above 1100px its
+  body holds still beside the text and scrolls within itself. On the Write-up tab and a report view its left
+  edge is a `ColumnHandle` (`Reports width`, 280px to 560px, the main column keeping 480px), whose width both
+  share in localStorage `cosmos.column.reports`. Above 1100px the Write-up tab takes the study page's width. A
+  share link's sample page has the same handle on its notes rail (`Notes and details width`, 320px by default,
+  `cosmos.column.notes`).
+- **Outline**: a write-up, Markdown report or page with at least 3 body headings (a lone top-level title left
+  out; the two shallowest levels) lists them first in the rail under `Outline`, the section being read marked
+  with `aria-current="location"`; where the rail is not beside the text (1100px and under, the side panel open,
+  reading mode) it is a closed fold, `Outline` and the count, at the top of the article.
+- **Evidence peeks**: hover (400ms) or keyboard focus on a checked number shows `Matches the logs` or `Differs
+  from the logs` with the logs' count; on a reference chip in a sentence, the reference unfurled with its links
+  as text; on a message citation in threads, agents' answers, asks' answers and trace steps, the message (its
+  author, `Auditor rewrite` when the auditor rewrote it, the place, six lines of plain text), read with `GET
+  …/messages/{seq}` and kept for the page's life (50 places), or `Message not available`. None on touch, in
+  blind review, on the Claims tab, on a range or on the cited sample's own page.
+- **Reading mode**: `f`, the header's `Reading mode` toggle or the palette row (`Reading mode`, `Leave reading
+  mode`; not on share links) hides the sidebar, the side panel and the rail and centres the document; an HTML
+  page keeps the whole width. Not on phones. It ends on `f`, Esc, anything that opens the side panel, or a page
+  that is not a document, and is kept for the tab in sessionStorage `cosmos.reading-mode` (`on`).
+- **Print**: `Print` in the palette and the ⋯ menu of the Write-up tab, a Markdown report, an image and a page
+  (not an HTML page, not while veiled, not on share links) prints light paper whatever the theme, ending in the
+  line `cosmos · {address}` without its hash or its `panel`, `thread`, `comment` and `ask` parameters (`cosmos
+  · shared link` on a share link). An HTML page's view prints `Uploaded page not printed`.
 
 ### Fixtures and checks
 

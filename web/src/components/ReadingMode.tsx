@@ -10,7 +10,8 @@ import { usePanelState } from "../lib/sidePanel";
 import { useShortcuts } from "./Shortcuts";
 import { Button, cx, usePhone } from "./ui";
 
-/** What reading mode hides; focus inside them moves to `main` when the mode starts. */
+/** What reading mode hides; focus inside them moves to `main` when the mode starts (as does focus on what a
+ * toggle unmounts: the rail's outline going in, the outline's fold coming out). */
 const HIDDEN = ".app-nav, .side-panel, .report-rail";
 /** The places a toggle keeps where they were: a document's blocks and the page's title. */
 const PLACES = 'main [id^="b-"], main h1';
@@ -77,9 +78,11 @@ export function ReadingKeys(): null {
   const activeRef = useRef(active);
   activeRef.current = active;
   const place = useRef<{ key: string; el: Element; top: number } | null>(null);
+  const held = useRef<Element | null>(null);
   useEffect(
     () =>
       subscribeReading(() => {
+        held.current = document.activeElement;
         // only a change that is drawn (on a phone, or off the documents, nothing moves)
         const el = activeRef.current ? [...document.querySelectorAll(PLACES)].find((e) => e.getBoundingClientRect().bottom > 0) : undefined;
         place.current = el ? { key: hereRef.current, el, top: el.getBoundingClientRect().top } : null;
@@ -92,10 +95,16 @@ export function ReadingKeys(): null {
       first.current = false;
       return;
     }
-    if (shown) {
-      const focused = document.activeElement;
-      if (focused instanceof HTMLElement && focused.closest(HIDDEN)) document.getElementById("main")?.focus({ preventScroll: true });
-    }
+    const was = held.current;
+    held.current = null;
+    const toMain = () => document.getElementById("main")?.focus({ preventScroll: true });
+    if (was instanceof HTMLElement && shown && was.isConnected && was.closest(HIDDEN)) toMain();
+    // gone: once this commit's other effects have run (the palette gives focus back to what opened it), only if
+    // focus found nothing
+    else if (was instanceof HTMLElement && !was.isConnected)
+      queueMicrotask(() => {
+        if (!document.activeElement || document.activeElement === document.body) toMain();
+      });
     const kept = place.current;
     place.current = null;
     if (!kept || kept.key !== hereRef.current || !kept.el.isConnected) return;

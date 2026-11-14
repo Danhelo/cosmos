@@ -94,7 +94,9 @@ wide (1280, sidebar 216)
 
 1. **Crumb and title row.** `Runs` (a link to `runsPath(project)`, **Seam (14)**: spec 14 §5.1 defines it)
    then `/` then the run's name as the `h1` (`--text-16`, 600, `--fg`; a run without a name shows its slug in
-   mono). A run of an L2 study gets its study as a crumb between them, as today (`RunPage.tsx:910`). After the
+   mono). The crumbs sit on the name's baseline, so they stay beside it when the actions wrap under the name
+   in a narrow column. A run of an L2 study gets its study as a crumb between them, as today
+   (`RunPage.tsx:910`). After the
    name: the PR as an outline chip `PR #24` (links to `runsPath(project, "?pr=24")`, `RunPage.tsx:896-904`)
    and the run's `HealthBadge level={…}` (`components/Health.tsx:34`, unchanged props) when the run is ready.
    A run that is not ready or has stalled shows its `RunStatusBadge` instead (`RunPage.tsx:702`). After the
@@ -572,7 +574,10 @@ It is not sticky.
 1. **Crumbs** (`--text-13`, `--fg-muted`): the run's name (link; with its `#PR` chip), then `/`, then
    `Sample 17 of 18` (`.sample-crumb-pos`; the sample's place in the run grid's order, `useRunOrder`). In a
    health queue the crumb ends at the run (the triage bar holds the position). A share link names the run only
-   when it shares the run. The project and "Runs" are left out: spec 14's sidebar names them.
+   when it shares the run. The project and "Runs" are left out: spec 14's sidebar names them. Wider than a
+   phone the crumbs keep one line at every column width: the run's name is cut with an ellipsis (its `title`
+   has it whole) and the sample's place stays, so the row has one height from the first paint, before the
+   run's name and the steps land.
 2. **Actions** (right of the crumb row, 32 px; 40 px on touch screens): previous and next sample
    (`.sample-steps`, two icon links, "Previous sample: <title>", "Next sample: <title>"; at an end a faint
    chevron that is not a control, `SamplePage.tsx:169-198`; left out in a queue), **Share** (`ShareButton`,
@@ -934,7 +939,7 @@ each row (its `#n` link first, then its actions, its disclosures, its thread mar
   placeholder rows. No spinner.
 - **Not found:** `ItemNotFound` "Sample not found." (drawing `away`).
 - **Load error:** `ErrorBox` with **Retry** under the still header skeleton.
-- **Very long content:** a 200-character run name wraps in the crumbs; a title of long scenario names wraps at
+- **Very long content:** a 200-character run name is cut in the crumbs (it wraps on phones); a title of long scenario names wraps at
   the slashes; an outcome line with 12 flags wraps (phones fold it); 40 branches list in the branch menu
   (scrolls inside, max 60vh).
 

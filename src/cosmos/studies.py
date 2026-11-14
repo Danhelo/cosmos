@@ -290,7 +290,7 @@ def blind_state(db: Session, user_id: int | None, study: Study) -> str:
 
 
 def blind_states(db: Session, user_id: int, study_ids: Iterable[int]) -> dict[int, str]:
-    """`blind_state` of each study of `study_ids`, in the queries of `seen_studies`."""
+    """`blind_state` of each study of `study_ids`, in one query more than `seen_studies`."""
     wanted = set(study_ids)
     started = (
         set(

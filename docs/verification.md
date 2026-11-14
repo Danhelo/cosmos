@@ -73,6 +73,28 @@ and reason: `connect-agent-mcp-off` 0.082 at 1280 (whether MCP is on is known on
 `sample-l2` 0.072 and `transcript-inspect` 0.038 at 390 (the crumbs hold two lines until the run's name lands,
 and these names fit on one), and `run-results` 0.049 at 390 (the judge's audit line arrives on its own request).
 
+### The six comforts
+
+Resizable columns, the evidence peek and message peeks, the outline, reading mode, the restored place and
+print (RULINGS seventh round; specs 14 §2.7 and §2.7.1, 16 §2.2, §2.3, §2.10 and §2.11), checked on 2026-11-13
+and 2026-11-14 package by package, each against the mock build in Chromium with a Playwright probe kept outside
+the repository, then reviewed with the probe run again. The pure parts have vitest files beside them:
+`lib/columns.test.ts`, `lib/peek.test.ts`, `lib/messagePeek.test.ts`, `components/CiteChip.test.ts`,
+`lib/outline.test.ts`, `lib/reading.test.ts`, `lib/scrollMemory.test.ts` and `lib/print.test.ts`; with them
+`npm run test` passes **1108 tests** (86 files).
+
+| Feature | What was checked | Result |
+| --- | --- | --- |
+| Resizable columns | the three handles at 1440, 1280, 1100 and 390 in both themes and under reduced motion: drag, keys (modified keys left to the browser), reset, the limits, storage, no handle at 1100 and under; screenshots at rest, hover, focus and drag | 192 of 192 |
+| Evidence peek | hover intent, warm opening, focus, Escape before the side panel, scroll, touch, blind review, placement in the gutters, at 1440 and 390 in both themes | 114 of 114, and 10 of 10 in review |
+| Message peeks | `tests/test_read_api.py`, `test_share_links.py`, `test_study_blind.py`, `test_isolation.py` and `test_inspect_api.py` for the one-message read; the card's size while loading and after, the cache, `Message not available` (`?mock_missing=1`); every share link type against every branch, kind and `seq` 0 to 59 | pytest and vitest pass; the share twin answers only what the link's list gives |
+| Outline | three surfaces (the Write-up tab, `notes.md`, page 32), the mark after jumps, End and Home, the fold, at 1440, 1100 and 390 in both themes and under reduced motion | 458 passed; the one failure predates the outline and passed when run again |
+| Reading mode | `f`, the toggle, the palette row, every way it ends, a reload with `?panel=`, the header holding still, on the write-up, an image, a frame, a page and a share link, at 1440, 900 and 390 | 89 of 89 at 1440, 9 of 9 at 390; layout shift on a reload in the mode 0.001 at most |
+| Restored place | Back, Forward and reload on the run, study, write-up and sample pages, focus given back, cancelling by input, a foreign scroll during the hold, the share router, at 1440 and 390, fast and with `?mock_slow=1` and CPU throttling | layout shift on Back 0 on every page probed; `motion.cjs` and `shell.cjs --shell`/`--run` pass at dark-1280 |
+| Print | the paper under `print` media on the write-up, an image, a page and frames, a member's and a share link's, in dark and light at 1440 and 390; the Print command by keyboard and by palette; PDFs (A4 and Letter, portrait and landscape) looked at | 242 of 242 at 1440, 139 of 139 at 390 in each theme |
+
+Screenshots of each feature were looked at in both themes at 1440 and 390 after each review.
+
 The six comforts and the veil's default are covered by the same modules on the mock build. `reports.cjs` drags,
 keys and resets the reports rail's handle and checks the stored width, opens the evidence peek by hover intent,
 keyboard focus and a tap (none on a phone; a dot only while a member reviews blind, `?mock_blind=1`), and drives
@@ -84,8 +106,7 @@ specimens, `contrast.cjs` audits the focused handle, the peeks and the outline, 
 handle and the peeks hold still under reduced motion, that stored widths, reading mode and Back stay at rest, and
 the peek's rise. The new `print.cjs` prints the write-up, an image, a page and their share links to A4 PDFs from
 the ⋯ menu and the palette, and checks the paper (screen-only parts hidden, light colours, notes after their
-block, links and the source line). `motion.cjs` stores the side panel at 520: from about 560 the sample's crumbs
-wrap to a second line when its header's actions land (0.02 to 0.09 at 600, a known gap). The checks that need the mock's data are skipped on a stack, and
+block, links and the source line). The checks that need the mock's data are skipped on a stack, and
 the stack paths of `print.cjs` and the panel's handle have not been run against one.
 
 ## v2: Secret rescan
@@ -1314,6 +1335,21 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Study review (spec 17): the run-ready webhook text names the stored health level of an audit run, its
   held-back warnings included.
 - Mock mode: the mock viewer is always an admin, and the mock does not veil block threads on a study page.
+- The six comforts (RULINGS seventh round): the probes that checked them ran on the mock build only; against a
+  stack, `smoke_stack.py`'s checks of the one-message read (`…/messages/{seq}` and its share twin) have not
+  been run. Cancelling a restore by dragging the scrollbar or by find-in-page once the content shows was not
+  tried in a browser; in a browser that fires no `pointerdown` on a drag of the root's scrollbar (Firefox),
+  such a drag during the hold is undone until the content shows (at most 4 s).
+- Reading mode (spec 16 §2.10): right after Esc closes the ⋯ menu, focus stays on the menu's button, and a
+  second Esc does not leave the mode until focus moves: `ESC_OWNERS` in `components/Shortcuts.tsx` asks whether
+  the key came from inside a popover, open or not. Clearing a transcript range behaves the same way.
+- Message peeks (spec 16 §2.3): only `content` is cut at 4,000 characters; a post's `rewrites[].content` and
+  its tool calls' arguments come back whole, as the list gives them. A citation with `?kind=agent` and no
+  `agent=` peeks the agent message at that `seq`, while the sample page opens on its default transcript.
+- Blind review (spec 17, sixth round): for up to one heartbeat (25 s) after a member starts blind review, their
+  open `/api/live` connection still hears the names and `seq` of the study's streams (reading them is 404 at
+  once). While an ask is held and its agent is still at work, the asker can neither stop the mention (404) nor
+  follow up (409); deleting the ask stops it.
 
 ## How to repeat
 

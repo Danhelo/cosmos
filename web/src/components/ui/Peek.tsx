@@ -79,8 +79,8 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
 
   const shown = shownPhase(phase);
 
-  // placed before paint, from the trigger's line and the card's size; again when the card's size changes
-  // (content that loads). A scroll closes a card opened by the pointer; one on a focused trigger is placed again
+  // placed before paint, from the trigger's line and the card's size; again when the card's size or the layout
+  // around the trigger changes (content that loads, a column that moves). A scroll closes a card opened by the pointer; one on a focused trigger is placed again
   // (the browser scrolls a focused trigger into view), and closes once its trigger has left the window.
   useLayoutEffect(() => {
     const el = cardEl.current;
@@ -100,8 +100,15 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
     };
     place.current();
     if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => place.current());
+    // the layout the trigger sits in, too: reading mode, the side panel or a column drag moves the trigger
+    // without a scroll, and the card follows it, or closes once it cannot be placed
+    const ro = new ResizeObserver(() => {
+      if (!place.current()) send({ type: "away" });
+    });
     ro.observe(el);
+    const main = trigger.closest<HTMLElement>("#main");
+    if (main) ro.observe(main);
+    if (trigger.parentElement) ro.observe(trigger.parentElement);
     return () => ro.disconnect();
   }, [shown]);
 
@@ -195,8 +202,8 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
 }
 
 /**
- * A card's content that must be fetched: still, fixed-size shapes while it loads (the card is placed once and
- * does not jump), then `children(value)`, or `failed` when the load fails. The load starts when the card opens
+ * A card's content that must be fetched: still shapes of a set size while it loads, then `children(value)`, or
+ * `failed` when the load fails (the card is placed again if what lands has another size). The load starts when the card opens
  * and is aborted when it closes; `load` is read once, so a new function on each render does not reload. Cache
  * across openings in the caller.
  */

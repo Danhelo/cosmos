@@ -110,7 +110,13 @@ function useBlockComments(docKey: string | null) {
   const onCommentAway = (id: string) => {
     if (docKey) openThread({ ...blockTarget(docKey, id), compose: true });
   };
-  return { canComment, railShowing, onCommentAway };
+  // a margin note's thread line, to read: a share link has no members' side panel, so it only selects
+  const onThreadAway = share
+    ? undefined
+    : (id: string) => {
+        if (docKey) openThread(blockTarget(docKey, id));
+      };
+  return { canComment, railShowing, onCommentAway, onThreadAway };
 }
 
 function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDetail | null; path: string; view: ReportView; reload: () => void }) {
@@ -151,7 +157,7 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
   // the document's key (spec 16 §4.7): the Markdown's own, or an image's by where it is
   const docKey = view.veiled ? null : view.kind === "markdown" ? view.doc.key : view.kind === "image" ? (study ? `study:${study.slug}:${path}` : `run:${slug}:${path}`) : null;
   const selection = useBlockSelection();
-  const { canComment, railShowing, onCommentAway } = useBlockComments(docKey);
+  const { canComment, railShowing, onCommentAway, onThreadAway } = useBlockComments(docKey);
   const readingToggle = useReadingToggle();
   const selectedBlock =
     docKey && selection.selected && !view.veiled
@@ -220,7 +226,7 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
     body = (
       <>
         <PageHeader className="report-head report-head-doc" crumbs={crumbs} title={view.doc.title ? <span className="serif">{view.doc.title}</span> : <span className="mono">{breakable(name)}</span>} overflow={overflow} aside={readingToggle} />
-        <WriteupView doc={view.doc} selection={selection} canComment={canComment} railShowing={railShowing} onCommentAway={onCommentAway} outline={outline.fold} />
+        <WriteupView doc={view.doc} selection={selection} canComment={canComment} railShowing={railShowing} onCommentAway={onCommentAway} onThreadAway={onThreadAway} outline={outline.fold} />
       </>
     );
   }
@@ -447,7 +453,7 @@ function PageBody({ page, reload }: { page: PageDoc; reload: () => void }) {
 
   const doc = page.seen ? page.doc : null;
   const selection = useBlockSelection();
-  const { canComment, railShowing, onCommentAway } = useBlockComments(doc?.key ?? null);
+  const { canComment, railShowing, onCommentAway, onThreadAway } = useBlockComments(doc?.key ?? null);
   const readingToggle = useReadingToggle();
   const selectedBlock = doc && selection.selected ? doc.blocks.find((b) => b.id === selection.selected && b.part === "body") : undefined;
   const blockFacts = selectedBlock && doc ? { ...blockTarget(doc.key, selectedBlock.id), label: `${page.title} · ${selectedBlock.kind}` } : null;
@@ -485,7 +491,7 @@ function PageBody({ page, reload }: { page: PageDoc; reload: () => void }) {
         overflow={overflow}
         aside={readingToggle}
       />
-      {veil ?? (doc ? <WriteupView doc={doc} page={page} selection={selection} canComment={canComment} railShowing={railShowing} onCommentAway={onCommentAway} outline={outline.fold} /> : null)}
+      {veil ?? (doc ? <WriteupView doc={doc} page={page} selection={selection} canComment={canComment} railShowing={railShowing} onCommentAway={onCommentAway} onThreadAway={onThreadAway} outline={outline.fold} /> : null)}
     </ReportFrame>
   );
 }

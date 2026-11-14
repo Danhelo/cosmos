@@ -57,6 +57,34 @@
 .sample-head .crumb-sep {
   padding: 0 var(--s-2);
 }
+/* wider than a phone the crumbs keep one line whatever the column's width: the run's name gives way (an
+   ellipsis; its title has it whole) and the sample's place stays. So the row has one height from the first
+   paint, whenever the run's name and the steps beside it land */
+@media (width > 720px) {
+  .sample-head .crumbs {
+    display: flex;
+    align-items: baseline;
+    overflow-wrap: normal;
+    white-space: nowrap;
+  }
+  .sample-head .crumbs > * {
+    flex: none;
+  }
+  .sample-head .crumbs > :first-child {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: baseline;
+    min-width: 0;
+  }
+  .sample-head .crumb-run {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sample-head .crumb-sep {
+    white-space: pre;
+  }
+}
 .sample-crumb-pos {
   color: var(--fg-muted);
   white-space: nowrap;
@@ -566,6 +594,10 @@ a.outcome-count:hover {
   /* a share link's rail: the person's width (ColumnHandle) from 280 to 560, the transcript keeping 480 */
   .transcript-layout:has(> .sample-rail) {
     grid-template-columns: minmax(0, 1fr) clamp(var(--w-col-min), var(--col-notes, var(--w-rail)), max(var(--w-rail), min(var(--w-col-max), calc(100% - var(--w-read-min) - var(--s-20)))));
+  }
+  /* the rail has no edge of its own: its handle's line sits in the middle of the gap, clear of both texts */
+  .sample-rail > .column-handle {
+    translate: calc(-1 * var(--s-20) / 2) 0;
   }
 }
 

@@ -21,8 +21,11 @@ Layout: `src/api.ts` (typed client for the SPEC HTTP API), `src/lib/` (pure help
 `src/components/` (the app's shared components: the shell's sidebar, phone bar, palette and side panel, and
 `threads/`, `ask/`, `home/`, `panel/` and `reports/`), `src/pages/` (one file per route; `pages/sample/` holds
 the transcript, branch tree and diff tabs, `run/`, `study/` and `agents/` the parts of those pages),
-`src/styles/` (`index.css` imports `tokens.css`, `base.css`, `ui/`, `shell.css`, `pages/` and `motion.css`,
-every animation, last, each in its cascade layer; see [`../docs/ui.md`](../docs/ui.md)), `src/mock/`
-(fixtures + request router used when `VITE_MOCK=1`).
+`src/styles/` (`index.css` imports `tokens.css`, `base.css`, `ui/`, `shell.css`, `pages/`, `print.css` (the
+paper) and `motion.css`, every animation, last, each in its cascade layer; see
+[`../docs/ui.md`](../docs/ui.md)), `src/mock/` (fixtures + request router used when `VITE_MOCK=1`).
 
 Keyboard: `?` lists every key; `j` / `k` step through transcript messages, `1`–`5` switch the sample's tabs.
+On a write-up, a report or a page, `f` enters or leaves reading mode. The write-up, a Markdown report, an
+image and a page offer Print in the ⋯ menu and the palette; the browser's own ⌘P or Ctrl+P prints the same
+paper (`styles/print.css`).

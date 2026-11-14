@@ -147,7 +147,8 @@ nothing that draws the eye without a reason.
 - **Side panel (⌘J)**, the same on every page, with three tabs: **Threads** (every comment thread on the
   thing you are looking at; resolvable; wide), **Ask** (private conversation with a project agent about
   the current page), **Details** (the facts that used to crowd the page: scores, health flags, metrics,
-  store, manifest). 440 to 520px wide, can open full width, a sheet on phones.
+  store, manifest). 440 to 520px wide by default, resizable by its left edge from 360 to 960px while
+  main keeps 480px, can open full width, a sheet on phones (the drawer and the sheet do not resize).
 - **Home** (`/p/:project` becomes Home; the runs list moves to `/p/:project/runs`): "New since you were
   here": the newest study as a card (what the auditor tested in its own words, counted facts, claim marks,
   two doors: "Review them blind" and "Read the write-up", and the "Made by this audit" shelf), the latest

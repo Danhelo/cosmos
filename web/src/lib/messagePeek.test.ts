@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, sharedReader } from "../api";
+import { knownProject, resetScope } from "./scope";
 import { cachedMessage, createLoadCache, keptMessage, placeKey, placeKind, type MessageSource } from "./messagePeek";
 
 /** A load that waits until the test settles it, and says whether it was aborted. */
@@ -125,5 +127,28 @@ describe("cachedMessage", () => {
     expect(keptMessage(source, place)).toBe("text 3");
     expect(keptMessage(source, { ...place, seq: 5 })).toBeUndefined();
     expect(asked).toEqual(["sample 901", "message 901:branch-1:3:null", "message 901:branch-1:4:null"]);
+  });
+});
+
+describe("the default branch's sample read (CiteChip's defaultBranch)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetScope();
+  });
+
+  it("is aborted with the peek, and an abort notes nothing about the sample", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+      signals.push(init.signal ?? undefined);
+      return new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(new DOMException("left", "AbortError"))));
+    });
+    for (const read of [api.sample, sharedReader("tok").sample]) {
+      const ctl = new AbortController();
+      const answer = read(101, ctl.signal);
+      ctl.abort();
+      await expect(answer).rejects.toThrow("left");
+      expect(signals.at(-1)).toBe(ctl.signal);
+    }
+    expect(knownProject("/samples/101")).toBeUndefined();
   });
 });
