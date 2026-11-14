@@ -673,9 +673,8 @@ async function restComforts(browser, cfg, f, pages, options) {
     }
   };
   if (wide) {
-    // the panel at 520, wider than its 440: at 560 and more the sample's crumbs wrap to a second line when its
-    // header's actions land (0.02 to 0.09 at 600), which is the header's, not the stored width's
-    await visit(store, { local: { "cosmos.column.panel": "520", "cosmos.column.reports": "480" } }, async (page) => {
+    // both wider than their defaults (440 and 340)
+    await visit(store, { local: { "cosmos.column.panel": "600", "cosmos.column.reports": "480" } }, async (page) => {
       for (const label of ["writeup", "transcript-rollback"]) {
         const at = pageOf(pages, label);
         if (at) await atRest(page, f, `${label} with stored column widths`, at[0], at[1]);
