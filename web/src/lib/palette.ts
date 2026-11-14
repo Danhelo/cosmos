@@ -292,7 +292,7 @@ export function actionRow(action: PaletteAction, source: "page" | "app"): Palett
 }
 
 /** The Ask row's input: in a project with an enabled agent, outside the review layout, and not on a page that
- * holds its panel (a study the viewer has not seen: agents stay out until then); null otherwise. */
+ * holds its panel (a study the viewer reviews blind: agents stay out until then); null otherwise. */
 export function paletteAsk(p: { project?: string; agents?: ShellAgent[]; review: boolean; held: boolean; subject: string }, store: Store | null = storage()): PaletteInput["ask"] {
   if (!p.project || p.review || p.held || !p.agents?.length) return null;
   const agent = askAgent(p.project, p.agents, store);
