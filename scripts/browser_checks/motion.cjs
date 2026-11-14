@@ -53,6 +53,9 @@ const SHIFT_ALLOWED = {
   // 0.049 at 390 in both themes: the judge's audit line comes on its own request after the results, and whether
   // "Audit this judge…" wraps under the scorer depends on it
   "run-results": { configs: ["dark-390", "light-390"], max: 0.055, reason: "the judge's audit line arrives on its own request" },
+  // 0.029 at 1280 in both themes: with the side panel stored at 600 the sample's column is about 574 wide, and
+  // when previous and next land in the header's actions (89 to 147 px) the crumbs wrap to a second line
+  "transcript-rollback with stored column widths": { configs: ["dark-1280", "light-1280"], max: 0.035, reason: "the header's actions, which decide one or two crumb lines in a narrow column, come with the run" },
 };
 const REST_MS = 1000;
 
