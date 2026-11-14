@@ -213,6 +213,20 @@ def shared_messages(
     )
 
 
+@router.get("/samples/{sample_id}/branches/{key}/messages/{seq}")
+def shared_message(
+    sample_id: int,
+    key: str,
+    seq: samples.Seq,
+    link: SharedLink,
+    db: DbSession,
+    store: BlobStoreDep,
+    settings: SettingsDep,
+    kind: Kind | None = None,
+) -> dict:
+    return samples.branch_message(sample_id, key, seq, link.caller, db, store, settings, kind=kind)
+
+
 @router.get("/samples/{sample_id}/branches/{key}/events")
 def shared_events(
     sample_id: int, key: str, link: SharedLink, db: DbSession, include_replayed: bool = False
