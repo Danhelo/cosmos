@@ -761,6 +761,7 @@ async function peeks(page, T, cfg, fail) {
     await p.waitForFunction(() => !document.querySelector("dialog.keys-dialog[open]"), null, { timeout: WAIT }).catch(() => fail("the write-up: one Escape does not close the shortcuts"));
 
     // a click with the card open follows the link and leaves no card
+    await p.mouse.move(1, 1);
     await hoverCentre(p, nums.first());
     await peekShown(p);
     const href = await nums.first().getAttribute("href");
@@ -910,7 +911,8 @@ async function readingMode(page, T, cfg, fail) {
     ]) {
       await open(p, T, url, selector);
       await blur(p);
-      await p.evaluate(() => window.scrollTo(0, 700));
+      // a third of the way down: room to keep the place when the wider column makes the page shorter
+      await p.evaluate(() => window.scrollTo(0, Math.min(700, (document.documentElement.scrollHeight - innerHeight) / 3)));
       await p.waitForFunction(() => window.scrollY > 0, null, { timeout: WAIT });
       const box = await p.locator("article.writeup").boundingBox();
       const place = await firstInView(p);
@@ -952,7 +954,8 @@ async function readingMode(page, T, cfg, fail) {
       await p.waitForFunction(() => !document.querySelector("main details[open] [role=menu]"), null, { timeout: WAIT }).catch(() => fail("a page in reading mode: Esc does not close the ⋯ menu"));
       if (!(await readingNow(p)).on) fail("a page in reading mode: Esc with the ⋯ menu open ends reading mode");
     } else fail("a page: no ⋯ menu");
-    // focus in what reading mode hides moves to main
+    // focus in what reading mode hides moves to main (Esc on the ⋯ button is the menu's: blurred first)
+    await blur(p);
     await p.keyboard.press("Escape");
     await readingOn(p, false);
     await p.locator(".app-nav a").first().focus();
@@ -1030,7 +1033,8 @@ async function readingMode(page, T, cfg, fail) {
     }, `/studies/${T.study}/review`);
     await p.locator(".review-claim").first().waitFor({ timeout: WAIT });
     await p.goBack();
-    await p.locator(".writeup-row").first().waitFor({ timeout: WAIT });
+    // the review page started blind review: the tab may now show the veil
+    await p.locator(".writeup-row, .study-veil").first().waitFor({ timeout: WAIT });
     const s = await readingNow(p);
     if (s.on || s.stored !== null) fail("blind review and Back to the Write-up tab: reading mode comes back");
   });
@@ -1043,7 +1047,7 @@ async function readingMode(page, T, cfg, fail) {
     await p.keyboard.press("j");
     await p.keyboard.press("c");
     await p.locator("aside.side-panel .thread-compose, aside.side-panel .block-thread").first().waitFor({ timeout: WAIT }).catch(() => fail("the Write-up tab: c with the panel open opens no thread in the panel"));
-    const panelText = () => p.evaluate(() => ({ tab: document.querySelector(".side-panel [role=tab][aria-selected=true]")?.textContent ?? null, text: document.querySelector(".side-panel")?.innerText.slice(0, 300) ?? null }));
+    const panelText = () => p.evaluate(() => ({ tab: document.querySelector(".side-panel [role=tab][aria-selected=true]")?.textContent ?? null, thread: new URLSearchParams(location.search).get("thread"), text: document.querySelector(".side-panel")?.innerText.split("\n").slice(0, 6).join("|") ?? null }));
     const was = await panelText();
     await blur(p);
     await p.keyboard.press("f");
@@ -1053,7 +1057,7 @@ async function readingMode(page, T, cfg, fail) {
     await p.keyboard.press("f");
     await readingOn(p, false);
     const now = await panelText();
-    if (now.tab !== was.tab || now.text !== was.text) fail(`the Write-up tab: after reading mode the panel shows ${JSON.stringify(now.tab)}, not its thread on ${JSON.stringify(was.tab)}`);
+    if (!was.thread || now.tab !== was.tab || now.thread !== was.thread || now.text !== was.text) fail(`the Write-up tab: after reading mode the panel shows ${JSON.stringify(now.tab)}, not its thread on ${JSON.stringify(was.tab)}`);
     await p.keyboard.press("f");
     await readingOn(p, true);
     await p.locator(".panel-toggle").first().click();
@@ -1222,11 +1226,11 @@ async function outline(page, T, cfg, fail) {
     const notes = await outlineNow(p);
     if (JSON.stringify(notes.map((e) => e.depth)) !== "[0,0,1,1,0]") fail(`notes.md's outline has depths ${JSON.stringify(notes.map((e) => e.depth))}, not [0,0,1,1,0]`);
     const clamp = await p.evaluate(() => {
-      const a = document.querySelectorAll(".doc-outline a")[1];
-      const lh = parseFloat(getComputedStyle(a).lineHeight);
-      return { lines: Math.round(a.getBoundingClientRect().height / lh), clamp: getComputedStyle(a).webkitLineClamp };
+      const text = document.querySelectorAll(".doc-outline a")[1].querySelector("span");
+      const lh = parseFloat(getComputedStyle(text).lineHeight);
+      return { lines: Math.round(text.getBoundingClientRect().height / lh), clamp: getComputedStyle(text).webkitLineClamp, cut: text.scrollHeight > text.clientHeight + 1 };
     });
-    if (clamp.clamp !== "2" || clamp.lines > 2) fail(`notes.md's second outline entry is ${clamp.lines} lines (line clamp ${clamp.clamp}), not cut at 2`);
+    if (clamp.clamp !== "2" || clamp.lines !== 2 || !clamp.cut) fail(`notes.md's second outline entry shows ${clamp.lines} lines (line clamp ${clamp.clamp}${clamp.cut ? ", cut" : ""}), not cut at 2`);
     await open(p, T, "/pages/32", "article.writeup");
     if ((await outlineNow(p)).length !== 3) fail(`/pages/32's outline has ${(await outlineNow(p)).length} entries, not 3`);
     for (const [url, selector] of [
