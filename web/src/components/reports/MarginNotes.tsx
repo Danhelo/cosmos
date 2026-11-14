@@ -7,19 +7,20 @@ import { ScopedLink, useInScope } from "../ScopedLink";
 import { cx } from "../ui";
 
 /** A line's text with its counted figures (`15/20`) set in mono. */
-function Figures({ text }: { text: string }) {
+export function Figures({ text }: { text: string }) {
   const parts = figureParts(text);
   if (parts.length === 1) return <>{text}</>;
   return <>{parts.map((part, i) => (i % 2 ? <span key={i} className="mono">{part}</span> : part))}</>;
 }
 
-function NoteView({ note, onSelect }: { note: Note; onSelect: () => void }) {
+/** One note: the margin's, and a checked number's peek card (no links in it there, and no `onSelect`). */
+export function MarginNote({ note, onSelect }: { note: Note; onSelect?: () => void }) {
   const inScope = useInScope();
   return (
     <div className={cx("margin-note", `margin-note-${note.tone}`)}>
       {note.lines.map((line, i) => {
         const cls = line.lead ? "margin-note-lead" : "margin-note-line";
-        if (line.select) {
+        if (line.select && onSelect) {
           return (
             <button key={i} type="button" className={cx("margin-note-link", cls)} onClick={onSelect}>
               {line.text}
@@ -50,7 +51,7 @@ export function MarginNotes({ block, onSelect }: { block: Block; onSelect: () =>
   return (
     <div className="margin-notes">
       {shown.map((n) => (
-        <NoteView key={n.key} note={n} onSelect={onSelect} />
+        <MarginNote key={n.key} note={n} onSelect={onSelect} />
       ))}
       {more.length ? (
         <details className="margin-notes-more">
@@ -58,7 +59,7 @@ export function MarginNotes({ block, onSelect }: { block: Block; onSelect: () =>
             {more.length} more {more.length === 1 ? "check" : "checks"}
           </summary>
           {more.map((n) => (
-            <NoteView key={n.key} note={n} onSelect={onSelect} />
+            <MarginNote key={n.key} note={n} onSelect={onSelect} />
           ))}
         </details>
       ) : null}

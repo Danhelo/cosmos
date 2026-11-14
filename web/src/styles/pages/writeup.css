@@ -495,6 +495,31 @@
     gap: var(--s-2);
   }
 
+  /* a reference unfurled as a chip's evidence peek (UnfurlBlock card): no box inside the card, type at card
+     scale, the claim's words in sans */
+  .peek .unfurl-post-text {
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    font-size: var(--text-13);
+    line-height: var(--lh-13);
+  }
+  .peek .unfurl-cells {
+    font-size: var(--text-13);
+  }
+  .unfurl-call-label {
+    font-weight: 500;
+  }
+  .unfurl-claim-text-card {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    overflow: hidden;
+    font-size: var(--text-14);
+    line-height: var(--lh-14);
+  }
+
   /* ------------------------------------------------------------------ threads on removed blocks */
 
   .orphan-threads {

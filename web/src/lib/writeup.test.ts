@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Block, FigureTwin, ReportCheck } from "../api";
 import { shortcutPage, shownShortcuts } from "./keys";
-import { blockNotes, blocksSource, cutSpans, docBase, figureParts, hashBlock, hasMargin, imagePlan, isAppPath, orderSpans, refLabel, resolveRelative, splitNotes, stepBlock, threadHeading, threadNote, withoutChecks } from "./writeup";
+import { blockNotes, blocksSource, cutSpans, docBase, figureParts, hashBlock, hasMargin, imagePlan, isAppPath, numberNote, orderSpans, refLabel, resolveRelative, splitNotes, stepBlock, threadHeading, threadNote, withoutChecks } from "./writeup";
 
 const image = (path: string, file_url = `/api/runs/a/files/${path}`, url = `/runs/a/reports/${path}`) => ({ path, url, file_url, width: 640, height: 400, alt: "a" });
 
@@ -104,6 +104,20 @@ describe("margin notes", () => {
     expect(found.map((n) => n.tone)).toEqual(["ok", "notice"]);
     expect(found[0]!.lines[1]!.text).toBe("dave · V1 · epoch 2 · post 7");
     expect(found[1]!.lines.map((l) => l.text)).toEqual(["Also in post 5 · erin · earlier", "and 2 more"]);
+  });
+
+  it("gives a checked number's peek card the same look and strings as its margin note", () => {
+    const differs = number("differs") as Extract<ReportCheck, { kind: "number" }>;
+    expect(numberNote(differs, "margin", "n0")).toEqual(blockNotes(block({ checks: [differs] }))[0]);
+    expect(numberNote(number("same") as Extract<ReportCheck, { kind: "number" }>, "card")).toEqual({
+      key: "n",
+      tone: "ok",
+      lines: [{ text: "Matches the logs", lead: true }, { text: "Logs: 15/20 · carol · V1" }, { text: "m" }],
+    });
+    const card = numberNote({ ...differs, logs: { k: 15, n: 20, incomplete: 3 } }, "card");
+    expect(card.tone).toBe("danger");
+    expect(card.lines.map((l) => l.text)).toEqual(["Differs from the logs", "Logs: 15/20 · carol · V1", "m", "3 without a value"]);
+    expect(card.lines.some((l) => l.href || l.select)).toBe(false);
   });
 
   it("says when the drawings differ or cannot be drawn, and counts threads", () => {
