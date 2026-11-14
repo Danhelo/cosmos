@@ -31,13 +31,16 @@ describe("restoreAction", () => {
 });
 
 describe("restoreReady", () => {
-  const base = { idle: true, hasAnchor: true, anchorFound: true, contentBottom: 0, y: 1000, viewport: 800, settled: 0, elapsed: 100 };
+  const base = { idle: true, hasAnchor: true, anchorFound: true, contentBottom: 1800, y: 1000, viewport: 800, settled: 0, elapsed: 100 };
   it("waits while the route's placeholders show", () => {
     expect(restoreReady({ ...base, idle: false })).toBe("wait");
   });
   it("waits for the anchor, and goes once it is drawn", () => {
     expect(restoreReady({ ...base, anchorFound: false })).toBe("wait");
     expect(restoreReady(base)).toBe("go");
+  });
+  it("waits for the content under a drawn anchor to reach the old viewport's bottom", () => {
+    expect(restoreReady({ ...base, contentBottom: 1200 })).toBe("wait");
   });
   it("without an anchor, waits for the content to reach the old viewport's bottom", () => {
     const none = { ...base, hasAnchor: false, anchorFound: false };

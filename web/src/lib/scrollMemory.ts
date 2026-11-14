@@ -44,14 +44,14 @@ export function restoreAction(i: { type: "POP" | "PUSH" | "REPLACE"; first: bool
 
 /**
  * Whether the page is ready to take its old place, each frame of a restore. Ready when the route's placeholders
- * are gone and the anchor is drawn; without an anchor, when the content reaches the old viewport's bottom. A
- * page that has loaded but whose content (or anchor) stops short goes once its end has stayed put for
- * SETTLE_FRAMES; the hold makes the document tall at once, so its height never counts.
+ * are gone, the anchor (if any) is drawn and the content reaches the old viewport's bottom, so that nothing is
+ * cut short when the hold goes. A page that has loaded but whose content (or anchor) stops short goes once its
+ * end has stayed put for SETTLE_FRAMES; the hold makes the document tall at once, so its height never counts.
  */
 export function restoreReady(i: { idle: boolean; hasAnchor: boolean; anchorFound: boolean; contentBottom: number; y: number; viewport: number; settled: number; elapsed: number }): "wait" | "go" | "stop" {
   if (i.elapsed >= RESTORE_MS) return "stop";
   if (!i.idle) return "wait";
-  if (i.hasAnchor ? i.anchorFound : i.contentBottom >= i.y + i.viewport) return "go";
+  if ((!i.hasAnchor || i.anchorFound) && i.contentBottom >= i.y + i.viewport) return "go";
   return i.settled >= SETTLE_FRAMES ? "go" : "wait";
 }
 
