@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CopyButton } from "../CopyButton";
 import { Avatar } from "./Avatar";
 import { nextArrival, type ArrivalState } from "./arrival";
+import { ColumnHandle } from "./ColumnHandle";
 import { EMPTY_DRAWINGS, EmptyDrawing } from "./EmptyDrawing";
 import { EmptyState } from "./EmptyState";
 import { COLUMNS_QUERY, PHONE_QUERY } from "./media";
@@ -289,5 +290,23 @@ describe("Avatar (the agent tile, spec 15 §2.17)", () => {
 
   it("keeps a person round", () => {
     expect(renderToStaticMarkup(createElement(Avatar, { kind: "user", login: "danhelo", size: 28 }))).toBe('<span class="avatar-fallback avatar-28" aria-hidden="true">D</span>');
+  });
+});
+
+describe("ColumnHandle (resizable columns)", () => {
+  it("is in the kit, a focusable vertical separator named for its column, with no measured value in its markup", async () => {
+    const kit = await import("./index");
+    expect(kit.ColumnHandle).toBe(ColumnHandle);
+    const warn = console.error;
+    const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      if (!String(args[0]).includes("useLayoutEffect does nothing on the server")) warn(...args);
+    });
+    let html: string;
+    try {
+      html = renderToStaticMarkup(createElement(ColumnHandle, { kind: "panel", controls: "side-panel-column" }));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(html).toBe('<div class="column-handle" role="separator" aria-orientation="vertical" aria-label="Side panel width" aria-controls="side-panel-column" tabindex="0"></div>');
   });
 });

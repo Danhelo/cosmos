@@ -155,7 +155,7 @@ def shared_claims(slug: str, link: SharedLink, db: DbSession) -> dict:
     """The study's claims in the Read view, without anyone's answers; never veiled (a share link is a
     deliberate showing)."""
     study = studies.get_study(db, slug, link.caller)
-    return {"items": studies.claims_json(db, study, link.caller, blind=False), "seen": True}
+    return {"items": studies.claims_json(db, study, link.caller, blind=False), "seen": True, "blind": "none"}
 
 
 # --- samples ----------------------------------------------------------------------------------

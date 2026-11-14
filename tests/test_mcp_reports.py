@@ -15,7 +15,7 @@ from typing import Any
 
 import conftest
 import pytest
-from conftest import bearer, dev_login
+from conftest import bearer, dev_login, start_blind
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -76,6 +76,8 @@ def world(
     otto = new_client("otto", "uploader")
     made = otto.post("/api/projects/default/agents", json={"handle": "scribe", "runner": "bridge"})
     assert made.status_code == 201, made.text
+    for client in (vera, otto, uploader_client):  # vera, the agent's owner and uli review the study blind
+        start_blind(client, slug)
     make_project("beta")
     bea = new_client("bea", "uploader", "beta")
     dev_login(bea, "bea", "viewer")

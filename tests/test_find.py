@@ -6,6 +6,7 @@ from __future__ import annotations
 import time
 from datetime import timedelta
 
+from conftest import begin_blind
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from test_home import T0, add_audit, add_run, add_study, answer, user_of
@@ -216,6 +217,8 @@ def test_findings_of_an_unseen_study_audit_run_are_left_out(viewer_client, db):
     study = add_study(db)
     audit = add_audit(db, study, claims=2, summary={"findings": [{"title": "the verdict holds"}]})
     plain = add_run(db, summary={"findings": [{"title": "a verdict elsewhere"}]})
+    assert len(find(viewer_client, "verdict")["findings"]) == 2  # never started blind review
+    begin_blind(db, vera.id, study.id)
     assert [f["run"] for f in find(viewer_client, "verdict")["findings"]] == [plain.slug]
     answer(db, vera, study, 1)
     assert [f["run"] for f in find(viewer_client, "verdict")["findings"]] == [plain.slug]
@@ -273,10 +276,11 @@ def test_only_members_find(new_client, db, make_project):
     assert find(member, "secret") == EMPTY
 
 
-def test_a_project_of_100000_samples_answers_in_time(viewer_client, db):
+def test_a_project_of_100000_samples_answers_in_three_passes(viewer_client, db):
     """Twenty runs of 5,000 samples, each run's rows stored together as the loader writes them (a run is
-    loaded in one transaction). Each question is timed three times and its best time counts, so a pause of
-    the machine is not read as the endpoint's cost."""
+    loaded in one transaction). The clock of a shared machine says how fast that machine is, so the answer
+    is held to the cost of one unindexed pass over the samples, timed here beside it: the best of five of
+    each, and an answer may take three passes and 20 ms."""
     runs = [add_run(db, name=f"bulk {i}", at=T0 + timedelta(minutes=i)) for i in range(20)]
     db.execute(
         text(
@@ -290,13 +294,21 @@ def test_a_project_of_100000_samples_answers_in_time(viewer_client, db):
     db.execute(text("ANALYZE samples"))
     db.commit()
     assert len(find(viewer_client, "sample-9999")["samples"]) == 5
-    times = []
-    for q in ("sample-99999", "nothing matches this", "scenario_29"):
-        best = None
-        for _ in range(3):
+    one_pass = text(
+        "SELECT count(*) FROM samples WHERE sample_id ILIKE :p OR scenario ILIKE :p OR condition ILIKE :p"
+    )
+
+    def best(call):
+        times = []
+        for _ in range(5):
             started = time.perf_counter()
-            find(viewer_client, q, run=runs[3].slug)
-            took = time.perf_counter() - started
-            best = took if best is None else min(best, took)
-        times.append(best)
-    assert max(times) < 0.150, times
+            call()
+            times.append(time.perf_counter() - started)
+        return min(times)
+
+    costs = []
+    for q in ("sample-99999", "nothing matches this", "scenario_29"):
+        scan = best(lambda q=q: db.execute(one_pass, {"p": f"%{q}%"}).scalar())
+        answer = best(lambda q=q: find(viewer_client, q, run=runs[3].slug))
+        costs.append((q, round(scan, 4), round(answer, 4)))
+    assert all(answer < 3 * scan + 0.020 for _, scan, answer in costs), costs

@@ -198,7 +198,8 @@ live.register_kind("mention", readable=_mention_readable)
 
 def visible(db: Session, caller: Caller, mention: Mention) -> Comment | None:
     """The comment of a mention whose thread the caller may open (an ask: only its asker, while they can
-    still open its project), else None."""
+    still open its project and it is not held from them, `cosmos.asks.veiled`), else None."""
+    from cosmos import asks
     from cosmos.api.comments import resolve_target
 
     comment = mention.comment
@@ -206,7 +207,8 @@ def visible(db: Session, caller: Caller, mention: Mention) -> Comment | None:
         return None
     if comment.target_type == "ask":
         mine = caller.user.id == asker_id(comment) and caller.can(comment.project_id)
-        return comment if mine else None
+        ask = ask_of(db, comment) if mine else None
+        return comment if mine and (ask is None or not asks.veiled(db, caller, ask)) else None
     try:
         target = resolve_target(db, comment.target_type, comment.target_id, caller)
     except HTTPException:

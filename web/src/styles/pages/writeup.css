@@ -673,8 +673,11 @@
 
   /* ------------------------------------------------------------------ the study's Write-up tab */
 
-  /* the study page is 960 wide: a 300px rail leaves the article its block and margin side by side */
+  /* the reports rail: 340 by default, which leaves the article its block and margin side by side at 1280; the
+     person's width (ColumnHandle) from 280 to 560, the article keeping 480. --col-reserve is room another column
+     in this layout takes from the rail's limit */
   .writeup-layout {
+    --reports-w: clamp(var(--w-col-min), var(--col-reports, var(--w-reports-rail)), max(var(--w-reports-rail), min(var(--w-col-max), calc(100% - var(--w-read-min) - var(--s-24) - var(--col-reserve, 0px)))));
     display: flex;
     align-items: flex-start;
     gap: var(--s-24);
@@ -687,8 +690,8 @@
     gap: var(--s-24);
   }
   .writeup-rail.report-rail {
-    flex: 0 0 300px;
-    max-width: 300px;
+    flex: 0 0 var(--reports-w);
+    max-width: none;
     /* room for focus rings inside the rail's own scroll (it holds still as .report-rail does) */
     padding-left: var(--s-20);
     padding-right: var(--s-4);

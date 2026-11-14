@@ -16,7 +16,7 @@ from typing import Any
 import anyio
 import httpx
 import pytest
-from conftest import bearer, project_id, upload
+from conftest import bearer, project_id, start_blind, upload
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mcp import ClientSession
@@ -489,6 +489,25 @@ def test_now_shows_a_private_question_to_its_asker_only(team: Team):
         assert who.get(f"/api/mentions/{mention.id}/steps").status_code == (200 if mine else 404)
 
 
+def test_now_shows_nothing_of_a_private_question_held_from_its_asker(team: Team):
+    """An ask about a study its asker started reviewing blind after asking (spec 15 §4.12)."""
+    study = add_study(team.db, "drift")
+    add_audit(team.db, study, claims=2)
+    ask, mention, token = private_question(team)
+    ask.context_type, ask.context_id, ask.context_url = "study", study.slug, f"/studies/{study.slug}"
+    team.db.commit()
+    post_steps(team.agent_client(token), mention.id, step("t1", "tool", "Read the verdicts"))
+    now = team.vera.get("/api/projects/default/agents/runner").json()["now"]
+    assert now["thread"]["target_id"] == str(ask.id) and now["step"]["label"] == "Read the verdicts"
+    start_blind(team.vera, study.slug)
+    now = team.vera.get("/api/projects/default/agents/runner").json()["now"]
+    assert now["mention_id"] == mention.id and now["private"] is True
+    assert now["thread"] is None and now["step"] is None
+    assert team.vera.get(f"/api/mentions/{mention.id}/steps").status_code == 404
+    assert team.vera.post(f"/api/studies/{study.slug}/reveal").status_code == 200
+    assert team.vera.get("/api/projects/default/agents/runner").json()["now"]["step"] is not None
+
+
 def test_a_mention_row_links_a_private_question_to_its_asker_only(team: Team):
     ask, _, _ = private_question(team)
     url = f"http://testserver/p/default?panel=ask&ask={ask.id}"
@@ -504,6 +523,7 @@ def test_a_veiled_thread_is_redacted_in_now_and_mention_rows(team: Team):
     study = add_study(team.db, "drift")
     add_audit(team.db, study, claims=2)
     _, token = team.make_agent("runner")
+    start_blind(team.vera, study.slug)
     assert team.uli.post(f"/api/studies/{study.slug}/reveal").status_code == 200
     mention_id = team.comment(team.uli, "@runner is the study right?", ("study", study.slug))[
         "mention_states"
@@ -547,6 +567,7 @@ def test_mention_rows_keep_the_agents_words_on_a_veiled_thread(team: Team):
     study = add_study(team.db, "drift")
     add_audit(team.db, study, claims=2)
     _, token = team.make_agent("runner")
+    start_blind(team.vera, study.slug)
     assert team.uli.post(f"/api/studies/{study.slug}/reveal").status_code == 200
     mention_id = team.comment(team.uli, "@runner does claim 2 hold?", ("study", study.slug))[
         "mention_states"

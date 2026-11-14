@@ -13,13 +13,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from conftest import _truncate, bearer, dev_login, upload
+from conftest import _truncate, bearer, dev_login, start_blind, upload
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, text, update
 from sqlalchemy.orm import Session
 from test_home import add_audit, add_run, add_study
 
-from cosmos import threads
+from cosmos import mail, notifications, threads
 from cosmos.agents.inbox import _anchor
 from cosmos.api.app import create_app
 from cosmos.api.comments import thread_label, thread_url
@@ -125,7 +125,7 @@ def fresh(world: World) -> Iterator[None]:
         conn.execute(
             text(
                 "TRUNCATE comments, thread_states, thread_marks, live_streams, live_events, notifications, "
-                "study_reveals, claim_reviews, share_links, pages RESTART IDENTITY CASCADE"
+                "study_blinds, study_reveals, claim_reviews, share_links, pages RESTART IDENTITY CASCADE"
             )
         )
 
@@ -422,13 +422,15 @@ def test_block_threads_list_by_their_document_and_carry_their_anchor(world: Worl
 def test_study_bound_threads_are_veiled_until_seen(world: World):
     st = world.study
     reveal(world.uli, st)
+    start_blind(world.vera, st)
+    start_blind(world.otto, st)
     post(world.uli, "study", st, "the study")
     post(world.uli, "claim", f"{st}:1", "claim one")
     post(world.uli, "claim", f"{st}:2", "claim two")
     every = [("study", st), ("claim", f"{st}:1"), ("claim", f"{st}:2")]
     assert keys(listed(world.uli, study=st)) == every
 
-    # vera has seen nothing: no scope lists them, and each is 404 by target
+    # vera reviews it blind and has seen nothing: no scope lists them, and each is 404 by target
     assert listed(world.vera, study=st)["items"] == []
     assert listed(world.vera, project="default")["items"] == []
     assert world.vera.get("/api/comments", params={"study": st}).json()["items"] == []
@@ -485,6 +487,7 @@ def test_the_thread_of_a_claim_a_newer_audit_dropped_stays_veiled(world: World):
         db.commit()
     assert keys(listed(world.uli, study=st)) == [("claim", f"{st}:9")]
 
+    start_blind(world.vera, st)
     answer(world.vera, st, 1)  # vera has not seen the study, whatever she answered
     for scope in ({"study": st}, {"project": "default"}):
         found = listed(world.vera, **scope)
@@ -510,7 +513,9 @@ def test_a_comment_in_a_veiled_thread_cannot_be_changed_or_told_apart_from_none(
             json={"target_type": "run", "target_id": world.run, "body": "x", "parent_id": parent_id},
         )
 
-    # pam (an admin) and vera have not seen the study: the comment is as one that does not exist
+    # pam (an admin) and vera review the study blind: the comment is as one that does not exist
+    start_blind(world.pam, st)
+    start_blind(world.vera, st)
     for client in (world.pam, world.vera):
         for response in (client.patch(path, json={"body": "changed"}), client.delete(path)):
             assert response.status_code == 404, response.text
@@ -572,6 +577,7 @@ def test_an_agent_answers_in_a_study_bound_thread_its_owner_has_not_seen(world: 
 def test_mentions_in_study_threads_carry_text_only_once_seen(world: World):
     st = world.study
     reveal(world.uli, st)
+    start_blind(world.vera, st)
     post(world.uli, "study", st, "@vera what do you make of this?")
     (veiled,) = notes(world, "vera")
     assert veiled.kind == "mention" and "body" not in veiled.payload
@@ -590,6 +596,7 @@ def test_mentions_in_study_threads_carry_text_only_once_seen(world: World):
 
 def test_a_reply_in_a_veiled_thread_carries_no_excerpt(world: World):
     st = world.study
+    start_blind(world.otto, st)
     answer(world.otto, st, 2)  # otto sees claim 2's thread, not the study
     reveal(world.uli, st)
     post(world.otto, "claim", f"{st}:2", "my view")
@@ -599,6 +606,48 @@ def test_a_reply_in_a_veiled_thread_carries_no_excerpt(world: World):
     post(world.uli, "claim", f"{st}:2", "a reply")
     (reply,) = [n for n in notes(world, "otto") if n.kind == "reply"]
     assert "excerpt" not in reply.payload and reply.payload["where"] == "claim 2 of drift"
+
+
+def test_a_notification_loses_its_text_while_its_reader_reviews_the_study_blind(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    """Blind review can start after a notification was written with its text (RULINGS sixth round): until the
+    member has seen the study the server sends it as one written veiled, on the web and by email."""
+    st = world.study
+    sent: list = []
+    monkeypatch.setattr(mail, "send", lambda settings, mails: sent.extend(mails))
+    mailing = world.settings.model_copy(
+        update={"smtp_url": "smtps://cosmos:hunter2@mail.example.org", "mail_from": "cosmos@example.org"}
+    )
+    world.vera.put("/api/notifications/prefs", json={"email": "vera@example.org"})
+    post(world.vera, "claim", f"{st}:1", "my view")  # vera never started blind review: she reads and writes
+    post(world.uli, "study", st, "@vera claim 2 does not hold")
+    post(world.uli, "claim", f"{st}:1", "it is refuted")
+    post(world.uli, "run", world.run, "@vera and the run?")
+
+    def texts() -> dict[str, str | None]:
+        items = world.vera.get("/api/notifications").json()["items"]
+        return {n["payload"]["where"]: n["payload"].get("body") or n["payload"].get("excerpt") for n in items}
+
+    shown = {
+        "study drift": "@vera claim 2 does not hold",
+        "claim 1 of drift": "it is refuted",
+        "run release": "@vera and the run?",
+    }
+    assert texts() == shown
+    start_blind(world.vera, st)
+    assert texts() == {**shown, "study drift": None, "claim 1 of drift": None}
+    with Session(world.engine) as db:
+        assert notifications.send_due_mail(db, mailing) == 1
+    (message,) = sent
+    body = message.get_content()
+    assert "@uli mentioned you on study drift" in body and "> @vera and the run?" in body
+    assert "claim 2 does not hold" not in body
+    answer(world.vera, st, 1)  # claim 1's thread shows again, the study's own stays veiled
+    assert texts() == {**shown, "study drift": None}
+    reveal(world.vera, st)
+    assert texts() == shown
+    world.vera.put("/api/notifications/prefs", json={"email": ""})
 
 
 # --- the live streams -------------------------------------------------------------------------

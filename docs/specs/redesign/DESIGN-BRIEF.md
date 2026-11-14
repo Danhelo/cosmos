@@ -50,9 +50,8 @@ titles). Where this brief and a board differ, this brief wins.
    claim or rationale, a finding from `findings.json`, the lead of an agent's answer, headings inside a
    write-up. Geist is the UI. IBM Plex Mono is for identifiers and counted numbers.
 3. **Evidence one step away.** Every number, claim, figure and quote opens the runs or messages behind it.
-4. **Human first.** A person's independent judgement comes before the auditor's or an agent's. Blind review
-   is offered before conclusions; verdicts, recounts and teammates' answers appear after you answer; agents
-   are off during blind review.
+4. **Human first.** A person's independent judgement is offered first. Home's first door is blind review, and
+   a person reviewing blind sees no conclusion and no agent until they are done.
 5. **Fewer controls.** A page shows the one or two actions that matter there. Everything else lives in the
    command palette (⌘K) and in one overflow menu. No feature is removed: it moves.
 6. **Agents are teammates you can see.** Who is working, on what, right now; what they read; what they

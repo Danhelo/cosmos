@@ -3,6 +3,7 @@ export { Avatar, type AvatarProps, type AvatarSize } from "./Avatar";
 export { Badge, type BadgeProps, type Tone } from "./Badge";
 export { Button, ButtonLink, buttonClass, type ButtonLinkProps, type ButtonProps, type ButtonSize, type ButtonVariant } from "./Button";
 export { Callout } from "./Callout";
+export { ColumnHandle, probeLimits } from "./ColumnHandle";
 export { cx } from "./cx";
 export { ConfirmDialog, Dialog, Sheet, type ConfirmOptions, type DialogProps, type DialogSize } from "./Dialog";
 export { EmptyState } from "./EmptyState";

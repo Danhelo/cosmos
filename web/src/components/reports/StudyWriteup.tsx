@@ -9,7 +9,7 @@ import { shelfHeading } from "../../lib/reports";
 import { usePanelState } from "../../lib/sidePanel";
 import { ErrorBox } from "../States";
 import { openThread } from "../threads/store";
-import { cx, Skeleton, useArrival, usePhone } from "../ui";
+import { ColumnHandle, cx, Skeleton, useArrival, usePhone } from "../ui";
 import { BlockThread, blockTarget } from "./BlockThread";
 import { useDocOutline } from "./DocOutline";
 import { ReportsShelf, useReportsShelf } from "./ReportsShelf";
@@ -66,9 +66,11 @@ function Shown({ slug }: { slug: string }) {
         <div className="writeup-main">
           <WriteupLoading />
         </div>
-        <aside className="report-rail writeup-rail" aria-label="Reports">
-          <ReportsShelf items={undefined} density="list" heading={shelfHeading("study")} />
-        </aside>
+        {panel.open ? null : (
+          <aside className="report-rail writeup-rail" aria-label="Reports">
+            <ReportsShelf items={undefined} density="list" heading={shelfHeading("study")} />
+          </aside>
+        )}
       </div>
     );
   }
@@ -97,7 +99,8 @@ function Shown({ slug }: { slug: string }) {
         />
       </div>
       {panel.open ? null : (
-        <aside className="report-rail writeup-rail" aria-label="Reports">
+        <aside id="reports-rail" className="report-rail writeup-rail" aria-label="Reports">
+          <ColumnHandle kind="reports" controls="reports-rail" />
           {outline.rail}
           <ReportsShelf items={shelf === undefined ? undefined : (shelf?.items ?? null)} total={shelf?.total} density="list" heading={shelfHeading("study")} current={studyRoute} canAdd={canAdd} addHref={addHref} />
           {thread}

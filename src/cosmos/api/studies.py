@@ -1,9 +1,10 @@
 """L2 studies (docs/SPEC.md "v2: L2 studies"): a project's studies, one study's page, its claims, people's
 answers to them and the reviewers' accuracy (spec 12 §12.1 and §12.2).
 
-The member routes apply the veil (spec 17 §4.1): until a member has seen a study (`studies.has_seen`), its
-claims they have not answered, its conclusions and review and the reviewers' accuracy are left out. Share
-links and MCP tools call `claims_json` and `detail_json` without `veil`."""
+The member routes apply the veil (spec 17 §4.1): while a member reviews a study blind (from `POST
+.../blind` until `studies.has_seen`), its claims they have not answered, its conclusions and review and the
+reviewers' accuracy are left out; a member who never started sees them all. Share links and MCP tools
+call `claims_json` and `detail_json` without `veil`."""
 
 from __future__ import annotations
 
@@ -21,12 +22,14 @@ from cosmos.models import Claim, ClaimReview, Project, Run, Study
 from cosmos.projects import Caller
 from cosmos.studies import (
     answered_idx,
+    blind_state,
+    blind_states,
     has_seen,
     judge_audits,
     note_seen,
     record_reveal,
     reveal_of,
-    seen_studies,
+    start_blind,
     study_detail,
     study_runs,
     study_summary,
@@ -108,7 +111,7 @@ def list_studies(slug: str, caller: CallerDep, db: DbSession) -> dict:
         .order_by(Study.created_at.desc(), Study.id.desc())
     ).all()
     assert caller.user is not None  # share links never open a project by slug
-    seen = seen_studies(db, caller.user.id, [study.id for study in studies])
+    states = blind_states(db, caller.user.id, [study.id for study in studies])
     items = []
     for study in studies:
         runs = study_runs(db, study)
@@ -116,15 +119,16 @@ def list_studies(slug: str, caller: CallerDep, db: DbSession) -> dict:
             {
                 **study_summary(db, study, runs),
                 **list_fields(db, caller.user.id, study, runs),
-                "seen": study.id in seen,
+                "seen": states[study.id] != "open",
+                "blind": states[study.id],
             }
         )
     return {"items": items}
 
 
 def detail_json(db: Session, study: Study, caller: Caller, *, blind: bool, veil: bool = False) -> dict:
-    """`StudyDetail` with the caller's own fields: `claims_answered`, `seen`, `revealed_at` and, for members,
-    `judge_audits`. With `veil` the conclusions and review are left out."""
+    """`StudyDetail` with the caller's own fields: `claims_answered`, `seen`, `blind`, `revealed_at` and, for
+    members, `judge_audits`. With `veil` the conclusions and review are left out."""
     blind = blind and caller.share is None
     user = _user_id(caller)
     detail = study_detail(
@@ -139,6 +143,7 @@ def detail_json(db: Session, study: Study, caller: Caller, *, blind: bool, veil:
         **detail,
         "claims_answered": len(answered_idx(db, user, study)) if user is not None else 0,
         "seen": has_seen(db, user, study),
+        "blind": blind_state(db, user, study),
         "revealed_at": reveal.revealed_at if reveal is not None else None,
         "judge_audits": judge_audits(db, study_runs(db, study)) if caller.share is None else [],
     }
@@ -156,23 +161,47 @@ def get_study_detail(slug: str, caller: CallerDep, db: DbSession, blind: Blind =
 @router.get("/api/studies/{slug}/claims")
 def list_claims(slug: str, caller: CallerDep, db: DbSession, blind: Blind = False) -> dict:
     """The study's claims, by index: each with L2's verdict, cosmos's recount, its citations resolved and
-    people's answers; those the caller has not answered are veiled until they have seen the study."""
+    people's answers; those the caller has not answered are veiled while they review the study blind."""
     study = get_study(db, slug, caller)
-    seen = has_seen(db, _user_id(caller), study)
-    return {"items": claims_json(db, study, caller, blind=blind, veil=not seen), "seen": seen}
+    user = _user_id(caller)
+    seen = has_seen(db, user, study)
+    return {
+        "items": claims_json(db, study, caller, blind=blind, veil=not seen),
+        "seen": seen,
+        "blind": blind_state(db, user, study),
+    }
+
+
+@router.post("/api/studies/{slug}/blind")
+def post_blind(slug: str, caller: CallerDep, db: DbSession) -> dict:
+    """Start the caller's blind review of the study: its conclusions are veiled for them until they have
+    answered every claim or pressed a reveal. A second call, a call after a reveal or after every claim is
+    answered, and a call on a study without claims write nothing."""
+    study = get_study(db, slug, caller)
+    if caller.user is None or caller.share is not None:
+        raise HTTPException(404, "study not found")
+    if start_blind(db, caller.user.id, study):
+        db.commit()
+    return {"seen": has_seen(db, caller.user.id, study), "blind": blind_state(db, caller.user.id, study)}
 
 
 @router.post("/api/studies/{slug}/reveal")
 def post_reveal(slug: str, caller: CallerDep, db: DbSession) -> dict:
-    """Record that the caller chose to see the study's conclusions. A second call keeps the first reveal."""
+    """Record that the caller chose to see the study's conclusions, while they review it blind. A second call
+    keeps the first reveal; with no blind review started it writes nothing."""
     study = get_study(db, slug, caller)
     if caller.user is None or caller.share is not None:
         raise HTTPException(404, "study not found")
-    record_reveal(db, caller.user.id, study, "chose")
-    db.commit()
+    if blind_state(db, caller.user.id, study) != "none":
+        record_reveal(db, caller.user.id, study, "chose")
+        db.commit()
     reveal = reveal_of(db, caller.user.id, study)
-    assert reveal is not None
-    return {"seen": True, "revealed_at": reveal.revealed_at, "via": reveal.via}
+    return {
+        "seen": True,
+        "blind": blind_state(db, caller.user.id, study),
+        "revealed_at": reveal.revealed_at if reveal is not None else None,
+        "via": reveal.via if reveal is not None else None,
+    }
 
 
 class ReviewBody(BaseModel):
@@ -187,9 +216,10 @@ class ReviewBody(BaseModel):
 @router.post("/api/studies/{slug}/claims/{idx}/reviews")
 def post_review(slug: str, idx: int, body: ReviewBody, caller: CallerDep, db: DbSession) -> dict:
     """Record the caller's answer to a claim. Answering again adds a row whose `revision_of` is the
-    caller's first answer, which is kept. The answer is stored blind only when the caller asked so, had not
-    seen the study and had not answered the claim before; the answer that completes every claim records a
-    reveal (`answered`). Returns the claim, as the caller now sees it."""
+    caller's first answer, which is kept. The answer is stored blind only when the caller asked so, was
+    reviewing the study blind (`has_seen` false) and had not answered the claim before; the answer that
+    completes every claim records a reveal (`answered`) when they started blind review, and nothing for a
+    member who never did. Returns the claim, as the caller now sees it."""
     study = get_study(db, slug, caller)
     if caller.user is None or caller.share is not None:
         raise HTTPException(404, "study not found")
@@ -222,7 +252,8 @@ def post_review(slug: str, idx: int, body: ReviewBody, caller: CallerDep, db: Db
         )
     )
     db.flush()
-    if {c.idx for c in study_claims(db, study)} <= answered_idx(db, caller.user.id, study):
+    started = blind_state(db, caller.user.id, study) != "none"
+    if started and {c.idx for c in study_claims(db, study)} <= answered_idx(db, caller.user.id, study):
         record_reveal(db, caller.user.id, study, "answered")  # kept if the caller revealed earlier
     db.commit()
     return claim_json(claim, answers_of(db, [claim.id]), caller.user.id, blind=False)
@@ -231,7 +262,7 @@ def post_review(slug: str, idx: int, body: ReviewBody, caller: CallerDep, db: Db
 @router.get("/api/studies/{slug}/accuracy")
 def get_accuracy(slug: str, caller: CallerDep, db: DbSession) -> dict | None:
     """q0, q1 and the median time per claim from blind answers on recounted claims; null until there is a
-    blind answer on a claim L2 got wrong, and null while the caller has not seen the study."""
+    blind answer on a claim L2 got wrong, and null while the caller reviews the study blind."""
     study = get_study(db, slug, caller)
     if caller.share is not None or not has_seen(db, _user_id(caller), study):
         return None

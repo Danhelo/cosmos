@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import start_blind
 from sqlalchemy import select, update
 from test_studies import AUDIT, EXP1, EXP2, copy_audit, parse_all
 
@@ -48,7 +49,8 @@ def by_idx(items: list[dict]) -> dict[int, dict]:
 
 
 def reveal(client, slug: str) -> None:
-    """The caller chooses to see the study (spec 17 §4.1): until then its verdicts are veiled for them."""
+    """The caller chooses to see the study (spec 17 §4.1): after `start_blind`, its verdicts are veiled for
+    them until then."""
     assert client.post(f"/api/studies/{slug}/reveal").status_code == 200
 
 
@@ -464,6 +466,7 @@ def test_posts_and_recounts_store_what_blind_review_reads(
     one = rows[1].recount
     assert [len(one[side]["runs"]) for side in ("a", "b")] == [2, 2]
     # a claim read never returns them; a veiled one leaves out the recount's reason too
+    start_blind(uploader_client, slug)
     for claim in uploader_client.get(f"/api/studies/{slug}/claims").json()["items"]:
         recounted = claim["recount"]
         assert claim["veiled"] is True
@@ -594,6 +597,7 @@ def test_blind_hides_verdicts_until_answered(
 ):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
     reveal(viewer_client, slug)  # vera reads every verdict; uli has seen nothing
+    start_blind(uploader_client, slug)
     seen = by_idx(viewer_client.get(f"/api/studies/{slug}/claims").json()["items"])
     blind = by_idx(uploader_client.get(f"/api/studies/{slug}/claims", params={"blind": 1}).json()["items"])
     for idx, claim in seen.items():
@@ -637,6 +641,7 @@ def test_changing_an_answer_adds_a_row(
     uploader_client, upload_run, engine, settings, db, tmp_path, new_client
 ):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    start_blind(uploader_client, slug)
     first = uploader_client.post(
         f"/api/studies/{slug}/claims/2/reviews", json={"judgement": "supported", "blind": True}
     ).json()
@@ -685,6 +690,7 @@ def test_accuracy_is_null_until_a_blind_answer_on_a_claim_l2_got_wrong(
     watcher = new_client("wanda", role="viewer")
     reveal(watcher, slug)  # accuracy is null for anyone who has not seen the study
     assert watcher.get(url).status_code == 200 and watcher.get(url).json() is None
+    start_blind(uploader_client, slug)
     uploader_client.post(
         f"/api/studies/{slug}/claims/4/reviews", json={"judgement": "not_supported", "blind": False}
     )
@@ -697,6 +703,7 @@ def test_accuracy_is_null_until_a_blind_answer_on_a_claim_l2_got_wrong(
     )
     assert watcher.get(url).json() is None  # a Read answer on 4 does not count
     other = new_client("otis", role="viewer")
+    start_blind(other, slug)
     other.post(
         f"/api/studies/{slug}/claims/4/reviews",
         json={"judgement": "not_supported", "blind": True, "ms_to_answer": 3000},

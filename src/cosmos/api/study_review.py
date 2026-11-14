@@ -35,7 +35,7 @@ from cosmos.config import Settings
 from cosmos.models import Claim, ClaimReview, Message, Run, Sample, Study
 from cosmos.projects import Caller
 from cosmos.storage import BlobStore
-from cosmos.studies import has_seen, study_runs
+from cosmos.studies import blind_state, has_seen, study_runs
 
 router = APIRouter(tags=["studies"])
 
@@ -155,6 +155,7 @@ def get_review(
         "total": len(claims),
         "answered": answered,
         "seen": has_seen(db, user_id, study),
+        "blind": blind_state(db, user_id, study),
         "claims": [review_claim(reader, study, c, runs) for c in claims if c.idx not in done],
     }
 

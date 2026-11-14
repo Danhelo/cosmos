@@ -520,8 +520,8 @@ VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
 def test_files_of_an_unseen_study_answer_409(
     world: World, engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """The Markdown, images and reports of a study's audit run answer spec 17's 409 to a member who has not
-    seen the study, its raw record stays open, and a share link reads them all (spec 16 §2.8, §4.2)."""
+    """The Markdown, images and reports of a study's audit run answer spec 17's 409 to a member who reviews
+    the study blind, its raw record stays open, and a share link reads them all (spec 16 §2.8, §4.2)."""
     import conftest
 
     monkeypatch.setattr(conftest, "UPLOAD_SUFFIXES", (".eval", ".json", ".html", ".png", ".md"))
@@ -540,6 +540,9 @@ def test_files_of_an_unseen_study_answer_409(
     slug = upload(world.uli, audit)
     assert run_worker(world.settings, once=True) == 1
     try:
+        study = get(world.vera, f"/api/runs/{slug}")["study"]["slug"]
+        conftest.start_blind(world.vera, study)
+        conftest.start_blind(world.uli, study)
         files = {f["path"]: f for f in get(world.vera, f"/api/runs/{slug}")["files"]}
         log = next(p for p, f in files.items() if f["kind"] == "eval")
         for path in ("writeup.md", "figures/a.png", "report.html"):
@@ -560,7 +563,6 @@ def test_files_of_an_unseen_study_answer_409(
         shared = world.anon.get(f"/api/shared/{made.json()['token']}/runs/{slug}/files/report.html")
         assert shared.status_code == 200 and shared.text == REPORT
 
-        study = get(world.vera, f"/api/runs/{slug}")["study"]["slug"]
         assert world.vera.post(f"/api/studies/{study}/reveal").status_code == 200
         for path in ("writeup.md", "figures/a.png", "report.html"):
             assert world.vera.get(f"/api/runs/{slug}/files/{path}").status_code == 200, path

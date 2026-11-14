@@ -1,7 +1,7 @@
 """Threads on blocks (spec 16 §4.7): a block comment through `POST /api/comments` belongs to its run's or its
 study's document, its anchor is written by the server, `GET /api/comments?doc=` lists a document's block
 comments with the block each lands on now (re-attached after an edit, or an orphan), an unknown anchor is 422,
-the veil keeps a study's block threads from a member who has not seen it, and a deleted page's threads stay
+the veil keeps a study's block threads from a member reviewing it blind, and a deleted page's threads stay
 readable while new ones are refused."""
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 import pytest
+from conftest import start_blind
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -26,7 +27,7 @@ TEXT = "# Results\n\nThe first finding holds for every agent we looked at today.
 @dataclass
 class World:
     uli: TestClient  # uploader, has seen the study
-    vera: TestClient  # viewer, has not
+    vera: TestClient  # viewer, reviewing it blind
     pam: TestClient  # admin
     run: str
     study: str
@@ -40,9 +41,11 @@ def world(db: Session, new_client) -> World:
     audit = add_audit(db, study, claims=2)
     uli = new_client("uli", "uploader")
     assert uli.post(f"/api/studies/{study.slug}/reveal").status_code == 200
+    vera = new_client("vera", "viewer")
+    start_blind(vera, study.slug)
     return World(
         uli=uli,
-        vera=new_client("vera", "viewer"),
+        vera=vera,
         pam=new_client("pam", "admin", "default"),
         run=run.slug,
         study=study.slug,

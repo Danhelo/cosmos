@@ -28,7 +28,7 @@ from cosmos.ingest.load import MAX_SUMMARY_FINDINGS
 from cosmos.models import Agent, Claim, ClaimReview, Highlight, ProjectMember, ProjectRepo, Run, Sample, Study
 from cosmos.projects import effective_quota, usage_bytes
 from cosmos.reports.service import has_writeup
-from cosmos.studies import _data, _shown_audit, has_seen, study_runs, study_summary, timeline
+from cosmos.studies import _data, _shown_audit, blind_state, has_seen, study_runs, study_summary, timeline
 
 router = APIRouter(tags=["home"])
 
@@ -140,6 +140,7 @@ def home_study(db: Session, user_id: int, study: Study, since: datetime | None) 
         "claims": {"total": len(marks), "answered_by_you": sum(marks)},
         "marks": marks,
         "seen": has_seen(db, user_id, study),
+        "blind": blind_state(db, user_id, study),
         "has_writeup": has_writeup(db, study),
         "new": since is not None and study.created_at > since,
     }

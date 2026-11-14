@@ -87,7 +87,7 @@ and other JSON are never reports (they stay in the run's Files tab).
 "The auditor" names the author of an audit run's files, as spec 17 does; "uploaded" names the person who
 uploaded the run, who is not necessarily the author.
 
-**Veiled items.** For a member who has not seen the study (spec 17's rule, §2.8), the items of the study's
+**Veiled items.** For a member reviewing the study blind (spec 17's rule, §2.8), the items of the study's
 audit runs (the current one or an earlier one) and the pages on the study show kind, title and author only, wherever the shelf is (Home,
 the study, the audit run's page, a rail): the write-up's label is `by the auditor · text` (no figure or table
 counts), every image's thumbnail is the figure glyph (never the image), and no thread count shows. The server
@@ -430,9 +430,10 @@ on phones).
 
 ### 2.8 Blind review and the audit's reports
 
-The rule is the rulings' one: before a person has seen a study's conclusions, cosmos does not show them; one
-press shows them, and that press is recorded. Spec 17 owns the rule (`studies.has_seen`, `study_reveals`, the
-`Veil` component); this spec asks it and never decides it. Veiled until seen, for a member:
+The rule is the rulings' one (sixth round): a study's conclusions show to a member unless that member is
+reviewing it blind, from the moment they start blind review until they have answered every claim or pressed a
+reveal; that press is recorded. Spec 17 owns the rule (`studies.has_seen`, `study_blinds`, `study_reveals`, the
+`Veil` component); this spec asks it and never decides it. Veiled during blind review, for a member:
 
 - the study's write-up (the Write-up tab and every route to it);
 - every report view of the study's audit runs, the current one or an earlier one: Markdown, images and
@@ -452,7 +453,7 @@ How each door keeps it:
   `Page.seen` is false.
 - The veil's button is spec 17's: it calls `api.revealStudy(slug)` (recorded with `via: "chose"`), then
   `onShown`, and the view reloads. The link `Review them blind first` opens `/studies/{slug}/review`.
-- The server sends nothing veiled to a member who has not seen the study (§4.2, §4.3, §4.8): report reads
+- The server sends nothing veiled to a member reviewing the study blind (§4.2, §4.3, §4.8): report reads
   answer without the document, raw files and frame URLs answer spec 17's 409 `{detail: "shown after you see
   the study", reason: "veiled"}`, shelf items carry only kind, title and author.
 - The shelf's figure thumbnail never draws counted rates (§2.1), seen or not; the API sends none.
@@ -474,7 +475,7 @@ are not admins see the setting's state as text in the same place.
 | The Files tab's link to a `report` file, `target="_blank"` | `RunPage.tsx:271-276` | Links of kind `report`, `image` and `markdown` open their report view (same tab); other kinds keep the raw file link; a file with `veiled: true` (spec 17-H) has no link. Spec 18 owns the tab and uses `reportHref()`. |
 | The Files tab's table (path, kind badge, size) | `RunPage.tsx:254-290` | Kept (spec 18 restyles it); new kinds `image` and `markdown` show as badges. It is where the run shelf's `All {n}` lands. |
 | "Download files" in the overflow menu | `RunPage.tsx:683` | Unchanged. |
-| `GET /api/runs/{slug}/files/{path}` (raw file; `report` with `REPORT_CSP`; `eval` and `other` as attachments) | `src/cosmos/api/runs.py:551-583`, `:47-60` | Same URL; images and Markdown gain their media types and headers (§4.2); `report` gets `REPORT_CSP` while the project's scripts are on and the scripts-off CSP while they are off (§4.2); a `markdown`, `image` or `report` file of a study's audit run answers 409 to a member who has not seen the study (16-C, through spec 17's `veiled_file`; 17-H extends the same 409 to the audit run's other result files, §2.8). |
+| `GET /api/runs/{slug}/files/{path}` (raw file; `report` with `REPORT_CSP`; `eval` and `other` as attachments) | `src/cosmos/api/runs.py:551-583`, `:47-60` | Same URL; images and Markdown gain their media types and headers (§4.2); `report` gets `REPORT_CSP` while the project's scripts are on and the scripts-off CSP while they are off (§4.2); a `markdown`, `image` or `report` file of a study's audit run answers 409 to a member reviewing the study blind (16-C, through spec 17's `veiled_file`; 17-H extends the same 409 to the audit run's other result files, §2.8). |
 | `GET /api/shared/{token}/runs/{slug}/files/{path}` | `src/cosmos/api/shared.py:135-140`, SPEC.md:1745 | Unchanged, with the same CSP rule; shared report reads and frames are added beside it in their own routers (§4.3). |
 | Share dialog "Include files" | `web/src/components/ShareButton.tsx:21` | Kept; copy becomes `Include files: the run's reports, images and logs, and each sample's store values` (16-F). |
 | Which paths a share link's app opens (`inShareScope`) | `web/src/lib/share.ts:28-48` | A run link also opens `/runs/{slug}/reports/…` and `/pages/{id}`; the API decides what they reach (§7). |
@@ -600,7 +601,7 @@ direct file URL cannot run scripts the project turned off.
 **The veil on raw files.** The rule is spec 17's, one function: `studies.veiled_file(db, user_id, run, path)`
 is true for a file of one of a study's audit runs (the current one or an earlier one) that is not on spec 17's
 open list (`*.eval`, `manifest.json` and the brief, launches, proposed, ledger and decisions JSON), for a member
-who has not seen the study. Every `markdown`, `image` and `report` file of an audit run is off the open list. A
+reviewing the study blind. Every `markdown`, `image` and `report` file of an audit run is off the open list. A
 veiled file answers 409 `{detail: "shown after you see the study", reason: "veiled"}` (spec 17's shape). On the
 files endpoint 16-C adds that 409 for the `markdown`, `image` and `report` kinds, and spec 17's 17-H then
 extends the same check to every path `veiled_file` names; this spec's routes below (`?raw=1`, frame URLs,
@@ -672,14 +673,14 @@ change.
 | GET `/api/studies/{slug}/reports?limit=` | study viewers | `{items: [ReportItem], total}` (the study's shelf) |
 | GET `/api/runs/{slug}/reports/{path}` | run viewers | `ReportView` for one file of kind `markdown`, `image` or `report` |
 | GET `/api/runs/{slug}/reports/{path}?raw=1` | run viewers | the file itself, with the files endpoint's headers and veil (§4.2) |
-| GET `/api/studies/{slug}/writeup` | study viewers | `ReportDoc` of the current audit run's `writeup.md`; 404 `{detail: "this study has no write-up"}`; 409 `{detail: "shown after you see the study", reason: "veiled"}` for a member who has not seen the study |
+| GET `/api/studies/{slug}/writeup` | study viewers | `ReportDoc` of the current audit run's `writeup.md`; 404 `{detail: "this study has no write-up"}`; 409 `{detail: "shown after you see the study", reason: "veiled"}` for a member reviewing the study blind |
 | the five above under `/api/shared/{token}/…` | anyone holding the link | the same, read-only, for files the link reaches (§7) and with `include_files` |
 
 Status codes: 404 for anything the caller cannot open and for any path that is not a `markdown`, `image` or
 `report` file of the run (as every read in cosmos: an existing file of another kind is not told apart from a
 missing one). 422 for a `limit` out of range.
 
-**The veil in these reads** (§2.8). For a member who has not seen the study: a shelf item of one of the study's
+**The veil in these reads** (§2.8). For a member reviewing the study blind: a shelf item of one of the study's
 audit runs, or a page on the study, carries `kind`, `title`, `label` (the veiled label of §2.1), `run`, `path`, `page_id`,
 `url`, `author`, `created_at`, `updated_at` and `veiled: true`, and every other field null; a `ReportView` of
 such a file is `{kind, study, veiled: true}` with `study.seen` false and nothing else. Seen members, share links
@@ -796,7 +797,7 @@ block's `source` alone with spec 15's renderer and the spans it was given. No pa
 Pure Python in `src/cosmos/reports/`, fed by `reports/service.py` (the only part that touches the database or
 the blob store). Every pattern is a plain scan or a non-backtracking expression on bounded input; nothing runs
 code from the document. Number and quote checks, figure twins and `call`, `claim` and `post` references apply
-to a study's documents only (a `study:` key or a page on the study, §4.7), which are veiled until seen; any other
+to a study's documents only (a `study:` key or a page on the study, §4.7), which are veiled during blind review; any other
 document gets blocks, anchors and `run`, `sample` and `message` references.
 
 **Blocks** (`blocks.py`). The block grammar of spec 15 (§5.1 there): ATX headings, paragraphs, `-`/`*`/`+`
@@ -1041,8 +1042,8 @@ block threads through the functions below. Spec 15 §4.1's `block` row says the 
   open. It returns the study for a `study:` document or a page on a study (`comments.study_id` set, `run_id`
   null), and the run for a `run:` document or a page on a run (`comments.run_id` set). A page that was
   deleted: reads resolve, new comments are refused (422 `the page was deleted`). The veil is not the
-  resolver's: spec 15's `resolve_target(…, veil=True)` answers 404 when the caller has not seen
-  `Target.study`, which covers block targets on a study's documents. A study document's comments carry
+  resolver's: spec 15's `resolve_target(…, veil=True)` answers 404 while the caller reviews
+  `Target.study` blind, which covers block targets on a study's documents. A study document's comments carry
   `study_id` and no `run_id`, so they outlive the audit run they were written on (a newer audit upload, or the
   old run deleted).
 - **Labels.** `cosmos.reports.block_label(db, target_id) -> (thread_url, thread_label)`: the document's route
@@ -1076,7 +1077,7 @@ block threads through the functions below. Spec 15 §4.1's `block` row says the 
 | --- | --- | --- | --- |
 | POST `/api/pages` | uploader or admin of the project; an agent token of the project | `{study?: slug, run?: slug, title (1 to 200), body (1 to 100,000 characters)}` (exactly one of `study`, `run`) | 201 `Page`; 422 `this study already has 200 pages` (or `run`) |
 | GET `/api/pages/{id}` | viewers of the project | | `Page`; 410 `{detail: "page deleted", target}` for a deleted page |
-| PATCH `/api/pages/{id}` | its author (user or agent), or a project admin | `{title?, body?}` | `Page`; 409 `{detail: "shown after you see the study", reason: "veiled"}` for a page on a study the caller has not seen |
+| PATCH `/api/pages/{id}` | its author (user or agent), or a project admin | `{title?, body?}` | `Page`; 409 `{detail: "shown after you see the study", reason: "veiled"}` for a page on a study the caller reviews blind |
 | DELETE `/api/pages/{id}` | project admins | | 204 (soft delete) |
 | GET `/api/shared/{token}/pages/{id}` | anyone holding a link that reaches the page (§7), with `include_comments` | | `Page` |
 
@@ -1325,7 +1326,7 @@ which have daylight values.
   endpoint's CSP with the switch off has no `allow-scripts`; `/healthz.uploads`; a PNG with a key in a `zTXt`
   chunk refused at finish; a PNG with a zip after `IEND` refused; an experiment-run share link reading the
   write-up's image; pages create, edit by an admin, delete; a block comment and its re-attachment after a page
-  edit; the veil: a member who has not seen the study gets 409 for the write-up, the audit run's report files
+  edit; the veil: a member reviewing the study blind gets 409 for the write-up, the audit run's report files
   (raw and frame) and a page on the study, veiled shelf items with no counts, and the full shapes after
   `POST /api/studies/{slug}/reveal`.
 
@@ -1490,7 +1491,7 @@ Only items from the brief's list, with spec 19's names:
   unfurl); `StudyLink.seen` and `url` for audit files; shared reads: a whole-run link on an experiment run reads
   the write-up, its image (`?raw=1`) and `report.html`'s frame, but not the audit run's logs; a sample link is
   404 on all of them; without `include_files` 404; 404 for an existing non-report file.
-- `test_report_veil.py`: for a member who has not seen the study: the write-up 409 `{detail: "shown after you
+- `test_report_veil.py`: for a member reviewing the study blind: the write-up 409 `{detail: "shown after you
   see the study", reason: "veiled"}`; a report view of a file of the current or an earlier audit run `{kind, study,
   veiled: true}` and nothing else; `?raw=1`, the files endpoint (for the `markdown`, `image` and `report`
   kinds; 17-H tests the other paths), the frame mint and `/api/frames/` 409 with the same body; a frame token minted after a reveal works; study shelf items with only kind, title, label,
@@ -1502,8 +1503,8 @@ Only items from the brief's list, with spec 19's names:
   goes up by one per save.
 - `test_block_threads.py` (with spec 15's `test_threads.py` fixtures): a block comment through
   `POST /api/comments` sets `study_id` for a study document and `run_id` for a run document; `?doc=` listing
-  with `block`; re-attachment after an edit; orphan listing; unknown anchor 422; a member who has not seen the
-  study gets no block threads of it; a deleted page's threads readable, new ones refused.
+  with `block`; re-attachment after an edit; orphan listing; unknown anchor 422; a member reviewing the
+  study blind gets no block threads of it; a deleted page's threads readable, new ones refused.
 - `test_mcp_reports.py`: each tool with a user and an agent token; `get_writeup` pages by `offset` and `next`
   and never exceeds `MAX_RESULT_CHARS`; write tools need `cosmos:comment`.
 - `test_jobs.py::test_migration_matches_models` covers `0028` to `0030` (package `00-schema` runs it); the

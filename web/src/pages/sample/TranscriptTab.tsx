@@ -15,7 +15,7 @@ import { AddTag, TargetTags, useTags } from "../../components/Tags";
 import { useShortcuts } from "../../components/Shortcuts";
 import { ErrorBox } from "../../components/States";
 import { sharedComments } from "../../components/threads/store";
-import { Button, COLUMNS_QUERY, cx, EmptyState, FilterChip, Icon, Popover, Segmented, Sheet, Skeleton, useMediaQuery, usePhone, useToast, type SegmentedOption } from "../../components/ui";
+import { Button, ColumnHandle, COLUMNS_QUERY, cx, EmptyState, FilterChip, Icon, Popover, Segmented, Sheet, Skeleton, useMediaQuery, usePhone, useToast, type SegmentedOption } from "../../components/ui";
 import { useAsync, useMe, useReader, useShare } from "../../hooks";
 import { hasChannelPosts, isAudited, pickView, transcriptViews, type TranscriptView } from "../../lib/adapters";
 import { authorMarks, parseAuthor, rosterMarks, type AgentMark } from "../../lib/authors";
@@ -1029,7 +1029,8 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
       {blind.aside}
     </aside>
   ) : keepsRail ? (
-    <aside className="transcript-side sample-rail" aria-label="Notes and details">
+    <aside id="sample-rail-column" className="transcript-side sample-rail" aria-label="Notes and details">
+      <ColumnHandle kind="notes" controls="sample-rail-column" />
       {rail(false)}
     </aside>
   ) : null;
