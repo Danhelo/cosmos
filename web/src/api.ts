@@ -539,7 +539,7 @@ export interface Claim {
   people?: ClaimPeople;
   /** The caller's latest answer; `first` is their first answer's id (a change's `revision_of`). */
   mine: { id: number; judgement: ClaimJudgement; blind: boolean; first: number } | null;
-  /** The verdict, reasons, people and the recount's outcome are left out: not answered and not seen (spec 17). */
+  /** The verdict, reasons, people and the recount's outcome are left out: not answered while reviewing blind (spec 17). */
   veiled: boolean;
 }
 
@@ -874,7 +874,7 @@ export interface RunFile {
   path: string;
   kind: "eval" | "results" | "findings" | "report" | "manifest" | "other" | "image" | "markdown";
   size: number;
-  /** A result file of a study's audit run for a member who has not seen the study: listed, its content 409
+  /** A result file of a study's audit run for a member reviewing the study blind: listed, its content 409
    * (spec 17 §4.2). Absent reads as false. */
   veiled?: boolean;
 }
@@ -2435,12 +2435,13 @@ export const api = {
   askAgain: (id: number) => request<MentionState>("POST", `/api/mentions/${id}/again`),
   /** The caller's own asks in the project, newest first; with a context, only that context's. */
   asks: (query: AskQuery) => get<{ items: AskSummary[] }>("/api/asks", query),
-  /** 409 with `reason: "veiled"` for a study the caller has not seen. */
+  /** 409 with `reason: "veiled"` for a study the caller reviews blind. */
   createAsk: (body: AskCreate) => request<AskConversation>("POST", "/api/asks", body),
+  /** 409 with `reason: "veiled"` while it is held from its asker (its study reviewed blind). */
   ask: (id: number) => get<AskConversation>(`/api/asks/${id}`),
-  /** 409 while the agent's turn is open, and once moved. */
+  /** 409 while the agent's turn is open, once moved, and with `reason: "veiled"` while held. */
   askFollowUp: (id: number, body: string) => request<Comment>("POST", `/api/asks/${id}/messages`, { body }),
-  /** Into a thread of the ask's project; 409 while a mention is open or once moved. */
+  /** Into a thread of the ask's project; 409 while a mention is open, once moved, or with `reason: "veiled"` while held. */
   moveAsk: (id: number, target: ThreadRef) =>
     request<{ thread: { target_type: ThreadTargetType; target_id: string; url: string } }>("POST", `/api/asks/${id}/move`, target),
   deleteAsk: (id: number) => request<void>("DELETE", `/api/asks/${id}`),
@@ -2456,9 +2457,9 @@ export const api = {
   runReports: (slug: string, limit?: number) => reportReader(null).runReports(slug, limit),
   /** A study's shelf ("Made by this audit"): its current audit run's reports and the pages on the study. */
   studyReports: (slug: string, limit?: number) => reportReader(null).studyReports(slug, limit),
-  /** One `markdown`, `image` or `report` file of a run; `{kind, study, veiled: true}` while the study is not seen. */
+  /** One `markdown`, `image` or `report` file of a run; `{kind, study, veiled: true}` while the caller reviews its study blind. */
   runReport: (slug: string, path: string) => reportReader(null).runReport(slug, path),
-  /** The study's write-up; 404 without one, 409 `veiled` while the caller has not seen the study. */
+  /** The study's write-up; 404 without one, 409 `veiled` while the caller reviews the study blind. */
   studyWriteup: (slug: string) => reportReader(null).studyWriteup(slug),
   /** A frame URL for an HTML report (8 hours, never refreshed); 409 `veiled` as above. */
   frameUrl: (slug: string, path: string) => reportReader(null).frameUrl(slug, path),
@@ -2978,7 +2979,7 @@ export type ReportAuthor =
 
 export type ReportKind = "writeup" | "markdown" | "image" | "html" | "page";
 
-/** One item of a shelf. Veiled (a study the caller has not seen): kind, title, label, the links, author and
+/** One item of a shelf. Veiled (a study the caller reviews blind): kind, title, label, the links, author and
  * times only; every other field null. */
 export interface ReportItem {
   kind: ReportKind;

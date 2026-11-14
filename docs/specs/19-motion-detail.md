@@ -533,7 +533,7 @@ drawing.
 | Command palette, no result | new | Nothing found (text only, in the list) | none | 14 |
 | Reports shelf with nothing | new | the shelf does not render (spec 16) | none | 16 |
 | Study, Write-up tab without a write-up | new | none: the tab is labelled Reports and shows the shelf (spec 16); with no shelf either, there is no tab | none | 16, 17 |
-| Study's Threads and Ask tabs before seen | new | none: not an empty place; 17's `Veil` shows through 14's `hold`, and nothing of 15's mounts (RULINGS) | none | 17 |
+| Study's Threads and Ask tabs while reviewing blind | new | none: not an empty place; 17's `Veil` shows through 14's `hold`, and nothing of 15's mounts (RULINGS) | none | 17 |
 
 A Details tab with nothing in it is hidden, and Home with no study leaves the study card out (spec 14); neither
 is an empty place, so neither has a row.

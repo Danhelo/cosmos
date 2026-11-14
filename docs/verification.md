@@ -1264,8 +1264,9 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   format, not against recorded output of the real CLIs (see "Real agent CLIs" above).
 
 - Study review (v2, spec 17): a study's conclusions show to a member unless they are reviewing it blind
-  (RULINGS sixth round); `blind` on an answer means "was reviewing the study blind and had not seen it before
-  this answer", not "saw nothing". While reviewing blind, without recording a reveal, a member can read the raw
+  (RULINGS sixth round); `blind` on an answer means "was reviewing the study blind when this answer arrived",
+  not "saw nothing": a member can read the conclusions, then start blind review, and their answers are then
+  stored as blind (reviewer accuracy counts them). While reviewing blind, without recording a reveal, a member can read the raw
   record: the raw counts of a count
   claim (and whether a claim shows dots or citations, which says whether cosmos could count it), the Brief,
   Search, Ledger and Transcript tabs, the audit run's own page (but its Findings block) and file names, its

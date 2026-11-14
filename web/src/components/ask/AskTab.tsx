@@ -14,7 +14,7 @@ import { askDestination, Composer, type ComposerDestination } from "../threads/C
 import { setDraft } from "../threads/store";
 import { Button, ButtonLink, Callout, EmptyState, Icon, Menu, Popover, Skeleton, useConfirm, useToast, type MenuEntry } from "../ui";
 import { AgentPicker, type AskAgent } from "./AgentPicker";
-import { askHighlight, contextKey, earlierAsks, earlierLabel, linkedAsk, loadedFor, moveChoices, openingAsk, rememberAsk, rememberedAsk, sentHere, type Shown } from "./ask";
+import { askHighlight, contextKey, earlierAsks, earlierLabel, heldAsk, linkedAsk, loadedFor, moveChoices, openingAsk, rememberAsk, rememberedAsk, sentHere, type Shown } from "./ask";
 import { MoveDialog } from "./MoveDialog";
 
 const WAIT = "Wait for the answer, or stop it";
@@ -124,8 +124,11 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
   const id = shown ? shown.ask : null;
   const convo = useAsync(() => (id !== null ? api.ask(id) : Promise.resolve(null)), [id]);
   const data = convo.data && id !== null && convo.data.ask.id === id ? convo.data : undefined;
-  useLiveStream(id !== null ? { ask: id } : null);
-  useStream(id !== null ? `ask:${id}` : null, convo.reload, 300);
+  // a conversation held while its asker reviews its study blind: no conversation shown, and its stream not heard
+  const held = heldAsk(convo.error);
+  const heard = held ? null : id;
+  useLiveStream(heard !== null ? { ask: heard } : null);
+  useStream(heard !== null ? `ask:${heard}` : null, convo.reload, 300);
 
   // a conversation that is gone (deleted elsewhere, or a link to someone else's): the empty tab
   const gone = convo.error instanceof ApiError && convo.error.status === 404;
@@ -224,7 +227,7 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
       </div>
     );
 
-  if (shown === null) {
+  if (shown === null || held) {
     return (
       <div className="ask-tab">
         {freshAgent ? head(freshAgent) : null}

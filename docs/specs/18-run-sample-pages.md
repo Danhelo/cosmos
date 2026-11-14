@@ -1927,7 +1927,8 @@ Each with its reason. Every open question of the first draft is settled by `rede
 - **17 (owner of the veil, claims, blind review):** the blind frame (2.2) used by judge audit items and 17's run
   frame (17 places the aside above the transcript under 1100 px); the study door reads `seen` from the study
   list and links to `/studies/:slug/review`; the Findings block of a study's audit run shows 17's `Veil`
-  (`label="Shows the auditor's conclusions"`, `button="Show the findings"`, `blindLink`) until seen; the
+  (`label="Shows the auditor's conclusions"`, `button="Show the findings"`, `blindLink`) only while the member
+  reviews the study blind; the
   Files tab reads `files[].veiled` (17-H) and gives a veiled file no link; `Audit this judge` stays on the
   Results tab and in the palette; the audit run's page and file names are not veiled, its shelf, report
   views and Findings block are (16 and 17). The server side of the Findings veil (`run_detail` sending no

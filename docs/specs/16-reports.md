@@ -1590,9 +1590,10 @@ start any time after PR #37 merges: it only writes files in ma-auto-evals.
     drawn), so a figure drawn before the last epochs finished shows as different.
 13. A study's write-up, shelf, claims, name and brief all come from the newest ready audit run.
 14. Every door to an audit's reports goes through spec 17's veil, and the shelf never draws counted rates (the
-    board's rate thumbnails become a fixed glyph): principle 4 holds on Home too. Following the rulings, the
-    write-up itself is veiled until seen, the server sends nothing veiled (409 or `veiled: true`), shelf items
-    show kind, title and author only until then, and pages on a study are veiled like the write-up. Share links
+    board's rate thumbnails become a fixed glyph): principle 4 holds on Home too. Following the rulings (sixth
+    round), the write-up shows by default and is veiled only while the member reviews the study blind; the
+    server then sends nothing veiled (409 or `veiled: true`), shelf items show kind, title and author only, and
+    pages on a study are veiled like the write-up. Share links
     and agents are not veiled.
 15. The shelf sits in the rail on wide screens, as the board shows; the board's reading notice in the rail is
     replaced by the veil, which comes before the write-up rather than beside it.

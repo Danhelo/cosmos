@@ -66,7 +66,7 @@ function auditFiles(): RunFile[] {
 /** The audit run's raw record (spec 17 §4.1 `veiled_file`): open whether or not the study is seen. */
 const OPEN_FILES = new Set(["manifest.json", "study/brief.json", "study/launches.json", "study/proposed.json", "study/ledger.json", "study/decisions.json"]);
 
-/** Whether a file of a study run is veiled for the mock viewer: a result file of the audit run, not seen yet. */
+/** Whether a file of a study run is veiled for the mock viewer: a result file of the audit run, while reviewing blind. */
 export function veiledFile(slug: string, path: string): boolean {
   return slug === AUDIT_RUN && !hasSeen() && !path.endsWith(".eval") && !OPEN_FILES.has(path);
 }
@@ -101,7 +101,7 @@ export function studyRunDetail(slug: string): RunDetail | undefined {
     samples: audit ? [auditSample().summary] : experimentSamples(slug).map((s) => s.summary),
     error: null,
     warnings: [],
-    // the audit run's finding (spec 18 §6.4); left out until seen, as `run_detail` does
+    // the audit run's finding (spec 18 §6.4); left out while reviewing blind, as `run_detail` does
     findings: audit && hasSeen() ? [AUDIT_FINDING] : [],
   };
 }

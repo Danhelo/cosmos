@@ -166,7 +166,7 @@ function MetaBody({ run, tags, onManifest }: { run: RunDetail; tags: ReactNode |
 
 export interface RunDetailsInput {
   run: RunDetail;
-  /** The Findings section's veil (spec 17's `Veil`) while the viewer has not seen the run's study; `wait` leaves
+  /** The Findings section's veil (spec 17's `Veil`) while the viewer reviews the run's study blind; `wait` leaves
    * the section out while that is unknown. */
   findings: "open" | "wait" | ReactNode;
   /** The Health rules page (members); null on a share link. */

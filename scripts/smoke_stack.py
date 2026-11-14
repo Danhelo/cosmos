@@ -3197,6 +3197,38 @@ def check_threads(
     smoke.status(viewer.delete(f"/api/asks/{other_ask}"), 204, "DELETE /api/asks/{id}")
     smoke.status(viewer.get(f"/api/asks/{other_ask}"), 404, "a deleted ask is gone")
 
+    # --- an ask about a study, asked while it shows, is held once its asker starts blind review (spec 15 §4.12)
+    study = next(
+        (
+            s
+            for s in viewer.get(f"{base}/studies").json().get("items", [])
+            if s["name"] == "mfa-fixture-audit"
+        ),
+        None,
+    )
+    if smoke.check(study is not None, "the l2-audit study for the held ask"):
+        slug = study["slug"]
+        blind = smoke.login(f"e2e-held-{tag}", "viewer", first)
+        on_study = {"context_type": "study", "context_id": slug, "context_url": f"/studies/{slug}"}
+        r = blind.post("/api/asks", json=ask_body | on_study)
+        smoke.status(r, 201, "an ask about a study that shows")
+        held = (r.json().get("ask") or {}).get("id", 0)
+        # stopped first: a move waits for an open mention before it asks the veil
+        asked = ((r.json().get("comments") or [{}])[0].get("mention_states") or [{}])[0].get("id", 0)
+        smoke.status(blind.post(f"/api/mentions/{asked}/stop"), 200, "its asker stops the agent")
+        smoke.status(blind.post(f"/api/studies/{slug}/blind"), 200, "its asker starts blind review")
+        veiled = {"detail": "shown after you see the study", "reason": "veiled"}
+        r = blind.get(f"/api/asks/{held}")
+        smoke.check(r.status_code == 409 and r.json() == veiled, "a held ask is 409 veiled", r.text[:200])
+        r = blind.post(f"/api/asks/{held}/move", json={"target_type": "study", "target_id": slug})
+        smoke.check(
+            r.status_code == 409 and r.json() == veiled, "moving a held ask is 409 veiled", r.text[:200]
+        )
+        listed = blind.get("/api/asks", params={"project": first}).json().get("items", [])
+        smoke.check(all(a["id"] != held for a in listed), "a held ask is left out of the list", listed)
+        smoke.status(blind.get(f"/api/live/ask/{held}"), 404, "a held ask's stream")
+        smoke.status(blind.delete(f"/api/asks/{held}"), 204, "a held ask can be deleted")
+
     # --- the live stream, read as a client reads it: a page at a time from the start, each after the last
     # event seen, until this section's own comment shows (on a used stack the run's stream holds more than one
     # page of 200), or the stream ends

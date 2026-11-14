@@ -251,9 +251,9 @@ async function veil(page, T, cfg, fail, writeups) {
   }
   await open(page, T, blindUrl(T, `/p/${T.project}`), ".reports-shelf");
   const shelf = page.locator(".reports-shelf-cards", { has: page.locator(".reports-shelf-heading", { hasText: /^Made by this audit$/ }) }).first();
-  const items = await shelfLabels(shelf, "Home before seen", fail);
-  if (items.some(({ label }) => label.startsWith("by the auditor · ") && !/· (text|figure|image)$/.test(label))) fail("Home's shelf counts figures or tables before seen");
-  if (await shelf.locator("img").count()) fail("Home's shelf shows an image before seen");
+  const items = await shelfLabels(shelf, "Home while reviewing blind", fail);
+  if (items.some(({ label }) => label.startsWith("by the auditor · ") && !/· (text|figure|image)$/.test(label))) fail("Home's shelf counts figures or tables while reviewing blind");
+  if (await shelf.locator("img").count()) fail("Home's shelf shows an image while reviewing blind");
   const door = page.getByRole("link", { name: "Read the write-up", exact: true }).first();
   if (!(await door.count())) fail("Home has no `Read the write-up`");
   else {
@@ -266,7 +266,7 @@ async function veil(page, T, cfg, fail, writeups) {
   await veiled(page, "Show the write-up", "the write-up's run route", fail);
   await page.goto(`${T.base}${blindUrl(T, `/runs/${T.audit}/reports/report.html`)}`);
   await veiled(page, "Show the report", "the audit's report.html", fail);
-  if (await page.locator("iframe").count()) fail("the audit's report.html frames the page before seen");
+  if (await page.locator("iframe").count()) fail("the audit's report.html frames the page while reviewing blind");
 
   await page.goto(`${T.base}${blindUrl(T, `/studies/${T.study}?tab=writeup`)}`);
   await veiled(page, "Show the write-up", "the Write-up tab", fail);
@@ -283,7 +283,7 @@ async function veiled(page, button, what, fail) {
   } catch (err) {
     fail(`${what}: no veil with \`${button}\` (${err.message.split("\n")[0]})`);
   }
-  if (await page.locator("article.writeup .writeup-row").count()) fail(`${what}: the write-up renders before seen`);
+  if (await page.locator("article.writeup .writeup-row").count()) fail(`${what}: the write-up renders while reviewing blind`);
 }
 
 async function imageView(page, T, cfg, fail) {

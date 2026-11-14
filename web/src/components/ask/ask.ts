@@ -37,6 +37,15 @@ export function sentHere(pending: { send: boolean; key: string }, key: string): 
   return pending.send && pending.key === key;
 }
 
+/** Whether a load failed because the conversation is held from its asker (spec 15 §4.12): it is about a study they
+ * are reviewing blind, which can start after the question. The tab then shows no conversation, and keeps it for
+ * when blind review closes. */
+export function heldAsk(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { status, body } = error as { status?: unknown; body?: unknown };
+  return status === 409 && typeof body === "object" && body !== null && (body as { reason?: unknown }).reason === "veiled";
+}
+
 /** What the tab shows for a context: `null` is no conversation (the empty state). */
 export type Shown = { ask: number } | null;
 
