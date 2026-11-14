@@ -17,7 +17,8 @@
 // keyboard and the palette's `Print` each call window.print once (stubbed), the ⋯ button has the focus again, every
 // image has loaded, and an A4 PDF of each document is over 10 KB, ends on a page with text (when poppler's
 // pdfinfo and pdftotext are installed; else the paper's last text ends within its last page) and is saved as
-// print-<config>-<label>.pdf; the frame view and share links offer no Print. Exits 1 on any problem.
+// print-<config>-<label>.pdf; the frame view and share links offer no Print. On the mock the write-up veiled for
+// blind review prints the veil and its label without its buttons, error or note. Exits 1 on any problem.
 "use strict";
 
 const { execFileSync } = require("node:child_process");
@@ -41,6 +42,7 @@ const MOCK = {
   image: "screenshots/grid.png",
   runPage: 32,
   sharedRun: "/s/css_demo0003_0123456789abcdefghijklmnopqrstuv",
+  blind: true, // ?mock_blind=1 veils the study's write-up
 };
 
 /** The documents to print: [label, url, ready selector, offers Print, shared]. */
@@ -251,6 +253,21 @@ async function pdf(page, cfg, out, label, fail) {
   }
 }
 
+/** On the mock, the write-up veiled for blind review (`?mock_blind=1`) on paper: the veil and its label, without its
+ * buttons, its error or its note. */
+async function veilOnPaper(page, T, fail) {
+  await open(page, T, `/studies/${T.study}?tab=writeup&mock_blind=1`, ".study-veil");
+  await page.emulateMedia({ media: "print" });
+  const r = await page.evaluate(() => {
+    const rendered = (sel) => [...document.querySelectorAll(sel)].some((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden");
+    return Object.fromEntries([".study-veil", ".study-veil-label", ".study-veil-actions", ".study-veil-error", ".study-veil-note"].map((sel) => [sel, rendered(sel)]));
+  });
+  const gone = [".study-veil", ".study-veil-label"].filter((sel) => !r[sel]);
+  const kept = [".study-veil-actions", ".study-veil-error", ".study-veil-note"].filter((sel) => r[sel]);
+  if (gone.length) fail(`the veiled write-up on paper: ${gone.join(", ")} not printed`);
+  if (kept.length) fail(`the veiled write-up on paper shows ${kept.join(", ")}`);
+}
+
 /** Every document of `T` on paper in `cfg`; returns the problems. */
 async function runConfig(browser, T, cfg, out, contextOptions = {}) {
   const { name, ...options } = cfg;
@@ -274,6 +291,11 @@ async function runConfig(browser, T, cfg, out, contextOptions = {}) {
         fail(`${what}: ${err.message.split("\n")[0]}`);
         await page.screenshot({ path: path.join(out, `print-failure-${what}-${name}.png`) }).catch(() => {});
       }
+    }
+    if (T.blind) {
+      label = "veil";
+      const fail = (msg) => problems.push(`print.cjs@${name}: ${msg}`);
+      await veilOnPaper(page, T, fail).catch((err) => fail(`the veiled write-up: ${err.message.split("\n")[0]}`));
     }
   } finally {
     await context.close();

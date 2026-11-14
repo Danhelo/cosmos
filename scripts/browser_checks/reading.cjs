@@ -660,6 +660,12 @@ async function notesHandle(page, cfg, { base, ids, problems }) {
     const label = await shared.locator(H).getAttribute("aria-label");
     const w0 = await width(".sample-rail");
     if (label !== "Notes and details width" || w0 !== 320) problems.push(`reading@${name}: the shared notes rail's handle is ${JSON.stringify(label)} on a rail ${w0} wide, not \`Notes and details width\` on 320`);
+    // the handle's line sits in the middle of the gap between the transcript and the rail, not on the text
+    const gap = await shared.evaluate((sel) => {
+      const h = document.querySelector(sel).getBoundingClientRect();
+      return { line: h.left + h.width / 2, from: document.querySelector(".transcript-main").getBoundingClientRect().right, to: document.querySelector(".sample-rail").getBoundingClientRect().left };
+    }, H);
+    if (Math.abs(gap.line - (gap.from + gap.to) / 2) > 1) problems.push(`reading@${name}: the shared notes rail's handle line is at ${Math.round(gap.line)}, not in the middle of the gap ${Math.round(gap.from)}..${Math.round(gap.to)}`);
     const b = await shared.locator(H).boundingBox();
     await shared.mouse.move(b.x + b.width / 2, b.y + 200);
     await shared.mouse.down();

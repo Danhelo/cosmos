@@ -690,6 +690,8 @@ async function messagePeeks(page, cfg, ctx) {
     await p.waitForSelector(".peek .peek-loading", { timeout: 15000 });
     const loading = await messageCard(p);
     if (loading.count !== 1 || !loading.message || loading.role !== "tooltip" || loading.focusable) throw new Error(`a message citation's hover shows ${loading.count} card(s), ${loading.message ? "" : "no .peek-message, "}role ${loading.role}, ${loading.focusable} focusable`);
+    const shapes = await p.evaluate(() => [getComputedStyle(document.querySelector(".peek")).backgroundColor, ...[...document.querySelectorAll(".peek .peek-loading .skeleton")].map((e) => getComputedStyle(e).backgroundColor)]);
+    if (shapes.length < 2 || shapes.slice(1).some((c) => c === shapes[0] || c === "rgba(0, 0, 0, 0)")) throw new Error(`the loading message card's shapes are ${JSON.stringify(shapes.slice(1))} on a card of ${shapes[0]}: not drawn`);
     await landed(p);
     const text = await messageCard(p);
     // one width; as tall as the head and the text, at most six lines (#msg-9 is two)
