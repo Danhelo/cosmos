@@ -484,6 +484,782 @@ async function sharedStudy(page, T, fail, make, revoke) {
   }
 }
 
+// ------------------------------------------------------------------ the comforts (RULINGS, seventh round)
+// The reports rail's width (spec 16 §2.2), the evidence peek (§2.3), reading mode and the outline, on the mock's
+// own documents: their headings, numbers and chips are the mock's, so these steps run on the mock build only.
+
+const WIDE_SIDEBAR = JSON.stringify({ reading: "wide", other: "wide" });
+const RAIL_HANDLE = ".writeup-rail > .column-handle";
+const TRIGGERS = "a.num-link, a.cite-chip";
+const writeupUrl = (T) => `/studies/${T.study}?tab=writeup`;
+
+/** Runs `fn(page)` in a context of its own: the configuration's theme at `width` × `height`, `init(arg)` before
+ * every page; a page error fails the step. */
+async function aside(page, cfg, fail, { width, height, init, arg, ...options }, fn) {
+  const { name, viewport, ...base } = cfg;
+  const context = await checkContext(page.context().browser(), { ...base, viewport: { width: width ?? viewport.width, height: height ?? viewport.height }, ...options });
+  try {
+    if (init) await context.addInitScript(init, arg);
+    const p = await context.newPage();
+    p.on("pageerror", (err) => fail(`page error: ${err.message}`));
+    return await fn(p);
+  } finally {
+    await context.close();
+  }
+}
+
+const storeInit = (pairs) => {
+  try {
+    for (const [k, v] of Object.entries(pairs)) localStorage.setItem(k, v);
+  } catch (e) {
+    // no storage here
+  }
+};
+
+const widthOf = (p, sel) => p.evaluate((s) => {
+  const el = document.querySelector(s);
+  return el ? Math.round(el.getBoundingClientRect().width) : null;
+}, sel);
+
+const handleOf = (p, sel) => p.evaluate((s) => {
+  const h = document.querySelector(s);
+  if (!h) return null;
+  const n = (k) => Number(h.getAttribute(k));
+  return { role: h.getAttribute("role"), label: h.getAttribute("aria-label"), now: n("aria-valuenow"), min: n("aria-valuemin"), max: n("aria-valuemax"), shown: getComputedStyle(h).display !== "none" && h.getBoundingClientRect().width > 0 };
+}, sel);
+
+const handleShown = (p) => p.evaluate(() => [...document.querySelectorAll(".column-handle")].some((h) => getComputedStyle(h).display !== "none" && h.getBoundingClientRect().width > 0));
+
+/** A pointer drag of `dx` px on the handle `sel`, in steps; the pointer is let go over `y` (default its middle). */
+async function dragHandle(p, sel, dx, y) {
+  const b = await p.locator(sel).boundingBox();
+  const x = b.x + b.width / 2;
+  const at = y ?? b.y + Math.min(b.height / 2, 300);
+  await p.mouse.move(x, at);
+  await p.mouse.down();
+  await p.mouse.move(x + dx, at, { steps: 12 });
+  await p.mouse.up();
+}
+
+/** At 1280 and 1440 with the wide sidebar, the Write-up tab's reports rail: 340 by default with each margin note
+ * beside its block, a drag, the keys' limits, and the report view's rail across its frame. */
+async function railWidth(page, T, cfg, fail) {
+  for (const width of [1280, 1440]) {
+    await aside(page, cfg, fail, { width, init: storeInit, arg: { "cosmos.sidebar": WIDE_SIDEBAR } }, async (p) => {
+      const at = `the Write-up tab at ${width}`;
+      await open(p, T, writeupUrl(T), RAIL_HANDLE);
+      const h = await handleOf(p, RAIL_HANDLE);
+      const rail = await widthOf(p, ".writeup-rail");
+      if (h.role !== "separator" || h.label !== "Reports width") fail(`${at}: the rail's handle is ${h.role} ${JSON.stringify(h.label)}, not the separator \`Reports width\``);
+      if (rail !== 340 || h.now !== 340) fail(`${at}: the reports rail opens ${rail} wide (valuenow ${h.now}), not 340`);
+      const beside = await p.evaluate(() => {
+        const row = document.querySelector(".writeup-row.has-notes");
+        const m = row?.querySelector(".writeup-margin")?.getBoundingClientRect();
+        const b = row?.querySelector(".writeup-block")?.getBoundingClientRect();
+        return m && b ? { top: Math.abs(m.top - b.top), gap: m.left - b.right } : null;
+      });
+      if (!beside || beside.top > 2 || beside.gap <= 0) fail(`${at}: the first margin note is not beside its block (${JSON.stringify(beside)})`);
+      await dragHandle(p, RAIL_HANDLE, -100);
+      if ((await widthOf(p, ".writeup-rail")) !== 440) fail(`${at}: a 100px drag to the left leaves the rail ${await widthOf(p, ".writeup-rail")} wide, not 440`);
+      const after = await p.evaluate(() => ({ resizing: document.documentElement.hasAttribute("data-resizing"), selected: getSelection().toString() }));
+      if (after.resizing || after.selected) fail(`${at}: after the drag :root keeps data-resizing (${after.resizing}) or text is selected (${JSON.stringify(after.selected.slice(0, 30))})`);
+      await p.locator(RAIL_HANDLE).focus();
+      await p.keyboard.press("End");
+      const end = await handleOf(p, RAIL_HANDLE);
+      const main = await widthOf(p, ".writeup-main");
+      const want = width === 1280 ? 510 : 560;
+      if (end.max !== want || (await widthOf(p, ".writeup-rail")) !== want || main < 480) fail(`${at}: End gives the rail ${await widthOf(p, ".writeup-rail")} (valuemax ${end.max}, want ${want}) and the article ${main} (at least 480)`);
+      await p.keyboard.press("Enter");
+      if ((await widthOf(p, ".writeup-rail")) !== 340) fail(`${at}: Enter does not put the rail back to 340`);
+    });
+  }
+
+  // the report view: a drag from the rail across the frame resizes to the end, and both homes share one width
+  await aside(page, cfg, fail, { init: storeInit, arg: { "cosmos.sidebar": WIDE_SIDEBAR } }, async (p) => {
+    await open(p, T, `/runs/${T.run}/reports/report.html`, ".report-rail > .column-handle");
+    const F = ".report-rail > .column-handle";
+    const h = await handleOf(p, F);
+    const before = await widthOf(p, ".report-rail");
+    const hb = await p.locator(F).boundingBox();
+    const fb = await p.locator("iframe.report-frame").boundingBox();
+    const dx = -(h.max - before + 40);
+    await p.mouse.move(hb.x + hb.width / 2, hb.y + 300);
+    await p.mouse.down();
+    await p.mouse.move(hb.x + hb.width / 2 + dx, hb.y + 300, { steps: 16 });
+    const over = hb.x + dx > fb.x && hb.x + dx < fb.x + fb.width;
+    await p.mouse.up();
+    const got = await widthOf(p, ".report-rail");
+    if (!over || got !== h.max) fail(`the report view: a drag across the frame${over ? "" : " (the pointer missed the frame)"} leaves the rail ${got}, not its widest ${h.max}`);
+    const after = await p.evaluate(() => ({ resizing: document.documentElement.hasAttribute("data-resizing"), selected: getSelection().toString() }));
+    if (after.resizing || after.selected) fail("the report view: after the drag :root keeps data-resizing or text is selected");
+    await open(p, T, writeupUrl(T), RAIL_HANDLE);
+    const shared = await widthOf(p, ".writeup-rail");
+    if (shared !== Math.min(got, (await handleOf(p, RAIL_HANDLE)).max)) fail(`the Write-up tab's rail is ${shared} after the report view's was set to ${got}: the two homes do not share one width`);
+    await p.locator(RAIL_HANDLE).focus();
+    await p.keyboard.press("Enter");
+  });
+
+  // at 1000 no handle; at 1100 a stored width leaves the Write-up tab at --w-reading
+  for (const width of [1000, 1100]) {
+    await aside(page, cfg, fail, { width, init: storeInit, arg: { "cosmos.column.reports": "520" } }, async (p) => {
+      await open(p, T, writeupUrl(T), ".writeup-row");
+      if (await handleShown(p)) fail(`the Write-up tab at ${width} shows a column handle`);
+      const panel = await widthOf(p, ".study-panel-writeup");
+      if (panel === null || panel > 960) fail(`the Write-up tab at ${width} with a stored rail width is ${panel} wide, more than 960`);
+    });
+  }
+
+  // the panel stored open: no rail while the write-up loads, and the outline folds above the text
+  await aside(page, cfg, fail, { init: storeInit, arg: { "cosmos.panel.study": "open" } }, async (p) => {
+    let drawn = false;
+    await p.exposeFunction("__railDrawn", () => (drawn = true));
+    await p.addInitScript(() => {
+      new MutationObserver(() => document.querySelector(".report-rail") && window.__railDrawn?.()).observe(document, { childList: true, subtree: true });
+    });
+    await open(p, T, writeupUrl(T), ".writeup-row");
+    if (!(await p.locator("aside.side-panel").count())) fail("the Write-up tab with the panel stored open shows no side panel");
+    if (drawn) fail("the Write-up tab draws its rail while the side panel is open");
+    if (await p.locator(".report-rail .doc-outline").count()) fail("with the side panel open the rail's outline is drawn");
+    if (!(await p.locator(".doc-outline-fold").count())) fail("with the side panel open the outline's fold does not show");
+  });
+
+  // the report view's rail: its body holds still above 1100px, the handle runs the height of the window
+  await aside(page, cfg, fail, { init: storeInit, arg: { "cosmos.sidebar": WIDE_SIDEBAR } }, async (p) => {
+    await open(p, T, `/runs/${T.run}/reports/notes.md`, ".report-rail > .column-handle");
+    await p.evaluate(() => window.scrollTo(0, 900));
+    await p.waitForFunction(() => window.scrollY > 0, null, { timeout: WAIT });
+    const r = await p.evaluate(() => {
+      const rail = document.querySelector(".report-rail").getBoundingClientRect();
+      const h = document.querySelector(".report-rail > .column-handle").getBoundingClientRect();
+      const body = document.querySelector(".report-rail-body");
+      return { y: scrollY, top: h.top, bottom: h.bottom, left: h.left, railLeft: rail.left, hw: h.width, vh: innerHeight, bodyTop: Math.round(body.getBoundingClientRect().top), first: body.firstElementChild?.matches("nav.doc-outline") && !!body.querySelector(":scope > nav.doc-outline ~ .reports-shelf") };
+    });
+    if (r.top > 0 || r.bottom < r.vh || Math.abs(r.left + r.hw / 2 - r.railLeft) > r.hw) fail(`notes.md scrolled ${r.y}px: the rail's handle spans ${Math.round(r.top)}..${Math.round(r.bottom)} at ${Math.round(r.left)}, not the window's height at the rail's edge ${Math.round(r.railLeft)}`);
+    if (r.bodyTop !== 16) fail(`notes.md scrolled ${r.y}px: the rail's body is at ${r.bodyTop}px, not held at 16px`);
+    if (!r.first) fail("notes.md: the rail's body does not hold the outline first, before the shelf");
+  });
+  await aside(page, cfg, fail, { width: 1100 }, async (p) => {
+    await open(p, T, `/runs/${T.run}/reports/notes.md`, ".report-rail-body");
+    const s = await p.evaluate(() => {
+      const cs = getComputedStyle(document.querySelector(".report-rail-body"));
+      return `${cs.position} ${cs.maxHeight}`;
+    });
+    if (s !== "static none") fail(`notes.md at 1100: the rail's body is ${s}, not static with no max-height`);
+  });
+}
+
+/** Records, in the page, when the pointer entered a trigger and when each card appeared (performance.now). */
+const PEEK_WATCH = () => {
+  window.__entered = null;
+  window.__cards = [];
+  addEventListener("pointerover", (e) => {
+    if (e.target instanceof Element && e.target.closest("a.num-link, a.cite-chip")) window.__entered = e.timeStamp;
+  }, true);
+  let last = null;
+  new MutationObserver(() => {
+    const card = document.querySelector(".peek");
+    if (card && card !== last) window.__cards.push(performance.now());
+    last = card;
+  }).observe(document, { childList: true, subtree: true });
+};
+
+async function hoverCentre(p, loc) {
+  const b = await loc.boundingBox();
+  await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+}
+
+const peekCount = (p) => p.locator(".peek").count();
+const peekGone = (p) => p.waitForFunction(() => !document.querySelector(".peek"), null, { timeout: WAIT });
+const peekShown = (p) => p.waitForSelector(".peek", { timeout: WAIT });
+
+/** The card now: its id, role, label, text, what in it takes focus, its box, and the trigger it describes. */
+const cardNow = (p) => p.evaluate(() => {
+  const cards = document.querySelectorAll(".peek");
+  const c = cards[0];
+  if (!c) return { count: 0 };
+  const owner = document.querySelector(`[aria-describedby="${CSS.escape(c.id)}"]`);
+  const r = c.getBoundingClientRect();
+  return { count: cards.length, id: c.id, role: c.getAttribute("role"), label: c.getAttribute("aria-label"), text: c.textContent, focusable: c.querySelectorAll("a, button, input, select, textarea, [tabindex]").length, owner: owner?.getAttribute("href") ?? null, title: owner ? owner.getAttribute("title") : "none", box: { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, vw: document.documentElement.clientWidth, vh: innerHeight };
+});
+
+/** Tabs from the top of the write-up's article until a trigger matching `sel` has the focus. */
+async function tabTo(p, sel) {
+  for (let i = 0; i < 300; i += 1) {
+    if (await p.evaluate((s) => document.activeElement?.matches(s) ?? false, sel)) return true;
+    await p.keyboard.press("Tab");
+  }
+  return false;
+}
+
+/** At 1280: the evidence peek on the write-up's numbers and chips, by pointer and by keyboard. */
+async function peeks(page, T, cfg, fail) {
+  await aside(page, cfg, fail, { init: PEEK_WATCH }, async (p) => {
+    await open(p, T, writeupUrl(T), ".writeup a.num-link");
+    const nums = p.locator(".writeup a.num-link");
+    await nums.first().scrollIntoViewIfNeeded();
+    await p.mouse.move(1, 1);
+
+    // hover intent: nothing before the 400ms, then one card that describes its number and holds no control
+    await hoverCentre(p, nums.first());
+    await peekShown(p);
+    const after = await p.evaluate(() => window.__cards.at(-1) - window.__entered);
+    if (after < 390) fail(`the write-up: a number's card shows ${Math.round(after)}ms after the pointer came, before the hover intent's 400ms`);
+    let c = await cardNow(p);
+    if (c.count !== 1 || c.role !== "tooltip" || c.label !== null) fail(`the write-up: a number's hover shows ${c.count} card(s), role ${c.role}, aria-label ${c.label}`);
+    if (c.owner !== (await nums.first().getAttribute("href"))) fail("the write-up: the hovered number's aria-describedby does not name its card");
+    if (!/Logs: /.test(c.text) || c.focusable) fail(`the write-up: a number's card ${c.focusable ? "holds a control" : "has no `Logs: ` line"}`);
+    if (c.title !== null) fail("the write-up: a number with a card keeps a title");
+
+    // the warm second open: the next number shows its card at once, one card at a time
+    await hoverCentre(p, nums.nth(1));
+    await p.waitForFunction((href) => document.querySelectorAll(".peek").length === 1 && document.querySelector(`[aria-describedby="${CSS.escape(document.querySelector(".peek").id)}"]`)?.getAttribute("href") === href, await nums.nth(1).getAttribute("href"), { timeout: WAIT });
+    const warm = await p.evaluate(() => window.__cards.at(-1) - window.__entered);
+    if (warm >= 390) fail(`the write-up: the next number's card waits ${Math.round(warm)}ms, not opened at once`);
+    if ((await peekCount(p)) !== 1) fail("the write-up: two cards show at once");
+
+    // the pointer crosses into the card and it stays; leaving the card closes it
+    c = await cardNow(p);
+    const tb = await nums.nth(1).boundingBox();
+    await p.mouse.move(tb.x + tb.width / 2, tb.y + tb.height - 1);
+    await p.mouse.move(c.box.left + Math.min(40, (c.box.right - c.box.left) / 2), (c.box.top + c.box.bottom) / 2, { steps: 8 });
+    await p.waitForTimeout(400); // the card must still be there after its close grace has long passed
+    if ((await peekCount(p)) !== 1) fail("the write-up: the card closes while the pointer is on it");
+    await p.mouse.move(1, 1);
+    await peekGone(p).catch(() => fail("the write-up: leaving the card does not close it"));
+
+    // a wheel scroll closes a hovered card
+    const chip = p.locator(".writeup a.cite-chip").first();
+    await chip.scrollIntoViewIfNeeded();
+    await hoverCentre(p, chip);
+    await peekShown(p);
+    await p.mouse.wheel(0, 120);
+    await peekGone(p).catch(() => fail("the write-up: a wheel scroll leaves the card open"));
+    await p.mouse.move(1, 1);
+
+    // the call's chip: no title; its card shows the call, at most six cells, then `and {m} more`
+    const call = p.locator(".writeup a.cite-chip", { hasText: /^call \d+$/ }).first();
+    if (await call.count()) {
+      if ((await call.getAttribute("title")) !== null) fail("the write-up: the call's chip keeps a title");
+      await call.scrollIntoViewIfNeeded();
+      await hoverCentre(p, call);
+      await peekShown(p);
+      const cells = await p.locator(".peek .unfurl-cells > li").count();
+      const more = /and \d+ more/.test((await cardNow(p)).text);
+      if (!cells || cells > 6 || (more && cells !== 6)) fail(`the write-up: the call's card shows ${cells} cells${more ? " and `and {m} more`" : ""}`);
+      await p.mouse.move(1, 1);
+      await peekGone(p);
+    }
+
+    // `?` with a card open: the shortcuts dialog, no card; one Escape closes the dialog
+    await nums.first().scrollIntoViewIfNeeded();
+    await hoverCentre(p, nums.first());
+    await peekShown(p);
+    await p.keyboard.press("?");
+    await p.locator("dialog.keys-dialog[open]").waitFor({ timeout: WAIT }).catch(() => fail("the write-up: ? with a card open shows no shortcuts"));
+    if (await peekCount(p)) fail("the write-up: the card stays over the shortcuts dialog");
+    await p.keyboard.press("Escape");
+    await p.waitForFunction(() => !document.querySelector("dialog.keys-dialog[open]"), null, { timeout: WAIT }).catch(() => fail("the write-up: one Escape does not close the shortcuts"));
+
+    // a click with the card open follows the link and leaves no card
+    await hoverCentre(p, nums.first());
+    await peekShown(p);
+    const href = await nums.first().getAttribute("href");
+    await nums.first().click();
+    await p.waitForURL((u) => `${u.pathname}${u.search}${u.hash}` === href, { timeout: WAIT }).catch(() => fail(`the write-up: a number clicked with its card open goes to ${p.url().replace(T.base, "")}, not ${href}`));
+    if (await peekCount(p)) fail("the write-up: a card is left after following its number");
+  });
+
+  // keyboard: focus opens at once, Escape closes and keeps focus and place; a passing pointer keeps it
+  await aside(page, cfg, fail, { init: PEEK_WATCH }, async (p) => {
+    await open(p, T, `${writeupUrl(T)}#b-p-1`, ".writeup a.num-link");
+    const hash = await p.evaluate(() => location.hash);
+    if (!(await tabTo(p, ".writeup a.num-link"))) return fail("the write-up: Tab reaches no number");
+    await peekShown(p).catch(() => fail("the write-up: a number focused by Tab shows no card"));
+    await p.keyboard.press("Escape");
+    await peekGone(p).catch(() => fail("the write-up: Escape leaves a focused number's card"));
+    const s = await p.evaluate(() => ({ num: document.activeElement?.matches(".writeup a.num-link"), hash: location.hash, desc: document.activeElement?.getAttribute("aria-describedby") }));
+    if (!s.num || s.hash !== hash || s.desc !== null) fail(`the write-up: after Escape the focus is ${s.num ? "" : "not "}on the number, the address ${s.hash} (was ${hash}), aria-describedby ${s.desc}`);
+    await p.keyboard.press("Shift+Tab");
+    await p.keyboard.press("Tab");
+    await peekShown(p).catch(() => fail("the write-up: focus leaving and coming back to a number shows no card"));
+    const held = (await cardNow(p)).owner;
+    const other = p.locator(".writeup a.cite-chip").first();
+    if (await other.isVisible()) {
+      await hoverCentre(p, other);
+      await p.waitForTimeout(120); // a pointer passing, shorter than the hover intent
+      await p.mouse.move(1, 1);
+      await p.waitForTimeout(500); // past the intent and the close grace: the focused card is still the one
+      const now = await cardNow(p);
+      if (now.count !== 1 || now.owner !== held) fail("the write-up: a pointer passing over a chip takes the focused number's card away");
+    }
+  });
+
+  // with the side panel open and focus in it, Escape closes a hovered card and not the panel
+  await aside(page, cfg, fail, { init: storeInit, arg: { "cosmos.panel.study": "open" } }, async (p) => {
+    await open(p, T, writeupUrl(T), ".writeup a.num-link");
+    await p.locator("#side-panel-column").waitFor({ timeout: WAIT });
+    await p.evaluate(() => document.querySelector("#side-panel-column :is(button, a, [tabindex='0'])")?.focus());
+    const n = p.locator(".writeup a.num-link").first();
+    await n.scrollIntoViewIfNeeded();
+    await hoverCentre(p, n);
+    await peekShown(p);
+    await p.keyboard.press("Escape");
+    await peekGone(p).catch(() => fail("the write-up: Escape with focus in the side panel leaves the card"));
+    if (!(await p.locator("#side-panel-column").count())) fail("the write-up: Escape for a card closes the side panel too");
+  });
+
+  // a short window at 1440: a trigger below the fold, reached by Tab, keeps its card once scrolled into view
+  await aside(page, cfg, fail, { width: 1440, height: 260 }, async (p) => {
+    await open(p, T, writeupUrl(T), ".writeup a.num-link");
+    const below = await p.evaluate(() => {
+      const t = [...document.querySelectorAll(".writeup a.num-link, .writeup a.cite-chip")].find((a) => a.getBoundingClientRect().top > innerHeight);
+      if (!t) return false;
+      t.setAttribute("data-below", "");
+      return true;
+    });
+    if (!below) return fail("the write-up at 1440 × 260: no number or chip below the fold");
+    if (!(await tabTo(p, "[data-below]"))) return fail("the write-up at 1440 × 260: Tab does not reach the trigger below the fold");
+    await peekShown(p).catch(() => {});
+    await p.waitForTimeout(300); // the scroll that brought it into view has ended: the card must still be there
+    const c = await cardNow(p);
+    if (c.count !== 1 || c.box.top < 0 || c.box.bottom > c.vh || c.box.left < 0 || c.box.right > c.vw) fail(`the write-up at 1440 × 260: the focused trigger's card after its scroll: ${c.count} card(s) at ${JSON.stringify(c.box ?? null)}`);
+  });
+}
+
+/** At 390 on touch: a tap on a chip follows it and never shows a card. */
+async function peekTouch(page, T, cfg, fail) {
+  await open(page, T, writeupUrl(T), ".writeup a.cite-chip");
+  await page.evaluate(() => {
+    window.__peekSeen = 0;
+    new MutationObserver(() => document.querySelector(".peek") && (window.__peekSeen += 1)).observe(document.body, { childList: true, subtree: true });
+  });
+  const chip = page.locator(".writeup a.cite-chip").first();
+  await chip.scrollIntoViewIfNeeded();
+  const href = await chip.getAttribute("href");
+  await chip.tap();
+  await page.waitForURL((u) => `${u.pathname}${u.search}${u.hash}` === href, { timeout: WAIT }).catch(() => fail(`the write-up on touch: a tapped chip goes to ${page.url().replace(T.base, "")}, not ${href}`));
+  if (await page.evaluate(() => window.__peekSeen ?? 0)) fail("the write-up on touch: a tap shows a card");
+}
+
+/** In blind review (the veiled write-up, then the review page) no card ever shows. */
+async function peekBlind(page, T, cfg, fail) {
+  await aside(page, cfg, fail, {}, async (p) => {
+    for (const url of [blindUrl(T, writeupUrl(T)), `/studies/${T.study}/review`]) {
+      await p.goto(`${T.base}${url}`);
+      await p.waitForFunction(() => document.querySelector(".review-claim, .study-veil, .veil") && !document.querySelector(".skeleton"), null, { timeout: WAIT });
+      await p.evaluate(() => {
+        window.__peekSeen = 0;
+        new MutationObserver(() => document.querySelector(".peek") && (window.__peekSeen += 1)).observe(document.body, { childList: true, subtree: true });
+      });
+      const triggers = p.locator(TRIGGERS);
+      for (let i = 0; i < Math.min(await triggers.count(), 4); i += 1) {
+        const t = triggers.nth(i);
+        if (!(await t.isVisible())) continue;
+        await t.scrollIntoViewIfNeeded();
+        await hoverCentre(p, t);
+        await p.waitForTimeout(600); // past the hover intent: a card would show by now
+        await p.mouse.move(1, 1);
+      }
+      if (await p.evaluate(() => window.__peekSeen)) fail(`${url.split("?")[0]} in blind review shows a card`);
+    }
+  });
+}
+
+/** Whether reading mode is drawn, what it hides, the toggle, the stored flag, the panel's toggle and the focus. */
+const readingNow = (p) => p.evaluate(() => {
+  const shown = (sel) => [...document.querySelectorAll(sel)].some((e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden");
+  const t = document.querySelector(".reading-toggle");
+  let stored = null;
+  try {
+    stored = sessionStorage.getItem("cosmos.reading-mode");
+  } catch (e) {
+    stored = null;
+  }
+  return {
+    on: !!document.querySelector("div.app[data-reading-mode]"),
+    nav: shown(".app-nav"),
+    panel: shown(".side-panel"),
+    rail: shown(".report-rail"),
+    toggle: t ? t.getAttribute("aria-pressed") : null,
+    active: !!t?.classList.contains("btn-active"),
+    expanded: document.querySelector(".panel-toggle")?.getAttribute("aria-expanded") ?? null,
+    stored,
+    focus: document.activeElement?.matches("main#main") ? "main" : (document.activeElement?.tagName ?? ""),
+  };
+});
+
+const readingOn = (p, on) => p.waitForFunction((want) => !!document.querySelector("div.app[data-reading-mode]") === want, on, { timeout: WAIT });
+
+/** The first block (or the title) in view and its top. */
+const firstInView = (p) => p.evaluate(() => {
+  const el = [...document.querySelectorAll('main [id^="b-"]')].find((e) => e.getBoundingClientRect().bottom > 0);
+  return el ? { id: el.id, top: el.getBoundingClientRect().top } : null;
+});
+
+async function blur(p) {
+  await p.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+}
+
+/** At 1280: reading mode on the write-up, a Markdown report and a page, and what ends it. */
+async function readingMode(page, T, cfg, fail) {
+  await aside(page, cfg, fail, {}, async (p) => {
+    for (const [what, url, selector, column] of [
+      ["the Write-up tab", writeupUrl(T), ".writeup-row", ".page.study-page"],
+      ["notes.md", `/runs/${T.run}/reports/notes.md`, ".writeup-row", ".report-main"],
+      ["a page", `/pages/${T.runPage}`, "article.writeup", ".report-main"],
+    ]) {
+      await open(p, T, url, selector);
+      await blur(p);
+      await p.evaluate(() => window.scrollTo(0, 700));
+      await p.waitForFunction(() => window.scrollY > 0, null, { timeout: WAIT });
+      const box = await p.locator("article.writeup").boundingBox();
+      const place = await firstInView(p);
+      await p.keyboard.press("f");
+      await readingOn(p, true).catch(() => fail(`${what}: f does not start reading mode`));
+      const s = await readingNow(p);
+      if (s.nav || s.panel || s.rail) fail(`${what} in reading mode: still shows ${[s.nav && "the sidebar", s.panel && "the panel", s.rail && "the rail"].filter(Boolean).join(", ")}`);
+      if (s.toggle !== "true" || !s.active) fail(`${what} in reading mode: the toggle is aria-pressed ${s.toggle}${s.active ? "" : " without btn-active"}`);
+      if (s.stored !== "on") fail(`${what} in reading mode: sessionStorage holds ${s.stored}, not on`);
+      const gaps = await p.evaluate((sel) => {
+        const m = document.querySelector("main#main").getBoundingClientRect();
+        const c = document.querySelector(sel).getBoundingClientRect();
+        return [c.left - m.left, m.right - c.right];
+      }, column);
+      if (Math.abs(gaps[0] - gaps[1]) > 1) fail(`${what} in reading mode: the column is not centred (gaps ${gaps.map(Math.round)})`);
+      const kept = await firstInView(p);
+      if (!place || !kept || kept.id !== place.id || Math.abs(kept.top - place.top) > 2) fail(`${what}: entering reading mode moves the reading place (${JSON.stringify(place)} -> ${JSON.stringify(kept)})`);
+      await p.keyboard.press("f");
+      await readingOn(p, false).catch(() => fail(`${what}: a second f does not end reading mode`));
+      const back = await p.locator("article.writeup").boundingBox();
+      if (Math.abs(back.x - box.x) > 1 || Math.abs(back.width - box.width) > 1) fail(`${what}: f twice leaves the article at ${Math.round(back.x)}+${Math.round(back.width)}, not ${Math.round(box.x)}+${Math.round(box.width)}`);
+      if ((await readingNow(p)).stored !== null) fail(`${what}: sessionStorage keeps the flag after reading mode ends`);
+      await p.keyboard.press("f");
+      await readingOn(p, true);
+      await p.keyboard.press("Escape");
+      await readingOn(p, false).catch(() => fail(`${what}: Esc does not end reading mode`));
+    }
+
+    // Esc with the ⋯ menu open closes the menu and keeps the mode
+    await open(p, T, `/pages/${T.runPage}`, "article.writeup");
+    await blur(p);
+    await p.keyboard.press("f");
+    await readingOn(p, true);
+    const more = p.locator("main summary[aria-label^='More']").first();
+    if (await more.count()) {
+      await more.click();
+      await p.locator("main details[open] [role=menu]").first().waitFor({ timeout: WAIT });
+      await p.keyboard.press("Escape");
+      await p.waitForFunction(() => !document.querySelector("main details[open] [role=menu]"), null, { timeout: WAIT }).catch(() => fail("a page in reading mode: Esc does not close the ⋯ menu"));
+      if (!(await readingNow(p)).on) fail("a page in reading mode: Esc with the ⋯ menu open ends reading mode");
+    } else fail("a page: no ⋯ menu");
+    // focus in what reading mode hides moves to main
+    await p.keyboard.press("Escape");
+    await readingOn(p, false);
+    await p.locator(".app-nav a").first().focus();
+    await p.keyboard.press("f");
+    await readingOn(p, true);
+    if ((await readingNow(p)).focus !== "main") fail("a page: f with focus in the sidebar leaves the focus hidden, not on main");
+    await p.keyboard.press("f");
+    await readingOn(p, false);
+
+    // the palette's row enters and, reopened, leaves; f typed in its field is text
+    for (const [label, on] of [["Reading mode", true], ["Leave reading mode", false]]) {
+      await p.keyboard.press("ControlOrMeta+k");
+      const input = p.locator("dialog.palette[open] .palette-input");
+      await input.waitFor({ timeout: WAIT });
+      const row = p.locator("dialog.palette[open] .palette-list > li", { has: p.locator(".palette-label", { hasText: new RegExp(`^${label}$`) }) });
+      if (!(await row.count())) {
+        fail(`a page: the palette has no \`${label}\``);
+        await p.keyboard.press("Escape");
+        break;
+      }
+      await row.first().click();
+      await readingOn(p, on).catch(() => fail(`a page: the palette's \`${label}\` does not ${on ? "start" : "end"} reading mode`));
+    }
+    await p.keyboard.press("ControlOrMeta+k");
+    await p.locator("dialog.palette[open] .palette-input").waitFor({ timeout: WAIT });
+    await p.keyboard.type("f");
+    if ((await readingNow(p)).on) fail("a page: f typed in the palette's field starts reading mode");
+    await p.keyboard.press("Escape");
+
+    // the HTML frame at full width
+    await open(p, T, `/runs/${T.run}/reports/report.html`, "iframe.report-frame");
+    await blur(p);
+    await p.keyboard.press("f");
+    await readingOn(p, true).catch(() => fail("the frame view: f does not start reading mode"));
+    const full = await p.evaluate(() => [document.querySelector(".report-page-frame .report-main")?.getBoundingClientRect().width, document.querySelector("main#main").getBoundingClientRect().width].map(Math.round));
+    if (full[0] !== full[1]) fail(`the frame view in reading mode: the report is ${full[0]} wide in a main of ${full[1]}`);
+    // from one document to another (the frame to the image) the mode stays
+    await p.evaluate((url) => {
+      history.pushState(null, "", url);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, `/runs/${T.run}/reports/${T.image}`);
+    await p.locator("main img").first().waitFor({ timeout: WAIT });
+    if (!(await readingNow(p)).on) fail("going from the frame view to the image view ends reading mode");
+    await p.keyboard.press("f");
+    await readingOn(p, false);
+
+    // no mode where it is not offered: f does nothing and there is no toggle
+    for (const [what, url, selector] of [
+      ["the run page", `/runs/${T.run}`, "main h1"],
+      ["the Claims tab", `/studies/${T.study}?tab=claims`, ".claims-group-title"],
+      ["a sample", "/samples/101", "main .transcript-main, main h1"],
+    ]) {
+      await open(p, T, url, selector);
+      await blur(p);
+      await p.keyboard.press("f");
+      const s = await readingNow(p);
+      if (s.on || s.toggle !== null || s.stored !== null) fail(`${what}: f ${s.on ? "starts reading mode" : ""}${s.toggle !== null ? " (a toggle shows)" : ""}`);
+      if (what === "the run page") {
+        await p.keyboard.press("ControlOrMeta+k");
+        await p.locator("dialog.palette[open] .palette-input").waitFor({ timeout: WAIT });
+        const labels = (await p.locator("dialog.palette[open] .palette-list > li .palette-label").allTextContents()).map((l) => l.trim());
+        if (labels.includes("Reading mode")) fail("the run page: the palette offers `Reading mode`");
+        await p.keyboard.press("Escape");
+      }
+    }
+
+    // the Write-up tab, then blind review and Back: the mode is over and forgotten
+    await open(p, T, writeupUrl(T), ".writeup-row");
+    await blur(p);
+    await p.keyboard.press("f");
+    await readingOn(p, true);
+    await p.evaluate((url) => {
+      history.pushState(null, "", url);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, `/studies/${T.study}/review`);
+    await p.locator(".review-claim").first().waitFor({ timeout: WAIT });
+    await p.goBack();
+    await p.locator(".writeup-row").first().waitFor({ timeout: WAIT });
+    const s = await readingNow(p);
+    if (s.on || s.stored !== null) fail("blind review and Back to the Write-up tab: reading mode comes back");
+  });
+
+  // the panel: hidden while reading and back with its tab and thread; its toggle, ⌘J and c end the mode
+  await aside(page, cfg, fail, { init: storeInit, arg: { "cosmos.panel.study": "open" } }, async (p) => {
+    await open(p, T, writeupUrl(T), ".writeup-row");
+    await p.locator("aside.side-panel").waitFor({ timeout: WAIT });
+    await blur(p);
+    await p.keyboard.press("j");
+    await p.keyboard.press("c");
+    await p.locator("aside.side-panel .thread-compose, aside.side-panel .block-thread").first().waitFor({ timeout: WAIT }).catch(() => fail("the Write-up tab: c with the panel open opens no thread in the panel"));
+    const panelText = () => p.evaluate(() => ({ tab: document.querySelector(".side-panel [role=tab][aria-selected=true]")?.textContent ?? null, text: document.querySelector(".side-panel")?.innerText.slice(0, 300) ?? null }));
+    const was = await panelText();
+    await blur(p);
+    await p.keyboard.press("f");
+    await readingOn(p, true);
+    let s = await readingNow(p);
+    if (s.panel || s.expanded !== "false") fail(`the Write-up tab in reading mode: the panel ${s.panel ? "shows" : "is hidden"}, its toggle aria-expanded ${s.expanded}`);
+    await p.keyboard.press("f");
+    await readingOn(p, false);
+    const now = await panelText();
+    if (now.tab !== was.tab || now.text !== was.text) fail(`the Write-up tab: after reading mode the panel shows ${JSON.stringify(now.tab)}, not its thread on ${JSON.stringify(was.tab)}`);
+    await p.keyboard.press("f");
+    await readingOn(p, true);
+    await p.locator(".panel-toggle").first().click();
+    await readingOn(p, false).catch(() => fail("the Write-up tab: the panel's toggle while reading does not end reading mode"));
+    if (!(await readingNow(p)).panel) fail("the Write-up tab: the panel's toggle while reading does not show the panel");
+    await blur(p);
+    await p.keyboard.press("f");
+    await readingOn(p, true);
+    await p.keyboard.press("ControlOrMeta+j");
+    await readingOn(p, false).catch(() => fail("the Write-up tab: ⌘J while reading does not end reading mode"));
+    if (!(await readingNow(p)).panel) fail("the Write-up tab: ⌘J while reading closes the panel instead of showing it");
+
+    // c on a selected block while reading: the thread in the panel, the mode over
+    await p.locator(".panel-toggle").first().click();
+    await p.waitForFunction(() => !document.querySelector("aside.side-panel:not([data-closing])"), null, { timeout: WAIT });
+    await blur(p);
+    await p.keyboard.press("f");
+    await readingOn(p, true);
+    await p.keyboard.press("j");
+    await p.keyboard.press("c");
+    await readingOn(p, false).catch(() => fail("the Write-up tab: c while reading does not end reading mode"));
+    if (!(await readingNow(p)).panel) fail("the Write-up tab: c while reading does not open the thread in the panel");
+  });
+
+  // ?panel= ends the mode, opened fresh or added on the page; a reload of a ?panel= URL keeps it
+  await aside(page, cfg, fail, { init: storeInit, arg: { "cosmos.panel.page": "closed" } }, async (p) => {
+    await open(p, T, `/pages/${T.runPage}`, "article.writeup");
+    await blur(p);
+    await p.keyboard.press("f");
+    await readingOn(p, true);
+    await p.evaluate(() => {
+      history.pushState(history.state, "", `${location.pathname}?panel=threads`);
+      dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+    });
+    await readingOn(p, false).catch(() => fail("a page: ?panel= added while reading does not end reading mode"));
+    if (!(await readingNow(p)).panel) fail("a page: ?panel= added while reading does not show the panel");
+    await p.evaluate(() => sessionStorage.setItem("cosmos.reading-mode", "on"));
+    await open(p, T, `/runs/${T.run}/reports/notes.md?panel=threads`, ".writeup-row");
+    let s = await readingNow(p);
+    if (s.on || !s.panel || s.stored !== null) fail("a ?panel= link opened while reading keeps reading mode or shows no panel");
+    await blur(p);
+    await p.keyboard.press("f");
+    await readingOn(p, true);
+    await p.reload();
+    await settle(p, ".writeup-row");
+    s = await readingNow(p);
+    if (!s.on || s.panel) fail("a reload of a ?panel= URL while reading ends reading mode");
+  });
+
+  // a reload in reading mode with the panel stored closed: div.app carries the attribute when it first appears
+  await aside(page, cfg, fail, {
+    init: () => {
+      try {
+        sessionStorage.setItem("cosmos.reading-mode", "on");
+        localStorage.setItem("cosmos.panel.study", "closed");
+      } catch (e) {
+        // no storage here
+      }
+      new MutationObserver((_, obs) => {
+        const app = document.querySelector("div.app");
+        if (app) {
+          window.__firstApp = app.hasAttribute("data-reading-mode");
+          obs.disconnect();
+        }
+      }).observe(document, { childList: true, subtree: true });
+    },
+  }, async (p) => {
+    await open(p, T, writeupUrl(T), ".writeup-row");
+    if ((await p.evaluate(() => window.__firstApp)) !== true) fail("the Write-up tab opened in reading mode: div.app first appears without data-reading-mode");
+  });
+
+  // a share link's report views: f hides the rail, the share banner stays
+  if (T.sharedRun) {
+    await aside(page, cfg, fail, {}, async (p) => {
+      for (const [what, url, selector] of [
+        ["the shared image view", `${T.sharedRun}/runs/${T.run}/reports/${T.image}`, "main img"],
+        ["the shared frame view", `${T.sharedRun}/runs/${T.run}/reports/report.html`, "iframe.report-frame"],
+      ]) {
+        await open(p, T, url, selector);
+        await blur(p);
+        await p.keyboard.press("f");
+        await p.waitForSelector("div.app.app-shared[data-reading-mode]", { timeout: WAIT }).catch(() => fail(`${what}: f does not start reading mode`));
+        const s = await readingNow(p);
+        if (s.rail) fail(`${what} in reading mode: the rail shows`);
+        if (!(await p.locator(".shared-banner-wrap").isVisible())) fail(`${what} in reading mode: the share banner is hidden`);
+        await p.keyboard.press("f");
+      }
+    });
+  }
+}
+
+/** At 390: no toggle, and a stored flag draws nothing. */
+async function readingPhone(page, T, cfg, fail) {
+  await open(page, T, `/pages/${T.runPage}`, "article.writeup");
+  await page.evaluate(() => sessionStorage.setItem("cosmos.reading-mode", "on"));
+  await open(page, T, `/pages/${T.runPage}`, "article.writeup");
+  await page.keyboard.press("f");
+  const s = await readingNow(page);
+  if (s.toggle !== null || s.on) fail(`a page on a phone: ${s.toggle !== null ? "a reading toggle shows" : ""}${s.on ? " reading mode is drawn" : ""}`);
+  await page.evaluate(() => sessionStorage.removeItem("cosmos.reading-mode"));
+}
+
+/** The outline's entries, their marks and depths, and where a row's top is. */
+const outlineNow = (p) => p.evaluate(() => {
+  const links = [...document.querySelectorAll(".doc-outline a")];
+  return links.map((a) => ({ text: a.textContent.trim(), id: decodeURIComponent(a.getAttribute("href").slice(3)), depth: Number(a.dataset.depth), current: a.getAttribute("aria-current") }));
+});
+const marked = (entries) => entries.filter((e) => e.current === "location").map((e) => e.id);
+
+/** At 1280: the outline first in the rail, its mark along the reading line, and choosing an entry. */
+async function outline(page, T, cfg, fail) {
+  await aside(page, cfg, fail, {}, async (p) => {
+    await open(p, T, writeupUrl(T), ".writeup-row");
+    const first = await p.evaluate(() => {
+      const body = document.querySelector(".report-rail .report-rail-body");
+      return body?.firstElementChild?.matches("nav.doc-outline") && !!body.querySelector(":scope > nav.doc-outline ~ .reports-shelf");
+    });
+    if (!first) fail("the Write-up tab: the rail's body does not start with the outline, before the shelf");
+    let entries = await outlineNow(p);
+    const headings = await p.evaluate((ids) => ids.map((id) => document.getElementById(`b-${id}`)?.querySelector("h1, h2, h3, h4, h5, h6")?.textContent.replace(/\s+/g, " ").trim() ?? null), entries.map((e) => e.id));
+    const want = ["What the probes found", "Who wrote it first", "Over the rounds"];
+    if (JSON.stringify(entries.map((e) => e.text)) !== JSON.stringify(want) || JSON.stringify(headings) !== JSON.stringify(want)) fail(`the Write-up tab's outline reads ${JSON.stringify(entries.map((e) => e.text))} for the headings ${JSON.stringify(headings)}`);
+    if (marked(entries).length) fail("the Write-up tab at the top: an outline entry is marked");
+    await blur(p);
+    await p.keyboard.press("End");
+    await p.waitForFunction(() => document.querySelectorAll(".doc-outline a[aria-current=location]").length === 1, null, { timeout: WAIT }).catch(() => {});
+    const last = await p.evaluate(() => {
+      const line = innerHeight * 0.334;
+      const ids = [...document.querySelectorAll(".doc-outline a")].map((a) => decodeURIComponent(a.getAttribute("href").slice(3)));
+      return ids.filter((id) => document.getElementById(`b-${id}`).getBoundingClientRect().top <= line).at(-1) ?? null;
+    });
+    entries = await outlineNow(p);
+    if (JSON.stringify(marked(entries)) !== JSON.stringify([last])) fail(`the Write-up tab after End: marked ${JSON.stringify(marked(entries))}, not the last entry on the reading line (${last})`);
+    await p.keyboard.press("Home");
+    await p.waitForFunction(() => !document.querySelector(".doc-outline a[aria-current]"), null, { timeout: WAIT }).catch(() => fail("the Write-up tab after Home: an outline entry stays marked"));
+
+    // a deep link to the second heading marks the second entry alone
+    const second = entries[1]?.id;
+    await p.goto("about:blank");
+    await open(p, T, `${writeupUrl(T)}#b-${encodeURIComponent(second)}`, ".writeup-row");
+    await p.waitForFunction((id) => [...document.querySelectorAll(".doc-outline a[aria-current=location]")].map((a) => decodeURIComponent(a.getAttribute("href").slice(3))).join() === id, second, { timeout: WAIT }).catch(async () => fail(`the Write-up tab at #b-${second}: marked ${JSON.stringify(marked(await outlineNow(p)))}, not the second entry alone`));
+
+    // clicking the third entry, and Enter on it: a third of the way down, focused, the address and selection kept
+    for (const how of ["click", "Enter"]) {
+      await open(p, T, writeupUrl(T), ".writeup-row");
+      const hash = await p.evaluate(() => location.hash);
+      const link = p.locator(".doc-outline a").nth(2);
+      const id = (await outlineNow(p))[2].id;
+      if (how === "click") await link.click();
+      else {
+        await link.focus();
+        await p.keyboard.press("Enter");
+      }
+      await p.waitForFunction((i) => document.activeElement?.id === `b-${i}`, id, { timeout: WAIT }).catch(() => {});
+      const r = await p.evaluate((i) => {
+        const row = document.getElementById(`b-${i}`);
+        return { off: Math.abs(row.getBoundingClientRect().top - innerHeight / 3), end: scrollY >= document.documentElement.scrollHeight - innerHeight - 1, active: document.activeElement === row, hash: location.hash, selected: document.querySelectorAll(".writeup-selected").length };
+      }, id);
+      if ((r.off > 4 && !r.end) || !r.active || r.hash !== hash || r.selected) fail(`the Write-up tab: ${how} on the third outline entry: ${Math.round(r.off)}px from a third down, ${r.active ? "" : "not "}focused, address ${r.hash}, ${r.selected} selected`);
+    }
+  });
+
+  // the other documents' outlines: entries and depths, and none where there are under three headings or a frame
+  await aside(page, cfg, fail, {}, async (p) => {
+    await open(p, T, `/runs/${T.run}/reports/notes.md`, ".writeup-row");
+    const notes = await outlineNow(p);
+    if (JSON.stringify(notes.map((e) => e.depth)) !== "[0,0,1,1,0]") fail(`notes.md's outline has depths ${JSON.stringify(notes.map((e) => e.depth))}, not [0,0,1,1,0]`);
+    const clamp = await p.evaluate(() => {
+      const a = document.querySelectorAll(".doc-outline a")[1];
+      const lh = parseFloat(getComputedStyle(a).lineHeight);
+      return { lines: Math.round(a.getBoundingClientRect().height / lh), clamp: getComputedStyle(a).webkitLineClamp };
+    });
+    if (clamp.clamp !== "2" || clamp.lines > 2) fail(`notes.md's second outline entry is ${clamp.lines} lines (line clamp ${clamp.clamp}), not cut at 2`);
+    await open(p, T, "/pages/32", "article.writeup");
+    if ((await outlineNow(p)).length !== 3) fail(`/pages/32's outline has ${(await outlineNow(p)).length} entries, not 3`);
+    for (const [url, selector] of [
+      ["/pages/31", "article.writeup"],
+      [`/runs/${T.run}/reports/report.html`, "iframe.report-frame"],
+    ]) {
+      await open(p, T, url, selector);
+      if (await p.locator(".doc-outline, .doc-outline-fold").count()) fail(`${url} draws an outline`);
+    }
+  });
+}
+
+/** At 390: the outline's fold above the text, closed; its links big enough for a finger; choosing one lands it. */
+async function outlineFold(page, T, cfg, fail) {
+  await open(page, T, writeupUrl(T), ".writeup-row");
+  const fold = await page.evaluate(() => {
+    const f = document.querySelector(".doc-outline-fold");
+    const r = document.querySelector(".writeup-row");
+    return f ? { open: f.open, before: !!(f.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING) } : null;
+  });
+  if (!fold || fold.open || !fold.before) return fail(`the Write-up tab on a phone: the outline's fold is ${fold ? `${fold.open ? "open" : "closed"}${fold.before ? "" : " after the text"}` : "missing"}`);
+  await page.locator(".doc-outline-fold > summary").click();
+  await page.locator(".doc-outline-fold[open] a").first().waitFor({ timeout: WAIT });
+  const heights = await page.locator(".doc-outline-fold a").evaluateAll((as) => as.map((a) => Math.round(a.getBoundingClientRect().height)));
+  if (heights.some((h) => h < 32)) fail(`the outline's fold on a phone: links ${JSON.stringify(heights)}px tall, under 32`);
+  await noSideways(page, "the Write-up tab with the outline open", fail);
+  const id = (await outlineNow(page))[2].id;
+  await page.locator(".doc-outline-fold a").nth(2).click();
+  await page.waitForFunction(() => !document.querySelector(".doc-outline-fold[open]"), null, { timeout: WAIT }).catch(() => fail("the outline's fold on a phone stays open after a choice"));
+  const r = await page.evaluate((i) => ({ off: Math.abs(document.getElementById(`b-${i}`).getBoundingClientRect().top - innerHeight / 3), end: scrollY >= document.documentElement.scrollHeight - innerHeight - 1 }), id);
+  if (r.off > 4 && !r.end) fail(`the outline's fold on a phone: the chosen heading lands ${Math.round(r.off)}px from a third down`);
+}
+
 // ------------------------------------------------------------------ a stack's targets
 
 async function login(context, base, query) {
@@ -654,6 +1430,9 @@ async function runConfig(browser, T, cfg, out) {
       ["path traversal", traversal],
       ["shared", shared],
       ...(T.mode === "stack" && cfg.name === "light-1280" ? [["experiment run's link", experimentLink]] : []),
+      ...(T.mode === "mock" && wide ? [["rail width", railWidth], ["evidence peek", peeks], ["reading mode", readingMode], ["outline", outline]] : []),
+      ...(T.mode === "mock" && !wide ? [["peek on touch", peekTouch], ["reading mode on a phone", readingPhone], ["outline fold", outlineFold]] : []),
+      ...(T.mode === "mock" ? [["peek in blind review", peekBlind]] : []),
     ];
     for (const [label, check] of steps) {
       step = label;
