@@ -129,6 +129,21 @@ describe("the Blind review rows of the ? overlay", () => {
   });
 });
 
+describe("reading mode's rows and key", () => {
+  it("reads f as reading mode, also after a g that completes nothing", () => {
+    expect(read(["f"])).toEqual(["reading"]);
+    expect(read(["g", "f"])).toEqual([null, "reading"]);
+  });
+  it("are listed in the Write-up group on documents only, also on a share link", () => {
+    const labels = (rows: { label: string }[]) => rows.map((s) => s.label);
+    expect(labels(shownShortcuts("writeup", false))).toEqual(expect.arrayContaining(["Enter or leave reading mode", "Leave reading mode"]));
+    expect(labels(shownShortcuts("writeup", true))).toEqual(expect.arrayContaining(["Enter or leave reading mode", "Leave reading mode"]));
+    expect(labels(shownShortcuts("run", false))).not.toContain("Enter or leave reading mode");
+    expect(labels(shownShortcuts("run", false))).not.toContain("Leave reading mode");
+    expect(SHARED_ACTIONS.has("reading")).toBe(true);
+  });
+});
+
 describe("SHARED_ACTIONS", () => {
   it("keeps a share link's pages to reading: nothing that leads outside the link or writes", () => {
     for (const action of ["go.run", "go.search", "go.interventions", "search", "sample.next", "sample.prev", "highlight", "share"] as const) expect(SHARED_ACTIONS.has(action), action).toBe(false);

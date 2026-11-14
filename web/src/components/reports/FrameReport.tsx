@@ -38,12 +38,15 @@ export function FrameReport({
   view,
   crumbs,
   overflow,
+  aside,
   settingsHref,
 }: {
   run: string;
   view: HtmlView;
   crumbs: Crumb[];
   overflow?: ReactNode;
+  /** The header's end (reading mode's toggle). */
+  aside?: ReactNode;
   /** The project's settings, for its admins (the palette's `Change in settings`). */
   settingsHref?: string;
 }) {
@@ -108,6 +111,7 @@ export function FrameReport({
           </>
         }
         overflow={overflow}
+        aside={aside}
       />
       {frame.error ? (
         <ErrorBox error={frame.error} onRetry={() => setTick((t) => t + 1)} />

@@ -29,6 +29,7 @@ export type Action =
   | "go.interventions"
   | "palette"
   | "panel"
+  | "reading"
   | "help";
 
 export type ShortcutGroup = "Transcript" | "Samples" | "Run grid" | "Blind review" | "Write-up" | "Go to" | "Help";
@@ -74,6 +75,10 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ["e"], display: true, label: "Set the claim aside", group: "Blind review", pages: ["review"] },
   { keys: ["j", "k"], display: true, label: "Next / previous block", group: "Write-up", pages: ["writeup"] },
   { keys: ["c"], display: true, label: "Comment on the selected block", group: "Write-up", pages: ["writeup"] },
+  { keys: ["f"], action: "reading", label: "Enter or leave reading mode", group: "Write-up", pages: ["writeup"] },
+  // reading mode takes Esc through `range.clear` (components/ReadingMode.tsx); a document part that registers its
+  // own `range.clear` must call `setReading(false)` first while the mode is shown, or use the kit's Popover
+  { keys: ["Esc"], display: true, label: "Leave reading mode", group: "Write-up", pages: ["writeup"] },
   { keys: ["⌘K"], action: "palette", label: "Search, go to or ask", group: "Go to" },
   { keys: ["/"], action: "search", label: "Search: the page's search box, else the palette", group: "Go to" },
   { keys: ["⌘J"], action: "panel", label: "Open or close the side panel", group: "Go to" },
@@ -103,6 +108,7 @@ export const SHARED_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   "tab.5",
   "comment",
   "copy.link",
+  "reading",
   "help",
 ]);
 
@@ -146,6 +152,7 @@ const SINGLE: Record<string, Action> = {
   h: "highlight",
   s: "share",
   y: "copy.link",
+  f: "reading",
   "?": "help",
 };
 

@@ -26,6 +26,7 @@ import {
   togglePanel,
   type PanelRegistration,
 } from "./sidePanel";
+import { isReading, resetReading, setReading } from "./reading";
 
 const run = (extra: Partial<PanelRegistration> = {}): PanelRegistration => ({
   kind: "run",
@@ -329,5 +330,56 @@ describe("a new page", () => {
     expect(panelView().open).toBe(false);
     followPanelParam("?panel=details");
     expect(panelView()).toMatchObject({ open: true, tab: "details" });
+  });
+});
+
+describe("reading mode", () => {
+  beforeEach(() => {
+    resetReading();
+    setPanelFallback("ma-auto-evals");
+    registerPanel(run());
+    setReading(true);
+  });
+  afterEach(() => setReading(false));
+
+  it("ends when anything opens the panel", () => {
+    openPanel("details", "run-findings");
+    expect(isReading()).toBe(false);
+    expect(panelView()).toMatchObject({ open: true, tab: "details" });
+  });
+  it("makes the toggle show a panel it hides, not close it; without it the toggle closes", () => {
+    openPanel("details");
+    setReading(true);
+    togglePanel();
+    expect(panelView().open).toBe(true);
+    expect(isReading()).toBe(false);
+    togglePanel();
+    expect(panelView().open).toBe(false);
+  });
+  it("ends on a new page whose URL opens the panel, and stays on one that does not", () => {
+    decidePanel("", 1400);
+    expect(isReading()).toBe(true);
+    decidePanel("?panel=details", 1400);
+    expect(isReading()).toBe(false);
+    expect(panelView().open).toBe(true);
+  });
+  it("ends when ?panel= is added on the same page", () => {
+    decidePanel("", 1400);
+    followPanelParam("?panel=details");
+    expect(isReading()).toBe(false);
+    expect(panelView()).toMatchObject({ open: true, tab: "details" });
+  });
+  it("stays on when the URL changes and its thread link does not", () => {
+    decidePanel("?panel=threads&thread=block:x", 1400);
+    setReading(true);
+    followPanelParam("?panel=threads&thread=block:x");
+    followPanelParam("?tab=writeup&panel=threads&thread=block:x");
+    expect(isReading()).toBe(true);
+    followPanelParam("?tab=writeup&panel=threads&thread=block:y");
+    expect(isReading()).toBe(false);
+  });
+  it("is left alone by closing the panel", () => {
+    closePanel();
+    expect(isReading()).toBe(true);
   });
 });

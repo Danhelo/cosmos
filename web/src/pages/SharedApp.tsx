@@ -2,6 +2,7 @@ import { useMemo, type ReactElement } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError, type SharedInfo } from "../api";
 import { Brand, ThemeToggle } from "../components/Layout";
+import { ReadingKeys, useReadingMode } from "../components/ReadingMode";
 import { ShortcutsProvider } from "../components/Shortcuts";
 import { Loading } from "../components/States";
 import { Button, ButtonLink, buttonClass, Callout, EmptyState, ToastProvider } from "../components/ui";
@@ -19,8 +20,9 @@ const GONE = "This link is no longer available";
 function SharedLayout() {
   const share = useShare();
   const info = share?.info;
+  const { shown: readingMode } = useReadingMode();
   return (
-    <div className="app app-shared">
+    <div className="app app-shared" data-reading-mode={readingMode ? "" : undefined}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -47,8 +49,9 @@ function SharedLayout() {
       </header>
       <main id="main" className="main" tabIndex={-1}>
         {info ? <SharedBanner info={info} /> : null}
-        {/* reading keys only: j / k, Shift+J / K, Esc, n / p, [ / ], 1-5, c (threads with comments), y and ? */}
+        {/* reading keys only: j / k, Shift+J / K, Esc, n / p, [ / ], 1-5, c (threads with comments), y, f and ? */}
         <ShortcutsProvider shared>
+          <ReadingKeys />
           <Outlet />
         </ShortcutsProvider>
       </main>

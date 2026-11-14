@@ -7,6 +7,10 @@
 .page.study-page {
   max-width: calc(var(--w-reading) + var(--s-32) + 340px + 2 * var(--s-20));
 }
+/* reading mode on the Write-up tab: the reading width plus its gutters, as a report view's */
+.app[data-reading-mode] .page.study-page {
+  max-width: calc(var(--w-reading) + 2 * var(--s-20));
+}
 
 /* ------------------------------------------------------------------ the header */
 

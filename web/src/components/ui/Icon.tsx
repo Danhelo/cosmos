@@ -55,7 +55,8 @@ export type IconName =
   | "panel-right"
   | "sidebar"
   | "expand"
-  | "lock";
+  | "lock"
+  | "reading";
 
 /** A filled dot (for the dots of "more", "help" and the like): no stroke. */
 const Dot = ({ x, y, r = 1 }: { x: number; y: number; r?: number }) => <circle cx={x} cy={y} r={r} fill="currentColor" stroke="none" />;
@@ -231,6 +232,8 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M5.25 7.25V5a2.75 2.75 0 0 1 5.5 0v2.25" />
     </>
   ),
+  // reading mode's toggle: an open book
+  reading: <path d="M8 4.5C6.75 3.5 4.75 3 2.5 3v9.5c2.25 0 4.25.5 5.5 1.5 1.25-1 3.25-1.5 5.5-1.5V3c-2.25 0-4.25.5-5.5 1.5zM8 4.5V14" />,
 };
 
 export const ICON_NAMES = Object.keys(PATHS) as IconName[];

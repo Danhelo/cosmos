@@ -42,6 +42,11 @@
   z-index: var(--z-popover);
   background: var(--scrim);
 }
+/* reading mode hides the panel and keeps it mounted: it shows again as it was, a draft in its composer too */
+.app[data-reading-mode] .side-panel,
+.app[data-reading-mode] .side-panel-scrim {
+  display: none;
+}
 
 .side-panel-frame {
   display: flex;
