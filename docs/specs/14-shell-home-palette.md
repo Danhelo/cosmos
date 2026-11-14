@@ -176,8 +176,8 @@ Choosing a place or an item closes the sheet.
 
 Tab order on every app page: "Skip to content" (kept, to `main#main`) → brand → switcher → Search or ask →
 places top to bottom → pinned rows → All pinned → Inbox → account → collapse or expand toggle → `main` →
-side panel (when open; its width handle first above 1100px, 2.7). The rail and the phone bar keep the same order with what they show. Arrow keys do not
-move between places; they are links.
+side panel (when open; its width handle first above 1100px, 2.7). The rail and the phone bar keep the same
+order with what they show. Arrow keys do not move between places; they are links.
 
 | Key | Does |
 | --- | --- |
@@ -312,9 +312,9 @@ or go, the selection keeps the same row by id; if that row is gone it moves to t
 520px)`) by default, background `--surface`, left hairline `--border`. Wide screens: `main` narrows; nothing
 covers it.
 
-**Resizing** (above 1100px, beside `main`, not at full width). The kit's `ColumnHandle` (`lib/columns.ts`) is the
-panel's first child: a 9px strip on its left edge (20px on touch screens), `role="separator"`, `aria-label` `Side
-panel width`, `aria-controls` the panel's column, with the measured `aria-valuenow`, `aria-valuemin`,
+**Resizing** (above 1100px, beside `main`, not at full width). The kit's `ColumnHandle` (`lib/columns.ts`) is
+the panel's first child: a 9px strip on its left edge (20px on touch screens), `role="separator"`, `aria-label`
+`Side panel width`, `aria-controls` the panel's column, with the measured `aria-valuenow`, `aria-valuemin`,
 `aria-valuemax` and `aria-valuetext` (`{w} px`). Nothing shows at rest; hover draws a 2px `--border-strong`
 line after 200ms, keyboard focus a `--focus` line at once (its focus look, no ring), a drag an `--accent` line.
 - The width runs from 360px (`--w-panel-min`) to `--w-reading` (960px), and past the default never so far that
@@ -330,8 +330,8 @@ line after 200ms, keyboard focus a `--focus` line at once (its focus look, no ri
 - The width is kept in localStorage `cosmos.column.panel` (whole pixels from 200 to 4000; the CSS clamps it to
   the room there is), in try/catch, and set as `--col-panel` on the root before the first paint
   (`applyColumnWidths` in `main.tsx`). The default removes the key. The reports rail (`cosmos.column.reports`,
-  spec 16 §2.2) and a share link's notes rail on its sample page (`cosmos.column.notes`, `Notes and details width`,
-  320px by default) are resized the same way.
+  spec 16 §2.2) and a share link's notes rail on its sample page (`cosmos.column.notes`, `Notes and details
+  width`, 320px by default) are resized the same way.
 - At 1100px and under (the drawer, the sheet) there is no handle, and a stored width changes nothing.
 
 **Header row** (48px): the kit `Tabs` "Threads", "Ask", "Details". "Threads" carries `span.tab-count` (mono,
@@ -385,8 +385,8 @@ side") and "Close the panel" (`x`).
 `components/ScrollMemory.tsx` (the browser's side, mounted once in the app's router and once in a share link's)
 and `lib/scrollMemory.ts` (the decisions and the store). The window scrolls on the root element; the browser's
 own scroll restoration is off (`history.scrollRestoration = "manual"`).
-- **A new page starts at the top**: a link or a navigation to another path, and Back or Forward to an entry with
-  nothing kept. A navigation that keeps the path (a tab or a filter in the address) leaves the scroll.
+- **A new page starts at the top**: a link or a navigation to another path, and Back or Forward to an entry
+  with nothing kept. A navigation that keeps the path (a tab or a filter in the address) leaves the scroll.
 - **Back, Forward and reload return to the place**: the window's scroll, the document's height, an anchor (the
   control the person activated, when it is in `main` and in view, else the element a third of the way down the
   window, never a sticky or fixed one; found again by its `id` or a star's `data-star`) and its top in the
@@ -394,13 +394,13 @@ own scroll restoration is off (`history.scrollRestoration = "manual"`).
   control. The record is kept per history entry (its key and its address) while the person scrolls and when
   they leave.
 - **The hold.** While the page draws, `:root` carries `data-restoring="hold"`: the frame keeps the old
-  document's height (`--restore-h` on `.app`), so the sticky sidebar, panel and top bar stay in view, and `main`
-  waits out of sight. The place is taken once the route's placeholders are gone, the anchor is drawn and the
-  content reaches the old window's bottom (or the content's end has stayed put for 30 frames), at most 4 s after
-  the navigation: one instant scroll puts the anchor at its old top, `main` shows (`data-restoring="pin"`) and
-  the place is held against late layout for up to 20 frames, ending after 3 still ones. Then the control gets
-  the focus back, when nothing else has it and it is in view; an evidence peek does not open on that focus
-  (`restoringFocus()`).
+  document's height (`--restore-h` on `.app`), so the sticky sidebar, panel and top bar stay in view, and
+  `main` waits out of sight. The place is taken once the route's placeholders are gone, the anchor is drawn and
+  the content reaches the old window's bottom (or the content's end has stayed put for 30 frames), at most 4 s
+  after the navigation: one instant scroll puts the anchor at its old top, `main` shows
+  (`data-restoring="pin"`) and the place is held against late layout for up to 20 frames, ending after 3 still
+  ones. Then the control gets the focus back, when nothing else has it and it is in view; an evidence peek does
+  not open on that focus (`restoringFocus()`).
 - **What cancels.** The person's input (wheel, touch, pointer, a key) and a new navigation end a restore where
   it is. A scroll that is not the person's during the hold is put back; after `main` shows, any scroll ends it.
 - **Pages' own scrolls** to a deep link (`#b-`, `?claim=`, `#health`, `#finding-`, `#launch-`, a transcript's

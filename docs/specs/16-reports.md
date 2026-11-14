@@ -153,11 +153,11 @@ veil applies to the write-up whichever door a person takes.
 **Frame.** Every report view has crumbs (project › Studies › study, or project › Runs › run, from the existing
 `runCrumbs`), the view, and the **rail** (`ReportRail`), holding, in order: the document's outline (below), the
 shelf in list density, and the selected block's thread (§2.7). On the study's Write-up tab, the rail takes the
-place of the study aside (spec 17 shows its aside on the Claims tab only). The rail and the side panel (spec 14,
-⌘J) share the right column: opening the side panel hides the rail until it closes.
+place of the study aside (spec 17 shows its aside on the Claims tab only). The rail and the side panel (spec
+14, ⌘J) share the right column: opening the side panel hides the rail until it closes.
 - **The column and its body.** The rail is `aside.report-rail` (`aria-label` `Reports`), the column: 1px
-  `--border` on its left, padding `--s-24 --s-20 --s-20` on a report view and `0 0 0 --s-20` on the Write-up tab,
-  where it stretches to the height of the text. Its first child is the column handle, then one
+  `--border` on its left, padding `--s-24 --s-20 --s-20` on a report view and `0 0 0 --s-20` on the Write-up
+  tab, where it stretches to the height of the text. Its first child is the column handle, then one
   `div.report-rail-body` with the sections `--s-24` apart. Above 1100px the body holds still beside the text
   (sticky, `top` 16px under the top bar), is at most the viewport's height less 32px and scrolls within itself,
   so the outline stays in view and the bottom of a long shelf can be reached; the column's edge and its handle
@@ -165,10 +165,10 @@ place of the study aside (spec 17 shows its aside on the Claims tab only). The r
 - **Width.** 340px by default (`--w-reports-rail`) on both homes. The person resizes it with the kit's
   `ColumnHandle` (`Reports width`, spec 14 §2.7 gives the keys) from 280px to 560px, never past its default if
   that would leave the main column under 480px; one remembered width serves both homes
-  (`cosmos.column.reports`). Above 1100px the Write-up tab's panel has no max width, so the write-up and its rail
-  take the study page's width as the Claims tab's list and aside do, and a rail widened past 340px takes the
-  page's spare room before the article's. A page's thread rail (`aria-label` `Thread`, a deleted page's) is not
-  resizable.
+  (`cosmos.column.reports`). Above 1100px the Write-up tab's panel has no max width, so the write-up and its
+  rail take the study page's width as the Claims tab's list and aside do, and a rail widened past 340px takes
+  the page's spare room before the article's. A page's thread rail (`aria-label` `Thread`, a deleted page's) is
+  not resizable.
 - **1100px and under.** No handle; the rail's sections follow the main column, full width, and the body is
   static with no max height.
 
@@ -183,8 +183,8 @@ study's Write-up tab spec 17's study page calls `usePanel`; this spec adds nothi
 through `usePaletteActions` (§5.2). Share links have no panel (spec 14).
 
 **The ⋯ menu.** Every report view's header has a ⋯ menu (kit `Menu`): its own items (`Delete page` on a page,
-for project admins, §2.6), then spec 14's `usePageOverflowActions()` under a separator (`Print`, §2.11, is one).
-With neither, the menu is not drawn; a share link has none.
+for project admins, §2.6), then spec 14's `usePageOverflowActions()` under a separator (`Print`, §2.11, is
+one). With neither, the menu is not drawn; a share link has none.
 
 ### 2.3 The write-up page
 
@@ -322,12 +322,12 @@ Markdown report or a page with enough headings gets an outline; an image and an 
   `--fg-muted`), then one link per entry (`#b-{anchor}`, `--text-13` `--fg-2`, at most 2 lines).
 - Everywhere else (1100px and under, phones, the side panel open, reading mode) it is a fold at the top of the
   article, after the byline, the audit facts and the warnings: `details.doc-outline-fold`, closed, its summary
-  the disclosure icon, `Outline` and the count `{n}` (`--fg-muted`); the same list inside. Its rows are at least
-  32px high on touch screens.
+  the disclosure icon, `Outline` and the count `{n}` (`--fg-muted`); the same list inside. Its rows are at
+  least 32px high on touch screens.
 - The section being read: the reading row is the last row whose top is at or above a line a third of the way
   down the window (one `IntersectionObserver`, no scroll listener); its entry is the last listed heading at or
-  before it, which carries `aria-current="location"`, `--fg` text and a 2px `--accent` bar at its left. Above the
-  first listed heading no entry is marked. Nothing moves when the mark changes.
+  before it, which carries `aria-current="location"`, `--fg` text and a 2px `--accent` bar at its left. Above
+  the first listed heading no entry is marked. Nothing moves when the mark changes.
 - Choosing an entry (a click, or Enter on its link) closes the fold and lands its heading as a `#b-` link lands
   a row (its top a third of the way down, focus on the row), without selecting it or changing the address. A
   click with a modifier key, or the middle button, keeps the link's own `#b-{anchor}`.
@@ -343,14 +343,14 @@ is focusable; Escape, a scroll, a press or leaving closes it.
   in sans `--text-14`, cut at four lines. The chip carries no native title.
 - A message citation (spec 15's chip, in threads, agents' answers, asks' answers and trace steps): the
   message by its place (`GET /api/samples/{id}/branches/{key}/messages/{seq}`, SPEC.md "v2: Inspect ingest and
-  adapters › API", or its share twin), in a card of one fixed size: the author as the transcript names them (`auditor as
-  pm`, `auditor`), `Auditor rewrite` when the auditor rewrote the post for some of its recipients, the chip's
-  label as the place, then the text as plain text, cut at six lines (`…` when the server cut it at 4,000
-  characters; the tool calls' names in mono when it has no text). While it loads, still shapes in the same box;
-  any failure shows `Message not available`. A citation without a branch reads the sample's default branch;
-  one without a transcript kind reads the transcript the sample page opens on. The last 50 places read are kept
-  for the life of the page, per reader (a member, or one share link), and two cards asking for one place share
-  one request.
+  adapters › API", or its share twin), in a card of one fixed size: the author as the transcript names them
+  (`auditor as pm`, `auditor`), `Auditor rewrite` when the auditor rewrote the post for some of its recipients,
+  the chip's label as the place, then the text as plain text, cut at six lines (`…` when the server cut it at
+  4,000 characters; the tool calls' names in mono when it has no text). While it loads, still shapes in the
+  same box; any failure shows `Message not available`. A citation without a branch reads the sample's default
+  branch; one without a transcript kind reads the transcript the sample page opens on. The last 50 places read
+  are kept for the life of the page, per reader (a member, or one share link), and two cards asking for one
+  place share one request.
 - No peek: on touch screens, in blind review (a veiled document draws no link, and a blind frame's citations
   never peek), on the margin's notes (the evidence is printed there), on the Claims tab's citations, inside an
   unfurled block, on a figure's bars, on a range citation (`#a–b`), and on a message citation on the cited
@@ -388,12 +388,12 @@ order: inside each block its links, chips and linked numbers, then its margin's 
 to right. Blocks themselves are not tab stops, so a long write-up costs only its links. With focus in the
 article: `j` and `k` select the next and previous block and move focus to it; `c` opens a new thread on the
 selected block; Tab from a selected block reaches its `Comment` and `Copy link to this block` controls before
-the next block's links. A number or a chip that peeks shows its card when it takes keyboard focus; Escape closes
-the card first, before the side panel, a selected block or reading mode hear it. Then the rail: the column
-handle (`Reports width`), the outline, the shelf, the thread, the reply box; where the outline is a fold, its
-summary comes after the byline. `f` enters and leaves reading mode (§2.10). The palette (spec 14) offers
-`Comment on this block` and `Copy link to this block` for the selected block. Nothing is reachable only by
-hover. `j`, `k` and `c` are listed in the `?` overlay under `Write-up` (spec 14's `lib/keys.ts`).
+the next block's links. A number or a chip that peeks shows its card when it takes keyboard focus; Escape
+closes the card first, before the side panel, a selected block or reading mode hear it. Then the rail: the
+column handle (`Reports width`), the outline, the shelf, the thread, the reply box; where the outline is a
+fold, its summary comes after the byline. `f` enters and leaves reading mode (§2.10). The palette (spec 14)
+offers `Comment on this block` and `Copy link to this block` for the selected block. Nothing is reachable only
+by hover. `j`, `k` and `c` are listed in the `?` overlay under `Write-up` (spec 14's `lib/keys.ts`).
 
 **Themes.** Night as the board. Daylight: paper `--bg`, white surfaces, the same structure; `--side-a` and
 `--side-b` take spec 17's daylight values. The auditor's image keeps `--report-paper` in both.
@@ -490,8 +490,9 @@ the table`, `Thread on this paragraph`, `Thread on this heading`, `Thread on thi
 quote`, `Thread on this image` or `Thread on this block` (`--text-11` uppercase `--fg-muted`). The thread, its replies, resolve and reopen, and
 the reply box (`Reply, or @ an agent`) are spec 15's components; this spec gives them a `block` target (§4.7).
 With no block selected, the section is not shown. A selected block with no thread shows the reply box alone,
-whose first post starts the thread. Where the rail is not showing (phones, the side panel open, or reading mode, which
-`Comment` and `c` end), `Comment` and `c` call spec 14's `openPanel("threads", threadKey({target_type: "block", target_id}))` (`threadKey` from
+whose first post starts the thread. Where the rail is not showing (phones, the side panel open, or reading
+mode, which `Comment` and `c` end), `Comment` and `c` call spec 14's `openPanel("threads",
+threadKey({target_type: "block", target_id}))` (`threadKey` from
 spec 15's `lib/threads.ts`), which opens the block's thread, or its empty reply box, in the side panel (a sheet
 on phones).
 
@@ -554,10 +555,10 @@ the header and the tabs stay.
   The outline shows as its fold (§2.3). The side panel stays mounted and hidden, so it comes back as it was;
   its toggle reads `aria-expanded="false"`. Focus inside what hides moves to `main`. The first block (or the
   title) in view keeps its height across the switch. No sky opens and nothing moves.
-- **Leaving.** `f` again, Esc (when no menu, popover or field has it), anything that opens the side panel (⌘J or
-  Ctrl+J, the panel toggle, the palette's side panel row, `Comment` or `c` on a block, a link with `?panel=`;
-  the panel then shows on its tab), or a page that does not offer the mode (Claims, a sample, blind review).
-  Moving from one document to another keeps it.
+- **Leaving.** `f` again, Esc (when no menu, popover or field has it), anything that opens the side panel (⌘J
+  or Ctrl+J, the panel toggle, the palette's side panel row, `Comment` or `c` on a block, a link with
+  `?panel=`; the panel then shows on its tab), or a page that does not offer the mode (Claims, a sample, blind
+  review). Moving from one document to another keeps it.
 - **Kept.** sessionStorage `cosmos.reading-mode` holds `on` while the mode is on and is removed when it ends
   (read and written in try/catch), so a reload keeps the mode and a new tab starts without it. Reloading a
   `?panel=` address keeps the mode; a new link to it ends it.

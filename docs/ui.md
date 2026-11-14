@@ -46,11 +46,11 @@ The names before the refresh (`--text`, `--muted`, `--link`, `--warn`, `--radius
 The dark values are written twice, under `@media screen and (prefers-color-scheme: dark)` for
 `:root:not([data-theme="light"])` and under `@media screen` for `:root[data-theme="dark"]`, the theme someone
 picked; `styles.test.ts` fails when the two blocks differ. Change both. Dark is for screens only: on paper
-neither block applies, so print resolves every token to its daylight value ("Paper"). The app is dark first: with no stored choice `public/theme-init.js` sets
-`data-theme="dark"` before first paint (`lib/theme.ts`'s `loadTheme` answers `dark`), and Auto is stored as
-`system`, which leaves `data-theme` off so the system's setting decides. The browser checks run each
-configuration in its own colour scheme, so every context they make picks Auto first
-(`scripts/browser_checks/theme.cjs`, `followSystemTheme`).
+neither block applies, so print resolves every token to its daylight value ("Paper"). The app is dark first:
+with no stored choice `public/theme-init.js` sets `data-theme="dark"` before first paint (`lib/theme.ts`'s
+`loadTheme` answers `dark`), and Auto is stored as `system`, which leaves `data-theme` off so the system's
+setting decides. The browser checks run each configuration in its own colour scheme, so every context they make
+picks Auto first (`scripts/browser_checks/theme.cjs`, `followSystemTheme`).
 
 | Role | Light | Dark | For |
 |---|---|---|---|
@@ -154,24 +154,24 @@ buttons and `--h-touch-sm` 32 for small buttons, chips, segments and list items;
 
 **Resizable columns.** Three columns take a width from the person (`ColumnHandle`, "The kit"): the side panel
 (`--w-panel`, `clamp(440px, 34vw, 520px)` by default), the reports rail of the Write-up tab and the report view
-(`--w-reports-rail` 340) and the share link's notes rail (`--w-rail` 320). The person's widths are `--col-panel`,
-`--col-reports` and `--col-notes` on `:root`, which `lib/columns.ts` writes with `style.setProperty` from
-localStorage (`cosmos.column.panel`, `.reports`, `.notes`) before the first paint (`main.tsx`). Each column's
-own rule clamps its property, so the limits are written once, in CSS: a rail from `--w-col-min` 280 to
-`--w-col-max` 560, the panel from `--w-panel-min` 360 to `--w-reading`, and never wider than its default if that
-would leave the reading column beside it under `--w-read-min` 480 (`side-panel.css`, `reports.css` and `writeup.css`'s `--reports-w`,
-`sample.css`). `--col-reserve` in the reports rail's rule is room another column in that layout would take
-from the rail's limit; nothing sets it. At 1100px and under no column is resizable and the stored widths
-change nothing.
+(`--w-reports-rail` 340) and the share link's notes rail (`--w-rail` 320). The person's widths are
+`--col-panel`, `--col-reports` and `--col-notes` on `:root`, which `lib/columns.ts` writes with
+`style.setProperty` from localStorage (`cosmos.column.panel`, `.reports`, `.notes`) before the first paint
+(`main.tsx`). Each column's own rule clamps its property, so the limits are written once, in CSS: a rail from
+`--w-col-min` 280 to `--w-col-max` 560, the panel from `--w-panel-min` 360 to `--w-reading`, and never wider
+than its default if that would leave the reading column beside it under `--w-read-min` 480 (`side-panel.css`,
+`reports.css` and `writeup.css`'s `--reports-w`, `sample.css`). `--col-reserve` in the reports rail's rule is
+room another column in that layout would take from the rail's limit; nothing sets it. At 1100px and under no
+column is resizable and the stored widths change nothing.
 
 **The reports rail** (`components/reports/ReportRail.tsx`) is the column plus its body: `aside.report-rail`
 (id `reports-rail` when resizable) holds the `ColumnHandle` as its first child and one `div.report-rail-body`
 with the outline, the shelf and the thread. The aside carries the edge and the handle the whole height of the
-text (on the Write-up tab it has `align-self: stretch`); above 1100px the body is sticky (`top` the top bar plus
-`--s-16`), at most the viewport's height less `--s-32`, and scrolls within itself, so a long shelf never takes
-the outline or the handle out of view. At 1100px and under the body is static with no max height. Above 1100px
-the Write-up tab's panel (`.study-panel-writeup:has(> .writeup-layout)`) has no max width, so the write-up and its
-rail take the study page's width as the Claims tab does.
+text (on the Write-up tab it has `align-self: stretch`); above 1100px the body is sticky (`top` the top bar
+plus `--s-16`), at most the viewport's height less `--s-32`, and scrolls within itself, so a long shelf never
+takes the outline or the handle out of view. At 1100px and under the body is static with no max height. Above
+1100px the Write-up tab's panel (`.study-panel-writeup:has(> .writeup-layout)`) has no max width, so the
+write-up and its rail take the study page's width as the Claims tab does.
 
 **Reading mode** (`components/ReadingMode.tsx`, `lib/reading.ts`) is one attribute, `data-reading-mode` on
 `div.app` (and on `div.app-shared` on a share link), distinct from `data-reading`. Under it `shell.css`,
@@ -240,8 +240,8 @@ The app is a quiet sky: a few movements, each of which means live, selected, arr
 | `--travel-4` / `--travel-8` | `4px` / `8px` | arrivals, overlays and rows / the side panel and sheets |
 
 The `@media (prefers-reduced-motion: reduce), print` block sets every `--dur-*` and `--stagger-step` to `0ms`
-and every `--travel-*` to `0px`, so paper is at rest too; the periods are left alone because their loops are not declared under reduce.
-`linear` is the easing of rotation.
+and every `--travel-*` to `0px`, so paper is at rest too; the periods are left alone because their loops are
+not declared under reduce. `linear` is the easing of rotation.
 
 **`motion.css`** holds every `@keyframes` (`rise-in`, `fade-in`, `fade-out`, `slide-in-end`, `slide-out-end`,
 `slide-in-start`, `sheet-in`, `rise-from-baseline`, `draw-check`, `twinkle`, `orbit`, `brand-orbit`,
@@ -251,24 +251,24 @@ owner removes the element on `animationend`, or at once when `getAnimations()` i
 `.arrive-d0` to `-d7`, `.star-selected` (the halo, on `::after`; it twinkles only with `data-live="on"`),
 `.check-draw` (a path with `pathLength="1"`), `.rise-from-baseline` with `.is-drawing`, `.sky` and
 `.sky-star-1` to `-4`, `.brand-mark[data-loading] .brand-dot`, `.satellite` and its parts, and the overlays'
-entries (`.popover-panel`, `.peek`, `.bell-menu`, `.dialog[open]`, sheets, the palette, the overlay sidebar, the side
-panel and its `data-closing` exit, `dialog[open]::backdrop`, `.toast-enter`, `.toast-moved`, `.hl-float`).
-Other files do not set `animation`, `box-shadow`, `opacity` or `transform` on these classes. Transitions (a
-control's colours, a chevron, a marker) stay in the file of what they style, under the token rules. Every loop
-sits inside `@media (prefers-reduced-motion: no-preference)`, and every one-shot fills `backwards` (`.leave`
-and the panel's exit `forwards`, since their elements go), so at rest no element keeps a transform or a lowered
-opacity.
+entries (`.popover-panel`, `.peek`, `.bell-menu`, `.dialog[open]`, sheets, the palette, the overlay sidebar,
+the side panel and its `data-closing` exit, `dialog[open]::backdrop`, `.toast-enter`, `.toast-moved`,
+`.hl-float`). Other files do not set `animation`, `box-shadow`, `opacity` or `transform` on these classes.
+Transitions (a control's colours, a chevron, a marker) stay in the file of what they style, under the token
+rules. Every loop sits inside `@media (prefers-reduced-motion: no-preference)`, and every one-shot fills
+`backwards` (`.leave` and the panel's exit `forwards`, since their elements go), so at rest no element keeps a
+transform or a lowered opacity.
 
-**The movements**, by the ids the specs cite: M1 the sky's twinkle (`.sky-star`: dark, above 1100px, in an
-open layout, never while the page has `[data-reading]`; reading mode opens no sky); M2 content arrival; M3 the sample stars coming out;
-M4 star hover; M5 a group's dim; M6 the selected star; M7 the brand star while a route loads; M8 still
-placeholders; M9 the sliding tab and sidebar markers; M10 overlays in; M11 the side panel, sheets and the
-overlay sidebar; M12 a working agent's satellite; M13 an answer landing; M14 a trace step arriving; M15 a
-thread folding and unfolding; M16 a blind review answer; M17 a figure drawn from the logs; M18 the theme
-cross-fade; M19 Copied; M20 a control's response; M21 busy (`.spinner`). M10 includes the evidence peek
-(`.peek`); M20 includes a column handle's line (its colour after `--dur-200` on hover, at once on focus and
-drag). Overlays close at once; only the side panel has an exit. Reading mode, the outline's mark, a resize and
-paper add no movement. Nothing else moves, in CSS or in script.
+**The movements**, by the ids the specs cite: M1 the sky's twinkle (`.sky-star`: dark, above 1100px, in an open
+layout, never while the page has `[data-reading]`; reading mode opens no sky); M2 content arrival; M3 the
+sample stars coming out; M4 star hover; M5 a group's dim; M6 the selected star; M7 the brand star while a route
+loads; M8 still placeholders; M9 the sliding tab and sidebar markers; M10 overlays in; M11 the side panel,
+sheets and the overlay sidebar; M12 a working agent's satellite; M13 an answer landing; M14 a trace step
+arriving; M15 a thread folding and unfolding; M16 a blind review answer; M17 a figure drawn from the logs; M18
+the theme cross-fade; M19 Copied; M20 a control's response; M21 busy (`.spinner`). M10 includes the evidence
+peek (`.peek`); M20 includes a column handle's line (its colour after `--dur-200` on hover, at once on focus
+and drag). Overlays close at once; only the side panel has an exit. Reading mode, the outline's mark, a resize
+and paper add no movement. Nothing else moves, in CSS or in script.
 
 **Kit parts.**
 
@@ -302,26 +302,27 @@ the list lacks. Otherwise reuse a class above.
 
 ## Paper
 
-`styles/print.css`, in the `print` layer after `pages` and before `motion`, draws a write-up, a Markdown report,
-an image and a page as daylight paper whatever the theme: the dark token blocks are screen only, so every token
-resolves to its light value, and the motion tokens are at rest. One `@page` rule sets the page box (`size:
-auto; margin: 16mm 18mm`, the one place a length is not a token); everything else is under `@media print`. On
-paper a document is its header (crumbs as text and the title), its byline with dates (`PrintedTime` in
-`components/Print.tsx`: the screen's "3d ago" in `.screen-only`, a date in `.print-only`), its checks line, the
-authored text, its figures with captions, the margin's checks in words, and one source line at the end
-(`PrintSource`, `.print-source`). Hidden: the sidebar, the top bar, the side panel, the reports rail, the column
-handle, the outline (`.doc-outline`, `.doc-outline-fold`), any `.peek`, toasts, the sky, dialogs and popovers, the
-header's actions and tabs, the write-up's controls, a margin's thread line (`.margin-note-thread`), the share
-banner, the image's actions, the figure's unpressed drawing, an uploaded page's frame (`.report-frame-box`) and
-anything `.screen-only`. `.print-only` (hidden on screen by `base.css`) shows. The write-up's narrow layout
-applies at any paper width (`writeup.css`'s 720px block also reads `print`), so the notes follow their block.
-An external link prints its address after its text (`::after`, unless it has `data-bare`, set where the label
-is the address); an in-app link is plain text, and only a number that differs from the logs keeps its dashed
-`--danger-fg` underline. On a figure, side B's bars and swatch carry a 1px `--fg` edge, so the two sides stay
-apart where their hues print as one grey. Before any print (the menu's or the browser's own), `installPrintPrep`
-(`main.tsx`) loads lazy images and opens each `details[data-print-open]` (a margin's `n more checks`), and closes
-them after. The browser's own headers and footers print the page's address, which on a share link holds its
-token; the source line itself reads `cosmos · shared link` there.
+`styles/print.css`, in the `print` layer after `pages` and before `motion`, draws a write-up, a Markdown
+report, an image and a page as daylight paper whatever the theme: the dark token blocks are screen only, so
+every token resolves to its light value, and the motion tokens are at rest. One `@page` rule sets the page box
+(`size: auto; margin: 16mm 18mm`, the one place a length is not a token); everything else is under `@media
+print`. On paper a document is its header (crumbs as text and the title), its byline with dates (`PrintedTime`
+in `components/Print.tsx`: the screen's "3d ago" in `.screen-only`, a date in `.print-only`), its checks line,
+the authored text, its figures with captions, the margin's checks in words, and one source line at the end
+(`PrintSource`, `.print-source`). Hidden: the sidebar, the top bar, the side panel, the reports rail, the
+column handle, the outline (`.doc-outline`, `.doc-outline-fold`), any `.peek`, toasts, the sky, dialogs and
+popovers, the header's actions and tabs, the write-up's controls, a margin's thread line
+(`.margin-note-thread`), the share banner, the image's actions, the figure's unpressed drawing, an uploaded
+page's frame (`.report-frame-box`) and anything `.screen-only`. `.print-only` (hidden on screen by `base.css`)
+shows. The write-up's narrow layout applies at any paper width (`writeup.css`'s 720px block also reads
+`print`), so the notes follow their block. An external link prints its address after its text (`::after`,
+unless it has `data-bare`, set where the label is the address); an in-app link is plain text, and only a number
+that differs from the logs keeps its dashed `--danger-fg` underline. On a figure, side B's bars and swatch
+carry a 1px `--fg` edge, so the two sides stay apart where their hues print as one grey. Before any print (the
+menu's or the browser's own), `installPrintPrep` (`main.tsx`) loads lazy images and opens each
+`details[data-print-open]` (a margin's `n more checks`), and closes them after. The browser's own headers and
+footers print the page's address, which on a share link holds its token; the source line itself reads `cosmos ·
+shared link` there.
 
 ## The kit
 
@@ -413,12 +414,12 @@ What the kit adds for pages:
 - **Peeks** (`components/ui/Peek.tsx`, `lib/peek.ts`): `usePeek(card)` returns `trigger`, props to spread on
   a link, and `layer`, rendered beside it: a card (`.peek`, `role="tooltip"`, the trigger's
   `aria-describedby` while open) after 400ms of hover (`PEEK_OPEN_MS`; at once while another card the pointer
-  held is open or within 300ms of its closing, `PEEK_WARM_MS`), or at once on keyboard focus (`:focus-visible`, never a focus
-  `ScrollMemory` gives back, `restoringFocus()`). It closes 150ms after the pointer leaves both trigger and
-  card (`PEEK_CLOSE_MS`), at once on Escape (one capture-phase `keydown` listener on `window`, held only while
-  a card is open, which calls `preventDefault`), on a press, on a resize, on focus moving anywhere but the
-  trigger and the card, and on an outside scroll; a card held by keyboard focus is placed again on scroll
-  while its trigger stays in the window. One card at a time; nothing in it is focusable; none on touch
+  held is open or within 300ms of its closing, `PEEK_WARM_MS`), or at once on keyboard focus (`:focus-visible`,
+  never a focus `ScrollMemory` gives back, `restoringFocus()`). It closes 150ms after the pointer leaves both
+  trigger and card (`PEEK_CLOSE_MS`), at once on Escape (one capture-phase `keydown` listener on `window`, held
+  only while a card is open, which calls `preventDefault`), on a press, on a resize, on focus moving anywhere
+  but the trigger and the card, and on an outside scroll; a card held by keyboard focus is placed again on
+  scroll while its trigger stays in the window. One card at a time; nothing in it is focusable; none on touch
   (`pointerType` `touch`). It is portalled to `body`, or into the open modal `<dialog>` that holds the
   trigger, `position: fixed`, at most 360 by 320 and 12px inside the window's edges (`PEEK_GUTTER`), 4px from
   the trigger's line (`PEEK_GAP`): below it when it fits, else above, else on the side with more room,
@@ -585,8 +586,8 @@ passes through to the outer one, so there is never a second stack. Then:
   CSS. It also fails when the two dark token blocks differ or `package.json`'s dependencies change. Paper has
   two cases of its own: `keeps the dark theme off paper` (both dark blocks under `@media screen`, the
   reduced-motion block also reading `, print`) and `keeps paper rules on paper` (one `@page` rule, every other
-  rule of `print.css` under `@media print`, `.print-only` hidden on screen at every width, and `print` the layer
-  before `motion`). A font face's descriptors (`@font-face`) are not checked.
+  rule of `print.css` under `@media print`, `.print-only` hidden on screen at every width, and `print` the
+  layer before `motion`). A font face's descriptors (`@font-face`) are not checked.
 - The same test checks motion ("Motion"), each rule with a self-test on examples: `duration not a --dur-* or
   --period-* token` (a literal time in `transition*` or `animation*` outside `tokens.css`; `0s`, `0ms` and a
   `calc()` of a token pass), `easing not a token` (`cubic-bezier(`, `steps(`, `ease`, `ease-in`, `ease-out`,

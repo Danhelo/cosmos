@@ -723,8 +723,8 @@ Changed:
     only (a study page passes closed); the viewer's choice is kept per page kind in localStorage
     `cosmos.panel.{kind}` and applies above 1100px. Shown on pages in a project's scope only. A page whose
     registration holds (a study the viewer is reviewing blind) shows its hold node in Threads and Ask, hides the
-    count, and the palette has no Ask row for it. Above 1100px beside `main` (not at full width) its left edge is
-    the kit's `ColumnHandle` (`role="separator"`, `Side panel width`): a drag, or with focus ArrowLeft and
+    count, and the palette has no Ask row for it. Above 1100px beside `main` (not at full width) its left edge
+    is the kit's `ColumnHandle` (`role="separator"`, `Side panel width`): a drag, or with focus ArrowLeft and
     ArrowRight (16px, 64 with Shift), Home and End, sets the width from 360px to `--w-reading`, and past the
     default never so wide that `main` falls under 480px; Enter or a double-click returns to the default
     (`clamp(440px, 34vw, 520px)`). The width is kept in localStorage `cosmos.column.panel` (in try/catch) and
@@ -3002,8 +3002,8 @@ The reading tools:
   typing (Ctrl+Enter, Cmd+Enter, saves a comment, a highlight or feedback), @-mentions, and Send feedback in
   the account menu (on a phone, in Menu). On a report view, a page and the study's Write-up tab (also under
   `/s/:token`), `f` enters and leaves reading mode and Esc leaves it (the overlay's `Write-up` group:
-  `Enter or leave reading mode`, `Leave reading mode`; "Redesign: Reports › Frontend routes"). Keys are ignored while typing in a text field, with Ctrl, Cmd or
-  Alt, and while a dialog is open. The focused message has a
+  `Enter or leave reading mode`, `Leave reading mode`; "Redesign: Reports › Frontend routes"). Keys are ignored
+  while typing in a text field, with Ctrl, Cmd or Alt, and while a dialog is open. The focused message has a
   visible outline. On a shared page only the reading keys work (`SHARED_ACTIONS`: `j`, `k`, `n`, `p`, `[`,
   `]`, the range keys, `y`, the tab keys, `c` for a thread with comments, and `?`, whose overlay lists only
   them and no feedback hint).
