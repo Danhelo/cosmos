@@ -47,6 +47,43 @@ dialog::backdrop {
   bottom: calc(100% + var(--s-4));
 }
 
+/* ------------------------------------------------------------------ peeks (usePeek: the evidence behind a number or a chip) */
+
+/* the popover's surface, fixed and portalled; usePeek writes the measured place (--peek-x, --peek-y) and the room
+   it has (--peek-max-h). Never in flow, so nothing shifts; nothing in it is focusable */
+.peek {
+  position: fixed;
+  left: var(--peek-x, 0);
+  top: var(--peek-y, 0);
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  width: max-content;
+  max-width: min(360px, calc(100vw - var(--s-24)));
+  max-height: var(--peek-max-h, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--s-12);
+  background: var(--surface-raised);
+  color: var(--fg);
+  border: 1px solid var(--border-raised);
+  border-radius: var(--r-10);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* content still loading (PeekLoad): a fixed size, so the card is placed once */
+.peek-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  width: 240px;
+}
+
 /* ------------------------------------------------------------------ menus (the old .menu and the kit's Menu) */
 
 .menu a,

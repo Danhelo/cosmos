@@ -26,6 +26,7 @@ export { Menu, OverflowMenu, type MenuEntry, type MenuItem, type MenuRadios } fr
 export { Crumbs, PageHeader, type Crumb } from "./PageHeader";
 export { Card, Panel, type PanelProps } from "./Panel";
 export { Popover } from "./Popover";
+export { PeekLoad, usePeek, type PeekTriggerProps } from "./Peek";
 export { SectionNav, sectionNavSelected, type SectionNavItem } from "./SectionNav";
 export { Segmented, type SegmentedOption } from "./Segmented";
 export { Skeleton, type SkeletonVariant } from "./Skeleton";

@@ -11,6 +11,7 @@ import { cutSpans, imagePlan, isAppPath, orderSpans, type ImagePlan } from "../.
 import { ScopedLink, useInScope } from "../ScopedLink";
 import { cx } from "../ui";
 import { FigureTwin } from "./FigureTwin";
+import { NumberPeekLink } from "./NumberPeek";
 import { RefChip, UnfurlBlock } from "./UnfurlBlock";
 
 export interface BlockContext {
@@ -35,15 +36,12 @@ function firstImage(blocks: MdBlock[]): ImageNode | null {
   return null;
 }
 
-/** A checked number: a link to the runs it counts, underlined in dashes when it differs from the logs. */
+/** A checked number: a link to the runs it counts, underlined in dashes when it differs from the logs, with its
+ * evidence peek; text with no peek when it may not lead anywhere. */
 function NumberLink({ check, text }: { check: Extract<ReportCheck, { kind: "number" }>; text: string }) {
   const inScope = useInScope();
   if (!isAppPath(check.url) || !inScope(check.url)) return <span className={cx("num", check.status === "differs" && "num-differs")}>{text}</span>;
-  return (
-    <ScopedLink to={check.url} className={cx("num num-link", check.status === "differs" && "num-differs")}>
-      {text}
-    </ScopedLink>
-  );
+  return <NumberPeekLink check={check} text={text} />;
 }
 
 /** An image inside a sentence: its alt text, a link to its image view when it is the block's uploaded image. */
@@ -121,7 +119,7 @@ export function ReportBlock({ block, ctx }: { block: Block; ctx: BlockContext })
       const s = p.span;
       if (s.kind === "ref") {
         const r = ctx.refs[s.ref];
-        return r ? <RefChip key={i} of={r} /> : p.text;
+        return r ? <RefChip key={i} of={r} peek /> : p.text;
       }
       const check = block.checks[s.check];
       return check?.kind === "number" ? <NumberLink key={i} check={check} text={p.text} /> : p.text;
@@ -131,7 +129,7 @@ export function ReportBlock({ block, ctx }: { block: Block; ctx: BlockContext })
     if (node.scope !== "app") return undefined;
     const key = block.links[node.href];
     const r = key ? ctx.refs[key] : undefined;
-    return r ? <RefChip of={r} /> : undefined;
+    return r ? <RefChip of={r} peek /> : undefined;
   };
   const renderImage = (node: ImageNode): ReactNode => <InlineImage plan={imagePlan(node, block.image, ctx.base)} />;
 

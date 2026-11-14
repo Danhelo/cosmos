@@ -182,21 +182,28 @@ export function threadNote(total: number, kind: BlockKind): string {
   return `${total} ${total === 1 ? "thread" : "threads"} on ${place}`;
 }
 
-function checkNotes(check: ReportCheck, i: number): Note[] {
-  if (check.kind === "number") {
-    if (check.status !== "differs") return [];
-    return [
-      {
-        key: `n${i}`,
-        tone: "danger",
-        lines: [
-          { text: "Differs from the logs", lead: true },
-          { text: `Logs: ${check.logs.k}/${check.logs.n} · ${check.target} · ${check.variant}` },
-          ...(isAppPath(check.url) ? [{ text: runsLink(check.logs.n), href: check.url }] : []),
-        ],
-      },
-    ];
+/**
+ * A checked number's note, one string source for its two places: the margin's (a differing number: the lead,
+ * the logs' count and a link to its runs) and its evidence peek's card (either status: the lead, the count, the
+ * measure and the runs without a value, and no link, since nothing in the card is focusable).
+ */
+export function numberNote(check: Extract<ReportCheck, { kind: "number" }>, where: "margin" | "card", key = "n"): Note {
+  const same = check.status === "same";
+  const lines: NoteLine[] = [
+    { text: same ? "Matches the logs" : "Differs from the logs", lead: true },
+    { text: `Logs: ${check.logs.k}/${check.logs.n} · ${check.target} · ${check.variant}` },
+  ];
+  if (where === "margin") {
+    if (isAppPath(check.url)) lines.push({ text: runsLink(check.logs.n), href: check.url });
+  } else {
+    if (check.measure) lines.push({ text: check.measure });
+    if (check.logs.incomplete > 0) lines.push({ text: `${check.logs.incomplete} without a value` });
   }
+  return { key, tone: same ? "ok" : "danger", lines };
+}
+
+function checkNotes(check: ReportCheck, i: number): Note[] {
+  if (check.kind === "number") return check.status === "differs" ? [numberNote(check, "margin", `n${i}`)] : [];
   if (check.status === "missing") return [{ key: `q${i}`, tone: "notice", lines: [{ text: "Not found in the transcript", lead: true }] }];
   const notes: Note[] = [];
   const place = check.place;

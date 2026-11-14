@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import type { MentionRef } from "../../api";
+import { CitationChip } from "../../components/ui/CitationChip";
 import { Markdown } from "../../components/ui/Markdown";
 import { parseMarkdown } from "./parse";
 import { renderBlocks, type RenderOptions } from "./render";
@@ -115,6 +116,13 @@ describe("the default rendering", () => {
       '<div><p>/samples/12?branch=branch-1#msg-16 and <a class="cite-chip" title="message #16 on branch-1 of sample 12" href="/samples/12?branch=branch-1#msg-16">#16</a></p></div>',
     );
     expect(html("[claim 3](/studies/st4dy7ab?tab=claims#claim-3)")).toContain('<a class="cite-chip" title="claim 3 of study st4dy7ab" href="/studies/st4dy7ab?tab=claims#claim-3">claim 3</a>');
+  });
+
+  it("keeps a thread's chip exactly as before, and drops the title only where a chip peeks", () => {
+    // the chip above carries its title and no aria-describedby; a peeking chip carries neither at rest
+    const cite = { kind: "message" as const, href: "/samples/12#msg-16", label: "#16", title: "message #16 of sample 12" };
+    const peeking = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(CitationChip, { citation: cite, peek: () => "card" })));
+    expect(peeking).toBe('<a class="cite-chip" href="/samples/12#msg-16">#16</a>');
   });
 
   it("renders mentions as today's chips", () => {

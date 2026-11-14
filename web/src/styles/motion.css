@@ -167,8 +167,9 @@
 
 /* ------------------------------------------------------------------ component targets */
 
-/* M10: menus, popovers, the bell panel, the palette and dialogs rise 4px; closing is instant */
+/* M10: menus, popovers, peeks, the bell panel, the palette and dialogs rise 4px; closing is instant */
 .popover-panel,
+.peek,
 .bell-menu,
 dialog.palette[open],
 .dialog[open] {
