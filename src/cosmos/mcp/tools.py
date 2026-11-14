@@ -2127,7 +2127,9 @@ def _own_state(ctx: ToolContext, study: dict[str, Any]) -> dict[str, Any]:
     §7.1): an agent gets what a caller with no user gets."""
     if ctx.agent_id is None:
         return study
-    own = {"seen": True, "claims_answered": 0} | ({"revealed_at": None} if "revealed_at" in study else {})
+    own = {"seen": True, "blind": "none", "claims_answered": 0} | (
+        {"revealed_at": None} if "revealed_at" in study else {}
+    )
     return {**study, **own}
 
 

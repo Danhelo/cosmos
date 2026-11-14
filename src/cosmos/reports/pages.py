@@ -31,6 +31,7 @@ from cosmos.reports.access import reaches_page, veiled_study
 from cosmos.reports.blocks import heading_text, split
 from cosmos.reports.threads import MAX_HEADING
 from cosmos.scan import scan_note
+from cosmos.studies import blind_state
 
 MAX_TITLE = 200
 MAX_BODY = 100_000
@@ -99,6 +100,15 @@ def _may_write(caller: Caller, project_id: int, agent: Agent | None) -> None:
 
 def _seen(db: Session, caller: Caller, page: Page, agent: Agent | None) -> bool:
     return agent is not None or veiled_study(db, caller, page=page) is None
+
+
+def _blind(db: Session, caller: Caller, page: Page, agent: Agent | None) -> str:
+    """`blind` beside `seen`: the caller's blind review of the page's study; `none` for a page on a run, an
+    agent and a share link."""
+    if agent is not None or caller.share is not None or caller.user is None or page.study_id is None:
+        return "none"
+    study = db.get(Study, page.study_id)
+    return "none" if study is None else blind_state(db, caller.user.id, study)
 
 
 def own(page: Page, caller: Caller, agent: Agent | None) -> bool:
@@ -189,6 +199,7 @@ def page_json(
         "can_edit": can_edit(db, caller, page, agent),
         "can_delete": can_delete(caller, page, agent),
         "seen": seen,
+        "blind": _blind(db, caller, page, agent),
         "doc": doc,
     }
 

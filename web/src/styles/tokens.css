@@ -716,6 +716,14 @@
   --w-nav: 216px;
   --w-rail-nav: 56px;
   --w-panel: clamp(440px, 34vw, 520px);
+  /* resizable columns (ColumnHandle): the panel's narrowest, the reading column a handle never squeezes below,
+     a rail's range and the reports rail's default; the person's widths are --col-panel, --col-reports and
+     --col-notes, set on :root (lib/columns.ts) */
+  --w-panel-min: 360px;
+  --w-read-min: 480px;
+  --w-col-min: 280px;
+  --w-col-max: 560px;
+  --w-reports-rail: 340px;
   --topbar-h: 0px;
 }
 @media (max-width: 720px) {

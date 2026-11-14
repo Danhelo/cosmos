@@ -421,7 +421,8 @@ def _shown_thread(db: Session, caller: Caller | None, comment: Comment) -> bool:
 
 def now_json(db: Session, settings: Settings, agent: Agent, caller: Caller | None) -> dict[str, Any] | None:
     """`Agent.now`: the mention it is at work on. Its thread and step only for whoever may see them: an ask's
-    for its asker, a thread for those it is not hidden from."""
+    for its asker (not while it is held from them, `steps.visible`), a thread for those it is not hidden
+    from."""
     from cosmos.agents import steps
 
     found = at_work(db, agent.id)
@@ -431,7 +432,7 @@ def now_json(db: Session, settings: Settings, agent: Agent, caller: Caller | Non
     comment = mention.comment
     private = comment.target_type == "ask"
     if private:
-        shown = caller is not None and caller.user is not None and comment.author_id == caller.user.id
+        shown = caller is not None and steps.visible(db, caller, mention) is not None
     else:
         shown = _shown_thread(db, caller, comment)
     thread = None

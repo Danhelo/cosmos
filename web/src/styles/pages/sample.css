@@ -563,6 +563,10 @@ a.outcome-count:hover {
   .transcript-main {
     padding-bottom: var(--s-48);
   }
+  /* a share link's rail: the person's width (ColumnHandle) from 280 to 560, the transcript keeping 480 */
+  .transcript-layout:has(> .sample-rail) {
+    grid-template-columns: minmax(0, 1fr) clamp(var(--w-col-min), var(--col-notes, var(--w-rail)), max(var(--w-rail), min(var(--w-col-max), calc(100% - var(--w-read-min) - var(--s-20)))));
+  }
 }
 
 /* below 1100px the rail is a sheet: a drawer at the right, a bottom sheet on phones */

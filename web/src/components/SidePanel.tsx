@@ -32,7 +32,7 @@ import { AskTab } from "./ask/AskTab";
 import { useReadingMode } from "./ReadingMode";
 import { Details } from "./panel/Details";
 import { ThreadsTab } from "./threads/ThreadsTab";
-import { Button, COLUMNS_QUERY, Sheet, Tabs, tabId, useMediaQuery, usePhone } from "./ui";
+import { Button, ColumnHandle, COLUMNS_QUERY, Sheet, Tabs, tabId, useMediaQuery, usePhone } from "./ui";
 
 // The Threads and Ask tabs' content (spec 15), one line each; a tab whose line holds no content is not shown.
 const threadsTab: ((r: PanelRegistration) => ReactNode) | null = (r) => <ThreadsTab scope={r.scope} targets={r.targets} lead={r.threadsLead} after={r.threadsAfter} transcript={r.transcript} />; // [panel:threads]
@@ -200,6 +200,7 @@ export function SidePanel() {
       {!wide && view.open ? <div className="side-panel-scrim" aria-hidden="true" onClick={closePanel} /> : null}
       <aside
         ref={asideRef}
+        id="side-panel-column"
         className="side-panel"
         aria-label="Side panel"
         data-mode={wide ? "side" : "drawer"}
@@ -210,6 +211,7 @@ export function SidePanel() {
           if (e.target === e.currentTarget && view.leaving) endPanelExit();
         }}
       >
+        {wide && !view.full ? <ColumnHandle kind="panel" controls="side-panel-column" /> : null}
         {content(false)}
       </aside>
     </>

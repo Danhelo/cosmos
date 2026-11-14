@@ -67,7 +67,8 @@ def list_notifications(
     limit: int = Query(30, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ) -> dict:
-    """Newest first: `items`, `total` (matching the filters) and `unread` (the bell's count)."""
+    """Newest first: `items`, `total` (matching the filters) and `unread` (the bell's count). A mention or a
+    reply whose thread is veiled for the caller now comes without `body` and `excerpt` (spec 15 §4.12)."""
     kinds = notifications.web_kinds(db, caller.user.id)
     where = [Notification.user_id == caller.user.id, Notification.kind.in_(kinds), visible(caller)]
     if unread:
@@ -81,10 +82,14 @@ def list_notifications(
         .order_by(Notification.created_at.desc(), Notification.id.desc())
         .limit(limit)
         .offset(offset)
-    )
+    ).all()
     slug = {pid: o.project.slug for pid, o in caller.opened.items()}
+    held = notifications.held_text(db, caller, rows)
     return {
-        "items": [notifications.notification_json(row, slug.get(row.project_id)) for row in rows],
+        "items": [
+            notifications.notification_json(row, slug.get(row.project_id), held=row.id in held)
+            for row in rows
+        ],
         "total": total or 0,
         "unread": notifications.unread_count(db, caller.user.id, kinds, visible(caller)),
     }

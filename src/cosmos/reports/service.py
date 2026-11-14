@@ -72,7 +72,7 @@ from cosmos.reports.refs import name
 from cosmos.reports.threads import MAX_TITLE, blank_anchors, in_doc
 from cosmos.scan import TooLarge, scan_file
 from cosmos.storage import BlobStore
-from cosmos.studies import current_audit, has_seen
+from cosmos.studies import blind_state, current_audit, has_seen
 from cosmos.threads import states
 
 log = logging.getLogger(__name__)
@@ -1443,7 +1443,13 @@ def study_link(
             anchor = _embedded(db, store, run, path, origin)
             if anchor is not None:
                 url = f"/studies/{study.slug}?tab=writeup#b-{anchor}"
-    return {"slug": study.slug, "name": study.name, "seen": has_seen(db, user_id, study), "url": url}
+    return {
+        "slug": study.slug,
+        "name": study.name,
+        "seen": has_seen(db, user_id, study),
+        "blind": blind_state(db, user_id, study),
+        "url": url,
+    }
 
 
 def _embedded(db: Session, store: BlobStore, run: Run, path: str, origin: str | None) -> str | None:

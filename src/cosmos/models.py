@@ -453,6 +453,19 @@ class StudyReveal(Base):
     via: Mapped[str] = mapped_column(Text)
 
 
+class StudyBlind(Base):
+    """A member started blind review of a study (spec 17 §4.1): from then until they have seen it, its
+    conclusions are veiled for them. A member with no row sees them at once."""
+
+    __tablename__ = "study_blinds"
+
+    study_id: Mapped[int] = mapped_column(ForeignKey("studies.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    started_at: Mapped[datetime] = _created()
+
+
 class Blob(Base):
     """A stored file, deduplicated by sha256.
 

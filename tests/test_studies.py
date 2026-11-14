@@ -13,6 +13,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from conftest import start_blind
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from test_home import add_audit, add_study, answer, user_of
@@ -192,7 +193,9 @@ def test_the_audit_and_its_experiments_make_one_study_in_either_order(
     assert summary["slug"] == study.slug and summary["experiment_count"] == 2
     assert summary["audit"]["slug"] == slugs["audit"] and summary["claim_count"] == 6
     assert summary["budget_usd"] == 1.0 and summary["spent_usd"] == pytest.approx(0.0732)
-    assert summary["seen"] is False and summary["question"].startswith("How does the setup")
+    assert summary["seen"] is True and summary["blind"] == "none"
+    assert summary["question"].startswith("How does the setup")
+    assert start_blind(uploader_client, study.slug) == {"seen": False, "blind": "open"}
 
     assert uploader_client.post(f"/api/studies/{study.slug}/reveal").status_code == 200
     detail = uploader_client.get(f"/api/studies/{study.slug}").json()
@@ -236,6 +239,8 @@ def test_blind_leaves_out_conclusions_and_review(uploader_client, upload_run, en
     upload_run(uploader_client, AUDIT)
     parse_all(engine, settings)
     slug = db.scalar(select(Study.slug))
+    assert "conclusions" in uploader_client.get(f"/api/studies/{slug}").json()  # never started blind review
+    start_blind(uploader_client, slug)
     assert "conclusions" not in uploader_client.get(f"/api/studies/{slug}").json()  # not seen yet
     uploader_client.post(f"/api/studies/{slug}/reveal")
     seen = uploader_client.get(f"/api/studies/{slug}").json()

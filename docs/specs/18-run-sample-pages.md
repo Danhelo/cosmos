@@ -1922,7 +1922,7 @@ Each with its reason. Every open question of the first draft is settled by `rede
   Files tab reads `files[].veiled` (17-H) and gives a veiled file no link; `Audit this judge` stays on the
   Results tab and in the palette; the audit run's page and file names are not veiled, its shelf, report
   views and Findings block are (16 and 17). The server side of the Findings veil (`run_detail` sending no
-  `findings` for a study's audit run to a member who has not seen it) belongs with 17-H's `files[].veiled`
+  `findings` for a study's audit run to a member reviewing it blind) belongs with 17-H's `files[].veiled`
   in `api/runs.py`; this spec makes no backend change. 18-K adds one finding to 17-E's `mock/studies.ts`.
 - **19 (owner of motion and type tokens):** M2 (`useArrival`), M3, M4 (the readout `.grid-legend`, no scale),
   M5 (`.3`), M6 (`a.sample-star.is-selected`, `.star-selected` and `data-live` on the mark, `--glow-star`,

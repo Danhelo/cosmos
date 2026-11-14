@@ -301,6 +301,26 @@
   margin-right: var(--s-12);
 }
 
+.devkit-resize {
+  display: flex;
+  width: 640px;
+  max-width: 100%;
+  min-height: 160px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-14);
+  background: var(--surface);
+}
+.devkit-resize-main {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: var(--s-16);
+}
+/* the specimen's own clamp: 160 to 400, its main keeping 200 */
+.devkit-resize-rail {
+  flex: 0 0 clamp(160px, var(--col-reports, 240px), max(240px, min(400px, calc(100% - 200px))));
+  padding: var(--s-16);
+  border-left: 1px solid var(--border);
+}
 @media (max-width: 720px) {
   .devkit-grounds {
     grid-template-columns: minmax(0, 1fr);

@@ -1263,8 +1263,10 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   Gemini CLI (`stream-json`) are tested against hand-written event fixtures that follow each CLI's documented
   format, not against recorded output of the real CLIs (see "Real agent CLIs" above).
 
-- Study review (v2, spec 17): `blind` means "had not seen the study before this answer", not "saw nothing".
-  Before answering, without recording a reveal, a member can read the raw record: the raw counts of a count
+- Study review (v2, spec 17): a study's conclusions show to a member unless they are reviewing it blind
+  (RULINGS sixth round); `blind` on an answer means "was reviewing the study blind and had not seen it before
+  this answer", not "saw nothing". While reviewing blind, without recording a reveal, a member can read the raw
+  record: the raw counts of a count
   claim (and whether a claim shows dots or citations, which says whether cosmos could count it), the Brief,
   Search, Ledger and Transcript tabs, the audit run's own page (but its Findings block) and file names, its
   `.eval` log and sample page (L2's `request_review` call holds its draft claims and the checker's reading of
@@ -1277,7 +1279,7 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   connection's `seen: true` over MCP (pytest only), or the review queue's caps (200 quote cards and 4,000,000
   characters searched per queue; quotes up to 4,000 characters in posts up to 100,000 and 100,000,000 characters
   per claims refresh) and the 404 and 400 answers to a NUL character, which only pytest exercises. A share link's
-  `POST …/studies/{slug}/reveal` answers 405, not 404 (no route takes a POST there).
+  `POST …/studies/{slug}/reveal` and `…/blind` answer 405, not 404 (no route takes a POST there).
 - Reports (spec 16): the pixels of uploaded images are not scanned for secrets (their bytes and PNG metadata
   text are); a key visible in a screenshot is uploaded. The CLI says so on every upload with images.
 - Reports (spec 16): a sandboxed report can still navigate its own frame to another site, and CSP has no

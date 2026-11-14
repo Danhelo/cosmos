@@ -19,7 +19,7 @@ import { useBlockSelection, WriteupView } from "../components/reports/WriteupVie
 import { WriteupLoading } from "../components/reports/StudyWriteup";
 import { ErrorBox } from "../components/States";
 import { openThread } from "../components/threads/store";
-import { ButtonLink, EmptyState, OverflowMenu, PageHeader, Skeleton, useArrival, useConfirm, useToast, type Crumb, type MenuEntry } from "../components/ui";
+import { ButtonLink, ColumnHandle, EmptyState, OverflowMenu, PageHeader, Skeleton, useArrival, useConfirm, useToast, type Crumb, type MenuEntry } from "../components/ui";
 import { Veil } from "../components/Veil";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare } from "../hooks";
 import { formatBytes, formatDate } from "../lib/format";
@@ -304,7 +304,8 @@ function ReportFrame({
       <div className="report-layout">
         <div className={["report-main", arrive].filter(Boolean).join(" ")}>{children}</div>
         {rail ? (
-          <aside className="report-rail" aria-label="Reports">
+          <aside id="reports-rail" className="report-rail" aria-label="Reports">
+            <ColumnHandle kind="reports" controls="reports-rail" />
             <ReportsShelf items={shelf === undefined ? undefined : (shelf?.items ?? null)} total={shelf?.total} density="list" heading={heading} allHref={allHref} current={current} canAdd={canAdd} addHref={addHref} />
             {thread}
           </aside>

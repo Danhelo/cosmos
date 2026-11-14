@@ -30,7 +30,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 from starlette.datastructures import State
 
-from cosmos import site_secrets, threads
+from cosmos import asks, site_secrets, threads
 from cosmos.agents import inbox as agent_inbox
 from cosmos.agents import mentions, steps
 from cosmos.agents.service import (
@@ -473,12 +473,16 @@ def _mention_row(
     count: int,
 ) -> dict[str, Any]:
     """A row of the mention history. Someone else's private question shows only that it was one (no body, no
-    author, no thread, nor who stopped it: its asker, most often); its asker gets the ask's page as its link.
+    author, no thread, nor who stopped it: its asker, most often); its asker gets the ask's page as its link,
+    unless the ask is held from them (`cosmos.asks.veiled`): it then reads as someone else's.
     A thread veiled for the caller (spec 15 §4.12) shows no body and no link. Neither shows the agent's own
     words about it (its note, its progress line)."""
     comment = mention.comment
     private = comment.target_type == "ask"
     mine = private and caller.user is not None and comment.author_id == caller.user.id
+    if mine:
+        ask = steps.ask_of(db, comment)
+        mine = ask is None or not asks.veiled(db, caller, ask, veil)
     hidden = not private and veil.hides(comment.target_type, comment.target_id, comment.study_id)
     others = private and not mine
     stopped_by = None if others else mention.stopped_by_id

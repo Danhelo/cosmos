@@ -113,6 +113,13 @@
 .study-panel:not(.study-panel-claims) {
   max-width: var(--w-reading);
 }
+/* a reports rail widened past its default (ColumnHandle) takes the page's spare room first, so the write-up keeps
+   its width where the page has room; 1100px and under the rail is under the write-up */
+@media (width > 1100px) {
+  .study-panel.study-panel-writeup {
+    max-width: calc(var(--w-reading) + max(0px, var(--col-reports, var(--w-reports-rail)) - var(--w-reports-rail)));
+  }
+}
 .study-callout {
   margin: 0;
 }
