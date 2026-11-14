@@ -60,6 +60,15 @@ export function anchorY(anchorTop: number, scrollY: number, savedTop: number): n
   return Math.max(0, Math.round(scrollY + anchorTop - savedTop));
 }
 
+/**
+ * The record after the window has scrolled to `y` between full snapshots: the anchor's top is where it is now
+ * (`top`), or, when it is no longer drawn (a row a virtualised list has dropped), where the scroll moved it.
+ */
+export function scrolledRecord(rec: ScrollRecord | undefined, y: number, top: number | null): ScrollRecord {
+  if (!rec) return { y, h: 0, a: null, f: null };
+  return { ...rec, y, a: rec.a && [rec.a[0], Math.round(top ?? rec.a[1] - (y - rec.y))] };
+}
+
 /** A CSS identifier for any string (CSSOM's `CSS.escape`, which tests under Node lack). */
 function cssEscape(value: string): string {
   let out = "";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anchorSelector, anchorY, createScrollStore, entryKey, focusLocator, registerReveal, RESTORE_MS, restoreAction, restoreReady, revealFor, SETTLE_FRAMES, type ScrollRecord } from "./scrollMemory";
+import { anchorSelector, anchorY, createScrollStore, entryKey, focusLocator, registerReveal, RESTORE_MS, restoreAction, restoreReady, revealFor, scrolledRecord, SETTLE_FRAMES, type ScrollRecord } from "./scrollMemory";
 
 const rec = (y: number): ScrollRecord => ({ y, h: 3000, a: null, f: null });
 
@@ -80,6 +80,13 @@ describe("the record", () => {
     expect(focusLocator(b, () => [a, b])).toEqual({ href: "/samples/3", n: 1 });
     expect(focusLocator({ id: ":r3:", getAttribute: () => null }, () => [])).toBeNull();
     expect(focusLocator(null, () => [])).toBeNull();
+  });
+  it("keeps the anchor true to the scroll between full snapshots", () => {
+    const at: ScrollRecord = { y: 1000, h: 3000, a: ['[data-star="8"]', 200], f: { id: "x" } };
+    expect(scrolledRecord(at, 1300, 412.4)).toEqual({ y: 1300, h: 3000, a: ['[data-star="8"]', 412], f: { id: "x" } });
+    expect(scrolledRecord(at, 1300, null)).toEqual({ y: 1300, h: 3000, a: ['[data-star="8"]', -100], f: { id: "x" } });
+    expect(scrolledRecord({ ...at, a: null }, 1300, null).a).toBeNull();
+    expect(scrolledRecord(undefined, 40, null)).toEqual({ y: 40, h: 0, a: null, f: null });
   });
   it("keeps entries without a key apart by address", () => {
     expect(entryKey({ key: "default", pathname: "/runs/a", search: "" })).not.toBe(entryKey({ key: "default", pathname: "/runs/b", search: "" }));

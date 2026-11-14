@@ -12,6 +12,7 @@ import {
   restoreAction,
   restoreReady,
   revealFor,
+  scrolledRecord,
   setRestoringFocus,
   setScrollRestoring,
   STILL_FRAMES,
@@ -118,9 +119,14 @@ function snapshot(f: FocusLocator | null, from: Element | null): ScrollRecord {
   };
 }
 
+/** The links whose href attribute is `href`, in document order. */
+function linksTo(href: string): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>("a[href]")].filter((a) => a.getAttribute("href") === href);
+}
+
 function findFocus(f: FocusLocator): HTMLElement | null {
   if ("id" in f) return document.getElementById(f.id);
-  return [...document.querySelectorAll<HTMLElement>("a[href]")].filter((a) => a.getAttribute("href") === f.href)[f.n] ?? null;
+  return linksTo(f.href)[f.n] ?? null;
 }
 
 /** Back on the control the keyboard left from, when nothing else has the focus and it is in view. */
@@ -176,7 +182,9 @@ export function ScrollMemory(): null {
           frame = 0;
           const key = m.current;
           const rec = key ? m.store.get(key) : undefined;
-          if (key && !m.paused && !m.restore) m.store.put(key, { ...(rec ?? { h: 0, a: null, f: null }), y: window.scrollY });
+          if (!key || m.paused || m.restore) return;
+          const el = rec?.a ? query(rec.a[0]) : null;
+          m.store.put(key, scrolledRecord(rec, window.scrollY, el ? el.getBoundingClientRect().top : null));
         });
       }
       window.clearTimeout(scrollEnd);
@@ -191,7 +199,7 @@ export function ScrollMemory(): null {
       const target = event.target instanceof Element ? event.target : null;
       // detail 0: activated by the keyboard (Enter or Space), not a pointer
       const control = event.detail === 0 && target instanceof HTMLElement ? target : null;
-      save(focusLocator(control, (href) => [...document.querySelectorAll("a[href]")].filter((a) => a.getAttribute("href") === href)), target);
+      save(focusLocator(control, linksTo), target);
       m.store.flush();
     };
     const onPopState = () => {
