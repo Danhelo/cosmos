@@ -709,7 +709,7 @@ export function createPage(body: PageCreate): PageDoc {
   return { ...pageOf(p), doc: null };
 }
 
-/** `PATCH /api/pages/{id}`: 409 for a page on a study the viewer has not seen. */
+/** `PATCH /api/pages/{id}`: 409 for a page on a study the viewer reviews blind. */
 export function patchPage(id: number, body: { title?: string; body?: string }): PageDoc | undefined {
   const p = PAGES.find((x) => x.id === id && !x.deleted);
   if (!p) return undefined;
