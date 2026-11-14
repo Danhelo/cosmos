@@ -300,6 +300,29 @@ paper add no movement. Nothing else moves, in CSS or in script.
 **Adding a movement.** You cannot without changing the list in spec 19 first: a new movement needs a meaning
 the list lacks. Otherwise reuse a class above.
 
+## Paper
+
+`styles/print.css`, in the `print` layer after `pages` and before `motion`, draws a write-up, a Markdown report,
+an image and a page as daylight paper whatever the theme: the dark token blocks are screen only, so every token
+resolves to its light value, and the motion tokens are at rest. One `@page` rule sets the page box (`size:
+auto; margin: 16mm 18mm`, the one place a length is not a token); everything else is under `@media print`. On
+paper a document is its header (crumbs as text and the title), its byline with dates (`PrintedTime` in
+`components/Print.tsx`: the screen's "3d ago" in `.screen-only`, a date in `.print-only`), its checks line, the
+authored text, its figures with captions, the margin's checks in words, and one source line at the end
+(`PrintSource`, `.print-source`). Hidden: the sidebar, the top bar, the side panel, the reports rail, the column
+handle, the outline (`.doc-outline`, `.doc-outline-fold`), any `.peek`, toasts, the sky, dialogs and popovers, the
+header's actions and tabs, the write-up's controls, a margin's thread line (`.margin-note-thread`), the share
+banner, the image's actions, the figure's unpressed drawing, an uploaded page's frame (`.report-frame-box`) and
+anything `.screen-only`. `.print-only` (hidden on screen by `base.css`) shows. The write-up's narrow layout
+applies at any paper width (`writeup.css`'s 720px block also reads `print`), so the notes follow their block.
+An external link prints its address after its text (`::after`, unless it has `data-bare`, set where the label
+is the address); an in-app link is plain text, and only a number that differs from the logs keeps its dashed
+`--danger-fg` underline. On a figure, side B's bars and swatch carry a 1px `--fg` edge, so the two sides stay
+apart where their hues print as one grey. Before any print (the menu's or the browser's own), `installPrintPrep`
+(`main.tsx`) loads lazy images and opens each `details[data-print-open]` (a margin's `n more checks`), and closes
+them after. The browser's own headers and footers print the page's address, which on a share link holds its
+token; the source line itself reads `cosmos · shared link` there.
+
 ## The kit
 
 Every primitive lives in `web/src/components/ui/` and is exported from `components/ui/index.ts`:
@@ -549,13 +572,21 @@ passes through to the outer one, so there is never a second stack. Then:
   checks that scanner on examples). `INLINE_ALLOWED` lists them per file: the health bar's segments, the
   project avatar's hue and the usage bar's width, React Flow's edge labels and the flow's height, the
   virtualized transcript's height and rows, the floating Highlight button, the agents timeline's ticks, bars
-  and post dots at their times, and the study's budget bar's fill (the sliding markers write their measured
-  position and size with `style.setProperty`, not `style={{ }}`). A tag's hue
+  and post dots at their times, and the study's budget bar's fill. Measured values written with
+  `style.setProperty`, not `style={{ }}`, are not inline styles: the sliding markers' position and size, the
+  column widths `--col-panel`, `--col-reports` and `--col-notes` on `:root` (`lib/columns.ts`, `ColumnHandle`),
+  a peek's `--peek-x`, `--peek-y` and `--peek-max-h`, and `--restore-h` on `:root` while `ScrollMemory` holds
+  a place (`data-restoring`, `hold` then `pin`, is on `:root` only during a restore, as `data-resizing` only
+  during a drag). A tag's hue
   (`--tag-<hue>-*`) is only for that tag's rules. Every rule holds in every file: a break anywhere fails the
   test, which names the file, the rule and the count. Where a rule is wrong for a real case, narrow the rule
   in the test with a comment (a hanging indent in `em`, a padding the rule's negative `text-indent` takes
-  back, is one) rather than work around it in the CSS. It also fails when the two dark token blocks differ or
-  `package.json`'s dependencies change. A font face's descriptors (`@font-face`) are not checked.
+  back, is one; a page box's margins in `mm` inside `@page` are another) rather than work around it in the
+  CSS. It also fails when the two dark token blocks differ or `package.json`'s dependencies change. Paper has
+  two cases of its own: `keeps the dark theme off paper` (both dark blocks under `@media screen`, the
+  reduced-motion block also reading `, print`) and `keeps paper rules on paper` (one `@page` rule, every other
+  rule of `print.css` under `@media print`, `.print-only` hidden on screen at every width, and `print` the layer
+  before `motion`). A font face's descriptors (`@font-face`) are not checked.
 - The same test checks motion ("Motion"), each rule with a self-test on examples: `duration not a --dur-* or
   --period-* token` (a literal time in `transition*` or `animation*` outside `tokens.css`; `0s`, `0ms` and a
   `calc()` of a token pass), `easing not a token` (`cubic-bezier(`, `steps(`, `ease`, `ease-in`, `ease-out`,
@@ -568,7 +599,7 @@ passes through to the outer one, so there is never a second stack. Then:
   the reduce block zeroes every `--dur-*`, `--stagger-step` and `--travel-*` token, and the sky's budget in
   both dark blocks: every star in `--sky-stars` at most 40 %, every glow in `--sky-glow` at most 8 % and none
   in the aurora's colour, the stars only under `data-sky="open"` and only in the side margins.
-- `scripts/browser_checks/{kit,shell,palette,panel,reading,contrast,motion,reports}.cjs` run inside
+- `scripts/browser_checks/{kit,shell,palette,panel,reading,contrast,motion,reports,print}.cjs` run inside
   `scripts/browser_check.cjs`, once per configuration (light and dark, 1280 and 390), with the tour's page
   list in `ctx.pages`. Every browser context they make comes from `checkContext` (`theme.cjs`): reduced motion
   on and the system's theme followed, so a screenshot of a page is the same picture each time; only
@@ -586,6 +617,10 @@ passes through to the outer one, so there is never a second stack. Then:
     reading).
   - `reports.cjs` checks spec 16's reports: the shelves, the framed report, the image view, the write-up and
     its margin, pages and the veil on them.
+  - `print.cjs` checks paper (spec 16 §2.11) under the print media type on the Write-up tab, an image, a page
+    and an HTML frame view, a member's and a share link's: what stays on screen is hidden, the paper is white
+    in both themes, the source line comes last, external links print their address, and the Print command
+    of the ⋯ menu and the palette prints once.
   - `kit.cjs` checks that the server's build does not serve `/dev/kit`, then, when a mock build is there
     (`npm run build:mock`, or `KIT_DIST`), serves it on a free loopback port and checks `/dev/kit`: no console
     error and no request to another host, unique ids, the tabs, the section nav, no sideways scroll with each
@@ -612,7 +647,9 @@ passes through to the outer one, so there is never a second stack. Then:
     account menu and Inbox panel, the palette, the side panel, the phones' Menu sheet, the overlay sidebar at
     1000px, the feedback, share, Reproduce, highlight and keyboard dialogs, the sample's
     "⋯" menu, Compare with…, its Details rail and, on phones, its Notes and Details sheets and the runs
-    filter sheet, Settings › Agents with a disabled agent's Manage panel open, and four pages with the other
+    filter sheet, Settings › Agents with a disabled agent's Manage panel open, the write-up's outline fold
+    opened at 390 (`writeup-outline-fold`), a checked number's and a reference chip's peek and a message
+    card at 1280, and four pages with the other
     theme picked, so a rule that reads the system's theme instead of the tokens shows), and the shared sample
     signed out (with its Notes sheet on phones). A part in a dialog is read alone, since the page behind is
     inert. To add a part, give its page's label, the steps that open it and the root to read. A page or part
@@ -659,7 +696,7 @@ The refresh was built in three packages, and the split still says where a change
 
 | Package | Owns |
 |---|---|
-| A: tokens, kit, checks | `styles/index.css`, `tokens.css`, `base.css`, `motion.css`, `ui/*.css`, `pages/dev-kit.css`; `components/ui/*` and the generic components (`Badges`, `Health`, `States`, `Forms`, `CopyButton`, `Command`, `Pager`, `DebouncedInput`, `Projects`, `Popover`); `pages/DevKitPage.tsx`; `lib/theme.ts`, `lib/wrap.tsx`, `lib/format.ts`, `lib/styles.test.ts`; `scripts/browser_checks/kit.cjs` and `contrast.cjs`; this file |
+| A: tokens, kit, checks | `styles/index.css`, `tokens.css`, `base.css`, `motion.css`, `print.css`, `ui/*.css`, `pages/dev-kit.css`; `components/ui/*` and the generic components (`Badges`, `Health`, `States`, `Forms`, `CopyButton`, `Command`, `Pager`, `DebouncedInput`, `Projects`, `Popover`); `pages/DevKitPage.tsx`; `lib/theme.ts`, `lib/wrap.tsx`, `lib/format.ts`, `lib/styles.test.ts`; `scripts/browser_checks/kit.cjs` and `contrast.cjs`; this file |
 | B: shell, lists, run, settings, admin, account | `shell.css`, `palette.css`, `side-panel.css`; `pages/{home,projects,studies,runs,run,run-compare,interventions,search,inbox,settings,admin,account,setup,guide}.css`; `App.tsx`, `hooks.ts`, `api.ts`, `mock/*`, `Layout.tsx` and the pages of those areas; `scripts/browser_checks/shell.cjs`, `palette.cjs` and `panel.cjs` |
 | C: reading | `pages/{sample,transcript,diff,branches,timeline,exposure,highlights,share,comments}.css` and `vendor/xyflow.css`; the sample page, its tabs, the transcript compare, highlights and shared pages and their components; `scripts/browser_checks/reading.cjs` |
 
