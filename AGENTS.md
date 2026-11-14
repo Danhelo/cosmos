@@ -49,11 +49,12 @@ web/                 React 18 + Vite + TypeScript app (see web/README.md)
   src/components/    the app's shared components (Layout, Sidebar, PhoneBar, Palette, SidePanel: the shell;
                      BrandMark, Sky, RouteMark; Stars, Veil; comments, share, ...); threads/, ask/, home/,
                      panel/ and reports/ hold the threads, Ask, Home, side panel and reports parts
+                     (reading comforts: ScrollMemory, ReadingMode, Print, CiteChip, ui/ColumnHandle, ui/Peek)
   src/pages/         one file per route; pages/sample/ holds the transcript, comment panel, branch tree, diff;
                      run/, study/, agents/ and settings/ the parts of those pages
   src/styles/        index.css imports tokens.css (the only literal colours), base.css, ui/ (the kit),
-                     shell.css, pages/ (one per page) and motion.css (every animation, last), each in its
-                     cascade layer; docs/ui.md explains them
+                     shell.css, pages/ (one per page), print.css (the paper) and motion.css (every
+                     animation, last), each in its cascade layer; docs/ui.md explains them
   src/mock/          fixtures and an in-browser API for mock mode
 action/              the upload action (`uses: Danhelo/cosmos/action@v2`): action.yml, install.sh, upload.sh
 deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh,
@@ -62,8 +63,8 @@ scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.
                      make_l2_audit_fixture.py,
                      make_web_fixtures.py, compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
                      OAuth flow), browser_check.cjs (Playwright check; browser_checks/ holds its kit, shell,
-                     palette, panel, reading, reports, contrast and motion modules, theme.cjs and mock.cjs),
-                     github_app_check.py (the GitHub App
+                     palette, panel, reading, reports, contrast, motion and print modules,
+                     theme.cjs and mock.cjs), github_app_check.py (the GitHub App
                      end to end, against tests/github_fake.py), setup_check.py (first-run setup),
                      agent_bridge_check.py (`cosmos agent run` against a running stack)
 tests/               pytest; conftest.py documents the shared fixtures; support/ holds fake agents for the

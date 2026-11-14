@@ -151,12 +151,26 @@ and `total`; the list density shows every item it got and, past 500, `All {n}` t
 veil applies to the write-up whichever door a person takes.
 
 **Frame.** Every report view has crumbs (project › Studies › study, or project › Runs › run, from the existing
-`runCrumbs`), the view, and the **rail** (`flex: 1 0 348px`, max 420px, 1px `--border` on its left, padding
-`--s-24 --s-20 --s-20`, sections `--s-24` apart) holding, in order: the shelf in list density, and the
-selected block's thread (§2.7). On the study's Write-up tab, the rail takes the place of the study aside
-(spec 17 shows its aside on the Claims tab only). The rail and the side panel (spec 14, ⌘J) share the right
-column: opening the side panel hides the rail until it closes. At 1100px and under, the rail's sections follow
-the main column, full width.
+`runCrumbs`), the view, and the **rail** (`ReportRail`), holding, in order: the document's outline (below), the
+shelf in list density, and the selected block's thread (§2.7). On the study's Write-up tab, the rail takes the
+place of the study aside (spec 17 shows its aside on the Claims tab only). The rail and the side panel (spec
+14, ⌘J) share the right column: opening the side panel hides the rail until it closes.
+- **The column and its body.** The rail is `aside.report-rail` (`aria-label` `Reports`), the column: 1px
+  `--border` on its left, padding `--s-24 --s-20 --s-20` on a report view and `0 0 0 --s-20` on the Write-up
+  tab, where it stretches to the height of the text. Its first child is the column handle, then one
+  `div.report-rail-body` with the sections `--s-24` apart. Above 1100px the body holds still beside the text
+  (sticky, `top` 16px under the top bar), is at most the viewport's height less 32px and scrolls within itself,
+  so the outline stays in view and the bottom of a long shelf can be reached; the column's edge and its handle
+  still run the height of the text.
+- **Width.** 340px by default (`--w-reports-rail`) on both homes. The person resizes it with the kit's
+  `ColumnHandle` (`Reports width`, spec 14 §2.7 gives the keys) from 280px to 560px, never past its default if
+  that would leave the main column under 480px; one remembered width serves both homes
+  (`cosmos.column.reports`). Above 1100px the Write-up tab's panel has no max width, so the write-up and its
+  rail take the study page's width as the Claims tab's list and aside do, and a rail widened past 340px takes
+  the page's spare room before the article's. A page's thread rail (`aria-label` `Thread`, a deleted page's) is
+  not resizable.
+- **1100px and under.** No handle; the rail's sections follow the main column, full width, and the body is
+  static with no max height.
 
 **Side panel and palette.** `ReportPage` calls spec 14's hooks exactly as 14 §5.5 writes them:
 `usePanel({kind: "writeup", scope, context, targets, details, hold})` with `scope` `{study: slug}` for a
@@ -169,8 +183,8 @@ study's Write-up tab spec 17's study page calls `usePanel`; this spec adds nothi
 through `usePaletteActions` (§5.2). Share links have no panel (spec 14).
 
 **The ⋯ menu.** Every report view's header has a ⋯ menu (kit `Menu`): its own items (`Delete page` on a page,
-for project admins, §2.6), then spec 14's `usePageOverflowActions()` under a separator. With neither, the
-menu is not drawn.
+for project admins, §2.6), then spec 14's `usePageOverflowActions()` under a separator (`Print`, §2.11, is
+one). With neither, the menu is not drawn; a share link has none.
 
 ### 2.3 The write-up page
 
@@ -255,6 +269,8 @@ another project, or that no longer exists, stays plain text or a plain link.
   `--text-12` `--fg-2`. Each bar is an SVG `<a>` to its runs (the run's Samples tab narrowed to those samples)
   with `aria-label="{target}, {variant}: {k} of {n} runs"`. Footnote (`--text-13`, `--fg-muted`): `Bars: share
   of runs (k/n) · lines: 95% Wilson interval`.
+- On paper (§2.11) side B's bars and legend square carry a 1px `--fg` edge, so the two sides stay apart where
+  their hues print as one grey.
 - The auditor's image: the uploaded image on `--report-paper` (the figure brings its own light surface), max
   width 100%.
 - When cosmos cannot count the comparison: no toggle, the auditor's image shows, and the margin says `Not drawn
@@ -295,6 +311,51 @@ glow). The selected block, and a block under the pointer, show two small control
 Selecting a block puts `#b-{anchor}` in the URL with `replaceState`, without scrolling. On a share link,
 and for a viewer who may not comment, `Comment` and `c` are absent; the rest works.
 
+**Outline** (`lib/outline.ts`, `components/reports/DocOutline.tsx`, `readingRow.ts`). A write-up, another
+Markdown report or a page with enough headings gets an outline; an image and an HTML page get none.
+- Entries: the body's headings (not the harness's part), in document order, each in its words as written
+  without marks (`toPlainText`, white space folded; an empty heading is left out). A lone first heading at the
+  top level is the document's title, which the header already shows, and is dropped. Of the rest, the two
+  shallowest levels are listed, the second indented by `--s-12` more. Fewer than 3 entries draw nothing.
+- Beside the text (above 1100px, the rail showing: not with the side panel open, not in reading mode), it is
+  the rail's first section: `nav.doc-outline` labelled by its heading `Outline` (`--text-11` uppercase
+  `--fg-muted`), then one link per entry (`#b-{anchor}`, `--text-13` `--fg-2`, at most 2 lines).
+- Everywhere else (1100px and under, phones, the side panel open, reading mode) it is a fold at the top of the
+  article, after the byline, the audit facts and the warnings: `details.doc-outline-fold`, closed, its summary
+  the disclosure icon, `Outline` and the count `{n}` (`--fg-muted`); the same list inside. Its rows are at
+  least 32px high on touch screens.
+- The section being read: the reading row is the last row whose top is at or above a line a third of the way
+  down the window (one `IntersectionObserver`, no scroll listener); its entry is the last listed heading at or
+  before it, which carries `aria-current="location"`, `--fg` text and a 2px `--accent` bar at its left. Above
+  the first listed heading no entry is marked. Nothing moves when the mark changes.
+- Choosing an entry (a click, or Enter on its link) closes the fold and lands its heading as a `#b-` link lands
+  a row (its top a third of the way down, focus on the row), without selecting it or changing the address. A
+  click with a modifier key, or the middle button, keeps the link's own `#b-{anchor}`.
+
+**Evidence peeks** (the kit's `usePeek`, docs/ui.md). Hover (400ms) or keyboard focus on a link shows a small
+card of what is behind it, without leaving the page; a click still opens it. One card at a time; nothing in it
+is focusable; Escape, a scroll, a press or leaving closes it.
+- A checked number (§4.4) that links to its runs: the margin note's lines, `Matches the logs` (`--ok-fg`) or
+  `Differs from the logs` (`--danger-fg`), then `Logs: {k}/{n} · {target} · {variant}`, the check's measure
+  when it has one, and `{n} without a value` when runs had none.
+- A reference chip inside a sentence: the reference unfurled as its block shows it alone in a paragraph, with
+  every link as text; a call shows its full label, then at most six cells, then `and {m} more`; a claim's words
+  in sans `--text-14`, cut at four lines. The chip carries no native title.
+- A message citation (spec 15's chip, in threads, agents' answers, asks' answers and trace steps): the
+  message by its place (`GET /api/samples/{id}/branches/{key}/messages/{seq}`, SPEC.md "v2: Inspect ingest and
+  adapters › API", or its share twin), in a card of one fixed size: the author as the transcript names them
+  (`auditor as pm`, `auditor`), `Auditor rewrite` when the auditor rewrote the post for some of its recipients,
+  the chip's label as the place, then the text as plain text, cut at six lines (`…` when the server cut it at
+  4,000 characters; the tool calls' names in mono when it has no text). While it loads, still shapes in the
+  same box; any failure shows `Message not available`. A citation without a branch reads the sample's default
+  branch; one without a transcript kind reads the transcript the sample page opens on. The last 50 places read
+  are kept for the life of the page, per reader (a member, or one share link), and two cards asking for one
+  place share one request.
+- No peek: on touch screens, in blind review (a veiled document draws no link, and a blind frame's citations
+  never peek), on the margin's notes (the evidence is printed there), on the Claims tab's citations, inside an
+  unfurled block, on a figure's bars, on a range citation (`#a–b`), and on a message citation on the cited
+  sample's own page, where a click moves to the message.
+
 **Threads on removed blocks.** When a thread's block is gone from a newer version (§4.7), it is listed after
 the last block under the label `Threads on removed blocks`: the block's old excerpt quoted (serif for a
 heading, sans otherwise) and the thread link.
@@ -327,9 +388,12 @@ order: inside each block its links, chips and linked numbers, then its margin's 
 to right. Blocks themselves are not tab stops, so a long write-up costs only its links. With focus in the
 article: `j` and `k` select the next and previous block and move focus to it; `c` opens a new thread on the
 selected block; Tab from a selected block reaches its `Comment` and `Copy link to this block` controls before
-the next block's links. Then the rail: the shelf, the thread, the reply box. The palette (spec 14) offers
-`Comment on this block` and `Copy link to this block` for the selected block. Nothing is reachable only by
-hover. `j`, `k` and `c` are listed in the `?` overlay under `Write-up` (spec 14's `lib/keys.ts`).
+the next block's links. A number or a chip that peeks shows its card when it takes keyboard focus; Escape
+closes the card first, before the side panel, a selected block or reading mode hear it. Then the rail: the
+column handle (`Reports width`), the outline, the shelf, the thread, the reply box; where the outline is a
+fold, its summary comes after the byline. `f` enters and leaves reading mode (§2.10). The palette (spec 14)
+offers `Comment on this block` and `Copy link to this block` for the selected block. Nothing is reachable only
+by hover. `j`, `k` and `c` are listed in the `?` overlay under `Write-up` (spec 14's `lib/keys.ts`).
 
 **Themes.** Night as the board. Daylight: paper `--bg`, white surfaces, the same structure; `--side-a` and
 `--side-b` take spec 17's daylight values. The auditor's image keeps `--report-paper` in both.
@@ -381,6 +445,8 @@ auditor's image` selected first.
 - Keyboard: crumbs, `Open in a new tab`, `Download`, then the frame (Tab enters it and leaves after the page's
   last focusable element, as browsers do), then the rail.
 - Themes: the header follows the theme; the page inside keeps its own colours on `--report-paper`.
+- Reading mode (§2.10) gives the frame the whole width; Print (§2.11) is not offered, and paper shows
+  `Uploaded page not printed` in its place.
 
 ### 2.6 Pages by people and agents
 
@@ -424,8 +490,9 @@ the table`, `Thread on this paragraph`, `Thread on this heading`, `Thread on thi
 quote`, `Thread on this image` or `Thread on this block` (`--text-11` uppercase `--fg-muted`). The thread, its replies, resolve and reopen, and
 the reply box (`Reply, or @ an agent`) are spec 15's components; this spec gives them a `block` target (§4.7).
 With no block selected, the section is not shown. A selected block with no thread shows the reply box alone,
-whose first post starts the thread. Where the rail is not showing (phones, or the side panel is open), `Comment`
-and `c` call spec 14's `openPanel("threads", threadKey({target_type: "block", target_id}))` (`threadKey` from
+whose first post starts the thread. Where the rail is not showing (phones, the side panel open, or reading
+mode, which `Comment` and `c` end), `Comment` and `c` call spec 14's `openPanel("threads",
+threadKey({target_type: "block", target_id}))` (`threadKey` from
 spec 15's `lib/threads.ts`), which opens the block's thread, or its empty reply box, in the side panel (a sheet
 on phones).
 
@@ -469,6 +536,58 @@ Project settings, General section (`pages/ProjectSettingsPage.tsx`), for project
 `Uploaded pages run their scripts`, hint `In a sandboxed frame with no network. Turn off to show them as static
 pages.` Saved through the existing `PATCH /api/projects/{slug}` with the section's other fields. Members who
 are not admins see the setting's state as text in the same place.
+
+### 2.10 Reading mode
+
+`lib/reading.ts` (the state) and `components/ReadingMode.tsx` (the keys, the toggle, the palette row). Reading
+mode hides the sidebar (or the rail of icons), the side panel and the reports rail, and centres the document;
+the header and the tabs stay.
+- **Where.** The document pages: a run's report views (`/runs/:slug/reports/*`: a Markdown file, an image, an
+  HTML page), pages (`/pages/:id`) and the study's Write-up tab (`/studies/:slug?tab=writeup`), each also under
+  `/s/:token`. The same pages show the `?` overlay's `Write-up` group. Not on phones (720px and under), where
+  the page is one column already: there the toggle is absent and `f` does nothing.
+- **Entering.** The key `f`; the header's toggle, a ghost icon button (the `reading` icon, label `Reading
+  mode`, `aria-pressed`, the kit's `btn-active` while pressed) before the side panel's toggle; the palette's
+  row `Reading mode` (`f`), which reads `Leave reading mode` while the mode is on. Share links have no palette.
+- **What shows.** `data-reading-mode` on the shell's `div.app` (`div.app-shared` on a share link); no layout of
+  its own. A report view's main column is at most `--w-reading` plus its two `--s-20` gutters, centred; an HTML
+  page keeps the whole width, so the uploaded page gains the room. The Write-up tab is centred the same way.
+  The outline shows as its fold (§2.3). The side panel stays mounted and hidden, so it comes back as it was;
+  its toggle reads `aria-expanded="false"`. Focus inside what hides moves to `main`. The first block (or the
+  title) in view keeps its height across the switch. No sky opens and nothing moves.
+- **Leaving.** `f` again, Esc (when no menu, popover or field has it), anything that opens the side panel (⌘J
+  or Ctrl+J, the panel toggle, the palette's side panel row, `Comment` or `c` on a block, a link with
+  `?panel=`; the panel then shows on its tab), or a page that does not offer the mode (Claims, a sample, blind
+  review). Moving from one document to another keeps it.
+- **Kept.** sessionStorage `cosmos.reading-mode` holds `on` while the mode is on and is removed when it ends
+  (read and written in try/catch), so a reload keeps the mode and a new tab starts without it. Reloading a
+  `?panel=` address keeps the mode; a new link to it ends it.
+- **The `?` overlay** lists `f` `Enter or leave reading mode` and `Esc` `Leave reading mode` under `Write-up`.
+
+### 2.11 Print
+
+`styles/print.css` (docs/ui.md, "Paper"), `lib/print.ts` and `components/Print.tsx`.
+- **The command.** `Print` (shown with ⌘P on Apple platforms, Ctrl+P elsewhere) in the palette and, under the
+  separator, in the header's ⋯ menu: on the Write-up tab, a Markdown report, an image and a page, once the
+  document has loaded and is not veiled. Not on an HTML page, and not on share links (they have no menu or
+  palette). It runs after the menu has closed and given focus back to ⋯, waits for the document's images (at
+  most 2 s) and calls the browser's print. The browser's own print (⌘P) gets the same preparation: lazy
+  images load and a margin's `{n} more checks` opens, and closes again afterwards.
+- **What paper shows.** Black on white whatever the theme, in the write-up's one-column layout at any paper
+  width: the header (crumbs as text, the title), the byline with dates instead of times ago, the checks line,
+  the authored text with each external link's address after it, the figures with their captions (the pressed
+  drawing only, named as text; a figure is never split across sheets), and the margin's checks in words, each
+  after its block. A number that differs from the logs keeps its dashed underline; other in-app links are plain
+  text. The sidebar, the side panel, the rail with its outline and handle, a peek, the controls, the threads'
+  lines, the share banner and the sky stay on screen.
+- **The source line**, last on the paper (`--text-12` `--fg-muted`, a hairline above): `cosmos · ` and the
+  page's address without its hash and without the `panel`, `thread`, `comment` and `ask` parameters; on a share
+  link `cosmos · shared link`, never the address, which holds the token.
+- **An HTML page** is not printed from cosmos: on paper its view shows `Uploaded page not printed` in place of
+  the frame (`Open in a new tab` prints it).
+- The browser's own headers and footers print the page's address; the share dialog says so once a link is
+  made: `The browser's own headers and footers print this address on paper.`
+- Reading mode prints the same paper.
 
 ## 3. Where every existing feature goes
 
@@ -1441,6 +1560,9 @@ Only items from the brief's list, with spec 19's names:
   from spec 19's `motion.css`; `writeup.css` sets neither. Switching between the two drawings, or back, is
   instant and does not draw again.
 - **Margin notes** are simply there.
+- **Evidence peeks (M10).** A card rises 4px and fades in (`--dur-140`, `--ease`); it closes at once.
+- **Still.** Resizing a rail follows the pointer with no transition; the handle's line eases its colour as any
+  control does (M20). Reading mode, the outline's mark and a fold opening do not move. Paper has no motion.
 - **Loading (M8).** Still placeholders shaped like the content, after 200ms; the frame's box is reserved so
   nothing jumps.
 - **Copied.** `Copy link to this block` shows a check for a moment (the kit's `CopyButton`).

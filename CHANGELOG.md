@@ -266,6 +266,30 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   history; deletes stay admin-only), and any block of a document carries a thread. Everything an audit
   concluded stays behind spec 17's veil while the member reviews the study blind; share links reach a run's reports
   with `Include files`. MCP tools `list_reports`, `get_report`, `get_writeup`, `add_page`, `update_page`.
+- **Resizable columns** ([spec 14](docs/specs/14-shell-home-palette.md) §2.7): drag the left edge of the side
+  panel, of the reports rail beside a write-up or a report, or of a share link's notes rail, to make it wider
+  or narrower; with the edge focused, the arrow keys, Home and End resize it, and Enter or a double-click puts
+  it back. The reading column always keeps 480px. Each width is remembered in the browser; nothing changes at
+  1100px and under.
+- **Evidence peeks** ([spec 16](docs/specs/16-reports.md) §2.3): hover or focus a checked number in a write-up
+  to see whether it matches the logs, a reference to see what it names, and a message citation in a thread, an
+  agent's answer, an ask or a trace step to read the message, without leaving the page. API: `GET
+  /api/samples/{id}/branches/{key}/messages/{seq}` and its share-link twin read one message by its place, with
+  the messages list's access rules and its text cut at 4,000 characters.
+- **An outline for long documents** ([spec 16](docs/specs/16-reports.md) §2.3): a write-up, Markdown report or
+  page with three or more headings lists them at the top of its rail, marks the section you are reading and
+  jumps to a heading; on narrow screens it is a fold at the top of the document. The rail beside a document now
+  stays in view as you scroll.
+- **Reading mode** ([spec 16](docs/specs/16-reports.md) §2.10): press `f`, or use the toggle in the header or
+  the palette, on a write-up, a report or a page to hide the sidebar, the side panel and the rail and read the
+  document alone in the middle of the screen; `f` or Esc ends it.
+- **Print** ([spec 16](docs/specs/16-reports.md) §2.11): `Print` in the ⋯ menu and the palette prints a
+  write-up, a Markdown report, an image or a page as light paper in either theme, with dates, the checks in
+  words, each outside link's address and the page's address at the end (`cosmos · shared link` on a share
+  link). An uploaded HTML page is not printed from cosmos.
+- **Back where you left off** ([spec 14](docs/specs/14-shell-home-palette.md) §2.7.1): Back, Forward and
+  reload return to the same place on the page and, after keyboard use, to the same control; following a link to
+  a new page starts at its top.
 
 ### Changed
 
@@ -502,6 +526,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   whole `cosmos reindex`): its claims refresh stores the recounts' runs and the post citations' `branch`, `seq`
   and `quote_found`; until then those claims show their citations in blind review and no quote checks on the
   Claims tab. No new variable.
+- Resizable columns, evidence peeks, the outline, reading mode, print and the restored place need no
+  migration, no reindex and no new variable. The one-message read (`…/messages/{seq}`) sits under `/api` and
+  `/api/shared/`, which a reverse proxy already passes.
 - Run `cosmos rescan` once after upgrading: runs stored before were scanned by patterns that missed a key at
   the start of a line, and their blobs are never scanned again by themselves. It prints what hit per run and file
   and exits 1 if anything did; then rotate those keys and run `cosmos rescan --quarantine` to hide those runs
