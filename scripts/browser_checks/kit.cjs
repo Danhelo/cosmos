@@ -454,6 +454,99 @@ async function gallery(context, origin, cfg, ctx, problem) {
   await page.reload();
   await page.locator(READY).first().waitFor({ timeout: 20000 });
   await motionSection(page, cfg, check);
+  await comforts(page, cfg, check);
+}
+
+/** The value of a colour token, as computed. */
+const tokenColour = (page, name) => page.evaluate((n) => {
+  const probe = document.createElement("span");
+  probe.style.color = `var(${n})`;
+  document.body.append(probe);
+  const c = getComputedStyle(probe).color;
+  probe.remove();
+  return c;
+}, name);
+
+/**
+ * The comforts' kit (RULINGS seventh round): the Column handle specimen (a separator with its value; focused from
+ * the keyboard, its 2px line in --focus and no outline) over 1100px, and the Peek section: a card on hover and on
+ * keyboard focus with role tooltip, closed by Escape, inside the 12px gutters with a mouse at 390 and at 1440 with
+ * its paragraph pushed to the right edge, and a post's text cut at six lines.
+ */
+async function comforts(page, cfg, check) {
+  const HANDLE = ".devkit-resize .column-handle";
+  if (cfg.viewport.width > 1100) {
+    const h = await page.locator(HANDLE).evaluate((el) => ({ role: el.getAttribute("role"), now: el.getAttribute("aria-valuenow") }));
+    check(h.role === "separator" && /^\d+$/.test(h.now ?? ""), `the Column handle specimen is ${h.role} with aria-valuenow ${h.now}`);
+    await page.evaluate((sel) => document.querySelector(sel).closest("section").querySelector("a, button, [tabindex='0']:not(.column-handle)")?.focus(), HANDLE);
+    let reached = false;
+    for (let i = 0; i < 40 && !reached; i += 1) {
+      reached = await page.evaluate((sel) => document.activeElement === document.querySelector(sel), HANDLE);
+      if (!reached) await page.keyboard.press("Tab");
+    }
+    if (!reached) {
+      await page.locator(HANDLE).evaluate((el) => el.closest("section").scrollIntoView());
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      reached = await page.evaluate((sel) => document.activeElement === document.querySelector(sel), HANDLE);
+    }
+    check(reached, "Tab does not reach the Column handle specimen");
+    if (reached) {
+      const focusColour = await tokenColour(page, "--focus");
+      await page.waitForFunction(([sel, c]) => getComputedStyle(document.querySelector(sel), "::after").backgroundColor === c, [HANDLE, focusColour], { timeout: 5000 }).catch(() => undefined);
+      const look = await page.locator(HANDLE).evaluate((el) => ({ after: getComputedStyle(el, "::after").backgroundColor, width: getComputedStyle(el, "::after").width, outline: getComputedStyle(el).outlineStyle }));
+      check(look.after === focusColour && look.width === "2px" && look.outline === "none", `the focused Column handle shows ${JSON.stringify(look)}, not a 2px line in --focus (${focusColour}) and no outline`);
+    }
+  }
+
+  // the Peek section, in a context of its own with a mouse (no peek on touch)
+  const { name, viewport, isMobile, hasTouch, ...options } = cfg;
+  const widths = viewport.width > 1100 ? [1440] : [390];
+  for (const width of widths) {
+    const context = await checkContext(page.context().browser(), { ...options, viewport: { width, height: 900 } });
+    try {
+      const p = await context.newPage();
+      await p.goto(`${page.url().split("/dev/kit")[0]}/dev/kit`);
+      await p.locator(READY).first().waitFor({ timeout: 20000 });
+      const section = p.locator("section[aria-label='Peek']");
+      const flush = section.locator("p.devkit-flush");
+      if (width === 1440) await flush.evaluate((el) => el.style.setProperty("text-align", "right"));
+      await section.scrollIntoViewIfNeeded();
+      const card = () => p.evaluate(() => {
+        const c = document.querySelector(".peek");
+        if (!c) return null;
+        const r = c.getBoundingClientRect();
+        const text = c.querySelector(".unfurl-post-text");
+        return { role: c.getAttribute("role"), left: r.left, right: r.right, top: r.top, bottom: r.bottom, vw: document.documentElement.clientWidth, vh: innerHeight, clamp: text ? getComputedStyle(text).webkitLineClamp : null, cut: text ? text.scrollHeight > text.clientHeight + 1 : null };
+      });
+      // hover: the post's chip
+      const post = section.locator("a.cite-chip").first();
+      await p.mouse.move(1, 1);
+      const b = await post.boundingBox();
+      await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await p.waitForSelector(".peek", { timeout: 15000 }).catch(() => undefined);
+      const c = await card();
+      check(c && c.role === "tooltip", `at ${width} with a mouse: hovering the Peek specimen's chip shows ${c ? `role ${c.role}` : "no card"}`);
+      if (c) {
+        check(c.left >= 12 - 0.5 && c.right <= c.vw - 12 + 0.5 && c.top >= 12 - 0.5 && c.bottom <= c.vh - 12 + 0.5, `at ${width}: the Peek card leaves the 12px gutters (${Math.round(c.left)}..${Math.round(c.right)} of ${c.vw})`);
+        check(c.clamp === "6" && c.cut, `at ${width}: the post's card does not cut its text at six lines (clamp ${c.clamp}, cut ${c.cut})`);
+      }
+      await p.keyboard.press("Escape");
+      await p.waitForFunction(() => !document.querySelector(".peek"), null, { timeout: 15000 }).catch(() => undefined);
+      check(!(await card()), `at ${width}: Escape leaves the Peek card open`);
+      // keyboard focus
+      await p.mouse.move(1, 1);
+      await section.locator("a.num-link").first().focus();
+      await p.waitForSelector(".peek", { timeout: 15000 }).catch(() => undefined);
+      const f = await card();
+      check(f && f.role === "tooltip", `at ${width}: a focused number in the Peek specimen shows ${f ? `role ${f.role}` : "no card"}`);
+      await p.keyboard.press("Escape");
+      await p.waitForFunction(() => !document.querySelector(".peek"), null, { timeout: 15000 }).catch(() => undefined);
+      check(!(await card()), `at ${width}: Escape leaves a focused number's card open`);
+    } finally {
+      await context.close();
+    }
+  }
 }
 
 /** One pixel of the viewport at (x, y), as [r, g, b]: a 1x1 PNG's only pixel is its filtered bytes as they are. */

@@ -95,6 +95,23 @@ the repository, then reviewed with the probe run again. The pure parts have vite
 
 Screenshots of each feature were looked at in both themes at 1440 and 390 after each review.
 
+The six comforts and the veil's default are covered by the same modules on the mock build. `reports.cjs` drags,
+keys and resets the reports rail's handle and checks the stored width, opens the evidence peek by hover intent,
+keyboard focus and a tap (none on a phone; a dot only while a member reviews blind, `?mock_blind=1`), and drives
+reading mode and the write-up's outline at 1280 and 390, with the last read's fixes: a pointer drag that takes no
+focus and holds every key but Esc, a drag the window narrows under, focus given to main or back to what opened the
+palette, a focused number's card that follows it, a margin note's thread line while reading, and the rail's edges.
+`panel.cjs` checks the side panel's handle, the sample's and run's heads beside a wide panel and, with
+`?mock_slow=1` and `?mock_missing=1`, a thread's message peeks (their size by what they hold; the sheet at 390).
+`reading.cjs` checks the notes rail's handle (its line in the gap) and the transcript's place on Back, and `shell.cjs` the place kept on Back on a run, a study's
+tabs, the write-up and a share link, also while the page is held. `kit.cjs` checks the Column handle and Peek
+specimens, `contrast.cjs` audits the focused handle, the peeks and the outline, and `motion.cjs` checks that the
+handle and the peeks hold still under reduced motion, that stored widths, reading mode and Back stay at rest, and
+the peek's rise. The new `print.cjs` prints the write-up, an image, a page and their share links to A4 PDFs from
+the ⋯ menu and the palette, and checks the paper (screen-only parts hidden, light colours, notes after their
+block, links and the source line, the veil without its buttons). The checks that need the mock's data are skipped on a stack, and
+the stack paths of `print.cjs` and the panel's handle have not been run against one.
+
 ## v2: Secret rescan
 
 `cosmos rescan`, checked on 2026-10-30 as an upgrade: a throwaway Postgres 16 cluster, the build from just

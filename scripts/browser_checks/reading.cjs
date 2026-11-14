@@ -415,6 +415,8 @@ async function run(page, cfg, ctx) {
   // --- a share link keeps the rail (spec 18 §2.2): beside the transcript at 1100px and over; below, one sheet with
   // Notes | Details
   if (ids.share?.sample?.token) await sharedRail(page, cfg, { base, out, ids, problems });
+  if (ids.share?.sample?.token) await notesHandle(page, cfg, { base, ids, problems });
+  await transcriptBack(page, cfg, { base, ids, problems });
 
   // --- the dialogs: each opens, stays on screen, closes with Escape and gives focus back
   const share = page.locator(".sample-head .share-button");
@@ -635,6 +637,85 @@ async function run(page, cfg, ctx) {
       if ((await sideways(page)) > 0) problems.push(`reading@${name}: the blind frame scrolls sideways`);
     }
   }
+}
+
+/**
+ * The share link's notes rail at its own width (spec 14 §2.7): above 1100px its handle, `Notes and details width`,
+ * resizes it from 320 by pointer and key while the transcript keeps 480; at 390 there is no handle.
+ */
+async function notesHandle(page, cfg, { base, ids, problems }) {
+  const { name, ...options } = cfg;
+  const context = await checkContext(page.context().browser(), options);
+  try {
+    const shared = await context.newPage();
+    await shared.goto(`${base}/s/${ids.share.sample.token}`);
+    await settle(shared, ".vrow[id^=msg-]");
+    const visible = await shared.evaluate(() => [...document.querySelectorAll(".column-handle")].some((h) => getComputedStyle(h).display !== "none" && h.getBoundingClientRect().width > 0));
+    if (cfg.viewport.width <= 1100) {
+      if (visible) problems.push(`reading@${name}: the shared sample shows a column handle`);
+      return;
+    }
+    const H = ".sample-rail > .column-handle";
+    const width = (sel) => shared.evaluate((s) => Math.round(document.querySelector(s).getBoundingClientRect().width), sel);
+    const label = await shared.locator(H).getAttribute("aria-label");
+    const w0 = await width(".sample-rail");
+    if (label !== "Notes and details width" || w0 !== 320) problems.push(`reading@${name}: the shared notes rail's handle is ${JSON.stringify(label)} on a rail ${w0} wide, not \`Notes and details width\` on 320`);
+    // the handle's line sits in the middle of the gap between the transcript and the rail, not on the text
+    const gap = await shared.evaluate((sel) => {
+      const h = document.querySelector(sel).getBoundingClientRect();
+      return { line: h.left + h.width / 2, from: document.querySelector(".transcript-main").getBoundingClientRect().right, to: document.querySelector(".sample-rail").getBoundingClientRect().left };
+    }, H);
+    if (Math.abs(gap.line - (gap.from + gap.to) / 2) > 1) problems.push(`reading@${name}: the shared notes rail's handle line is at ${Math.round(gap.line)}, not in the middle of the gap ${Math.round(gap.from)}..${Math.round(gap.to)}`);
+    const b = await shared.locator(H).boundingBox();
+    await shared.mouse.move(b.x + b.width / 2, b.y + 200);
+    await shared.mouse.down();
+    await shared.mouse.move(b.x + b.width / 2 - 120, b.y + 200, { steps: 12 });
+    await shared.mouse.up();
+    const max = Number(await shared.locator(H).getAttribute("aria-valuemax"));
+    const w1 = await width(".sample-rail");
+    if (w1 !== Math.min(max, w0 + 120)) problems.push(`reading@${name}: a 120px drag on the shared notes rail gives ${w1}, not ${Math.min(max, w0 + 120)}`);
+    await shared.locator(H).focus();
+    await shared.keyboard.press("End");
+    const main = await width(".transcript-main");
+    if (main < 480) problems.push(`reading@${name}: the shared notes rail at its widest leaves the transcript ${main} wide, under 480`);
+    await shared.keyboard.press("Enter");
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * The transcript's place kept on Back (spec 14 §2.8): a late message a third of the way down, the run opened from
+ * the sample's crumbs and Back; the message is at its old top, and nothing is held a second later (the reveal).
+ */
+async function transcriptBack(page, cfg, { base, ids, problems }) {
+  const { name } = cfg;
+  await page.goto(`${base}/samples/${ids.rollSample}`);
+  await settle(page, ".vrow[id^=msg-]");
+  const late = await page.evaluate(() => [...document.querySelectorAll(".vrow[id^=msg-]")].map((e) => e.id).at(-2));
+  await page.evaluate((id) => {
+    const el = document.getElementById(id);
+    window.scrollTo(0, Math.max(0, el.getBoundingClientRect().top + window.scrollY - window.innerHeight / 3));
+  }, late);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const top = () => page.evaluate((id) => {
+    const el = document.getElementById(id);
+    return el ? Math.round(el.getBoundingClientRect().top) : null;
+  }, late);
+  const saved = await top();
+  const run = `/runs/${ids.roll}`;
+  const link = page.locator(`#main a[href="${run}"]`).first();
+  if (!(await link.count())) return problems.push(`reading@${name}: the sample page has no link to its run`);
+  await page.evaluate((h) => document.querySelector(`#main a[href="${h}"]`).click(), run);
+  await page.waitForURL((u) => u.pathname === run, { timeout: 15000 });
+  await page.waitForFunction(() => !document.querySelector(".skeleton"), null, { timeout: 15000 });
+  await page.goBack();
+  const t0 = Date.now();
+  await page.waitForFunction(() => !document.documentElement.hasAttribute("data-restoring"), null, { timeout: 15000 });
+  const held = Date.now() - t0;
+  const back = await top();
+  if (back === null || Math.abs(back - saved) > 4) problems.push(`reading@${name}: Back to the transcript puts ${late} at ${back}, not its ${saved}`);
+  if (held > 1000) problems.push(`reading@${name}: Back to the transcript holds the page ${held}ms (the reveal path ends within 1000ms)`);
 }
 
 /**

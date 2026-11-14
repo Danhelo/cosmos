@@ -79,6 +79,10 @@ async function run(page, cfg, ctx, only) {
     starGrid,
     baselineLine,
     runAside,
+    placeOnBack,
+    placeHeld,
+    placeStudy,
+    placeShared,
     eventSearch,
     tokenOnce,
     skipLink,
@@ -1449,6 +1453,224 @@ async function guideMockStates(page, cfg, ctx) {
   await page.waitForURL((u) => u.pathname === "/guide", { timeout: 10000 });
 }
 
+// ------------------------------------------------------------------ the place kept on Back (spec 14 §2.8)
+
+/** Two animation frames: ScrollMemory writes a scrolled place on the next frame. */
+const frames = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+/** Waits until nothing is held and nothing is loading. */
+async function restored(page) {
+  await page.waitForFunction(() => !document.documentElement.hasAttribute("data-restoring") && !document.querySelector(".skeleton"), null, { timeout: 15000 });
+}
+
+const topOfSel = (page, sel) => page.evaluate((s) => {
+  const el = document.querySelector(s);
+  return el ? Math.round(el.getBoundingClientRect().top) : null;
+}, sel);
+
+/** Scrolls so `sel` sits at `frac` of the window's height, as far as the page allows; returns its top. */
+async function placeAt(page, sel, frac) {
+  await page.locator(sel).first().waitFor({ timeout: 15000 });
+  await page.evaluate(([s, f]) => {
+    const el = document.querySelector(s);
+    window.scrollTo(0, Math.max(0, el.getBoundingClientRect().top + window.scrollY - window.innerHeight * f));
+  }, [sel, frac]);
+  await frames(page);
+  return topOfSel(page, sel);
+}
+
+const near = (a, b) => a !== null && b !== null && Math.abs(a - b) <= 4;
+
+/** A star late in the run's grid, as a selector. */
+async function lateStar(page) {
+  const stars = await page.$$eval("a[data-star]", (els) => els.map((a) => a.dataset.star));
+  return `a[data-star="${stars[Math.max(0, stars.length - 4)]}"]`;
+}
+
+/** On the run page: Enter on a star and Back give the star its place and the focus; a click gives the place only;
+ * a reload keeps the place; a new path, or page.goto of the same one, starts at the top. */
+async function placeOnBack(page, cfg, ctx) {
+  const run = `/runs/${ctx.ids.roll}`;
+  await open(page, ctx, run, "a[data-star]");
+  const star = await lateStar(page);
+  const saved = await placeAt(page, star, 0.6);
+  await page.focus(star);
+  await page.keyboard.press("Enter");
+  await page.waitForURL((u) => u.pathname.startsWith("/samples/"), { timeout: 15000 });
+  await restored(page);
+  if ((await page.evaluate(() => window.scrollY)) !== 0) throw new Error("a sample opened from a star does not start at the top");
+  await page.goBack();
+  await restored(page);
+  const back = await topOfSel(page, star);
+  if (!near(back, saved)) throw new Error(`Back to the run after Enter on a star: the star is at ${back}, not its ${saved}`);
+  if (!(await page.evaluate((s) => document.activeElement === document.querySelector(s), star))) throw new Error("Back to the run after Enter on a star: the star has no focus");
+
+  // the same with a click: the place, not the focus
+  await page.mouse.click(5, 5);
+  const clicked = await placeAt(page, star, 0.5);
+  await page.click(star);
+  await page.waitForURL((u) => u.pathname.startsWith("/samples/"), { timeout: 15000 });
+  await restored(page);
+  await page.goBack();
+  await restored(page);
+  if (!near(await topOfSel(page, star), clicked)) throw new Error(`Back to the run after a click on a star: the star is at ${await topOfSel(page, star)}, not its ${clicked}`);
+  const focus = await page.evaluate(() => (document.activeElement === document.body ? "body" : document.activeElement?.tagName));
+  if (focus !== "body") throw new Error(`Back to the run after a click: the focus is on ${focus}, not the body`);
+
+  // a reload keeps the place; Back to a run left at its very end returns to the end
+  await placeAt(page, star, 0.3);
+  const y = await page.evaluate(() => window.scrollY);
+  await page.reload();
+  await restored(page);
+  if (!near(await page.evaluate(() => window.scrollY), y)) throw new Error(`a reload of the scrolled run page is at ${await page.evaluate(() => window.scrollY)}, not ${y}`);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await frames(page);
+  const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+  // a link in view at the end, opened without scrolling to it
+  await page.evaluate(() => {
+    const away = (a) => new URL(a.href).pathname !== location.pathname;
+    const shown = [...document.querySelectorAll('#main a[href^="/"]')].filter((a) => away(a) && a.getBoundingClientRect().top > 0 && a.getBoundingClientRect().bottom < innerHeight);
+    shown.at(-1).focus({ preventScroll: true });
+  });
+  await page.keyboard.press("Enter");
+  await page.waitForURL((u) => u.pathname !== run, { timeout: 15000 });
+  await restored(page);
+  await page.goBack();
+  await restored(page);
+  const atEnd = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight - window.scrollY);
+  if (atEnd > 4) throw new Error(`Back to a run left at its end (${end}) stops ${Math.round(atEnd)}px short of it`);
+
+  // a new path starts at the top, and so does page.goto of the same URL
+  const sample = await page.evaluate((s) => document.querySelector(s).getAttribute("href"), star);
+  await open(page, ctx, sample, "[id^=msg-]");
+  await page.evaluate(() => window.scrollTo(0, 600));
+  await frames(page);
+  await page.locator(`#main a[href="${run}"]`).first().waitFor({ timeout: 15000 });
+  await page.evaluate((h) => document.querySelector(`#main a[href="${h}"]`).click(), run);
+  await page.waitForURL((u) => u.pathname === run, { timeout: 15000 });
+  await restored(page);
+  if ((await page.evaluate(() => window.scrollY)) !== 0) throw new Error(`a link from a scrolled sample opens the run at ${await page.evaluate(() => window.scrollY)}, not the top`);
+  await placeAt(page, star, 0.3);
+  await open(page, ctx, run, "a[data-star]");
+  await restored(page);
+  if ((await page.evaluate(() => window.scrollY)) !== 0) throw new Error(`page.goto of the run it shows lands at ${await page.evaluate(() => window.scrollY)}, not the top`);
+}
+
+/** On the mock, with slow answers (`?mock_slow=1`): the hold keeps the sidebar in view, a wheel during the hold
+ * ends it for good, and a scroll from the page's own script does not lose the place. */
+async function placeHeld(page, cfg, ctx) {
+  if (!ctx.mock) return;
+  const run = `/runs/${ctx.ids.roll}?mock_slow=1`;
+  const leave = async (star) => {
+    await page.click(star);
+    await page.waitForURL((u) => u.pathname.startsWith("/samples/"), { timeout: 15000 });
+    await restored(page);
+  };
+  await open(page, ctx, run, "a[data-star]");
+  const star = await lateStar(page);
+
+  // a scroll from page script during the hold: the place and, after the keyboard, the focus still come back
+  const saved = await placeAt(page, star, 0.6);
+  await page.focus(star);
+  await page.keyboard.press("Enter");
+  await page.waitForURL((u) => u.pathname.startsWith("/samples/"), { timeout: 15000 });
+  await restored(page);
+  await page.goBack();
+  await page.waitForFunction(() => document.documentElement.getAttribute("data-restoring") === "hold", null, { timeout: 15000 });
+  if (cfg.viewport.width > 720) {
+    const nav = await page.evaluate(() => {
+      const r = document.querySelector(".app-nav")?.getBoundingClientRect();
+      return r ? r.top <= 0 && r.bottom >= 1 && r.width > 0 : true;
+    });
+    if (!nav) throw new Error("during a held restore the sidebar leaves the window");
+  }
+  await page.evaluate(() => window.scrollBy(0, 268));
+  await restored(page);
+  if (!near(await topOfSel(page, star), saved)) throw new Error(`a script's scroll during the hold loses the place: the star at ${await topOfSel(page, star)}, not ${saved}`);
+  if (!(await page.evaluate((s) => document.activeElement === document.querySelector(s), star))) throw new Error("a script's scroll during the hold loses the star's focus");
+
+  // the person's wheel during the hold: the restore stops at once and never jumps late
+  const wanted = await page.evaluate(() => window.scrollY);
+  await leave(star);
+  await page.goBack();
+  await page.waitForFunction(() => document.documentElement.hasAttribute("data-restoring"), null, { timeout: 15000 }).catch(() => undefined);
+  await page.mouse.move(cfg.viewport.width / 2, cfg.viewport.height / 2);
+  await page.mouse.wheel(0, -150);
+  await page.waitForTimeout(600); // the wheel's own scroll ends; nothing may be held after it
+  if (await page.evaluate(() => document.documentElement.hasAttribute("data-restoring"))) throw new Error("a wheel during a held restore leaves data-restoring");
+  const y1 = await page.evaluate(() => window.scrollY);
+  await page.waitForTimeout(1500); // a late jump would show by now
+  const y2 = await page.evaluate(() => window.scrollY);
+  if (y1 === wanted || y1 !== y2) throw new Error(`a wheel during a held restore: at ${y1} then ${y2} (the saved place ${wanted})`);
+}
+
+/** The study: a citation on the Claims tab by keyboard and Back; a #b- landing scrolled further, out and Back. */
+async function placeStudy(page, cfg, ctx) {
+  if (!ctx.mock) return;
+  const study = "/studies/st4dy7ab";
+  await open(page, ctx, `${study}?tab=claims`, ".claims-group-title");
+  const show = page.getByRole("button", { name: "Show the verdicts", exact: true });
+  if (await show.count()) await show.first().click();
+  await page.locator('#main a[href^="/samples/"]').first().waitFor({ timeout: 15000 });
+  const cite = await page.$eval('#main a[href^="/samples/"]', (a) => a.getAttribute("href"));
+  const sel = `#main a[href="${cite}"]`;
+  const saved = await placeAt(page, sel, 0.6);
+  await page.focus(sel);
+  await page.keyboard.press("Enter");
+  await page.waitForURL((u) => u.pathname.startsWith("/samples/"), { timeout: 15000 });
+  await restored(page);
+  await page.goBack();
+  await restored(page);
+  if (!near(await topOfSel(page, sel), saved)) throw new Error(`Back to the Claims tab: the citation is at ${await topOfSel(page, sel)}, not its ${saved}`);
+  if (!(await page.evaluate((s) => document.activeElement === document.querySelector(s), sel))) throw new Error("Back to the Claims tab after Enter on a citation: the citation has no focus");
+
+  // a #b- link lands a third down; scrolled 300px further, a report and Back come back to the scrolled place
+  await open(page, ctx, `${study}?tab=writeup`, ".writeup-row");
+  const report = "/runs/a7u2d1ts/reports/report.html";
+  const link = await page.$$eval('#main a[href*="#b-"]', (as) => as.map((a) => a.getAttribute("href"))[0]);
+  const id = link.split("#")[1];
+  await page.evaluate((h) => document.querySelector(`#main a[href="${h}"]`).click(), link);
+  await page.waitForFunction((i) => {
+    const el = document.getElementById(i);
+    return el && Math.abs(el.getBoundingClientRect().top - innerHeight / 3) < 40;
+  }, id, { timeout: 15000 }).catch(() => undefined);
+  const landed = await topOfSel(page, `#${id}`);
+  if (landed === null || Math.abs(landed - cfg.viewport.height / 3) >= 40) throw new Error(`a #b- link puts ${id} at ${landed}, not a third of the way down`);
+  const landedY = await page.evaluate(() => window.scrollY);
+  await page.evaluate(() => window.scrollBy(0, 300));
+  await frames(page);
+  // the place is the rows in view: the landing's selected block loses its controls on the way back, so the page
+  // above them is shorter by their height and scrollY alone would not say where the reader is
+  const inView = () => page.evaluate(() => {
+    const row = [...document.querySelectorAll(".writeup-row[id^='b-']")].find((r) => r.getBoundingClientRect().top >= 0);
+    return row ? { id: row.id, top: Math.round(row.getBoundingClientRect().top) } : null;
+  });
+  const further = await inView();
+  await page.evaluate((h) => document.querySelector(`#main a[href="${h}"]`).click(), report);
+  await page.waitForURL((u) => u.pathname === report, { timeout: 15000 });
+  await restored(page);
+  await page.goBack();
+  await restored(page);
+  const back = further ? await topOfSel(page, `#${further.id}`) : null;
+  if (!further || !near(back, further.top) || Math.abs((await page.evaluate(() => window.scrollY)) - landedY) < 100) throw new Error(`Back to the write-up after a #b- landing puts ${further?.id} at ${back}, not where it was left (${further?.top})`);
+}
+
+/** A share link's run: Enter on a star and Back give the star its place and the focus. */
+async function placeShared(page, cfg, ctx) {
+  if (!ctx.mock) return;
+  await open(page, ctx, `/s/${MOCK_SHARE_RUN}`, "a[data-star]");
+  const star = await lateStar(page);
+  const saved = await placeAt(page, star, 0.6);
+  await page.focus(star);
+  await page.keyboard.press("Enter");
+  await page.waitForURL((u) => u.pathname.includes("/samples/"), { timeout: 15000 });
+  await restored(page);
+  await page.goBack();
+  await restored(page);
+  if (!near(await topOfSel(page, star), saved)) throw new Error(`Back to a share link's run: the star is at ${await topOfSel(page, star)}, not its ${saved}`);
+  if (!(await page.evaluate((s) => document.activeElement === document.querySelector(s), star))) throw new Error("Back to a share link's run after Enter on a star: the star has no focus");
+}
+
 // ------------------------------------------------------------------ command line: the mock build
 
 /** The shell's checks of spec 14 that also run alone against the mock build (`--shell`), at one configuration. */
@@ -1460,7 +1682,7 @@ function shellMockChecks(phone) {
  * mock has the states they read (three findings, a run with parse warnings, one without a baseline, a thread that
  * mentions the viewer, the study's audit run shown, with `?mock_blind=1` and with `?mock_seen=1`). */
 function runMockChecks(phone) {
-  return [runCrumbs, runHeader, healthAnchor, colourBy, detailsAnchors, starGrid, baselineLine, runAside, ...(phone ? [runFold, gridFits] : [compareCells])];
+  return [runCrumbs, runHeader, healthAnchor, colourBy, detailsAnchors, starGrid, baselineLine, runAside, placeOnBack, placeHeld, placeStudy, placeShared, ...(phone ? [runFold, gridFits] : [compareCells])];
 }
 
 /** What the mock's data says (web/src/mock/home.ts): ma-auto-evals' newest study, shown and never reviewed blind, with a write-up

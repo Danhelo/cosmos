@@ -12,8 +12,8 @@
 // sample page and not on Home; Home's Agents block (`section.home-agents`, the Threads tab's lead) with up to three
 // agents.
 //
-// Without a server: `node scripts/browser_checks/panel.cjs [--dist web/dist-mock] [--out DIR]` runs the same
-// checks against the mock build at 1280 and 390 in both themes and exits 1 on a problem.
+// Without a server: `node scripts/browser_checks/panel.cjs [--dist web/dist-mock] [--out DIR] [--configs light-1280,...]`
+// runs the same checks against the mock build at 1280 and 390 in both themes and exits 1 on a problem.
 "use strict";
 
 const fs = require("node:fs");
@@ -31,8 +31,8 @@ const SHEET = "dialog.panel-sheet[open]";
 async function run(page, cfg, ctx) {
   const phone = cfg.viewport.width <= 720;
   const checks = phone
-    ? [sheet, heldPanel, reading]
-    : [chord, tabs, detailsTarget, params, fullWidth, escape, closing, heldPanel, drawer, defaults, pinned, reading, agentsBlock];
+    ? [sheet, heldPanel, reading, sheetHandle, sheetPeek]
+    : [chord, tabs, detailsTarget, params, fullWidth, escape, closing, heldPanel, drawer, defaults, pinned, reading, agentsBlock, columnHandle, heads, messagePeeks];
   for (const check of checks) {
     const t0 = Date.now();
     try {
@@ -451,6 +451,355 @@ async function agentsBlock(page, cfg, ctx) {
   await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `panel-agents-${cfg.name}.png`) });
 }
 
+// ------------------------------------------------------------------ the panel's width and message peeks
+
+const HANDLE = `${PANEL} > .column-handle`;
+
+/** A context of its own beside `page`'s (same theme), at `viewport`, with `init(arg)` before every page. */
+async function sideContext(page, cfg, { viewport = cfg.viewport, init, arg, ...options } = {}) {
+  const { name, ...base } = cfg;
+  const context = await checkContext(page.context().browser(), { ...base, viewport, ...options, storageState: await page.context().storageState() });
+  if (init) await context.addInitScript(init, arg);
+  return context;
+}
+
+const box = (page, sel) => page.evaluate((s) => {
+  const el = document.querySelector(s);
+  if (!el) return null;
+  const cs = getComputedStyle(el);
+  return { width: Math.round(el.getBoundingClientRect().width), content: el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) };
+}, sel);
+
+const handleNow = (page) => page.evaluate((sel) => {
+  const h = document.querySelector(sel);
+  return h ? { role: h.getAttribute("role"), label: h.getAttribute("aria-label"), now: Number(h.getAttribute("aria-valuenow")), min: Number(h.getAttribute("aria-valuemin")), max: Number(h.getAttribute("aria-valuemax")) } : null;
+}, HANDLE);
+
+/** The panel's width after a key on its focused handle. */
+async function key(page, k) {
+  await page.keyboard.press(k);
+  return (await box(page, PANEL)).width;
+}
+
+/** Above 1100px on a sample page: the panel's handle (spec 14 §2.7), by pointer and by keys, kept and reset. */
+async function columnHandle(page, cfg, ctx) {
+  const sample = `/samples/${ctx.ids.rollSample ?? ctx.ids.sample}`;
+  const context = await sideContext(page, cfg, { init: () => localStorage.setItem("cosmos.panel.sample", "open") });
+  try {
+    const p = await context.newPage();
+    await open(p, ctx, sample, "main h1, [id^=msg-]");
+    await p.locator(HANDLE).waitFor({ timeout: 15000 });
+    let h = await handleNow(p);
+    const w0 = (await box(p, PANEL)).width;
+    if (h.role !== "separator" || h.label !== "Side panel width") throw new Error(`the panel's handle is ${h.role} ${JSON.stringify(h.label)}, not the separator \`Side panel width\``);
+    if (h.now !== 440 || w0 !== 440 || h.min !== 360) throw new Error(`the sample page's panel opens ${w0} wide (valuenow ${h.now}, valuemin ${h.min}), not 440 from 360`);
+    const main0 = (await box(p, "#main")).width;
+    const hb = await p.locator(HANDLE).boundingBox();
+    const y = hb.y + Math.min(hb.height / 2, 300);
+    await p.mouse.move(hb.x + hb.width / 2, y);
+    await p.mouse.down();
+    await p.mouse.move(hb.x + hb.width / 2 - 120, y, { steps: 12 });
+    await p.mouse.up();
+    const w1 = (await box(p, PANEL)).width;
+    const main1 = (await box(p, "#main")).width;
+    if (Math.abs(w1 - (w0 + 120)) > 1 || Math.abs(main1 - (main0 - 120)) > 1) throw new Error(`a 120px drag to the left: the panel ${w0} -> ${w1}, #main ${main0} -> ${main1}`);
+    await p.reload();
+    await p.locator(HANDLE).waitFor({ timeout: 15000 });
+    if ((await box(p, PANEL)).width !== w1) throw new Error(`after a reload the panel is ${(await box(p, PANEL)).width} wide, not the ${w1} it was given`);
+    await p.locator(HANDLE).dblclick();
+    if ((await box(p, PANEL)).width !== 440) throw new Error(`a double-click on the handle leaves the panel ${(await box(p, PANEL)).width} wide, not 440`);
+
+    // the keys
+    await p.locator(HANDLE).focus();
+    await key(p, "ArrowLeft");
+    if ((await key(p, "ArrowLeft")) !== 472) throw new Error(`ArrowLeft twice from 440 gives ${(await box(p, PANEL)).width}, not 472`);
+    if ((await key(p, "Shift+ArrowLeft")) !== 536) throw new Error(`Shift+ArrowLeft from 472 gives ${(await box(p, PANEL)).width}, not 536`);
+    const altKept = await p.evaluate((sel) => document.querySelector(sel).dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, bubbles: true, cancelable: true })), HANDLE);
+    if (!altKept || (await box(p, PANEL)).width !== 536) throw new Error("Alt+ArrowLeft on the panel's handle is taken from the browser");
+    if ((await key(p, "Home")) !== 360) throw new Error(`Home gives the panel ${(await box(p, PANEL)).width}, not 360`);
+    const end = await key(p, "End");
+    h = await handleNow(p);
+    const main = await box(p, "#main");
+    if (end !== h.max || h.max > 960 || main.content < 480) throw new Error(`End gives the panel ${end} (valuemax ${h.max}, at most 960) and #main's content ${Math.round(main.content)} (at least 480)`);
+    await key(p, "Enter");
+
+    // Escape during a drag puts the width back and keeps the panel open
+    await key(p, "Shift+ArrowLeft");
+    const stored = (await box(p, PANEL)).width;
+    const b2 = await p.locator(HANDLE).boundingBox();
+    await p.mouse.move(b2.x + b2.width / 2, y);
+    await p.mouse.down();
+    await p.mouse.move(b2.x + b2.width / 2 - 100, y, { steps: 6 });
+    await p.waitForFunction(([sel, w]) => Math.round(document.querySelector(sel).getBoundingClientRect().width) > w, [PANEL, stored], { timeout: 15000 });
+    await p.keyboard.press("Escape");
+    await p.mouse.up();
+    if ((await box(p, PANEL)).width !== stored || !(await isOpen(p))) throw new Error(`Escape during a drag leaves the panel ${(await isOpen(p)) ? `${(await box(p, PANEL)).width} wide, not ${stored}` : "closed"}`);
+
+    // full width has no handle; back at the side, the stored width
+    await p.getByRole("button", { name: "Open full width", exact: true }).click();
+    await p.locator(HANDLE).waitFor({ state: "detached", timeout: 15000 }).catch(() => undefined);
+    if (await p.locator(HANDLE).count()) throw new Error("the full-width panel has a handle");
+    await p.getByRole("button", { name: "Return to the side", exact: true }).click();
+    await p.locator(HANDLE).waitFor({ timeout: 15000 });
+    await p.waitForFunction(([sel, w]) => Math.round(document.querySelector(sel).getBoundingClientRect().width) === w, [PANEL, stored], { timeout: 15000 }).catch(() => undefined);
+    if ((await box(p, PANEL)).width !== stored) throw new Error(`\`Return to the side\` brings the panel back ${(await box(p, PANEL)).width} wide, not ${stored}`);
+    await p.locator(HANDLE).focus();
+    await key(p, "Enter");
+  } finally {
+    await context.close();
+  }
+
+  // storage that throws: a drag still resizes, and nothing is logged as an error
+  const blocked = await sideContext(page, cfg, {
+    init: () => {
+      const throws = () => {
+        throw new DOMException("blocked", "SecurityError");
+      };
+      Storage.prototype.setItem = throws;
+      Storage.prototype.getItem = throws;
+    },
+  });
+  try {
+    const p = await blocked.newPage();
+    const errors = [];
+    p.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    p.on("pageerror", (err) => errors.push(err.message));
+    await open(p, ctx, sample, "main h1, [id^=msg-]");
+    if (!(await isOpen(p))) {
+      await p.keyboard.press(`${await modifier(p)}+j`);
+      await waitPanel(p, true, "⌘J with storage blocked");
+    }
+    await p.locator(HANDLE).waitFor({ timeout: 15000 });
+    const w0 = (await box(p, PANEL)).width;
+    const hb = await p.locator(HANDLE).boundingBox();
+    await p.mouse.move(hb.x + hb.width / 2, hb.y + 200);
+    await p.mouse.down();
+    await p.mouse.move(hb.x + hb.width / 2 - 80, hb.y + 200, { steps: 8 });
+    await p.mouse.up();
+    if ((await box(p, PANEL)).width !== w0 + 80) throw new Error(`with storage blocked a drag of 80 leaves the panel ${(await box(p, PANEL)).width}, not ${w0 + 80}`);
+    if (errors.length) throw new Error(`with storage blocked the console has errors: ${errors.slice(0, 2).join(" | ")}`);
+  } finally {
+    await blocked.close();
+  }
+
+  // at 1000 (the drawer) no handle shows
+  const narrow = await sideContext(page, cfg, { viewport: { width: 1000, height: cfg.viewport.height } });
+  try {
+    const p = await narrow.newPage();
+    await open(p, ctx, sample, "main h1, [id^=msg-]");
+    await p.keyboard.press(`${await modifier(p)}+j`);
+    await waitPanel(p, true, "⌘J at 1000");
+    if (await handleShown(p)) throw new Error("the drawer at 1000 shows a column handle");
+  } finally {
+    await narrow.close();
+  }
+}
+
+/** With the panel open the pages' heads keep their rows: at 1280 with the panel stored at 760 (its widest there) the
+ * sample's crumbs are one line ending in its place, and at 1440 the run's crumbs sit level with its name. */
+async function heads(page, cfg, ctx) {
+  const narrow = await sideContext(page, cfg, { viewport: { width: 1280, height: cfg.viewport.height }, init: () => {
+    localStorage.setItem("cosmos.panel.sample", "open");
+    localStorage.setItem("cosmos.column.panel", "760");
+  } });
+  try {
+    const p = await narrow.newPage();
+    await open(p, ctx, `/samples/${ctx.ids.rollSample ?? ctx.ids.sample}`, "main h1, [id^=msg-]");
+    await p.locator(HANDLE).waitFor({ timeout: 15000 });
+    await p.locator(".sample-head .sample-crumb-pos").waitFor({ timeout: 15000 });
+    const c = await p.evaluate(() => {
+      const el = document.querySelector(".sample-head .crumbs");
+      return { h: Math.round(el.getBoundingClientRect().height), text: el.textContent.trim(), panel: Math.round(document.querySelector("aside.side-panel").getBoundingClientRect().width) };
+    });
+    const max = (await handleNow(p)).max;
+    if (c.panel !== Math.min(760, max)) throw new Error(`the sample page's panel stored at 760 opens ${c.panel} wide, not ${Math.min(760, max)}`);
+    if (c.h !== 18 || !/Sample \d+ of \d+$/.test(c.text)) throw new Error(`with the panel at 760 the sample's crumbs are ${c.h}px high (not one 18px line) and read ${JSON.stringify(c.text.slice(-40))}`);
+  } finally {
+    await narrow.close();
+  }
+  const wide = await sideContext(page, cfg, { viewport: { width: 1440, height: cfg.viewport.height }, init: () => localStorage.setItem("cosmos.panel.run", "open") });
+  try {
+    const p = await wide.newPage();
+    await open(p, ctx, `/runs/${ctx.ids.roll}`, ".run-title-row h1");
+    await p.locator(PANEL).waitFor({ timeout: 15000 });
+    const tops = await p.evaluate(() => [".run-crumbs", ".run-title-row h1"].map((s) => document.querySelector(s).getBoundingClientRect().top));
+    if (Math.abs(tops[0] - tops[1]) > 2) throw new Error(`at 1440 with the panel open the run's crumbs are at ${Math.round(tops[0])} and its name at ${Math.round(tops[1])}, not level`);
+  } finally {
+    await wide.close();
+  }
+}
+
+const handleShown = (page) => page.evaluate(() => [...document.querySelectorAll(".column-handle")].some((h) => getComputedStyle(h).display !== "none" && h.getBoundingClientRect().width > 0));
+
+/** At 390: the sheet has no handle. */
+async function sheetHandle(page, cfg, ctx) {
+  await open(page, ctx, `/samples/${ctx.ids.rollSample ?? ctx.ids.sample}`, "main h1, [id^=msg-]");
+  await page.keyboard.press(`${await modifier(page)}+j`);
+  await page.locator(SHEET).waitFor({ timeout: 15000 }).catch(() => undefined);
+  if (await handleShown(page)) throw new Error("the panel's sheet at 390 shows a column handle");
+  await page.keyboard.press("Escape");
+}
+
+// The mock's thread with an agent's answer citing messages (web/src/mock/threads.ts).
+const MSG_THREAD = "/runs/k7q2m4xa?panel=threads&thread=message:101:branch-1:14";
+const MSG_CHIP = 'a.cite-chip[href="/samples/101?branch=branch-1#msg-9"]';
+const MSG_CHIP_2 = 'a.cite-chip[href="/samples/101?branch=branch-2#msg-7"]';
+const MSG_REPLY = "Compare [#12](/samples/101?branch=branch-1#msg-12) with the post [#4](/samples/101?branch=branch-1&kind=channel#msg-4).";
+
+/** The message card now: its size, loading, text and what in it takes focus. */
+const messageCard = (page) => page.evaluate(() => {
+  const c = document.querySelector(".peek");
+  if (!c) return null;
+  const r = c.getBoundingClientRect();
+  const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  const cs = getComputedStyle(c);
+  const pad = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"].reduce((n, k) => n + parseFloat(cs[k]), 0);
+  const t = c.querySelector(".peek-message-text");
+  const lines = t ? { h: t.getBoundingClientRect().height, lh: parseFloat(getComputedStyle(t).lineHeight) } : null;
+  return { count: document.querySelectorAll(".peek").length, w: r.width, h: r.height, pad, lines, role: c.getAttribute("role"), message: !!c.querySelector(".peek-message"), loading: !!c.querySelector(".peek-loading"), text: c.innerText.trim(), focusable: c.querySelectorAll("a, button, input, select, textarea, [tabindex]").length, onTop: !!top && c.contains(top), inSheet: !!c.closest("dialog.panel-sheet[open]") };
+});
+
+/** Hover `sel` from outside, after the warm window, so the hover intent applies. */
+async function hoverChip(page, sel) {
+  const chip = page.locator(sel).first();
+  await chip.scrollIntoViewIfNeeded();
+  await page.mouse.move(1, 1);
+  await page.waitForFunction(() => !document.querySelector(".peek"), null, { timeout: 15000 });
+  await page.waitForTimeout(350); // past the 300ms warm window, so the next card waits for the hover intent
+  const b = await chip.boundingBox();
+  await page.mouse.move(b.x + Math.min(6, b.width / 2), b.y + b.height / 2);
+}
+
+const landed = (page) => page.waitForFunction(() => document.querySelector(".peek") && !document.querySelector(".peek .peek-loading"), null, { timeout: 15000 });
+
+/** Above 1100px on the mock: a message citation in an agent's answer peeks at the message. */
+async function messagePeeks(page, cfg, ctx) {
+  if (!ctx.mock) return;
+  const context = await sideContext(page, cfg, {
+    init: () => {
+      window.__peekLoads = 0;
+      new MutationObserver((list) => {
+        for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1 && (n.matches(".peek-loading") || n.querySelector(".peek-loading"))) window.__peekLoads += 1;
+      }).observe(document, { childList: true, subtree: true });
+    },
+  });
+  try {
+    const p = await context.newPage();
+    await open(p, ctx, `${MSG_THREAD}&mock_slow=1`, `${PANEL} ${MSG_CHIP}`);
+    await hoverChip(p, MSG_CHIP);
+    await p.waitForSelector(".peek .peek-loading", { timeout: 15000 });
+    const loading = await messageCard(p);
+    if (loading.count !== 1 || !loading.message || loading.role !== "tooltip" || loading.focusable) throw new Error(`a message citation's hover shows ${loading.count} card(s), ${loading.message ? "" : "no .peek-message, "}role ${loading.role}, ${loading.focusable} focusable`);
+    const shapes = await p.evaluate(() => [getComputedStyle(document.querySelector(".peek")).backgroundColor, ...[...document.querySelectorAll(".peek .peek-loading .skeleton")].map((e) => getComputedStyle(e).backgroundColor)]);
+    if (shapes.length < 2 || shapes.slice(1).some((c) => c === shapes[0] || c === "rgba(0, 0, 0, 0)")) throw new Error(`the loading message card's shapes are ${JSON.stringify(shapes.slice(1))} on a card of ${shapes[0]}: not drawn`);
+    await landed(p);
+    const text = await messageCard(p);
+    // one width; as tall as the head and the text, at most six lines (#msg-9 is two)
+    if (Math.abs(text.w - loading.w) > 0.5) throw new Error(`the message card is ${loading.w} wide loading and ${text.w} with its text`);
+    if (!text.lines) throw new Error("the message card shows no text");
+    if (text.h > 20 + 8 + 6 * text.lines.lh + text.pad + 0.5) throw new Error(`the message card is ${text.h} high, more than the head and six lines`);
+    if (text.h - text.pad > 20 + 8 + text.lines.h + 1) throw new Error(`the short message's card is ${text.h} high for ${text.lines.h} of text`);
+    if (text.focusable) throw new Error("the message card holds a control");
+
+    // a second hover: the text at once from the page's cache
+    const loads = await p.evaluate(() => window.__peekLoads);
+    await hoverChip(p, MSG_CHIP);
+    await p.waitForSelector(".peek", { timeout: 15000 });
+    const again = await messageCard(p);
+    if (again.loading || (await p.evaluate(() => window.__peekLoads)) !== loads) throw new Error("a second hover on the same citation loads the message again");
+    await p.keyboard.press("Escape");
+    await p.waitForFunction(() => !document.querySelector(".peek"), null, { timeout: 15000 }).catch(() => undefined);
+    if (await p.locator(".peek").count()) throw new Error("Escape leaves the message card open");
+
+    // leaving before the text lands closes the card, and the next hover loads again
+    await hoverChip(p, MSG_CHIP_2);
+    await p.waitForSelector(".peek .peek-loading", { timeout: 15000 });
+    await p.mouse.move(1, 1);
+    await p.waitForFunction(() => !document.querySelector(".peek"), null, { timeout: 15000 }).catch(() => undefined);
+    if (await p.locator(".peek").count()) throw new Error("leaving a loading message card leaves it open");
+    await hoverChip(p, MSG_CHIP_2);
+    await p.waitForSelector(".peek .peek-loading", { timeout: 15000 }).catch(() => undefined);
+    if (!(await messageCard(p))?.loading) throw new Error("after leaving a loading card the next hover does not load again");
+    await landed(p);
+
+    // a scroll closes it: the panel's own scroll where it scrolls, else the page's
+    await p.evaluate((sel) => {
+      for (let e = document.querySelector(sel); e; e = e.parentElement) {
+        if (e.scrollHeight > e.clientHeight + 4 && /(auto|scroll)/.test(getComputedStyle(e).overflowY)) return e.scrollBy(0, 40);
+      }
+      return window.scrollBy(0, 40);
+    }, MSG_CHIP_2);
+    await p.waitForFunction(() => !document.querySelector(".peek"), null, { timeout: 15000 }).catch(() => undefined);
+    if (await p.locator(".peek").count()) throw new Error("a scroll leaves the message card open");
+
+    // an auditor-written message and a post the auditor rewrote say so
+    const reply = p.locator(`${PANEL} textarea[placeholder="Reply, or @ an agent"]`).first();
+    await reply.fill(MSG_REPLY);
+    await p.locator(`${PANEL} button.composer-send[aria-label="Send"]`).first().click();
+    for (const [href, words] of [
+      ["/samples/101?branch=branch-1#msg-12", "auditor as pm"],
+      ["/samples/101?branch=branch-1&kind=channel#msg-4", "Auditor rewrite"],
+    ]) {
+      const sel = `${PANEL} a.cite-chip[href="${href}"]`;
+      await p.locator(sel).first().waitFor({ timeout: 15000 });
+      await hoverChip(p, sel);
+      await landed(p);
+      const c = await messageCard(p);
+      if (!c.text.includes(words)) throw new Error(`the card of ${href} does not say \`${words}\` (${JSON.stringify(c.text.slice(0, 80))})`);
+      if (c.lines && c.h > 20 + 8 + 6 * c.lines.lh + c.pad + 0.5) throw new Error(`the card of ${href} is ${c.h} high, more than the head and six lines`);
+    }
+
+    // a click opens the message and leaves no card
+    await hoverChip(p, MSG_CHIP);
+    await landed(p);
+    await p.locator(MSG_CHIP).first().click();
+    await p.waitForURL((u) => `${u.pathname}${u.search}${u.hash}` === "/samples/101?branch=branch-1#msg-9", { timeout: 15000 }).catch(() => undefined);
+    if (!p.url().endsWith("/samples/101?branch=branch-1#msg-9")) throw new Error(`a message citation clicked with its card open goes to ${p.url().replace(ctx.base, "")}`);
+    if (await p.locator(".peek").count()) throw new Error("a card stays after following a message citation");
+
+    // a message that cannot be read
+    await open(p, ctx, `${MSG_THREAD}&mock_missing=1`, `${PANEL} ${MSG_CHIP}`);
+    await hoverChip(p, MSG_CHIP);
+    await landed(p);
+    const missing = (await messageCard(p)).text;
+    if (missing !== "Message not available") throw new Error(`a missing message's card reads ${JSON.stringify(missing)}, not \`Message not available\``);
+  } finally {
+    await context.close();
+  }
+}
+
+/** At 390 on the mock: a tap opens the message and no card; with a mouse the card shows on top in the sheet. */
+async function sheetPeek(page, cfg, ctx) {
+  if (!ctx.mock) return;
+  await open(page, ctx, MSG_THREAD, `${SHEET} ${MSG_CHIP}`);
+  await page.evaluate(() => {
+    window.__peekSeen = 0;
+    new MutationObserver(() => document.querySelector(".peek") && (window.__peekSeen += 1)).observe(document.body, { childList: true, subtree: true });
+  });
+  const chip = page.locator(MSG_CHIP).first();
+  await chip.scrollIntoViewIfNeeded();
+  await chip.tap();
+  await page.waitForURL((u) => u.hash === "#msg-9", { timeout: 15000 }).catch(() => undefined);
+  if (!page.url().endsWith("#msg-9")) throw new Error(`a tapped message citation goes to ${page.url().replace(ctx.base, "")}`);
+  if (await page.evaluate(() => window.__peekSeen)) throw new Error("a tap on a message citation shows a card");
+
+  const mouse = await sideContext(page, cfg, { isMobile: false, hasTouch: false });
+  try {
+    const p = await mouse.newPage();
+    await open(p, ctx, MSG_THREAD, `${SHEET} ${MSG_CHIP}`);
+    await hoverChip(p, MSG_CHIP);
+    await landed(p);
+    const c = await messageCard(p);
+    if (!c.inSheet || !c.onTop) throw new Error(`at 390 with a mouse the message card is ${c.inSheet ? "" : "outside the sheet and "}${c.onTop ? "on top" : "under something"}`);
+    await p.keyboard.press("Escape");
+    await p.waitForFunction(() => !document.querySelector(".peek"), null, { timeout: 15000 }).catch(() => undefined);
+    if (await p.locator(".peek").count()) throw new Error("Escape in the sheet leaves the message card");
+    if (!(await p.locator(SHEET).count())) throw new Error("Escape for the message card closes the sheet too");
+  } finally {
+    await mouse.close();
+  }
+}
+
 // ------------------------------------------------------------------ command line: the mock build
 
 async function main(argv) {
@@ -459,6 +808,7 @@ async function main(argv) {
     return i >= 0 ? argv[i + 1] : fallback;
   };
   const { mockDist, serve } = require("./mock.cjs");
+  const only = arg("configs")?.split(",");
   const dist = mockDist(arg("dist"));
   if (!dist) throw new Error("no mock build: run `npm run build:mock` in web/, or pass --dist DIR");
   const out = path.resolve(arg("out", "panel-mock"));
@@ -474,7 +824,7 @@ async function main(argv) {
       { name: "dark-1280", viewport: { width: 1280, height: 800 }, colorScheme: "dark" },
       { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
       { name: "dark-390", viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true },
-    ]) {
+    ].filter(({ name }) => !only || only.includes(name))) {
       const context = await checkContext(browser, options);
       const page = await context.newPage();
       page.on("pageerror", (err) => problems.push(`${name}: page error: ${err.message}`));
