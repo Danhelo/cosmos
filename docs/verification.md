@@ -102,7 +102,8 @@ reading mode and the write-up's outline at 1280 and 390, with the last read's fi
 focus and holds every key but Esc, a drag the window narrows under, focus given to main or back to what opened the
 palette, a focused number's card that follows it, a margin note's thread line while reading, and the rail's edges.
 `panel.cjs` checks the side panel's handle, the sample's and run's heads beside a wide panel and, with
-`?mock_slow=1` and `?mock_missing=1`, a thread's message peeks (their size by what they hold; the sheet at 390).
+`?mock_slow=1` and `?mock_missing=1`, a thread's message peeks (their size by what they hold; above the citation near the window's bottom, from the
+loading card to the text or `Message not available`; the sheet at 390).
 `reading.cjs` checks the notes rail's handle (its line in the gap) and the transcript's place on Back, and `shell.cjs` the place kept on Back on a run, a study's
 tabs, the write-up and a share link, also while the page is held, and blind review that begins around a page's
 read (`lateVeil`: from another tab with `?mock_blind=late`, on the write-up and an HTML report; and Back from the

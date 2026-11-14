@@ -32,7 +32,7 @@ async function run(page, cfg, ctx) {
   const phone = cfg.viewport.width <= 720;
   const checks = phone
     ? [sheet, heldPanel, reading, sheetHandle, sheetPeek]
-    : [chord, tabs, detailsTarget, params, fullWidth, escape, closing, heldPanel, drawer, defaults, pinned, reading, agentsBlock, columnHandle, heads, messagePeeks];
+    : [chord, tabs, detailsTarget, params, fullWidth, escape, closing, heldPanel, drawer, defaults, pinned, reading, agentsBlock, columnHandle, heads, messagePeeks, peekSide];
   for (const check of checks) {
     const t0 = Date.now();
     try {
@@ -763,6 +763,44 @@ async function messagePeeks(page, cfg, ctx) {
     await landed(p);
     const missing = (await messageCard(p)).text;
     if (missing !== "Message not available") throw new Error(`a missing message's card reads ${JSON.stringify(missing)}, not \`Message not available\``);
+  } finally {
+    await context.close();
+  }
+}
+
+/** The message card and its citation now: the card's edges, the chip's, and the window's height. */
+const cardAndChip = (page, sel) => page.evaluate((s) => {
+  const c = document.querySelector(".peek")?.getBoundingClientRect();
+  const a = document.querySelector(s).getBoundingClientRect();
+  return { card: c && { top: c.top, bottom: c.bottom }, chip: { top: a.top, bottom: a.bottom }, room: window.innerHeight, loading: !!document.querySelector(".peek .peek-loading") };
+}, sel);
+
+/** Above 1100px on the mock: near the window's bottom a message card stands above its citation from the first, and stays. */
+async function peekSide(page, cfg, ctx) {
+  if (!ctx.mock) return;
+  const context = await sideContext(page, cfg);
+  try {
+    const p = await context.newPage();
+    for (const [flag, what] of [["", "the message"], ["&mock_missing=1", "`Message not available`"]]) {
+      await p.setViewportSize(cfg.viewport);
+      await open(p, ctx, `${MSG_THREAD}&mock_slow=1${flag}`, `${PANEL} ${MSG_CHIP}`);
+      // a window that ends just under the citation: no card fits below it
+      await p.locator(MSG_CHIP).first().scrollIntoViewIfNeeded();
+      const at = (await cardAndChip(p, MSG_CHIP)).chip;
+      await p.setViewportSize({ width: cfg.viewport.width, height: Math.ceil(at.bottom) + 40 });
+      await hoverChip(p, MSG_CHIP);
+      await p.waitForSelector(".peek .peek-loading", { timeout: 15000 });
+      const before = await cardAndChip(p, MSG_CHIP);
+      if (before.room - before.chip.bottom > 60) throw new Error(`the citation stands ${before.room - before.chip.bottom}px over the window's bottom: the check needs it under 60`);
+      if (before.card.bottom > before.chip.top) throw new Error(`with ${before.room - before.chip.bottom}px under the citation the loading card stands below it (${before.card.top} to ${before.card.bottom}, the window ends at ${before.room})`);
+      await landed(p);
+      const after = await cardAndChip(p, MSG_CHIP);
+      if (after.card.bottom > after.chip.top) throw new Error(`the card moved below its citation when ${what} landed`);
+      const gap = [before, after].map((s) => s.chip.top - s.card.bottom);
+      if (Math.abs(gap[0] - gap[1]) > 0.5 || gap[0] < 0 || gap[0] > 8) throw new Error(`the card stands ${gap[0]}px over its citation loading and ${gap[1]}px with ${what}`);
+      if (after.card.top < 0) throw new Error(`the card with ${what} starts ${-after.card.top}px above the window`);
+      await p.keyboard.press("Escape");
+    }
   } finally {
     await context.close();
   }
