@@ -10,7 +10,7 @@
   }
   /* the rail's width: as the write-up's (writeup.css), the main column keeping 480 inside its padding */
   .report-layout {
-    --reports-w: clamp(var(--w-col-min), var(--col-reports, var(--w-reports-rail)), max(var(--w-reports-rail), min(var(--w-col-max), calc(100% - var(--w-read-min) - 2 * var(--s-20) - var(--col-reserve, 0px)))));
+    --reports-w: clamp(var(--w-col-min), var(--col-reports, var(--w-reports-rail)), max(var(--w-reports-rail), min(var(--w-col-max), calc(100% - var(--w-read-min) - 2 * var(--s-20)))));
     display: flex;
     align-items: stretch;
     min-height: calc(100dvh - var(--topbar-h));
