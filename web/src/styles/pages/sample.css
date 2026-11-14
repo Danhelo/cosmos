@@ -567,6 +567,10 @@ a.outcome-count:hover {
   .transcript-layout:has(> .sample-rail) {
     grid-template-columns: minmax(0, 1fr) clamp(var(--w-col-min), var(--col-notes, var(--w-rail)), max(var(--w-rail), min(var(--w-col-max), calc(100% - var(--w-read-min) - var(--s-20)))));
   }
+  /* the rail has no edge of its own: its handle's line sits in the middle of the gap, clear of both texts */
+  .sample-rail > .column-handle {
+    translate: calc(-1 * var(--s-20) / 2) 0;
+  }
 }
 
 /* below 1100px the rail is a sheet: a drawer at the right, a bottom sheet on phones */
