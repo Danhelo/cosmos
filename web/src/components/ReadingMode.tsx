@@ -8,7 +8,7 @@ import { usePaletteActions } from "../lib/palette";
 import { isReading, readingOffered, readingShown, setReading, subscribeReading, useReading } from "../lib/reading";
 import { usePanelState } from "../lib/sidePanel";
 import { useShortcuts } from "./Shortcuts";
-import { Button, usePhone } from "./ui";
+import { Button, cx, usePhone } from "./ui";
 
 /** What reading mode hides; focus inside them moves to `main` when the mode starts. */
 const HIDDEN = ".app-nav, .side-panel, .report-rail";
@@ -104,13 +104,13 @@ export function ReadingKeys(): null {
   return null;
 }
 
-/** The page header's toggle (PageHeader's `aside`, before the side panel's); nothing where the mode is not
- * offered or on a phone. */
+/** The page header's toggle (PageHeader's `aside`, before the side panel's), pressed as the kit's toggles are;
+ * nothing where the mode is not offered or on a phone. */
 export function ReadingToggle(): ReactNode {
   const phone = usePhone();
   const { offered, shown } = useReadingMode();
   if (!offered || phone) return null;
-  return <Button variant="ghost" icon="reading" iconOnly aria-label="Reading mode" title="Reading mode" aria-pressed={shown} className="reading-toggle" onClick={toggle} />;
+  return <Button variant="ghost" icon="reading" iconOnly aria-label="Reading mode" title="Reading mode" aria-pressed={shown} className={cx("reading-toggle", shown && "btn-active")} onClick={toggle} />;
 }
 
 /** The toggle for a header's `aside`, or undefined where it draws nothing (so the header keeps no empty slot). */
