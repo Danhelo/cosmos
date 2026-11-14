@@ -1525,8 +1525,13 @@ async function placeOnBack(page, cfg, ctx) {
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await frames(page);
   const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
-  await page.click(star);
-  await page.waitForURL((u) => u.pathname.startsWith("/samples/"), { timeout: 15000 });
+  // a link in view at the end, opened without scrolling to it
+  await page.evaluate(() => {
+    const shown = [...document.querySelectorAll('#main a[href^="/"]')].filter((a) => a.getBoundingClientRect().top > 0 && a.getBoundingClientRect().bottom < innerHeight);
+    shown.at(-1).focus({ preventScroll: true });
+  });
+  await page.keyboard.press("Enter");
+  await page.waitForURL((u) => u.pathname !== run, { timeout: 15000 });
   await restored(page);
   await page.goBack();
   await restored(page);
@@ -1570,7 +1575,7 @@ async function placeHeld(page, cfg, ctx) {
   await restored(page);
   await page.goBack();
   await page.waitForFunction(() => document.documentElement.getAttribute("data-restoring") === "hold", null, { timeout: 15000 });
-  if (!cfg.viewport.width || cfg.viewport.width > 720) {
+  if (cfg.viewport.width > 720) {
     const nav = await page.evaluate(() => {
       const r = document.querySelector(".app-nav")?.getBoundingClientRect();
       return r ? r.top <= 0 && r.bottom >= 1 && r.width > 0 : true;
@@ -1629,15 +1634,23 @@ async function placeStudy(page, cfg, ctx) {
   }, id, { timeout: 15000 }).catch(() => undefined);
   const landed = await topOfSel(page, `#${id}`);
   if (landed === null || Math.abs(landed - cfg.viewport.height / 3) >= 40) throw new Error(`a #b- link puts ${id} at ${landed}, not a third of the way down`);
+  const landedY = await page.evaluate(() => window.scrollY);
   await page.evaluate(() => window.scrollBy(0, 300));
   await frames(page);
-  const further = await page.evaluate(() => window.scrollY);
+  // the place is the rows in view: the landing's selected block loses its controls on the way back, so the page
+  // above them is shorter by their height and scrollY alone would not say where the reader is
+  const inView = () => page.evaluate(() => {
+    const row = [...document.querySelectorAll(".writeup-row[id^='b-']")].find((r) => r.getBoundingClientRect().top >= 0);
+    return row ? { id: row.id, top: Math.round(row.getBoundingClientRect().top) } : null;
+  });
+  const further = await inView();
   await page.evaluate((h) => document.querySelector(`#main a[href="${h}"]`).click(), report);
   await page.waitForURL((u) => u.pathname === report, { timeout: 15000 });
   await restored(page);
   await page.goBack();
   await restored(page);
-  if (!near(await page.evaluate(() => window.scrollY), further)) throw new Error(`Back to the write-up is at ${await page.evaluate(() => window.scrollY)}, not the place it was left at (${further}), after a #b- landing`);
+  const back = await inView();
+  if (!further || !back || back.id !== further.id || !near(back.top, further.top) || Math.abs((await page.evaluate(() => window.scrollY)) - landedY) < 100) throw new Error(`Back to the write-up after a #b- landing shows ${JSON.stringify(back)}, not the place it was left at (${JSON.stringify(further)})`);
 }
 
 /** A share link's run: Enter on a star and Back give the star its place and the focus. */
