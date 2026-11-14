@@ -4813,7 +4813,7 @@ nothing here carries a claim outcome, a verdict, a recount or another person's a
   (`useOpenSky`, `lib/sky.ts`): the focused and review shells, `/setup` and a project's first run. Every other
   page of the app shell, share links included, keeps the two faint glows only. Above 1100px only, and only in
   the side margins, so no star sits behind text.
-- **Mock** (`web/src/mock/home.ts`): `ma-auto-evals` has a study (`st4dy7ab`: ended, 9 claims, 3 answered by
+- **Mock** (`web/src/mock/home.ts`): `ma-auto-evals` has a study (`st4dy7ab`: ended, 9 claims, none answered by
   the mock viewer, shown until they start blind review, a write-up), seven pinned runs and three agents (working, ready, away);
   `orbit-dev` has none (its Home is the first-run panel, each command on one row with its Copy).
 
