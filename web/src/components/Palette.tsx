@@ -26,6 +26,7 @@ import {
   type PaletteRow,
 } from "../lib/palette";
 import { projectFromPath, projectPath } from "../lib/projects";
+import { isReading, useReading } from "../lib/reading";
 import { readRecent } from "../lib/recent";
 import { knownProject, subscribeScope } from "../lib/scope";
 import { places, shellScope } from "../lib/shell";
@@ -73,12 +74,13 @@ export function useGlobalChords(review = false): void {
         else openPalette();
         return;
       }
-      const { open, available } = panelRef.current;
+      const { open, tab, available } = panelRef.current;
       if (review || !available.length) return;
       event.preventDefault();
       closePalette();
-      if (open) closePanel();
-      else openPanel(panelTab(available));
+      // reading mode hides an open panel: ⌘J shows it as it was (and ends the mode)
+      if (open && !isReading()) closePanel();
+      else openPanel(open ? tab : panelTab(available));
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -142,6 +144,8 @@ function PaletteDialog({ review, project, askProject, shell, initial }: DialogPr
   const toast = useToast();
   const openFeedback = useOpenFeedback();
   const panel = usePanelState();
+  // reading mode hides an open panel: the row opens it then
+  const reading = useReading();
   const [text, setText] = useState(initial);
   const [found, setFound] = useState<{ q: string; result: FindResult } | null>(null);
   const [messages, setMessages] = useState<{ q: string; total: number } | null>(null);
@@ -217,9 +221,9 @@ function PaletteDialog({ review, project, askProject, shell, initial }: DialogPr
     ...(theme !== "system" ? [{ id: "theme-system", label: "Follow the system theme", icon: "monitor", kind: "action", run: () => switchTheme("system") } satisfies PaletteRow] : []),
     ...(hasPanel
       ? [
-          panel.open
+          panel.open && !reading
             ? ({ id: "panel", label: "Close the side panel", icon: "panel-right", kind: "action", kbd: chord("J"), run: () => closePanel() } satisfies PaletteRow)
-            : ({ id: "panel", label: "Open the side panel", icon: "panel-right", kind: "action", kbd: chord("J"), run: () => openPanel(panelTab(panel.available)) } satisfies PaletteRow),
+            : ({ id: "panel", label: "Open the side panel", icon: "panel-right", kind: "action", kbd: chord("J"), run: () => openPanel(panel.open ? panel.tab : panelTab(panel.available)) } satisfies PaletteRow),
         ]
       : []),
     { id: "feedback", label: "Send feedback", icon: "comment", kind: "action", run: openFeedback },
