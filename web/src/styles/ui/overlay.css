@@ -50,7 +50,8 @@ dialog::backdrop {
 /* ------------------------------------------------------------------ peeks (usePeek: the evidence behind a number or a chip) */
 
 /* the popover's surface, fixed and portalled; usePeek writes the measured place (--peek-x, --peek-y) and the room
-   it has (--peek-max-h). Never in flow, so nothing shifts; nothing in it is focusable */
+   it has (--peek-max-h). Never in flow, so nothing shifts; nothing in it is focusable. The 320px fallback is
+   PEEK_MAX_H and the var(--s-24) twice PEEK_GUTTER (lib/peek.ts) */
 .peek {
   position: fixed;
   left: var(--peek-x, 0);
