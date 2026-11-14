@@ -30,6 +30,7 @@ import { useStream } from "../../lib/liveStream";
 import { byTarget, targetKey } from "../../lib/tags";
 import { extendRange, inRange, isSpan, parseRangeHash, rangeHash, rangeLabel, seqsInRange, type MessageRange } from "../../lib/ranges";
 import { collapseQuiet, foldScaffolding, interleave, messageForRevision, parseMessageHash, repeatedPrompts, type TranscriptItem } from "../../lib/revisions";
+import { registerReveal, scrollRestoring } from "../../lib/scrollMemory";
 import { closePanel, panelView, subscribePanel, usePanel, type AskContext, type PanelRegistration, type ThreadTarget } from "../../lib/sidePanel";
 import { authorName, threadKey } from "../../lib/threads";
 import { defaultBranch } from "../../lib/tree";
@@ -105,6 +106,17 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
     getItemKey: (i) => items[i]?.key ?? i,
   });
 
+  // Back to this transcript (components/ScrollMemory.tsx): a message far down is drawn so the window can return to it
+  useEffect(
+    () =>
+      registerReveal("msg-", (id) => {
+        const index = items.findIndex((it) => it.type === "message" && `msg-${it.message.seq}` === id);
+        if (index >= 0) virtualizer.scrollToIndex(index, { align: "start" });
+        return index >= 0;
+      }),
+    [items, virtualizer],
+  );
+
   const lastScrolled = useRef<string | null>(null);
   useEffect(() => {
     const wanted = `${highlightSeq}|${scrollKey}`;
@@ -112,6 +124,7 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
     const index = items.findIndex((it) => it.type === "message" && it.message.seq === highlightSeq);
     if (index < 0) return;
     lastScrolled.current = wanted;
+    if (scrollRestoring()) return;
     virtualizer.scrollToIndex(index, { align: "center" });
     // sizes settle after measuring; nudge once more
     const t = setTimeout(() => virtualizer.scrollToIndex(index, { align: "center" }), 120);

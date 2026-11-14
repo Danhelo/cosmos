@@ -41,9 +41,6 @@ export interface StarGridProps {
   onReadout?: (facts: string | null) => void;
 }
 
-/** The star that had keyboard focus when the reader opened its sample: focus goes back to it on the way back. */
-let leftFrom: number | null = null;
-
 /** How long the arrival classes stay on: the stagger's eight steps and the fade, with room to spare. */
 const ARRIVAL_MS = 400;
 
@@ -90,13 +87,6 @@ function Constellation({ samples, layout, grid, choice, level, narrowed, pick, c
     const holder = items.find((el) => el.dataset.star === String(current.current)) ?? items[0];
     for (const el of items) el.tabIndex = el === holder ? 0 : -1;
   });
-  // back from a sample opened with the keyboard: focus is on its star again
-  useEffect(() => {
-    const back = leftFrom;
-    leftFrom = null;
-    if (back === null || back !== selected) return;
-    root.current?.querySelector<HTMLElement>(`[data-star="${back}"]`)?.focus();
-  }, [selected]);
 
   // the readout: the star under the pointer, else the one with focus
   const hovered = useRef<string | null>(null);
@@ -159,10 +149,6 @@ function Constellation({ samples, layout, grid, choice, level, narrowed, pick, c
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const star = event.target as HTMLElement;
     if (star.dataset.star === undefined || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.key === "Enter") {
-      leftFrom = Number(star.dataset.star);
-      return;
-    }
     const items = [...(root.current?.querySelectorAll<HTMLElement>("[data-star]") ?? [])];
     const to = moveFocus(phone ? stackedLayout(counts) : counts, items.indexOf(star), event.key);
     if (to === null) return;

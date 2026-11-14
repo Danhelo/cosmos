@@ -9,6 +9,7 @@ import { Veil } from "../../components/Veil";
 import { blindReviewPath } from "../../lib/blind";
 import { Callout, EmptyState } from "../../components/ui";
 import { judgementLabel, outcomeGroups, OUTCOME_TITLES, rowNote } from "../../lib/claims";
+import { scrollRestoring } from "../../lib/scrollMemory";
 import { ClaimCard } from "./ClaimCard";
 import { KindLine } from "./ClaimParts";
 import { StudyAside, type AuditResults } from "./StudyAside";
@@ -124,7 +125,7 @@ export function ClaimsTab({
   useEffect(() => {
     if (scrolled.current || named === null || open !== named) return;
     scrolled.current = true;
-    document.getElementById(`claim-${named}`)?.scrollIntoView({ block: "start" });
+    if (!scrollRestoring()) document.getElementById(`claim-${named}`)?.scrollIntoView({ block: "start" });
   }, [named, open]);
 
   const setClaim = (idx: number | null) =>

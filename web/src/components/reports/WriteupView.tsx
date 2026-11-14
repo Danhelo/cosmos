@@ -10,6 +10,7 @@ import { useShare } from "../../hooks";
 import { usePaletteActions, type PaletteAction } from "../../lib/palette";
 import { checksLine } from "../../lib/reports";
 import type { OutlineEntry } from "../../lib/outline";
+import { scrollRestoring } from "../../lib/scrollMemory";
 import { blockNotes, docBase, hasMargin, hashBlock, shownBlocks, stepBlock, withoutChecks } from "../../lib/writeup";
 import { copyFailed, copyText } from "../CopyButton";
 import { PrintedTime } from "../Print";
@@ -296,7 +297,7 @@ export function WriteupView({ doc, selection, canComment, onCommentAway, railSho
   // `#b-{anchor}` on arrival (or a link to another block of this page): that block, a third of the way down
   const fromAddress = selection.fromAddress;
   useLayoutEffect(() => {
-    if (fromAddress) landRow(fromAddress);
+    if (fromAddress && !scrollRestoring()) landRow(fromAddress);
   }, [fromAddress, ids]);
 
   const move = (delta: 1 | -1) => {

@@ -24,6 +24,7 @@ import { canPin, projectName, projectPath, runsPath } from "../lib/projects";
 import { reportHref } from "../lib/reports";
 import { readIds } from "../lib/results";
 import { findingsState } from "../lib/runAside";
+import { scrollRestoring } from "../lib/scrollMemory";
 import { openPanel, pageRegistered, usePanel } from "../lib/sidePanel";
 import { breakable } from "../lib/wrap";
 import { AuditTable } from "./InterventionsPage";
@@ -240,7 +241,7 @@ function useRunHash(run: RunDetail, findings: "open" | "wait" | "veiled") {
     done.current = true;
     const hash = decodeURIComponent(window.location.hash.slice(1));
     if (hash === "health") {
-      document.getElementById("health")?.scrollIntoView({ block: "start" });
+      if (!scrollRestoring()) document.getElementById("health")?.scrollIntoView({ block: "start" });
       return;
     }
     if (hash === "run-warnings") {
@@ -251,7 +252,7 @@ function useRunHash(run: RunDetail, findings: "open" | "wait" | "veiled") {
     const finding = /^finding-(\d+)$/.exec(hash);
     if (!finding) return;
     if (findings === "veiled" || asideFindings(run.findings ?? []).includes(Number(finding[1]))) {
-      (document.getElementById(hash) ?? document.querySelector(".run-findings"))?.scrollIntoView({ block: "start" });
+      if (!scrollRestoring()) (document.getElementById(hash) ?? document.querySelector(".run-findings"))?.scrollIntoView({ block: "start" });
       return;
     }
     if (share) {
@@ -267,7 +268,7 @@ function useRunHash(run: RunDetail, findings: "open" | "wait" | "veiled") {
     };
     cancel.current = afterPanelDecides(() => {
       openPanel("details", "run-findings");
-      window.requestAnimationFrame(seek);
+      if (!scrollRestoring()) window.requestAnimationFrame(seek);
     });
   }, [findings, run.findings, share]);
 }

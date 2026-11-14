@@ -5,10 +5,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { anchorBox, PEEK_CLOSED, peekStep, peekWarm, placePeek, type PeekEvent, type PeekPhase, type PeekState } from "../../lib/peek";
-
-// The focus that ScrollMemory gives back on Back, Forward or reload is not the person's, so no card opens on it.
-// Until lib/scrollMemory.ts lands, this line stands in for: import { restoringFocus } from "../../lib/scrollMemory";
-const restoringFocus = (): boolean => false;
+import { restoringFocus } from "../../lib/scrollMemory";
 
 interface Slot {
   close: () => void;
@@ -173,6 +170,7 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
       } catch {
         visible = false;
       }
+      // the focus ScrollMemory gives back on Back, Forward or reload is not the person's: no card opens on it
       if (!visible || restoringFocus()) return;
       triggerEl.current = e.currentTarget;
       pointerY.current = null;
