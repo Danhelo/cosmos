@@ -330,7 +330,8 @@ line after 200ms, keyboard focus a `--focus` line at once (its focus look, no ri
 - The width is kept in localStorage `cosmos.column.panel` (whole pixels from 200 to 4000; the CSS clamps it to
   the room there is), in try/catch, and set as `--col-panel` on the root before the first paint
   (`applyColumnWidths` in `main.tsx`). The default removes the key. The reports rail (`cosmos.column.reports`,
-  spec 16 §2.2) and a share link's notes rail (`cosmos.column.notes`, spec 18) are resized the same way.
+  spec 16 §2.2) and a share link's notes rail on its sample page (`cosmos.column.notes`, `Notes and details width`,
+  320px by default) are resized the same way.
 - At 1100px and under (the drawer, the sheet) there is no handle, and a stored width changes nothing.
 
 **Header row** (48px): the kit `Tabs` "Threads", "Ask", "Details". "Threads" carries `span.tab-count` (mono,
