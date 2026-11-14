@@ -609,7 +609,8 @@
 
   /* ------------------------------------------------------------------ the outline: first in the rail, or a fold */
 
-  /* the headings in sans, quiet; the section being read is marked by a bar, never a ring, and never moves */
+  /* the headings in sans, quiet, on the heading's edge; the section being read is marked by a bar in the margin,
+     never a ring, and never moves */
   .doc-outline {
     display: flex;
     flex-direction: column;
@@ -635,7 +636,7 @@
   .doc-outline a {
     position: relative;
     display: block;
-    padding: var(--s-4) 0 var(--s-4) var(--s-12);
+    padding: var(--s-4) 0;
     font-size: var(--text-13);
     line-height: var(--lh-13);
     color: var(--fg-2);
@@ -650,7 +651,7 @@
     overflow: hidden;
   }
   .doc-outline a[data-depth="1"] {
-    padding-left: calc(var(--s-12) * 2);
+    padding-left: var(--s-12);
   }
   .doc-outline a:hover {
     color: var(--fg);
@@ -662,7 +663,7 @@
   .doc-outline a[aria-current="location"]::before {
     content: "";
     position: absolute;
-    left: 0;
+    left: calc(-1 * var(--s-8));
     top: var(--s-4);
     bottom: var(--s-4);
     width: 2px;
