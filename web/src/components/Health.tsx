@@ -86,5 +86,6 @@ export function revealOnPage(event: MouseEvent<HTMLAnchorElement>, id: string) {
   event.preventDefault();
   if (target instanceof HTMLDetailsElement) target.open = true;
   target.scrollIntoView({ behavior: "auto", block: "center" });
-  window.history.replaceState(null, "", `#${id}`);
+  // the router keeps its entry key in the state: passing it on keeps this entry its saved place on Back
+  window.history.replaceState(window.history.state, "", `#${id}`);
 }
