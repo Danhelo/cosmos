@@ -83,7 +83,7 @@ function ImageBlock({ plan }: { plan: ImagePlan }) {
     case "external":
       return (
         <p className="writeup-image-note">
-          <a href={plan.href} target="_blank" rel="noopener noreferrer nofollow ugc">
+          <a href={plan.href} target="_blank" rel="noopener noreferrer nofollow ugc" data-bare={plan.alt ? undefined : ""}>
             {plan.alt || plan.href}
           </a>
           <span className="writeup-image-mark">External image</span>
