@@ -424,6 +424,10 @@ What the kit adds for pages:
   the trigger's line (`PEEK_GAP`): below it when it fits, else above, else on the side with more room,
   its height capped to that room; `usePeek` writes `--peek-x`,
   `--peek-y` and `--peek-max-h` with `style.setProperty` and places it again when the card's size changes.
+  A card placed again keeps the side it stands on while it fits there, so the edge at the trigger holds still
+  and only the far edge moves; it is measured at its own height, without the last room's cap. While its
+  content loads (a `.peek-loading` inside a box with a `max-height`), the side is chosen for the tallest that
+  box may become, so the card does not change sides when the content lands (`placePeek`'s `grows` and `keep`).
   The trigger carries no native `title`. `PeekLoad` (`load(signal)`, `children(value)`, `failed`) draws three
   still `.skeleton` rows in a 240px `.peek-loading` while it loads, aborts on close and reads `load` once; the
   caller caches. A window-level Escape handler elsewhere skips an event already `defaultPrevented`, so an

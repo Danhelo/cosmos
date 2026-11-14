@@ -381,13 +381,22 @@ the write-up` or `Show the reports`, `Continue blind review`) and nothing else; 
 renders nothing and fetches nothing, and the server sends no write-up and no shelf facts beyond kind, title and
 author to this member (§4.1). No reading notice is drawn. The header keeps `Review blind`.
 
-**Blind review that began after the page read the study.** The page can hold `blind: "none"` while the server
-already veils the write-up: blind review was started in another tab, or the review page was opened by its
-address and left (Back) before its start landed. The write-up then answers `409` with `reason: "veiled"`
-(`veiledAnswer`, `lib/blind.ts`). That is not an error to show: the tab draws the Write-up veil at once and the
-page reads the study again (`onVeiled`), after which `blind` decides as above. A review page left before its
-first read came back starts nothing (`queueStartingBlind`'s `wanted`): nobody is recorded as reviewing blind
-for a page they did not stay on.
+**Blind review that begins around a page's read.** Two rules keep a page from showing a study as it was a
+moment before the server veils it.
+
+- *In this tab.* The review page opened by its address starts blind review once its first read is back
+  (§2.9). Left before that read came back, it starts nothing (`queueStartingBlind`'s `wanted`): nobody is
+  recorded as reviewing blind for a page they did not stay on. Left while the start is on its way, the next
+  page's reads wait for it: every `GET` of the client waits for a `POST …/blind` that has not settled
+  (`whileStarting` in `api.ts`; at most 4 s, and a failed start holds nothing back), so the study page reached
+  by Back reads `blind: "open"` and every tab draws its veil.
+- *From another tab.* The page can hold `blind: "none"` while the server already veils the write-up. The
+  write-up then answers `409` with `reason: "veiled"` (`veiledAnswer`, `lib/blind.ts`). That is not an error to
+  show: the tab draws the Write-up veil at once and the page reads the study again (`onVeiled`), after which
+  `blind` decides as above. An audit run's HTML report does the same when its frame answers so
+  (`FrameReport`'s `onVeiled`: the report page reads its view again and draws the report's veil). The Claims
+  and Brief tabs show what the page read until it is read again; an answer given there is never stored as
+  blind (the claim card sends `blind: false`).
 
 ### 2.5 Search tab (today's "Search timeline")
 
@@ -1370,7 +1379,8 @@ The mock study `st4dy7ab` already has every claim kind (`web/src/mock/studies.ts
   post (post 5 by `agent:bob`, another author than post 13's), and its quote evidence has two context posts
   before and one after, with `marks` on the cited and earlier posts.
 - `blind` and `seen` per mock session (RULINGS, sixth round): `none` and seen at start; `?mock_blind=1` starts
-  with blind review open (the veil); `?mock_seen=1` with it closed (a reveal); `?mock_answered=all` with every
+  with blind review open (the veil); `?mock_blind=late` starts it as another tab would, once, just before the
+  first write-up or frame is read; `?mock_seen=1` with it closed (a reveal); `?mock_answered=all` with every
   claim answered blind; `?mock_claims=24` pads the study to 24 claims with `other` claims), `POST …/blind`
   (starts it once, nothing after a reveal or with every claim answered), `POST …/reveal` (nothing written while
   `none`),

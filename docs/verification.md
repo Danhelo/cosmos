@@ -81,7 +81,7 @@ and 2026-11-14 package by package, each against the mock build in Chromium with 
 the repository, then reviewed with the probe run again. The pure parts have vitest files beside them:
 `lib/columns.test.ts`, `lib/peek.test.ts`, `lib/messagePeek.test.ts`, `components/CiteChip.test.ts`,
 `lib/outline.test.ts`, `lib/reading.test.ts`, `lib/scrollMemory.test.ts` and `lib/print.test.ts`; with them
-`npm run test` passes **1108 tests** (86 files).
+`npm run test` passes **1121 tests** (87 files).
 
 | Feature | What was checked | Result |
 | --- | --- | --- |
@@ -104,7 +104,9 @@ palette, a focused number's card that follows it, a margin note's thread line wh
 `panel.cjs` checks the side panel's handle, the sample's and run's heads beside a wide panel and, with
 `?mock_slow=1` and `?mock_missing=1`, a thread's message peeks (their size by what they hold; the sheet at 390).
 `reading.cjs` checks the notes rail's handle (its line in the gap) and the transcript's place on Back, and `shell.cjs` the place kept on Back on a run, a study's
-tabs, the write-up and a share link, also while the page is held. `kit.cjs` checks the Column handle and Peek
+tabs, the write-up and a share link, also while the page is held, and blind review that begins around a page's
+read (`lateVeil`: from another tab with `?mock_blind=late`, on the write-up and an HTML report; and Back from the
+review page before its first read, while its start is on its way, and after). `kit.cjs` checks the Column handle and Peek
 specimens, `contrast.cjs` audits the focused handle, the peeks and the outline, and `motion.cjs` checks that the
 handle and the peeks hold still under reduced motion, that stored widths, reading mode and Back stay at rest, and
 the peek's rise. The new `print.cjs` prints the write-up, an image, a page and their share links to A4 PDFs from
@@ -1339,8 +1341,8 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   held-back warnings included.
 - Mock mode: the mock viewer is always an admin, and the mock does not veil block threads on a study page.
 - The six comforts (RULINGS seventh round): the probes that checked them ran on the mock build only; against a
-  stack, `smoke_stack.py`'s checks of the one-message read (`…/messages/{seq}` and its share twin) have not
-  been run. Cancelling a restore by dragging the scrollbar or by find-in-page once the content shows was not
+  stack, `smoke_stack.py` ran with its checks of the one-message read (`…/messages/{seq}` and its share twin)
+  on 2026-11-14: 2,835 checks passed, 0 failed. Cancelling a restore by dragging the scrollbar or by find-in-page once the content shows was not
   tried in a browser; in a browser that fires no `pointerdown` on a drag of the root's scrollbar (Firefox),
   such a drag during the hold is undone until the content shows (at most 4 s).
 - Reading mode (spec 16 §2.10): right after Esc closes the ⋯ menu, focus stays on the menu's button, and a

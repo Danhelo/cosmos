@@ -347,7 +347,8 @@ is focusable; Escape, a scroll, a press or leaving closes it.
   (`auditor as pm`, `auditor`), `Auditor rewrite` when the auditor rewrote the post for some of its recipients,
   the chip's label as the place, then the text as plain text, cut at six lines (`…` when the server cut it at
   4,000 characters; the tool calls' names in mono when it has no text). While it loads, still shapes two lines
-  tall (the card is placed again when the text lands, its edge at the chip still); any failure shows
+  tall (the card is placed for the six lines it may reach, so it stands on one side of the chip from the first paint;
+  when the text lands only its far edge moves); any failure shows
   `Message not available`. A citation without a branch reads the sample's default
   branch; one without a transcript kind reads the transcript the sample page opens on. The last 50 places read
   are kept for the life of the page, per reader (a member, or one share link), and two cards asking for one

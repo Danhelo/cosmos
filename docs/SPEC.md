@@ -4484,7 +4484,8 @@ same way: `seen` true, `blind` `none`, and its run references carry the stored l
 - The web mock's study `st4dy7ab` has 9 claims of every kind (2 disagreeing, 4 and 7; 1 existence, 5, with an
   unresolved citation and a checked quote with an earlier post; 1 other; 1 without a recount), recounts with
   their runs, and a blind review state per session: the study opens shown (`blind: "none"`), `?mock_blind=1`
-  opens it with blind review open (the veil), `?mock_seen=1` with blind review closed, `?mock_answered=all` with
+  opens it with blind review open (the veil), `?mock_blind=late` starts blind review just before the first
+  write-up or frame is read (as another tab would, after the page read the study as shown), `?mock_seen=1` with blind review closed, `?mock_answered=all` with
   every claim answered blind, and `?mock_claims=24` pads the study to 24 claims. With blind review open the mock
   also holds the viewer's ask on the study (409 `reason: "veiled"`, left out of the list) and sends the
   notifications about the study's threads and that ask without their text. `smoke_stack.py` checks every
