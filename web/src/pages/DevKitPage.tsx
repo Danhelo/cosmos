@@ -1117,11 +1117,11 @@ function MotionSection() {
 function ColumnSection() {
   return (
     <Section title="Column handle" note="the side panel, the reports rail and a share link's notes rail; unseen at rest, over 1100px only">
-      <div className="devkit-columns">
-        <div className="devkit-columns-main">
+      <div className="devkit-resize">
+        <div className="devkit-resize-main">
           <Skeleton variant="text" rows={4} specimen />
         </div>
-        <aside id="devkit-column" className="devkit-columns-rail" aria-label="Reports">
+        <aside id="devkit-column" className="devkit-resize-rail" aria-label="Reports">
           <ColumnHandle kind="reports" controls="devkit-column" demo />
           <span className="small muted mono">--col-reports</span>
         </aside>
