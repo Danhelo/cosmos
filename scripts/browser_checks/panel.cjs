@@ -12,8 +12,8 @@
 // sample page and not on Home; Home's Agents block (`section.home-agents`, the Threads tab's lead) with up to three
 // agents.
 //
-// Without a server: `node scripts/browser_checks/panel.cjs [--dist web/dist-mock] [--out DIR]` runs the same
-// checks against the mock build at 1280 and 390 in both themes and exits 1 on a problem.
+// Without a server: `node scripts/browser_checks/panel.cjs [--dist web/dist-mock] [--out DIR] [--configs light-1280,...]`
+// runs the same checks against the mock build at 1280 and 390 in both themes and exits 1 on a problem.
 "use strict";
 
 const fs = require("node:fs");
@@ -32,7 +32,7 @@ async function run(page, cfg, ctx) {
   const phone = cfg.viewport.width <= 720;
   const checks = phone
     ? [sheet, heldPanel, reading, sheetHandle, sheetPeek]
-    : [chord, tabs, detailsTarget, params, fullWidth, escape, closing, heldPanel, drawer, defaults, pinned, reading, agentsBlock, columnHandle, messagePeeks];
+    : [chord, tabs, detailsTarget, params, fullWidth, escape, closing, heldPanel, drawer, defaults, pinned, reading, agentsBlock, columnHandle, heads, messagePeeks];
   for (const check of checks) {
     const t0 = Date.now();
     try {
@@ -595,6 +595,40 @@ async function columnHandle(page, cfg, ctx) {
   }
 }
 
+/** With the panel open the pages' heads keep their rows: at 1280 with the panel stored at 760 (its widest there) the
+ * sample's crumbs are one line ending in its place, and at 1440 the run's crumbs sit level with its name. */
+async function heads(page, cfg, ctx) {
+  const narrow = await sideContext(page, cfg, { viewport: { width: 1280, height: cfg.viewport.height }, init: () => {
+    localStorage.setItem("cosmos.panel.sample", "open");
+    localStorage.setItem("cosmos.column.panel", "760");
+  } });
+  try {
+    const p = await narrow.newPage();
+    await open(p, ctx, `/samples/${ctx.ids.rollSample ?? ctx.ids.sample}`, "main h1, [id^=msg-]");
+    await p.locator(HANDLE).waitFor({ timeout: 15000 });
+    await p.locator(".sample-head .sample-crumb-pos").waitFor({ timeout: 15000 });
+    const c = await p.evaluate(() => {
+      const el = document.querySelector(".sample-head .crumbs");
+      return { h: Math.round(el.getBoundingClientRect().height), text: el.textContent.trim(), panel: Math.round(document.querySelector("aside.side-panel").getBoundingClientRect().width) };
+    });
+    const max = (await handleNow(p)).max;
+    if (c.panel !== Math.min(760, max)) throw new Error(`the sample page's panel stored at 760 opens ${c.panel} wide, not ${Math.min(760, max)}`);
+    if (c.h !== 18 || !/Sample \d+ of \d+$/.test(c.text)) throw new Error(`with the panel at 760 the sample's crumbs are ${c.h}px high (not one 18px line) and read ${JSON.stringify(c.text.slice(-40))}`);
+  } finally {
+    await narrow.close();
+  }
+  const wide = await sideContext(page, cfg, { viewport: { width: 1440, height: cfg.viewport.height }, init: () => localStorage.setItem("cosmos.panel.run", "open") });
+  try {
+    const p = await wide.newPage();
+    await open(p, ctx, `/runs/${ctx.ids.roll}`, ".run-title-row h1");
+    await p.locator(PANEL).waitFor({ timeout: 15000 });
+    const tops = await p.evaluate(() => [".run-crumbs", ".run-title-row h1"].map((s) => document.querySelector(s).getBoundingClientRect().top));
+    if (Math.abs(tops[0] - tops[1]) > 2) throw new Error(`at 1440 with the panel open the run's crumbs are at ${Math.round(tops[0])} and its name at ${Math.round(tops[1])}, not level`);
+  } finally {
+    await wide.close();
+  }
+}
+
 const handleShown = (page) => page.evaluate(() => [...document.querySelectorAll(".column-handle")].some((h) => getComputedStyle(h).display !== "none" && h.getBoundingClientRect().width > 0));
 
 /** At 390: the sheet has no handle. */
@@ -618,7 +652,11 @@ const messageCard = (page) => page.evaluate(() => {
   if (!c) return null;
   const r = c.getBoundingClientRect();
   const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-  return { count: document.querySelectorAll(".peek").length, w: r.width, h: r.height, role: c.getAttribute("role"), message: !!c.querySelector(".peek-message"), loading: !!c.querySelector(".peek-loading"), text: c.innerText.trim(), focusable: c.querySelectorAll("a, button, input, select, textarea, [tabindex]").length, onTop: !!top && c.contains(top), inSheet: !!c.closest("dialog.panel-sheet[open]") };
+  const cs = getComputedStyle(c);
+  const pad = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"].reduce((n, k) => n + parseFloat(cs[k]), 0);
+  const t = c.querySelector(".peek-message-text");
+  const lines = t ? { h: t.getBoundingClientRect().height, lh: parseFloat(getComputedStyle(t).lineHeight) } : null;
+  return { count: document.querySelectorAll(".peek").length, w: r.width, h: r.height, pad, lines, role: c.getAttribute("role"), message: !!c.querySelector(".peek-message"), loading: !!c.querySelector(".peek-loading"), text: c.innerText.trim(), focusable: c.querySelectorAll("a, button, input, select, textarea, [tabindex]").length, onTop: !!top && c.contains(top), inSheet: !!c.closest("dialog.panel-sheet[open]") };
 });
 
 /** Hover `sel` from outside, after the warm window, so the hover intent applies. */
@@ -654,7 +692,11 @@ async function messagePeeks(page, cfg, ctx) {
     if (loading.count !== 1 || !loading.message || loading.role !== "tooltip" || loading.focusable) throw new Error(`a message citation's hover shows ${loading.count} card(s), ${loading.message ? "" : "no .peek-message, "}role ${loading.role}, ${loading.focusable} focusable`);
     await landed(p);
     const text = await messageCard(p);
-    if (Math.abs(text.w - loading.w) > 0.5 || Math.abs(text.h - loading.h) > 0.5) throw new Error(`the message card is ${loading.w}×${loading.h} loading and ${text.w}×${text.h} with its text`);
+    // one width; as tall as the head and the text, at most six lines (#msg-9 is two)
+    if (Math.abs(text.w - loading.w) > 0.5) throw new Error(`the message card is ${loading.w} wide loading and ${text.w} with its text`);
+    if (!text.lines) throw new Error("the message card shows no text");
+    if (text.h > 20 + 8 + 6 * text.lines.lh + text.pad + 0.5) throw new Error(`the message card is ${text.h} high, more than the head and six lines`);
+    if (text.h - text.pad > 20 + 8 + text.lines.h + 1) throw new Error(`the short message's card is ${text.h} high for ${text.lines.h} of text`);
     if (text.focusable) throw new Error("the message card holds a control");
 
     // a second hover: the text at once from the page's cache
@@ -702,6 +744,7 @@ async function messagePeeks(page, cfg, ctx) {
       await landed(p);
       const c = await messageCard(p);
       if (!c.text.includes(words)) throw new Error(`the card of ${href} does not say \`${words}\` (${JSON.stringify(c.text.slice(0, 80))})`);
+      if (c.lines && c.h > 20 + 8 + 6 * c.lines.lh + c.pad + 0.5) throw new Error(`the card of ${href} is ${c.h} high, more than the head and six lines`);
     }
 
     // a click opens the message and leaves no card
@@ -763,6 +806,7 @@ async function main(argv) {
     return i >= 0 ? argv[i + 1] : fallback;
   };
   const { mockDist, serve } = require("./mock.cjs");
+  const only = arg("configs")?.split(",");
   const dist = mockDist(arg("dist"));
   if (!dist) throw new Error("no mock build: run `npm run build:mock` in web/, or pass --dist DIR");
   const out = path.resolve(arg("out", "panel-mock"));
@@ -778,7 +822,7 @@ async function main(argv) {
       { name: "dark-1280", viewport: { width: 1280, height: 800 }, colorScheme: "dark" },
       { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
       { name: "dark-390", viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true },
-    ]) {
+    ].filter(({ name }) => !only || only.includes(name))) {
       const context = await checkContext(browser, options);
       const page = await context.newPage();
       page.on("pageerror", (err) => problems.push(`${name}: page error: ${err.message}`));
