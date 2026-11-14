@@ -105,10 +105,12 @@ export function placeKey(reader: string, place: MessagePlace): string {
 
 /** The transcript a citation's path names (`?kind=`), or null for the one the sample opens on. */
 export function placeKind(href: string): MessageKind | null {
-  const query = href.indexOf("?");
-  if (query === -1) return null;
-  const hash = href.indexOf("#", query);
-  const kind = new URLSearchParams(href.slice(query + 1, hash === -1 ? undefined : hash)).get("kind");
+  let kind: string | null;
+  try {
+    kind = new URL(href, "http://place.invalid").searchParams.get("kind");
+  } catch {
+    return null;
+  }
   return kind === "chat" || kind === "channel" || kind === "agent" ? kind : null;
 }
 

@@ -2,7 +2,8 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
-import type { MentionRef } from "../../api";
+import { blindReader, type MentionRef } from "../../api";
+import { ReaderContext } from "../../hooks";
 import { CitationChip } from "../../components/ui/CitationChip";
 import { Markdown } from "../../components/ui/Markdown";
 import { parseMarkdown } from "./parse";
@@ -113,7 +114,8 @@ describe("the default rendering", () => {
 
   it("renders citations as chips", () => {
     expect(html("/samples/12?branch=branch-1#msg-16 and https://cosmos.test/samples/12?branch=branch-1#msg-16")).toBe(
-      '<div><p>/samples/12?branch=branch-1#msg-16 and <a class="cite-chip" title="message #16 on branch-1 of sample 12" href="/samples/12?branch=branch-1#msg-16">#16</a></p></div>',
+      // a message's chip peeks (CiteChip): its card names the message, so it carries no title
+      '<div><p>/samples/12?branch=branch-1#msg-16 and <a class="cite-chip" href="/samples/12?branch=branch-1#msg-16">#16</a></p></div>',
     );
     expect(html("[claim 3](/studies/st4dy7ab?tab=claims#claim-3)")).toContain('<a class="cite-chip" title="claim 3 of study st4dy7ab" href="/studies/st4dy7ab?tab=claims#claim-3">claim 3</a>');
   });
@@ -123,6 +125,17 @@ describe("the default rendering", () => {
     const cite = { kind: "message" as const, href: "/samples/12#msg-16", label: "#16", title: "message #16 of sample 12" };
     const peeking = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(CitationChip, { citation: cite, peek: () => "card" })));
     expect(peeking).toBe('<a class="cite-chip" href="/samples/12#msg-16">#16</a>');
+  });
+
+  it("gives a message's chip no peek in a blind frame, nor where a click jumps to it in the page", () => {
+    const text = "[#16](/samples/12?branch=branch-1#msg-16)";
+    const chip = '<a class="cite-chip" title="message #16 on branch-1 of sample 12" href="/samples/12?branch=branch-1#msg-16">#16</a>';
+    const frame = createElement(ReaderContext.Provider, { value: blindReader(1, 1) }, createElement(Markdown, { text }));
+    expect(renderToStaticMarkup(createElement(MemoryRouter, null, frame))).toContain(chip);
+    const jumps = createElement(Markdown, { text, onCitation: () => true });
+    expect(renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: ["/samples/12"] }, jumps))).toContain(chip);
+    // another sample's page: the click navigates, so the chip peeks
+    expect(renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: ["/samples/13"] }, jumps))).not.toContain("title=");
   });
 
   it("renders mentions as today's chips", () => {
