@@ -98,9 +98,6 @@
     .writeup.prose > * + * {
       margin-top: var(--s-20);
     }
-    .writeup-block {
-      max-width: none;
-    }
     .writeup-row.has-notes .writeup-margin {
       margin-top: var(--s-8);
     }
