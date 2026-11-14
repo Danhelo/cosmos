@@ -1527,7 +1527,8 @@ async function placeOnBack(page, cfg, ctx) {
   const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
   // a link in view at the end, opened without scrolling to it
   await page.evaluate(() => {
-    const shown = [...document.querySelectorAll('#main a[href^="/"]')].filter((a) => a.getBoundingClientRect().top > 0 && a.getBoundingClientRect().bottom < innerHeight);
+    const away = (a) => new URL(a.href).pathname !== location.pathname;
+    const shown = [...document.querySelectorAll('#main a[href^="/"]')].filter((a) => away(a) && a.getBoundingClientRect().top > 0 && a.getBoundingClientRect().bottom < innerHeight);
     shown.at(-1).focus({ preventScroll: true });
   });
   await page.keyboard.press("Enter");
@@ -1649,8 +1650,8 @@ async function placeStudy(page, cfg, ctx) {
   await restored(page);
   await page.goBack();
   await restored(page);
-  const back = await inView();
-  if (!further || !back || back.id !== further.id || !near(back.top, further.top) || Math.abs((await page.evaluate(() => window.scrollY)) - landedY) < 100) throw new Error(`Back to the write-up after a #b- landing shows ${JSON.stringify(back)}, not the place it was left at (${JSON.stringify(further)})`);
+  const back = further ? await topOfSel(page, `#${further.id}`) : null;
+  if (!further || !near(back, further.top) || Math.abs((await page.evaluate(() => window.scrollY)) - landedY) < 100) throw new Error(`Back to the write-up after a #b- landing puts ${further?.id} at ${back}, not where it was left (${further?.top})`);
 }
 
 /** A share link's run: Enter on a star and Back give the star its place and the focus. */
