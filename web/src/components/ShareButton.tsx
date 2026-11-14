@@ -199,7 +199,7 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, range: fix
             <CopyButton text={created.url} label="Copy link" />
           </div>
         </div>
-        <p className="small muted">Anyone holding it reads {WHAT[created.target_type]} without signing in. Revoke it below or in the project&apos;s Sharing settings.</p>
+        <p className="small muted">Anyone holding it reads {WHAT[created.target_type]} without signing in. Revoke it below or in the project&apos;s Sharing settings. A browser&apos;s Headers and footers print option prints this address.</p>
         <LiveLinks links={links.data?.items} onChanged={links.reload} />
       </>,
       <>

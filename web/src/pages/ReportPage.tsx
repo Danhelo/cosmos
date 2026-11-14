@@ -11,6 +11,7 @@ import { Navigate, useLocation, useParams } from "react-router-dom";
 import { api, ApiError, reportReader, type BlockKind, type PageDoc, type PageGone, type ReportView, type RunDetail } from "../api";
 import { Facts } from "../components/panel/Details";
 import { BlockThread, blockTarget } from "../components/reports/BlockThread";
+import { PrintSource, usePrintAction } from "../components/Print";
 import { useRailShowing, useReadingToggle } from "../components/ReadingMode";
 import { FrameReport } from "../components/reports/FrameReport";
 import { ImageReport } from "../components/reports/ImageReport";
@@ -25,6 +26,7 @@ import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare
 import { formatBytes, formatDate } from "../lib/format";
 import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
 import { hasRole, projectName, projectPath, roleIn } from "../lib/projects";
+import { printable } from "../lib/print";
 import { isFramePath } from "../lib/reading";
 import { authorName, fileName, fileState, isFilePath, isSlug, reportRoute, shelfHeading } from "../lib/reports";
 import { knownProject, notePage, noteParent, noteStudyReport } from "../lib/scope";
@@ -185,6 +187,7 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
   }
   if (canAdd) palette.push({ id: "report.add-page", label: "Add a page", to: addHref });
   usePaletteActions(palette);
+  usePrintAction(printable(view));
   const overflow = useOverflow([]);
 
   let body: ReactNode;
@@ -302,7 +305,10 @@ function ReportFrame({
   return (
     <div className={frame ? "page report-page report-page-frame" : "page report-page"}>
       <div className="report-layout">
-        <div className={["report-main", arrive].filter(Boolean).join(" ")}>{children}</div>
+        <div className={["report-main", arrive].filter(Boolean).join(" ")}>
+          {children}
+          <PrintSource />
+        </div>
         {rail ? (
           <aside id="reports-rail" className="report-rail" aria-label="Reports">
             <ColumnHandle kind="reports" controls="reports-rail" />
@@ -451,6 +457,7 @@ function PageBody({ page, reload }: { page: PageDoc; reload: () => void }) {
     ...(canEdit ? [{ id: "report.edit-page", label: "Edit page", to: editHref }] : []),
     ...(canDelete ? [{ id: "report.delete-page", label: "Delete page", icon: "trash" as const, run: () => void remove() }] : []),
   ]);
+  usePrintAction(doc !== null);
   // after the menu has closed and given focus back to ⋯
   const overflow = useOverflow(canDelete ? [{ label: "Delete page", icon: "trash", danger: true, onSelect: () => window.setTimeout(() => void remove(), 0) }] : []);
 

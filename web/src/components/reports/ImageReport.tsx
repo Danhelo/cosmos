@@ -4,9 +4,10 @@
 // The image loads only from a file URL of this app; its box keeps the stored aspect ratio, so nothing jumps.
 import { useState, type MouseEvent } from "react";
 import type { ReportView } from "../../api";
-import { formatBytes, timeAgo } from "../../lib/format";
+import { formatBytes } from "../../lib/format";
 import { fileByline, fileName } from "../../lib/reports";
 import { isAppPath } from "../../lib/writeup";
+import { PrintedTime } from "../Print";
 import { buttonClass, cx } from "../ui";
 import { FigureTwin } from "./FigureTwin";
 import { MarginNotes } from "./MarginNotes";
@@ -79,7 +80,7 @@ export function ImageReport({ view, selection, canComment, onComment }: { view: 
                   {view.width} × {view.height} · {formatBytes(view.size)}
                 </span>
                 <span className="report-image-byline">
-                  {fileByline(view.author)} · {timeAgo(view.created_at)}
+                  {fileByline(view.author)} · <PrintedTime at={view.created_at} />
                 </span>
               </figcaption>
             </figure>

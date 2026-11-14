@@ -288,7 +288,9 @@ function scanCss(name: string, css: string, counts: Counts, literal: Record<stri
       if (/^border(-[a-z]+)*-radius$/.test(d.prop) && parts(value).some((p) => !/^(0|50%|var\(--r-[a-z0-9]+\)|inherit|\/)$/.test(p))) bump(counts, "border-radius not a --r-* token", name);
       // a hanging indent (a padding the rule's negative text-indent takes back) is a measure of the text, in em
       const hanging = d.prop === "padding-left" && decls.some((t) => t.prop === "text-indent" && t.value === `-${value}`);
-      if (/^(padding|margin)(-[a-z]+)*$|^(row-|column-)?gap$/.test(d.prop) && !hanging && parts(value).some((p) => !isSpacingToken(p) && p !== "inherit")) bump(counts, "spacing not a --s-* token", name);
+      // a page box's margins are a measure of the paper, in mm (print.css): no custom property resolves there
+      const pageBox = rule.prelude.startsWith("@page");
+      if (/^(padding|margin)(-[a-z]+)*$|^(row-|column-)?gap$/.test(d.prop) && !hanging && !pageBox && parts(value).some((p) => !isSpacingToken(p) && p !== "inherit")) bump(counts, "spacing not a --s-* token", name);
       if (d.prop === "filter" && value.includes("brightness(")) bump(counts, "filter: brightness", name);
       // a fade on a disabled control; `opacity: 1` undoes the browser's own (a disabled select's) and is fine
       if (d.prop === "opacity" && value !== "1" && /:disabled|\[disabled\]/.test(d.prelude)) bump(counts, "opacity on :disabled", name);
@@ -508,6 +510,44 @@ describe("style rules", () => {
         heights.slice(1).forEach((y, i) => expect(y - heights[i]!, `${left ? "left" : "right"} ${heights.join(" ")}`).toBeGreaterThanOrEqual(6));
       }
     }
+  });
+
+  it("exempts only a page box's margins from the spacing scale", () => {
+    const spacing = (css: string) => {
+      const counts: Counts = new Map(RULES.map((r) => [r, new Map<string, number>()]));
+      scanCss("print.css", css, counts, {});
+      return counts.get("spacing not a --s-* token")!.get("print.css") ?? 0;
+    };
+    expect(spacing("@layer print { @page { size: auto; margin: 16mm 18mm; } }")).toBe(0);
+    expect(spacing("@page { margin: 16mm }")).toBe(0);
+    expect(spacing(".a { margin: 16mm }")).toBe(1);
+    expect(spacing("@media print { .page { padding: 16mm } }")).toBe(1);
+  });
+
+  it("keeps the dark theme off paper", () => {
+    // RULINGS, seventh round: paper is daylight whatever the theme, so both dark blocks are screen only, and the
+    // motion tokens are at rest on paper as under reduced motion
+    const all = rules(files.find((f) => f.name === "tokens.css")!.css);
+    const dark = all.filter((r) => r.prelude === ':root[data-theme="dark"]' || r.prelude === ':root:not([data-theme="light"])');
+    expect(dark.length).toBe(2);
+    for (const block of dark) expect(block.media.some((m) => /^@media\s+screen\b/.test(m)), block.prelude).toBe(true);
+    const reduce = all.filter((r) => r.media.some((m) => /prefers-reduced-motion:\s*reduce/.test(m)));
+    expect(reduce.length).toBeGreaterThan(0);
+    for (const block of reduce) expect(block.media.some((m) => /,\s*print\s*$/.test(m)), block.prelude).toBe(true);
+  });
+
+  it("keeps paper rules on paper", () => {
+    const print = files.find((f) => f.name === "print.css");
+    expect(print, "styles/print.css").toBeDefined();
+    const sheet = rules(print!.css);
+    expect(sheet.filter((r) => r.prelude.startsWith("@page")).length).toBe(1);
+    for (const r of sheet.filter((r) => !r.prelude.startsWith("@page"))) expect(r.media.some((m) => /^@media\s+print\s*$/.test(m)), r.prelude).toBe(true);
+    // what shows only on paper is hidden on screen, in every width
+    const hidden = rules(files.find((f) => f.name === "base.css")!.css).filter((r) => r.prelude === ".print-only");
+    expect(hidden.map((r) => [r.media, r.body.trim()])).toEqual([[[], "display: none;"]]);
+    // the paper layer comes before motion, which keeps the last word
+    const layers = files.find((f) => f.name === "index.css")!.css.match(/@layer ([^;{]+);/)?.[1]?.split(",").map((l) => l.trim());
+    expect(layers?.slice(-2)).toEqual(["print", "motion"]);
   });
 
   it("writes the dark tokens the same twice", () => {

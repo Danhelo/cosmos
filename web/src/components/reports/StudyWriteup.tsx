@@ -7,6 +7,7 @@ import { useAsync, useCurrentProject, useMe, useShare } from "../../hooks";
 import { hasRole, roleIn } from "../../lib/projects";
 import { shelfHeading } from "../../lib/reports";
 import { usePanelState } from "../../lib/sidePanel";
+import { PrintSource, usePrintAction } from "../Print";
 import { useRailShowing } from "../ReadingMode";
 import { ErrorBox } from "../States";
 import { openThread } from "../threads/store";
@@ -55,6 +56,7 @@ function Shown({ slug }: { slug: string }) {
   const canAdd = !share && hasRole(roleIn(me, project), "uploader");
   const addHref = `/pages/new?study=${encodeURIComponent(slug)}`;
   const railShowing = useRailShowing();
+  usePrintAction(!!doc.data);
 
   if (doc.error) return <ErrorBox error={doc.error} onRetry={doc.reload} />;
   if (doc.data === undefined) {
@@ -93,6 +95,7 @@ function Shown({ slug }: { slug: string }) {
           railShowing={railShowing}
           onCommentAway={(id) => openThread({ ...blockTarget(d.key, id), compose: true })}
         />
+        <PrintSource />
       </div>
       {panel.open ? null : (
         <aside id="reports-rail" className="report-rail writeup-rail" aria-label="Reports">
