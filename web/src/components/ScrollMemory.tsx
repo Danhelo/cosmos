@@ -27,7 +27,8 @@ const SCROLL_END_MS = 150;
 interface Restore {
   /** Ends the restore where it is: the hold goes, no focus moves. */
   cancel(): void;
-  /** The page scrolls itself while it draws (a virtualised list): only the person's input cancels. */
+  /** A scroll that is not the person's input does not cancel: while main is out of sight (nothing there to read
+   * or find, so it is the browser's or the page's own) and while a virtualised list draws the anchor. */
   tolerant(): boolean;
 }
 
@@ -275,6 +276,8 @@ function startRestore(m: Memory, rec: ScrollRecord): Restore {
     setScrollRestoring(false);
     if (focus) giveFocus(rec.f);
   };
+  // a virtualised list that draws the anchor scrolls the window itself as it measures its rows
+  const reveals = () => id !== null && revealFor(id) !== undefined;
   const target = (anchor: HTMLElement | null) => (anchor && rec.a ? anchorY(anchor.getBoundingClientRect().top, window.scrollY, rec.a[1]) : rec.y);
 
   const tick = () => {
@@ -294,6 +297,8 @@ function startRestore(m: Memory, rec: ScrollRecord): Restore {
       const reveal = revealFor(id);
       if (reveal) revealed = reveal(id);
     }
+    // moved while held, not by the person (their input cancels): back to the old place
+    if (!reveals() && Math.abs(window.scrollY - m.lastSet) > 1) set(rec.y);
     const main = document.getElementById("main");
     const bottom = main ? Math.round(main.getBoundingClientRect().bottom + window.scrollY) : 0;
     settled = bottom === lastBottom ? settled + 1 : 0;
@@ -310,7 +315,7 @@ function startRestore(m: Memory, rec: ScrollRecord): Restore {
 
   const restore: Restore = {
     cancel: () => end(false),
-    tolerant: () => id !== null && revealFor(id) !== undefined,
+    tolerant: () => pinFrames < 0 || reveals(),
   };
   const bound = window.setTimeout(() => end(false), RESTORE_MS + 100);
   root.setAttribute("data-restoring", "hold");
