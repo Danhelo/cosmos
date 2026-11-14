@@ -1033,8 +1033,9 @@ async function readingMode(page, T, cfg, fail) {
     }, `/studies/${T.study}/review`);
     await p.locator(".review-claim").first().waitFor({ timeout: WAIT });
     await p.goBack();
-    // the review page started blind review: the tab may now show the veil
-    await p.locator(".writeup-row, .study-veil").first().waitFor({ timeout: WAIT });
+    // the review page started blind review, so the tab no longer shows the write-up: only the mode is asked here
+    await p.waitForURL((u) => u.searchParams.get("tab") === "writeup", { timeout: WAIT });
+    await settle(p, ".study-tabs");
     const s = await readingNow(p);
     if (s.on || s.stored !== null) fail("blind review and Back to the Write-up tab: reading mode comes back");
   });
