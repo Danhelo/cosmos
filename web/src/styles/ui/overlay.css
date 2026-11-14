@@ -88,15 +88,20 @@ dialog::backdrop {
 .peek-loading .skeleton {
   background: var(--surface-3);
 }
-/* a message citation's card (CiteChip): one size whether it loads, shows the message or failed, so it is placed
-   once and nothing moves when the text lands: the author line and six lines of text */
+/* a message citation's card (CiteChip): one width, and as tall as what it holds: the author line and the text,
+   at most six lines, so a two-line post is not a box of air. While it loads it stands two lines tall, the size
+   of a short post; Peek places the card again when its height changes, its edge at the trigger still */
 .peek-message {
   display: flex;
   flex-direction: column;
   gap: var(--s-8);
   width: min(320px, calc(100vw - var(--s-24) * 2 - 2px));
-  height: calc(20px + var(--s-8) + var(--lh-13) * 6);
+  max-height: calc(20px + var(--s-8) + var(--lh-13) * 6);
   overflow: hidden;
+}
+.peek-message > .peek-loading {
+  width: auto;
+  min-height: calc(20px + var(--s-8) + var(--lh-13) * 2);
 }
 .peek-message-head {
   display: flex;

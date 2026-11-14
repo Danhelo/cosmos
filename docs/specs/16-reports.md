@@ -343,11 +343,12 @@ is focusable; Escape, a scroll, a press or leaving closes it.
   in sans `--text-14`, cut at four lines. The chip carries no native title.
 - A message citation (spec 15's chip, in threads, agents' answers, asks' answers and trace steps): the
   message by its place (`GET /api/samples/{id}/branches/{key}/messages/{seq}`, SPEC.md "v2: Inspect ingest and
-  adapters › API", or its share twin), in a card of one fixed size: the author as the transcript names them
+  adapters › API", or its share twin), in a card of one width, as tall as what it holds: the author as the transcript names them
   (`auditor as pm`, `auditor`), `Auditor rewrite` when the auditor rewrote the post for some of its recipients,
   the chip's label as the place, then the text as plain text, cut at six lines (`…` when the server cut it at
-  4,000 characters; the tool calls' names in mono when it has no text). While it loads, still shapes in the
-  same box; any failure shows `Message not available`. A citation without a branch reads the sample's default
+  4,000 characters; the tool calls' names in mono when it has no text). While it loads, still shapes two lines
+  tall (the card is placed again when the text lands, its edge at the chip still); any failure shows
+  `Message not available`. A citation without a branch reads the sample's default
   branch; one without a transcript kind reads the transcript the sample page opens on. The last 50 places read
   are kept for the life of the page, per reader (a member, or one share link), and two cards asking for one
   place share one request.

@@ -431,8 +431,9 @@ What the kit adds for pages:
   The cards that use it: a checked number's (`components/reports/NumberPeek.tsx`, the margin note's look via
   `MarginNote`), a reference chip's (`RefChip` with `peek`, `UnfurlBlock` with `card`) and a message citation's
   (`components/CiteChip.tsx`, used by `lib/markdown/render.tsx` and `Trace.tsx`). A message card is
-  `.peek-message` (`ui/overlay.css`): one fixed size whether it loads, shows the message or failed, 320px wide
-  (less on a narrow window) and `20px + var(--s-8) + 6 * var(--lh-13)` high, so it is placed once; its head
+  `.peek-message` (`ui/overlay.css`): 320px wide (less on a narrow window) and as tall as what it holds, at
+  most `20px + var(--s-8) + 6 * var(--lh-13)`; while it loads, `20px + var(--s-8) + 2 * var(--lh-13)`, and
+  the kit's `Peek` places it again when the text lands; its head
   (`.peek-message-head`, 20px) holds the author as an `IdentityChip` in `lib/authors` words, `Auditor rewrite`
   when the auditor rewrote the post, and the place (`.peek-message-place`, mono, cut with an ellipsis), both
   giving way inside the width; the text (`.peek-message-text`) is plain text clamped at six lines; the failed

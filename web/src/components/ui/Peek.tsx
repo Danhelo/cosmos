@@ -202,8 +202,8 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
 }
 
 /**
- * A card's content that must be fetched: still, fixed-size shapes while it loads (the card is placed once and
- * does not jump), then `children(value)`, or `failed` when the load fails. The load starts when the card opens
+ * A card's content that must be fetched: still shapes of a set size while it loads, then `children(value)`, or
+ * `failed` when the load fails (the card is placed again if what lands has another size). The load starts when the card opens
  * and is aborted when it closes; `load` is read once, so a new function on each render does not reload. Cache
  * across openings in the caller.
  */
