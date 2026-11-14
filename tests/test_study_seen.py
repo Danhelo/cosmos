@@ -1,5 +1,7 @@
-"""The seen rule (spec 17 §4.1): a member sees a study's conclusions once they have answered every claim or
-pressed a reveal; until then the member routes veil what the auditor and teammates concluded.
+"""The seen rule (spec 17 §4.1): a member who starts blind review of a study sees its conclusions once they
+have answered every claim or pressed a reveal; until then the member routes veil what the auditor and
+teammates concluded. Each test here starts blind review first (`start_blind`); test_study_blind.py covers a
+member who never starts.
 
 Fixture: tests/fixtures/l2-audit through `test_claims.load_study` (six claims; claim 4's recount disagrees
 with the auditor), and hand-made studies from `test_home` for the rule's edges.
@@ -9,6 +11,7 @@ from __future__ import annotations
 
 import json
 
+from conftest import begin_blind, start_blind
 from sqlalchemy import select
 from test_claims import by_idx, load_study
 from test_home import add_audit, add_study, get_home, user_of
@@ -50,8 +53,9 @@ def test_a_fresh_viewer_sees_every_claim_veiled_until_they_answer_it(
     uploader_client, upload_run, engine, settings, db, tmp_path
 ):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    start_blind(uploader_client, slug)
     body = claims(uploader_client, slug)
-    assert body["seen"] is False and len(body["items"]) == 6
+    assert body["seen"] is False and body["blind"] == "open" and len(body["items"]) == 6
     for claim in body["items"]:
         assert_veiled(claim)
     # raw counts stay: they are evidence
@@ -71,12 +75,16 @@ def test_a_reveal_lifts_the_veil_once_and_keeps_its_first_time(
     uploader_client, upload_run, engine, settings, db, tmp_path, new_client
 ):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    start_blind(uploader_client, slug)
     # another member's blind answer on the claim the auditor got wrong: accuracy has a value, but not for uli
-    post_answer(new_client("otis", role="viewer"), slug, 4, "not_supported", blind=True, ms_to_answer=3000)
+    otis = new_client("otis", role="viewer")
+    start_blind(otis, slug)
+    post_answer(otis, slug, 4, "not_supported", blind=True, ms_to_answer=3000)
     assert uploader_client.get(f"/api/studies/{slug}/accuracy").json() is None
     first = uploader_client.post(f"/api/studies/{slug}/reveal")
     assert first.status_code == 200
     assert first.json()["seen"] is True and first.json()["via"] == "chose" and first.json()["revealed_at"]
+    assert first.json()["blind"] == "closed"
     again = uploader_client.post(f"/api/studies/{slug}/reveal")
     assert again.status_code == 200 and again.json() == first.json()
     body = claims(uploader_client, slug)
@@ -104,6 +112,7 @@ def test_answering_every_claim_records_a_reveal_that_outlasts_a_new_claim(
     uploader_client, upload_run, engine, settings, db, tmp_path
 ):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    start_blind(uploader_client, slug)
     for idx in range(1, 6):
         post_answer(uploader_client, slug, idx, blind=True)
     assert claims(uploader_client, slug)["seen"] is False
@@ -122,6 +131,7 @@ def test_answering_every_claim_records_a_reveal_that_outlasts_a_new_claim(
 
 def test_any_via_counts_and_veiled_idx_follows(uploader_client, upload_run, engine, settings, db, tmp_path):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    start_blind(uploader_client, slug)
     post_answer(uploader_client, slug, 2)
     study = db.scalar(select(Study).where(Study.slug == slug))
     user = user_of(db, "uli").id
@@ -137,22 +147,39 @@ def test_any_via_counts_and_veiled_idx_follows(uploader_client, upload_run, engi
 
 
 def test_a_study_without_claims_is_seen_only_once_its_claims_were_read(viewer_client, db):
+    """The rule's last clause, for a member whose blind review began while the study had claims (written
+    directly here: the route starts none on a study without claims)."""
     vera = user_of(db, "vera").id
     waiting = add_study(db, "waiting")
+    begin_blind(db, vera, waiting.id)
     assert not has_seen(db, vera, waiting)
     parsing = add_study(db, "parsing")
     add_audit(db, parsing, status="parsing")
+    begin_blind(db, vera, parsing.id)
     assert not has_seen(db, vera, parsing)
     unread = add_study(db, "unread")
     audit = add_audit(db, unread)
     audit.summary = {"study": {**audit.summary["study"], "warnings": {"claims": "study/claims.json: bad"}}}
     db.commit()
+    begin_blind(db, vera, unread.id)
     assert not has_seen(db, vera, unread)
     empty = add_study(db, "empty")
     add_audit(db, empty)
+    begin_blind(db, vera, empty.id)
     assert has_seen(db, vera, empty)
-    items = {s["name"]: s["seen"] for s in viewer_client.get("/api/projects/default/studies").json()["items"]}
-    assert items == {"waiting": False, "parsing": False, "unread": False, "empty": True}
+    listed = viewer_client.get("/api/projects/default/studies").json()["items"]
+    assert {s["name"]: s["seen"] for s in listed} == {
+        "waiting": False,
+        "parsing": False,
+        "unread": False,
+        "empty": True,
+    }
+    assert {s["name"]: s["blind"] for s in listed} == {
+        "waiting": "open",
+        "parsing": "open",
+        "unread": "open",
+        "empty": "closed",
+    }
 
 
 def test_reading_a_study_without_claims_records_the_reveal(viewer_client, db):
@@ -161,6 +188,7 @@ def test_reading_a_study_without_claims_records_the_reveal(viewer_client, db):
     vera = user_of(db, "vera").id
     empty = add_study(db, "empty")
     add_audit(db, empty, summary={"study": {"conclusions": "it holds", "ledger": {}, "proposed": []}})
+    begin_blind(db, vera, empty.id)
     assert viewer_client.get("/api/projects/default/studies").status_code == 200
     assert db.scalar(select(StudyReveal)) is None  # a list serves nothing veiled
     detail = viewer_client.get(f"/api/studies/{empty.slug}").json()
@@ -176,6 +204,7 @@ def test_reading_a_study_without_claims_records_the_reveal(viewer_client, db):
     # the audit run's page serves its findings: reading it is reading the study too
     other = add_study(db, "other")
     audit = add_audit(db, other)
+    begin_blind(db, vera, other.id)
     assert viewer_client.get(f"/api/runs/{audit.slug}").status_code == 200
     assert db.scalar(select(StudyReveal.via).where(StudyReveal.study_id == other.id)) == "no_claims"
 
@@ -184,9 +213,15 @@ def test_the_detail_veils_conclusions_and_carries_the_new_fields(
     uploader_client, upload_run, engine, settings, db, tmp_path
 ):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    start_blind(uploader_client, slug)
     detail = uploader_client.get(f"/api/studies/{slug}").json()
     assert "conclusions" not in detail and "review" not in detail
-    assert detail["seen"] is False and detail["revealed_at"] is None and detail["claims_answered"] == 0
+    assert (
+        detail["seen"] is False
+        and detail["blind"] == "open"
+        and detail["revealed_at"] is None
+        and detail["claims_answered"] == 0
+    )
     assert detail["has_writeup"] is False and detail["reports"] == 1 and detail["judge_audits"] == []
     assert detail["question"].startswith("How does the setup (who can read and write which channel")
     post_answer(uploader_client, slug, 1)
@@ -238,6 +273,7 @@ def test_the_claims_row_warnings_wait_for_the_reveal(
     rows[1]["verdict"] = "overturned"
     (audit / "study" / "claims.json").write_text(json.dumps(rows))
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path, audit=audit)
+    start_blind(uploader_client, slug)
     veiled = uploader_client.get(f"/api/studies/{slug}")
     assert veiled.json()["seen"] is False
     assert "overturned" not in veiled.text and "claims" not in veiled.json()["row_warnings"]
@@ -261,14 +297,16 @@ def test_an_agent_token_does_not_carry_its_owners_reveal(
         [listed] = ok(call(app, token, "list_studies", project="default"))["items"]
         return ok(call(app, token, "get_study", study=slug)), listed
 
+    start_blind(uploader_client, slug)
     before, listed_before = read()
     assert before["conclusions"].startswith("Scripted L2")
     assert uploader_client.post(f"/api/studies/{slug}/reveal").status_code == 200
     after, listed_after = read()
     assert uploader_client.get(f"/api/studies/{slug}").json()["revealed_at"] is not None
     for study in (before, after):
-        assert study["seen"] is True and study["revealed_at"] is None
+        assert study["seen"] is True and study["blind"] == "none" and study["revealed_at"] is None
     assert listed_before["seen"] is True and listed_after["seen"] is True
+    assert listed_before["blind"] == "none" and listed_after["blind"] == "none"
 
 
 def test_an_agent_token_does_not_carry_its_owners_answers(
@@ -300,6 +338,7 @@ def test_blind_is_decided_by_the_server(
     uploader_client, upload_run, engine, settings, db, tmp_path, new_client
 ):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    start_blind(uploader_client, slug)
     post_answer(uploader_client, slug, 1, blind=True)  # first, before any reveal: blind
     post_answer(uploader_client, slug, 1, "cant_tell", blind=True)  # a second answer: not blind
     post_answer(uploader_client, slug, 2, blind=False)  # asked not blind: not blind
@@ -339,18 +378,26 @@ def test_question_skips_front_matter_and_cuts_at_a_word():
 def test_the_list_carries_question_and_seen(uploader_client, upload_run, engine, settings, db, tmp_path):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
     [item] = uploader_client.get("/api/projects/default/studies").json()["items"]
+    assert item["seen"] is True and item["blind"] == "none"
+    start_blind(uploader_client, slug)
+    [item] = uploader_client.get("/api/projects/default/studies").json()["items"]
     assert item["question"].startswith("How does the setup") and len(item["question"]) <= 300
-    assert item["seen"] is False and "verdict" not in str(item)
+    assert item["seen"] is False and item["blind"] == "open" and "verdict" not in str(item)
     uploader_client.post(f"/api/studies/{slug}/reveal")
     [item] = uploader_client.get("/api/projects/default/studies").json()["items"]
-    assert item["seen"] is True
+    assert item["seen"] is True and item["blind"] == "closed"
 
 
 def test_home_study_seen_follows_the_reveal(uploader_client, upload_run, engine, settings, db, tmp_path):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
-    assert get_home(uploader_client)["study"]["seen"] is False
+    home = get_home(uploader_client)["study"]
+    assert (home["seen"], home["blind"]) == (True, "none")
+    start_blind(uploader_client, slug)
+    home = get_home(uploader_client)["study"]
+    assert (home["seen"], home["blind"]) == (False, "open")
     uploader_client.post(f"/api/studies/{slug}/reveal")
-    assert get_home(uploader_client)["study"]["seen"] is True
+    home = get_home(uploader_client)["study"]
+    assert (home["seen"], home["blind"]) == (True, "closed")
 
 
 def test_veiled_file_keeps_the_raw_record_open(uploader_client, upload_run, engine, settings, db, tmp_path):
@@ -359,6 +406,8 @@ def test_veiled_file_keeps_the_raw_record_open(uploader_client, upload_run, engi
     audit = db.scalar(select(Run).where(Run.study_role == "audit"))
     exp1 = db.scalar(select(Run).where(Run.study_experiment == "exp-1"))
     user = user_of(db, "uli").id
+    assert not veiled_file(db, user, audit, "study/claims.json")  # never started: nothing is veiled
+    start_blind(uploader_client, slug)
     for path in ("study/claims.json", "study/review.json", "writeup.md", "figures/a.png"):
         assert veiled_file(db, user, audit, path), path
     for path in (
@@ -390,13 +439,14 @@ def test_share_links_are_never_veiled_and_cannot_reveal(
     assert made.status_code == 201, made.text
     token = made.json()["token"]
     anon = new_client()
+    start_blind(uploader_client, slug)
     body = anon.get(f"/api/shared/{token}/studies/{slug}/claims").json()
-    assert body["seen"] is True and len(body["items"]) == 6
+    assert body["seen"] is True and body["blind"] == "none" and len(body["items"]) == 6
     assert all(c["veiled"] is False and "verdict" in c for c in body["items"])
     detail = anon.get(f"/api/shared/{token}/studies/{slug}").json()
     assert detail["seen"] is True and detail["conclusions"].startswith("Scripted L2")
     assert detail["claims_answered"] == 0 and detail["judge_audits"] == [] and detail["revealed_at"] is None
-    for method, path in (("post", "reveal"), ("get", "review")):
+    for method, path in (("post", "reveal"), ("post", "blind"), ("get", "review")):
         assert getattr(anon, method)(f"/api/shared/{token}/studies/{slug}/{path}").status_code in (404, 405)
     make_project("other")
     outsider = new_client("otto", role="uploader", project="other")

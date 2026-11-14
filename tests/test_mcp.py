@@ -19,7 +19,7 @@ import anyio
 import httpx
 import jsonschema
 import pytest
-from conftest import _truncate, dev_login, upload
+from conftest import _truncate, dev_login, start_blind, upload
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mcp import ClientSession, types
@@ -1058,6 +1058,7 @@ def test_study_tools_match_the_api(world: World):
         return ok(call(world.app, world.anna_token, name, **arguments))
 
     anna = world.anna
+    start_blind(anna, world.study)
     assert anna.get(f"/api/studies/{world.study}/claims").json()["seen"] is False
     unseen = run("get_study", study=world.study)
     assert unseen["seen"] is False and unseen["conclusions"].startswith("Scripted L2")

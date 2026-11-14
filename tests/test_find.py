@@ -6,6 +6,7 @@ from __future__ import annotations
 import time
 from datetime import timedelta
 
+from conftest import begin_blind
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from test_home import T0, add_audit, add_run, add_study, answer, user_of
@@ -216,6 +217,8 @@ def test_findings_of_an_unseen_study_audit_run_are_left_out(viewer_client, db):
     study = add_study(db)
     audit = add_audit(db, study, claims=2, summary={"findings": [{"title": "the verdict holds"}]})
     plain = add_run(db, summary={"findings": [{"title": "a verdict elsewhere"}]})
+    assert len(find(viewer_client, "verdict")["findings"]) == 2  # never started blind review
+    begin_blind(db, vera.id, study.id)
     assert [f["run"] for f in find(viewer_client, "verdict")["findings"]] == [plain.slug]
     answer(db, vera, study, 1)
     assert [f["run"] for f in find(viewer_client, "verdict")["findings"]] == [plain.slug]

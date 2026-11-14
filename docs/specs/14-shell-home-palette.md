@@ -32,8 +32,8 @@ One quiet frame around every page, and a first page that answers "what did my ev
 Restraint is the requirement. The sidebar has no badges except counts, no glow, no colour except the active
 marker and the pinned runs' stars. Home shows one card and one list. Every word on Home is a fixed label, a
 count, or words the auditor wrote, shown in serif under its byline. Home never shows a study's conclusions
-to a person who has not seen them (spec 17's veil): it asks spec 17 whether the person has seen the study and
-never decides it.
+to a person reviewing it blind (spec 17's veil; RULINGS sixth round): it asks spec 17 whether the person has
+seen the study and never decides it.
 
 ## 2. What you see
 

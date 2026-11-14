@@ -16,7 +16,7 @@ from typing import Any
 
 import anyio
 import pytest
-from conftest import bearer, dev_login
+from conftest import bearer, begin_blind, dev_login
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, event, select, update
@@ -28,7 +28,7 @@ from cosmos import threads as _threads  # noqa: F401  (registers the kinds `thre
 from cosmos.config import Settings
 from cosmos.models import Agent, Ask, LiveEvent, LiveStream, Run, Sample, StudyReveal, User, WebSession
 from cosmos.projects import load_caller
-from cosmos.studies import has_seen, seen_studies
+from cosmos.studies import blind_state, blind_states, has_seen, seen_studies
 
 Access = live_stream.Access
 
@@ -258,6 +258,8 @@ def test_access_of_each_scope_and_the_veil(
     assert found.projects == {1} and found.project_scopes == {1}
     assert found.runs == {run.id} and found.samples == {sample.id}
     assert access(vera, ("ask", str(ask.id))).asks == {ask.id}
+    assert access(vera, ("study", study.slug)).seen == {study.id}  # never started blind review
+    begin_blind(db, vera.id, study.id)
     unseen = access(vera, ("study", study.slug))
     assert unseen.studies == {study.id} and unseen.seen == frozenset()
     bound = head(kind="thread", key=f"study:{study.slug}", study_id=study.id)
@@ -311,26 +313,22 @@ def test_access_is_lost_when_the_session_ends(
     )
 
 
-def test_a_heartbeat_asks_only_of_studies_not_seen_yet(
-    db: Session, settings: Settings, new_client: Callable[..., TestClient], monkeypatch: pytest.MonkeyPatch
+def test_a_heartbeat_asks_again_of_every_study(
+    db: Session, settings: Settings, new_client: Callable[..., TestClient]
 ):
+    """Seen is asked anew at each heartbeat: a member who starts blind review of a study stops hearing it."""
     new_client("vera", "viewer")
+    vera = db.scalars(select(User).where(User.login == "vera")).one()
     drift, other = add_study(db, "drift"), add_study(db, "other")
+    add_audit(db, drift, claims=2)
     db.commit()
     session = db.scalar(select(WebSession))
     assert session is not None
-    asked: list[set[int]] = []
-
-    def seen_studies(db: Session, user_id: int, study_ids: Any) -> set[int]:
-        asked.append(set(study_ids))
-        return set()
-
-    monkeypatch.setattr(live_stream, "seen_studies", seen_studies)
-    access, _ = live_stream.still_open(
-        db, settings, session.id, [("project", "default")], frozenset({drift.id})
-    )
-    assert access is not None and access.seen == {drift.id}
-    assert asked == [{other.id}]
+    access, _ = live_stream.still_open(db, settings, session.id, [("project", "default")])
+    assert access is not None and access.seen == {drift.id, other.id}
+    begin_blind(db, vera.id, drift.id)
+    access, _ = live_stream.still_open(db, settings, session.id, [("project", "default")])
+    assert access is not None and access.seen == {other.id}
 
 
 def test_seen_studies_answers_as_has_seen_does(db: Session, new_client: Callable[..., TestClient]):
@@ -357,12 +355,22 @@ def test_seen_studies_answers_as_has_seen_does(db: Session, new_client: Callable
     add_audit(db, deleted, deleted_at=T0)
     add_audit(db, deleted, status="parsing")
     studies = [revealed, answered, partly, unanswered, read, unread, older, bare, deleted]
+    ids = [s.id for s in studies]
+    # never started blind review: every study shows
+    assert {s.id for s in studies if has_seen(db, vera.id, s)} == set(ids) == seen_studies(db, vera.id, ids)
+    for study in studies:
+        begin_blind(db, vera.id, study.id)
+    for study in (partly, unanswered, read):
+        begin_blind(db, otto.id, study.id)
     expected = {s.id for s in studies if has_seen(db, vera.id, s)}
     assert expected == {revealed.id, answered.id, read.id}
-    assert seen_studies(db, vera.id, [s.id for s in studies]) == expected
-    assert seen_studies(db, otto.id, [s.id for s in studies]) == {
-        s.id for s in studies if has_seen(db, otto.id, s)
-    }
+    assert seen_studies(db, vera.id, ids) == expected
+    assert seen_studies(db, otto.id, ids) == {s.id for s in studies if has_seen(db, otto.id, s)}
+    assert seen_studies(db, otto.id, ids) == set(ids) - {partly.id}
+    for user in (vera, otto):
+        assert blind_states(db, user.id, ids) == {s.id: blind_state(db, user.id, s) for s in studies}
+    assert blind_states(db, otto.id, ids)[unanswered.id] == "closed"
+    assert blind_states(db, otto.id, ids)[bare.id] == "none"
 
 
 def test_access_asks_a_constant_number_of_queries_whatever_the_studies(
@@ -386,11 +394,16 @@ def test_access_asks_a_constant_number_of_queries_whatever_the_studies(
             event.remove(engine, "before_cursor_execute", counted)
         return count[0]
 
+    vera = db.scalars(select(User).where(User.login == "vera")).one()
     for n in range(10):
-        add_audit(db, add_study(db, f"s{n}"), claims=n % 2)
+        study = add_study(db, f"s{n}")
+        add_audit(db, study, claims=n % 2)
+        begin_blind(db, vera.id, study.id)
     few = statements()
     for n in range(30):
-        add_audit(db, add_study(db, f"t{n}"), claims=n % 2)
+        study = add_study(db, f"t{n}")
+        add_audit(db, study, claims=n % 2)
+        begin_blind(db, vera.id, study.id)
     assert statements() == few <= 12
 
 
@@ -658,7 +671,9 @@ def test_reading_a_stream_checks_its_kinds_access(
 
     assert status("thread", f"run:{theirs.slug}") == 404  # another project's run
     assert status("thread", f"run:{hidden.slug}") == 404  # a deleted run
-    assert status("thread", f"study:{study.slug}") == 404  # veiled: vera has not seen the study
+    assert status("thread", f"study:{study.slug}") == 200  # vera never started blind review
+    begin_blind(db, vera.id, study.id)
+    assert status("thread", f"study:{study.slug}") == 404  # veiled: vera reviews the study blind
     assert status("thread", "run:nothing") == 404
     assert status("nope", "1") == 404
     assert status("test", "open%00") == 404  # a NUL names no stream: 404, not a database error

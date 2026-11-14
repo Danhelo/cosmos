@@ -380,8 +380,8 @@ def test_veiled_study_reports(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """A report of a study's audit run, the current one or an earlier one, is veiled for a member who has
-    not seen the study: no frame URL is minted and the frames endpoint serves nothing (spec 16 §2.8, §4.2);
+    """A report of a study's audit run, the current one or an earlier one, is veiled for a member who reviews
+    the study blind: no frame URL is minted and the frames endpoint serves nothing (spec 16 §2.8, §4.2);
     a share link's frame is never veiled."""
     import conftest
     from test_claims import load_study
@@ -396,6 +396,7 @@ def test_veiled_study_reports(
     run = db.scalar(select(Run).where(Run.study_role == "audit"))
     vera = db.scalar(select(User).where(User.login == "vera"))
     veiled = {"detail": "shown after you see the study", "reason": "veiled"}
+    conftest.start_blind(viewer_client, study)
 
     refused = viewer_client.get(f"/api/runs/{run.slug}/frame", params={"path": "report.html"})
     assert refused.status_code == 409 and refused.json() == veiled
@@ -424,6 +425,7 @@ def test_veiled_study_reports(
     upload_run(uploader_client, copy_audit(again))
     parse_all(engine, settings)
     assert db.scalar(select(Run.slug).where(Run.study_role == "audit").order_by(Run.id.desc())) != run.slug
+    conftest.start_blind(uploader_client, study)
     assert (
         uploader_client.get(f"/api/runs/{run.slug}/frame", params={"path": "report.html"}).status_code == 409
     )
