@@ -180,7 +180,7 @@ Component targets in the same file (the element's owner names the class; the ani
 
 | Selector | Animation | Id |
 | --- | --- | --- |
-| `.popover-panel`, `.bell-menu` (14), `dialog.palette[open]` over 720 px (14) | `rise-in var(--dur-140) var(--ease) backwards` | M10 |
+| `.popover-panel`, `.peek` (the evidence peek), `.bell-menu` (14), `dialog.palette[open]` over 720 px (14) | `rise-in var(--dur-140) var(--ease) backwards` | M10 |
 | `.dialog[open]` over 720 px | `rise-in var(--dur-140) var(--ease) backwards` | M10 |
 | `.dialog[open]` at 720 px and under, `.dialog.sheet[open]`, `dialog.palette[open]` at 720 px and under | `sheet-in var(--dur-180) var(--ease) backwards` | M11 |
 | `.app-nav-overlay` (14) | `slide-in-start var(--dur-180) var(--ease) backwards`; it closes at once | M11 |
@@ -229,7 +229,7 @@ Ids are what page specs cite. "Spec" is where the element is built; "kit" means 
 | M7 | Route loading | a route load lasts over 300 ms (§2.4) | the brand mark's star | orbits the centre at 3 units; when the load ends it glides back to centre | turn `--period-load`, `linear`; on for at least `--dur-600` once started; return `--dur-180`, `--ease` | 19 (`BrandMark`), placed by 14 | star stays centred |
 | M8 | Placeholders | a load shows nothing for 200 ms | the kit's `Skeleton` | still, dim shapes of the content to come; content replaces them, then arrives (M2) | appear after 200 ms; no fade | kit; every page | same |
 | M9 | Navigation markers | the active tab or sidebar item changes | `.tabs-marker` (kit Tabs), `.nav-marker` (14's sidebar) | slides to the new item: `translateX` and `scaleX` (tabs), `translateY` and `scaleY` (sidebar); the first placement does not slide | `--dur-180`, `--ease` (a transition on `transform`) | kit; 14 | jumps |
-| M10 | Overlays in | the palette, a menu (the account menu and the bell panel too, which open upward in the sidebar), the project switcher, a popover, a dialog over 720 px, a toast or the floating Highlight button opens | §2.2.3 component targets; `dialog::backdrop` | rise 4 px and fade in; the backdrop fades in; closing is instant | `--dur-140`, `--ease` | kit; 14 (palette, account menu, switcher, bell panel) | instant |
+| M10 | Overlays in | the palette, a menu (the account menu and the bell panel too, which open upward in the sidebar), the project switcher, a popover, an evidence peek (`.peek`, spec 16 §2.3), a dialog over 720 px, a toast or the floating Highlight button opens | §2.2.3 component targets; `dialog::backdrop` | rise 4 px and fade in; the backdrop fades in; closing is instant | `--dur-140`, `--ease` | kit; 14 (palette, account menu, switcher, bell panel) | instant |
 | M11 | Side panel and sheets | the side panel (⌘J) opens or closes; a sheet, the palette or any dialog under 720 px opens; the overlay sidebar opens (721 to 1100 px) | `.side-panel` (14), `.dialog.sheet`, `.dialog[open]` and `dialog.palette[open]` under 720 px, `.app-nav-overlay` (14) | the panel comes in 8 px from the right with a fade, and leaves the same way (`data-closing`); a sheet comes in 8 px from below; the overlay sidebar comes in 8 px from the left. Sheets and the overlay sidebar close at once, like every modal surface (D4). Full width on/off: instant | `--dur-180`, `--ease` | 14 (panel frame, overlay sidebar, Menu and panel sheets); kit (sheets) | instant |
 | M12 | Satellite | a project agent is working and its satellite holds the live slot | `.satellite[data-state="working"][data-live="on"] .satellite-orbit` | the ring's dot turns once per period | `--period-orbit`, `linear` | kit primitive (§2.2.6); used by 15 (thread turns, Agents block, agent cards, agent page) and 14 (Home's panel) | still dot at twelve o'clock |
 | M13 | Answer lands | a `Satellite` rendered `working` receives `done` (spec 15: the mention the turn was waiting on is answered) | `.satellite[data-state="landing"]` | the dot stops where it is and fades; the ring brightens to full aurora at once and fades to nothing, once; then the avatar stands alone | dot `--dur-120`; ring `--dur-600`, `--ease` | kit; 15 (thread turns only) | no ring at once |
@@ -239,7 +239,7 @@ Ids are what page specs cite. "Spec" is where the element is built; "kit" means 
 | M17 | Figure drawn from the logs | the figure is at least half in view for the first time on this page view (an `IntersectionObserver` at threshold 0.5 adds `.is-drawing` once) | the group of its bars and interval lines, `.rise-from-baseline` | the marks rise together from the baseline, once; axes, gridlines and every text (the `k/n` labels, tick labels, captions) are drawn still from the start, outside the group. Switching between the two drawings, or back, is instant and does not draw again | `--dur-300`, `--ease` | 16 | drawn |
 | M18 | Theme | Theme is changed in the account menu, the palette or a shell's theme control | the whole page | a view transition cross-fades the two themes; without one, the switch is instant | `--dur-200`, `--ease-in-out` | 19 (`switchTheme`); called by 14 and the focused and shared shells | instant |
 | M19 | Copied | a copy control succeeds | the control | its label becomes "Copied" with a check for 1500 ms (today's timer, `CopyButton.tsx:64`); the button keeps its width; nothing moves | none | kit | same |
-| M20 | Control response | hover, press, open | buttons, chips, cards, nav items, segmented thumb; chevrons and disclosure icons; row actions | colours ease; chevrons turn (`rotate`); row actions fade in on hover or focus | `--dur-120`, `--ease` | kit | instant |
+| M20 | Control response | hover, press, open | buttons, chips, cards, nav items, segmented thumb; chevrons and disclosure icons; row actions; a column handle's line (`.column-handle::after`) | colours ease; chevrons turn (`rotate`); row actions fade in on hover or focus; a column handle's line takes its colour after `--dur-200` on hover and at once on focus and drag | `--dur-120`, `--ease` | kit | instant |
 | M21 | Busy | an action is running: a `Button` in its loading state, or a status line of a running action (the feedback screenshot, `Feedback.tsx:328`) | `.spinner` | a quarter ring turns | `orbit`, `--period-busy`, `linear` | kit | still quarter ring |
 
 M20 and M21 exist today and are kept because each says something (the control answers you; this action is
@@ -562,6 +562,17 @@ is an empty place, so neither has a row.
 - **No smooth scrolling.** `scroll-behavior` stays `auto`. The one smooth scroll today (`revealOnPage`,
   `Health.tsx:89`) becomes instant (`behavior: "auto"`): the flag it jumps to is opened and centred, which is
   the meaning; the glide adds none.
+- **Back, Forward and reload** (spec 14 §2.7.1) return to the old place with one instant `window.scrollTo`, no
+  smooth scroll and no animation. While the page draws, `main` is hidden (`:root[data-restoring="hold"]`)
+  inside a frame that keeps the old height, and it appears at its place, so nothing is seen sliding or jumping;
+  the same under reduced motion. An outline entry and `j`/`k` land a row with the same instant scroll.
+- **What the six comforts add to motion.** An evidence peek is an overlay (M10): it rises 4px and fades in, and
+  closes at once. A column handle's line is a control's response (M20); the width itself follows the pointer
+  and the keys with no transition. Reading mode changes one attribute and nothing moves: no transition on the
+  sidebar, the panel or the rail leaving, and no sky (M1 stays off on document pages, which carry
+  `[data-reading]`). The outline's mark (a 2px `--accent` bar) moves with no transition. Paper (`print.css`)
+  has no motion: the reduced-motion block of `tokens.css` also reads `print`, so every duration and travel
+  token is 0 there.
 
 ### 2.7 Numbers
 
