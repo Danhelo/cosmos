@@ -848,8 +848,9 @@ A later feature records a reveal for its own reason by calling `record_reveal` w
 panel); one that does not carry them cannot. (2) The same member on two devices sees the same thing. (3)
 Whether an answer is blind decides q₀, q₁ and the time per claim; the page claiming `blind: true` is not
 enough. What the server can know is whether a reveal was recorded or the member had answered everything
-before; it cannot know what else they read. So `blind` means exactly that: "was reviewing the study blind and
-had not seen it before this answer" (§7.2 lists what stays readable).
+before; it cannot know what else they read. So `blind` means exactly that: "was reviewing the study blind when
+this answer arrived" (§7.2 lists what stays readable). A member can read the conclusions, then start blind
+review, and their answers are then stored as blind (RULINGS sixth round).
 
 **What veiled removes** (from `Claim`): `verdict`, `reasons`, `people`, and from `recount`: `p`, `holds`,
 `agrees`, `reason`. This is today's `blind=1` set (`src/cosmos/claims.py:710-714`) plus `recount.reason` (it
@@ -1446,8 +1447,10 @@ document's run reference) leaves out all its claim row warnings, not only those 
 keeps; with no run-level warning left, the run page's `health.severity` holds `parse_warning` only for a
 sample's own warning.
 
-**Known and accepted.** `blind` means "was reviewing the study blind and had not seen it before this answer"
-(§4.1), not "saw nothing". A member who never started sees the conclusions, so their answers are never blind.
+**Known and accepted.** `blind` means "was reviewing the study blind when this answer arrived" (§4.1), not "saw
+nothing": a member can read the conclusions (they show by default), then start blind review, and their answers
+are then stored as blind; reviewer accuracy counts them. A member who never started sees the conclusions, so
+their answers are never blind.
 These are the raw record and stay readable without recording a reveal:
 
 - the raw counts of a count claim (`k of n`, the dots), as in spec 12; whether a claim shows dots or citations
