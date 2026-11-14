@@ -66,13 +66,15 @@ export function ColumnHandle({ kind, controls, demo = false }: { kind: ColumnKin
       write(drag.w);
       setNow(drag.w);
     };
-    const end = (keep: boolean) => {
+    /** `settle` takes the pointer's last move first; without it the width last drawn is kept as it is. */
+    const end = (keep: boolean, settle = true) => {
       if (!drag) return;
       const d = drag;
       if (frame) cancelAnimationFrame(frame);
-      if (keep) step();
+      if (keep && settle) step();
       frame = 0;
       drag = null;
+      window.removeEventListener("keydown", onDragKey, true);
       if (handle.hasPointerCapture(d.id)) handle.releasePointerCapture(d.id);
       delete handle.dataset.dragging;
       delete root.dataset.resizing;
@@ -85,10 +87,10 @@ export function ColumnHandle({ kind, controls, demo = false }: { kind: ColumnKin
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0 || !e.isPrimary) return;
-      // no text selection starts, and the handle has focus so Esc reaches it
+      // no text selection starts, and no focus moves to the handle (its focus line is for the keyboard)
       e.preventDefault();
-      handle.focus({ preventScroll: true });
       handle.setPointerCapture(e.pointerId);
+      window.addEventListener("keydown", onDragKey, true);
       measure();
       const w0 = width();
       drag = { id: e.pointerId, w0, x0: e.clientX, x: e.clientX, w: w0, previous: scope.style.getPropertyValue(cssVar) };
@@ -103,23 +105,26 @@ export function ColumnHandle({ kind, controls, demo = false }: { kind: ColumnKin
     const onPointerUp = (e: PointerEvent) => {
       if (drag && e.pointerId === drag.id) end(true);
     };
+    // while a pointer drags, Esc cancels it and no other key reaches the page (a shortcut that hides the column)
+    function onDragKey(e: KeyboardEvent) {
+      if (!drag) return;
+      if (e.key === "Escape") end(false);
+      // the panel's own Esc and the page's shortcuts never see it
+      e.preventDefault();
+      e.stopPropagation();
+    }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (drag) {
-        if (e.key !== "Escape") return;
-        end(false);
-      } else {
-        // Alt+Left and the like stay the browser's
-        if (!KEYS.has(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
-        // a held key repeats on the limits its first press measured
-        if (!e.repeat) measure();
-        const next = keyWidth(width(), e.key, e.shiftKey, limits);
-        if (next === null) return;
-        if (next === "reset") reset();
-        else {
-          write(next);
-          setNow(next);
-          save(next);
-        }
+      // Alt+Left and the like stay the browser's
+      if (drag || !KEYS.has(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
+      // a held key repeats on the limits its first press measured
+      if (!e.repeat) measure();
+      const next = keyWidth(width(), e.key, e.shiftKey, limits);
+      if (next === null) return;
+      if (next === "reset") reset();
+      else {
+        write(next);
+        setNow(next);
+        save(next);
       }
       // the panel's own Esc and the page's shortcuts never see it
       e.preventDefault();
@@ -132,8 +137,11 @@ export function ColumnHandle({ kind, controls, demo = false }: { kind: ColumnKin
     };
 
     measure();
+    // a column that changes under a drag (the window narrowed past the handle's breakpoint) ends it, keeping the
+    // width the person last saw
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       if (!drag) setNow(width());
+      else if (handle.getClientRects().length === 0 || width() !== drag.w) end(true, false);
     });
     observer?.observe(column);
     handle.addEventListener("pointerdown", onPointerDown);

@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { StudyReveal } from "../api";
+import { mockRequest } from "../mock/server";
+import { resetStudyMock, STUDY } from "../mock/studies";
 import { blindReviewAction, blindReviewPath, canReviewBlind, plainClick, queueStartingBlind, START_FAILED, StartFailed, startBlindReview } from "./blind";
 
 describe("canReviewBlind", () => {
@@ -111,5 +114,21 @@ describe("queueStartingBlind (the review page opened directly)", () => {
     const { log, deps: d } = deps({ blind: "none", claims: [1] }, true);
     await expect(queueStartingBlind("st", d)).rejects.toBeInstanceOf(StartFailed);
     expect(log).toEqual(["read st", "start st"]);
+  });
+});
+
+describe("the mock's reveal, as the server's", () => {
+  it("writes nothing and answers null when blind review never started", async () => {
+    resetStudyMock();
+    const r = await mockRequest<StudyReveal>("POST", `/api/studies/${STUDY}/reveal`);
+    expect(r).toMatchObject({ seen: true, blind: "none", revealed_at: null, via: null });
+  });
+
+  it("records a reveal that closes an open blind review", async () => {
+    resetStudyMock({ blind: true });
+    const r = await mockRequest<StudyReveal>("POST", `/api/studies/${STUDY}/reveal`);
+    resetStudyMock();
+    expect(r).toMatchObject({ seen: true, blind: "closed", via: "chose" });
+    expect(r.revealed_at).toEqual(expect.any(String));
   });
 });

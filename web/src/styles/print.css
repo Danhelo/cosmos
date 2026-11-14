@@ -40,6 +40,9 @@
     .orphan-threads,
     .shared-banner-wrap,
     .report-image-actions,
+    .study-veil-actions,
+    .study-veil-error,
+    .study-veil-note,
     .figure-twin .segmented > button:not([aria-pressed="true"]),
     .report-frame-box,
     .screen-only {

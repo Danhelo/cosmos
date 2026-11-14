@@ -50,7 +50,8 @@ dialog::backdrop {
 /* ------------------------------------------------------------------ peeks (usePeek: the evidence behind a number or a chip) */
 
 /* the popover's surface, fixed and portalled; usePeek writes the measured place (--peek-x, --peek-y) and the room
-   it has (--peek-max-h). Never in flow, so nothing shifts; nothing in it is focusable */
+   it has (--peek-max-h). Never in flow, so nothing shifts; nothing in it is focusable. The 320px fallback is
+   PEEK_MAX_H and the var(--s-24) twice PEEK_GUTTER (lib/peek.ts) */
 .peek {
   position: fixed;
   left: var(--peek-x, 0);
@@ -82,6 +83,10 @@ dialog::backdrop {
   flex-direction: column;
   gap: var(--s-8);
   width: 240px;
+}
+/* the placeholder bars one step above the raised card, which --skeleton matches in dark */
+.peek-loading .skeleton {
+  background: var(--surface-3);
 }
 /* a message citation's card (CiteChip): one size whether it loads, shows the message or failed, so it is placed
    once and nothing moves when the text lands: the author line and six lines of text */
