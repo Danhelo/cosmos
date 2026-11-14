@@ -60,6 +60,8 @@ export const mockExport = rx.exportHighlights;
 type Handler = (match: RegExpMatchArray, query: URLSearchParams, body: unknown) => unknown;
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** The most of a message's content that one message by its place gives (`GET …/messages/{seq}`). */
+const MESSAGE_CHARS = 4000;
 
 function page<T>(items: T[], query: URLSearchParams, defaultLimit = 50) {
   const offset = Number(query.get("offset") ?? 0);
@@ -1263,6 +1265,19 @@ const routes: [string, RegExp, Handler][] = [
   ],
   [
     "GET",
+    /^\/api\/samples\/(\d+)\/branches\/([^/]+)\/messages\/(\d+)$/,
+    (m, q) => {
+      // one message by its place, as the server gives it: in the transcript `kind` names (without it, the
+      // channel posts when the branch has any), its content cut at 4,000 characters
+      const branch = fx.mockSample(Number(m[1]))?.branches.find((b) => b.summary.key === decodeURIComponent(m[2]!)) ?? notFound("branch");
+      const kind = q.get("kind");
+      const items = kind === "agent" ? (branch.agent ?? []) : kind === "chat" ? branch.chat : kind === "channel" ? branch.channel : branch.channel.length ? branch.channel : branch.chat;
+      const found = items.find((msg) => msg.seq === Number(m[3])) ?? notFound(`message ${m[3]}`);
+      return { ...found, content: found.content.slice(0, MESSAGE_CHARS), truncated: found.content.length > MESSAGE_CHARS };
+    },
+  ],
+  [
+    "GET",
     /^\/api\/samples\/(\d+)\/branches\/([^/]+)\/events$/,
     (m, q) => {
       const sample = fx.mockSample(Number(m[1])) ?? notFound("sample");
@@ -1644,8 +1659,9 @@ function dispatch(method: string, parsed: URL, body?: unknown): unknown {
 /** `?mock_slow=1`: every request waits 800 ms, so a route load passes 300 ms and the brand star turns. */
 const SLOW = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mock_slow") === "1";
 
-export async function mockRequest<T>(method: string, url: string, body?: unknown): Promise<T> {
+export async function mockRequest<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   await delay(SLOW ? 800 : 120 + Math.random() * 120);
+  if (signal?.aborted) throw new DOMException("The request was aborted", "AbortError");
   const parsed = new URL(url, "http://mock.local");
   // What a share link shows: the private route's answer, kept to the link's target.
   const shared = parsed.pathname.match(/^\/api\/shared\/([^/]+)(\/.*)?$/);
