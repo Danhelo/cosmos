@@ -1257,12 +1257,151 @@ async function outlineFold(page, T, cfg, fail) {
   await page.locator(".doc-outline-fold[open] a").first().waitFor({ timeout: WAIT });
   const heights = await page.locator(".doc-outline-fold a").evaluateAll((as) => as.map((a) => Math.round(a.getBoundingClientRect().height)));
   if (heights.some((h) => h < 32)) fail(`the outline's fold on a phone: links ${JSON.stringify(heights)}px tall, under 32`);
+  const edges = await page.evaluate(() => [document.querySelector(".doc-outline-fold > summary > .disclosure-icon"), document.querySelector('.doc-outline-fold a[data-depth="0"] > span')].map((e) => Math.round(e?.getBoundingClientRect().left ?? -1)));
+  if (edges[0] < 0 || edges[0] !== edges[1]) fail(`the outline's fold on a phone: its chevron starts at ${edges[0]} and its entries at ${edges[1]}, not one edge`);
   await noSideways(page, "the Write-up tab with the outline open", fail);
   const id = (await outlineNow(page))[2].id;
   await page.locator(".doc-outline-fold a").nth(2).click();
   await page.waitForFunction(() => !document.querySelector(".doc-outline-fold[open]"), null, { timeout: WAIT }).catch(() => fail("the outline's fold on a phone stays open after a choice"));
   const r = await page.evaluate((i) => ({ off: Math.abs(document.getElementById(`b-${i}`).getBoundingClientRect().top - innerHeight / 3), end: scrollY >= document.documentElement.scrollHeight - innerHeight - 1 }), id);
   if (r.off > 4 && !r.end) fail(`the outline's fold on a phone: the chosen heading lands ${Math.round(r.off)}px from a third down`);
+}
+
+/** At 1280, the rail's edges: the outline's entries start on its heading's edge, and a shelf row's rounded ends are
+ * inside the body that scrolls. */
+async function railEdges(page, T, cfg, fail) {
+  await aside(page, cfg, fail, { init: storeInit, arg: { "cosmos.sidebar": WIDE_SIDEBAR } }, async (p) => {
+    await open(p, T, `/runs/${T.run}/reports/notes.md`, ".report-rail .doc-outline a");
+    const r = await p.evaluate(() => {
+      const left = (sel) => Math.round(document.querySelector(sel)?.getBoundingClientRect().left ?? -1);
+      const body = document.querySelector(".report-rail-body").getBoundingClientRect();
+      const row = document.querySelector('.report-rail .report-item[aria-current="page"]');
+      const b = row?.getBoundingClientRect();
+      return { heading: left(".report-rail .doc-outline-heading"), entry: left('.report-rail .doc-outline a[data-depth="0"] > span'), row: b ? { left: b.left, right: b.right, radius: getComputedStyle(row).borderTopLeftRadius } : null, body: { left: body.left, right: body.right } };
+    });
+    if (r.heading < 0 || r.heading !== r.entry) fail(`notes.md: the rail's outline heading starts at ${r.heading} and its entries at ${r.entry}, not one edge`);
+    if (!r.row) fail("notes.md: the shelf marks no row as the page shown");
+    else if (r.row.left < r.body.left || r.row.right > r.body.right || r.row.radius === "0px") fail(`notes.md: the shelf's row ${Math.round(r.row.left)}..${Math.round(r.row.right)} (radius ${r.row.radius}) is cut by the rail's body ${Math.round(r.body.left)}..${Math.round(r.body.right)}`);
+  });
+}
+
+/** At 1280, the reports rail's handle by pointer: it takes no focus, holds every key but Esc while it drags, and a
+ * drag the window narrows under keeps the width last drawn. */
+async function handleDrag(page, T, cfg, fail) {
+  await aside(page, cfg, fail, { init: storeInit, arg: { "cosmos.sidebar": WIDE_SIDEBAR } }, async (p) => {
+    await open(p, T, writeupUrl(T), RAIL_HANDLE);
+    await dragHandle(p, RAIL_HANDLE, -60);
+    const after = await p.evaluate((sel) => ({ handle: document.activeElement === document.querySelector(sel), visible: document.querySelector(":focus-visible")?.className ?? null }), RAIL_HANDLE);
+    if (after.handle || after.visible !== null) fail(`the Write-up tab: after a drag the handle ${after.handle ? "has the focus" : "lets go"}${after.visible !== null ? ` and ${JSON.stringify(after.visible)} shows focus` : ""}`);
+    const b = await p.locator(RAIL_HANDLE).boundingBox();
+    const y = b.y + Math.min(b.height / 2, 300);
+    await p.mouse.move(b.x + b.width / 2, y);
+    await p.mouse.down();
+    await p.mouse.move(b.x + b.width / 2 - 40, y, { steps: 6 });
+    await p.keyboard.press("f");
+    const reading = await p.evaluate(() => document.querySelector("div.app")?.hasAttribute("data-reading-mode"));
+    await p.mouse.up();
+    if (reading) fail("the Write-up tab: f during a drag starts reading mode");
+    await p.locator(RAIL_HANDLE).focus();
+    await p.keyboard.press("Enter");
+    await blur(p);
+
+    // narrowed past 1100 during a drag: the drag ends at the width shown, and that width is kept
+    const c = await p.locator(RAIL_HANDLE).boundingBox();
+    const cy = c.y + Math.min(c.height / 2, 300);
+    await p.mouse.move(c.x + c.width / 2, cy);
+    await p.mouse.down();
+    await p.mouse.move(c.x + c.width / 2 - 100, cy, { steps: 12 });
+    await p.waitForFunction(() => Math.round(document.querySelector(".writeup-rail").getBoundingClientRect().width) === 440, null, { timeout: WAIT }).catch(() => {});
+    const shown = await widthOf(p, ".writeup-rail");
+    await p.setViewportSize({ width: 1000, height: p.viewportSize().height });
+    await p.waitForFunction(() => !document.querySelector(".writeup-rail > .column-handle")?.getClientRects().length, null, { timeout: WAIT }).catch(() => {});
+    await p.mouse.up();
+    const stored = await p.evaluate(() => localStorage.getItem("cosmos.column.reports"));
+    if (shown !== 440 || stored !== "440") fail(`the Write-up tab: a drag to ${shown} that the window narrows under keeps ${JSON.stringify(stored)}, not "440"`);
+  });
+}
+
+/** At 1280, focus through reading mode: what held it and leaves gives it to main, the palette gives it back to
+ * what opened it, a focused number's card follows its number, and a margin note's thread line opens the panel. */
+async function readingFocus(page, T, cfg, fail) {
+  await aside(page, cfg, fail, { init: storeInit, arg: { "cosmos.panel.study": "closed", "cosmos.sidebar": WIDE_SIDEBAR } }, async (p) => {
+    const focusNow = () => p.evaluate(() => (document.activeElement?.matches("main#main") ? "main" : (document.activeElement?.getAttribute("href") ?? document.activeElement?.tagName ?? "")));
+    await open(p, T, writeupUrl(T), ".report-rail .doc-outline a");
+
+    // the rail's outline, then f: the outline leaves, the focus is on main; the fold, then Esc: the same
+    await p.locator(".report-rail .doc-outline a").first().focus();
+    await p.keyboard.press("f");
+    await readingOn(p, true);
+    await p.waitForFunction(() => document.activeElement?.matches("main#main"), null, { timeout: WAIT }).catch(() => {});
+    if ((await focusNow()) !== "main") fail(`the Write-up tab: f with focus on the rail's outline leaves the focus on ${await focusNow()}, not main`);
+    const summary = p.locator(".doc-outline-fold > summary");
+    if (!(await summary.count())) fail("the Write-up tab in reading mode: no outline fold");
+    else {
+      await summary.focus();
+      await p.keyboard.press("Escape");
+      await readingOn(p, false);
+      await p.waitForFunction(() => document.activeElement?.matches("main#main"), null, { timeout: WAIT }).catch(() => {});
+      if ((await focusNow()) !== "main") fail(`the Write-up tab: Esc with focus on the outline's fold leaves the focus on ${await focusNow()}, not main`);
+    }
+
+    // the palette's `Reading mode`: the focus goes back to what opened it, or to main when that has left
+    const choose = async () => {
+      await p.keyboard.press("ControlOrMeta+k");
+      await p.locator("dialog.palette[open] .palette-input").waitFor({ timeout: WAIT });
+      await p.locator("dialog.palette[open] .palette-list > li", { has: p.locator(".palette-label", { hasText: /^Reading mode$/ }) }).first().click();
+      await readingOn(p, true);
+      await p.waitForFunction(() => !document.querySelector("dialog.palette[open]"), null, { timeout: WAIT });
+    };
+    const chip = p.locator(".writeup a.cite-chip").first();
+    const href = await chip.getAttribute("href");
+    await chip.focus();
+    await choose();
+    await p.waitForFunction((h) => document.activeElement?.getAttribute("href") === h, href, { timeout: WAIT }).catch(() => {});
+    if ((await focusNow()) !== href) fail(`the Write-up tab: the palette's \`Reading mode\` from a focused chip leaves the focus on ${await focusNow()}, not the chip`);
+    await p.keyboard.press("Escape");
+    await readingOn(p, false);
+    await p.locator(".report-rail .doc-outline a").first().focus();
+    await choose();
+    await p.waitForFunction(() => document.activeElement?.matches("main#main"), null, { timeout: WAIT }).catch(() => {});
+    if ((await focusNow()) !== "main") fail(`the Write-up tab: the palette's \`Reading mode\` from the rail's outline leaves the focus on ${await focusNow()}, not main`);
+
+    // a margin note's thread line while reading: the block's thread in the panel, the mode over
+    const line = p.locator(".writeup .margin-note-thread .margin-note-link").first();
+    if (!(await line.count())) fail("the Write-up tab: no margin note's thread line");
+    else {
+      await line.click();
+      await readingOn(p, false).catch(() => fail("the Write-up tab: a margin note's thread line while reading does not end reading mode"));
+      await p.locator("aside.side-panel").waitFor({ timeout: WAIT }).catch(() => {});
+      const q = await p.evaluate(() => Object.fromEntries(new URLSearchParams(location.search)));
+      if (q.panel !== "threads" || !/^block:/.test(q.thread ?? "") || !(await readingNow(p)).panel) fail(`the Write-up tab: a margin note's thread line while reading gives panel=${q.panel} thread=${q.thread}, ${(await readingNow(p)).panel ? "" : "no panel"}`);
+    }
+  });
+
+  // a number focused at the top, then f: its card moves with it
+  await aside(page, cfg, fail, { init: storeInit, arg: { "cosmos.panel.study": "closed" } }, async (p) => {
+    await open(p, T, writeupUrl(T), ".writeup a.num-link");
+    const offset = () => p.evaluate(() => {
+      const c = document.querySelector(".peek")?.getBoundingClientRect();
+      const t = document.activeElement?.getBoundingClientRect();
+      return c && t ? Math.round(c.left - t.left) : null;
+    });
+    if (!(await tabTo(p, ".writeup a.num-link"))) return fail("the Write-up tab: Tab reaches no number");
+    await peekShown(p);
+    const before = await offset();
+    const x0 = await p.evaluate(() => document.activeElement.getBoundingClientRect().left);
+    await p.keyboard.press("f");
+    await readingOn(p, true);
+    await p.waitForFunction((x) => Math.abs(document.activeElement.getBoundingClientRect().left - x) > 4, x0, { timeout: WAIT }).catch(() => {});
+    await p.waitForFunction((d) => {
+      const c = document.querySelector(".peek")?.getBoundingClientRect();
+      return !!c && Math.abs(c.left - document.activeElement.getBoundingClientRect().left - d) <= 1;
+    }, before, { timeout: WAIT }).catch(() => {});
+    const after = await offset();
+    const x1 = await p.evaluate(() => document.activeElement.getBoundingClientRect().left);
+    if (Math.abs(x1 - x0) <= 4) fail("the Write-up tab: f does not move a focused number, so its card's place is not checked");
+    if (before === null || after === null || Math.abs(after - before) > 1) fail(`the Write-up tab: after f a focused number's card is ${after}px from it, not the ${before} it was`);
+  });
 }
 
 // ------------------------------------------------------------------ a stack's targets
@@ -1435,7 +1574,7 @@ async function runConfig(browser, T, cfg, out) {
       ["path traversal", traversal],
       ["shared", shared],
       ...(T.mode === "stack" && cfg.name === "light-1280" ? [["experiment run's link", experimentLink]] : []),
-      ...(T.mode === "mock" && wide ? [["rail width", railWidth], ["evidence peek", peeks], ["reading mode", readingMode], ["outline", outline]] : []),
+      ...(T.mode === "mock" && wide ? [["rail width", railWidth], ["rail edges", railEdges], ["handle drag", handleDrag], ["evidence peek", peeks], ["reading mode", readingMode], ["reading focus", readingFocus], ["outline", outline]] : []),
       ...(T.mode === "mock" && !wide ? [["peek on touch", peekTouch], ["reading mode on a phone", readingPhone], ["outline fold", outlineFold]] : []),
       ...(T.mode === "mock" ? [["peek in blind review", peekBlind]] : []),
     ];
