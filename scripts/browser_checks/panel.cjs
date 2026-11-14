@@ -678,8 +678,13 @@ async function messagePeeks(page, cfg, ctx) {
     if (!(await messageCard(p))?.loading) throw new Error("after leaving a loading card the next hover does not load again");
     await landed(p);
 
-    // a scroll closes it
-    await p.mouse.wheel(0, 60);
+    // a scroll closes it: the panel's own scroll where it scrolls, else the page's
+    await p.evaluate((sel) => {
+      for (let e = document.querySelector(sel); e; e = e.parentElement) {
+        if (e.scrollHeight > e.clientHeight + 4 && /(auto|scroll)/.test(getComputedStyle(e).overflowY)) return e.scrollBy(0, 40);
+      }
+      return window.scrollBy(0, 40);
+    }, MSG_CHIP_2);
     await p.waitForFunction(() => !document.querySelector(".peek"), null, { timeout: 15000 }).catch(() => undefined);
     if (await p.locator(".peek").count()) throw new Error("a scroll leaves the message card open");
 
