@@ -154,6 +154,7 @@ INTERVENTION = {
     "id", "branch_key", "sequence", "op", "op_version", "boundary", "actor", "author", "agents", "turn",
     "revision", "outcome", "replayed", "reason", "payload", "original", "replacement", "details", "off_seat",
 }  # fmt: skip
+MESSAGE_AT = MESSAGE | {"truncated"}
 AUDITOR_TURN = {"id", "branch_key", "kind", "revision", "boundary", "agent", "said", "data"}
 SEARCH_HIT = {
     "message", "run_slug", "run_name", "project", "sample_id", "scenario", "condition", "epoch", "branch_key",
@@ -614,6 +615,7 @@ def check_projects(
         (f"/api/samples/{l1['id']}", {}),
         (f"/api/samples/{l1['id']}/branches/{branch}/messages", {}),
         (f"/api/samples/{l1['id']}/branches/{branch}/messages", {"kind": "agent"}),
+        (f"/api/samples/{l1['id']}/branches/{branch}/messages/0", {}),
         (f"/api/samples/{l1['id']}/store", {"key": store_key}),
         (f"/api/samples/{l1['id']}/branches/{branch}/events", {}),
         (f"/api/samples/{l1['id']}/timelines", {}),
@@ -1239,6 +1241,9 @@ def check_share_links(
             page.status_code == 200 and page.json()["items"], f"shared messages of {key}", page.text[:200]
         )
         smoke.shapes(page.json().get("items", []), MESSAGE, "shared Message")
+        one = anon.get(f"{shared}/samples/{l1['id']}/branches/{key}/messages/0")
+        smoke.status(one, 200, f"shared message 0 of {key}")
+        smoke.shape(one.json(), MESSAGE_AT, "shared one Message")
     for path, params in (
         (f"/samples/{l1['id']}/branches/branch-1/events", {}),
         (f"/samples/{l1['id']}/timelines", {}),
@@ -1273,6 +1278,7 @@ def check_share_links(
         (f"/runs/{mock_slug}", {}),
         (f"/samples/{plain['id']}", {}),
         (f"/samples/{plain['id']}/branches/branch-0/messages", {}),
+        (f"/samples/{plain['id']}/branches/branch-0/messages/0", {}),
         (f"/samples/{mock_sample['id']}", {}),
         (f"/samples/{l1['id']}/store", {"key": "x"}),
         ("/comments", {"run": roll_slug}),
@@ -1364,7 +1370,7 @@ def check_share_links(
     smoke.status(
         anon.get(f"{shared_branch}/branches/branch-1/messages"), 200, "a branch link reads its branch"
     )
-    for path in ("/branches/branch-0/messages", "/timelines", "/diff"):
+    for path in ("/branches/branch-0/messages", "/branches/branch-0/messages/0", "/timelines", "/diff"):
         smoke.status(anon.get(f"{shared_branch}{path}"), 404, f"a branch link: GET {path} is a 404")
 
     # revoking: a viewer cannot, the creator can, and the link stops opening at once
@@ -1920,6 +1926,22 @@ def main() -> int:
         smoke.check(
             page["total"] > 0 and all(m["kind"] == kind for m in page["items"]), f"messages ?kind={kind}"
         )
+        if page["items"]:
+            first = page["items"][0]
+            one = admin.get(
+                f"/api/samples/{l1['id']}/branches/branch-1/messages/{first['seq']}", params={"kind": kind}
+            )
+            smoke.status(one, 200, f"GET .../messages/{{seq}}?kind={kind}")
+            smoke.shape(one.json(), MESSAGE_AT, f"one Message ({kind})")
+            smoke.check(
+                one.json() == {**first, "truncated": False},
+                f"one message by its place is the list's ({kind})",
+            )
+    smoke.status(
+        admin.get(f"/api/samples/{l1['id']}/branches/branch-1/messages/99999"),
+        404,
+        "an unknown place is a 404",
+    )
     chat = admin.get(f"/api/samples/{l1['id']}/branches/branch-1/messages", params={"kind": "chat"}).json()
     revisions = [m["revision"] for m in chat["items"]]
     smoke.check(
