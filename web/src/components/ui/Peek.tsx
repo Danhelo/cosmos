@@ -12,6 +12,8 @@ const restoringFocus = (): boolean => false;
 
 interface Slot {
   close: () => void;
+  /** Open on keyboard focus: a pointer passing over another trigger does not take its place at once. */
+  focused: () => boolean;
 }
 /** The one open card (one at a time), and when the last one closed (the warm window). */
 let openSlot: Slot | null = null;
@@ -49,7 +51,8 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
   const triggerEl = useRef<HTMLElement | null>(null);
   const pointerY = useRef<number | null>(null);
   const cardEl = useRef<HTMLDivElement>(null);
-  const self = useRef<Slot>({ close: () => {} }).current;
+  const place = useRef<() => boolean>(() => false);
+  const self = useRef<Slot>({ close: () => {}, focused: () => false }).current;
 
   const send = (event: PeekEvent) => {
     const prev = state.current;
@@ -74,38 +77,48 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
     setPhase(next.phase);
   };
   self.close = () => send({ type: "away" });
+  self.focused = () => state.current.focused;
 
   const shown = shownPhase(phase);
 
-  // placed before paint, from the trigger's line and the card's size; again only when the card's size changes
-  // (content that loads). It never follows a scroll: a scroll closes it.
+  // placed before paint, from the trigger's line and the card's size; again when the card's size changes
+  // (content that loads). A scroll closes a card opened by the pointer; one on a focused trigger is placed again
+  // (the browser scrolls a focused trigger into view), and closes once its trigger has left the window.
   useLayoutEffect(() => {
     const el = cardEl.current;
     const trigger = triggerEl.current;
     if (!shown || !el || !trigger) return;
-    const place = () => {
+    place.current = () => {
       const rects = Array.from(trigger.getClientRects(), (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }));
       const anchor = anchorBox(rects, pointerY.current);
-      if (!anchor) return;
+      if (!anchor) return false;
       const room = { width: document.documentElement.clientWidth, height: window.innerHeight };
+      if (anchor.bottom < 0 || anchor.top > room.height) return false;
       const p = placePeek(anchor, { width: el.offsetWidth, height: el.offsetHeight }, room);
       setVar(el, "--peek-x", `${Math.round(p.left)}px`);
       setVar(el, "--peek-y", `${Math.round(p.top)}px`);
       setVar(el, "--peek-max-h", `${Math.floor(p.maxHeight)}px`);
+      return true;
     };
-    place();
+    place.current();
     if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(place);
+    const ro = new ResizeObserver(() => place.current());
     ro.observe(el);
     return () => ro.disconnect();
   }, [shown]);
 
-  // while open only: an outside scroll or a resize closes it; Escape closes it first, before the side panel, a
-  // selected range or reading mode hear it (each of them skips an Escape already handled)
+  // while open only: an outside scroll or a resize closes it, and so does focus moving elsewhere (a dialog or
+  // the palette opening over it); Escape closes it first, before the side panel, a selected range or reading
+  // mode hear it (each of them skips an Escape already handled)
   useEffect(() => {
     if (!shown) return;
     const onScroll = (e: Event) => {
       if (e.target instanceof Node && cardEl.current?.contains(e.target)) return;
+      if (state.current.focused && document.activeElement === triggerEl.current && place.current()) return;
+      send({ type: "away" });
+    };
+    const onFocusIn = (e: Event) => {
+      if (e.target === triggerEl.current || (e.target instanceof Node && cardEl.current?.contains(e.target))) return;
       send({ type: "away" });
     };
     const onResize = () => send({ type: "away" });
@@ -117,7 +130,9 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     window.addEventListener("resize", onResize);
     window.addEventListener("keydown", onKey, true);
+    document.addEventListener("focusin", onFocusIn);
     return () => {
+      document.removeEventListener("focusin", onFocusIn);
       window.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("resize", onResize);
       window.removeEventListener("keydown", onKey, true);
@@ -140,7 +155,8 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
       if (e.pointerType === "touch") return;
       triggerEl.current = e.currentTarget;
       pointerY.current = e.clientY;
-      send({ type: "enter-trigger", warm: peekWarm(openSlot !== null && openSlot !== self, lastClosedAt, performance.now()) });
+      const other = openSlot !== null && openSlot !== self ? openSlot : null;
+      send({ type: "enter-trigger", warm: peekWarm(other !== null && !other.focused(), lastClosedAt, performance.now()) });
     },
     onPointerLeave: (e) => {
       if (e.pointerType === "touch") return;
