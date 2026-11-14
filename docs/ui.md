@@ -8,7 +8,7 @@ How the web app's styles are organised, how to build a page with the kit, and ho
 `web/src/main.tsx` imports `web/src/styles/index.css`, which declares the layers once and imports every file:
 
 ```css
-@layer tokens, base, ui, shell, pages, motion;
+@layer tokens, base, ui, shell, pages, print, motion;
 ```
 
 A later layer wins over an earlier one whatever the selectors' specificity, so a page rule beats a kit rule
@@ -18,9 +18,10 @@ and a kit rule beats a base rule. Each file wraps all of its rules in its layer 
 |---|---|---|
 | `tokens` | `tokens.css` | custom properties per theme; the only file with literal colours |
 | `base` | `base.css` | element defaults, focus, code, small utilities (`.muted`, `.small`, `.sr-only`, `.show-sm`) |
-| `ui` | `ui/*.css` | the kit: button, badge, chip, avatar, overlay, page (frame, widths, header), forms, tabs, panel, table, states, icon, toast |
+| `ui` | `ui/*.css` | the kit: button, badge, chip, avatar, overlay (popovers, menus, dialogs, peeks), page (frame, widths, header), forms, tabs, column (the column handle), panel, table, states, icon, toast |
 | `shell` | `shell.css`, `palette.css`, `side-panel.css` | `shell.css`: the sidebar and rail (brand, project switcher, Search or ask, places, Pinned, Inbox row, account menu, toggle), the overlay sidebar, the phone bar and Menu sheet, the focused chrome, the shells (focused, account, site admin, project settings), the feedback dialog; `palette.css`: the command palette; `side-panel.css`: the side panel, its drawer, sheet and Details blocks (docs/specs/14) |
 | `pages` | `pages/*.css` | one file per page or area; `vendor/xyflow.css` (React Flow, loaded with the branch tree) |
+| `print` | `print.css` | paper only: every rule but `@page` sits in `@media print` (see "Paper"); no motion |
 | `motion` | `motion.css` | every `@keyframes` and every `animation` in the app, the motion utility classes and the overlays' entries (see "Motion"); imported last, so no other layer can remove a glow, a twinkle or an arrival |
 
 A rule goes in the file of the thing it styles. Do not fix a cascade problem with `!important` or a longer
@@ -42,9 +43,10 @@ selector: move the rule to the right layer.
 The names before the refresh (`--text`, `--muted`, `--link`, `--warn`, `--radius`, `--agent-*`, `--amber-*`,
 `--violet-*` and the like) are gone: use the role or the alias that names the meaning.
 
-The dark values are written twice, under `@media (prefers-color-scheme: dark)` for `:root:not([data-theme=
-"light"])` and under `:root[data-theme="dark"]` for the theme someone picked; `styles.test.ts` fails when the
-two blocks differ. Change both. The app is dark first: with no stored choice `public/theme-init.js` sets
+The dark values are written twice, under `@media screen and (prefers-color-scheme: dark)` for
+`:root:not([data-theme="light"])` and under `@media screen` for `:root[data-theme="dark"]`, the theme someone
+picked; `styles.test.ts` fails when the two blocks differ. Change both. Dark is for screens only: on paper
+neither block applies, so print resolves every token to its daylight value ("Paper"). The app is dark first: with no stored choice `public/theme-init.js` sets
 `data-theme="dark"` before first paint (`lib/theme.ts`'s `loadTheme` answers `dark`), and Auto is stored as
 `system`, which leaves `data-theme` off so the system's setting decides. The browser checks run each
 configuration in its own colour scheme, so every context they make picks Auto first
@@ -136,7 +138,10 @@ dashes): quotes are checked against transcripts character for character. Transcr
 
 **Focus, selection, scrollbars.** `:focus-visible` is a 2px `--focus` outline 2px out (fields keep their inset
 ring), round on a star; a ring means keyboard focus only, and the marks that are not focus (the message a link
-landed on, the auditor-event cursor) are a 2px `--accent` left bar on `--surface-selected`. `::selection` is
+landed on, the auditor-event cursor) are a 2px `--accent` left bar on `--surface-selected`; the outline's
+section being read (`.doc-outline a[aria-current="location"]`) is the same 2px `--accent` bar without the fill.
+One focus look is not the ring: a column handle (`.column-handle`, a `role="separator"`) has no outline and
+draws its 2px line in `--focus` at once, as fields keep their inset ring. `::selection` is
 `--selection` behind `--fg`. Scrollbars are thin in `--border-strong` on the page and the kit's scroll
 containers (one rule in `base.css`); nothing scrolls smoothly.
 
@@ -146,6 +151,35 @@ keeps its name), `--r-10` (overlays; the checks expect 10px), `--r-14` (panels a
 buttons and `--h-touch-sm` 32 for small buttons, chips, segments and list items; table rows `--h-row` 40 and
 `--h-row-dense` 32 (floors, over 720px); widths `--w-wide` 1440, `--w-reading` 960,
 `--w-form` 560, `--w-rail` 320, `--w-nav` 200. Breakpoints are 480, 720 (phone layout, sheets) and 1100 only.
+
+**Resizable columns.** Three columns take a width from the person (`ColumnHandle`, "The kit"): the side panel
+(`--w-panel`, `clamp(440px, 34vw, 520px)` by default), the reports rail of the Write-up tab and the report view
+(`--w-reports-rail` 340) and the share link's notes rail (`--w-rail` 320). The person's widths are `--col-panel`,
+`--col-reports` and `--col-notes` on `:root`, which `lib/columns.ts` writes with `style.setProperty` from
+localStorage (`cosmos.column.panel`, `.reports`, `.notes`) before the first paint (`main.tsx`). Each column's
+own rule clamps its property, so the limits are written once, in CSS: a rail from `--w-col-min` 280 to
+`--w-col-max` 560, the panel from `--w-panel-min` 360 to `--w-reading`, and never wider than its default if that
+would leave the reading column beside it under `--w-read-min` 480 (`side-panel.css`, `reports.css` and `writeup.css`'s `--reports-w`,
+`sample.css`). `--col-reserve` in the reports rail's rule is room another column in that layout would take
+from the rail's limit; nothing sets it. At 1100px and under no column is resizable and the stored widths
+change nothing.
+
+**The reports rail** (`components/reports/ReportRail.tsx`) is the column plus its body: `aside.report-rail`
+(id `reports-rail` when resizable) holds the `ColumnHandle` as its first child and one `div.report-rail-body`
+with the outline, the shelf and the thread. The aside carries the edge and the handle the whole height of the
+text (on the Write-up tab it has `align-self: stretch`); above 1100px the body is sticky (`top` the top bar plus
+`--s-16`), at most the viewport's height less `--s-32`, and scrolls within itself, so a long shelf never takes
+the outline or the handle out of view. At 1100px and under the body is static with no max height. Above 1100px
+the Write-up tab's panel (`.study-panel-writeup:has(> .writeup-layout)`) has no max width, so the write-up and its
+rail take the study page's width as the Claims tab does.
+
+**Reading mode** (`components/ReadingMode.tsx`, `lib/reading.ts`) is one attribute, `data-reading-mode` on
+`div.app` (and on `div.app-shared` on a share link), distinct from `data-reading`. Under it `shell.css`,
+`side-panel.css` and `reports.css` hide `.app-nav`, `.side-panel`, `.side-panel-scrim` and `.report-rail`; a
+report view's main column is capped at `calc(var(--w-reading) + 2 * var(--s-20))` and centred, while an HTML
+frame view (`.report-page-frame`) keeps the whole width; the study page is centred the same way (`study.css`).
+It is never drawn on phones and nothing in it moves. The header's toggle is a ghost icon button with
+`aria-pressed` that adds the kit's `btn-active` while pressed.
 
 **Brand.** The mark (`components/BrandMark.tsx`, `.brand-mark`: `.brand-ring` and `.brand-dot` in a 16-unit
 box, drawn at 22px, 18 in the phone bar) is a ring with a star (`--brand-ring`, `--brand-dot`): ink and the
@@ -201,8 +235,8 @@ The app is a quiet sky: a few movements, each of which means live, selected, arr
 | `--ease-in-out` | `cubic-bezier(0.45, 0, 0.55, 1)` | twinkles, cross-fades, the theme switch |
 | `--travel-4` / `--travel-8` | `4px` / `8px` | arrivals, overlays and rows / the side panel and sheets |
 
-The `prefers-reduced-motion: reduce` block sets every `--dur-*` and `--stagger-step` to `0ms` and every
-`--travel-*` to `0px`; the periods are left alone because their loops are not declared under reduce.
+The `@media (prefers-reduced-motion: reduce), print` block sets every `--dur-*` and `--stagger-step` to `0ms`
+and every `--travel-*` to `0px`, so paper is at rest too; the periods are left alone because their loops are not declared under reduce.
 `linear` is the easing of rotation.
 
 **`motion.css`** holds every `@keyframes` (`rise-in`, `fade-in`, `fade-out`, `slide-in-end`, `slide-out-end`,
