@@ -22,6 +22,7 @@ from cosmos.models import Claim, ClaimReview, Project, Run, Study
 from cosmos.projects import Caller
 from cosmos.studies import (
     answered_idx,
+    blind_of,
     blind_state,
     blind_states,
     has_seen,
@@ -126,11 +127,16 @@ def list_studies(slug: str, caller: CallerDep, db: DbSession) -> dict:
     return {"items": items}
 
 
-def detail_json(db: Session, study: Study, caller: Caller, *, blind: bool, veil: bool = False) -> dict:
+def detail_json(
+    db: Session, study: Study, caller: Caller, *, blind: bool, veil: bool = False, state: str | None = None
+) -> dict:
     """`StudyDetail` with the caller's own fields: `claims_answered`, `seen`, `blind`, `revealed_at` and, for
-    members, `judge_audits`. With `veil` the conclusions and review are left out."""
+    members, `judge_audits`. With `veil` the conclusions and review are left out; `state` is the caller's
+    `blind_state` when the route has it already."""
     blind = blind and caller.share is None
     user = _user_id(caller)
+    if state is None:
+        state = blind_state(db, user, study)
     detail = study_detail(
         db,
         study,
@@ -142,8 +148,8 @@ def detail_json(db: Session, study: Study, caller: Caller, *, blind: bool, veil:
     return {
         **detail,
         "claims_answered": len(answered_idx(db, user, study)) if user is not None else 0,
-        "seen": has_seen(db, user, study),
-        "blind": blind_state(db, user, study),
+        "seen": state != "open",
+        "blind": state,
         "revealed_at": reveal.revealed_at if reveal is not None else None,
         "judge_audits": judge_audits(db, study_runs(db, study)) if caller.share is None else [],
     }
@@ -152,10 +158,12 @@ def detail_json(db: Session, study: Study, caller: Caller, *, blind: bool, veil:
 @router.get("/api/studies/{slug}")
 def get_study_detail(slug: str, caller: CallerDep, db: DbSession, blind: Blind = False) -> dict:
     study = get_study(db, slug, caller)
-    seen = has_seen(db, _user_id(caller), study)
+    # `seen` is `blind` not open (has_seen); note_seen records a reveal only where the state is closed already
+    state = blind_state(db, _user_id(caller), study)
+    seen = state != "open"
     if seen and note_seen(db, _user_id(caller), study):
         db.commit()
-    return detail_json(db, study, caller, blind=blind, veil=not seen)
+    return detail_json(db, study, caller, blind=blind, veil=not seen, state=state)
 
 
 @router.get("/api/studies/{slug}/claims")
@@ -163,12 +171,12 @@ def list_claims(slug: str, caller: CallerDep, db: DbSession, blind: Blind = Fals
     """The study's claims, by index: each with L2's verdict, cosmos's recount, its citations resolved and
     people's answers; those the caller has not answered are veiled while they review the study blind."""
     study = get_study(db, slug, caller)
-    user = _user_id(caller)
-    seen = has_seen(db, user, study)
+    state = blind_state(db, _user_id(caller), study)
+    seen = state != "open"
     return {
         "items": claims_json(db, study, caller, blind=blind, veil=not seen),
         "seen": seen,
-        "blind": blind_state(db, user, study),
+        "blind": state,
     }
 
 
@@ -182,7 +190,8 @@ def post_blind(slug: str, caller: CallerDep, db: DbSession) -> dict:
         raise HTTPException(404, "study not found")
     if start_blind(db, caller.user.id, study):
         db.commit()
-    return {"seen": has_seen(db, caller.user.id, study), "blind": blind_state(db, caller.user.id, study)}
+    state = blind_state(db, caller.user.id, study)
+    return {"seen": state != "open", "blind": state}
 
 
 @router.post("/api/studies/{slug}/reveal")
@@ -192,13 +201,15 @@ def post_reveal(slug: str, caller: CallerDep, db: DbSession) -> dict:
     study = get_study(db, slug, caller)
     if caller.user is None or caller.share is not None:
         raise HTTPException(404, "study not found")
-    if blind_state(db, caller.user.id, study) != "none":
+    # once started, a reveal closes blind review: the state is closed after it, and none without a start
+    started = blind_of(db, caller.user.id, study) is not None
+    if started:
         record_reveal(db, caller.user.id, study, "chose")
         db.commit()
     reveal = reveal_of(db, caller.user.id, study)
     return {
         "seen": True,
-        "blind": blind_state(db, caller.user.id, study),
+        "blind": "closed" if started else "none",
         "revealed_at": reveal.revealed_at if reveal is not None else None,
         "via": reveal.via if reveal is not None else None,
     }
@@ -252,7 +263,7 @@ def post_review(slug: str, idx: int, body: ReviewBody, caller: CallerDep, db: Db
         )
     )
     db.flush()
-    started = blind_state(db, caller.user.id, study) != "none"
+    started = blind_of(db, caller.user.id, study) is not None
     if started and {c.idx for c in study_claims(db, study)} <= answered_idx(db, caller.user.id, study):
         record_reveal(db, caller.user.id, study, "answered")  # kept if the caller revealed earlier
     db.commit()

@@ -17,6 +17,7 @@ from test_home import add_audit, add_study, user_of
 from test_study_files_veil import FINDINGS, RESULT_FILES, audit_folder
 
 from cosmos import filetypes
+from cosmos import studies as cosmos_studies
 from cosmos.models import ClaimReview, StudyBlind, StudyReveal
 
 VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
@@ -107,6 +108,19 @@ def test_starting_veils_it_all_at_once_and_a_reveal_lifts_it(study, viewer_clien
     got = reads(viewer_client, slug, audit)
     assert got.pop("seen") == (True, "closed", True, "closed")
     assert got == SHOWN
+
+
+def test_each_route_asks_the_seen_rule_once(study, viewer_client, monkeypatch: pytest.MonkeyPatch):
+    """`seen` is `blind` not open: the detail, claims and blind routes work the rule out once a request."""
+    slug, _ = study
+    start_blind(viewer_client, slug)
+    asked: list[int] = []
+    rule = cosmos_studies._seen_since_start
+    monkeypatch.setattr(cosmos_studies, "_seen_since_start", lambda *a: asked.append(1) or rule(*a))
+    for method, path in (("GET", ""), ("GET", "/claims"), ("POST", "/blind")):
+        asked.clear()
+        got = viewer_client.request(method, f"/api/studies/{slug}{path}").json()
+        assert (got["seen"], got["blind"], len(asked)) == (False, "open", 1), path
 
 
 def test_answering_every_claim_closes_blind_review(study, viewer_client, db):
