@@ -97,7 +97,14 @@ export function ReadingKeys(): null {
     }
     const was = held.current;
     held.current = null;
-    if (was instanceof HTMLElement && (!was.isConnected || (shown && was.closest(HIDDEN)))) document.getElementById("main")?.focus({ preventScroll: true });
+    const toMain = () => document.getElementById("main")?.focus({ preventScroll: true });
+    if (was instanceof HTMLElement && shown && was.isConnected && was.closest(HIDDEN)) toMain();
+    // gone: once this commit's other effects have run (the palette gives focus back to what opened it), only if
+    // focus found nothing
+    else if (was instanceof HTMLElement && !was.isConnected)
+      queueMicrotask(() => {
+        if (!document.activeElement || document.activeElement === document.body) toMain();
+      });
     const kept = place.current;
     place.current = null;
     if (!kept || kept.key !== hereRef.current || !kept.el.isConnected) return;
