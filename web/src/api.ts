@@ -2280,11 +2280,14 @@ export const api = {
     }),
   fileUrl: (slug: string, path: string) => `/api/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
 
-  sample: (id: number | string) =>
+  sample: (id: number | string, signal?: AbortSignal) =>
     noting(
-      get<SampleDetail>(`/api/samples/${id}`),
+      get<SampleDetail>(`/api/samples/${id}`, undefined, signal),
       (s) => noteSampleProject(id, s.project ?? null),
-      () => noteSampleProject(id, null),
+      // a read the page left says nothing about the sample
+      () => {
+        if (!signal?.aborted) noteSampleProject(id, null);
+      },
     ),
   messages: (id: number | string, branch: string, query: Query) =>
     get<Page<Message>>(`/api/samples/${id}/branches/${enc(branch)}/messages`, query),
@@ -2479,7 +2482,7 @@ export interface Reader {
   results: (slug: string, query: Query) => Promise<Results>;
   runSamples: (slug: string, query: Query) => Promise<Page<SampleSummary>>;
   fileUrl: (slug: string, path: string) => string;
-  sample: (id: number | string) => Promise<SampleDetail>;
+  sample: (id: number | string, signal?: AbortSignal) => Promise<SampleDetail>;
   messages: (id: number | string, branch: string, query: Query) => Promise<Page<Message>>;
   message: (id: number | string, branch: string, seq: number, kind: MessageKind | null, signal?: AbortSignal) => Promise<MessageAt>;
   events: (id: number | string, branch: string, includeReplayed?: boolean) => Promise<BranchEvents>;
@@ -2499,7 +2502,7 @@ export function sharedReader(token: string): Reader {
     results: (slug, query) => get<Results>(`${base}/runs/${enc(slug)}/results`, query),
     runSamples: (slug, query) => get<Page<SampleSummary>>(`${base}/runs/${enc(slug)}/samples`, query),
     fileUrl: (slug, path) => `${base}/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
-    sample: (id) => get<SampleDetail>(`${base}/samples/${id}`),
+    sample: (id, signal) => get<SampleDetail>(`${base}/samples/${id}`, undefined, signal),
     messages: (id, branch, query) => get<Page<Message>>(`${base}/samples/${id}/branches/${enc(branch)}/messages`, query),
     message: (id, branch, seq, kind, signal) => get<MessageAt>(`${base}/samples/${id}/branches/${enc(branch)}/messages/${seq}`, { kind }, signal),
     events: (id, branch, includeReplayed = false) =>

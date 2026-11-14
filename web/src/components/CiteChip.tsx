@@ -41,7 +41,7 @@ function useMessagePeek(c: Citation, place: string, onCitation?: (c: Citation) =
   const source: MessageSource<MessageAt> = {
     key: share?.token ?? "",
     message: (sample, branch, seq, kind, signal) => reader.message(sample, branch, seq, kind, signal),
-    defaultBranch: (sample) => reader.sample(sample).then((d) => defaultBranch(d.branches) ?? "branch-0"),
+    defaultBranch: (sample, signal) => reader.sample(sample, signal).then((d) => defaultBranch(d.branches) ?? "branch-0"),
   };
   return () => {
     const kept = keptMessage(source, at);
