@@ -1295,7 +1295,7 @@ For a member for whom `has_seen` is false, whatever they have answered:
 | --- | --- |
 | the live stream | every stream with that `study_id` reaches none of the member's connections (4.7); the read endpoint applies the per-thread rule above |
 | asks with context `study`, `claim`, or `block` of a study document | 409 `{detail: "shown after you see the study", reason: "veiled"}` |
-| an ask with such a context started before blind review of the study, and an ask moved into a thread that is veiled for its asker | held (`cosmos.asks.veiled`): `GET /api/asks/{id}` and `POST …/move` are 409 with the same body, `GET /api/asks` leaves it out, its `ask` stream and its mentions' steps and streams are 404, `Agent.now` shows no thread or step of it, its mention rows read as someone else's private question, and the notifications of its answers are sent without their excerpt; `DELETE` stays open |
+| an ask with such a context started before blind review of the study, and an ask moved into a thread that is veiled for its asker | held (`cosmos.asks.veiled`): `GET /api/asks/{id}` and `POST …/move` are 409 with the same body, `GET /api/asks` leaves it out, its `ask` stream and its mentions' steps and streams are 404 and its stream reaches none of their connections (an `ask` scope stays open), `Agent.now` shows no thread or step of it, its mention rows read as someone else's private question, and the notifications of its answers are sent without their excerpt; `DELETE` stays open |
 | asks with context `project` | allowed: cosmos does not read the question |
 
 On the web the study page passes spec 14's `hold` (spec 17's `Veil`) while `seen` is false, so the Threads

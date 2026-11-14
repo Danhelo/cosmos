@@ -3528,7 +3528,7 @@ review is 409 `reason: "veiled"`; an
 ask about the project is allowed. An ask started before blind review of its study is held until the asker
 has seen the study, and so is one moved into a thread that is veiled for them: 409 `reason: "veiled"` to read
 (`GET /api/asks/{id}`) and to move, left out of `GET /api/asks`, 404 for its stream and its mentions' steps and
-streams, no thread or step on `Agent.now`, a mention row that reads as someone else's private question, and
+streams, nothing of its stream on `/api/live` (an `ask` scope stays open), no thread or step on `Agent.now`, a mention row that reads as someone else's private question, and
 its answers' notifications sent without their excerpt. Deleting it stays
 open. Agents, MCP tools and share links are not veiled.
 

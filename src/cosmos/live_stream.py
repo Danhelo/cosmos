@@ -146,7 +146,9 @@ def _number(value: str, what: str) -> int:
 def access_for(db: Session, caller: Caller, scopes: list[tuple[str, str]]) -> Access:
     """The access of a connection with these scopes: 404 for a scope the caller cannot open, as its own
     endpoint answers. The studies seen are asked again each time: a member who starts blind review of a study
-    stops hearing its streams at the next heartbeat."""
+    stops hearing its streams, and those of their asks about it (`cosmos.asks.veiled`), at the next
+    heartbeat."""
+    from cosmos import asks
     from cosmos.api.shapes import get_run, get_sample
     from cosmos.api.studies import get_study
 
@@ -181,7 +183,9 @@ def access_for(db: Session, caller: Caller, scopes: list[tuple[str, str]]) -> Ac
             # an ask is its asker's alone: 404 to everyone else, admins included (§4.11)
             if ask is None or ask.user_id != user.id or not caller.can(ask.project_id):
                 raise HTTPException(404, "ask not found")
-            found[name].add(ask.id)
+            # held from its asker (they review its study blind): the scope stays, and nothing of it is heard
+            if not asks.veiled(db, caller, ask):
+                found[name].add(ask.id)
             projects.add(ask.project_id)
     ids = set(db.scalars(select(Study.id).where(Study.project_id.in_(projects)))) if projects else set()
     return Access(
