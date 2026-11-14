@@ -94,7 +94,8 @@
     .writeup-row {
       display: block;
     }
-    .writeup-row + .writeup-row {
+    /* the gaps the article's column kept on screen */
+    .writeup.prose > * + * {
       margin-top: var(--s-20);
     }
     .writeup-block {
@@ -147,10 +148,13 @@
       overflow-wrap: anywhere;
     }
     .writeup a:not([rel~="ugc"]),
-    .page-header a,
-    .margin-note-link {
+    .page-header a {
       color: inherit;
       text-decoration: none;
+    }
+    /* a margin's place line reads as its other lines; a lead keeps its tone */
+    .margin-note-link.margin-note-line {
+      color: var(--fg-2);
     }
     .num-link.num-differs {
       text-decoration: underline dashed var(--danger-fg) 1px;
