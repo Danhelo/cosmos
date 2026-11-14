@@ -632,6 +632,39 @@ def test_branch_link_reaches_one_branch(world: World):
     missing(shared(world, token, f"/samples/{world.sibling}"))
 
 
+def test_one_message_by_its_place_through_a_link(world: World):
+    """`…/messages/{seq}` answers through a link exactly where the messages list does, and as the member
+    route gives it."""
+    branch = world.share(target_type="branch", target_id=f"{world.sample}:branch-1")["token"]
+    run = world.share(target_type="run", target_id=world.run)["token"]
+    items = ok(shared(world, branch, f"/samples/{world.sample}/branches/branch-1/messages"))["items"]
+    for m in items[:3]:
+        one = ok(
+            shared(
+                world,
+                branch,
+                f"/samples/{world.sample}/branches/branch-1/messages/{m['seq']}",
+                kind=m["kind"],
+            )
+        )
+        assert one == {**m, "truncated": False}
+        member = world.anna.get(
+            f"/api/samples/{world.sample}/branches/branch-1/messages/{m['seq']}", params={"kind": m["kind"]}
+        )
+        assert member.json() == one
+    missing(shared(world, branch, f"/samples/{world.sample}/branches/branch-1/messages/9999"))
+    # outside the link: the other branch, a sibling, another run, another project
+    missing(shared(world, branch, f"/samples/{world.sample}/branches/branch-0/messages/0"))
+    for token in (branch, run):
+        for sample in (world.sibling, world.other_sample, world.beta_sample):
+            missing(shared(world, token, f"/samples/{sample}/branches/branch-1/messages/0"))
+    ok(shared(world, run, f"/samples/{world.sibling}/branches/branch-0/messages/0"))
+    # the token is no login on the member route
+    bearer = {"Authorization": f"Bearer {branch}"}
+    path = f"/api/samples/{world.sample}/branches/branch-1/messages/0"
+    assert world.anon.get(path, headers=bearer).status_code == 401
+
+
 def test_range_link_shows_the_whole_sample(world: World):
     token = world.share(target_type="range", target_id=f"{world.sample}:branch-1:3-6")["token"]
     info = ok(shared(world, token))

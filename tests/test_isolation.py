@@ -139,6 +139,7 @@ def reads(w: World) -> list[str]:
         f"/api/samples/{s}",
         f"/api/samples/{s}/timelines",
         f"/api/samples/{s}/branches/branch-0/messages",
+        f"/api/samples/{s}/branches/branch-0/messages/0",
         f"/api/samples/{s}/branches/branch-0/events",
         f"/api/samples/{s}/diff",
         f"/api/comments?run={w.b_run}",
@@ -267,6 +268,9 @@ def test_own_project_still_works(world: World, caller: Caller):
     assert [(c["id"], c["project"]) for c in comments] == [(world.a_comment, "default")]
     assert caller.get(f"/api/runs/{world.a_run}/files/results.json").status_code == 200
     assert caller.get(f"/api/samples/{world.a_sample}/diff").status_code == 200
+    assert caller.get(f"/api/samples/{world.a_sample}/branches/branch-0/messages/0").status_code == 200
+    # the place B's 404 names exists: it is the project that hides it
+    assert world.ada.get(f"/api/samples/{world.b_sample}/branches/branch-0/messages/0").status_code == 200
 
 
 def test_a_bound_token_sees_only_its_project(world: World):

@@ -245,3 +245,22 @@ def test_every_kind_of_caller_gets_what_reveal_gives(
     assert both(uploader_client, study_slug="nosuchstudy") == (404, 404)
     assert both(uploader_client) == (200, 200)
     assert rows(db, StudyBlind) == 2
+
+
+def test_one_message_by_its_place_gives_a_blind_member_what_the_list_gives(study, viewer_client):
+    """The transcripts are the evidence, not the conclusions: blind review does not change what the messages
+    list gives, and one message by its place gives exactly that item, of the audit's run and the experiments'."""
+    slug, _ = study
+    start_blind(viewer_client, slug)
+    runs = viewer_client.get("/api/runs").json()["items"]
+    assert len(runs) == 3
+    for run in runs:
+        sample = viewer_client.get(f"/api/runs/{run['slug']}").json()["samples"][0]
+        key = viewer_client.get(f"/api/samples/{sample['id']}").json()["branches"][0]["key"]
+        base = f"/api/samples/{sample['id']}/branches/{key}/messages"
+        listed = viewer_client.get(base)
+        assert listed.status_code == 200 and listed.json()["items"], run["slug"]
+        for m in listed.json()["items"][:3]:
+            one = viewer_client.get(f"{base}/{m['seq']}", params={"kind": m["kind"]})
+            assert one.status_code == 200 and one.json() == {**m, "truncated": False}
+    assert viewer_client.get(f"/api/studies/{slug}").json()["blind"] == "open"
