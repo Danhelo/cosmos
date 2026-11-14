@@ -10,7 +10,7 @@ import { useShortcuts } from "../components/Shortcuts";
 import { ErrorBox } from "../components/States";
 import { Button, ButtonLink, cx, EmptyState, Icon, Kbd, Skeleton, useArrival, useTouch } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
-import { START_FAILED } from "../lib/blind";
+import { queueStartingBlind, START_FAILED, StartFailed } from "../lib/blind";
 import { JUDGEMENTS, judgementLabel } from "../lib/claims";
 import { answered, firstPass, keptAside, nextPass, passEnded, progressText, setAside, type PassState } from "../lib/review";
 import { ItemNotFound } from "./NotFound";
@@ -72,20 +72,9 @@ function forgetShown(slug: string, idx: number): void {
   writeSession(shownKey(slug), rest);
 }
 
-/** Blind review could not be started on arrival. */
-class StartFailed extends Error {}
-
-/** The caller's queue; with blind review never started and a claim unanswered, it starts it (once) and reads the
- * queue again. Closed, or every claim answered: the queue as it is. */
-async function loadQueue(slug: string): Promise<ReviewQueue> {
-  const queue = await api.studyReview(slug);
-  if (queue.blind !== "none" || queue.claims.length === 0) return queue;
-  try {
-    await api.startBlind(slug);
-  } catch {
-    throw new StartFailed();
-  }
-  return api.studyReview(slug);
+/** The caller's queue, blind review started first when the page was opened before it (`queueStartingBlind`). */
+function loadQueue(slug: string): Promise<ReviewQueue> {
+  return queueStartingBlind(slug, { read: api.studyReview, start: api.startBlind });
 }
 
 export function StudyReviewPage() {

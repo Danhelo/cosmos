@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blindReviewAction, blindReviewPath, canReviewBlind, plainClick, START_FAILED, startBlindReview } from "./blind";
+import { blindReviewAction, blindReviewPath, canReviewBlind, plainClick, queueStartingBlind, START_FAILED, StartFailed, startBlindReview } from "./blind";
 
 describe("canReviewBlind", () => {
   it("is open while a claim is unanswered and blind review is not closed", () => {
@@ -70,5 +70,46 @@ describe("plainClick and blindReviewPath", () => {
   it("names the claim when given", () => {
     expect(blindReviewPath("st")).toBe("/studies/st/review");
     expect(blindReviewPath("st", 0)).toBe("/studies/st/review?claim=0");
+  });
+});
+
+describe("queueStartingBlind (the review page opened directly)", () => {
+  type Q = { blind: "none" | "open" | "closed"; claims: number[] };
+  const deps = (first: Q, fail = false) => {
+    const log: string[] = [];
+    let reads = 0;
+    return {
+      log,
+      deps: {
+        read: async (slug: string) => {
+          log.push(`read ${slug}`);
+          return reads++ === 0 ? first : { ...first, blind: "open" as const };
+        },
+        start: async (slug: string) => {
+          log.push(`start ${slug}`);
+          if (fail) throw new Error("no");
+        },
+      },
+    };
+  };
+
+  it("starts blind review once and reads the queue again when it was never started", async () => {
+    const { log, deps: d } = deps({ blind: "none", claims: [1, 2] });
+    expect((await queueStartingBlind("st", d)).blind).toBe("open");
+    expect(log).toEqual(["read st", "start st", "read st"]);
+  });
+
+  it("starts nothing while open, once closed, or with every claim answered", async () => {
+    for (const first of [{ blind: "open", claims: [1] }, { blind: "closed", claims: [1] }, { blind: "none", claims: [] }] as Q[]) {
+      const { log, deps: d } = deps(first);
+      expect(await queueStartingBlind("st", d)).toBe(first);
+      expect(log).toEqual(["read st"]);
+    }
+  });
+
+  it("throws StartFailed when the start fails", async () => {
+    const { log, deps: d } = deps({ blind: "none", claims: [1] }, true);
+    await expect(queueStartingBlind("st", d)).rejects.toBeInstanceOf(StartFailed);
+    expect(log).toEqual(["read st", "start st"]);
   });
 });

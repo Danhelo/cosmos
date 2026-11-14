@@ -48,3 +48,23 @@ export function blindReviewAction(run: () => void): PaletteAction {
 export function plainClick(e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; defaultPrevented: boolean }): boolean {
   return !e.defaultPrevented && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 }
+
+/** Blind review could not be started on arrival at the review page. */
+export class StartFailed extends Error {}
+
+/** The review page's queue (spec 17 §2.9). Opened with blind review never started and a claim unanswered, it starts
+ * it once and reads the queue again; open, closed, or every claim answered: the queue as it is. A failed start
+ * throws `StartFailed`. */
+export async function queueStartingBlind<Q extends { blind: StudyBlind; claims: readonly unknown[] }>(
+  slug: string,
+  deps: { read: (slug: string) => Promise<Q>; start: (slug: string) => Promise<unknown> },
+): Promise<Q> {
+  const queue = await deps.read(slug);
+  if (queue.blind !== "none" || queue.claims.length === 0) return queue;
+  try {
+    await deps.start(slug);
+  } catch {
+    throw new StartFailed();
+  }
+  return deps.read(slug);
+}
