@@ -34,7 +34,8 @@
 }
 /* Back, Forward or reload (components/ScrollMemory.tsx): the old place is held while the page draws. The frame
    keeps the old document's height, so the sticky sidebar, panel and top bar stay in view at a deep scroll; the
-   browser's own scroll anchoring stays out of it. */
+   browser's own scroll anchoring stays out of it. Until the content is in, main is out of sight ("hold"), so
+   nothing drawn early is pushed down in view; it shows at its place ("pin"). */
 :root[data-restoring] {
   overflow-anchor: none;
 }
