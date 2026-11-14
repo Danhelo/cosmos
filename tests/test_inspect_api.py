@@ -110,6 +110,13 @@ def test_agent_conversations(uploader_client: TestClient, runs: Runs):
     said = [m for m in one["items"] if m["role"] == "assistant"]
     assert said and {m["author"] for m in said} == {"agent:react-2"}
     assert get(uploader_client, base, kind="agent", agent="nobody")["total"] == 0
+    # one message by its place: a branch with no channel posts places it in the chat, and an agent's own
+    # conversation is asked for by name
+    for m in transcript["items"]:
+        assert get(uploader_client, f"{base}/{m['seq']}") == {**m, "truncated": False}
+    first = every["items"][0]
+    assert get(uploader_client, f"{base}/{first['seq']}", kind="agent") == {**first, "truncated": False}
+    get(uploader_client, f"{base}/{first['seq']}", expect=404)
     # search covers transcripts, not the agents' own conversations
     hits = get(uploader_client, "/api/search", q='"You are react-1"', run=runs.swarm)["items"]
     assert hits == []

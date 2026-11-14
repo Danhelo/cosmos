@@ -179,6 +179,7 @@ file's path.
 | GET `/api/runs/{slug}/files/{path}` | | raw blob; the headers per kind (images, Markdown, `report` under `REPORT_CSP` or, with the project's scripts off, `REPORT_CSP_STATIC`) and the veil's 409 are in "Redesign: Reports", "Serving files" |
 | GET `/api/samples/{id}` | | `SampleDetail` = SampleSummary + `{agents, models, scores, results, branches:[BranchSummary]}` |
 | GET `/api/samples/{id}/branches/{key}/messages` | `?kind=chat|channel|agent&agent=&offset=&limit=` | `{items:[Message], total}` (no `kind`: the transcript; v2) |
+| GET `/api/samples/{id}/branches/{key}/messages/{seq}` | `?kind=chat|channel|agent` | `Message + {truncated}`: one message by its place, `content` cut to 4,000 characters (the evidence peek) |
 | GET `/api/samples/{id}/store` | `?key=` | one Inspect store value, raw JSON (v2) |
 | GET `/api/samples/{id}/branches/{key}/events` | `?include_replayed=false` | `{interventions:[Intervention], auditor_turns:[AuditorTurn]}` |
 | GET `/api/samples/{id}/timelines` | | `{items:[Timeline]}` (v1.2, see "Timelines" below) |
@@ -1027,6 +1028,15 @@ behaviour.
   Without `kind` the endpoint returns the transcript (chat and channel), not the agents' conversations;
   `kind=agent` without `agent` returns every agent's. `BranchSummary.messages` counts the transcript only.
   The diff endpoint's `kind` stays `chat|channel`.
+- `GET /api/samples/{id}/branches/{key}/messages/{seq}` (redesign, the evidence peek on message citations):
+  the message at `seq` in the transcript `kind` names, as an item of the list above gives it, with `content`
+  cut to its first 4,000 characters and `truncated: true` when it was cut (false otherwise). Without `kind`
+  the place is in the transcript the Transcript tab opens on: the channel posts when the branch has any,
+  else the chat; an agent's own conversation is asked for with `kind=agent` (its `seq`s follow the chat's,
+  so no `agent` is needed). The same access as the list, by the same checks: 404 for a sample, branch or
+  place the caller cannot reach or that does not exist (a sample of another project, a branch a share link
+  does not cover); blind review does not change what it gives, as it does not change the list. `seq` is a
+  whole number from 0 to 2^31-1, else 422. One indexed query by sample, branch, kind and `seq`.
 - `GET /api/samples/{id}/store?key=` (any member of the sample's project; 404 for anyone else, as for every
   sample endpoint): one value of the sample's Inspect store, read from its stored log, as raw JSON. 404 for a
   key not in `store_keys` or not in the log (or no stored log), 409 when the log cannot be read, 413 over 1 MB
@@ -1833,7 +1843,7 @@ This changes design.md's v1 "no public share links".
 | GET `/api/shared/{token}/runs/{slug}/samples?values=&limit=&offset=` | anyone | | as `GET /api/runs/{slug}/samples` without its filters (run links): what the shared run page colours its grid by |
 | GET `/api/shared/{token}/runs/{slug}/files/{path}` | anyone | | as `GET /api/runs/{slug}/files/{path}` (run links with `include_files`) |
 | GET `/api/shared/{token}/samples/{id}` | anyone | | `SampleDetail` (trimmed for branch links, see Rules) |
-| GET `/api/shared/{token}/samples/{id}/branches/{key}/messages`, `.../events` | anyone | as the private endpoints | the same shapes |
+| GET `/api/shared/{token}/samples/{id}/branches/{key}/messages`, `.../messages/{seq}`, `.../events` | anyone | as the private endpoints | the same shapes |
 | GET `/api/shared/{token}/samples/{id}/timelines`, `.../diff` | anyone | as the private endpoints | the same shapes (not for branch links) |
 | GET `/api/shared/{token}/samples/{id}/store?key=` | anyone | | as the private endpoint, with `include_files` (not in spec 09: the store values come from the sample's log, so they are shared with the files) |
 | GET `/api/shared/{token}/comments` | anyone | `?run=`, `?sample=` or `?target_type=&target_id=` | `{items:[Comment], threads:[{target_type, target_id, status, resolved_at}]}` with `include_comments`, avatars null |

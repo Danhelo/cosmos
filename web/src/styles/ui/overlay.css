@@ -83,6 +83,48 @@ dialog::backdrop {
   gap: var(--s-8);
   width: 240px;
 }
+/* a message citation's card (CiteChip): one size whether it loads, shows the message or failed, so it is placed
+   once and nothing moves when the text lands: the author line and six lines of text */
+.peek-message {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  width: min(320px, calc(100vw - var(--s-24) * 2 - 2px));
+  height: calc(20px + var(--s-8) + var(--lh-13) * 6);
+  overflow: hidden;
+}
+.peek-message-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-width: 0;
+  height: 20px;
+}
+/* a long author or place gives way, cut, inside the card's width */
+.peek-message-head > .author {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.peek-message-place {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.peek-message-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+.peek-message-failed {
+  color: var(--fg-muted);
+}
 
 /* ------------------------------------------------------------------ menus (the old .menu and the kit's Menu) */
 

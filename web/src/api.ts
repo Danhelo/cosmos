@@ -1333,6 +1333,9 @@ export interface ToolCall {
   [key: string]: unknown;
 }
 
+/** One message by its place (`GET …/messages/{seq}`): `content` is cut to 4,000 characters, `truncated` says so. */
+export type MessageAt = Message & { truncated: boolean };
+
 export interface Message {
   id: number;
   seq: number;
@@ -2082,23 +2085,25 @@ export function loginUrl(next: string): string {
 
 const MOCK = import.meta.env.VITE_MOCK === "1";
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   try {
-    return await send<T>(method, path, body);
+    return await send<T>(method, path, body, signal);
   } catch (error) {
-    // The last few failures go with a feedback report (method, path and status).
+    // The last few failures go with a feedback report (method, path and status); a load the page left is none.
+    if (signal?.aborted) throw error;
     if (!(error instanceof ApiError && error.status === 401)) recordApiError(method, path, error);
     throw error;
   }
 }
 
-async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function send<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   if (MOCK) {
     const { mockRequest } = await import("./mock/server");
-    return mockRequest<T>(method, path, body);
+    return mockRequest<T>(method, path, body, signal);
   }
   const res = await fetch(path, {
     method,
+    signal,
     credentials: "same-origin",
     headers: body === undefined ? { Accept: "application/json" } : { Accept: "application/json", "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -2123,7 +2128,7 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<T>
   return (await res.json()) as T;
 }
 
-const get = <T>(path: string, query?: Query) => request<T>("GET", withQuery(path, query));
+const get = <T>(path: string, query?: Query, signal?: AbortSignal) => request<T>("GET", withQuery(path, query), undefined, signal);
 const enc = encodeURIComponent;
 
 /** Note the project of what was read (`lib/scope.ts`, the header's scope on run and sample pages): `seen` with
@@ -2282,6 +2287,9 @@ export const api = {
     ),
   messages: (id: number | string, branch: string, query: Query) =>
     get<Page<Message>>(`/api/samples/${id}/branches/${enc(branch)}/messages`, query),
+  /** One message by its place in the transcript `kind` names (the evidence peek). */
+  message: (id: number | string, branch: string, seq: number, kind: MessageKind | null, signal?: AbortSignal) =>
+    get<MessageAt>(`/api/samples/${id}/branches/${enc(branch)}/messages/${seq}`, { kind }, signal),
   events: (id: number | string, branch: string, includeReplayed = false) =>
     get<BranchEvents>(`/api/samples/${id}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
   timelines: (id: number | string) => get<{ items: Timeline[] }>(`/api/samples/${id}/timelines`),
@@ -2471,6 +2479,7 @@ export interface Reader {
   fileUrl: (slug: string, path: string) => string;
   sample: (id: number | string) => Promise<SampleDetail>;
   messages: (id: number | string, branch: string, query: Query) => Promise<Page<Message>>;
+  message: (id: number | string, branch: string, seq: number, kind: MessageKind | null, signal?: AbortSignal) => Promise<MessageAt>;
   events: (id: number | string, branch: string, includeReplayed?: boolean) => Promise<BranchEvents>;
   timelines: (id: number | string) => Promise<{ items: Timeline[] }>;
   storeValue: (id: number | string, key: string) => Promise<unknown>;
@@ -2490,6 +2499,7 @@ export function sharedReader(token: string): Reader {
     fileUrl: (slug, path) => `${base}/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
     sample: (id) => get<SampleDetail>(`${base}/samples/${id}`),
     messages: (id, branch, query) => get<Page<Message>>(`${base}/samples/${id}/branches/${enc(branch)}/messages`, query),
+    message: (id, branch, seq, kind, signal) => get<MessageAt>(`${base}/samples/${id}/branches/${enc(branch)}/messages/${seq}`, { kind }, signal),
     events: (id, branch, includeReplayed = false) =>
       get<BranchEvents>(`${base}/samples/${id}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
     timelines: (id) => get<{ items: Timeline[] }>(`${base}/samples/${id}/timelines`),
@@ -2515,6 +2525,7 @@ export function blindReader(audit: number | string, position: number | string): 
     fileUrl: () => "",
     sample: () => get<JudgeAuditItem>(base).then((item) => item.sample),
     messages: (_id, branch, query) => get<Page<Message>>(`${base}/branches/${enc(branch)}/messages`, query),
+    message: none,
     events: (_id, branch, includeReplayed = false) => get<BranchEvents>(`${base}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
     timelines: () => Promise.resolve({ items: [] }),
     storeValue: none,
@@ -2539,6 +2550,7 @@ export function reviewReader(slug: string, sample: number | string): Reader {
     fileUrl: () => "",
     sample: () => get<ReviewSample>(base).then((r) => r.sample),
     messages: (_id, branch, query) => get<Page<Message>>(`${base}/branches/${enc(branch)}/messages`, query),
+    message: none,
     events: (_id, branch, includeReplayed = false) => get<BranchEvents>(`${base}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
     timelines: () => Promise.resolve({ items: [] }),
     storeValue: none,

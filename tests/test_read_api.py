@@ -740,6 +740,48 @@ def test_messages(world: World):
     assert world.vera.get(base, params={"kind": "email"}).status_code == 422
 
 
+def test_one_message_by_its_place(world: World, engine: Engine):
+    """`…/messages/{seq}`: an item of the list, by its place in the transcript `kind` names (without it, the
+    channel posts when the branch has any; test_inspect_api has the chat), its content cut at 4,000
+    characters."""
+    sample_id = l1_sample(world)["id"]
+    base = f"/api/samples/{sample_id}/branches/branch-1/messages"
+    for kind in ("channel", "chat", "agent"):
+        for item in get(world.vera, base, kind=kind)["items"]:
+            assert get(world.vera, f"{base}/{item['seq']}", kind=kind) == {**item, "truncated": False}
+    posts = get(world.vera, base, kind="channel")["items"]
+    assert all(get(world.vera, f"{base}/{m['seq']}") == {**m, "truncated": False} for m in posts)
+    # the cap: the first 4,000 characters, and `truncated`
+    first = posts[0]
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE messages SET content = :c WHERE id = :id"), {"c": "é" * 4001, "id": first["id"]}
+        )
+    try:
+        cut = get(world.vera, f"{base}/{first['seq']}", kind="channel")
+        assert cut["content"] == "é" * 4000 and cut["truncated"] is True
+        assert get(world.vera, base, kind="channel")["items"][0]["content"] == "é" * 4001
+    finally:
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE messages SET content = :c WHERE id = :id"),
+                {"c": first["content"], "id": first["id"]},
+            )
+
+    # places that do not exist
+    get(world.vera, f"{base}/9999", expect=404)
+    get(world.vera, f"{base}/{max(m['seq'] for m in posts) + 1}", kind="channel", expect=404)
+    get(world.vera, f"/api/samples/{sample_id}/branches/branch-9/messages/0", expect=404)
+    get(world.vera, "/api/samples/999999/branches/branch-1/messages/0", expect=404)
+    for seq in ("-1", "x", "1.5", str(2**31)):
+        get(world.vera, f"{base}/{seq}", expect=422)
+    get(world.vera, f"{base}/0", kind="email", expect=422)
+    assert world.vera.get(f"/api/samples/{sample_id}/branches/branch-1%00/messages/0").status_code == 404
+    assert world.anon.get(f"{base}/0").status_code == 401
+    upload_only = world.anon.get(f"{base}/0", headers={"Authorization": f"Bearer {world.upload_token}"})
+    assert upload_only.status_code == 403
+
+
 def test_orbit_agent_conversations(world: World):
     """Every Orbit agent's own conversation, stored on the sample's chat branch (branch-1 for l1)."""
     sample_id = l1_sample(world)["id"]
