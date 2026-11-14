@@ -100,8 +100,16 @@ dialog::backdrop {
   min-width: 0;
   height: 20px;
 }
+/* a long author or place gives way, cut, inside the card's width */
+.peek-message-head > .author {
+  flex: 0 1 auto;
+  min-width: 0;
+}
 .peek-message-place {
-  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--fg-muted);
   font-size: var(--text-12);
   line-height: var(--lh-12);

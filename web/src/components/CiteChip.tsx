@@ -60,8 +60,9 @@ function useMessagePeek(c: Citation, place: string, onCitation?: (c: Citation) =
 }
 
 /** The card: the author as the transcript names them, the place, then the text as the transcript shows it (plain
- * text), cut at six lines; a text the server cut ends in an ellipsis. */
-function MessagePeekCard({ message, place }: { message: MessageAt; place: string }) {
+ * text), cut at six lines; a text the server cut ends in an ellipsis. A post the auditor rewrote for some of its
+ * recipients says so in the transcript's own words, since what they saw is not this text. */
+export function MessagePeekCard({ message, place }: { message: MessageAt; place: string }) {
   const author = parseAuthor(message.author);
   const calls = message.tool_calls.map((call) => call.function).filter(Boolean);
   const text = message.content.trim() ? message.content : calls.join(", ");
@@ -71,6 +72,11 @@ function MessagePeekCard({ message, place }: { message: MessageAt; place: string
         <IdentityChip kind="author" tone={CHIP_TONE[author.tone]}>
           {author.label}
         </IdentityChip>
+        {message.rewrites?.length ? (
+          <IdentityChip kind="author" tone="as">
+            Auditor rewrite
+          </IdentityChip>
+        ) : null}
         <span className="peek-message-place mono">{place}</span>
       </span>
       {text ? (
