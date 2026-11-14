@@ -6,8 +6,8 @@
 //   node scripts/browser_checks/reports.cjs [--dist web/dist-mock] [--out DIR] [--configs light-1280,...]
 //   node scripts/browser_checks/reports.cjs --url http://localhost:8000 [--out DIR] [--configs ...]
 // A stack needs COSMOS_DEV_LOGIN=true and the l2-audit fixture (scripts/smoke_stack.py uploads it). There it
-// signs in as `reports-reader` (an uploader who has seen the study), `reports-admin` (a site admin) and a new
-// `reports-blind-…` viewer each time (who has not), uploads one small run, `reports check` (a PNG, a Markdown
+// signs in as `reports-reader` (an uploader the study shows to), `reports-admin` (a site admin) and a new
+// `reports-blind-…` viewer each time (who starts blind review with the study header's `Review blind`), uploads one small run, `reports check` (a PNG, a Markdown
 // file and an HTML report whose script draws text and tries the network), once, adds a page to it and one to
 // the study when they are missing, and makes share links it revokes again; the project's sharing and scripts
 // settings are put back as they were.
@@ -15,9 +15,9 @@
 // In every configuration: the shelf on Home, the run page and the study's rail (labels exact, no image and no
 // counted rate in a figure's thumbnail); the write-up (`Audit facts` and no harness heading, the figure twin's
 // switch, bars and their labels, a differing number with its note, a matching number as a plain link, a found
-// and a missing quote, an unfurled post as one link, a call chip); the veil for a member who has not seen the
-// study (Home's `Read the write-up`, the write-up's run route, `report.html` and the shelf, then `Show the
-// write-up`); the image view; the frame view (`sandbox` exactly `allow-scripts`, its script draws text, its image
+// and a missing quote, an unfurled post as one link, a call chip), shown by default; the veil for a member
+// reviewing the study blind (the mock's `?mock_blind=1`; Home's `Read the write-up`, the write-up's run route,
+// `report.html` and the shelf, each with `Continue blind review`, then `Show the write-up`); the image view; the frame view (`sandbox` exactly `allow-scripts`, its script draws text, its image
 // loads, `Open in a new tab`); a page; a report path that tries to leave the run (`..%2F`) names nothing; nothing
 // scrolls sideways. At 1280 also the keyboard tour (`j`, `k`, `c` on the write-up, Tab through the article's
 // links), a block thread opening in the rail, and the page editor (preview, `Discard changes`, ⌘Enter). On a
@@ -62,11 +62,12 @@ const MOCK = {
 
 // ------------------------------------------------------------------ small helpers
 
-/** `url` with spec 17's `?mock_seen=1` on the mock (the viewer has seen the study); unchanged on a stack. */
-function seen(T, url) {
+/** `url` with `?mock_blind=1` on the mock (the viewer reviews the study blind: the veil); unchanged on a stack,
+ * where the viewer starts blind review through the page (`veil`). */
+function blindUrl(T, url) {
   if (T.mode !== "mock") return url;
   const [head, hash] = url.split("#");
-  return `${head}${head.includes("?") ? "&" : "?"}mock_seen=1${hash !== undefined ? `#${hash}` : ""}`;
+  return `${head}${head.includes("?") ? "&" : "?"}mock_blind=1${hash !== undefined ? `#${hash}` : ""}`;
 }
 
 async function settle(page, selector) {
@@ -103,7 +104,7 @@ async function shelfLabels(shelf, what, fail) {
 // ------------------------------------------------------------------ the checks, one view each
 
 async function shelves(page, T, cfg, fail) {
-  await open(page, T, seen(T, `/p/${T.project}`), ".reports-shelf");
+  await open(page, T, `/p/${T.project}`, ".reports-shelf");
   const home = page.locator(".reports-shelf-cards", { has: page.locator(".reports-shelf-heading", { hasText: /^Made by this audit$/ }) });
   if (!(await home.count())) fail("Home: no `Made by this audit` shelf");
   else await shelfLabels(home.first(), "Home", fail);
@@ -114,7 +115,7 @@ async function shelves(page, T, cfg, fail) {
   if (!(await run.count())) fail("run page: no `Made by this run` shelf");
   else await shelfLabels(run.first(), "run page", fail);
 
-  await open(page, T, seen(T, `/studies/${T.study}?tab=writeup`), ".writeup-row");
+  await open(page, T, `/studies/${T.study}?tab=writeup`, ".writeup-row");
   const rail = page.locator(".reports-shelf-list", { has: page.locator(".reports-shelf-heading", { hasText: /^Made by this audit$/ }) });
   if (!(await rail.count())) fail("the study's rail: no `Made by this audit` list");
   else {
@@ -125,7 +126,7 @@ async function shelves(page, T, cfg, fail) {
 }
 
 async function writeup(page, T, cfg, fail) {
-  await open(page, T, seen(T, `/studies/${T.study}?tab=writeup`), ".writeup-row");
+  await open(page, T, `/studies/${T.study}?tab=writeup`, ".writeup-row");
   const article = page.locator("article.writeup");
   if ((await article.getAttribute("data-reading")) === null) fail("the write-up has no data-reading");
   if (!(await article.locator(".writeup-facts", { hasText: "Audit facts" }).count())) fail("the write-up has no `Audit facts`");
@@ -179,7 +180,7 @@ async function writeup(page, T, cfg, fail) {
 
 /** At 1280: j, k and c, the thread in the rail, and Tab through the article. */
 async function keyboard(page, T, cfg, fail) {
-  await open(page, T, seen(T, `/studies/${T.study}?tab=writeup`), ".writeup-row");
+  await open(page, T, `/studies/${T.study}?tab=writeup`, ".writeup-row");
   await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
   const selected = () => page.evaluate(() => document.querySelector(".writeup-selected")?.id ?? null);
   await page.keyboard.press("j");
@@ -226,7 +227,7 @@ async function keyboard(page, T, cfg, fail) {
 
   // a block's thread from its margin note opens in the rail
   if (T.expect.thread) {
-    await open(page, T, seen(T, `/studies/${T.study}?tab=writeup`), ".writeup-row");
+    await open(page, T, `/studies/${T.study}?tab=writeup`, ".writeup-row");
     const note = page.locator("article.writeup .margin-note-link", { hasText: /^\d+ threads? on (this|the) / }).first();
     if (!(await note.count())) fail("no block with a thread count in its margin");
     else {
@@ -238,9 +239,17 @@ async function keyboard(page, T, cfg, fail) {
   }
 }
 
-/** A member who has not seen the study: every door to its write-up and reports shows the veil. */
+/** A member reviewing the study blind: every door to its write-up and reports shows the veil. On a stack the
+ * member, who never started, sees the study shown and starts blind review with the header's `Review blind`. */
 async function veil(page, T, cfg, fail, writeups) {
-  await open(page, T, `/p/${T.project}`, ".reports-shelf");
+  if (T.mode !== "mock") {
+    await open(page, T, `/studies/${T.study}`, ".claims-group-title");
+    if (await page.locator(".study-veil").count()) fail("the study is veiled before blind review started");
+    await page.locator(".study-head").getByRole("link", { name: "Review blind", exact: true }).click();
+    await page.waitForURL((u) => u.pathname === `/studies/${T.study}/review`, { timeout: WAIT });
+    await settle(page, ".review-claim");
+  }
+  await open(page, T, blindUrl(T, `/p/${T.project}`), ".reports-shelf");
   const shelf = page.locator(".reports-shelf-cards", { has: page.locator(".reports-shelf-heading", { hasText: /^Made by this audit$/ }) }).first();
   const items = await shelfLabels(shelf, "Home before seen", fail);
   if (items.some(({ label }) => label.startsWith("by the auditor · ") && !/· (text|figure|image)$/.test(label))) fail("Home's shelf counts figures or tables before seen");
@@ -252,14 +261,14 @@ async function veil(page, T, cfg, fail, writeups) {
     await page.waitForURL((u) => u.pathname === `/studies/${T.study}` && u.searchParams.get("tab") === "writeup", { timeout: WAIT });
     await veiled(page, "Show the write-up", "Home's `Read the write-up`", fail);
   }
-  await page.goto(`${T.base}/runs/${T.audit}/reports/writeup.md`);
+  await page.goto(`${T.base}${blindUrl(T, `/runs/${T.audit}/reports/writeup.md`)}`);
   await page.waitForURL((u) => u.pathname === `/studies/${T.study}` && u.searchParams.get("tab") === "writeup", { timeout: WAIT }).catch(() => fail("the write-up's run route does not go to the Write-up tab"));
   await veiled(page, "Show the write-up", "the write-up's run route", fail);
-  await page.goto(`${T.base}/runs/${T.audit}/reports/report.html`);
+  await page.goto(`${T.base}${blindUrl(T, `/runs/${T.audit}/reports/report.html`)}`);
   await veiled(page, "Show the report", "the audit's report.html", fail);
   if (await page.locator("iframe").count()) fail("the audit's report.html frames the page before seen");
 
-  await page.goto(`${T.base}/studies/${T.study}?tab=writeup`);
+  await page.goto(`${T.base}${blindUrl(T, `/studies/${T.study}?tab=writeup`)}`);
   await veiled(page, "Show the write-up", "the Write-up tab", fail);
   if (writeups.length) fail(`the write-up was asked for ${writeups.length} times before \`Show the write-up\``);
   await page.getByRole("button", { name: "Show the write-up", exact: true }).click();
@@ -270,7 +279,7 @@ async function veiled(page, button, what, fail) {
   try {
     await page.getByText(VEIL, { exact: true }).first().waitFor({ timeout: WAIT });
     await page.getByRole("button", { name: button, exact: true }).first().waitFor({ timeout: WAIT });
-    await page.getByRole("link", { name: "Review them blind first", exact: true }).first().waitFor({ timeout: WAIT });
+    await page.getByRole("link", { name: "Continue blind review", exact: true }).first().waitFor({ timeout: WAIT });
   } catch (err) {
     fail(`${what}: no veil with \`${button}\` (${err.message.split("\n")[0]})`);
   }
@@ -656,7 +665,7 @@ async function runConfig(browser, T, cfg, out) {
       }
     }
     for (const [label, url, selector] of [
-      ["writeup", seen(T, `/studies/${T.study}?tab=writeup`), ".writeup-row"],
+      ["writeup", `/studies/${T.study}?tab=writeup`, ".writeup-row"],
       ["report-image", `/runs/${T.run}/reports/${T.image}`, "main img"],
       ["report-frame", `/runs/${T.run}/reports/report.html`, "iframe.report-frame"],
       ["page", `/pages/${T.runPage}`, "article.writeup"],

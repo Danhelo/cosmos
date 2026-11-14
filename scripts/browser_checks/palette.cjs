@@ -6,7 +6,8 @@
 // selected only for a question ("Ask {agent} about this project", "Ask {agent}: “…”"), and choosing it opens the
 // side panel's Ask tab; server rows appended below the local ones without moving any row above them; ↑ and ↓
 // wrapping, Home and End, the caret staying in the input; Tab kept inside the dialog; a row chosen with the keys
-// alone; no Ask row on a page that holds its panel (a study the viewer has not seen); the review layout's palette
+// alone; a study's `Review blind` starting blind review and opening it; no Ask row on a page that holds its panel
+// (a study the viewer reviews blind); the review layout's palette
 // (Go to with the places, Do with the theme rows, Copy the link and Sign out; no Ask, no Recent, no server rows,
 // and on a stack no request at all); "Copy the link to this page" showing the toast "Copied"; no sideways scroll.
 //
@@ -27,7 +28,7 @@ const QUESTION = "why did the auditor stop?";
  * @param {{ base: string, out: string, ids: object, timings: object, problems: string[], mock?: boolean }} ctx
  */
 async function run(page, cfg, ctx) {
-  for (const check of [opens, emptyGroups, typedGroups, appended, keys, chooseByKeys, askHandOff, held, review, copyLink]) {
+  for (const check of [opens, emptyGroups, typedGroups, appended, keys, chooseByKeys, askHandOff, reviewBlind, held, review, copyLink]) {
     const t0 = Date.now();
     try {
       await check(page, cfg, ctx);
@@ -272,29 +273,54 @@ async function askHandOff(page, cfg, ctx) {
   await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `palette-ask-${cfg.name}.png`) });
 }
 
-/** A study the viewer of `page` has not seen, and a page to check it as: on the mock the study of ./studies (its
- * viewer has not answered); on a stack a fresh viewer of the project. */
-async function unseenStudy(page, ctx) {
-  if (ctx.mock) return { page, study: ctx.ids.study, close: async () => undefined };
+/** A fresh viewer of the project and the study (a new one each time on a stack: a reveal is for good); on the
+ * mock the study of ./studies on `page`. `blind` puts them in blind review: the mock's `?mock_blind=1`, on a stack
+ * the review page, which starts it. `url(path)` keeps that state on the mock. */
+async function viewerOf(page, ctx, blind) {
+  const q = (url) => (ctx.mock && blind ? `${url}${url.includes("?") ? "&" : "?"}mock_blind=1` : url);
+  if (ctx.mock) return { page, study: ctx.ids.study, url: q, close: async () => undefined };
   const viewport = page.viewportSize();
   const context = await checkContext(page.context().browser(), { viewport, colorScheme: "light", hasTouch: viewport.width < 500 });
-  const login = `palette-viewer-${viewport.width}`;
+  const login = `palette-viewer-${viewport.width}-${Date.now() % 1000000}`;
   const r = await context.request.get(`${ctx.base}/auth/dev-login?login=${login}&role=viewer&project=${encodeURIComponent(ctx.ids.project)}`);
   if (!r.ok()) throw new Error(`dev-login ${login} -> ${r.status()}`);
-  return { page: await context.newPage(), study: ctx.ids.study, close: () => context.close() };
+  const viewer = { page: await context.newPage(), study: ctx.ids.study, url: q, close: () => context.close() };
+  if (blind) await open(viewer.page, ctx, `/studies/${viewer.study}/review`, ".review-claim");
+  return viewer;
 }
 
-// A page that holds its panel (a study the viewer has not seen) offers no Ask row.
+// A study shown to a viewer who never started blind review offers `Review blind`; choosing it starts blind review
+// and opens it.
+async function reviewBlind(page, cfg, ctx) {
+  if (!ctx.ids.study) return;
+  const viewer = await viewerOf(page, ctx, false);
+  try {
+    await open(viewer.page, ctx, `/studies/${viewer.study}`, "main .claims-group-title");
+    await openByKey(viewer.page);
+    await type(viewer.page, "review blind");
+    const selected = rows(await listed(viewer.page)).find((r) => r.selected);
+    if (selected?.label !== "Review blind") throw new Error(`"review blind" selects ${selected?.label}`);
+    await viewer.page.keyboard.press("Enter");
+    await viewer.page.waitForURL((u) => u.pathname === `/studies/${viewer.study}/review`, { timeout: 10000 });
+    await viewer.page.locator(".review-claim").waitFor({ timeout: 10000 });
+    const lock = await viewer.page.locator(".review-lock-text").innerText();
+    if (/do not count as blind/.test(lock)) throw new Error("the palette's Review blind opens a review whose answers are not blind");
+  } finally {
+    await viewer.close();
+  }
+}
+
+// A page that holds its panel (a study the viewer reviews blind) offers no Ask row.
 async function held(page, cfg, ctx) {
   if (!ctx.ids.study) return;
-  const viewer = await unseenStudy(page, ctx);
+  const viewer = await viewerOf(page, ctx, true);
   try {
-    await open(viewer.page, ctx, `/studies/${viewer.study}`, "main h1");
+    await open(viewer.page, ctx, viewer.url(`/studies/${viewer.study}`), "main .study-veil");
     await openByKey(viewer.page);
     const items = await listed(viewer.page);
-    if (heads(items).includes("Ask") || rows(items).some((r) => /^Ask /.test(r.label))) throw new Error("an unseen study's palette offers Ask");
+    if (heads(items).includes("Ask") || rows(items).some((r) => /^Ask /.test(r.label))) throw new Error("a held study's palette offers Ask");
     await type(viewer.page, QUESTION);
-    if (rows(await listed(viewer.page)).some((r) => /^Ask /.test(r.label))) throw new Error("an unseen study's palette offers Ask for a question");
+    if (rows(await listed(viewer.page)).some((r) => /^Ask /.test(r.label))) throw new Error("a held study's palette offers Ask for a question");
     await viewer.page.keyboard.press("Escape");
   } finally {
     await viewer.close();
@@ -305,13 +331,13 @@ async function held(page, cfg, ctx) {
 // out; no Ask, no Recent, no server rows; on a stack the palette sends no request.
 async function review(page, cfg, ctx) {
   if (!ctx.ids.study) return;
-  const viewer = await unseenStudy(page, ctx);
+  const viewer = await viewerOf(page, ctx, true);
   const requests = [];
   const onRequest = (req) => {
     if (new URL(req.url()).pathname.startsWith("/api/")) requests.push(new URL(req.url()).pathname);
   };
   try {
-    await open(viewer.page, ctx, `/studies/${viewer.study}/review`, "main h1");
+    await open(viewer.page, ctx, viewer.url(`/studies/${viewer.study}/review`), "main h1");
     if (await viewer.page.locator("nav.app-nav, header.topbar-phone, aside.side-panel").count()) throw new Error("the review layout has the sidebar, the phone bar or the side panel");
     viewer.page.on("request", onRequest);
     await openByKey(viewer.page);

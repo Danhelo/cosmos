@@ -96,7 +96,9 @@ const PAGES = [
   "study-ledger",
   "study-transcript",
   "study-brief",
-  // the study once seen and blind review's states (spec 17 §6.3): the mock's pages only (MOCK_ONLY)
+  // the study while reviewed blind (the veil) and once closed, and blind review's states (spec 17 §6.3): the
+  // mock's pages only (MOCK_ONLY)
+  "study-blind",
   "study-seen",
   "study-review-quote",
   "study-review-frame",
@@ -127,7 +129,7 @@ const PAGES = [
   "page",
   "page-editor",
 ];
-const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer", "highlights-proposals", "highlights-not-right", "judge-audit", "judge-audit-item", "study-seen", "study-review-quote", "study-review-frame", "study-review-results", "study-review-many"]);
+const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer", "highlights-proposals", "highlights-not-right", "judge-audit", "judge-audit-item", "study-blind", "study-seen", "study-review-quote", "study-review-frame", "study-review-results", "study-review-many"]);
 for (const label of ["writeup", "report-image", "report-frame", "page", "page-editor"]) MOCK_ONLY.add(label);
 MOCK_ONLY.add("run-no-baseline");
 
@@ -159,8 +161,10 @@ const OPENED = [
     steps: [{ click: ".results-table tbody tr:nth-child(1) td:nth-of-type(1) .results-pick input" }, { click: ".results-table tbody tr:nth-child(2) td:nth-of-type(1) .results-pick input" }, { wait: ".results-pickbar .results-pickbar-actions button" }],
   },
   { from: "study-review", label: "study-review-answered", steps: [{ click: ".review-answers button:has-text(\"Can't tell\")" }, { wait: ".review-mark-done" }] },
-  // the veil's button, when there is one: on a stack the tour's admin keeps the reveal of the first configuration
+  // the veil's button, when there is one: on a stack the tour's admin starts blind review at the tour's
+  // study-review and keeps the reveal of the next configuration; on the mock the study under ?mock_blind=1
   { from: "study", label: "study-veil-open", steps: [{ eval: "document.querySelector('.study-veil button')?.click()" }, { wait: ".claim-card" }] },
+  { from: "study-blind", label: "study-blind-open", steps: [{ click: ".study-claims-main .study-veil button" }, { wait: ".claim-card" }] },
   { from: "run-results", label: "judge-audit-dialog", steps: [{ click: ".results-judge button:has-text('Audit this judge')" }, { wait: "dialog[open] .callout" }], root: "dialog[open]" },
   { from: "judge-audit", label: "judge-audit-cells", steps: [{ click: ".audit-cells > summary" }, { wait: ".audit-cells[open] li" }] },
   { from: "run-rollback", label: "run-share-dialog", steps: [{ click: "main .page-head button:has-text('Share')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
@@ -267,7 +271,8 @@ const MOCK_PAGES = [
   ["setup", "/setup?mock_setup=code", ".setup-steps .setup-step"],
   ["guide", "/guide", ".guide-step"],
   ["guide-agents", "/guide/agents", ".guide-step"],
-  ["study", "/studies/st4dy7ab", ".study-veil"],
+  ["study", "/studies/st4dy7ab", ".claim-card"],
+  ["study-blind", "/studies/st4dy7ab?mock_blind=1", ".study-veil"],
   ["study-seen", "/studies/st4dy7ab?mock_seen=1", ".claim-card"],
   ["study-timeline", "/studies/st4dy7ab?tab=search", ".study-launch"],
   ["study-review", "/studies/st4dy7ab/review?claim=7", ".review-claim"],
@@ -277,7 +282,7 @@ const MOCK_PAGES = [
   ["study-review-many", "/studies/st4dy7ab/review?mock_claims=24", ".review-claim"],
   ["study-ledger", "/studies/st4dy7ab?tab=ledger", ".study-ledger table tbody tr"],
   ["study-transcript", "/studies/st4dy7ab?tab=transcript", "[id^=msg-]"],
-  ["study-brief", "/studies/st4dy7ab?tab=brief&mock_seen=1", ".study-text"],
+  ["study-brief", "/studies/st4dy7ab?tab=brief", ".study-text"],
   ["project-empty", "/p/orbit-dev", "main .first-run, main .empty-title"],
   ["compare", "/compare", "main form.compare-pick"],
   ["search-events", "/p/ma-auto-evals/search?mode=events&op=rewrite_message", "main table tbody tr"],
@@ -291,8 +296,8 @@ const MOCK_PAGES = [
   ["home-newcomer", "/?mock_me=newcomer", "main .hero h1"],
   ["judge-audit", "/p/ma-auto-evals/review/1", ".audit-reveal tbody tr"],
   ["judge-audit-item", "/p/ma-auto-evals/review/1/6", "#audit-ask-question"],
-  // spec 16 (the viewer has seen the study: spec 17's veil is lifted by ?mock_seen=1)
-  ["writeup", "/studies/st4dy7ab?tab=writeup&mock_seen=1", ".writeup-row"],
+  // spec 16 (the study shows by default: spec 17's veil holds only under ?mock_blind=1)
+  ["writeup", "/studies/st4dy7ab?tab=writeup", ".writeup-row"],
   ["report-image", "/runs/k7q2m4xa/reports/screenshots/grid.png", "main img"],
   ["report-frame", "/runs/k7q2m4xa/reports/report.html", "iframe.report-frame"],
   ["page", "/pages/32", "article.writeup"],

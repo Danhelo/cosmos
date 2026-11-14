@@ -31,8 +31,8 @@
 // in the grid view panel (stars with a pass or a fail mark and no health mark, the parameter kept and dropped), the
 // constellation (one tab stop, arrow keys, Enter, the selected star on the way back, the row dim, the arrival once,
 // a clean star in starlight), the baseline line (regressed, no baseline, absent on a share link, one height), the
-// aside (the thread card's pick, the study door, the findings' veil and the Files tab's links before and after
-// seen), Compare runs' cell links (desktop; once per cell), the event search moving to the interventions page, a
+// aside (the thread card's pick, the study door, the findings' veil and the Files tab's links shown, while
+// reviewing blind and once closed), Compare runs' cell links (desktop; once per cell), the event search moving to the interventions page, a
 // new API token shown once (focus on its Copy, then on the name after Done) and revoked through the confirmation
 // (Escape keeps it); at 1280, Clear never alone on a row of the runs and interventions filter bars; on phones, the
 // first run's row above 420px with "Filters (n)" after the title opening a sheet without sideways scroll, on the
@@ -734,7 +734,8 @@ async function apiJson(page, ctx, url) {
 }
 
 // Home (spec 14 §2.8): the header's three titles, the newest study's card (its doors: exactly one primary, "Review
-// them blind" until the viewer has seen the study, then "See the claims", and second "Read the write-up" when the
+// them blind" while the viewer may still review the study blind (`blind` not "closed" and a claim unanswered),
+// else "See the claims", and second "Read the write-up" when the
 // study has one, else "Open the study"; the shelf column "Made by this audit" exactly when the server lists items
 // for it), the five newest runs with "All {n}", the document title; no sideways scroll.
 async function homePage(page, cfg, ctx) {
@@ -755,7 +756,8 @@ async function homePage(page, cfg, ctx) {
     const primary = doors.filter((d) => d.primary);
     if (study.audit && study.audit.status === "ready" && study.claims.total > 0) {
       if (primary.length !== 1 || doors[0] !== primary[0]) throw new Error(`the study card's doors are ${JSON.stringify(doors)}: not one primary, first`);
-      const first = study.seen ? "See the claims" : "Review them blind";
+      const blind = study.blind ?? "none";
+      const first = blind !== "closed" && study.claims.answered_by_you < study.claims.total ? "Review them blind" : "See the claims";
       const second = study.has_writeup ? "Read the write-up" : "Open the study";
       if (doors.map((d) => d.label).join() !== [first, second].join()) throw new Error(`the study card's doors read ${JSON.stringify(doors.map((d) => d.label))}, not ${first} and ${second}`);
     } else if (primary.length) {
@@ -1223,9 +1225,11 @@ async function baselineLine(page, cfg, ctx) {
 }
 
 // The run's aside (spec 18 §2.1): the newest thread card picks a thread that mentions the viewer over a newer one
-// and opens the panel's Threads tab with thread= in the URL; on a study's audit run the study door and, in
-// .run-findings, the veil with no finding while the viewer has not seen the study, and neither once seen (its
-// finding shows); on its Files tab study/claims.json has no link before seen and one after.
+// and opens the panel's Threads tab with thread= in the URL; on a study's audit run the study door while the
+// viewer may still review the study blind, and, in .run-findings, the veil with no finding only while blind review
+// is open, else the finding; on its Files tab study/claims.json has no link while veiled and one otherwise. The
+// mock goes through its three states: shown (the default), blind review open (`?mock_blind=1`) and closed
+// (`?mock_seen=1`).
 async function runAside(page, cfg, ctx) {
   await open(page, ctx, `/runs/${ctx.ids.roll}`, ".grid-table .sample-star, .grid-stacked .sample-star");
   const threads = ctx.mock ? MOCK_THREADS : await page.evaluate(async (slug) => (await (await fetch(`/api/threads?run=${slug}&status=open`)).json()).items ?? [], ctx.ids.roll);
@@ -1241,25 +1245,37 @@ async function runAside(page, cfg, ctx) {
     await page.waitForURL((url) => url.searchParams.get("thread") === key, { timeout: 10000 });
     await page.locator(":is(aside.side-panel, dialog.panel-sheet[open]) [role=tab][aria-selected=true]", { hasText: "Threads" }).waitFor({ timeout: 10000 });
   } else console.log(`shell.cjs note@${cfg.name}: the run has no open thread; its card not checked`);
-  // the study's audit run, before and after the viewer has seen the study (the mock's ?mock_seen=1)
-  const audit = ctx.mock ? { slug: MOCK_AUDIT_RUN, seen: false } : await page.evaluate(async (project) => {
+  // the study's audit run in each state of the viewer's blind review: `door` (they may still review it blind) and
+  // `veiled` (blind review open)
+  const states = ctx.mock
+    ? [
+        { name: "shown", q: "", door: true, veiled: false },
+        { name: "reviewing blind", q: "mock_blind=1", door: true, veiled: true },
+        { name: "closed", q: "mock_seen=1", door: false, veiled: false },
+      ]
+    : await page.evaluate(async (project) => {
+        const items = (await (await fetch(`/api/projects/${encodeURIComponent(project)}/studies`)).json()).items ?? [];
+        const study = items.find((s) => s.name === "mfa-fixture-audit") ?? items[0];
+        if (!study?.audit) return [];
+        const door = (study.blind ?? "none") !== "closed" && (study.claims_answered ?? 0) < (study.claim_count ?? 0);
+        return [{ name: study.blind ?? "none", q: "", door, veiled: study.seen === false }];
+      }, ctx.ids.project);
+  const slug = ctx.mock ? MOCK_AUDIT_RUN : await page.evaluate(async (project) => {
     const items = (await (await fetch(`/api/projects/${encodeURIComponent(project)}/studies`)).json()).items ?? [];
-    const study = items.find((s) => s.name === "mfa-fixture-audit") ?? items[0];
-    return study?.audit ? { slug: study.audit.slug, seen: study.seen } : null;
+    return (items.find((s) => s.name === "mfa-fixture-audit") ?? items[0])?.audit?.slug ?? null;
   }, ctx.ids.project);
-  if (!audit) return;
-  for (const seen of ctx.mock ? [false, true] : [audit.seen]) {
-    const q = ctx.mock && seen ? "?mock_seen=1" : "";
-    await open(page, ctx, `/runs/${audit.slug}${q}`, ".run-findings");
+  if (!slug) return;
+  for (const state of states) {
+    await open(page, ctx, `/runs/${slug}${state.q ? `?${state.q}` : ""}`, ".run-findings");
     await page.waitForTimeout(300);
     const aside = await page.evaluate(() => ({ door: document.querySelectorAll(".run-study-door").length, veil: document.querySelectorAll(".run-findings .study-veil").length, findings: document.querySelectorAll(".run-findings .finding").length }));
-    const want = seen ? { door: 0, veil: 0 } : { door: 1, veil: 1, findings: 0 };
-    if (aside.door !== want.door || aside.veil !== want.veil || (!seen && aside.findings) || (seen && ctx.mock && !aside.findings)) throw new Error(`the audit run's aside ${seen ? "after" : "before"} seen: ${JSON.stringify(aside)}`);
-    await open(page, ctx, `/runs/${audit.slug}?tab=files${ctx.mock && seen ? "&mock_seen=1" : ""}`, ".file-table");
+    const want = { door: state.door ? 1 : 0, veil: state.veiled ? 1 : 0 };
+    if (aside.door !== want.door || aside.veil !== want.veil || (state.veiled && aside.findings) || (!state.veiled && ctx.mock && !aside.findings)) throw new Error(`the audit run's aside, ${state.name}: ${JSON.stringify(aside)}`);
+    await open(page, ctx, `/runs/${slug}?tab=files${state.q ? `&${state.q}` : ""}`, ".file-table");
     const claims = page.locator(".file-table tbody tr", { hasText: "claims.json" }).first();
     if (await claims.count()) {
       const links = await claims.locator(".file-path a[href]").count();
-      if (seen ? !links : links) throw new Error(`the audit run's study/claims.json has ${links ? "a link" : "no link"} ${seen ? "after" : "before"} seen`);
+      if (state.veiled ? links : !links) throw new Error(`the audit run's study/claims.json has ${links ? "a link" : "no link"}, ${state.name}`);
     }
   }
 }
@@ -1442,12 +1458,12 @@ function shellMockChecks(phone) {
 
 /** The run page's checks of spec 18 that also run alone against the mock build (`--run`), at one configuration: the
  * mock has the states they read (three findings, a run with parse warnings, one without a baseline, a thread that
- * mentions the viewer, the study's audit run before and after `?mock_seen=1`). */
+ * mentions the viewer, the study's audit run shown, with `?mock_blind=1` and with `?mock_seen=1`). */
 function runMockChecks(phone) {
   return [runCrumbs, runHeader, healthAnchor, colourBy, detailsAnchors, starGrid, baselineLine, runAside, ...(phone ? [runFold, gridFits] : [compareCells])];
 }
 
-/** What the mock's data says (web/src/mock/home.ts): ma-auto-evals' newest study, not seen, with a write-up
+/** What the mock's data says (web/src/mock/home.ts): ma-auto-evals' newest study, shown and never reviewed blind, with a write-up
  * and items on its shelf; Orbit dev, a project with no run. */
 const MOCK_IDS = { project: "ma-auto-evals", roll: "k7q2m4xa", empty: "orbit-dev", inspect: "i5n3pq7t", regressed: "k7q2m4xa" };
 /** The mock's share link to the rich run and its study's audit run (web/src/mock: fixtures.ts, studies.ts). */
@@ -1464,7 +1480,7 @@ const MOCK_THREADS = [
   { target_type: "message", target_id: "101:branch-2:9", mentions_me: true, last_at: "1" },
   { target_type: "run", target_id: "k7q2m4xa", mentions_me: false, last_at: "2" },
 ];
-const MOCK_FACTS = { study: { slug: "st4dy7ab", audit: { status: "ready" }, claims: { total: 9 }, seen: false, has_writeup: true }, shelf: 5 };
+const MOCK_FACTS = { study: { slug: "st4dy7ab", audit: { status: "ready" }, claims: { total: 9, answered_by_you: 0 }, seen: true, blind: "none", has_writeup: true }, shelf: 5 };
 
 async function main(argv) {
   const arg = (key, fallback) => {

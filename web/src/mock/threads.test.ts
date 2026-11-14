@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AskConversation, AskSummary, Comment, LiveRead, MentionRow, MentionState, MentionSteps, ProjectAgent, ShellData, ThreadPage, ThreadState } from "../api";
 import { mockRequest } from "./server";
+import { resetStudyMock } from "./studies";
 import { splitBlockTarget, tick } from "./threads";
 
 describe("mock threads (spec 15 §4.1)", () => {
@@ -27,18 +28,24 @@ describe("mock threads (spec 15 §4.1)", () => {
     expect(project.total).toBeGreaterThan(2);
   });
 
-  it("holds a study's threads until the viewer has seen it", async () => {
+  it("shows a study's threads by default and holds them while the viewer reviews it blind", async () => {
+    resetStudyMock();
+    expect((await mockRequest<ThreadPage>("GET", "/api/threads?study=st4dy7ab&status=all")).items.length).toBeGreaterThan(0);
+    resetStudyMock({ blind: true });
     const study = await mockRequest<ThreadPage>("GET", "/api/threads?study=st4dy7ab");
     expect(study.items).toEqual([]);
     await expect(mockRequest("GET", "/api/comments?target_type=study&target_id=st4dy7ab")).rejects.toMatchObject({ status: 404 });
     expect((await mockRequest<{ items: Comment[] }>("GET", "/api/comments?study=st4dy7ab")).items).toEqual([]);
+    resetStudyMock();
   });
 
-  it("shows the audit run sample's threads before seen, without the study's or its claims'", async () => {
+  it("shows the audit run sample's threads while veiled, without the study's or its claims'", async () => {
+    resetStudyMock({ blind: true });
     // the study's Transcript tab: its panel is the audit run's sample, never veiled
     const sample = await mockRequest<ThreadPage>("GET", "/api/threads?sample=951&status=all");
     expect(sample.items.map((t) => [t.target_type, t.target_id])).toEqual([["message", "951:branch-0:4"]]);
     expect(sample.items[0]).toMatchObject({ status: "open", anchor: { sample: 951, branch: "branch-0", seq: 4 } });
+    resetStudyMock();
   });
 
   it("resolves and reopens with marks, and a reply reopens", async () => {
@@ -131,9 +138,11 @@ describe("mock asks (spec 15 §4.5)", () => {
     await expect(mockRequest("GET", "/api/asks/999")).rejects.toMatchObject({ status: 404 });
   });
 
-  it("refuses a study before seen, waits for the answer, moves and deletes", async () => {
+  it("refuses a study while reviewing blind, waits for the answer, moves and deletes", async () => {
     const base = { project: "ma-auto-evals", agent: "triage", context_type: "sample", context_id: "101", context_url: "/samples/101", body: "Is the score right?" };
+    resetStudyMock({ blind: true });
     await expect(mockRequest("POST", "/api/asks", { ...base, context_type: "study", context_id: "st4dy7ab", context_url: "/studies/st4dy7ab" })).rejects.toMatchObject({ status: 409 });
+    resetStudyMock();
     await expect(mockRequest("POST", "/api/asks", { ...base, context_url: "https://elsewhere.example" })).rejects.toMatchObject({ status: 422 });
     await expect(mockRequest("POST", "/api/asks", { ...base, agent: "judge-old" })).rejects.toMatchObject({ status: 422 });
     const { ask } = await mockRequest<AskConversation>("POST", "/api/asks", base);
@@ -148,6 +157,9 @@ describe("mock asks (spec 15 §4.5)", () => {
     const { ask: other } = await mockRequest<AskConversation>("POST", "/api/asks", base);
     await mockRequest("DELETE", `/api/asks/${other.id}`);
     await expect(mockRequest("GET", `/api/asks/${other.id}`)).rejects.toMatchObject({ status: 404 });
+    // a study the viewer never reviewed blind shows, so an ask about it is taken
+    const { ask: study } = await mockRequest<AskConversation>("POST", "/api/asks", { ...base, context_type: "study", context_id: "p3nd1ng0", context_url: "/studies/p3nd1ng0" });
+    await mockRequest("DELETE", `/api/asks/${study.id}`);
   });
 });
 

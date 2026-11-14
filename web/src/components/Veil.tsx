@@ -1,28 +1,34 @@
-// The veil (spec 17 §2.3): before a member has seen a study's conclusions, a place that would show them shows
-// this box instead. One press records the reveal (`POST /api/studies/{slug}/reveal`) and lifts every veil of the
-// page: the caller reloads what it shows in `onShown`. Specs 14, 16 and 18 use it with the labels spec 17 gives
-// for their place; none of them decides whether to show it (the server's `seen` does).
+// The veil (spec 17 §2.3): while a member is reviewing a study blind (`blind` "open"), a place that would show its
+// conclusions shows this box instead. One press records the reveal (`POST /api/studies/{slug}/reveal`) and lifts
+// every veil of the page: the caller reloads what it shows in `onShown`. Specs 14, 16 and 18 use it with the
+// labels spec 17 gives for their place; none of them decides whether to show it (the server's `seen` does).
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
+import { START_FAILED, blindReviewPath } from "../lib/blind";
+import { useBlindClick } from "./BlindReview";
 import { Button, Icon } from "./ui";
+
+/** The veil's line under its actions when a press failed: the reveal's, or blind review's start. */
+const SHOW_FAILED = "Couldn't show them. Try again.";
 
 export function Veil({ study, label, button, blindLink = false, onShown }: { study: string; label: string; button: string; blindLink?: boolean; onShown: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const show = async () => {
     setBusy(true);
-    setFailed(false);
+    setFailed(null);
     try {
       await api.revealStudy(study);
     } catch {
-      setFailed(true);
+      setFailed(SHOW_FAILED);
       setBusy(false);
       return;
     }
     setBusy(false);
     onShown();
   };
+  const continueBlind = useBlindClick(study, null, () => setFailed(START_FAILED));
   return (
     <div className="study-veil">
       <Icon name="lock" className="study-veil-lock" />
@@ -33,14 +39,14 @@ export function Veil({ study, label, button, blindLink = false, onShown }: { stu
             {button}
           </Button>
           {blindLink ? (
-            <Link to={`/studies/${encodeURIComponent(study)}/review`} className="study-veil-blind">
-              Review them blind first
+            <Link to={blindReviewPath(study)} className="study-veil-blind" onClick={continueBlind}>
+              Continue blind review
             </Link>
           ) : null}
         </div>
         {failed ? (
           <p role="alert" className="error-text study-veil-error">
-            Couldn't show them. Try again.
+            {failed}
           </p>
         ) : null}
         <p className="study-veil-note">Later answers are not blind.</p>

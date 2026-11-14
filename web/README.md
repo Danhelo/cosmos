@@ -6,7 +6,9 @@ React 18 + Vite + TypeScript SPA for cosmos. `npm run build` writes `dist/`, whi
 npm install
 npm run dev        # http://localhost:5173, proxies /api and /auth to http://localhost:8000 (override with COSMOS_BACKEND)
 npm run dev:mock   # same UI against in-browser fixtures (src/mock/), no backend needed; ?mock_slow=1 delays
-                   # every request 800 ms (the brand star's loading turn)
+                   # every request 800 ms (the brand star's loading turn); the mock study shows its
+                   # conclusions by default, ?mock_blind=1 opens blind review (the veil), ?mock_seen=1
+                   # closes it, ?mock_answered=all answers every claim
 npm run test       # vitest: pure helpers in src/lib/, the kit, and the style rules (src/lib/styles.test.ts)
 npm run lint       # tsc --noEmit
 npm run build

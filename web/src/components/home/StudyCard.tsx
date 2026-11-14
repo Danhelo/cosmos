@@ -1,15 +1,16 @@
 import { Link } from "react-router-dom";
 import type { HomeStudy } from "../../api";
 import { formatDate } from "../../lib/format";
-import { auditState, claimsLine, MAX_MARKS, studyDoors, studyFacts } from "../../lib/home";
+import { auditState, claimsLine, MAX_MARKS, studyDoors, studyFacts, type Door } from "../../lib/home";
 import { shelfHeading } from "../../lib/reports";
 import { ReportsShelf, useReportsShelf } from "../reports/ReportsShelf";
+import { useBlindClick } from "../BlindReview";
 import { Badge, ButtonLink, cx, IdentityChip, Panel } from "../ui";
 
 /**
  * The project's newest study on Home (docs/specs/14 §2.8): what the auditor tested in its own words, the counted
  * facts, the viewer's own answers and the doors, one of them primary. Nothing here is a conclusion: the doors
- * follow spec 17's `seen` and never decide the veil.
+ * follow spec 17's `blind` and never decide the veil; `Review them blind` starts blind review before it opens.
  */
 export function StudyCard({ study }: { study: HomeStudy }) {
   const nameId = `home-study-${study.slug}`;
@@ -88,9 +89,7 @@ export function StudyCard({ study }: { study: HomeStudy }) {
           ) : null}
           <div className="home-doors">
             {doors.map((d) => (
-              <ButtonLink key={d.label} to={d.to} variant={d.primary ? "primary" : "secondary"} size="lg">
-                {d.label}
-              </ButtonLink>
+              <StudyDoor key={d.label} door={d} slug={study.slug} />
             ))}
           </div>
         </div>
@@ -100,12 +99,22 @@ export function StudyCard({ study }: { study: HomeStudy }) {
   );
 }
 
+/** One door; a blind one starts blind review on a plain click. */
+function StudyDoor({ door, slug }: { door: Door; slug: string }) {
+  const start = useBlindClick(slug);
+  return (
+    <ButtonLink to={door.to} variant={door.primary ? "primary" : "secondary"} size="lg" onClick={door.blind ? start : undefined}>
+      {door.label}
+    </ButtonLink>
+  );
+}
+
 /** The most items the card's shelf shows before "All {n}". */
 const SHELF_LIMIT = 5;
 
 /**
- * The shelf column, "Made by this audit" (spec 16's `ReportsShelf`): what the server sends, veiled by it before
- * the viewer has seen the study. Not drawn when it has no items or fails to load; the main part then takes the
+ * The shelf column, "Made by this audit" (spec 16's `ReportsShelf`): what the server sends, veiled by it while
+ * the viewer reviews the study blind. Not drawn when it has no items or fails to load; the main part then takes the
  * full width.
  */
 function StudyShelf({ slug }: { slug: string }) {

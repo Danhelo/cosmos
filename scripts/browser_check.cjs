@@ -748,9 +748,10 @@ function pages(ids) {
   ];
 }
 
-// The L2 study (spec 12 §12.1 and §12.2, spec 17): its run's crumb leads back to it. A fresh viewer meets the
-// veil (the Claims tab, the held side panel, the audit run's result file listed but refused) and lifts it with
-// Show the verdicts: the groups by recount outcome, the first claim open, unresolved citations badged, the
+// The L2 study (spec 12 §12.1 and §12.2, spec 17): its run's crumb leads back to it. A fresh viewer sees the
+// claims grouped at once with `Review blind` in the header, starts blind review with it, then meets the veil (the
+// Claims tab, the held side panel, the audit run's result file listed but refused) and lifts it with Show the
+// verdicts: the groups by recount outcome, the first claim open, unresolved citations badged, the
 // accuracy section only when the API has data, the brief's conclusions labelled unchecked. A reviewer of its
 // own answers blind: dots for a count claim, the run frame and back, a mark filled per answer, a claim set
 // aside, the results at the end of the pass, and no request outside spec 17 §7.2. As the admin, the search
@@ -775,10 +776,17 @@ async function studyFlow(page, ids, timings, name) {
     return { context, page: p };
   };
 
-  // the veil, as a viewer who has never opened the study (a new one each time: a reveal is for good)
+  // a viewer who has never opened the study sees it shown, then starts blind review and meets the veil (a new one
+  // each time: a reveal is for good)
   const stamp = Date.now() % 1000000;
   const veil = await as(`veil-${name}-${stamp}`);
   const v = veil.page;
+  await v.goto(`${BASE}/studies/${slug}`);
+  await settle(v, ".claims-group-title");
+  if (await v.locator(".study-veil").count()) throw new Error("the study is veiled before blind review started");
+  await v.locator(".study-head").getByRole("link", { name: "Review blind", exact: true }).click();
+  await v.waitForURL(`**/studies/${slug}/review`);
+  await settle(v, ".review-claim");
   await v.goto(`${BASE}/studies/${slug}`);
   await settle(v, ".study-veil");
   if (!(await v.locator(".claim-row").count())) throw new Error("the veiled Claims tab lists no claims");
@@ -828,6 +836,8 @@ async function studyFlow(page, ids, timings, name) {
   const asked = [];
   const ALLOWED = [
     new RegExp(`^GET /api/studies/${slug}/review$`),
+    // opened directly, the page starts blind review itself
+    new RegExp(`^POST /api/studies/${slug}/blind$`),
     new RegExp(`^GET /api/studies/${slug}/review/samples/\\d+(/branches/[^/]+/(messages|events))?$`),
     new RegExp(`^POST /api/studies/${slug}/claims/\\d+/reviews$`),
     new RegExp(`^GET /api/studies/${slug}/claims$`),

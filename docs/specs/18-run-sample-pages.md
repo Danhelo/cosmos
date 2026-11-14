@@ -359,11 +359,14 @@ Sections `--s-24` apart. Section headings are `h2`, `--text-11`, 500, letter-spa
 `--fg-muted` (the board).
 
 0. **Study door** (`p.run-study-door`), only on a members' page of a study's audit run (`run.study.role ===
-   "audit"`) while the viewer has not seen the study (spec 17's `seen` on that study's row of
-   `GET /api/projects/{slug}/studies`; this page asks the veil and never decides it): one line, the study's
-   name (link to `/studies/:slug`) and the link **Review them blind** (spec 17's `/studies/:slug/review`). It
-   comes first so the auditor's reports below are never the only way in (Principle 4). Not shown on
-   experiment runs, share links, or once `seen` is true (the crumb still links the study). While the studies
+   "audit"`) while the viewer can still review the study blind (spec 17's rule, `canReviewBlind`: the
+   viewer's `blind` on that study's row of `GET /api/projects/{slug}/studies` is not `closed` and a claim is
+   unanswered; this page asks the veil and never decides it): one line, the study's name (link to
+   `/studies/:slug`) and the link **Review them blind** (spec 17's `/studies/:slug/review`; a plain click
+   starts blind review with `api.startBlind`, then opens it, and a failed start shows the toast `Couldn't
+   start blind review. Try again.` and stays). It comes first so the auditor's reports below are never the
+   only way in (Principle 4). Not shown on experiment runs, share links, once blind review is closed or once
+   every claim is answered (the crumb still links the study). While the studies
    list loads, nothing is shown (the line does not reserve space; the aside is below the fold's first
    decision on phones and beside the grid on wide screens). **Seam (17).**
 1. **Needs a look** (`section#health.needs-look`, heading `h2.needs-look-title` "Needs a look", and at the
@@ -397,9 +400,10 @@ Sections `--s-24` apart. Section headings are `h2`, `--text-11`, 500, letter-spa
    **more** / **less**). A finding with neither title nor body is shown as JSON in Details, not here. More than
    two: the link-button `+<n> more in Details` (`openPanel("details", "run-findings")`). None: the section is
    absent.
-   **On a study's audit run** (RULINGS, "Second round": the Findings block of a study's audit run page shows
-   the `Veil` until seen; **Seam (17)**): while the studies list loads, the section renders nothing (never the
-   findings first); while the viewer's `seen` on that study is false, the section keeps its heading and shows
+   **On a study's audit run** (RULINGS, "Second round" and "Sixth round": the Findings block of a study's
+   audit run page shows the `Veil` while the viewer reviews the study blind; **Seam (17)**): while the studies
+   list loads, the section renders nothing (never the findings first); by default (`seen` true) the findings
+   show; while the viewer's `seen` on that study is false (blind review open), the section keeps its heading and shows
    spec 17's `<Veil study={study slug} label="Shows the auditor's conclusions" button="Show the findings"
    blindLink onShown={reload} />` in place of the findings. `reload` loads the run and the studies list again,
    so the study door, the findings and the Files tab's links appear together. Experiment runs and share links
@@ -462,7 +466,7 @@ with these ids:
    today (`RunPage.tsx:315-339`).
 3. `run-findings` **Findings** (all of them, each `#finding-<i>`, including JSON-only ones as a `pre.code`).
    On a study's audit run it follows the aside's rule: nothing while the studies list loads, the same `Veil`
-   while the viewer has not seen the study.
+   while the viewer reviews the study blind.
 4. `run-meta` **Run**: slug (mono, copy), uploaded by, via (CLI or the CI workflow link), uploaded at (date),
    size, frameworks, layout, working tree, **Tags** (the run's `TagChip`s, removable as on the tags line; `None`
    when untagged; members only), and the manifest's provenance facts (`provenance(run.manifest)`), then
@@ -1132,7 +1136,7 @@ inbox is spec 14's.
 | Study door | `<study name>`, `Review them blind` |
 | Needs a look | `<n> sample(s)`, `<n> warning(s)`, `parse warnings`, `+<n>`, `Show fewer`, `Step through ›`, `Show them`, `Show <n> more`, `Ignored by rules: …`, `Nothing flagged`, `Checked: errors, limits, incomplete scores, parse warnings, rejected and off-seat ops.` |
 | Findings overflow | `+<n> more in Details`, `more`, `less` |
-| Findings veil (audit run, not seen; spec 17's `Veil`) | `Shows the auditor's conclusions`, `Show the findings`, and the `Veil`'s own `Review them blind first` |
+| Findings veil (audit run, reviewing blind; spec 17's `Veil`) | `Shows the auditor's conclusions`, `Show the findings`, and the `Veil`'s own `Continue blind review` |
 | Thread card | `on <anchor>`, `Open the thread · <n> replies · <time>` |
 | Details sections (run) | `Health`, `Parse warnings`, `Findings`, `Run`, `Tags`, `None`, `Show the upload manifest`, `Factors` |
 | Details sections (sample) | `Health`, `Scores`, `Sample`, `Branch <key>`, `Authors`, `Agents`, `Metrics`, `Store` |
@@ -1201,7 +1205,7 @@ Everything else on these pages is either authored (with its byline), a count, a 
 | Results tab (with Audit this judge…) | `run/ResultsTab.tsx` | unchanged, restyled; palette `Audit this judge` |
 | Interventions tab | `:293-313` | unchanged, restyled |
 | Files tab | `:254-290` | unchanged table; report, image and markdown rows open spec 16's views via `reportHref()`; a veiled file of a study's audit run is listed without a link (spec 17) |
-| Findings panel | `:341-359`, `:876` | aside › Findings (two, `#finding-<i>`); Details › Findings (all); on a study's audit run, spec 17's `Veil` until seen |
+| Findings panel | `:341-359`, `:876` | aside › Findings (two, `#finding-<i>`); Details › Findings (all); on a study's audit run, spec 17's `Veil` while the viewer reviews the study blind |
 | Run comments (also on share links with comments) | `:877` | members: side panel › Threads (spec 15) and aside › newest thread; share links: spec 15's inline `section.thread-list`, placed in the aside |
 | Keys `g s`, `g i` | `:549` | unchanged |
 | Not found page | `:926-946` | unchanged |
@@ -1353,11 +1357,12 @@ New:
 - `web/src/pages/run/BaselineLine.tsx`.
 - `web/src/pages/run/NeedsLook.tsx`: the Needs a look section (replaces `HealthPanel.tsx`).
 - `web/src/pages/run/RunAside.tsx`: study door, Needs a look, Findings (with spec 17's `Veil` on a study's
-  audit run until seen), the shelf slot, the newest thread; on share links the shelf (with `include_files`),
+  audit run while the viewer reviews blind), the shelf slot, the newest thread; on share links the shelf (with `include_files`),
   the slot for spec 15's read-only list, and the Details sections.
 - `web/src/pages/run/RunDetails.tsx`: the run's `DetailsSection`s (pure: takes the run and callbacks).
 - `web/src/lib/runAside.ts` (pure): `pickThreadCard(items: ThreadSummary[])` (the ruling's choice: newest
-  `mentions_me`, else newest open), `studyDoor(run, studies)` (shown or not, from `seen`), `findingsState(run,
+  `mentions_me`, else newest open), `studyDoor(run, studies)` (shown or not, from spec 17's `canReviewBlind` on the row's `blind`,
+  `claim_count` and `claims_answered`), `findingsState(run,
   studies)` → `"open" | "wait" | "veiled"` (`wait` while a study's audit run has no studies list yet,
   `veiled` while its row's `seen` is false, else `open`); tests in `runAside.test.ts`.
 - `web/src/pages/sample/BranchPath.tsx`: the branch path, the branch menu, fork line and branch facts;
@@ -1592,7 +1597,7 @@ phone `dialog.panel-sheet`, `button.panel-toggle`) and spec 15's (`.threads-tab`
 | `shell.cjs` runsFold | the runs list at `/p/:project/runs` (14); unchanged otherwise |
 | new: `shell.cjs` starGrid | one tab stop in the grid; ArrowRight moves focus to the next star; Enter opens it; back on the run page the star is `a.sample-star.is-selected` with keyboard focus and its mark has `.star-selected`; a row header hover sets every star outside the row to opacity ≤ 0.3; the run's stars have `.arrive-star` on first load and not after coming back (spec 19's `motion.cjs` checks the movement itself); coloured by health, a clean star's mark is not green (its computed colour is `--star-clean`) |
 | new: `shell.cjs` baselineLine | the regressed fixture shows `regressions vs` and `a.baseline-compare`; the no-baseline mock run shows `No baseline run`; a share link shows no `.baseline-line`; the line's height is the same while loading and loaded |
-| new: `shell.cjs` runAside | the mock run with a thread that mentions the viewer and a newer one that does not shows the first in `.run-thread-card`; the card opens the panel's Threads tab with `thread=` in the URL; the mock audit run shows `.run-study-door` and, in `.run-findings`, `.study-veil` with no `.finding` while the mock study is not seen, and neither door nor veil with `?mock_seen=1` (its finding shows); on its Files tab `study/claims.json` has no link before seen and one after |
+| new: `shell.cjs` runAside | the mock run with a thread that mentions the viewer and a newer one that does not shows the first in `.run-thread-card`; the card opens the panel's Threads tab with `thread=` in the URL; the mock audit run by default shows `.run-study-door` and its finding with no `.study-veil`; with `?mock_blind=1` the door and, in `.run-findings`, `.study-veil` with no `.finding`, and `study/claims.json` on its Files tab has no link; with `?mock_seen=1` (blind review closed) neither door nor veil, its finding shows and the file has a link. On a stack the check reads the row's state |
 | `browser_check.cjs` health() | runs list levels from `.star-strip[data-level]`; the run's level from the crumb row `.health-badge`; flags from `.needs-look .look-label`; the notice filter via `.run-counts .run-count` (notice); one `.sample-star[data-mark=notice]`; flagged sample from `.look-sample`; Compare from `.baseline-line a.baseline-compare` |
 | `browser_check.cjs` healthPhone | `.run-row-lead .level-star` in one column |
 | `browser_check.cjs` shared run (`:330-337`) | waits on `.grid-table .sample-star, main .sample-star`; `section#health.needs-look` present; no `.baseline-line`, no `.run-thread-card`, no `a[href*='/compare']`, no `a[href*='/settings/']`; with comments, `section.thread-list.is-readonly[aria-label=Comments] .thread-view .comment` and no `form.composer`; `.reports-shelf` only on a link with `include_files`; clicks `.sample-star` |
@@ -1652,7 +1657,8 @@ model-chat assistant message with empty `content` and a `channel_post` call; a r
 on top of spec 15's and 16's mocks (`mock/threads.ts`, `mock/reports.ts`): on one run an open thread that
 mentions the viewer, a newer open thread that does not, and a resolved one; a shared run and sample with
 comments; one finding on spec 17's mock audit run (a hunk in `web/src/mock/studies.ts`, 17-E's file, in
-`studyRunDetail`'s `findings`); and uses spec 17's mock study (`?mock_seen=1`) and its `files[].veiled` for
+`studyRunDetail`'s `findings`); and uses spec 17's mock study (shown by default, `?mock_blind=1` reviewing blind, `?mock_seen=1` closed)
+and its `files[].veiled` for
 the study door, the Findings veil and the Files tab. Spec 15 owns the thread fields, spec 16 the reports,
 spec 17 the study and the veil.
 
@@ -1700,7 +1706,7 @@ hunks also say: the Findings block and the Files tab's links of a study's audit 
   The shelf follows spec 16's reach rule; share links are never veiled (RULINGS, "The veil").
 - The veil (spec 17) is asked, never decided here: the study door reads the viewer's own `seen`, never others'
   answers or the auditor's verdicts (Principle 4). On a study's audit run, the Findings block and Details ›
-  Findings show spec 17's `Veil` until seen and render nothing while `seen` is unknown, so findings never
+  Findings show spec 17's `Veil` while the viewer reviews blind (`seen` false) and render nothing while `seen` is unknown, so findings never
   flash first (RULINGS, "Second round"); the Files tab lists a `veiled` file by name and size with no link,
   and the server answers 409 for its content (17-H). The run shelf's items and report views of an audit run
   are veiled by specs 16 and 17, server side. The audit run's own page, its file list (names only) and its
@@ -1762,8 +1768,9 @@ Only movements from spec 19's list (§2.2.5), with its tokens (`--dur-120`, `--d
 - `toolCalls.test.ts`: `callText` for a `channel_post` with a string message, with a non-string, and for
   another function; `foldArgs` with text (3 lines and the rest) and without text (all lines).
 - `runAside.test.ts`: `pickThreadCard` (a `mentions_me` thread wins over a newer one; else the newest; no open
-  thread gives none); `studyDoor` (audit run and not seen; seen; experiment run; no study row);
-  `findingsState` (experiment run `open`; audit run with no list `wait`; not seen `veiled`; seen `open`; share
+  thread gives none); `studyDoor` (audit run with blind `none` and `open` and claims unanswered; `closed`; every claim
+  answered; experiment run; no study row);
+  `findingsState` (experiment run `open`; audit run with no list `wait`; `seen` false (blind review open) `veiled`; seen `open`; share
   link `open`).
 - `outcome.test.ts`: items and order as `OutcomeStrip.tsx:136-190`; the Ops links' targets (first applied,
   first rejected); the phone fold count.
@@ -1868,8 +1875,10 @@ Each with its reason. Every open question of the first draft is settled by `rede
 16. `pending` and `running` star marks, the `n of N` count and a `running` status are built now and unused.
     Reason: the brief's "Live runs" asks for room so the live-runs thread does not redesign the marks; they
     differ from done stars by colour and the fixed smallest size, and say their state in the star's name.
-17. On a study's audit run the aside opens with the study door, and the Findings block shows spec 17's `Veil`,
-    while the viewer has not seen the study (spec 17's `seen`); the Files tab lists veiled files without links.
+17. On a study's audit run the aside opens with the study door while the viewer may still review the study
+    blind (spec 17's `blind` not `closed` and a claim unanswered; it starts blind review), and the Findings block
+    shows spec 17's `Veil` and the Files tab lists veiled files without links only while the viewer reviews the
+    study blind (`seen` false, RULINGS "Sixth round").
     Reason: Principle 4 and the ruling ("Second round"): blind review before conclusions; one veil rule,
     asked and not decided here.
 18. The newest thread card shows the newest open thread that mentions the viewer, else the newest open thread,

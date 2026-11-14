@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { resetStudyMock, STUDY, studyClaims, studyDetail } from "../../mock/studies";
 import { Brief } from "../StudyPage";
 import { ClaimCard } from "./ClaimCard";
+import { ClaimsTab } from "./Claims";
 
 const html = (el: ReactElement) => renderToStaticMarkup(createElement(MemoryRouter, null, el));
 
@@ -46,5 +47,40 @@ describe("the Brief tab", () => {
     expect(out).not.toContain("<script>");
     expect(out).not.toContain("<img");
     expect(out).toContain("&lt;script&gt;");
+  });
+});
+
+describe("the Claims tab in each state of blind review", () => {
+  const tab = (state: { blind?: boolean; seen?: boolean }) => {
+    resetStudyMock(state);
+    const study = studyDetail(STUDY, false)!;
+    const read = studyClaims(STUDY, false)!;
+    const out = html(createElement(ClaimsTab, { study, claims: read.items, seen: read.seen, share: false, accuracy: null, audits: null, onChange: () => undefined, onShown: () => undefined, onOpen: () => undefined }));
+    resetStudyMock();
+    return { out, blind: read.blind };
+  };
+
+  it("shows the groups, counted, to a member who never started and has answered nothing", () => {
+    const { out, blind } = tab({});
+    expect(blind).toBe("none");
+    expect(out).toMatch(/class="claims-group-title num">[^<]+ · \d+</);
+    expect(out).not.toContain("study-veil");
+    expect(out).not.toContain("/review?claim=");
+  });
+
+  it("shows the veil and links each unanswered claim back to blind review while it is open", () => {
+    const { out, blind } = tab({ blind: true });
+    expect(blind).toBe("open");
+    expect(out).toContain("study-veil");
+    expect(out).toContain("Show the verdicts");
+    expect(out).toContain('href="/studies/st4dy7ab/review?claim=1"');
+    expect(out).not.toContain("claims-group");
+  });
+
+  it("shows the groups again once it is closed", () => {
+    const { out, blind } = tab({ seen: true });
+    expect(blind).toBe("closed");
+    expect(out).toContain("claims-group");
+    expect(out).not.toContain("study-veil");
   });
 });

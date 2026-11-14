@@ -5,8 +5,8 @@
 // On the rich sample (101): an open thread that mentions the viewer, a resolved thread (no marks but one) and one
 // resolved, reopened by a reply and resolved again, a thread where @vera is working (a scripted mention that
 // advances one step per poll and answers after six), one answered with a trace of 6 steps and a Markdown table,
-// one failed and one stopped. On the L2 study: its own thread and a claim thread, held until the viewer has seen
-// it (spec 17's veil), and a thread on a message of its audit run's sample, which is not. Two asks of the viewer,
+// one failed and one stopped. On the L2 study: its own thread and a claim thread, held while the viewer reviews
+// it blind (spec 17's veil, `?mock_blind=1`), and a thread on a message of its audit run's sample, which is not. Two asks of the viewer,
 // one moved into the sample's thread. Agents in each activity: @vera working, @triage ready, @buzz-scout away,
 // @scribe needs an API key, @judge-old off. `/api/live` is off (503), so the web app polls.
 import {
@@ -449,10 +449,11 @@ function studyName(slug: string): string {
   return studies.find((s) => s.slug === slug)?.name ?? slug;
 }
 
-/** Spec 17's `has_seen`, as the studies mock keeps it: every claim answered, or a reveal (`?mock_seen=1`, or a
- * Show button), so one rule decides the veil in the mock. */
+/** Spec 17's `has_seen`, as the studies mock keeps it: blind review never started, every claim answered, or a
+ * reveal (`?mock_seen=1`, or a Show button), so one rule decides the veil in the mock. A study the studies mock
+ * does not keep was never reviewed blind, so it shows. */
 function seen(slug: string): boolean {
-  return studySeen(slug) ?? false;
+  return studySeen(slug) ?? true;
 }
 
 /** The study a thread is on: a study's, a claim's, or a block's of a study's document (`study:{slug}:{path}#…`). */
@@ -461,7 +462,8 @@ function studyOf(t: ThreadRef): string | null {
   return t.target_type === "study" ? t.target_id : t.target_type === "claim" ? t.target_id.split(":")[0]! : null;
 }
 
-/** Spec 15 §4.12: a study's own thread and a block's of its documents until seen; before that, a claim's until the viewer answered it. */
+/** Spec 15 §4.12: while the viewer reviews the study blind, a study's own thread and a block's of its documents, and a
+ * claim's until the viewer answered it. */
 function veiled(t: ThreadRef): boolean {
   const study = studyOf(t);
   if (!study) return false;

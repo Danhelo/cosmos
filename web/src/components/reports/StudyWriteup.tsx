@@ -1,6 +1,6 @@
 // The study's Write-up tab (docs/specs/16 §2.3, spec 17 §2.4): the auditor's write-up with its rail (the shelf in
 // list density and the selected block's thread), or, when the audit has reports but no write-up, the shelf in
-// cards density as the whole body. While `veiled` (a member who has not seen the study) it renders nothing and
+// cards density as the whole body. While `veiled` (a member reviewing the study blind) it renders nothing and
 // fetches nothing: spec 17's study page draws the veil in its place. The study page registers the side panel.
 import { ApiError, reportReader, type ReportDoc } from "../../api";
 import { useAsync, useCurrentProject, useMe, useShare } from "../../hooks";

@@ -1,6 +1,6 @@
 // The Claims tab's aside (spec 17 §2.2): what the auditor tried, the blind reviewers' accuracy and the judge
-// audits of the study's experiment runs, and the way to ask about the study. Before the member has seen the
-// study it keeps only what it tried and the judge audits.
+// audits of the study's experiment runs, and the way to ask about the study. While the member reviews the study
+// blind it keeps only what it tried and the judge audits.
 import { Link } from "react-router-dom";
 import type { ClaimAccuracy, JudgeAuditResults, StudyDetail, StudyJudgeAudit } from "../../api";
 import { ScopedLink } from "../../components/ScopedLink";

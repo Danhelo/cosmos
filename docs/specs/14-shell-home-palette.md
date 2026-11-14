@@ -32,8 +32,8 @@ One quiet frame around every page, and a first page that answers "what did my ev
 Restraint is the requirement. The sidebar has no badges except counts, no glow, no colour except the active
 marker and the pinned runs' stars. Home shows one card and one list. Every word on Home is a fixed label, a
 count, or words the auditor wrote, shown in serif under its byline. Home never shows a study's conclusions
-to a person reviewing it blind (spec 17's veil; RULINGS sixth round): it asks spec 17 whether the person has
-seen the study and never decides it.
+to a person reviewing it blind (spec 17's veil, RULINGS "Sixth round"): it asks spec 17 (`seen`, `blind`)
+and never decides it.
 
 ## 2. What you see
 
@@ -273,8 +273,8 @@ in from below with spec 19's `sheet-in` over `--dur-180` (M11).
 3. No Do group: matching actions are already in Go to.
 
 **Ask row.** Shown when the viewer is in a project with at least one enabled agent, outside the review
-layout, and not on a page whose panel registration passes `hold` (section 5.5: a study the viewer has not
-seen; agents stay out until then). Empty query: "Ask {agent} about {subject}" where subject is the page's
+layout, and not on a page whose panel registration passes `hold` (section 5.5: a study the viewer reviews
+blind; agents stay out until then). Empty query: "Ask {agent} about {subject}" where subject is the page's
 `context.label` (section 5.5; "this project" on Home and lists, the run's name, "{scenario} / {condition} /
 epoch {n}", the study's name).
 With text: "Ask {agent}: “{text}”" (real quotes). The agent is spec 15's default: "the last one the viewer
@@ -349,7 +349,7 @@ side") and "Close the panel" (`x`).
   the tab is not shown.
 - **Ask**: spec 15's `AskTab`, given the page's `context` and `targets`. Until spec 15 lands the tab is not
   shown.
-- **Held**: while the page's registration passes `hold` (spec 17: a study the viewer has not seen), the
+- **Held**: while the page's registration passes `hold` (spec 17: a study the viewer reviews blind), the
   Threads and Ask tabs both show that node in place of their content, the Threads count is hidden, and the
   palette has no Ask row for the page. Nothing of spec 15's loads.
 - **Details**: the page's `DetailsSection`s, each a `details.side-block` disclosure (`summary` title,
@@ -406,20 +406,23 @@ Main part, top to bottom:
    1.5px `--border-strong` ring, filled `--fg-2` when the viewer has answered it, 7px apart, in claim order.
    Over 24 claims the marks are not drawn. Never the auditor's verdicts or others' answers (Principle 4).
 5. **Doors** (left-aligned; on phones full width and stacked, first door first). Home keeps both doors, and
-   the card has one primary button at any time. The first door follows spec 17's `seen` (the viewer has
-   answered every claim blind, or pressed a reveal):
-   - with claims, not seen: primary "Review them blind" (to `/studies/{slug}/review`);
-   - with claims, seen: primary "See the claims" (to `/studies/{slug}?tab=claims`);
-   - then secondary "Read the write-up" (to `/studies/{slug}?tab=writeup`) when `has_writeup`, else "Open the
-     study" (to `/studies/{slug}`). Before seen, the Write-up tab shows spec 17's veil in place (the fixed
-     line "Shows the auditor's conclusions", the button "Show the write-up" and the link "Review them blind
-     first"); Home does not draw or decide it;
+   the card has one primary button at any time. The first door follows spec 17's `blind` (RULINGS, "Sixth
+   round"):
+   - with claims, `blind` `none` or `open` and a claim the viewer has not answered: primary "Review them
+     blind", which starts blind review (`api.startBlind(slug)`) and then opens `/studies/{slug}/review`; a
+     failed start stays on Home with the kit's error toast "Couldn't start blind review. Try again.";
+   - with claims, `blind` `closed` or every claim answered: primary "See the claims" (to
+     `/studies/{slug}?tab=claims`);
+   - then secondary "Read the write-up" (to `/studies/{slug}?tab=writeup`, the write-up shown) when
+     `has_writeup`, else "Open the study" (to `/studies/{slug}`). While the viewer reviews blind, the Write-up
+     tab shows spec 17's veil in place (the fixed line "Shows the auditor's conclusions", the button "Show the
+     write-up" and the link "Continue blind review"); Home does not draw or decide it;
    - no audit run yet, or one still uploading, queued or parsing: one door, secondary "Open the study";
    - audit run failed: one door, secondary "Open the audit run" (to `/runs/{audit slug}`).
 
 Shelf: spec 16's `ReportsShelf` from `api.studyReports(slug)`, written as `<ReportsShelf items={…}
 total={…} density="cards" heading="Made by this audit" limit={5} allHref={`/studies/${slug}?tab=writeup`}
-/>`. Spec 16 decides what each card shows; before the viewer has seen the study the server's items carry
+/>`. Spec 16 decides what each card shows; while the viewer reviews the study blind the server's items carry
 kind, title and author only and figure thumbnails are a fixed glyph (spec 16, the veil). 14-G adds the shelf
 once 16-F has landed; it is not rendered when it has no items or fails to load (the main part then takes the
 full width).
@@ -728,7 +731,8 @@ without saving.
   | `more` | how many more such variants there are |
   | `claims` | `{total, answered_by_you}`: the study's claims, and those the caller has a `claim_reviews` row for |
   | `marks` | `[bool]` in claim `idx` order: answered by the caller |
-  | `seen` | spec 17's `studies.has_seen(db, user_id, study)`: the caller has answered every claim blind or pressed a reveal. 14-A writes the line as "every claim answered by the caller" (false with no claims); 17-A replaces that one line with the call |
+  | `seen` | spec 17's `studies.has_seen(db, user_id, study)`: the conclusions show to the caller (no blind review open, RULINGS "Sixth round"; `blind` beside it). 14-A writes the line as "every claim answered by the caller" (false with no claims); 17-A replaces that one line with the call |
+  | `blind` | spec 17's blind review of the caller: `none` (never started), `open` (started, not seen), `closed` (started and seen) |
   | `has_writeup` | `reports.service.has_writeup` (spec 16); 14-A writes `False`, 16-D replaces that one line |
   | `new` | `created_at > since` |
 
@@ -995,7 +999,7 @@ export function readPanelParams(search: string): { tab?: PanelTab; keep: Record<
   threads and to jump to them (today's `CommentPanel` props of the same names, `CommentPanel.tsx:117-150`).
 - `hold`: when set, the node shown in place of the Threads and Ask content; the Threads count is hidden,
   spec 15's tabs do not mount (so nothing of theirs loads), and the palette has no Ask row for the page
-  (spec 17's `Veil` on a study the viewer has not seen; spec 16's report view of a veiled document).
+  (spec 17's `Veil` on a study the viewer reviews blind; spec 16's report view of a veiled document).
 - `defaultOpen`: overrides the kind's default above 1100px (spec 17's study page passes `false`); the stored
   choice per kind still wins.
 
@@ -1098,8 +1102,9 @@ they hold; Ownership B adds them and `pages/projects.css`, `pages/studies.css`.
 ### 6.4 Mock, smoke test, SPEC.md
 
 - Mock (`web/src/mock/`): `home.ts` with a project that has a study (ended, 9 claims, 3 answered by the mock
-  viewer, not seen, 2 rationales, a rejected launch) and one that has none; a study whose audit is not
-  uploaded; a second project whose newest study is seen (all claims answered); `server.ts` routes `/home`,
+  viewer, shown with blind review never started, 2 rationales, a rejected launch; `?mock_blind=1` opens blind
+  review, `?mock_seen=1` closes it) and one that has none; a study whose audit is not uploaded; a second
+  project whose newest study is reviewed (all claims answered blind, `blind` `closed`); `server.ts` routes `/home`,
   `/shell` (three agents with `activity`, seven pinned), `/find` (each group), `POST /visit` (204) and the
   four new study list fields, in its own appended block. Delays as the mock's other routes, so loading states
   show.
@@ -1213,8 +1218,9 @@ Web (vitest):
   `/studies/`; `scopeKey` and `noteStudyProject`; the sticky project on `/inbox` and none on `/admin`;
   `runsPath`; `RUNS_KEYS` redirect test; settings nav "Agents" links to `/agents`.
 - `lib/home.test.ts`: the run note (every status word, `stalled`, worst level only, rejected ops plural, an
-  unknown status word passed through); the claims line copy; the doors for not seen ("Review them blind"
-  primary), seen ("See the claims" primary), no claims, no write-up, no audit and a failed audit, with exactly
+  unknown status word passed through); the claims line copy; the doors for `blind` `none` and `open`
+  ("Review them blind" primary, starting blind review), `closed` or every claim answered ("See the claims"
+  primary), no claims, no write-up, no audit and a failed audit, with exactly
   one primary door in each; the header rule (first visit, nothing new, something new); the audit
   state words; facts left out when null.
 - `keys.test.ts`: `g h`; `createKeyReader` still ignores modified keys.
@@ -1335,8 +1341,9 @@ Seams:
 13. "Calls by the auditor" is the ledger's `l2_by_model.*.calls` (the number the board shows); the end time
     is the audit run's manifest `finished_at`.
 14. Home keeps both doors, with one primary button on the card at any time. "Review them blind" is the
-    primary door until the viewer has seen the study (spec 17's rule), then "See the claims" is; "Read the
-    write-up" is always second and lands on spec 17's veil before seen. Home shows only the viewer's own answers and the auditor's ledger words; no live mark for an
+    primary door while the viewer may still review the study blind (RULINGS, "Sixth round"), then "See the
+    claims" is; "Read the write-up" is always second and opens the write-up, shown (spec 17's veil only while
+    the viewer reviews blind). Home shows only the viewer's own answers and the auditor's ledger words; no live mark for an
     audit cosmos cannot see running.
 15. At or under 1100px the panel never opens by itself, so a tablet never opens covered.
 16. `Command.tsx` keeps its name; the new component is `Palette`.
