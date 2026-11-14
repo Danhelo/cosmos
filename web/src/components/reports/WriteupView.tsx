@@ -10,11 +10,13 @@ import { useShare } from "../../hooks";
 import { timeAgo } from "../../lib/format";
 import { usePaletteActions, type PaletteAction } from "../../lib/palette";
 import { checksLine } from "../../lib/reports";
+import type { OutlineEntry } from "../../lib/outline";
 import { blockNotes, docBase, hasMargin, hashBlock, shownBlocks, stepBlock, withoutChecks } from "../../lib/writeup";
 import { copyFailed, copyText } from "../CopyButton";
 import { useShortcuts } from "../Shortcuts";
 import { openThread } from "../threads/store";
 import { Avatar, Badge, Callout, cx, Icon, useToast } from "../ui";
+import { DocOutline } from "./DocOutline";
 import { MarginNotes } from "./MarginNotes";
 import { ReportBlock, type BlockContext } from "./ReportBlock";
 
@@ -22,6 +24,17 @@ import { ReportBlock, type BlockContext } from "./ReportBlock";
 const MAX_BLOCKS = 5000;
 
 // ------------------------------------------------------------------ the selected block
+
+/** The one landing of a row (`#b-` arrival, `j` and `k`, the outline): its top a third of the way down, with an
+ * instant scroll; `ifHidden` only when it is off screen; `focus` without scrolling again. */
+export function landRow(id: string, { focus = false, ifHidden = false }: { focus?: boolean; ifHidden?: boolean } = {}): void {
+  const row = document.getElementById(`b-${id}`);
+  if (!row) return;
+  if (focus) row.focus({ preventScroll: true });
+  const box = row.getBoundingClientRect();
+  if (ifHidden && box.top >= 0 && box.bottom <= window.innerHeight) return;
+  window.scrollTo({ top: Math.max(0, box.top + window.scrollY - window.innerHeight / 3) });
+}
 
 export interface BlockSelection {
   selected: string | null;
@@ -241,10 +254,12 @@ export interface WriteupViewProps {
   blocks?: Block[];
   /** Hides the byline row (the image view has its own). */
   bare?: boolean;
+  /** The document's outline, drawn as a fold at the top where the rail does not hold it. */
+  outline?: OutlineEntry[];
   className?: string;
 }
 
-export function WriteupView({ doc, selection, canComment, onCommentAway, railShowing, page, blocks: given, bare = false, className }: WriteupViewProps) {
+export function WriteupView({ doc, selection, canComment, onCommentAway, railShowing, page, blocks: given, bare = false, outline, className }: WriteupViewProps) {
   // while runs of the study still parse, no margin note compares the text with the logs
   const blocks = useMemo(() => {
     const shown = given ?? shownBlocks(doc);
@@ -271,11 +286,7 @@ export function WriteupView({ doc, selection, canComment, onCommentAway, railSho
   // `#b-{anchor}` on arrival (or a link to another block of this page): that block, a third of the way down
   const fromAddress = selection.fromAddress;
   useLayoutEffect(() => {
-    if (!fromAddress) return;
-    const row = document.getElementById(`b-${fromAddress}`);
-    if (!row) return;
-    const top = row.getBoundingClientRect().top + window.scrollY - window.innerHeight / 3;
-    window.scrollTo({ top: Math.max(0, top) });
+    if (fromAddress) landRow(fromAddress);
   }, [fromAddress, ids]);
 
   const move = (delta: 1 | -1) => {
@@ -284,12 +295,7 @@ export function WriteupView({ doc, selection, canComment, onCommentAway, railSho
     const next = stepBlock(ids, selected, delta);
     if (!next) return;
     select(next);
-    const row = document.getElementById(`b-${next}`);
-    row?.focus({ preventScroll: true });
-    if (row) {
-      const box = row.getBoundingClientRect();
-      if (box.top < 0 || box.bottom > window.innerHeight) window.scrollTo({ top: Math.max(0, box.top + window.scrollY - window.innerHeight / 3) });
-    }
+    landRow(next, { focus: true, ifHidden: true });
   };
   useShortcuts({
     "message.next": () => move(1),
@@ -336,6 +342,7 @@ export function WriteupView({ doc, selection, canComment, onCommentAway, railSho
           ))}
         </p>
       ) : null}
+      {outline?.length && !bare ? <DocOutline entries={outline} rows={ids} fold /> : null}
       {doc.total_blocks > doc.blocks.length && doc.blocks.length >= MAX_BLOCKS ? (
         <Callout tone="notice" className="writeup-cut">
           First {MAX_BLOCKS.toLocaleString("en-US")} of {doc.total_blocks.toLocaleString("en-US")} blocks shown

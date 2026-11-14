@@ -582,6 +582,95 @@
     white-space: nowrap;
   }
 
+  /* ------------------------------------------------------------------ the outline: first in the rail, or a fold */
+
+  /* the headings in sans, quiet; the section being read is marked by a bar, never a ring, and never moves */
+  .doc-outline {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-8);
+  }
+  .doc-outline-heading {
+    margin: 0;
+    font-size: var(--text-11);
+    line-height: var(--lh-11);
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+  }
+  .doc-outline ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .doc-outline li {
+    margin: 0;
+  }
+  .doc-outline a {
+    position: relative;
+    display: block;
+    padding: var(--s-4) 0 var(--s-4) var(--s-12);
+    font-size: var(--text-13);
+    line-height: var(--lh-13);
+    color: var(--fg-2);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .doc-outline a > span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+  .doc-outline a[data-depth="1"] {
+    padding-left: calc(var(--s-12) * 2);
+  }
+  .doc-outline a:hover {
+    color: var(--fg);
+    text-decoration: none;
+  }
+  .doc-outline a[aria-current="location"] {
+    color: var(--fg);
+  }
+  .doc-outline a[aria-current="location"]::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: var(--s-4);
+    bottom: var(--s-4);
+    width: 2px;
+    border-radius: var(--r-full);
+    background: var(--accent);
+  }
+  .doc-outline-fold > summary {
+    display: flex;
+    align-items: center;
+    gap: var(--s-4);
+    font-size: var(--text-13);
+    line-height: var(--lh-13);
+    color: var(--fg-2);
+    cursor: pointer;
+  }
+  .doc-outline-fold > summary > .disclosure-icon {
+    margin-right: 0;
+  }
+  .doc-outline-count {
+    color: var(--fg-muted);
+  }
+  .doc-outline-fold > .doc-outline {
+    margin-top: var(--s-8);
+  }
+  @media (hover: none) {
+    .doc-outline a,
+    .doc-outline-fold > summary {
+      display: flex;
+      align-items: center;
+      min-height: var(--h-touch-sm);
+    }
+  }
+
   /* ------------------------------------------------------------------ the study's Write-up tab */
 
   /* the reports rail: 340 by default, which leaves the article its block and margin side by side at 1280; the
@@ -600,15 +689,12 @@
     flex-direction: column;
     gap: var(--s-24);
   }
+  /* the tab's layout starts its columns at the top; the rail still runs the height of the text (reports.css) */
   .writeup-rail.report-rail {
     flex: 0 0 var(--reports-w);
     max-width: none;
-    padding-left: var(--s-20);
-    padding-right: 0;
-    position: sticky;
-    top: calc(var(--topbar-h) + var(--s-16));
-    padding-top: 0;
-    padding-bottom: 0;
+    align-self: stretch;
+    padding: 0 0 0 var(--s-20);
   }
   .writeup-loading {
     display: flex;
@@ -755,9 +841,7 @@
     .writeup-rail.report-rail {
       flex: none;
       max-width: none;
-      padding-left: 0;
-      position: static;
-      padding-top: var(--s-24);
+      padding: var(--s-24) 0 0;
     }
     .page-editor {
       flex-direction: column;

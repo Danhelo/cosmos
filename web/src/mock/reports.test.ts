@@ -57,6 +57,7 @@ describe("mock reports (spec 16)", () => {
     expect(figure.study?.url).toMatch(new RegExp(`^/studies/${STUDY}\\?tab=writeup#b-figure-`));
     const run = await mockRequest<ReportShelf>("GET", "/api/runs/k7q2m4xa/reports");
     expect(run.items.map((i) => [i.kind, i.title, i.label, i.url])).toEqual([
+      ["markdown", "Notes on release_pressure", "uploaded · text", "/runs/k7q2m4xa/reports/notes.md"],
       ["image", "grid.png", "uploaded · image", "/runs/k7q2m4xa/reports/screenshots/grid.png"],
       ["html", "report.html", "uploaded · page", "/runs/k7q2m4xa/reports/report.html"],
       ["page", "Rejected ops in release_pressure", "danhelo · page", "/pages/32"],

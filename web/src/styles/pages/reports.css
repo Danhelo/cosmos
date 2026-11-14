@@ -26,9 +26,21 @@
     max-width: none;
     border-left: 1px solid var(--border);
     padding: var(--s-24) var(--s-20) var(--s-20);
+  }
+  /* the rail is the column: its edge and its handle run the height of the text. Its body holds still beside the
+     text and scrolls within itself, so the outline stays in view; the 4px all round is room for focus rings
+     inside that scroll */
+  .report-rail-body {
     display: flex;
     flex-direction: column;
     gap: var(--s-24);
+    position: sticky;
+    top: calc(var(--topbar-h) + var(--s-16));
+    max-height: calc(100dvh - var(--topbar-h) - var(--s-32));
+    margin: calc(-1 * var(--s-4));
+    padding: var(--s-4);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   /* reading mode (components/ReadingMode.tsx): the rail leaves and the view is one centred column, the reading
      width plus its gutters; an HTML report keeps the whole width */
@@ -309,6 +321,11 @@
       max-width: none;
       border-left: 0;
       border-top: 1px solid var(--border);
+    }
+    .report-rail-body {
+      position: static;
+      max-height: none;
+      overflow: visible;
     }
   }
   @media (max-width: 720px) {
