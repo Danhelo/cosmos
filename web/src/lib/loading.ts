@@ -22,7 +22,7 @@ export type RouteLoads = {
   /** A placeholder starts showing; the returned function ends it. Counts only while a route window is open. */
   begin(): () => void;
   loading(): boolean;
-  /** No route window is open and no placeholder shows: the page's first content is in (lib/scrollMemory.ts). */
+  /** No route window is open and no placeholder shows, counted or not: the page's content is in (lib/scrollMemory.ts). */
   idle(): boolean;
   subscribe(listener: () => void): () => void;
 };
@@ -33,6 +33,8 @@ export function createRouteLoads(clock: RouteLoadsClock): RouteLoads {
   // The route window: open from a navigation until the first frame that ends with no load counted.
   let windowOpen = false;
   let count = 0;
+  // Every placeholder showing, counted or not: the page is idle only with none (lib/scrollMemory.ts).
+  let showing = 0;
   // When the counted loads started; kept until a frame ends with none, so a gate's placeholder handing over
   // to the page's in the same frame stays one load.
   let since: number | undefined;
@@ -91,20 +93,25 @@ export function createRouteLoads(clock: RouteLoadsClock): RouteLoads {
       atFrameEnd();
     },
     begin() {
-      if (!windowOpen) return () => {};
-      count += 1;
-      if (since === undefined) since = clock.now();
-      update();
+      showing += 1;
+      const counted = windowOpen;
+      if (counted) {
+        count += 1;
+        if (since === undefined) since = clock.now();
+        update();
+      }
       let ended = false;
       return () => {
         if (ended) return;
         ended = true;
+        showing -= 1;
+        if (!counted) return;
         count -= 1;
         if (count === 0) atFrameEnd();
       };
     },
     loading: () => on,
-    idle: () => !windowOpen && count === 0,
+    idle: () => !windowOpen && showing === 0,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

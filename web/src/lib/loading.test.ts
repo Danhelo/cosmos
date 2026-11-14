@@ -167,7 +167,7 @@ describe("route loads", () => {
   });
 
   it("is idle once a frame ends with no placeholder, and not while one shows", () => {
-    const { loads, frame } = fake();
+    const { loads, frame, changes } = fake();
     expect(loads.idle()).toBe(true);
     loads.navigate("/runs/a");
     expect(loads.idle()).toBe(false);
@@ -181,5 +181,12 @@ describe("route loads", () => {
     loads.navigate("/runs/b");
     frame();
     expect(loads.idle()).toBe(true);
+    // a placeholder after the window closed does not turn the star, but the page is not idle while it shows
+    const late = loads.begin();
+    expect(loads.idle()).toBe(false);
+    late();
+    late();
+    expect(loads.idle()).toBe(true);
+    expect(changes).toEqual([]);
   });
 });

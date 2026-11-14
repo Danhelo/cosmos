@@ -222,7 +222,8 @@ export function ScrollMemory(): null {
   }, [m]);
 
   useLayoutEffect(() => {
-    m.restore?.cancel();
+    // a replace (a tab or a filter put in the address) is the same page: a restore under way goes on
+    if (type !== "REPLACE") m.restore?.cancel();
     const key = entryKey(location);
     m.firstKey ??= location.key;
     if (location.key !== m.firstKey) m.moved = true;
