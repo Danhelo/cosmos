@@ -331,6 +331,43 @@ def test_a_heartbeat_asks_again_of_every_study(
     assert access is not None and access.seen == {other.id}
 
 
+def test_an_ask_held_from_its_asker_is_not_heard(
+    db: Session, settings: Settings, make_user: Callable[..., User]
+):
+    """An ask about a study its asker reviews blind (spec 15 §4.12): its scope stays open, and nothing of its
+    stream is sent until they have seen the study."""
+    vera = make_user("vera", "viewer")
+    otto = make_user("otto", "uploader")
+    study = add_study(db, "drift")
+    add_audit(db, study, claims=2)
+    agent = Agent(project_id=1, handle="helper", display_name="Helper", owner_id=otto.id, runner="bridge")
+    db.add(agent)
+    db.flush()
+    ask = Ask(
+        project_id=1,
+        user_id=vera.id,
+        agent_id=agent.id,
+        context_type="study",
+        context_id=study.slug,
+        context_url=f"/studies/{study.slug}",
+    )
+    db.add(ask)
+    db.commit()
+    moved = head(kind="ask", key=str(ask.id), ask_id=ask.id, private_user_id=vera.id)
+
+    def access() -> Access:
+        return live_stream.access_for(db, load_caller(db, settings, vera), [("ask", str(ask.id))])
+
+    assert access().asks == {ask.id} and live_stream.reaches(moved, access())
+    begin_blind(db, vera.id, study.id)
+    held = access()
+    assert held.asks == frozenset() and held.projects == {1}
+    assert not live_stream.reaches(moved, held)
+    db.add(StudyReveal(study_id=study.id, user_id=vera.id, via="chose"))
+    db.commit()
+    assert live_stream.reaches(moved, access())
+
+
 def test_seen_studies_answers_as_has_seen_does(db: Session, new_client: Callable[..., TestClient]):
     """Every case of `has_seen`: revealed, every claim answered, some answered, none; claimless with a ready
     audit run, with one whose claims were not read, with only an older one that was, with none, with a deleted

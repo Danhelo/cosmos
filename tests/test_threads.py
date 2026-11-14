@@ -19,7 +19,7 @@ from sqlalchemy import Engine, select, text, update
 from sqlalchemy.orm import Session
 from test_home import add_audit, add_run, add_study
 
-from cosmos import threads
+from cosmos import mail, notifications, threads
 from cosmos.agents.inbox import _anchor
 from cosmos.api.app import create_app
 from cosmos.api.comments import thread_label, thread_url
@@ -125,7 +125,7 @@ def fresh(world: World) -> Iterator[None]:
         conn.execute(
             text(
                 "TRUNCATE comments, thread_states, thread_marks, live_streams, live_events, notifications, "
-                "study_reveals, claim_reviews, share_links, pages RESTART IDENTITY CASCADE"
+                "study_blinds, study_reveals, claim_reviews, share_links, pages RESTART IDENTITY CASCADE"
             )
         )
 
@@ -606,6 +606,48 @@ def test_a_reply_in_a_veiled_thread_carries_no_excerpt(world: World):
     post(world.uli, "claim", f"{st}:2", "a reply")
     (reply,) = [n for n in notes(world, "otto") if n.kind == "reply"]
     assert "excerpt" not in reply.payload and reply.payload["where"] == "claim 2 of drift"
+
+
+def test_a_notification_loses_its_text_while_its_reader_reviews_the_study_blind(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    """Blind review can start after a notification was written with its text (RULINGS sixth round): until the
+    member has seen the study the server sends it as one written veiled, on the web and by email."""
+    st = world.study
+    sent: list = []
+    monkeypatch.setattr(mail, "send", lambda settings, mails: sent.extend(mails))
+    mailing = world.settings.model_copy(
+        update={"smtp_url": "smtps://cosmos:hunter2@mail.example.org", "mail_from": "cosmos@example.org"}
+    )
+    world.vera.put("/api/notifications/prefs", json={"email": "vera@example.org"})
+    post(world.vera, "claim", f"{st}:1", "my view")  # vera never started blind review: she reads and writes
+    post(world.uli, "study", st, "@vera claim 2 does not hold")
+    post(world.uli, "claim", f"{st}:1", "it is refuted")
+    post(world.uli, "run", world.run, "@vera and the run?")
+
+    def texts() -> dict[str, str | None]:
+        items = world.vera.get("/api/notifications").json()["items"]
+        return {n["payload"]["where"]: n["payload"].get("body") or n["payload"].get("excerpt") for n in items}
+
+    shown = {
+        "study drift": "@vera claim 2 does not hold",
+        "claim 1 of drift": "it is refuted",
+        "run release": "@vera and the run?",
+    }
+    assert texts() == shown
+    start_blind(world.vera, st)
+    assert texts() == {**shown, "study drift": None, "claim 1 of drift": None}
+    with Session(world.engine) as db:
+        assert notifications.send_due_mail(db, mailing) == 1
+    (message,) = sent
+    body = message.get_content()
+    assert "@uli mentioned you on study drift" in body and "> @vera and the run?" in body
+    assert "claim 2 does not hold" not in body
+    answer(world.vera, st, 1)  # claim 1's thread shows again, the study's own stays veiled
+    assert texts() == {**shown, "study drift": None}
+    reveal(world.vera, st)
+    assert texts() == shown
+    world.vera.put("/api/notifications/prefs", json={"email": ""})
 
 
 # --- the live streams -------------------------------------------------------------------------

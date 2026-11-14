@@ -66,7 +66,7 @@ from cosmos.models import (
     Study,
     User,
 )
-from cosmos.projects import is_site_admin, project_roles, project_settings
+from cosmos.projects import Caller, is_site_admin, load_caller, project_roles, project_settings
 
 log = logging.getLogger(__name__)
 
@@ -180,12 +180,18 @@ def can_open(db: Session, settings: Settings, user: User, project_id: int) -> bo
     return not user.disabled and project_id in project_roles(db, settings, user)
 
 
-def notification_json(row: Notification, project: str | None) -> dict[str, Any]:
+TEXT_KEYS = ("body", "excerpt")
+"""The payload keys that quote a comment: left out of a notification whose thread is veiled for its reader."""
+
+
+def notification_json(row: Notification, project: str | None, *, held: bool = False) -> dict[str, Any]:
+    """`Notification`; with `held` (`held_text`), without its comment's text, as one written veiled."""
+    payload = {k: v for k, v in row.payload.items() if k not in TEXT_KEYS} if held else row.payload
     return {
         "id": row.id,
         "kind": row.kind,
         "project": project,
-        "payload": row.payload,
+        "payload": payload,
         "url": row.url,
         "created_at": row.created_at,
         "read_at": row.read_at,
@@ -279,6 +285,45 @@ def veiled_for(db: Session, user_id: int, comment: Comment) -> bool:
         return False
     study = db.get(Study, comment.study_id)
     return threads.veiled(db, user_id, comment.target_type, comment.target_id, study)
+
+
+def held_text(db: Session, caller: Caller, rows: Iterable[Notification]) -> set[int]:
+    """The ids of those of `rows` (the caller's own) whose comment the caller may not read now (spec 15
+    §4.12): it sits in a thread veiled for them, or in an ask held from them (`cosmos.asks.veiled`). They are
+    sent without their text whatever was stored: a notification keeps the text it was written with, and blind
+    review of a study can start after that."""
+    from cosmos import asks
+
+    about = {
+        row.id: row.payload["comment_id"]
+        for row in rows
+        if row.kind in ("mention", "reply")
+        and isinstance(row.payload, dict)
+        and isinstance(row.payload.get("comment_id"), int)
+        and any(key in row.payload for key in TEXT_KEYS)
+    }
+    if not about:
+        return set()
+    comments = db.execute(
+        select(Comment.id, Comment.target_type, Comment.target_id, Comment.study_id, Comment.ask_id).where(
+            Comment.id.in_(set(about.values())),
+            (Comment.study_id.is_not(None)) | (Comment.target_type == "ask"),
+        )
+    ).all()
+    veil = threads.Veil(db, threads.viewer_id(caller))
+    hidden: set[int] = set()
+    held_asks: dict[int, bool] = {}
+    for comment_id, target_type, target_id, study_id, ask_id in comments:
+        if target_type != "ask":
+            if veil.hides(target_type, target_id, study_id):
+                hidden.add(comment_id)
+            continue
+        if ask_id is not None and ask_id not in held_asks:
+            ask = db.get(Ask, ask_id)
+            held_asks[ask_id] = ask is not None and asks.veiled(db, caller, ask, veil)
+        if ask_id is not None and held_asks[ask_id]:
+            hidden.add(comment_id)
+    return {row_id for row_id, comment_id in about.items() if comment_id in hidden}
 
 
 def comment_payload(db: Session, comment: Comment, run: Run | None) -> tuple[dict[str, Any], str]:
@@ -632,11 +677,14 @@ def _describe(row: Notification) -> str:
     return row.kind
 
 
-def _email_body(settings: Settings, rows: list[Notification], intro: str) -> str:
+def _email_body(
+    settings: Settings, rows: list[Notification], intro: str, held: Iterable[int] = frozenset()
+) -> str:
+    """The email's text; a mention in `held` (`held_text`) is named without its comment's text."""
     lines = [intro, ""]
     for row in rows:
         lines.append(f"- {text_line(row)}")
-        if row.kind == "mention" and (row.payload or {}).get("body"):
+        if row.kind == "mention" and (row.payload or {}).get("body") and row.id not in held:
             lines.extend(
                 f"    > {line}" if line else "    >" for line in str(row.payload["body"]).splitlines()
             )
@@ -710,9 +758,10 @@ def _mail_user(db: Session, settings: Settings, user_id: int, now: datetime, cut
     held = held_projects(db, settings, user, {r.project_id for r in mentions + digest})
     opened = set(project_roles(db, settings, user)) - held
     mentions, digest = _due(db, user_id, prefs, opened, now, cutoff, lock=True)
+    quiet = held_text(db, load_caller(db, settings, user), mentions + digest)
     sent = 0
     for batch, is_digest in ((mentions, False), (digest, True)):
-        if batch and _mail(settings, user, batch, is_digest):
+        if batch and _mail(settings, user, batch, is_digest, quiet):
             for row in batch:
                 row.emailed_at = now
             sent += 1
@@ -771,7 +820,9 @@ def held_projects(db: Session, settings: Settings, user: User, project_ids: Iter
     return repo
 
 
-def _mail(settings: Settings, user: User, rows: list[Notification], digest: bool) -> bool:
+def _mail(
+    settings: Settings, user: User, rows: list[Notification], digest: bool, held: Iterable[int] = frozenset()
+) -> bool:
     intro = (
         f"Hello {user.login}, here is what happened on cosmos since yesterday's digest:"
         if digest
@@ -779,7 +830,7 @@ def _mail(settings: Settings, user: User, rows: list[Notification], digest: bool
     )
     try:
         message = mail.message(
-            settings, user.email or "", _subject(rows, digest), _email_body(settings, rows, intro)
+            settings, user.email or "", _subject(rows, digest), _email_body(settings, rows, intro, held)
         )
     except Exception:  # one notification's text must not stop the rest of the user's mail
         log.exception("a notification email to user %s could not be written", user.login)

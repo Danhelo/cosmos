@@ -1,7 +1,8 @@
 """Asks (spec 15 §4.5): a person's private conversation with one agent about one place.
 
 Every path but the list is its asker's alone: 404 for anyone else, project and site admins included. An ask
-about a study the asker has not seen is 409 with `reason: "veiled"`. The rules are `cosmos.asks`.
+about a study the asker has not seen is 409 with `reason: "veiled"`, to start and, once blind review of the
+study began after it, to read, to follow up and to move. The rules are `cosmos.asks`.
 """
 
 from __future__ import annotations
@@ -78,9 +79,13 @@ def create_ask(body: AskCreate, caller: CallerDep, db: DbSession, settings: Sett
 
 
 @router.get("/api/asks/{ask_id}")
-def get_ask(ask_id: int, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
-    """The ask and its comments, with their mention states and an answer's `turn`."""
-    return asks.conversation_json(db, settings, caller, asks.own(db, caller, ask_id))
+def get_ask(ask_id: int, caller: CallerDep, db: DbSession, settings: SettingsDep) -> object:
+    """The ask and its comments, with their mention states and an answer's `turn`; 409 while it is held from
+    its asker (they review its study blind)."""
+    try:
+        return asks.conversation_json(db, settings, caller, asks.shown(db, caller, ask_id))
+    except asks.Veiled as exc:
+        return _veiled(exc)
 
 
 @router.post("/api/asks/{ask_id}/messages", status_code=201)
@@ -95,9 +100,12 @@ def ask_more(
 
 
 @router.post("/api/asks/{ask_id}/move")
-def move_ask(ask_id: int, body: AskMove, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
+def move_ask(ask_id: int, body: AskMove, caller: CallerDep, db: DbSession, settings: SettingsDep) -> object:
     """Publish the ask in a thread of its project: `{thread: {target_type, target_id, url}}`."""
-    return asks.move(db, settings, caller, ask_id, body.target_type, body.target_id)
+    try:
+        return asks.move(db, settings, caller, ask_id, body.target_type, body.target_id)
+    except asks.Veiled as exc:
+        return _veiled(exc)
 
 
 @router.delete("/api/asks/{ask_id}", status_code=204)
