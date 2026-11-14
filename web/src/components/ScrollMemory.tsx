@@ -149,8 +149,8 @@ function giveFocus(f: FocusLocator | null) {
  * Pick up where you left off (lib/scrollMemory.ts): a new page starts at the top; Back, Forward and reload put
  * the window back where the person left the entry, after its content has come, and after keyboard use give the
  * focus back to the control they left from. The old place is held while the page draws (`data-restoring` and
- * `--restore-h` on :root, the hold on `.app`, main out of sight until its content is in); the person's own input
- * or scrolling, or a new navigation, ends it at once.
+ * `--restore-h` on :root, the hold on `.app`, main out of sight until its content is in); the person's own input,
+ * a scroll once the content shows, or a new navigation ends it at once.
  * Rendered inside each router before the app, so its layout effects run before the router's and the pages'.
  */
 export function ScrollMemory(): null {
