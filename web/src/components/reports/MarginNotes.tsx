@@ -16,7 +16,7 @@ function Figures({ text }: { text: string }) {
 function NoteView({ note, onSelect }: { note: Note; onSelect: () => void }) {
   const inScope = useInScope();
   return (
-    <div className={cx("margin-note", `margin-note-${note.tone}`)}>
+    <div className={cx("margin-note", `margin-note-${note.tone}`, note.key === "t" && "margin-note-thread")}>
       {note.lines.map((line, i) => {
         const cls = line.lead ? "margin-note-lead" : "margin-note-line";
         if (line.select) {
@@ -53,7 +53,7 @@ export function MarginNotes({ block, onSelect }: { block: Block; onSelect: () =>
         <NoteView key={n.key} note={n} onSelect={onSelect} />
       ))}
       {more.length ? (
-        <details className="margin-notes-more">
+        <details className="margin-notes-more" data-print-open="">
           <summary>
             {more.length} more {more.length === 1 ? "check" : "checks"}
           </summary>

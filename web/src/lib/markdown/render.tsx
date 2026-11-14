@@ -132,7 +132,10 @@ function inline(n: Inline, key: number, o: RenderOptions): ReactNode {
       const custom = o.renderLink?.(n, children);
       if (custom !== undefined) return <Keyed key={key}>{custom}</Keyed>;
       if (n.citation) return <CitationChip key={key} citation={n.citation} onCitation={o.onCitation} />;
-      return link(n.href, n.scope, children, key);
+      // a link that shows its own address prints no second one (print.css)
+      const only = n.children.length === 1 ? n.children[0] : undefined;
+      const bare = only?.type === "text" && /^https?:/i.test(only.value);
+      return link(n.href, n.scope, children, key, bare);
     }
     case "image": {
       const custom = o.renderImage?.(n);
@@ -140,15 +143,15 @@ function inline(n: Inline, key: number, o: RenderOptions): ReactNode {
       // images never load: a link reading the alt text (or the URL)
       const label = n.alt || n.href;
       const safe = safeHref(n.href);
-      return safe ? link(safe.href, safe.scope, label, key) : label;
+      return safe ? link(safe.href, safe.scope, label, key, !n.alt) : label;
     }
   }
 }
 
-function link(href: string, scope: "external" | "app", children: ReactNode, key: number): ReactNode {
+function link(href: string, scope: "external" | "app", children: ReactNode, key: number, bare = false): ReactNode {
   if (scope === "external") {
     return (
-      <a key={key} href={href} target="_blank" rel="noopener noreferrer nofollow ugc" title={hostOf(href)}>
+      <a key={key} href={href} target="_blank" rel="noopener noreferrer nofollow ugc" title={hostOf(href)} data-bare={bare ? "" : undefined}>
         {children}
       </a>
     );

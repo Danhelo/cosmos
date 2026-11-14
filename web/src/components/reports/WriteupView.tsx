@@ -7,12 +7,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useLocation } from "react-router-dom";
 import type { Block, PageDoc, ReportAuthor, ReportDoc } from "../../api";
 import { useShare } from "../../hooks";
-import { timeAgo } from "../../lib/format";
 import { usePaletteActions, type PaletteAction } from "../../lib/palette";
 import { checksLine } from "../../lib/reports";
 import type { OutlineEntry } from "../../lib/outline";
 import { blockNotes, docBase, hasMargin, hashBlock, shownBlocks, stepBlock, withoutChecks } from "../../lib/writeup";
 import { copyFailed, copyText } from "../CopyButton";
+import { PrintedTime } from "../Print";
 import { useShortcuts } from "../Shortcuts";
 import { openThread } from "../threads/store";
 import { Avatar, Badge, Callout, cx, Icon, useToast } from "../ui";
@@ -123,12 +123,22 @@ function Byline({ doc, page }: { doc: ReportDoc; page?: Pick<PageDoc, "edited_by
   const path = "path" in doc.source ? doc.source.path : null;
   let who: ReactNode;
   if (page) {
-    const edited = page.edited_by ? ` · edited by ${page.edited_by.login} ${timeAgo(page.updated_at)}` : page.version > 1 ? ` · edited ${timeAgo(page.updated_at)}` : "";
+    const edited = page.edited_by ? (
+      <>
+        {" "}
+        · edited by {page.edited_by.login} <PrintedTime at={page.updated_at} />
+      </>
+    ) : page.version > 1 ? (
+      <>
+        {" "}
+        · edited <PrintedTime at={page.updated_at} />
+      </>
+    ) : null;
     who = (
       <>
         <PageAuthor author={doc.author} />
         <span>
-          · page · {timeAgo(page.created_at)}
+          · page · <PrintedTime at={page.created_at} />
           {edited}
         </span>
       </>
@@ -138,7 +148,7 @@ function Byline({ doc, page }: { doc: ReportDoc; page?: Pick<PageDoc, "edited_by
       <>
         <AuditorMark />
         <span>
-          <span className="writeup-byline-who">Written by the auditor</span> · {path} · {timeAgo(doc.created_at)}
+          <span className="writeup-byline-who">Written by the auditor</span> · {path} · <PrintedTime at={doc.created_at} />
         </span>
         {doc.final === false ? (
           <Badge tone="notice" variant="outline" size="sm">
@@ -151,7 +161,7 @@ function Byline({ doc, page }: { doc: ReportDoc; page?: Pick<PageDoc, "edited_by
     const login = doc.author.kind === "uploader" || doc.author.kind === "user" ? doc.author.login : null;
     who = (
       <span>
-        {login ? `Uploaded by ${login}` : "Uploaded"} · {path} · {timeAgo(doc.created_at)}
+        {login ? `Uploaded by ${login}` : "Uploaded"} · {path} · <PrintedTime at={doc.created_at} />
       </span>
     );
   }

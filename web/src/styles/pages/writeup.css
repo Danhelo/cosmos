@@ -854,7 +854,8 @@
       border-top: 1px solid var(--border);
     }
   }
-  @media (max-width: 720px) {
+  /* the narrow layout is also the paper layout (print.css), whatever the paper's width */
+  @media (max-width: 720px), print {
     .report-image-actions::after {
       content: none;
     }

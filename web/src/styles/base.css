@@ -377,6 +377,10 @@ input[type="radio"]:disabled:checked::before {
     display: inline;
   }
 }
+/* shown on paper only (print.css) */
+.print-only {
+  display: none;
+}
 .block {
   display: block;
 }

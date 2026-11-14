@@ -6,7 +6,8 @@
       kinds, the brand mark), which name a meaning and point at a role or have their own value.
 
    The dark values are written twice, once for the system setting (prefers-color-scheme) and once for the
-   theme someone picked ([data-theme="dark"]); lib/styles.test.ts checks that the two blocks are the same. */
+   theme someone picked ([data-theme="dark"]); lib/styles.test.ts checks that the two blocks are the same. Dark is
+   for screens: both blocks sit under `screen`, so paper always resolves to the light values (print.css). */
 @layer tokens {
 /* ------------------------------------------------------------------ the same in both themes */
 
@@ -108,8 +109,9 @@
   --topbar-h: 48px;
 
 }
-/* reduced motion: nothing travels and nothing takes time; the loops are not declared at all (motion.css) */
-@media (prefers-reduced-motion: reduce) {
+/* reduced motion: nothing travels and nothing takes time; the loops are not declared at all (motion.css). Paper
+   is at rest too, so an arrival caught mid-flight prints where it ends. */
+@media (prefers-reduced-motion: reduce), print {
   :root {
     --dur-120: 0ms;
     --dur-140: 0ms;
@@ -315,7 +317,7 @@
 
 /* ------------------------------------------------------------------ dark: the system setting */
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
     --show-light: none;
@@ -491,176 +493,178 @@
 
 /* ------------------------------------------------------------------ dark: picked with the theme toggle */
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --show-light: none;
-  --show-dark: block;
-  --bg: #070a14;
-  --surface: #0f1528;
-  --surface-2: #131a30;
-  --surface-3: #1a2340;
-  --surface-raised: #161e38;
-  --surface-selected: #1a2444;
-  --surface-hover: #182040;
-  --segment-track: #070a14;
-  --segment-thumb: #222c4c;
-  --border: #1e2742;
-  --border-strong: #313c63;
-  --border-field: #6672a0;
-  --border-raised: #313c63;
-  --fg: #eceffa;
-  --fg-2: #b7bfd9;
-  --fg-muted: #8d97b7;
-  --accent: #e3e9ff;
-  --accent-hover: #c8d3f5;
-  --accent-fg: #afc3ff;
-  --accent-soft: #1a2444;
-  --on-accent: #0a1024;
-  --focus: #c7d6ff;
-  --selection: #2b3966;
-  --skeleton: #161e38;
-  --mark: #5c4a12;
-  --aurora: #6fe7dd;
-  --aurora-soft: #0d2a30;
-  --ok-fg: #63d69a;
-  --ok-bg: #0f2a20;
-  --ok-solid: #46c486;
-  --ok-on-solid: #070a14;
-  --notice-fg: #f0b95b;
-  --notice-bg: #2e230f;
-  --notice-solid: #d49a2e;
-  --notice-on-solid: #070a14;
-  --danger-fg: #ff8791;
-  --danger-bg: #36161d;
-  --danger-solid: #c42e3a;
-  --danger-hover: #d63c48;
-  --danger-on-solid: #ffffff;
-  --neutral-on-solid: #070a14;
-  /* the dirty glyph and bar: lighter than --danger-solid, to keep 3:1 on --danger-bg */
-  --health-dirty: #f0606c;
-  --author-agent-fg: #d8def0;
-  --author-agent-bg: #1a2238;
-  --author-agent-edge: #56628a;
-  --author-as-fg: #f5c66b;
-  --author-as-bg: #2e230f;
-  --author-as-edge: #c98b1a;
-  --author-auditor-fg: #c9a8ff;
-  --author-auditor-bg: #241b42;
-  --author-auditor-edge: #9270f0;
-  --author-harness-fg: #8d97b7;
-  --author-harness-bg: #111830;
-  --author-harness-edge: #2c3658;
-  --st-completed: #4cc98a;
-  --st-rolled_back: #98a3c4;
-  --st-replay_desync: #f08c42;
-  --st-budget_exhausted: #d9b23a;
-  --st-error: #f0606c;
-  --st-unknown: #7f8aad;
-  --diff-changed: #142040;
-  --diff-changed-edge: #8fa8ff;
-  --diff-left: #33151d;
-  --diff-right: #0f2b22;
-  --tag-gray-dot: #8d97b7;
-  --tag-blue-dot: #6fa8ff;
-  --tag-green-dot: #4cc98a;
-  --tag-amber-dot: #e0a63a;
-  --tag-red-dot: #f0606c;
-  --tag-violet-dot: #a592f5;
-  --tag-teal-dot: #3fd9c6;
-  --tag-pink-dot: #f47ab9;
-  --agent-1: #ff9b57;
-  --agent-2: #6fa8ff;
-  --agent-3: #f47ab9;
-  --agent-4: #38d0f0;
-  --agent-5: #a9e64a;
-  --agent-6: #a0aacb;
-  --timeline-tool: #3fd9c6;
-  --timeline-slate: #98a3c4;
-  /* a failed activation's bar: lighter than --danger-solid, to keep 3:1 on the lane's --surface-2 */
-  --timeline-failed: #f0606c;
-  --timeline-on-failed: #070a14;
-  --shadow-1: 0 1px 2px rgb(2 4 12 / 50%);
-  --shadow-pop: 0 10px 28px rgb(2 4 12 / 60%), 0 1px 2px rgb(2 4 12 / 45%);
-  --shadow-overlay: 0 20px 56px rgb(2 4 12 / 70%);
-  --scrim: rgb(3 5 12 / 65%);
-  --toast-ok: #1d7a46;
-  --toast-danger: #b4232c;
-  --avatar-fg: 82%;
-  --avatar-bg: 20%;
-  --avatar-edge: 34%;
-  --tag-gray-fg: #b7bfd9;
-  --tag-gray-bg: #1a2238;
-  --tag-gray-edge: #6672a0;
-  --tag-blue-fg: #afc3ff;
-  --tag-blue-bg: #1a2444;
-  --tag-blue-edge: #6c88f0;
-  --tag-green-fg: #63d69a;
-  --tag-green-bg: #0f2a20;
-  --tag-green-edge: #3fa36b;
-  --tag-amber-fg: #f5c66b;
-  --tag-amber-bg: #2e230f;
-  --tag-amber-edge: #c98b1a;
-  --tag-red-fg: #ff8f97;
-  --tag-red-bg: #36161d;
-  --tag-red-edge: #e0525b;
-  --tag-violet-fg: #c9a8ff;
-  --tag-violet-bg: #241b42;
-  --tag-violet-edge: #9270f0;
-  --tag-teal-fg: #6fe0d8;
-  --tag-teal-bg: #0d2c30;
-  --tag-teal-edge: #2aa3a0;
-  --tag-pink-fg: #f59ac9;
-  --tag-pink-bg: #36162c;
-  --tag-pink-edge: #d9579b;
-  --rate-1: #18213d;
-  --rate-2: #1f2b52;
-  --rate-3: #273668;
-  --rate-4: #30427e;
-  /* the night sky (base.css paints it on fixed layers behind the page): two faint glows everywhere, and a
-     dozen stars only in an open layout (data-sky="open"), in the side margins. Its budget (styles.test.ts):
-     every star at most 40 %, every glow at most 8 % and never aurora */
-  --sky-glow: radial-gradient(ellipse 55% 45% at 92% 4%, rgb(199 214 255 / 6%), transparent 70%),
-      radial-gradient(ellipse 55% 45% at 6% 96%, rgb(157 177 255 / 6%), transparent 70%);
-  --sky-stars: radial-gradient(circle at 6% 38%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px),
-      radial-gradient(circle at 9% 71%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
-      radial-gradient(circle at 2% 54%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
-      radial-gradient(circle at 4% 90%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
-      radial-gradient(circle at 8% 12%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
-      radial-gradient(circle at 5% 29%, rgb(236 239 250 / 30%) 0 1.2px, transparent 1.8px),
-      radial-gradient(circle at 92% 84%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px),
-      radial-gradient(circle at 96% 33%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
-      radial-gradient(circle at 91% 58%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
-      radial-gradient(circle at 98% 46%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
-      radial-gradient(circle at 94% 76%, rgb(236 239 250 / 35%) 0 1px, transparent 1.6px),
-      radial-gradient(circle at 95% 24%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px);
-  --sky-star: rgb(236 239 250);
-  --glow-brand: drop-shadow(0 0 2.5px rgb(199 214 255 / 90%));
-  --glow-star: 0 0 10px 0 rgb(199 214 255 / 70%);
-  --satellite-path: rgb(111 231 221 / 40%);
-  --satellite-rest: rgb(164 184 255 / 30%);
-  --brand-ring: #c7d6ff;
-  --brand-dot: #ffffff;
-  /* run grid stars (spec 18): a clean star is starlight (ink in daylight); green only for a score's pass; a
-     star without a value is dim (3:1 on --bg and --surface); the step sizes by branches, and the strip's star */
-  --star-clean: var(--accent);
-  --star-pass: var(--health-clean);
-  --star-notice: var(--health-notice);
-  --star-dirty: var(--health-dirty);
-  --star-none: #56628f;
-  --star-1: 8px;
-  --star-2: 11px;
-  --star-3: 14px;
-  --star-4: 16px;
-  --star-strip: 5px;
-  --agent-1-soft: color-mix(in srgb, var(--agent-1) 16%, transparent);
-  --agent-2-soft: color-mix(in srgb, var(--agent-2) 16%, transparent);
-  --agent-3-soft: color-mix(in srgb, var(--agent-3) 16%, transparent);
-  --agent-4-soft: color-mix(in srgb, var(--agent-4) 16%, transparent);
-  --agent-5-soft: color-mix(in srgb, var(--agent-5) 16%, transparent);
-  --agent-6-soft: color-mix(in srgb, var(--agent-6) 16%, transparent);
-  /* the two sides of a comparison (spec 17: blind review's dots, spec 16's figures): periwinkle and orchid */
-  --side-a: #9db1ff;
-  --side-b: #e08ae6;
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --show-light: none;
+    --show-dark: block;
+    --bg: #070a14;
+    --surface: #0f1528;
+    --surface-2: #131a30;
+    --surface-3: #1a2340;
+    --surface-raised: #161e38;
+    --surface-selected: #1a2444;
+    --surface-hover: #182040;
+    --segment-track: #070a14;
+    --segment-thumb: #222c4c;
+    --border: #1e2742;
+    --border-strong: #313c63;
+    --border-field: #6672a0;
+    --border-raised: #313c63;
+    --fg: #eceffa;
+    --fg-2: #b7bfd9;
+    --fg-muted: #8d97b7;
+    --accent: #e3e9ff;
+    --accent-hover: #c8d3f5;
+    --accent-fg: #afc3ff;
+    --accent-soft: #1a2444;
+    --on-accent: #0a1024;
+    --focus: #c7d6ff;
+    --selection: #2b3966;
+    --skeleton: #161e38;
+    --mark: #5c4a12;
+    --aurora: #6fe7dd;
+    --aurora-soft: #0d2a30;
+    --ok-fg: #63d69a;
+    --ok-bg: #0f2a20;
+    --ok-solid: #46c486;
+    --ok-on-solid: #070a14;
+    --notice-fg: #f0b95b;
+    --notice-bg: #2e230f;
+    --notice-solid: #d49a2e;
+    --notice-on-solid: #070a14;
+    --danger-fg: #ff8791;
+    --danger-bg: #36161d;
+    --danger-solid: #c42e3a;
+    --danger-hover: #d63c48;
+    --danger-on-solid: #ffffff;
+    --neutral-on-solid: #070a14;
+    /* the dirty glyph and bar: lighter than --danger-solid, to keep 3:1 on --danger-bg */
+    --health-dirty: #f0606c;
+    --author-agent-fg: #d8def0;
+    --author-agent-bg: #1a2238;
+    --author-agent-edge: #56628a;
+    --author-as-fg: #f5c66b;
+    --author-as-bg: #2e230f;
+    --author-as-edge: #c98b1a;
+    --author-auditor-fg: #c9a8ff;
+    --author-auditor-bg: #241b42;
+    --author-auditor-edge: #9270f0;
+    --author-harness-fg: #8d97b7;
+    --author-harness-bg: #111830;
+    --author-harness-edge: #2c3658;
+    --st-completed: #4cc98a;
+    --st-rolled_back: #98a3c4;
+    --st-replay_desync: #f08c42;
+    --st-budget_exhausted: #d9b23a;
+    --st-error: #f0606c;
+    --st-unknown: #7f8aad;
+    --diff-changed: #142040;
+    --diff-changed-edge: #8fa8ff;
+    --diff-left: #33151d;
+    --diff-right: #0f2b22;
+    --tag-gray-dot: #8d97b7;
+    --tag-blue-dot: #6fa8ff;
+    --tag-green-dot: #4cc98a;
+    --tag-amber-dot: #e0a63a;
+    --tag-red-dot: #f0606c;
+    --tag-violet-dot: #a592f5;
+    --tag-teal-dot: #3fd9c6;
+    --tag-pink-dot: #f47ab9;
+    --agent-1: #ff9b57;
+    --agent-2: #6fa8ff;
+    --agent-3: #f47ab9;
+    --agent-4: #38d0f0;
+    --agent-5: #a9e64a;
+    --agent-6: #a0aacb;
+    --timeline-tool: #3fd9c6;
+    --timeline-slate: #98a3c4;
+    /* a failed activation's bar: lighter than --danger-solid, to keep 3:1 on the lane's --surface-2 */
+    --timeline-failed: #f0606c;
+    --timeline-on-failed: #070a14;
+    --shadow-1: 0 1px 2px rgb(2 4 12 / 50%);
+    --shadow-pop: 0 10px 28px rgb(2 4 12 / 60%), 0 1px 2px rgb(2 4 12 / 45%);
+    --shadow-overlay: 0 20px 56px rgb(2 4 12 / 70%);
+    --scrim: rgb(3 5 12 / 65%);
+    --toast-ok: #1d7a46;
+    --toast-danger: #b4232c;
+    --avatar-fg: 82%;
+    --avatar-bg: 20%;
+    --avatar-edge: 34%;
+    --tag-gray-fg: #b7bfd9;
+    --tag-gray-bg: #1a2238;
+    --tag-gray-edge: #6672a0;
+    --tag-blue-fg: #afc3ff;
+    --tag-blue-bg: #1a2444;
+    --tag-blue-edge: #6c88f0;
+    --tag-green-fg: #63d69a;
+    --tag-green-bg: #0f2a20;
+    --tag-green-edge: #3fa36b;
+    --tag-amber-fg: #f5c66b;
+    --tag-amber-bg: #2e230f;
+    --tag-amber-edge: #c98b1a;
+    --tag-red-fg: #ff8f97;
+    --tag-red-bg: #36161d;
+    --tag-red-edge: #e0525b;
+    --tag-violet-fg: #c9a8ff;
+    --tag-violet-bg: #241b42;
+    --tag-violet-edge: #9270f0;
+    --tag-teal-fg: #6fe0d8;
+    --tag-teal-bg: #0d2c30;
+    --tag-teal-edge: #2aa3a0;
+    --tag-pink-fg: #f59ac9;
+    --tag-pink-bg: #36162c;
+    --tag-pink-edge: #d9579b;
+    --rate-1: #18213d;
+    --rate-2: #1f2b52;
+    --rate-3: #273668;
+    --rate-4: #30427e;
+    /* the night sky (base.css paints it on fixed layers behind the page): two faint glows everywhere, and a
+       dozen stars only in an open layout (data-sky="open"), in the side margins. Its budget (styles.test.ts):
+       every star at most 40 %, every glow at most 8 % and never aurora */
+    --sky-glow: radial-gradient(ellipse 55% 45% at 92% 4%, rgb(199 214 255 / 6%), transparent 70%),
+        radial-gradient(ellipse 55% 45% at 6% 96%, rgb(157 177 255 / 6%), transparent 70%);
+    --sky-stars: radial-gradient(circle at 6% 38%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 9% 71%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
+        radial-gradient(circle at 2% 54%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 4% 90%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
+        radial-gradient(circle at 8% 12%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 5% 29%, rgb(236 239 250 / 30%) 0 1.2px, transparent 1.8px),
+        radial-gradient(circle at 92% 84%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 96% 33%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
+        radial-gradient(circle at 91% 58%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 98% 46%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
+        radial-gradient(circle at 94% 76%, rgb(236 239 250 / 35%) 0 1px, transparent 1.6px),
+        radial-gradient(circle at 95% 24%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px);
+    --sky-star: rgb(236 239 250);
+    --glow-brand: drop-shadow(0 0 2.5px rgb(199 214 255 / 90%));
+    --glow-star: 0 0 10px 0 rgb(199 214 255 / 70%);
+    --satellite-path: rgb(111 231 221 / 40%);
+    --satellite-rest: rgb(164 184 255 / 30%);
+    --brand-ring: #c7d6ff;
+    --brand-dot: #ffffff;
+    /* run grid stars (spec 18): a clean star is starlight (ink in daylight); green only for a score's pass; a
+       star without a value is dim (3:1 on --bg and --surface); the step sizes by branches, and the strip's star */
+    --star-clean: var(--accent);
+    --star-pass: var(--health-clean);
+    --star-notice: var(--health-notice);
+    --star-dirty: var(--health-dirty);
+    --star-none: #56628f;
+    --star-1: 8px;
+    --star-2: 11px;
+    --star-3: 14px;
+    --star-4: 16px;
+    --star-strip: 5px;
+    --agent-1-soft: color-mix(in srgb, var(--agent-1) 16%, transparent);
+    --agent-2-soft: color-mix(in srgb, var(--agent-2) 16%, transparent);
+    --agent-3-soft: color-mix(in srgb, var(--agent-3) 16%, transparent);
+    --agent-4-soft: color-mix(in srgb, var(--agent-4) 16%, transparent);
+    --agent-5-soft: color-mix(in srgb, var(--agent-5) 16%, transparent);
+    --agent-6-soft: color-mix(in srgb, var(--agent-6) 16%, transparent);
+    /* the two sides of a comparison (spec 17: blind review's dots, spec 16's figures): periwinkle and orchid */
+    --side-a: #9db1ff;
+    --side-b: #e08ae6;
+  }
 }
 
 /* ------------------------------------------------------------------ roles and domain aliases (both themes) */

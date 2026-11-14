@@ -5,11 +5,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { reportReader, type FrameUrl, type ReportView } from "../../api";
 import { useShare } from "../../hooks";
-import { formatBytes, timeAgo } from "../../lib/format";
+import { formatBytes } from "../../lib/format";
 import { usePaletteActions, type PaletteAction } from "../../lib/palette";
 import { fileByline, fileName } from "../../lib/reports";
 import { breakable } from "../../lib/wrap";
 import { isAppPath } from "../../lib/writeup";
+import { PrintedTime } from "../Print";
 import { ErrorBox } from "../States";
 import { Button, buttonClass, PageHeader, type Crumb } from "../ui";
 
@@ -90,9 +91,14 @@ export function FrameReport({
         className="report-head"
         crumbs={crumbs}
         title={<span className="mono">{breakable(name)}</span>}
-        meta={[`${fileByline(view.author)} · ${timeAgo(view.created_at)} · ${formatBytes(view.size)}`, <span key="scripts" className="report-status">
+        meta={[
+          <>
+            {fileByline(view.author)} · <PrintedTime at={view.created_at} /> · {formatBytes(view.size)}
+          </>,
+          <span key="scripts" className="report-status">
             {scriptsLabel(scripts)}
-          </span>]}
+          </span>,
+        ]}
         actions={
           <>
             {url ? (
@@ -113,6 +119,7 @@ export function FrameReport({
         overflow={overflow}
         aside={aside}
       />
+      <p className="print-only report-frame-print">Uploaded page not printed</p>
       {frame.error ? (
         <ErrorBox error={frame.error} onRetry={() => setTick((t) => t + 1)} />
       ) : (

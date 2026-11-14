@@ -130,4 +130,15 @@ describe("the default rendering", () => {
     const tree = createElement(MemoryRouter, null, createElement(Markdown, { text: "# a", className: "prose-lg", headingBase: 1 }));
     expect(renderToStaticMarkup(tree)).toBe('<div class="prose prose-lg"><h2>a</h2></div>');
   });
+
+  it("marks an external link that shows its own address, which prints no second one", () => {
+    expect(html("<https://example.org>")).toContain('data-bare=""');
+    expect(html("see https://example.org/x")).toContain('data-bare=""');
+    expect(html("[x](https://example.org/a)")).not.toContain("data-bare");
+    expect(html("[HTTPS://example.org](https://example.org/)")).toContain('data-bare=""');
+    expect(html("[*https://a.b*](https://a.b/)")).not.toContain("data-bare");
+    expect(html("![](https://example.org/i.png)")).toContain('data-bare=""');
+    expect(html("![a chart](https://example.org/i.png)")).not.toContain("data-bare");
+    expect(html("[x](/runs/a)")).not.toContain("data-bare");
+  });
 });

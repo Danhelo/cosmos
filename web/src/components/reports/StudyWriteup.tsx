@@ -7,6 +7,7 @@ import { useAsync, useCurrentProject, useMe, useShare } from "../../hooks";
 import { hasRole, roleIn } from "../../lib/projects";
 import { shelfHeading } from "../../lib/reports";
 import { usePanelState } from "../../lib/sidePanel";
+import { PrintSource, usePrintAction } from "../Print";
 import { useRailShowing } from "../ReadingMode";
 import { ErrorBox } from "../States";
 import { openThread } from "../threads/store";
@@ -59,6 +60,7 @@ function Shown({ slug }: { slug: string }) {
   const railShowing = useRailShowing();
   // the outline: first in the rail where the rail sits beside the text, else a fold at the top of the article
   const outline = useDocOutline(doc.data ?? null);
+  usePrintAction(!!doc.data);
 
   if (doc.error) return <ErrorBox error={doc.error} onRetry={doc.reload} />;
   if (doc.data === undefined) {
@@ -98,6 +100,7 @@ function Shown({ slug }: { slug: string }) {
           onCommentAway={(id) => openThread({ ...blockTarget(d.key, id), compose: true })}
           outline={outline.fold}
         />
+        <PrintSource />
       </div>
       {panel.open ? null : (
         <ReportRail className="writeup-rail" resizable>
