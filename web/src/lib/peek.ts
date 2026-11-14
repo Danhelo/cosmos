@@ -44,17 +44,21 @@ export interface PeekPlace {
  * Where the card goes: below its anchor with the gap, else above; when neither side holds it, the side with
  * more room, its height capped to that room. Its left edge lines up with the anchor's, moved as far as it takes
  * to keep the gutter on both sides (the left gutter wins when the card is wider than the room allows).
+ *
+ * A card whose content is still loading gives `grows`, the tallest it may become: the side is chosen for that
+ * height, so the card need not change sides when the content lands. A card placed again while open gives `keep`,
+ * the side it stands on, and stays there while it fits: its edge at the anchor holds still and only its far
+ * edge moves. `card.height` is the card's own height, not one a room has capped.
  */
-export function placePeek(anchor: Box, card: { width: number; height: number }, room: { width: number; height: number }): PeekPlace {
+export function placePeek(anchor: Box, card: { width: number; height: number; grows?: number }, room: { width: number; height: number }, keep?: PeekPlace["side"]): PeekPlace {
   const left = Math.max(PEEK_GUTTER, Math.min(anchor.left, room.width - PEEK_GUTTER - card.width));
-  const below = room.height - anchor.bottom - PEEK_GAP - PEEK_GUTTER;
-  const above = anchor.top - PEEK_GAP - PEEK_GUTTER;
-  const fits = (space: number) => Math.min(PEEK_MAX_H, Math.max(0, space));
-  if (card.height <= below) return { left, top: anchor.bottom + PEEK_GAP, maxHeight: fits(below), side: "below" };
-  if (card.height <= above) return { left, top: anchor.top - PEEK_GAP - card.height, maxHeight: fits(above), side: "above" };
-  if (below >= above) return { left, top: anchor.bottom + PEEK_GAP, maxHeight: fits(below), side: "below" };
-  const height = fits(above);
-  return { left, top: anchor.top - PEEK_GAP - height, maxHeight: height, side: "above" };
+  const space = { below: room.height - anchor.bottom - PEEK_GAP - PEEK_GUTTER, above: anchor.top - PEEK_GAP - PEEK_GUTTER };
+  const need = Math.max(card.height, card.grows ?? 0);
+  const side: PeekPlace["side"] =
+    keep && card.height <= space[keep] ? keep : need <= space.below ? "below" : need <= space.above ? "above" : space.below >= space.above ? "below" : "above";
+  const maxHeight = Math.min(PEEK_MAX_H, Math.max(0, space[side]));
+  const top = side === "below" ? anchor.bottom + PEEK_GAP : anchor.top - PEEK_GAP - Math.min(card.height, maxHeight);
+  return { left, top, maxHeight, side };
 }
 
 /** closed; opening (hover intent armed); open; closing (the grace after the pointer left). */

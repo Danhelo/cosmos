@@ -49,6 +49,8 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
   const pointerY = useRef<number | null>(null);
   const cardEl = useRef<HTMLDivElement>(null);
   const place = useRef<() => boolean>(() => false);
+  /** The side the open card stands on, kept while it is placed again (null while closed). */
+  const side = useRef<"below" | "above" | null>(null);
   const self = useRef<Slot>({ close: () => {}, focused: () => false }).current;
 
   const send = (event: PeekEvent) => {
@@ -85,6 +87,7 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
   useLayoutEffect(() => {
     const el = cardEl.current;
     const trigger = triggerEl.current;
+    if (!shown) side.current = null;
     if (!shown || !el || !trigger) return;
     place.current = () => {
       const rects = Array.from(trigger.getClientRects(), (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }));
@@ -92,7 +95,17 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
       if (!anchor) return false;
       const room = { width: document.documentElement.clientWidth, height: window.innerHeight };
       if (anchor.bottom < 0 || anchor.top > room.height) return false;
-      const p = placePeek(anchor, { width: el.offsetWidth, height: el.offsetHeight }, room);
+      // the card's own height: without the cap of the room it was last placed in (its CSS then falls back to the
+      // card's tallest), or a card that has grown past that room would still measure as fitting it
+      el.style.removeProperty("--peek-max-h");
+      const height = el.offsetHeight;
+      // while its content loads (PeekLoad) the side is chosen for the tallest the content's box may become, its
+      // max-height, so the card stands on one side from the first paint to the landed content
+      const loading = el.querySelector<HTMLElement>(".peek-loading")?.parentElement;
+      const tallest = loading && loading !== el ? Number.parseFloat(getComputedStyle(loading).maxHeight) : Number.NaN;
+      const grows = loading && Number.isFinite(tallest) ? height - loading.offsetHeight + tallest : undefined;
+      const p = placePeek(anchor, { width: el.offsetWidth, height, grows }, room, side.current ?? undefined);
+      side.current = p.side;
       setVar(el, "--peek-x", `${Math.round(p.left)}px`);
       setVar(el, "--peek-y", `${Math.round(p.top)}px`);
       setVar(el, "--peek-max-h", `${Math.floor(p.maxHeight)}px`);

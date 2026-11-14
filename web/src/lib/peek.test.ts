@@ -27,6 +27,23 @@ describe("placePeek", () => {
     expect(above.maxHeight).toBe(300 - 4 - 12);
     expect(above.top).toBe(12);
   });
+  it("chooses the side for the tallest a loading card may become", () => {
+    // 130px below the chip, plenty above: a 90px loading card that may reach 162 goes above at once
+    const anchor = box(100, 634, 160, 654);
+    expect(placePeek(anchor, { width: 300, height: 90 }, room).side).toBe("below");
+    const loading = placePeek(anchor, { width: 300, height: 90, grows: 162 }, room);
+    expect(loading).toMatchObject({ side: "above", top: 634 - 4 - 90 });
+    // the text lands: the same side, its edge at the chip still
+    expect(placePeek(anchor, { width: 300, height: 162 }, room, loading.side)).toMatchObject({ side: "above", top: 634 - 4 - 162 });
+  });
+  it("keeps the side an open card stands on while it fits there", () => {
+    // placed above at 90px; a 44px card would fit below, and stays above
+    const anchor = box(100, 720, 160, 740);
+    expect(placePeek(anchor, { width: 300, height: 44 }, room).side).toBe("below");
+    expect(placePeek(anchor, { width: 300, height: 44 }, room, "above")).toMatchObject({ side: "above", top: 720 - 4 - 44 });
+    // it changes sides only when it no longer fits where it stands
+    expect(placePeek(box(100, 60, 160, 80), { width: 300, height: 120 }, room, "above").side).toBe("below");
+  });
   it("never asks for more than the cap", () => {
     expect(placePeek(box(10, 0, 50, 20), { width: 200, height: 900 }, { width: 400, height: 2000 }).maxHeight).toBe(320);
   });
