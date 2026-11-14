@@ -3576,7 +3576,8 @@ nesting 8 deep. Transcripts stay text.
   turn (`.agent-turn`: "Waiting for @<handle>", then its live step; the answer with its trace, Stop, Ask
   again). A study's Threads and Ask tabs show spec 17's veil while the member reviews the study blind.
 - The **Ask** tab (`.ask-tab`): a private conversation with one agent of the project about the page,
-  `?panel=ask&ask=<id>` opens one, and "Move to a thread" publishes it.
+  `?panel=ask&ask=<id>` opens one, and "Move to a thread" publishes it. A conversation held from its asker
+  (409 `reason: "veiled"`) shows as no conversation, and its stream is not heard.
 - `/p/:project/agents` (the Agents page: each agent with what it is doing now), `/p/:project/agents/new`
   (`?runner=bridge|hosted|external`) and `/p/:project/agents/:handle` (one agent: how to run it, its settings,
   tokens, key, webhook, use and recent mentions, "Switch off"); `/p/:project/settings/agents` redirects to
