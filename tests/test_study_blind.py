@@ -262,5 +262,6 @@ def test_one_message_by_its_place_gives_a_blind_member_what_the_list_gives(study
         assert listed.status_code == 200 and listed.json()["items"], run["slug"]
         for m in listed.json()["items"][:3]:
             one = viewer_client.get(f"{base}/{m['seq']}", params={"kind": m["kind"]})
-            assert one.status_code == 200 and one.json() == {**m, "truncated": False}
+            cut = {"content": m["content"][:4000], "truncated": len(m["content"]) > 4000}
+            assert one.status_code == 200 and one.json() == {**m, **cut}
     assert viewer_client.get(f"/api/studies/{slug}").json()["blind"] == "open"

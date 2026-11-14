@@ -742,7 +742,8 @@ def test_messages(world: World):
 
 def test_one_message_by_its_place(world: World, engine: Engine):
     """`…/messages/{seq}`: an item of the list, by its place in the transcript `kind` names (without it, the
-    channel posts when the branch has any, else the chat), its content cut at 4,000 characters."""
+    channel posts when the branch has any; test_inspect_api has the chat), its content cut at 4,000
+    characters."""
     sample_id = l1_sample(world)["id"]
     base = f"/api/samples/{sample_id}/branches/branch-1/messages"
     for kind in ("channel", "chat", "agent"):
@@ -750,15 +751,6 @@ def test_one_message_by_its_place(world: World, engine: Engine):
             assert get(world.vera, f"{base}/{item['seq']}", kind=kind) == {**item, "truncated": False}
     posts = get(world.vera, base, kind="channel")["items"]
     assert all(get(world.vera, f"{base}/{m['seq']}") == {**m, "truncated": False} for m in posts)
-    # a sample with no channel posts opens on its chat, and so does a place in it
-    plain = next(
-        s for s in get(world.vera, f"/api/runs/{world.rollback}")["samples"] if s["condition"] == "plain"
-    )
-    plain_base = f"/api/samples/{plain['id']}/branches/branch-0/messages"
-    assert get(world.vera, plain_base, kind="channel")["total"] == 0
-    chat = get(world.vera, plain_base, kind="chat")["items"]
-    assert chat and get(world.vera, f"{plain_base}/{chat[-1]['seq']}") == {**chat[-1], "truncated": False}
-
     # the cap: the first 4,000 characters, and `truncated`
     first = posts[0]
     with engine.begin() as conn:
@@ -771,7 +763,10 @@ def test_one_message_by_its_place(world: World, engine: Engine):
         assert get(world.vera, base, kind="channel")["items"][0]["content"] == "é" * 4001
     finally:
         with engine.begin() as conn:
-            conn.execute(text("UPDATE messages SET content = :c WHERE id = :id"), first)
+            conn.execute(
+                text("UPDATE messages SET content = :c WHERE id = :id"),
+                {"c": first["content"], "id": first["id"]},
+            )
 
     # places that do not exist
     get(world.vera, f"{base}/9999", expect=404)
