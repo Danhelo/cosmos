@@ -183,8 +183,8 @@ study's Write-up tab spec 17's study page calls `usePanel`; this spec adds nothi
 through `usePaletteActions` (§5.2). Share links have no panel (spec 14).
 
 **The ⋯ menu.** Every report view's header has a ⋯ menu (kit `Menu`): its own items (`Delete page` on a page,
-for project admins, §2.6), then spec 14's `usePageOverflowActions()` under a separator. With neither, the
-menu is not drawn.
+for project admins, §2.6), then spec 14's `usePageOverflowActions()` under a separator (`Print`, §2.11, is one).
+With neither, the menu is not drawn; a share link has none.
 
 ### 2.3 The write-up page
 
@@ -269,6 +269,8 @@ another project, or that no longer exists, stays plain text or a plain link.
   `--text-12` `--fg-2`. Each bar is an SVG `<a>` to its runs (the run's Samples tab narrowed to those samples)
   with `aria-label="{target}, {variant}: {k} of {n} runs"`. Footnote (`--text-13`, `--fg-muted`): `Bars: share
   of runs (k/n) · lines: 95% Wilson interval`.
+- On paper (§2.11) side B's bars and legend square carry a 1px `--fg` edge, so the two sides stay apart where
+  their hues print as one grey.
 - The auditor's image: the uploaded image on `--report-paper` (the figure brings its own light surface), max
   width 100%.
 - When cosmos cannot count the comparison: no toggle, the auditor's image shows, and the margin says `Not drawn
@@ -443,6 +445,8 @@ auditor's image` selected first.
 - Keyboard: crumbs, `Open in a new tab`, `Download`, then the frame (Tab enters it and leaves after the page's
   last focusable element, as browsers do), then the rail.
 - Themes: the header follows the theme; the page inside keeps its own colours on `--report-paper`.
+- Reading mode (§2.10) gives the frame the whole width; Print (§2.11) is not offered, and paper shows
+  `Uploaded page not printed` in its place.
 
 ### 2.6 Pages by people and agents
 
@@ -486,8 +490,8 @@ the table`, `Thread on this paragraph`, `Thread on this heading`, `Thread on thi
 quote`, `Thread on this image` or `Thread on this block` (`--text-11` uppercase `--fg-muted`). The thread, its replies, resolve and reopen, and
 the reply box (`Reply, or @ an agent`) are spec 15's components; this spec gives them a `block` target (§4.7).
 With no block selected, the section is not shown. A selected block with no thread shows the reply box alone,
-whose first post starts the thread. Where the rail is not showing (phones, or the side panel is open), `Comment`
-and `c` call spec 14's `openPanel("threads", threadKey({target_type: "block", target_id}))` (`threadKey` from
+whose first post starts the thread. Where the rail is not showing (phones, the side panel open, or reading mode, which
+`Comment` and `c` end), `Comment` and `c` call spec 14's `openPanel("threads", threadKey({target_type: "block", target_id}))` (`threadKey` from
 spec 15's `lib/threads.ts`), which opens the block's thread, or its empty reply box, in the side panel (a sheet
 on phones).
 
@@ -531,6 +535,58 @@ Project settings, General section (`pages/ProjectSettingsPage.tsx`), for project
 `Uploaded pages run their scripts`, hint `In a sandboxed frame with no network. Turn off to show them as static
 pages.` Saved through the existing `PATCH /api/projects/{slug}` with the section's other fields. Members who
 are not admins see the setting's state as text in the same place.
+
+### 2.10 Reading mode
+
+`lib/reading.ts` (the state) and `components/ReadingMode.tsx` (the keys, the toggle, the palette row). Reading
+mode hides the sidebar (or the rail of icons), the side panel and the reports rail, and centres the document;
+the header and the tabs stay.
+- **Where.** The document pages: a run's report views (`/runs/:slug/reports/*`: a Markdown file, an image, an
+  HTML page), pages (`/pages/:id`) and the study's Write-up tab (`/studies/:slug?tab=writeup`), each also under
+  `/s/:token`. The same pages show the `?` overlay's `Write-up` group. Not on phones (720px and under), where
+  the page is one column already: there the toggle is absent and `f` does nothing.
+- **Entering.** The key `f`; the header's toggle, a ghost icon button (the `reading` icon, label `Reading
+  mode`, `aria-pressed`, the kit's `btn-active` while pressed) before the side panel's toggle; the palette's
+  row `Reading mode` (`f`), which reads `Leave reading mode` while the mode is on. Share links have no palette.
+- **What shows.** `data-reading-mode` on the shell's `div.app` (`div.app-shared` on a share link); no layout of
+  its own. A report view's main column is at most `--w-reading` plus its two `--s-20` gutters, centred; an HTML
+  page keeps the whole width, so the uploaded page gains the room. The Write-up tab is centred the same way.
+  The outline shows as its fold (§2.3). The side panel stays mounted and hidden, so it comes back as it was;
+  its toggle reads `aria-expanded="false"`. Focus inside what hides moves to `main`. The first block (or the
+  title) in view keeps its height across the switch. No sky opens and nothing moves.
+- **Leaving.** `f` again, Esc (when no menu, popover or field has it), anything that opens the side panel (⌘J or
+  Ctrl+J, the panel toggle, the palette's side panel row, `Comment` or `c` on a block, a link with `?panel=`;
+  the panel then shows on its tab), or a page that does not offer the mode (Claims, a sample, blind review).
+  Moving from one document to another keeps it.
+- **Kept.** sessionStorage `cosmos.reading-mode` holds `on` while the mode is on and is removed when it ends
+  (read and written in try/catch), so a reload keeps the mode and a new tab starts without it. Reloading a
+  `?panel=` address keeps the mode; a new link to it ends it.
+- **The `?` overlay** lists `f` `Enter or leave reading mode` and `Esc` `Leave reading mode` under `Write-up`.
+
+### 2.11 Print
+
+`styles/print.css` (docs/ui.md, "Paper"), `lib/print.ts` and `components/Print.tsx`.
+- **The command.** `Print` (shown with ⌘P on Apple platforms, Ctrl+P elsewhere) in the palette and, under the
+  separator, in the header's ⋯ menu: on the Write-up tab, a Markdown report, an image and a page, once the
+  document has loaded and is not veiled. Not on an HTML page, and not on share links (they have no menu or
+  palette). It runs after the menu has closed and given focus back to ⋯, waits for the document's images (at
+  most 2 s) and calls the browser's print. The browser's own print (⌘P) gets the same preparation: lazy
+  images load and a margin's `{n} more checks` opens, and closes again afterwards.
+- **What paper shows.** Black on white whatever the theme, in the write-up's one-column layout at any paper
+  width: the header (crumbs as text, the title), the byline with dates instead of times ago, the checks line,
+  the authored text with each external link's address after it, the figures with their captions (the pressed
+  drawing only, named as text; a figure is never split across sheets), and the margin's checks in words, each
+  after its block. A number that differs from the logs keeps its dashed underline; other in-app links are plain
+  text. The sidebar, the side panel, the rail with its outline and handle, a peek, the controls, the threads'
+  lines, the share banner and the sky stay on screen.
+- **The source line**, last on the paper (`--text-12` `--fg-muted`, a hairline above): `cosmos · ` and the
+  page's address without its hash and without the `panel`, `thread`, `comment` and `ask` parameters; on a share
+  link `cosmos · shared link`, never the address, which holds the token.
+- **An HTML page** is not printed from cosmos: on paper its view shows `Uploaded page not printed` in place of
+  the frame (`Open in a new tab` prints it).
+- The browser's own headers and footers print the page's address; the share dialog says so once a link is
+  made: `The browser's own headers and footers print this address on paper.`
+- Reading mode prints the same paper.
 
 ## 3. Where every existing feature goes
 
@@ -1503,6 +1559,9 @@ Only items from the brief's list, with spec 19's names:
   from spec 19's `motion.css`; `writeup.css` sets neither. Switching between the two drawings, or back, is
   instant and does not draw again.
 - **Margin notes** are simply there.
+- **Evidence peeks (M10).** A card rises 4px and fades in (`--dur-140`, `--ease`); it closes at once.
+- **Still.** Resizing a rail follows the pointer with no transition; the handle's line eases its colour as any
+  control does (M20). Reading mode, the outline's mark and a fold opening do not move. Paper has no motion.
 - **Loading (M8).** Still placeholders shaped like the content, after 200ms; the frame's box is reserved so
   nothing jumps.
 - **Copied.** `Copy link to this block` shows a check for a moment (the kit's `CopyButton`).
