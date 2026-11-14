@@ -165,4 +165,21 @@ describe("route loads", () => {
     expect(changes).toEqual([]);
     expect(loads.loading()).toBe(false);
   });
+
+  it("is idle once a frame ends with no placeholder, and not while one shows", () => {
+    const { loads, frame } = fake();
+    expect(loads.idle()).toBe(true);
+    loads.navigate("/runs/a");
+    expect(loads.idle()).toBe(false);
+    const end = loads.begin();
+    frame();
+    expect(loads.idle()).toBe(false);
+    end();
+    expect(loads.idle()).toBe(false);
+    frame();
+    expect(loads.idle()).toBe(true);
+    loads.navigate("/runs/b");
+    frame();
+    expect(loads.idle()).toBe(true);
+  });
 });

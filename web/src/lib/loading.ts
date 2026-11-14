@@ -22,6 +22,8 @@ export type RouteLoads = {
   /** A placeholder starts showing; the returned function ends it. Counts only while a route window is open. */
   begin(): () => void;
   loading(): boolean;
+  /** No route window is open and no placeholder shows: the page's first content is in (lib/scrollMemory.ts). */
+  idle(): boolean;
   subscribe(listener: () => void): () => void;
 };
 
@@ -102,6 +104,7 @@ export function createRouteLoads(clock: RouteLoadsClock): RouteLoads {
       };
     },
     loading: () => on,
+    idle: () => !windowOpen && count === 0,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
