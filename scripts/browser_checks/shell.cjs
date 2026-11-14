@@ -1657,26 +1657,61 @@ async function placeStudy(page, cfg, ctx) {
 }
 
 /**
- * Blind review that began after the page read the study (spec 17 §2.4): the review page opened by its address
- * starts blind review once its first read is back, and Back while that start is on its way finds a study read as
- * shown whose write-up answers "veiled". The Write-up tab draws the veil then, never an error. A page left before
- * its first read came back starts nothing, and the write-up shows. The window is a race, so several waits are
- * tried: whichever side of it a wait falls on, the tab shows the veil or the write-up, one of them, and no error.
+ * Blind review that began after the page read the study (spec 17 §2.4).
+ *
+ * From another tab (`?mock_blind=late`: the mock starts it just before the write-up or a frame is read): the
+ * write-up answers "veiled" to a page that read the study as shown, and the tab draws the veil, never an error;
+ * Show the write-up then shows it. An audit run's HTML report does the same through its frame.
+ *
+ * From this tab: the review page opened by its address starts blind review once its first read is back. Left
+ * before that (40ms into an 800ms read), it starts nothing and the write-up shows. Left while the start is on
+ * its way (900ms: the read is back, the start lands at 1600), the study page's reads wait for the start, so
+ * every tab meets the veil; and the same once it has landed (1900ms).
  */
 async function lateVeil(page, cfg, ctx) {
   if (!ctx.mock) return;
-  for (const wait of [40, 150, 300]) {
-    await open(page, ctx, "/studies/st4dy7ab?tab=writeup&mock_slow=1", ".writeup-row");
+  const study = "/studies/st4dy7ab";
+  const shows = () =>
+    page.evaluate(() => ({ error: !!document.querySelector("#main .error-box"), veil: !!document.querySelector("#main .study-veil"), text: !!document.querySelector("#main .writeup-row") }));
+  const settled = async () => {
+    await page.locator("#main .study-veil, #main .writeup-row, #main .error-box").first().waitFor({ timeout: 15000 });
+    await page.waitForFunction(() => !document.querySelector("#main .skeleton"), null, { timeout: 15000 });
+    await page.waitForTimeout(400);
+  };
+
+  await page.goto(`${ctx.base}${study}?tab=writeup&mock_blind=late`);
+  await settled();
+  const late = await shows();
+  if (late.error || !late.veil || late.text) throw new Error(`a write-up veiled after the study was read shows ${late.error ? "an error" : late.text ? "the write-up" : "no veil"}, not the veil`);
+  await page.getByRole("button", { name: "Show the write-up", exact: true }).click();
+  await page.locator("#main .writeup-row").first().waitFor({ timeout: 15000 });
+  if ((await shows()).veil) throw new Error("Show the write-up on a late veil leaves the veil");
+
+  await page.goto(`${ctx.base}/runs/a7u2d1ts/reports/report.html?mock_blind=late`);
+  await page.locator("#main .study-veil, #main .error-box, #main iframe.report-frame").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(600);
+  const frame = await page.evaluate(() => ({ error: !!document.querySelector("#main .error-box"), veil: !!document.querySelector("#main .study-veil"), frame: !!document.querySelector("#main iframe.report-frame") }));
+  if (frame.error || !frame.veil || frame.frame) throw new Error(`an HTML report veiled after its view was read shows ${frame.error ? "an error" : frame.frame ? "the frame" : "no veil"}, not the veil`);
+
+  for (const [wait, want] of [[40, "text"], [900, "veil"], [1900, "veil"]]) {
+    await open(page, ctx, `${study}?tab=writeup&mock_slow=1`, ".writeup-row");
     await page.evaluate(() => {
       window.history.pushState({}, "", "/studies/st4dy7ab/review");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     await page.waitForTimeout(wait);
     await page.goBack();
-    await page.locator("#main .study-veil, #main .writeup-row, #main .error-box").first().waitFor({ timeout: 15000 });
-    await page.waitForTimeout(1500);
-    const seen = await page.evaluate(() => ({ error: !!document.querySelector("#main .error-box"), veil: !!document.querySelector("#main .study-veil"), text: !!document.querySelector("#main .writeup-row") }));
-    if (seen.error || seen.veil === seen.text) throw new Error(`Back from the review page after ${wait}ms: the Write-up tab shows ${seen.error ? "an error" : seen.text ? "the veil and the write-up" : "neither the veil nor the write-up"}`);
+    await settled();
+    await page.waitForTimeout(2000);
+    const seen = await shows();
+    if (seen.error || !seen[want] || seen[want === "veil" ? "text" : "veil"]) {
+      throw new Error(`Back from the review page after ${wait}ms: the Write-up tab shows ${JSON.stringify(seen)}, not ${want === "veil" ? "the veil" : "the write-up"} alone`);
+    }
+    if (want !== "veil") continue;
+    // the other tabs read with the start too: no verdict on the Claims tab
+    await page.getByRole("tab", { name: /^Claims/ }).click();
+    await page.locator("#main .claim-row, #main .claims-group-title").first().waitFor({ timeout: 15000 });
+    if (!(await page.locator("#main .study-veil").count())) throw new Error(`Back from the review page after ${wait}ms: the Claims tab shows no veil`);
   }
 }
 
@@ -1758,7 +1793,11 @@ async function main(argv) {
       const page = await context.newPage();
       page.on("pageerror", (err) => problems.push(`${name}: page error: ${err.message}`));
       const found = [];
-      const checks = runPage ? runMockChecks(options.viewport.width < 720) : shell ? shellMockChecks(options.viewport.width < 720) : [...GUIDE_CHECKS, guideMockStates];
+      // --only placeStudy,lateVeil runs those checks of the chosen list alone (while working on one)
+      const only = arg("only")?.split(",");
+      const all = runPage ? runMockChecks(options.viewport.width < 720) : shell ? shellMockChecks(options.viewport.width < 720) : [...GUIDE_CHECKS, guideMockStates];
+      const checks = only ? all.filter((c) => only.includes(c.name)) : all;
+      if (only && !checks.length) throw new Error(`--only ${only.join(",")}: no check of that name in this list`);
       await run(page, { name, ...options }, { base, out, ids: MOCK_IDS, facts: MOCK_FACTS, mock: true, timings: {}, problems: found }, checks);
       await context.close();
       problems.push(...found);

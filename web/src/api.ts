@@ -2086,7 +2086,27 @@ export function loginUrl(next: string): string {
 
 const MOCK = import.meta.env.VITE_MOCK === "1";
 
+/** Blind review starts on their way (`POST …/blind`), in this tab. */
+const blindStarts = new Set<Promise<unknown>>();
+/** The longest a read waits for them. */
+const START_WAIT_MS = 4000;
+
+/** Holds `start` as on its way until it settles. A read sent meanwhile waits for it (`request`), so a page opened
+ * in that moment (Back from a review page whose start has not landed) reads the study as the start leaves it,
+ * never as shown a moment before the server veils it. */
+function whileStarting<T>(start: Promise<T>): Promise<T> {
+  blindStarts.add(start);
+  const done = () => void blindStarts.delete(start);
+  start.then(done, done);
+  return start;
+}
+
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  // a failed start changes nothing on the server, and one that hangs holds a read no longer than START_WAIT_MS:
+  // the read goes on either way
+  if (method === "GET" && blindStarts.size) {
+    await Promise.race([Promise.allSettled([...blindStarts]), new Promise((resolve) => setTimeout(resolve, START_WAIT_MS))]);
+  }
   try {
     return await send<T>(method, path, body, signal);
   } catch (error) {
@@ -2216,7 +2236,7 @@ export const api = {
   revealStudy: (slug: string) => request<StudyReveal>("POST", `/api/studies/${enc(slug)}/reveal`),
   /** Starts the caller's blind review of the study (RULINGS, sixth round); writes nothing after a reveal, with
    * every claim answered or without claims. */
-  startBlind: (slug: string) => request<{ seen: boolean; blind: StudyBlind }>("POST", `/api/studies/${enc(slug)}/blind`),
+  startBlind: (slug: string) => whileStarting(request<{ seen: boolean; blind: StudyBlind }>("POST", `/api/studies/${enc(slug)}/blind`)),
   /** Blind review's claims (spec 17 §4.3). */
   studyReview: (slug: string) => get<ReviewQueue>(`/api/studies/${enc(slug)}/review`),
   /** The run frame's sample and its facts; `claim` adds that claim's value on it. */

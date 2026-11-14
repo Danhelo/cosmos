@@ -5,6 +5,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { reportReader, type FrameUrl, type ReportView } from "../../api";
 import { useShare } from "../../hooks";
+import { veiledAnswer } from "../../lib/blind";
 import { formatBytes } from "../../lib/format";
 import { usePaletteActions, type PaletteAction } from "../../lib/palette";
 import { fileByline, fileName } from "../../lib/reports";
@@ -41,6 +42,7 @@ export function FrameReport({
   overflow,
   aside,
   settingsHref,
+  onVeiled,
 }: {
   run: string;
   view: HtmlView;
@@ -50,6 +52,9 @@ export function FrameReport({
   aside?: ReactNode;
   /** The project's settings, for its admins (the palette's `Change in settings`). */
   settingsHref?: string;
+  /** The frame answered "veiled" though the page read this view as shown (`veiledAnswer`): the page reads the view
+   * again and draws its veil. */
+  onVeiled?: () => void;
 }) {
   const share = useShare();
   const token = share?.token ?? null;
@@ -72,6 +77,17 @@ export function FrameReport({
       live = false;
     };
   }, [run, view.path, token, tick]);
+
+  // blind review began after the page read this view (spec 17 §2.4): asked once of each view, and the frame's box
+  // waits meanwhile. A view that comes back still shown, its frame still veiled, shows the error after all
+  const late = !!onVeiled && veiledAnswer(frame.error);
+  const [askedOf, setAskedOf] = useState<HtmlView | null>(null);
+  useEffect(() => {
+    if (!late || askedOf !== null) return;
+    setAskedOf(view);
+    onVeiled?.();
+  }, [late, askedOf, view, onVeiled]);
+  const waiting = late && (askedOf === null || askedOf === view);
 
   const name = fileName(view.path);
   const url = frame.url;
@@ -120,7 +136,7 @@ export function FrameReport({
         aside={aside}
       />
       <p className="print-only report-frame-print">Uploaded page not printed</p>
-      {frame.error ? (
+      {frame.error && !waiting ? (
         <ErrorBox error={frame.error} onRetry={() => setTick((t) => t + 1)} />
       ) : (
         <div className="report-frame-box">

@@ -50,7 +50,7 @@ import * as l2 from "./l2";
 import { judgeAudits } from "./judgeAudits";
 import { autoBaseline, checkRules, compare, gradedScorers, primaryScore, runHealth, rulesJson, sampleFlags, scoreValues, transcriptPairs, weigh, type Point } from "./health";
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
-import { claimAccuracy, isReviewSample, revealStudy, reviewClaim, reviewSample, setReviewBlind, startBlind, studies, studyClaims, studyDetail, studyReview, studyRunFile, studyRuns } from "./studies";
+import { claimAccuracy, isReviewSample, revealStudy, reviewClaim, reviewSample, setReviewBlind, startBlind, startBlindLate, studies, studyClaims, studyDetail, studyReview, studyRunFile, studyRuns } from "./studies";
 import * as rx from "./researcher";
 import * as tg from "./tags";
 import { extraStudyDetail, findIn, homeOf, shellOf, studyList } from "./home";
@@ -1623,8 +1623,22 @@ routes.unshift(
   ["GET", /^\/api\/runs\/([^/]+)\/reports$/, (m, q) => rp.runShelf(decodeURIComponent(m[1]!), reportLimit(q)) ?? notFound("run")],
   ["GET", /^\/api\/studies\/([^/]+)\/reports$/, (m, q) => rp.studyShelf(decodeURIComponent(m[1]!), reportLimit(q)) ?? notFound("study")],
   ["GET", /^\/api\/runs\/([^/]+)\/reports\/(.+)$/, (m) => rp.reportView(decodeURIComponent(m[1]!), filePathOf(m)) ?? notFound("report")],
-  ["GET", /^\/api\/studies\/([^/]+)\/writeup$/, (m) => rp.studyWriteup(decodeURIComponent(m[1]!)) ?? notFound("study")],
-  ["GET", /^\/api\/runs\/([^/]+)\/frame$/, (m, q) => rp.frameUrl(decodeURIComponent(m[1]!), q.get("path") ?? "") ?? notFound("report")],
+  [
+    "GET",
+    /^\/api\/studies\/([^/]+)\/writeup$/,
+    (m) => {
+      startBlindLate();
+      return rp.studyWriteup(decodeURIComponent(m[1]!)) ?? notFound("study");
+    },
+  ],
+  [
+    "GET",
+    /^\/api\/runs\/([^/]+)\/frame$/,
+    (m, q) => {
+      startBlindLate();
+      return rp.frameUrl(decodeURIComponent(m[1]!), q.get("path") ?? "") ?? notFound("report");
+    },
+  ],
   ["POST", /^\/api\/pages$/, (_m, _q, body) => rp.createPage(body as Parameters<typeof rp.createPage>[0])],
   ["GET", /^\/api\/pages\/(\d+)$/, (m) => rp.page(Number(m[1])) ?? notFound("page")],
   ["PATCH", /^\/api\/pages\/(\d+)$/, (m, _q, body) => rp.patchPage(Number(m[1]), body as { title?: string; body?: string }) ?? notFound("page")],

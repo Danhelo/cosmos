@@ -318,7 +318,8 @@ export const studies: StudySummary[] = [
 // One mock viewer, the study shown (`blind` "none") until they start blind review; then veiled (`open`) until
 // they press a Show button or answer every claim (`closed`). `?mock_blind=1` starts with blind review open,
 // `?mock_seen=1` with it closed, `?mock_answered=all` with every claim answered blind, `?mock_claims=24` pads the
-// study to 24 claims with `other` claims.
+// study to 24 claims with `other` claims. `?mock_blind=late` starts blind review as another tab would: once,
+// just before the first write-up or frame is read, after the page has read the study as shown.
 
 const QUERY = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
 
@@ -696,6 +697,15 @@ export function resetStudyMock({ blind = false, seen = false, answered = false }
 
 const START = { blind: QUERY.get("mock_blind") === "1", seen: QUERY.get("mock_seen") === "1", answered: QUERY.get("mock_answered") === "all" };
 if (START.blind || START.seen || START.answered) resetStudyMock(START);
+
+let late = QUERY.get("mock_blind") === "late";
+/** `?mock_blind=late`: blind review begins elsewhere, once, now (the mock's write-up and frame reads call this
+ * first), so the page that read the study as shown meets a veiled answer. */
+export function startBlindLate(): void {
+  if (!late) return;
+  late = false;
+  startBlind(STUDY);
+}
 
 // ---------------------------------------------------------------- blind review (spec 17 §4.3)
 // Built from an allowlist, as the server's: nothing of a claim row is copied without being named here.

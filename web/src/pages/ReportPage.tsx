@@ -208,7 +208,17 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
       </>
     );
   } else if (view.kind === "html") {
-    body = <FrameReport run={slug} view={view} crumbs={crumbs} overflow={overflow} aside={readingToggle} settingsHref={run && hasRole(role, "admin") ? projectPath(run.project, "/settings") : undefined} />;
+    body = (
+      <FrameReport
+        run={slug}
+        view={view}
+        crumbs={crumbs}
+        overflow={overflow}
+        aside={readingToggle}
+        settingsHref={run && hasRole(role, "admin") ? projectPath(run.project, "/settings") : undefined}
+        onVeiled={share ? undefined : reload}
+      />
+    );
   } else if (view.kind === "image") {
     body = (
       <>
