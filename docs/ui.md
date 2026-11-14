@@ -214,6 +214,10 @@ The app is a quiet sky: a few movements, each of which means live, selected, arr
 - Daylight has the same motion without the sky's stars and without blurred glows.
 - No sound, confetti, sparkles, shooting stars, parallax, cursor effects, gradient text, shimmer, pulsing
   badges, smooth scrolling or attention loops.
+- A new page starts at the top; Back, Forward and reload return to the place and, after keyboard use, the
+  control you left (`components/ScrollMemory.tsx`, `lib/scrollMemory.ts`), with an instant scroll. While the
+  page draws, the frame keeps the old height (`--restore-h` on `.app`) and `main` waits out of sight
+  (`:root[data-restoring="hold"]`); it shows at its place (`"pin"`), so nothing slides into view.
 
 **Tokens** (`tokens.css`, the motion block of `:root`, the same in both themes):
 
@@ -247,7 +251,7 @@ owner removes the element on `animationend`, or at once when `getAnimations()` i
 `.arrive-d0` to `-d7`, `.star-selected` (the halo, on `::after`; it twinkles only with `data-live="on"`),
 `.check-draw` (a path with `pathLength="1"`), `.rise-from-baseline` with `.is-drawing`, `.sky` and
 `.sky-star-1` to `-4`, `.brand-mark[data-loading] .brand-dot`, `.satellite` and its parts, and the overlays'
-entries (`.popover-panel`, `.bell-menu`, `.dialog[open]`, sheets, the palette, the overlay sidebar, the side
+entries (`.popover-panel`, `.peek`, `.bell-menu`, `.dialog[open]`, sheets, the palette, the overlay sidebar, the side
 panel and its `data-closing` exit, `dialog[open]::backdrop`, `.toast-enter`, `.toast-moved`, `.hl-float`).
 Other files do not set `animation`, `box-shadow`, `opacity` or `transform` on these classes. Transitions (a
 control's colours, a chevron, a marker) stay in the file of what they style, under the token rules. Every loop
@@ -256,13 +260,15 @@ and the panel's exit `forwards`, since their elements go), so at rest no element
 opacity.
 
 **The movements**, by the ids the specs cite: M1 the sky's twinkle (`.sky-star`: dark, above 1100px, in an
-open layout, never while the page has `[data-reading]`); M2 content arrival; M3 the sample stars coming out;
+open layout, never while the page has `[data-reading]`; reading mode opens no sky); M2 content arrival; M3 the sample stars coming out;
 M4 star hover; M5 a group's dim; M6 the selected star; M7 the brand star while a route loads; M8 still
 placeholders; M9 the sliding tab and sidebar markers; M10 overlays in; M11 the side panel, sheets and the
 overlay sidebar; M12 a working agent's satellite; M13 an answer landing; M14 a trace step arriving; M15 a
 thread folding and unfolding; M16 a blind review answer; M17 a figure drawn from the logs; M18 the theme
-cross-fade; M19 Copied; M20 a control's response; M21 busy (`.spinner`). Overlays close at once; only the
-side panel has an exit. Nothing else moves, in CSS or in script.
+cross-fade; M19 Copied; M20 a control's response; M21 busy (`.spinner`). M10 includes the evidence peek
+(`.peek`); M20 includes a column handle's line (its colour after `--dur-200` on hover, at once on focus and
+drag). Overlays close at once; only the side panel has an exit. Reading mode, the outline's mark, a resize and
+paper add no movement. Nothing else moves, in CSS or in script.
 
 **Kit parts.**
 
@@ -300,13 +306,14 @@ Every primitive lives in `web/src/components/ui/` and is exported from `componen
 
 - **Actions**: `Button`, `ButtonLink`, `buttonClass`, `IconToggle`
 - **Labels**: `Badge`, `IdentityChip`, `FilterChip`, `Kbd`, `Avatar`, `Icon` (`ICON_NAMES`), `CitationChip`
-- **Navigation**: `Tabs`, `Segmented`, `SectionNav`, `FacetList`, `PageHeader`, `Crumbs`
+- **Navigation**: `Tabs`, `Segmented`, `SectionNav`, `FacetList`, `PageHeader`, `Crumbs`, `ColumnHandle`
+  (`probeLimits`)
 - **Containers**: `Panel`, `Card`, `Callout`, `EmptyState`, `Skeleton`
 - **Text**: `Markdown` (comments, agent answers and Ask messages as spec 15's safe Markdown subset, through
   `lib/markdown`; transcripts stay plain text)
 - **Forms**: `Field`, `Input`, `Select`, `Textarea`, `Checkbox`, `FilterBar`
 - **Overlays**: `Dialog`, `Sheet`, `ConfirmDialog`, `Popover`, `Menu`, `OverflowMenu`, `ToastProvider`,
-  `useToast`, `useConfirm`
+  `useToast`, `useConfirm`, `usePeek`, `PeekLoad`
 
 The domain wrappers keep their files and names: `HealthBadge`, `HealthGlyph` and `HealthBar` (it stretches to
 its container, in a row taking the room its neighbours leave; `wide` spans a panel at 8px; `compact` is 64px) in
@@ -366,6 +373,47 @@ What the kit adds for pages:
   Spec 15's empty places and their drawings (spec 19 §2.5): "No threads here" (`clear`), "This thread is gone"
   (`away`), the Ask tab's "Ask about <context.label>" (`first`), "No agents in this project" (`first`), "Every
   agent is switched off" (`away`) and "No agents yet" (`first`).
+- **ColumnHandle** (`kind` `panel`, `reports` or `notes`; `controls`, the column's id): the first child of the
+  column it resizes, a 9px strip (20px under `(hover: none)`) centred on the column's left edge
+  (`ui/column.css`), `role="separator"`, `aria-orientation="vertical"`, labelled `Side panel width`, `Reports
+  width` or `Notes and details width`, with `aria-valuenow`, `-min`, `-max` and `-text` (`{w} px`) measured.
+  Nothing shows at rest; hover draws a 2px `--border-strong` line after `--dur-200`, focus a `--focus` line at
+  once (no ring), a drag an `--accent` line. A pointer drag writes the width each frame and keeps it on
+  release; Escape during a drag puts the old width back. With focus, ArrowLeft and ArrowRight widen and narrow
+  by 16px (64 with Shift), Home and End go to the limits, Enter or a double-click returns to the default
+  (the stored width is removed); with Alt, Ctrl or Meta those keys stay the browser's. `probeLimits(column,
+  cssVar)` measures the CSS clamp by setting the property to 0 and to a huge width and reading the column, on
+  the first press of a key and on focus, never per move. While a drag runs `:root[data-resizing]` keeps the
+  resize cursor everywhere, stops text selection and lets the pointer cross an iframe. Its containing block
+  is `:where(:has(> .column-handle)) { position: relative }`, at zero specificity in the `ui` layer, so a
+  page's own position for the column wins. No handle at 1100px and under or on paper.
+- **Peeks** (`components/ui/Peek.tsx`, `lib/peek.ts`): `usePeek(card)` returns `trigger`, props to spread on
+  a link, and `layer`, rendered beside it: a card (`.peek`, `role="tooltip"`, the trigger's
+  `aria-describedby` while open) after 400ms of hover (`PEEK_OPEN_MS`; at once while another card the pointer
+  held is open or within 300ms of its closing, `PEEK_WARM_MS`), or at once on keyboard focus (`:focus-visible`, never a focus
+  `ScrollMemory` gives back, `restoringFocus()`). It closes 150ms after the pointer leaves both trigger and
+  card (`PEEK_CLOSE_MS`), at once on Escape (one capture-phase `keydown` listener on `window`, held only while
+  a card is open, which calls `preventDefault`), on a press, on a resize, on focus moving anywhere but the
+  trigger and the card, and on an outside scroll; a card held by keyboard focus is placed again on scroll
+  while its trigger stays in the window. One card at a time; nothing in it is focusable; none on touch
+  (`pointerType` `touch`). It is portalled to `body`, or into the open modal `<dialog>` that holds the
+  trigger, `position: fixed`, at most 360 by 320 and 12px inside the window's edges (`PEEK_GUTTER`), 4px from
+  the trigger's line (`PEEK_GAP`): below it when it fits, else above, else on the side with more room,
+  its height capped to that room; `usePeek` writes `--peek-x`,
+  `--peek-y` and `--peek-max-h` with `style.setProperty` and places it again when the card's size changes.
+  The trigger carries no native `title`. `PeekLoad` (`load(signal)`, `children(value)`, `failed`) draws three
+  still `.skeleton` rows in a 240px `.peek-loading` while it loads, aborts on close and reads `load` once; the
+  caller caches. A window-level Escape handler elsewhere skips an event already `defaultPrevented`, so an
+  open card closes first.
+  The cards that use it: a checked number's (`components/reports/NumberPeek.tsx`, the margin note's look via
+  `MarginNote`), a reference chip's (`RefChip` with `peek`, `UnfurlBlock` with `card`) and a message citation's
+  (`components/CiteChip.tsx`, used by `lib/markdown/render.tsx` and `Trace.tsx`). A message card is
+  `.peek-message` (`ui/overlay.css`): one fixed size whether it loads, shows the message or failed, 320px wide
+  (less on a narrow window) and `20px + var(--s-8) + 6 * var(--lh-13)` high, so it is placed once; its head
+  (`.peek-message-head`, 20px) holds the author as an `IdentityChip` in `lib/authors` words, `Auditor rewrite`
+  when the auditor rewrote the post, and the place (`.peek-message-place`, mono, cut with an ellipsis), both
+  giving way inside the width; the text (`.peek-message-text`) is plain text clamped at six lines; the failed
+  line (`.peek-message-failed`) is `--fg-muted`.
 - **Disclosures**: `DisclosureIcon` (`components/ui/Icon.tsx`) is the one disclosure glyph, a chevron that
   turns down when its `<details>` is open or its button is `aria-expanded="true"`; a `<summary>` that holds it
   drops the browser's own marker.
@@ -487,6 +535,8 @@ passes through to the outer one, so there is never a second stack. Then:
 | `ToastProvider`, `useToast`, `useConfirm` | what an action did; asking before a destructive one | see "Toasts and confirmations" | toast an error a person must fix |
 | `Avatar`, `Kbd`, `IconToggle` | a person or project; a key; a pressed state (Pin, Star) | `IconToggle` with a `label` and `pressedLabel` | colour a person's fallback avatar (it is neutral) |
 | `Icon` | every glyph | `title` when the icon alone carries meaning, otherwise it is decorative | draw an SVG or use a Unicode glyph as an icon |
+| `ColumnHandle` | a column beside the reading column whose width the person sets | a kind in `lib/columns.ts` with its storage key and label; the limits in the column's CSS clamp | write a limit in script; give it a ring |
+| `usePeek`, `PeekLoad` | the evidence behind a link, shown without leaving the page | the card as the trigger's description; a cache in the caller for fetched content | put a link or a button in the card; peek where the evidence is already printed beside the text |
 
 ## Checks
 
