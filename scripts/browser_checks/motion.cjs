@@ -650,7 +650,7 @@ const settledBack = (page) => page.waitForFunction(() => !document.documentEleme
  * rest; at 390 again with slow answers (`?mock_slow=1`).
  */
 async function restComforts(browser, cfg, f, pages, options) {
-  const base = (pageOf(pages, "home") ?? pageOf(pages, "writeup") ?? [])[0]?.replace(/\/(\?.*)?$/, "").replace(/\/studies\/.*$/, "");
+  const base = pages.length ? new URL(pages[0][1]).origin : null;
   const wide = cfg.viewport.width > 1100;
   const visit = async (init, arg, fn) => {
     const context = await checkContext(browser, { ...options, reducedMotion: "no-preference" });
