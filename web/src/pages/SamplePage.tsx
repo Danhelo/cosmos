@@ -350,7 +350,9 @@ function SampleHeader({ sample, run, order, runPending = false }: { sample: Samp
           {
             label: (
               <>
-                <span className="crumb-run">{breakable(runName)}</span>
+                <span className="crumb-run" title={runName}>
+                  {breakable(runName)}
+                </span>
                 {run?.pr ? <span className="crumb-pr num">#{run.pr}</span> : null}
               </>
             ),

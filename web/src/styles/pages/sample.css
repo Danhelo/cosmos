@@ -57,6 +57,34 @@
 .sample-head .crumb-sep {
   padding: 0 var(--s-2);
 }
+/* wider than a phone the crumbs keep one line whatever the column's width: the run's name gives way (an
+   ellipsis; its title has it whole) and the sample's place stays. So the row has one height from the first
+   paint, whenever the run's name and the steps beside it land */
+@media (width > 720px) {
+  .sample-head .crumbs {
+    display: flex;
+    align-items: baseline;
+    overflow-wrap: normal;
+    white-space: nowrap;
+  }
+  .sample-head .crumbs > * {
+    flex: none;
+  }
+  .sample-head .crumbs > :first-child {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: baseline;
+    min-width: 0;
+  }
+  .sample-head .crumb-run {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sample-head .crumb-sep {
+    white-space: pre;
+  }
+}
 .sample-crumb-pos {
   color: var(--fg-muted);
   white-space: nowrap;
