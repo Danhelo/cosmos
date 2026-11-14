@@ -73,7 +73,8 @@ over 160 characters drops from `--text-40` to `--text-32` (`--text-24` on phones
 ### 2.1 The study page (`/studies/:slug`)
 
 The page sits in spec 14's shell: the sidebar marks **Studies** active. The main column is `--w-reading`
-(960px) plus the aside on the Claims tab.
+(960px) plus the aside on the Claims tab and, above 1100px, the reports rail on the Write-up tab: the write-up
+has the page's width beside its rail, so its text and margin notes sit side by side.
 
 **Header** (top to bottom, in source order; kit `PageHeader`):
 
