@@ -588,6 +588,165 @@ async function movements(page, f, pages, mock) {
   }
 }
 
+// ------------------------------------------------------------------ the comforts (RULINGS seventh round)
+
+/** The page of `pages` by label: [url, selector], or null. */
+const pageOf = (pages, label) => {
+  const found = pages.find(([l]) => l === label);
+  return found ? [found[1], found[2]] : null;
+};
+
+/** Moves the pointer to the middle of the first visible match of `sel`. */
+async function pointAt(page, sel) {
+  const target = visible(page, sel);
+  await target.scrollIntoViewIfNeeded();
+  const b = await target.boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + Math.min(b.height / 2, 200));
+}
+
+/** Part 1 over 720px on the mock: the panel's handle hovered and focused, a number's card and a message's card
+ * shown, each a step with nothing that moves; the cards with no animation duration at all. */
+async function stillComforts(page, f, pages, mock) {
+  if (!mock || page.viewportSize().width <= 1100) return;
+  const sample = pageOf(pages, "transcript-rollback");
+  if (sample) {
+    const where = "still transcript-rollback";
+    await page.goto("about:blank");
+    await settle(page, sample[0], sample[1]);
+    const HANDLE = "aside.side-panel > .column-handle";
+    if (!(await has(page, HANDLE))) {
+      await page.keyboard.press("ControlOrMeta+j");
+      await reached(page, (sel) => !!document.querySelector(sel), HANDLE);
+    }
+    if (!(await has(page, HANDLE))) f.missing("panel", where, "the side panel has no column handle");
+    else {
+      await page.mouse.move(1, 1);
+      await stillStep(page, f, where, "column handle hovered", () => pointAt(page, HANDLE), (sel) => document.querySelector(sel).matches(":hover"), HANDLE);
+      await stillStep(page, f, where, "column handle focused", () => page.locator(HANDLE).focus(), (sel) => document.activeElement === document.querySelector(sel), HANDLE);
+    }
+  }
+  for (const [label, trigger, shown] of [
+    ["writeup", ".writeup a.num-link", ".peek"],
+    ["thread-message", 'a.cite-chip[href="/samples/101?branch=branch-1#msg-9"]', ".peek .peek-message-text"],
+  ]) {
+    const at = pageOf(pages, label);
+    if (!at) continue;
+    const where = `still ${label}`;
+    await page.goto("about:blank");
+    await settle(page, at[0], at[1]);
+    await page.mouse.move(1, 1);
+    await stillStep(page, f, where, "peek shown", () => pointAt(page, trigger), (sel) => !!document.querySelector(sel), shown);
+    const duration = await page.evaluate(() => (document.querySelector(".peek") ? getComputedStyle(document.querySelector(".peek")).animationDuration : null));
+    if (duration !== "0s") f.problem(where, `peek shown: the card's animation duration is ${duration}, not 0s`);
+  }
+}
+
+/** Waits for a restore to end and the page to be drawn. */
+const settledBack = (page) => page.waitForFunction(() => !document.documentElement.hasAttribute("data-restoring") && !document.querySelector(".skeleton"), null, { timeout: 15000 });
+
+/**
+ * Part 2 on the mock: the stored column widths and reading mode drawn before the first paint (no shift from them),
+ * and Back to a scrolled page: the layout shift without recent input from popstate to settle, with nothing held at
+ * rest; at 390 again with slow answers (`?mock_slow=1`).
+ */
+async function restComforts(browser, cfg, f, pages, options) {
+  const base = (pageOf(pages, "home") ?? pageOf(pages, "writeup") ?? [])[0]?.replace(/\/(\?.*)?$/, "").replace(/\/studies\/.*$/, "");
+  const wide = cfg.viewport.width > 1100;
+  const visit = async (init, arg, fn) => {
+    const context = await checkContext(browser, { ...options, reducedMotion: "no-preference" });
+    await context.addInitScript(recorder);
+    if (init) await context.addInitScript(init, arg);
+    const page = await context.newPage();
+    page.on("pageerror", (err) => f.problem("page", `page error: ${err.message.split("\n")[0]}`));
+    try {
+      await fn(page);
+    } finally {
+      await context.close();
+    }
+  };
+  const store = (pairs) => {
+    try {
+      for (const [k, v] of Object.entries(pairs.local ?? {})) localStorage.setItem(k, v);
+      for (const [k, v] of Object.entries(pairs.session ?? {})) sessionStorage.setItem(k, v);
+    } catch (e) {
+      // no storage here
+    }
+  };
+  if (wide) {
+    await visit(store, { local: { "cosmos.column.panel": "600", "cosmos.column.reports": "480" } }, async (page) => {
+      for (const label of ["writeup", "transcript-rollback"]) {
+        const at = pageOf(pages, label);
+        if (at) await atRest(page, f, `${label} with stored column widths`, at[0], at[1]);
+      }
+    });
+    const writeup = pageOf(pages, "writeup");
+    if (writeup) {
+      await visit(store, { local: { "cosmos.panel.study": "closed" }, session: { "cosmos.reading-mode": "on" } }, async (page) => {
+        await atRest(page, f, "writeup in reading mode", writeup[0], writeup[1]);
+        if (!(await page.locator("div.app[data-reading-mode]").count())) f.problem("at rest writeup in reading mode", "the write-up opened with the mode stored is not in reading mode");
+      });
+    }
+  }
+  if (!base) return;
+  for (const slow of cfg.viewport.width <= 720 ? [false, true] : [false]) {
+    await visit(null, null, async (page) => {
+      for (const [label, path, selector] of [
+        ["run", "/runs/k7q2m4xa", "a[data-star]"],
+        ["claims", "/studies/st4dy7ab?tab=claims", ".claims-group-title"],
+        ["writeup", "/studies/st4dy7ab?tab=writeup", ".writeup-row"],
+        ["sample", "/samples/101", "[id^=msg-]"],
+      ]) {
+        const where = `Back to ${label}${slow ? " (slow)" : ""}`;
+        f.ran("Back");
+        try {
+          const url = `${base}${path}${slow ? `${path.includes("?") ? "&" : "?"}mock_slow=1` : ""}`;
+          await page.goto("about:blank");
+          await settle(page, url, selector);
+          await settledBack(page);
+          await page.evaluate(() => window.scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * 0.6));
+          await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          // away within the app, then Back
+          await page.evaluate(() => {
+            history.pushState(null, "", "/p/ma-auto-evals");
+            dispatchEvent(new PopStateEvent("popstate"));
+          });
+          await page.locator("main .home-runs, main h1").first().waitFor({ timeout: 15000 });
+          await settledBack(page);
+          const t0 = await page.evaluate(() => performance.now());
+          await page.goBack();
+          await page.locator(selector).first().waitFor({ timeout: 15000 });
+          await settledBack(page);
+          await page.waitForTimeout(REST_MS); // at rest: a late jump or a hold would show by now
+          const { shifts } = await logOf(page);
+          const shift = Math.round(shifts.filter((s) => !s.recent && s.at >= t0).reduce((n, s) => n + s.value, 0) * 1000) / 1000;
+          if (shift > SHIFT_GATE) f.problem(where, `layout shift ${shift} from popstate to rest (at most ${SHIFT_GATE})`);
+          if (await page.evaluate(() => document.documentElement.hasAttribute("data-restoring"))) f.problem(where, "data-restoring is still set at rest");
+          f.shifts.push(`${where} ${shift}`);
+        } catch (err) {
+          f.problem(where, err.message.split("\n")[0]);
+        }
+      }
+    });
+  }
+}
+
+/** Part 3 over 720px on the mock: a number's card rises in like the other M10 overlays, 140 ms. */
+async function peekRises(page, f, pages, mock) {
+  if (!mock || page.viewportSize().width <= 720) return;
+  const at = pageOf(pages, "writeup");
+  if (!at) return f.missing("writeup", "movements", 'no "writeup" page in the list');
+  await page.goto("about:blank");
+  await settle(page, at[0], at[1]);
+  await page.mouse.move(1, 1);
+  await resetLog(page);
+  await pointAt(page, ".writeup a.num-link");
+  if (!(await reached(page, () => !!document.querySelector(".peek")))) return f.problem("movements", "writeup: hovering a number shows no card");
+  await page.waitForTimeout(300);
+  const rose = named(await logOf(page), "rise-in", /(^|\.)peek(?![\w-])/);
+  f.ran("peek");
+  if (rose.length !== 1 || rose[0].duration !== 140) f.problem("movements", `writeup: want one 140 ms rise-in on .peek, got ${JSON.stringify(rose.map((e) => [e.target, e.duration]))}`);
+}
+
 // ------------------------------------------------------------------ the three parts in one configuration
 
 /**
@@ -616,16 +775,21 @@ async function check(browser, cfg, pages, { parts = [1, 2, 3], mock = false, con
   };
   if (parts.includes(1)) {
     const { context, page } = await make("reduce");
-    await each(still, page).finally(() => context.close());
+    await each(still, page)
+      .then(() => stillComforts(page, f, pages, mock))
+      .catch((err) => f.problem("still comforts", err.message.split("\n")[0]))
+      .finally(() => context.close());
   }
   if (parts.includes(2)) {
     const { context, page } = await make("no-preference");
     await each(atRest, page).finally(() => context.close());
+    if (mock) await restComforts(browser, cfg, f, pages, { ...options, ...contextOptions }).catch((err) => f.problem("at rest comforts", err.message.split("\n")[0]));
   }
   if (parts.includes(3)) {
     const { context, page } = await make("no-preference");
     try {
       await movements(page, f, pages, mock);
+      await peekRises(page, f, pages, mock);
     } catch (err) {
       f.problem("movements", err.message.split("\n")[0]);
     } finally {
