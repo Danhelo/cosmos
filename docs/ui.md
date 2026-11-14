@@ -160,8 +160,7 @@ buttons and `--h-touch-sm` 32 for small buttons, chips, segments and list items;
 (`main.tsx`). Each column's own rule clamps its property, so the limits are written once, in CSS: a rail from
 `--w-col-min` 280 to `--w-col-max` 560, the panel from `--w-panel-min` 360 to `--w-reading`, and never wider
 than its default if that would leave the reading column beside it under `--w-read-min` 480 (`side-panel.css`,
-`reports.css` and `writeup.css`'s `--reports-w`, `sample.css`). `--col-reserve` in the reports rail's rule is
-room another column in that layout would take from the rail's limit; nothing sets it. At 1100px and under no
+`reports.css` and `writeup.css`'s `--reports-w`, `sample.css`). At 1100px and under no
 column is resizable and the stored widths change nothing.
 
 **The reports rail** (`components/reports/ReportRail.tsx`) is the column plus its body: `aside.report-rail`

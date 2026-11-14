@@ -269,8 +269,7 @@ questions and what the designs share. The same restraint holds: each addition is
 - **Shared files.** Each package touches a shared file only in its own small hunk. `StudyWriteup.tsx`,
   `ReportPage.tsx`, `WriteupView.tsx`, `reports.css` and `writeup.css` are edited by several: the outline's
   rail rules land first in their track, the rail (`ReportRail`) is the column with the handle and its body
-  (`.report-rail-body`) has the sticky `position`, `top`, `max-height` and `overflow`, and `--col-reserve` is
-  the rail limit's hook for another column's room (the outline takes none, so nothing sets it). `main.tsx`
+  (`.report-rail-body`) has the sticky `position`, `top`, `max-height` and `overflow`. `main.tsx`
   gains the column widths, `installPrintPrep` and a `ScrollMemory` in each router. The peek does not open on a
   focus that `ScrollMemory` gives back
   (`restoringFocus()`); the handle and the peek are hidden on paper.

@@ -298,7 +298,7 @@ blocks and centred for figures, as on the board). They are simply there: no moti
 | earlier copies | `Also in post {s} · {author} · earlier` (`--notice-fg`), a link to the oldest; with more: `and {m} more` (`--fg-2`) |
 | figure differs | `The two drawings differ` (`--danger-fg`); one line per difference (`--fg-2`): `Image: {k}/{n} · logs: {k'}/{n'} · {target} · {variant}` |
 | figure not drawn | `Not drawn from the logs` and its reason label, as above |
-| threads | `1 thread on this block` or `{n} threads on this block` (`on the figure`, `on the table` for those kinds), a link that selects the block (§2.7) |
+| threads | `1 thread on this block` or `{n} threads on this block` (`on the figure`, `on the table` for those kinds), a link that selects the block (§2.7); where the rail is not showing (reading mode, the side panel open) it opens the block's thread in the side panel to read, with no reply box, which ends reading mode; on a share link it only selects |
 
 At most four notes per block; the rest go behind a disclosure `{n} more checks` that opens in place.
 
