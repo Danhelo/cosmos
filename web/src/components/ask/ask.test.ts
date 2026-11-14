@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { AskSummary } from "../../api";
+import { ApiError, type AskSummary } from "../../api";
 import type { Citation } from "../../lib/markdown";
-import { askHighlight, contextKey, earlierAsks, earlierLabel, linkedAsk, loadedFor, moveChoices, moveLabel, openingAsk, rememberAsk, rememberedAsk, sentHere } from "./ask";
+import { askHighlight, contextKey, earlierAsks, earlierLabel, heldAsk, linkedAsk, loadedFor, moveChoices, moveLabel, openingAsk, rememberAsk, rememberedAsk, sentHere } from "./ask";
 
 const NOW = new Date("2026-11-12T12:00:00Z");
 
@@ -34,6 +34,20 @@ describe("which conversation the tab shows", () => {
     expect(openingAsk(rememberedAsk(key), [summary(2, "b")])).toBeNull();
     rememberAsk(key, { ask: 1 });
     expect(openingAsk(rememberedAsk(key), [summary(2, "b")])).toEqual({ ask: 1 });
+  });
+});
+
+describe("a conversation held from its asker (spec 15 §4.12)", () => {
+  it("is a 409 whose reason is veiled, as the server answers while its study is reviewed blind", () => {
+    expect(heldAsk(new ApiError(409, "shown after you see the study", { detail: "shown after you see the study", reason: "veiled" }))).toBe(true);
+  });
+
+  it("is no other refusal or error", () => {
+    expect(heldAsk(new ApiError(409, "this conversation is in a thread now", { detail: "this conversation is in a thread now" }))).toBe(false);
+    expect(heldAsk(new ApiError(404, "ask not found", { detail: "ask not found", reason: "veiled" }))).toBe(false);
+    expect(heldAsk(new ApiError(409, "veiled"))).toBe(false);
+    expect(heldAsk(new Error("offline"))).toBe(false);
+    expect(heldAsk(undefined)).toBe(false);
   });
 });
 
