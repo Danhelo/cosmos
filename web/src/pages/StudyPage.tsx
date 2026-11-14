@@ -3,7 +3,7 @@
 // (`blind` "open"): then the Claims tab and the Brief's conclusions show the veil, the aside keeps to the raw
 // record and the side panel is held. `Review blind` starts blind review before it opens. Share links are never
 // veiled.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Navigate, useParams, useSearchParams } from "react-router-dom";
 import { ApiError, api, type Claim, type ClaimAccuracy, type JudgeAuditResults, type StudyBlind, type StudyDetail, type StudyLaunch } from "../api";
 import { useBlindClick, useStartBlind } from "../components/BlindReview";
@@ -316,6 +316,19 @@ function StudyBody({ study, initialClaims, seen, blind: blindReview, onReload }:
   const answered = share ? 0 : claims.filter((c) => c.mine).length;
   const accuracy = useAsync<ClaimAccuracy | null>(() => (share || !seen ? Promise.resolve(null) : api.claimAccuracy(study.slug)), [study.slug, share, seen, answered]);
   const audits = useAuditResults(study, share);
+  // the write-up answered "veiled" to a page that read the study as shown: blind review began after that read
+  // (another tab, or the review page left before its start landed). The veil shows at once and the study is
+  // read again; once that read says where blind review stands, `seen` alone decides
+  const [veiledLate, setVeiledLate] = useState(false);
+  useEffect(() => setVeiledLate(false), [blindReview]);
+  const onVeiled = useCallback(() => {
+    setVeiledLate(true);
+    onReload();
+  }, [onReload]);
+  const onUnveiled = useCallback(() => {
+    setVeiledLate(false);
+    onReload();
+  }, [onReload]);
   const [params, setParams] = useSearchParams();
   const tabs = shownTabs(study, share);
   const wanted = params.get("tab");
@@ -559,8 +572,10 @@ function StudyBody({ study, initialClaims, seen, blind: blindReview, onReload }:
         {tab === "writeup" ? (
           // spec 16's write-up, behind the Write-up veil while reviewing blind (spec 17 §2.4); it fetches nothing then
           <>
-            {!seen ? <Veil study={slug} label="Shows the auditor's conclusions" button={study.has_writeup || !study.reports ? "Show the write-up" : "Show the reports"} blindLink onShown={onReload} /> : null}
-            <StudyWriteup slug={slug} veiled={!seen} share={share} />
+            {!seen || veiledLate ? (
+              <Veil study={slug} label="Shows the auditor's conclusions" button={study.has_writeup || !study.reports ? "Show the write-up" : "Show the reports"} blindLink onShown={onUnveiled} />
+            ) : null}
+            <StudyWriteup slug={slug} veiled={!seen || veiledLate} share={share} onVeiled={share ? undefined : onVeiled} />
           </>
         ) : null}
         {tab === "claims" ? (

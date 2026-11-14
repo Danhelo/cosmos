@@ -1,8 +1,27 @@
 import { describe, expect, it } from "vitest";
-import type { StudyReveal } from "../api";
+import { ApiError, type StudyReveal } from "../api";
 import { mockRequest } from "../mock/server";
 import { resetStudyMock, STUDY } from "../mock/studies";
-import { blindReviewAction, blindReviewPath, canReviewBlind, plainClick, queueStartingBlind, START_FAILED, StartFailed, startBlindReview } from "./blind";
+import { blindReviewAction, blindReviewPath, canReviewBlind, plainClick, queueStartingBlind, START_FAILED, StartFailed, startBlindReview, veiledAnswer } from "./blind";
+
+describe("veiledAnswer", () => {
+  it("is a 409 that gives veiled as its reason", () => {
+    expect(veiledAnswer(new ApiError(409, "shown after you see the study", { detail: "shown after you see the study", reason: "veiled" }))).toBe(true);
+  });
+  it("is no other answer", () => {
+    expect(veiledAnswer(new ApiError(409, "a conflict", { detail: "a conflict" }))).toBe(false);
+    expect(veiledAnswer(new ApiError(404, "not found", { detail: "not found", reason: "veiled" }))).toBe(false);
+    expect(veiledAnswer(new ApiError(409, "veiled"))).toBe(false);
+    expect(veiledAnswer(new Error("offline"))).toBe(false);
+    expect(veiledAnswer(undefined)).toBe(false);
+  });
+  it("is what the mock's write-up answers once blind review has started", async () => {
+    resetStudyMock();
+    await mockRequest("POST", `/api/studies/${STUDY}/blind`);
+    await expect(mockRequest("GET", `/api/studies/${STUDY}/writeup`)).rejects.toSatisfy(veiledAnswer);
+    resetStudyMock();
+  });
+});
 
 describe("canReviewBlind", () => {
   it("is open while a claim is unanswered and blind review is not closed", () => {

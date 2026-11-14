@@ -3,6 +3,7 @@
 // for each context ("New conversation" and a move empty it); a fresh page shows the one the URL names
 // (`?panel=ask&ask=<id>`, a notification's link), else the newest one here that is not in a thread.
 import type { AskSummary } from "../../api";
+import { veiledAnswer } from "../../lib/blind";
 import { timeAgo } from "../../lib/format";
 import { toPlainText, type Citation } from "../../lib/markdown";
 import type { HighlightDraft } from "../Highlights";
@@ -41,9 +42,7 @@ export function sentHere(pending: { send: boolean; key: string }, key: string): 
  * are reviewing blind, which can start after the question. The tab then shows no conversation, and keeps it for
  * when blind review closes. */
 export function heldAsk(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  const { status, body } = error as { status?: unknown; body?: unknown };
-  return status === 409 && typeof body === "object" && body !== null && (body as { reason?: unknown }).reason === "veiled";
+  return veiledAnswer(error);
 }
 
 /** What the tab shows for a context: `null` is no conversation (the empty state). */

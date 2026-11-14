@@ -1,9 +1,13 @@
 // The study's Write-up tab (docs/specs/16 §2.3, spec 17 §2.4): the auditor's write-up with its rail (the shelf in
 // list density and the selected block's thread), or, when the audit has reports but no write-up, the shelf in
 // cards density as the whole body. While `veiled` (a member reviewing the study blind) it renders nothing and
-// fetches nothing: spec 17's study page draws the veil in its place. The study page registers the side panel.
+// fetches nothing: spec 17's study page draws the veil in its place. A write-up that answers "veiled" to a page
+// that read the study as shown tells the page (`onVeiled`), which draws the veil. The study page registers the
+// side panel.
+import { useEffect } from "react";
 import { ApiError, reportReader, type ReportDoc } from "../../api";
 import { useAsync, useCurrentProject, useMe, useShare } from "../../hooks";
+import { veiledAnswer } from "../../lib/blind";
 import { hasRole, roleIn } from "../../lib/projects";
 import { shelfHeading } from "../../lib/reports";
 import { usePanelState } from "../../lib/sidePanel";
@@ -18,9 +22,9 @@ import { ReportRail } from "./ReportRail";
 import { ReportsShelf, useReportsShelf } from "./ReportsShelf";
 import { useBlockSelection, WriteupView } from "./WriteupView";
 
-export function StudyWriteup({ slug, veiled }: { slug: string; veiled: boolean; share?: boolean }) {
+export function StudyWriteup({ slug, veiled, onVeiled }: { slug: string; veiled: boolean; share?: boolean; /** The write-up answered "veiled" though the page read the study as shown (`veiledAnswer`). */ onVeiled?: () => void }) {
   if (veiled) return null;
-  return <Shown key={slug} slug={slug} />;
+  return <Shown key={slug} slug={slug} onVeiled={onVeiled} />;
 }
 
 /** Still shapes of the byline and four paragraphs while the write-up loads. */
@@ -33,7 +37,7 @@ export function WriteupLoading() {
   );
 }
 
-function Shown({ slug }: { slug: string }) {
+function Shown({ slug, onVeiled }: { slug: string; onVeiled?: () => void }) {
   const share = useShare();
   const token = share?.token ?? null;
   const me = useMe();
@@ -62,7 +66,12 @@ function Shown({ slug }: { slug: string }) {
   const outline = useDocOutline(doc.data ?? null);
   usePrintAction(!!doc.data);
 
-  if (doc.error) return <ErrorBox error={doc.error} onRetry={doc.reload} />;
+  // blind review began after the page read the study: the page shows the veil in this place, not an error
+  const late = !!onVeiled && veiledAnswer(doc.error);
+  useEffect(() => {
+    if (late) onVeiled?.();
+  }, [late, onVeiled]);
+  if (doc.error && !late) return <ErrorBox error={doc.error} onRetry={doc.reload} />;
   if (doc.data === undefined) {
     return (
       <div className="writeup-layout">

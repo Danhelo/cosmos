@@ -11,6 +11,16 @@ export function canReviewBlind(blind: StudyBlind, total: number, answered: numbe
   return blind !== "closed" && answered < total;
 }
 
+/** Whether a read failed because its answer is veiled: `409` with `reason: "veiled"`, a study's conclusions (or
+ * an ask about them) asked for by a member reviewing it blind. Blind review can start after a page has read the
+ * study as shown (in another tab, or on the review page left before its start landed), so a page that meets
+ * this answer shows the veil and reads the study again; it is not an error to report. */
+export function veiledAnswer(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { status, body } = error as { status?: unknown; body?: unknown };
+  return status === 409 && typeof body === "object" && body !== null && (body as { reason?: unknown }).reason === "veiled";
+}
+
 /** The fixed line of a failed start. */
 export const START_FAILED = "Couldn't start blind review. Try again.";
 

@@ -381,6 +381,12 @@ the write-up` or `Show the reports`, `Continue blind review`) and nothing else; 
 renders nothing and fetches nothing, and the server sends no write-up and no shelf facts beyond kind, title and
 author to this member (§4.1). No reading notice is drawn. The header keeps `Review blind`.
 
+**Blind review that began after the page read the study.** The page can hold `blind: "none"` while the server
+already veils the write-up: blind review was started in another tab, or the review page was opened by its
+address and left (Back) before its start landed. The write-up then answers `409` with `reason: "veiled"`
+(`veiledAnswer`, `lib/blind.ts`). That is not an error to show: the tab draws the Write-up veil at once and the
+page reads the study again (`onVeiled`), after which `blind` decides as above.
+
 ### 2.5 Search tab (today's "Search timeline")
 
 The same content as today (`StudyPage.tsx:31-114`), restyled:
