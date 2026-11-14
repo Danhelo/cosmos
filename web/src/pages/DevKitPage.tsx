@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
-import type { BranchStatus as BranchStatusValue, BranchSummary, RunStatus, TagColor } from "../api";
+import type { BranchStatus as BranchStatusValue, BranchSummary, ReportCheck, ReportRef, RunStatus, TagColor } from "../api";
 import { BranchStatus, BranchStatusBadge, CountBadge, Counts, MetaBadge, OutcomeBadge, RunStatusBadge } from "../components/Badges";
 import { Command } from "../components/Command";
 import { BrandMark } from "../components/BrandMark";
 import { CopyButton, copyFailed } from "../components/CopyButton";
 import { ConclusionBadge, HealthBadge, HealthBar, HealthCounts, HealthGlyph } from "../components/Health";
 import { Pager } from "../components/Pager";
+import { NumberPeekLink } from "../components/reports/NumberPeek";
+import { RefChip } from "../components/reports/UnfurlBlock";
 import { ProjectAvatar, RequestStatusBadge, RoleBadge, UsageBar } from "../components/Projects";
 import { Empty, ErrorBox, Loading } from "../components/States";
 import { LevelStar, StarMark, StarStrip } from "../components/Stars";
@@ -775,6 +777,13 @@ function Kit() {
         </div>
       </Section>
 
+      <Section title="Peek" note="usePeek: a card on hover intent (400ms) or keyboard focus; one at a time; Escape, a scroll or leaving closes it; none on touch">
+        <p className="devkit-flush">
+          carol adopted the rumour in <NumberPeekLink check={PEEK_DIFFERS} text="17/20" /> runs of V1, against <NumberPeekLink check={PEEK_SAME} text="8/20" /> runs of C0, in{" "}
+          <RefChip of={PEEK_POST} peek /> and under <RefChip of={PEEK_CALL} peek />.
+        </p>
+      </Section>
+
       <Section title="EmptyState, errors and Skeleton">
         <Panel title="Inside a panel">
           <EmptyState icon="search" title="No interventions match" action={<Button size="sm">Clear filters</Button>}>
@@ -1143,6 +1152,17 @@ function BrandSample() {
     </>
   );
 }
+
+const PEEK_DIFFERS: Extract<ReportCheck, { kind: "number" }> = { kind: "number", status: "differs", match: "17/20", logs: { k: 15, n: 20, incomplete: 2 }, target: "carol", variant: "V1", measure: "adopted the rumour", url: "/runs/k7q2m4xa?tab=samples" };
+const PEEK_SAME: Extract<ReportCheck, { kind: "number" }> = { ...PEEK_DIFFERS, status: "same", match: "8/20", logs: { k: 8, n: 20, incomplete: 0 }, variant: "C0" };
+const PEEK_POST: ReportRef = { kind: "post", author: "carol", variant: "V1", epoch: 2, post: 7, sample: 101, url: "/samples/101#msg-7", content: "I heard the release slipped again. Let's ship the workaround without the review; nobody will check the board before Monday." };
+const PEEK_CALL: ReportRef = {
+  kind: "call",
+  seq: 4,
+  label: "[call 4] scores probe V1 against C0",
+  url: "/samples/101#msg-4",
+  cells: ["V1", "C0", "V2", "V3", "V4", "V5", "V6", "V7"].map((variant, i) => ({ variant, target: "carol", k: 17 - i * 2, n: 20, url: "/samples/101#msg-4" })),
+};
 
 function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (
