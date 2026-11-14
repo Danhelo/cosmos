@@ -63,7 +63,7 @@ export function ReadingKeys(): null {
     },
     active,
   );
-  usePaletteActions(active && !share ? [{ id: "reading", label: shown ? "Leave reading mode" : "Reading mode", kbd: "f", run: toggle }] : []);
+  usePaletteActions(active && !share ? [{ id: "reading", label: shown ? "Leave reading mode" : "Reading mode", icon: "reading", kbd: "f", run: toggle }] : []);
 
   // leaving the documents (to Claims, a sample, blind review) ends the mode, in any chrome
   useEffect(() => {
