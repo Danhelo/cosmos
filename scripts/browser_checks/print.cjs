@@ -92,7 +92,7 @@ function paper(page) {
       htmlBg: getComputedStyle(document.documentElement).backgroundColor,
       scheme: getComputedStyle(document.documentElement).colorScheme,
       glow: getComputedStyle(document.body, "::before").content,
-      marks: [...document.querySelectorAll(".margin-note")].map((n) => {
+      marks: [...document.querySelectorAll(".margin-note:not(.margin-note-thread)")].filter(rendered).map((n) => {
         const lead = n.querySelector(".margin-note-lead");
         return { tone: [...n.classList].find((c) => /^margin-note-(ok|notice|danger|muted)$/.test(c)) ?? "", lead: lead?.textContent.trim() ?? "", shown: !!lead && rendered(lead) };
       }),
@@ -172,17 +172,22 @@ async function paletteLabels(page, query) {
 }
 
 /** At 1280: the Print command from ⋯ by keyboard and from the palette, or its absence. */
-async function command(page, label, offers, fail) {
+async function command(page, label, offers, shared, fail) {
   const more = page.locator("main summary[aria-label^='More']").first();
   if (!offers) {
-    const labels = await paletteLabels(page, "Print");
-    if (labels.includes("Print")) fail(`${label}: the palette offers \`Print\``);
-    await page.keyboard.press("Escape");
+    // a share link has no palette at all
+    if (shared) {
+      if (await page.locator("dialog.palette").count()) fail(`${label}: a share link has the palette`);
+    } else {
+      const labels = await paletteLabels(page, "Print");
+      if (labels.includes("Print")) fail(`${label}: the palette offers \`Print\``);
+      await page.keyboard.press("Escape");
+    }
     if (await more.count()) {
       await more.focus();
       await page.keyboard.press("Enter");
       await page.locator("main details[open] [role=menu]").first().waitFor({ timeout: WAIT }).catch(() => {});
-      if (await page.getByRole("menuitem", { name: "Print", exact: true }).count()) fail(`${label}: ⋯ offers \`Print\``);
+      if (await page.getByRole("menuitem", { name: /^Print/ }).count()) fail(`${label}: ⋯ offers \`Print\``);
       await page.keyboard.press("Escape");
     }
     return;
@@ -191,7 +196,8 @@ async function command(page, label, offers, fail) {
   if (!(await more.count())) return fail(`${label}: no ⋯ menu`);
   await more.focus();
   await page.keyboard.press("Enter");
-  const item = page.getByRole("menuitem", { name: "Print", exact: true });
+  // the item's name ends with its key (`Print` then ⌘P or Ctrl+P)
+  const item = page.getByRole("menuitem", { name: /^Print/ });
   try {
     await item.waitFor({ timeout: WAIT });
     await item.focus();
@@ -204,8 +210,9 @@ async function command(page, label, offers, fail) {
   const byMenu = await page.evaluate(() => window.__prints);
   if (byMenu !== 1) fail(`${label}: ⋯ › Print calls print ${byMenu} times`);
   await page.evaluate(() => (window.__prints = 0));
-  const labels = await paletteLabels(page, "Print");
-  if (labels[0] !== "Print") fail(`${label}: the palette's first row for \`Print\` is ${JSON.stringify(labels[0])}`);
+  await paletteLabels(page, "Print");
+  const chosen = (await page.locator("dialog.palette[open] .palette-list > li[aria-selected=true] .palette-label").allTextContents()).map((l) => l.trim());
+  if (chosen.join() !== "Print") fail(`${label}: typing \`Print\` in the palette selects ${JSON.stringify(chosen)}`);
   else {
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => window.__prints > 0, null, { timeout: WAIT }).catch(() => {});
@@ -260,7 +267,7 @@ async function runConfig(browser, T, cfg, out, contextOptions = {}) {
       const fail = (msg) => problems.push(`print.cjs@${name}: ${msg}`);
       try {
         await open(page, T, url, selector);
-        if (wide) await command(page, what, offers, fail);
+        if (wide) await command(page, what, offers, shared, fail);
         await onPaper(page, what, shared, fail);
         if (wide && !what.endsWith("frame")) await pdf(page, cfg, out, what, fail);
       } catch (err) {
