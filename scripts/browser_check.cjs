@@ -49,7 +49,7 @@ const { checkContext } = require("./browser_checks/theme.cjs");
 // the flows; ctx.pages is the tour's [label, url, selector, lands] list (lands: the end of the address a redirect
 // lands on). Every context of this script runs under reduced motion (checkContext); only motion.cjs makes
 // contexts with motion on.
-const REFRESH_CHECKS = ["kit", "shell", "palette", "panel", "reading", "contrast", "motion", "reports"].map((name) => ({ name, ...require(`./browser_checks/${name}.cjs`) }));
+const REFRESH_CHECKS = ["kit", "shell", "palette", "panel", "reading", "contrast", "motion", "reports", "print"].map((name) => ({ name, ...require(`./browser_checks/${name}.cjs`) }));
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);

@@ -1548,4 +1548,4 @@ if (require.main === module) {
   );
 }
 
-module.exports = { run, runConfig, MOCK };
+module.exports = { run, runConfig, MOCK, stackTargets };
