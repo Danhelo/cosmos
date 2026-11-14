@@ -1470,6 +1470,7 @@ const topOfSel = (page, sel) => page.evaluate((s) => {
 
 /** Scrolls so `sel` sits at `frac` of the window's height, as far as the page allows; returns its top. */
 async function placeAt(page, sel, frac) {
+  await page.locator(sel).first().waitFor({ timeout: 15000 });
   await page.evaluate(([s, f]) => {
     const el = document.querySelector(s);
     window.scrollTo(0, Math.max(0, el.getBoundingClientRect().top + window.scrollY - window.innerHeight * f));
