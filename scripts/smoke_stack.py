@@ -3184,7 +3184,7 @@ def check_threads(
         ),
         None,
     )
-    if study is not None:
+    if smoke.check(study is not None, "the l2-audit study for the held ask"):
         slug = study["slug"]
         blind = smoke.login(f"e2e-held-{tag}", "viewer", first)
         on_study = {"context_type": "study", "context_id": slug, "context_url": f"/studies/{slug}"}
