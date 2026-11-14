@@ -62,6 +62,8 @@ type Handler = (match: RegExpMatchArray, query: URLSearchParams, body: unknown) 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** The most of a message's content that one message by its place gives (`GET …/messages/{seq}`). */
 const MESSAGE_CHARS = 4000;
+/** `?mock_missing=1`: every message read by its place is a 404 (the peek's failed card). */
+const MISSING = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mock_missing") === "1";
 
 function page<T>(items: T[], query: URLSearchParams, defaultLimit = 50) {
   const offset = Number(query.get("offset") ?? 0);
@@ -1272,7 +1274,7 @@ const routes: [string, RegExp, Handler][] = [
       const branch = fx.mockSample(Number(m[1]))?.branches.find((b) => b.summary.key === decodeURIComponent(m[2]!)) ?? notFound("branch");
       const kind = q.get("kind");
       const items = kind === "agent" ? (branch.agent ?? []) : kind === "chat" ? branch.chat : kind === "channel" ? branch.channel : branch.channel.length ? branch.channel : branch.chat;
-      const found = items.find((msg) => msg.seq === Number(m[3])) ?? notFound(`message ${m[3]}`);
+      const found = (MISSING ? undefined : items.find((msg) => msg.seq === Number(m[3]))) ?? notFound(`message ${m[3]}`);
       return { ...found, content: found.content.slice(0, MESSAGE_CHARS), truncated: found.content.length > MESSAGE_CHARS };
     },
   ],
