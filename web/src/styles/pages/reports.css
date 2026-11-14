@@ -28,8 +28,8 @@
     padding: var(--s-24) var(--s-20) var(--s-20);
   }
   /* the rail is the column: its edge and its handle run the height of the text. Its body holds still beside the
-     text and scrolls within itself, so the outline stays in view; the 4px all round is room for focus rings
-     inside that scroll */
+     text and scrolls within itself, so the outline stays in view; the 4px above and below is room for focus
+     rings inside that scroll, and the 12px each side for the shelf rows' highlight and the outline's bar */
   .report-rail-body {
     display: flex;
     flex-direction: column;
@@ -37,8 +37,8 @@
     position: sticky;
     top: calc(var(--topbar-h) + var(--s-16));
     max-height: calc(100dvh - var(--topbar-h) - var(--s-32));
-    margin: calc(-1 * var(--s-4));
-    padding: var(--s-4);
+    margin: calc(-1 * var(--s-4)) calc(-1 * var(--s-12));
+    padding: var(--s-4) var(--s-12);
     overflow-y: auto;
     overscroll-behavior: contain;
   }
