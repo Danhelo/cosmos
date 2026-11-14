@@ -108,8 +108,10 @@ export function ColumnHandle({ kind, controls, demo = false }: { kind: ColumnKin
         if (e.key !== "Escape") return;
         end(false);
       } else {
-        if (!KEYS.has(e.key)) return;
-        measure();
+        // Alt+Left and the like stay the browser's
+        if (!KEYS.has(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
+        // a held key repeats on the limits its first press measured
+        if (!e.repeat) measure();
         const next = keyWidth(width(), e.key, e.shiftKey, limits);
         if (next === null) return;
         if (next === "reset") reset();
