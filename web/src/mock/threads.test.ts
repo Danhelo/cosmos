@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AskConversation, AskSummary, Comment, LiveRead, MentionRow, MentionState, MentionSteps, ProjectAgent, ShellData, ThreadPage, ThreadState } from "../api";
+import type { AppNotification, AskConversation, AskSummary, Comment, LiveRead, MentionRow, MentionState, MentionSteps, ProjectAgent, ShellData, ThreadPage, ThreadState } from "../api";
 import { mockRequest } from "./server";
 import { resetStudyMock } from "./studies";
 import { splitBlockTarget, tick } from "./threads";
@@ -160,6 +160,54 @@ describe("mock asks (spec 15 §4.5)", () => {
     // a study the viewer never reviewed blind shows, so an ask about it is taken
     const { ask: study } = await mockRequest<AskConversation>("POST", "/api/asks", { ...base, context_type: "study", context_id: "p3nd1ng0", context_url: "/studies/p3nd1ng0" });
     await mockRequest("DELETE", `/api/asks/${study.id}`);
+  });
+});
+
+describe("mock held asks and notifications (spec 15 §4.12)", () => {
+  const studyAsks = "/api/asks?project=ma-auto-evals&context_type=study&context_id=st4dy7ab";
+
+  it("shows the ask on the study by default", async () => {
+    resetStudyMock();
+    const { items } = await mockRequest<{ items: AskSummary[] }>("GET", studyAsks);
+    expect(items).toHaveLength(1);
+    const ask = await mockRequest<AskConversation>("GET", `/api/asks/${items[0]!.id}`);
+    expect(ask.comments).toHaveLength(2);
+    const notes = await mockRequest<{ items: AppNotification[] }>("GET", "/api/notifications?limit=50");
+    const answer = notes.items.find((n) => n.payload["target_type"] === "ask")!;
+    expect(answer.url).toBe(`/studies/st4dy7ab?panel=ask&ask=${items[0]!.id}`);
+    expect(answer.payload["excerpt"]).toBeTruthy();
+    expect(notes.items.find((n) => n.payload["target_type"] === "study")!.payload["body"]).toBeTruthy();
+  });
+
+  it("holds it while the viewer reviews the study blind: 409 veiled, left out, its stream and mention not heard", async () => {
+    resetStudyMock();
+    const id = (await mockRequest<{ items: AskSummary[] }>("GET", studyAsks)).items[0]!.id;
+    const mention = (await mockRequest<AskConversation>("GET", `/api/asks/${id}`)).comments[0]!.mention_states![0]!.id;
+    resetStudyMock({ blind: true });
+    expect((await mockRequest<{ items: AskSummary[] }>("GET", studyAsks)).items).toEqual([]);
+    expect((await mockRequest<{ items: AskSummary[] }>("GET", "/api/asks?project=ma-auto-evals")).items.some((a) => a.id === id)).toBe(false);
+    const veiled = { status: 409, body: { detail: "shown after you see the study", reason: "veiled" } };
+    await expect(mockRequest("GET", `/api/asks/${id}`)).rejects.toMatchObject(veiled);
+    await expect(mockRequest("POST", `/api/asks/${id}/move`, { target_type: "study", target_id: "st4dy7ab" })).rejects.toMatchObject(veiled);
+    await expect(mockRequest("POST", `/api/asks/${id}/messages`, { body: "And claim 5?" })).rejects.toMatchObject(veiled);
+    await expect(mockRequest("GET", `/api/live/ask/${id}`)).rejects.toMatchObject({ status: 404 });
+    await expect(mockRequest("GET", `/api/live/mention/${mention}`)).rejects.toMatchObject({ status: 404 });
+    await expect(mockRequest("GET", `/api/mentions/${mention}/steps`)).rejects.toMatchObject({ status: 404 });
+    const rows = await mockRequest<{ items: MentionRow[] }>("GET", "/api/projects/ma-auto-evals/mentions");
+    expect(rows.items.find((r) => r.id === mention)).toMatchObject({ private: true, comment: { author: null, body: null }, thread: { target_type: "ask", target_id: null, url: null } });
+    // its notifications keep their title and place, not their text
+    const notes = await mockRequest<{ items: AppNotification[] }>("GET", "/api/notifications?limit=50");
+    for (const target of ["ask", "study"]) {
+      const note = notes.items.find((n) => n.payload["target_type"] === target)!;
+      expect(note.payload["where"]).toBeTruthy();
+      expect(note.payload).not.toHaveProperty("excerpt");
+      expect(note.payload).not.toHaveProperty("body");
+    }
+    // a run's mention keeps its text
+    expect(notes.items.find((n) => n.payload["target_type"] === "message")!.payload["body"]).toBeTruthy();
+    resetStudyMock({ seen: true });
+    await expect(mockRequest("GET", `/api/asks/${id}`)).resolves.toMatchObject({ ask: { id } });
+    resetStudyMock();
   });
 });
 

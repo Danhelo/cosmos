@@ -414,7 +414,7 @@ function When({ at }: { at: string }) {
 }
 
 /** One mention: its status, the comment as plain text linking to its thread, who asked whom where and when.
- * Someone else's private question and a thread on a study the viewer has not seen show no text and no link.
+ * Someone else's private question and a thread on a study the viewer reviews blind show no text and no link.
  * `detailed` (an agent's own page) adds the attempt, the chain depth, and for an answer its trace and tokens. */
 function MentionItem({ row, detailed }: { row: MentionRow; detailed: boolean }) {
   const form = mentionForm(row);
@@ -430,7 +430,7 @@ function MentionItem({ row, detailed }: { row: MentionRow; detailed: boolean }) 
         {badge}
         <span className="mention-history-main">
           <span className="small muted">
-            {form === "private" ? "Private question" : "On a study you have not seen"} → @{row.agent} · <When at={row.created_at} />
+            {form === "private" ? "Private question" : "On a study you are reviewing blind"} → @{row.agent} · <When at={row.created_at} />
           </span>
         </span>
       </li>

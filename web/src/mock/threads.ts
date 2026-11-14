@@ -6,8 +6,8 @@
 // resolved, reopened by a reply and resolved again, a thread where @vera is working (a scripted mention that
 // advances one step per poll and answers after six), one answered with a trace of 6 steps and a Markdown table,
 // one failed and one stopped. On the L2 study: its own thread and a claim thread, held while the viewer reviews
-// it blind (spec 17's veil, `?mock_blind=1`), and a thread on a message of its audit run's sample, which is not. Two asks of the viewer,
-// one moved into the sample's thread. Agents in each activity: @vera working, @triage ready, @buzz-scout away,
+// it blind (spec 17's veil, `?mock_blind=1`), and a thread on a message of its audit run's sample, which is not. Three asks of the viewer:
+// one on the sample, one moved into the sample's thread, and one on the study, held while the viewer reviews it blind. Agents in each activity: @vera working, @triage ready, @buzz-scout away,
 // @scribe needs an API key, @judge-old off. `/api/live` is off (503), so the web app polls.
 import {
   ApiError,
@@ -418,12 +418,25 @@ const WORKING_PLAN: Plan[] = [
   Object.assign(moved, { updated_at: ago(0.35), moved: { target_type: "sample", target_id: String(SAMPLE), url: threadUrl(question2), at: ago(0.35) } });
   fx.comments.push(question2, reply2);
 
+  // an ask on the study, asked before blind review: held from the viewer while they review it blind (spec 15 §4.12)
+  const onStudy = newAsk("vera", "study", STUDY, `/studies/${STUDY}`, ago(0.3));
+  const question3 = comment({ author: user(fx.ME.login), target_type: "ask", target_id: String(onStudy.id), body: "Which claim rests on the fewest samples?", created_at: ago(0.3) });
+  askOf.set(question3.id, onStudy.id);
+  const asked3 = mention(question3, "vera", { status: "answered", created_at: question3.created_at, private: true });
+  const reply3 = comment({ author: fx.agentAuthor(agentNamed("vera")), target_type: "ask", target_id: String(onStudy.id), parent_id: question3.id, via: "Claude Code", body: "Claim 4: two variants, three epochs each.", created_at: ago(0.29) });
+  askOf.set(reply3.id, onStudy.id);
+  Object.assign(asked3, { answer_id: reply3.id, finished_at: reply3.created_at });
+  steps.set(asked3.id, finished(asked3.id, MOCK_PLAN, new Date(Date.parse(question3.created_at) + 2000).toISOString(), 8));
+  onStudy.updated_at = reply3.created_at;
+  askComments.push(question3, reply3);
+
   fx.mentions.push(
     row(answered, asked, { answer_id: answer.id, delivered_at: answered.created_at }),
     row(failedState, failedAsk),
     row(stopped, stoppedAsk),
     row(asked1, question, { answer_id: reply1.id }),
     row(asked2, question2, { answer_id: reply2.id }),
+    row(asked3, question3, { answer_id: reply3.id }),
   );
   fx.mentions.sort((a, b) => b.created_at.localeCompare(a.created_at));
 })();
@@ -790,8 +803,15 @@ function stateById(id: string): { state: MentionState; comment: Comment } {
   return allStates().find(({ state }) => state.id === Number(id)) ?? notFound("mention");
 }
 
+/** A mention the viewer may follow (its steps, stream, Stop and Ask again): 404 on a veiled thread and in a held ask. */
+function shownState(id: string): { state: MentionState; comment: Comment } {
+  const found = stateById(id);
+  if (veiled(found.comment) || inHeldAsk(found.comment)) notFound("mention");
+  return found;
+}
+
 function stop(id: string): MentionState {
-  const { state, comment } = stateById(id);
+  const { state, comment } = shownState(id);
   if (!OPEN.includes(state.status)) fail(409, `the mention is ${state.status} already`);
   const at = now();
   streamOf(state);
@@ -807,7 +827,7 @@ function stop(id: string): MentionState {
 }
 
 function again(id: string): MentionState {
-  const { state, comment } = stateById(id);
+  const { state, comment } = shownState(id);
   if (OPEN.includes(state.status) || allStates().some(({ state: s }) => s.again_of === state.id && OPEN.includes(s.status))) fail(409, "the mention is still open");
   if (agentNamed(state.handle).disabled_at) fail(422, `@${state.handle} is switched off`);
   const fresh: MentionState = { id: nextMention++, handle: state.handle, display_name: state.display_name, status: "pending", progress: null, progress_at: null, note: null, answer_id: null, created_at: now(), again_of: state.id };
@@ -881,9 +901,50 @@ function askOpen(ask: Ask): boolean {
   return commentsOfAsk(ask).some((c) => (c.mention_states ?? []).some((s) => OPEN.includes(s.status)));
 }
 
+const VEILED = "shown after you see the study";
+
+/** The server's 409 for an ask about a study the viewer reviews blind: `reason` beside `detail`. */
+function refuseVeiled(): never {
+  throw new ApiError(409, VEILED, { detail: VEILED, reason: "veiled" });
+}
+
+/** The study an ask's context is about: a study's, a claim's, or a block's of a study's document. */
+function studyOfContext(type: AskContextType, id: string): string | null {
+  return type === "study" ? id : type === "claim" ? id.split(":")[0]! : type === "block" && id.startsWith("study:") ? id.slice(6).split(/[#:]/)[0]! : null;
+}
+
 function refuseVeiledContext(type: AskContextType, id: string) {
-  const study = type === "study" ? id : type === "claim" ? id.split(":")[0]! : type === "block" && id.startsWith("study:") ? id.slice(6).split(/[#:]/)[0]! : null;
-  if (study && !seen(study)) fail(409, "shown after you see the study");
+  const study = studyOfContext(type, id);
+  if (study && !seen(study)) refuseVeiled();
+}
+
+/** Spec 15 §4.12: an ask held from its asker, about a study they review blind or moved into a thread veiled for them. */
+function askHeld(ask: Ask): boolean {
+  const study = studyOfContext(ask.context.type, ask.context.id);
+  if (study && !seen(study)) return true;
+  return ask.moved ? veiled(ask.moved) : false;
+}
+
+/** A comment of an ask held from the viewer (not moved: a moved one is in its thread). */
+function inHeldAsk(c: Comment): boolean {
+  if (c.target_type !== "ask") return false;
+  const ask = asks.find((a) => a.id === askOf.get(c.id));
+  return ask ? askHeld(ask) : false;
+}
+
+/** Whether a notification's comment (by its target) may not be read now (spec 15 §4.12): it is in a thread veiled for
+ * the viewer or in an ask held from them, so its notification is sent without its text. */
+export function heldTarget(t: ThreadRef): boolean {
+  if (t.target_type !== "ask") return veiled(t);
+  const ask = asks.find((a) => String(a.id) === t.target_id);
+  return ask ? askHeld(ask) : false;
+}
+
+/** The viewer's ask to read: 409 while it is held from them. */
+function shownAsk(id: string): Ask {
+  const ask = askById(id);
+  if (askHeld(ask)) refuseVeiled();
+  return ask;
 }
 
 function question(ask: Ask, body: string): Comment {
@@ -928,6 +989,7 @@ function moveAsk(id: string, body: unknown) {
   const target = body as ThreadRef;
   if (ask.moved) fail(409, "this conversation is in a thread now");
   if (askOpen(ask)) fail(409, "wait for the answer, or stop it");
+  if (askHeld(ask)) refuseVeiled();
   if (!target?.target_type || target.target_type === "ask" || target.target_type === "block" || !target.target_id || veiled(target)) notFound("thread");
   const run_slug = target.target_type === "run" ? target.target_id : studyOf(target) ? null : (fx.mockSample(Number(target.target_id.split(":")[0]))?.detail.run_slug ?? null);
   const study = studyOf(target);
@@ -977,6 +1039,11 @@ function threadLink(c: Comment) {
   return { target_type: c.target_type, target_id: c.target_id, url: threadUrl(c), label: threadLabel(c) };
 }
 
+/** `Agent.now` shows no thread or step of a veiled thread or a held ask. */
+function hiddenNow(c: Comment): boolean {
+  return veiled(c) || inHeldAsk(c);
+}
+
 function withActivity(agent: ProjectAgent): ProjectAgent {
   // the mentions name MAIN's agents: matched by handle and project, since the API hands out copies
   const own = allStates().filter(({ state }) => state.handle === agent.handle && agentNamed(state.handle).project === agent.project);
@@ -994,7 +1061,7 @@ function withActivity(agent: ProjectAgent): ProjectAgent {
     activity,
     now:
       open && shaped
-        ? { mention_id: shaped.id, private: Boolean(shaped.private), thread: veiled(open.comment) ? null : threadLink(open.comment), step: veiled(open.comment) ? null : (shaped.step ?? null), since: shaped.started_at ?? shaped.created_at }
+        ? { mention_id: shaped.id, private: Boolean(shaped.private), thread: hiddenNow(open.comment) ? null : threadLink(open.comment), step: hiddenNow(open.comment) ? null : (shaped.step ?? null), since: shaped.started_at ?? shaped.created_at }
         : null,
     last_answer: answers[0] ? { comment_id: answers[0].reply.id, at: answers[0].reply.created_at, thread: threadLink(answers[0].comment) } : null,
     via: replies[0]?.via ?? null,
@@ -1005,17 +1072,19 @@ function shapeRow(r: MentionRow): MentionRow {
   const found = allStates().find(({ state }) => state.id === r.id);
   const shaped = found ? shapeState(found.state, found.comment) : null;
   const hidden = found ? veiled(found.comment) : false;
+  // a held ask's row reads as someone else's private question: no author, no text, no link, nor who stopped it
+  const held = found ? inHeldAsk(found.comment) : false;
   return {
     ...r,
     private: r.private ?? Boolean(shaped?.private),
     hidden,
-    comment: hidden ? { ...r.comment, body: null } : r.comment,
-    thread: hidden ? { ...r.thread, url: "" } : r.thread,
+    comment: held ? { ...r.comment, author: null, body: null } : hidden ? { ...r.comment, body: null } : r.comment,
+    thread: held ? { target_type: "ask", target_id: null, url: null } : hidden ? { ...r.thread, url: "" } : r.thread,
     reads: shaped?.reads ?? {},
     steps: shaped?.steps ?? 0,
     input_tokens: shaped?.input_tokens ?? null,
     output_tokens: shaped?.output_tokens ?? null,
-    stopped_by: shaped?.stopped_by ?? null,
+    stopped_by: held ? null : (shaped?.stopped_by ?? null),
   };
 }
 
@@ -1029,10 +1098,12 @@ function liveRead(kind: string, key: string, q: URLSearchParams) {
   let stream: { at: string; data: unknown }[] = [];
   if (kind === "mention") {
     const { state, comment } = stateById(key);
-    if (veiled(comment)) notFound("stream");
+    if (veiled(comment) || inHeldAsk(comment)) notFound("stream");
     stream = streamOf(state);
     tick();
-  } else if (kind === "ask") askById(key);
+  } else if (kind === "ask") {
+    if (askHeld(askById(key))) notFound("stream");
+  }
   else if (kind === "thread") {
     const [target_type, ...rest] = key.split(":");
     if (veiled({ target_type: target_type as ThreadTargetType, target_id: rest.join(":") })) notFound("stream");
@@ -1098,8 +1169,7 @@ export function threadRoutes(base: Route[]): Route[] {
       },
     ],
     ["GET", /^\/api\/mentions\/(\d+)\/steps$/, (m) => {
-      const { state, comment } = stateById(m[1]!);
-      if (veiled(comment)) notFound("mention");
+      const { state, comment } = shownState(m[1]!);
       tick();
       return { mention: shapeState(state, comment), items: steps.get(state.id) ?? [] };
     }],
@@ -1112,12 +1182,12 @@ export function threadRoutes(base: Route[]): Route[] {
         const project = q.get("project") ?? fail(422, "project: field required");
         const type = q.get("context_type");
         const id = q.get("context_id");
-        const own = asks.filter((a) => a.project === project && (!type || a.context.type === type) && (!id || a.context.id === id));
+        const own = asks.filter((a) => a.project === project && (!type || a.context.type === type) && (!id || a.context.id === id) && !askHeld(a));
         return { items: own.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, type ? 50 : undefined).map(askSummary) };
       },
     ],
     ["POST", /^\/api\/asks$/, (_m, _q, body) => createAsk(body as AskCreate)],
-    ["GET", /^\/api\/asks\/(\d+)$/, (m) => conversation(askById(m[1]!))],
+    ["GET", /^\/api\/asks\/(\d+)$/, (m) => conversation(shownAsk(m[1]!))],
     ["POST", /^\/api\/asks\/(\d+)\/messages$/, (m, _q, body) => followUp(m[1]!, body)],
     ["POST", /^\/api\/asks\/(\d+)\/move$/, (m, _q, body) => moveAsk(m[1]!, body)],
     ["DELETE", /^\/api\/asks\/(\d+)$/, (m) => deleteAsk(m[1]!)],

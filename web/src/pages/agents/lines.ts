@@ -86,8 +86,8 @@ export function mentionTone(status: MentionStatus): "info" | "ok" | "notice" | "
   return "neutral";
 }
 
-/** How a mention row may be shown: in full, someone else's private question, or a thread on a study the viewer
- * has not seen (no text, no author, no link either way). Only someone else's private question comes without its
+/** How a mention row may be shown: in full, someone else's private question (or the viewer's own ask held from
+ * them), or a thread on a study the viewer reviews blind (no text, no author, no link either way). Only someone else's private question comes without its
  * author, so a row without one is shown as that even from a server that does not send `private`. */
 export function mentionForm(row: Pick<MentionRow, "private" | "hidden" | "comment">): "full" | "private" | "hidden" {
   if (row.hidden) return "hidden";

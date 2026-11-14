@@ -437,8 +437,9 @@ one column below.
    (`ProjectAgentsTab.tsx:414-441`, ten rows, `.mention-history li`): status badge, the comment's first 300
    characters as plain text linking to the thread, "<author> → @<agent> · <target type> · <time>", the note.
    A private ask of someone else reads "Private question → @<agent> · <time>": no text, no author, no target,
-   no link (project admins and the agent's owner see the same row). A thread on a study the viewer has not
-   seen reads "On a study you have not seen → @<agent> · <time>", no text, no link.
+   no link (project admins and the agent's owner see the same row), and so does the viewer's own ask while it
+   is held from them (4.12). A thread veiled for the viewer (a study they are reviewing blind, 4.12) reads
+   "On a study you are reviewing blind → @<agent> · <time>", no text, no link.
 5. **Aside, "Add an agent"** (h2: `--text-11`, 500, uppercase, `.08em` tracking, `--fg-muted`): three links
    stacked above hairlines:
    - "Use the app you already have", with "Claude, ChatGPT, Codex, Cursor and others connect over MCP and
