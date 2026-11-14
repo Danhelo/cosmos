@@ -82,6 +82,7 @@ async function run(page, cfg, ctx, only) {
     placeOnBack,
     placeHeld,
     placeStudy,
+    lateVeil,
     placeShared,
     eventSearch,
     tokenOnce,
@@ -1655,6 +1656,30 @@ async function placeStudy(page, cfg, ctx) {
   if (!further || !near(back, further.top) || Math.abs((await page.evaluate(() => window.scrollY)) - landedY) < 100) throw new Error(`Back to the write-up after a #b- landing puts ${further?.id} at ${back}, not where it was left (${further?.top})`);
 }
 
+/**
+ * Blind review that began after the page read the study (spec 17 §2.4): the review page opened by its address
+ * starts blind review once its first read is back, and Back while that start is on its way finds a study read as
+ * shown whose write-up answers "veiled". The Write-up tab draws the veil then, never an error. A page left before
+ * its first read came back starts nothing, and the write-up shows. The window is a race, so several waits are
+ * tried: whichever side of it a wait falls on, the tab shows the veil or the write-up, one of them, and no error.
+ */
+async function lateVeil(page, cfg, ctx) {
+  if (!ctx.mock) return;
+  for (const wait of [40, 150, 300]) {
+    await open(page, ctx, "/studies/st4dy7ab?tab=writeup&mock_slow=1", ".writeup-row");
+    await page.evaluate(() => {
+      window.history.pushState({}, "", "/studies/st4dy7ab/review");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await page.waitForTimeout(wait);
+    await page.goBack();
+    await page.locator("#main .study-veil, #main .writeup-row, #main .error-box").first().waitFor({ timeout: 15000 });
+    await page.waitForTimeout(1500);
+    const seen = await page.evaluate(() => ({ error: !!document.querySelector("#main .error-box"), veil: !!document.querySelector("#main .study-veil"), text: !!document.querySelector("#main .writeup-row") }));
+    if (seen.error || seen.veil === seen.text) throw new Error(`Back from the review page after ${wait}ms: the Write-up tab shows ${seen.error ? "an error" : seen.text ? "the veil and the write-up" : "neither the veil nor the write-up"}`);
+  }
+}
+
 /** A share link's run: Enter on a star and Back give the star its place and the focus. */
 async function placeShared(page, cfg, ctx) {
   if (!ctx.mock) return;
@@ -1682,7 +1707,7 @@ function shellMockChecks(phone) {
  * mock has the states they read (three findings, a run with parse warnings, one without a baseline, a thread that
  * mentions the viewer, the study's audit run shown, with `?mock_blind=1` and with `?mock_seen=1`). */
 function runMockChecks(phone) {
-  return [runCrumbs, runHeader, healthAnchor, colourBy, detailsAnchors, starGrid, baselineLine, runAside, placeOnBack, placeHeld, placeStudy, placeShared, ...(phone ? [runFold, gridFits] : [compareCells])];
+  return [runCrumbs, runHeader, healthAnchor, colourBy, detailsAnchors, starGrid, baselineLine, runAside, placeOnBack, placeHeld, placeStudy, lateVeil, placeShared, ...(phone ? [runFold, gridFits] : [compareCells])];
 }
 
 /** What the mock's data says (web/src/mock/home.ts): ma-auto-evals' newest study, shown and never reviewed blind, with a write-up

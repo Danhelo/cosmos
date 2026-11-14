@@ -64,13 +64,15 @@ export class StartFailed extends Error {}
 
 /** The review page's queue (spec 17 §2.9). Opened with blind review never started and a claim unanswered, it starts
  * it once and reads the queue again; open, closed, or every claim answered: the queue as it is. A failed start
- * throws `StartFailed`. */
+ * throws `StartFailed`. `wanted` is asked before the start: a page left while its first read was on the way
+ * (`false`) starts nothing, so nobody is recorded as reviewing blind for a page they did not stay on. */
 export async function queueStartingBlind<Q extends { blind: StudyBlind; claims: readonly unknown[] }>(
   slug: string,
-  deps: { read: (slug: string) => Promise<Q>; start: (slug: string) => Promise<unknown> },
+  deps: { read: (slug: string) => Promise<Q>; start: (slug: string) => Promise<unknown>; wanted?: () => boolean },
 ): Promise<Q> {
   const queue = await deps.read(slug);
   if (queue.blind !== "none" || queue.claims.length === 0) return queue;
+  if (deps.wanted && !deps.wanted()) return queue;
   try {
     await deps.start(slug);
   } catch {

@@ -385,7 +385,9 @@ author to this member (§4.1). No reading notice is drawn. The header keeps `Rev
 already veils the write-up: blind review was started in another tab, or the review page was opened by its
 address and left (Back) before its start landed. The write-up then answers `409` with `reason: "veiled"`
 (`veiledAnswer`, `lib/blind.ts`). That is not an error to show: the tab draws the Write-up veil at once and the
-page reads the study again (`onVeiled`), after which `blind` decides as above.
+page reads the study again (`onVeiled`), after which `blind` decides as above. A review page left before its
+first read came back starts nothing (`queueStartingBlind`'s `wanted`): nobody is recorded as reviewing blind
+for a page they did not stay on.
 
 ### 2.5 Search tab (today's "Search timeline")
 

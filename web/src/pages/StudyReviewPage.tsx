@@ -72,14 +72,23 @@ function forgetShown(slug: string, idx: number): void {
   writeSession(shownKey(slug), rest);
 }
 
-/** The caller's queue, blind review started first when the page was opened before it (`queueStartingBlind`). */
-function loadQueue(slug: string): Promise<ReviewQueue> {
-  return queueStartingBlind(slug, { read: api.studyReview, start: api.startBlind });
+/** The caller's queue, blind review started first when the page was opened before it (`queueStartingBlind`),
+ * unless the page was left before its first read came back (`wanted`). */
+function loadQueue(slug: string, wanted: () => boolean): Promise<ReviewQueue> {
+  return queueStartingBlind(slug, { read: api.studyReview, start: api.startBlind, wanted });
 }
 
 export function StudyReviewPage() {
   const { slug = "" } = useParams();
-  const state = useAsync(() => loadQueue(slug), [slug]);
+  // whether this page is still the one on screen: false once it is left, or shows another study
+  const here = useRef<string | null>(null);
+  useEffect(() => {
+    here.current = slug;
+    return () => {
+      here.current = null;
+    };
+  }, [slug]);
+  const state = useAsync(() => loadQueue(slug, () => here.current === slug), [slug]);
   const notFound = state.error instanceof ApiError && state.error.status === 404;
   const queue = state.data;
   useEnterProject(queue?.study.project);

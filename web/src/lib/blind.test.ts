@@ -129,6 +129,16 @@ describe("queueStartingBlind (the review page opened directly)", () => {
     }
   });
 
+  it("starts nothing for a page left before its first read came back", async () => {
+    const first: Q = { blind: "none", claims: [1, 2] };
+    const { log, deps: d } = deps(first);
+    expect(await queueStartingBlind("st", { ...d, wanted: () => false })).toBe(first);
+    expect(log).toEqual(["read st"]);
+    const again = deps(first);
+    expect((await queueStartingBlind("st", { ...again.deps, wanted: () => true })).blind).toBe("open");
+    expect(again.log).toEqual(["read st", "start st", "read st"]);
+  });
+
   it("throws StartFailed when the start fails", async () => {
     const { log, deps: d } = deps({ blind: "none", claims: [1] }, true);
     await expect(queueStartingBlind("st", d)).rejects.toBeInstanceOf(StartFailed);
