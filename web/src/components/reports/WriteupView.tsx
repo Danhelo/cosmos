@@ -257,6 +257,8 @@ export interface WriteupViewProps {
   canComment: boolean;
   /** Where `Comment` goes when the rail is not showing: the side panel's thread (spec 14's openPanel). */
   onCommentAway?: (id: string) => void;
+  /** Where a margin note's thread line goes when the rail is not showing: the side panel's thread, to read. */
+  onThreadAway?: (id: string) => void;
   /** Whether the rail shows the selected block's thread here. */
   railShowing: boolean;
   /** A page's edit facts, for its byline. */
@@ -270,7 +272,7 @@ export interface WriteupViewProps {
   className?: string;
 }
 
-export function WriteupView({ doc, selection, canComment, onCommentAway, railShowing, page, blocks: given, bare = false, outline, className }: WriteupViewProps) {
+export function WriteupView({ doc, selection, canComment, onCommentAway, onThreadAway, railShowing, page, blocks: given, bare = false, outline, className }: WriteupViewProps) {
   // while runs of the study still parse, no margin note compares the text with the logs
   const blocks = useMemo(() => {
     const shown = given ?? shownBlocks(doc);
@@ -369,7 +371,13 @@ export function WriteupView({ doc, selection, canComment, onCommentAway, railSho
             </div>
             <div className={cx("writeup-margin", b.kind === "figure" && "writeup-margin-figure")}>
               <BlockControls id={b.id} canComment={canComment} onComment={() => commentOn(b.id)} />
-              <MarginNotes block={b} onSelect={() => select(b.id)} />
+              <MarginNotes
+                block={b}
+                onSelect={() => {
+                  select(b.id);
+                  if (!railShowing && onThreadAway) onThreadAway(b.id);
+                }}
+              />
             </div>
           </div>
         );

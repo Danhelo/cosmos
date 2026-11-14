@@ -98,6 +98,7 @@ function Shown({ slug }: { slug: string }) {
           canComment={canComment}
           railShowing={railShowing}
           onCommentAway={(id) => openThread({ ...blockTarget(d.key, id), compose: true })}
+          onThreadAway={share ? undefined : (id) => openThread(blockTarget(d.key, id))}
           outline={outline.fold}
         />
         <PrintSource />
