@@ -240,20 +240,19 @@ questions and what the designs share. The same restraint holds: each addition is
   1100px and under.
 - **Pick up where you left off.** `ScrollMemory` and `lib/scrollMemory.ts`: Back, Forward and reload return to
   the place and, after keyboard use, the focus; a fresh navigation starts at the top. The old place is held
-  while content arrives (the hold on `.app`); a page goes to top-then-jump only if `motion.cjs` measures more
-  than 0.02 for it. No data router.
+  while content arrives (the hold on `.app`), with `main` out of sight until it shows at its place, so no page
+  goes to top-then-jump. No data router.
 - **Evidence peek.** One kit hook, `usePeek`, and `lib/peek.ts`: a card on hover intent or focus, one at a
   time, no links inside, closed by Escape, scroll or leaving; none on touch, none in blind review, none where
   the evidence is already printed beside the text (quotes' margin notes, the Claims tab's citations). First on
   checked numbers and reference chips in write-ups, Markdown reports and pages, from data in hand. Then on
   message citations in threads, agent answers and trace steps, which need one message by its place: the read
   route `GET /api/samples/{id}/branches/{key}/messages/{seq}` and its share twin are added for it (package
-  E-7; content capped at 4,000 characters; the same access rules as the messages list; text or safe Markdown
-  in the card, never HTML).
+  E-7; content capped at 4,000 characters; the same access rules as the messages list; plain text in the
+  card, never HTML).
 - **Outline.** `lib/outline.ts`, `DocOutline`, `useReadingRow`: first in the reports rail, from three
   headings, two levels, the reading row marked with `aria-current="location"`; a fold at the top where the
-  rail is not beside the text. The report view's rail becomes sticky with its own scroll above 1100px, as the
-  Write-up tab's is.
+  rail is not beside the text. The rail's body holds still with its own scroll above 1100px on both homes.
 - **Reading mode.** `lib/reading.ts`, `ReadingMode.tsx`: the key `f`, a quiet toggle in the page header and a
   palette command, on write-ups, report views (the HTML frame included, at full width) and pages. It is one
   attribute on the mounted shell, never a third layout; it hides the sidebar, the panel and the rail, keeps the
@@ -270,9 +269,10 @@ questions and what the designs share. The same restraint holds: each addition is
 - **Shared files.** Each package touches a shared file only in its own small hunk. `StudyWriteup.tsx`,
   `ReportPage.tsx`, `WriteupView.tsx`, `reports.css` and `writeup.css` are edited by several: the outline's
   rail rules land first in their track, the handle keeps the rail's `align-self`, `position`, `top`,
-  `max-height` and `overflow`, and `--col-reserve` is the outline's hook into the rail's limit. `main.tsx`
-  gains three one-line calls (column widths, `ScrollMemory`, `installPrintPrep`). The peek does not open on a
-  focus that `ScrollMemory` gives back (`restoringFocus()`); the handle and the peek are hidden on paper.
+  `max-height` and `overflow`, and `--col-reserve` is the rail limit's hook for another column's room (the
+  outline takes none, so nothing sets it). `main.tsx` gains three one-line calls (column widths,
+  `ScrollMemory`, `installPrintPrep`). The peek does not open on a focus that `ScrollMemory` gives back
+  (`restoringFocus()`); the handle and the peek are hidden on paper.
 - **Checks and docs.** The page packages (E-1 to E-6) prove their work with vitest, a throwaway browser probe
   and screenshots, and list the assertions they need; they do not edit `scripts/browser_check*.cjs`,
   `docs/ui.md`, `docs/SPEC.md`, `CHANGELOG.md` or the specs. Package E-8 adds those assertions, `print.cjs`,
