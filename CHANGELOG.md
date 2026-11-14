@@ -267,9 +267,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   concluded stays behind spec 17's veil while the member reviews the study blind; share links reach a run's reports
   with `Include files`. MCP tools `list_reports`, `get_report`, `get_writeup`, `add_page`, `update_page`.
 - **Resizable columns** ([spec 14](docs/specs/14-shell-home-palette.md) §2.7): drag the left edge of the side
-  panel, of the reports rail beside a write-up or a report, or of a share link's notes rail, to make it wider or
-  narrower; with the edge focused, the arrow keys, Home and End resize it, and Enter or a double-click puts it
-  back. The reading column always keeps 480px. Each width is remembered in the browser; nothing changes at
+  panel, of the reports rail beside a write-up or a report, or of a share link's notes rail, to make it wider
+  or narrower; with the edge focused, the arrow keys, Home and End resize it, and Enter or a double-click puts
+  it back. The reading column always keeps 480px. Each width is remembered in the browser; nothing changes at
   1100px and under.
 - **Evidence peeks** ([spec 16](docs/specs/16-reports.md) §2.3): hover or focus a checked number in a write-up
   to see whether it matches the logs, a reference to see what it names, and a message citation in a thread, an
