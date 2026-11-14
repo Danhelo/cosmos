@@ -15,7 +15,7 @@ interface Slot {
   /** Open on keyboard focus: a pointer passing over another trigger does not take its place at once. */
   focused: () => boolean;
 }
-/** The one open card (one at a time), and when the last one closed (the warm window). */
+/** The one open card (one at a time), and when the last one the pointer held closed (the warm window). */
 let openSlot: Slot | null = null;
 let lastClosedAt = Number.NEGATIVE_INFINITY;
 
@@ -71,7 +71,8 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
       if (other && other !== self) other.close();
     }
     if (was && !is) {
-      lastClosedAt = performance.now();
+      // the warm window is for a pointer moving along triggers, not for a card that keyboard focus held
+      if (!prev.focused) lastClosedAt = performance.now();
       if (openSlot === self) openSlot = null;
     }
     setPhase(next.phase);
