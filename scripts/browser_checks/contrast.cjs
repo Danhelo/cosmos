@@ -128,21 +128,51 @@ const PAGES = [
   "report-frame",
   "page",
   "page-editor",
+  // the message peek in a thread's agent answer (the mock's thread only)
+  "thread-message",
 ];
 const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer", "highlights-proposals", "highlights-not-right", "judge-audit", "judge-audit-item", "study-blind", "study-seen", "study-review-quote", "study-review-frame", "study-review-results", "study-review-many"]);
 for (const label of ["writeup", "report-image", "report-frame", "page", "page-editor"]) MOCK_ONLY.add(label);
 MOCK_ONLY.add("run-no-baseline");
+MOCK_ONLY.add("thread-message");
 
 // Opens (PANEL_OPEN) or closes (PANEL_SHUT) the side panel with the page header's toggle, whichever way it starts.
 const panelTo = (open) => `(() => { const b = document.querySelector('main .panel-toggle'); if (b && b.getAttribute('aria-expanded') === '${!open}') b.click(); })()`;
 const PANEL_OPEN = panelTo(true);
 const PANEL_SHUT = panelTo(false);
 
+// The mock's thread whose agent answer cites a message (web/src/mock/threads.ts), and that citation.
+const MESSAGE_THREAD = "/runs/k7q2m4xa?panel=threads&thread=message:101:branch-1:14";
+const MESSAGE_CHIP = 'a.cite-chip[href="/samples/101?branch=branch-1#msg-9"]';
+
+// Marks the write-up's chip of a call (`call N`), whose card unfurls the call's cells.
+const CALL_CHIP = "[...document.querySelectorAll('.writeup a.cite-chip')].find((a) => /^call \\d+$/.test(a.textContent.trim()))?.setAttribute('data-call', '')";
+
 // Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
 // label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
 // key; wait: a selector), `root` limits the audit to it (a modal dialog makes the page behind it inert, so
 // only the dialog is read). `only` keeps it to one width. A part that does not open is a problem.
 const OPENED = [
+  // the comforts (RULINGS seventh round): a focused column handle's line, the evidence and message peeks, the outline
+  { from: "transcript-rollback", label: "panel-handle-focus", only: "1280", steps: [{ eval: PANEL_OPEN }, { wait: "aside.side-panel > .column-handle" }, { eval: "document.querySelector('aside.side-panel > .column-handle').focus()" }, { wait: "aside.side-panel > .column-handle:focus-visible" }], root: ".side-panel" },
+  { from: "writeup", label: "writeup-peek", only: "1280", steps: [{ hover: ".writeup a.num-link" }, { wait: ".peek" }], root: ".peek" },
+  { from: "writeup", label: "writeup-peek-call", only: "1280", steps: [{ eval: CALL_CHIP }, { hover: ".writeup a.cite-chip[data-call]" }, { wait: ".peek .unfurl-cells" }], root: ".peek" },
+  { from: "writeup", label: "writeup-outline-marked", only: "1280", steps: [{ eval: "window.scrollTo(0, document.documentElement.scrollHeight)" }, { wait: ".report-rail .doc-outline a[aria-current=location]" }], root: ".report-rail .doc-outline" },
+  { from: "writeup", label: "writeup-outline-fold", only: "390", steps: [{ click: ".doc-outline-fold > summary" }, { wait: ".doc-outline-fold[open] a" }], root: ".doc-outline-fold" },
+  { from: "thread-message", label: "thread-message-peek", only: "1280", steps: [{ hover: MESSAGE_CHIP }, { wait: ".peek .peek-message-text" }], root: ".peek" },
+  {
+    from: "thread-message",
+    label: "thread-message-peek-rewrite",
+    only: "1280",
+    steps: [
+      { fill: ["aside.side-panel textarea[placeholder='Reply, or @ an agent']", "The post [#4](/samples/101?branch=branch-1&kind=channel#msg-4)."] },
+      { click: "aside.side-panel button.composer-send[aria-label='Send']" },
+      { hover: "aside.side-panel a.cite-chip[href='/samples/101?branch=branch-1&kind=channel#msg-4']" },
+      { wait: ".peek .peek-message-text" },
+    ],
+    root: ".peek",
+  },
+  { from: "thread-message", label: "thread-message-peek-missing", only: "1280", steps: [{ eval: `location.assign(${JSON.stringify(`${MESSAGE_THREAD}&mock_missing=1`)})` }, { wait: MESSAGE_CHIP }, { hover: MESSAGE_CHIP }, { wait: ".peek .peek-message-failed" }], root: ".peek" },
   { from: "project-agent-off", label: "project-agent-off-open", steps: [{ click: ".agent-page summary:has-text('Switch on')" }, { wait: ".agent-page .agent-switch" }] },
   { from: "thread-agent", label: "thread-agent-trace", steps: [{ click: ".agent-turn .trace-toggle" }, { wait: ".agent-turn .trace-step" }] },
   // the shell (spec 14): the sidebar's switcher, account menu and bell, the palette, the side panel, the phone's
@@ -302,6 +332,7 @@ const MOCK_PAGES = [
   ["report-frame", "/runs/k7q2m4xa/reports/report.html", "iframe.report-frame"],
   ["page", "/pages/32", "article.writeup"],
   ["page-editor", "/pages/new?run=k7q2m4xa", ".page-editor"],
+  ["thread-message", MESSAGE_THREAD, MESSAGE_CHIP],
 ];
 const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 
@@ -885,6 +916,15 @@ async function audit(page, root = "body") {
         const value = ratio(over(ink, around), around);
         if (value + 0.005 < 3) fail("graphic", el, value, 3, "", [inkOf(el, icon || star ? "color" : "background-color"), ...opacityOf(el), seg ? backdropOf(el.parentElement, false) : backdropOf(el, icon)]);
       }
+      // a column handle draws its line in its ::after (2px; --focus while focused): a graphic against the column
+      for (const el of scope.querySelectorAll(".column-handle")) {
+        if (!visible(el)) continue;
+        const ink = parse(getComputedStyle(el, "::after").backgroundColor);
+        const around = behind(el.parentElement, false);
+        if (!ink || !around || ink.a === 0) continue;
+        const value = ratio(over(ink, around), around);
+        if (value + 0.005 < 3) fail("graphic", el, value, 3, "", [backdropOf(el.parentElement, false)]);
+      }
       return out;
     },
     { root, index, owned: OWNED },
@@ -1076,6 +1116,7 @@ async function open(page, part, cfg) {
     else if (step.blur) await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
     else if (step.eval) await page.evaluate(step.eval);
     else if (step.hover) await page.locator(`${step.hover} >> visible=true`).first().hover({ timeout: 5000 });
+    else if (step.fill) await page.locator(`${step.fill[0]} >> visible=true`).first().fill(step.fill[1], { timeout: 5000 });
     else if (step.width) await page.setViewportSize({ width: step.width, height: page.viewportSize().height });
     else if (step.wait) await page.locator(step.wait).first().waitFor({ timeout: 10000 });
   }
