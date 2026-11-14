@@ -18,6 +18,7 @@ import { accuracyLines } from "../lib/claims";
 import { formatDate, pretty } from "../lib/format";
 import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
 import { projectPath } from "../lib/projects";
+import { scrollRestoring } from "../lib/scrollMemory";
 import { usePanel, type DetailsSection } from "../lib/sidePanel";
 import { callLinks, experimentSpend, launchLabel, launchState, launchTone, ledgerRows, spendLine, STUDY_TABS, usd, variantHref, variantTone, type StudyTabKey } from "../lib/studies";
 import { breakable } from "../lib/wrap";
@@ -118,7 +119,7 @@ function Search({ study }: { study: StudyDetail }) {
   // a link to one launch (`#launch-<i>`, from the aside) scrolls it into view once it is drawn
   useEffect(() => {
     const id = window.location.hash.slice(1);
-    if (id.startsWith("launch-")) document.getElementById(id)?.scrollIntoView({ block: "start" });
+    if (id.startsWith("launch-") && !scrollRestoring()) document.getElementById(id)?.scrollIntoView({ block: "start" });
   }, []);
   return (
     <>

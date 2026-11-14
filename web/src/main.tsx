@@ -4,6 +4,7 @@ import { BrowserRouter } from "react-router-dom";
 import "./styles/index.css";
 import { App } from "./App";
 import { RouteMark } from "./components/RouteMark";
+import { ScrollMemory } from "./components/ScrollMemory";
 import { Sky } from "./components/Sky";
 import { applyColumnWidths, loadColumnWidths } from "./lib/columns";
 import { installErrorCapture } from "./lib/feedback";
@@ -23,12 +24,14 @@ createRoot(document.getElementById("root")!).render(
       <BrowserRouter basename={`/s/${token}`}>
         <RouteMark />
         <Sky />
+        <ScrollMemory />
         <SharedApp token={token} />
       </BrowserRouter>
     ) : (
       <BrowserRouter>
         <RouteMark />
         <Sky />
+        <ScrollMemory />
         <App />
       </BrowserRouter>
     )}

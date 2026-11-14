@@ -32,6 +32,15 @@
   grid-column: 2;
   min-width: 0;
 }
+/* Back, Forward or reload (components/ScrollMemory.tsx): the old place is held while the page draws. The frame
+   keeps the old document's height, so the sticky sidebar, panel and top bar stay in view at a deep scroll; the
+   browser's own scroll anchoring stays out of it. */
+:root[data-restoring] {
+  overflow-anchor: none;
+}
+:root[data-restoring] .app {
+  min-height: var(--restore-h);
+}
 
 /* ------------------------------------------------------------------ the sidebar */
 
