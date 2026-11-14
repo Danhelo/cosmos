@@ -115,6 +115,11 @@ the ⋯ menu and the palette, and checks the paper (screen-only parts hidden, li
 block, links and the source line, the veil without its buttons). The checks that need the mock's data are skipped on a stack, and
 the stack paths of `print.cjs` and the panel's handle have not been run against one.
 
+On 2026-11-14, on the final code of the round, every module ran alone again on the mock build in the four
+configurations: `kit`, `reading`, `reports`, `print`, `shell.cjs --shell` and `--run`, `panel`, `palette` and
+`motion.cjs` parts 1 to 3 were clean, and `contrast.cjs` audited 120 to 129 pages and parts per configuration
+with 0 failures.
+
 ## v2: Secret rescan
 
 `cosmos rescan`, checked on 2026-10-30 as an upgrade: a throwaway Postgres 16 cluster, the build from just
