@@ -247,10 +247,17 @@ def test_every_kind_of_caller_gets_what_reveal_gives(
     assert rows(db, StudyBlind) == 2
 
 
-def test_one_message_by_its_place_gives_a_blind_member_what_the_list_gives(study, viewer_client):
+def test_one_message_by_its_place_gives_a_blind_member_what_the_list_gives(
+    study, viewer_client, uploader_client, new_client
+):
     """The transcripts are the evidence, not the conclusions: blind review does not change what the messages
-    list gives, and one message by its place gives exactly that item, of the audit's run and the experiments'."""
+    list gives, and one message by its place gives exactly that item, of the audit's run and the experiments'.
+    An agent's token reads neither here: agents read over MCP, and stay out of blind review."""
     slug, _ = study
+    made = uploader_client.post("/api/projects/default/agents", json={"handle": "scout", "runner": "bridge"})
+    assert made.status_code == 201, made.text
+    agent = new_client()
+    agent.headers["Authorization"] = f"Bearer {made.json()['token']}"
     start_blind(viewer_client, slug)
     runs = viewer_client.get("/api/runs").json()["items"]
     assert len(runs) == 3
@@ -264,4 +271,7 @@ def test_one_message_by_its_place_gives_a_blind_member_what_the_list_gives(study
             one = viewer_client.get(f"{base}/{m['seq']}", params={"kind": m["kind"]})
             cut = {"content": m["content"][:4000], "truncated": len(m["content"]) > 4000}
             assert one.status_code == 200 and one.json() == {**m, **cut}
+        first = listed.json()["items"][0]["seq"]
+        for path in (base, f"{base}/{first}"):
+            assert agent.get(path).status_code == 401
     assert viewer_client.get(f"/api/studies/{slug}").json()["blind"] == "open"
