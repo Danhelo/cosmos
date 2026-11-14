@@ -386,9 +386,12 @@ A private conversation with one project agent about the page you are on. `AskTab
 7. **A pending question from elsewhere.** When spec 14's `openPanel("ask", undefined, {ask: {text, send}})`
    was called (the palette's Ask row), the tab takes it with `takeAsk()` (on mount and on each change of the
    panel state's `ask`), puts `text` in the composer and sends it at once when `send` is true.
-8. **The veil.** On a study the viewer has not seen, spec 17's study page passes spec 14's `hold`, so the
-   panel shows the veil instead of this tab and the palette has no Ask row. The server refuses asks about
-   that study for that viewer (4.12). The review layout has no panel at all.
+8. **The veil.** On a study the viewer is reviewing blind (`blind` is `"open"`), spec 17's study page passes
+   spec 14's `hold`, so the panel shows the veil instead of this tab and the palette has no Ask row. The server
+   refuses asks about that study for that viewer and holds the ones asked before (4.12). A held ask the tab
+   still names (its link, or the one it showed last) answers 409 `reason: "veiled"`: the tab then shows no
+   conversation (the empty state of 6, not the error box) and does not hear its stream. The review layout
+   has no panel at all.
 
 ### 2.11 Save as a highlight
 
@@ -1264,9 +1267,10 @@ itself, times and token counts.
 ### 4.12 The veil on threads and asks
 
 Principle 4: a person's own judgement comes before the auditor's, teammates' and agents'. The rule is spec
-17's (17 §4.1, and RULINGS "The veil"): before a person has seen a study's conclusions, cosmos does not show
-them. A member has *seen* a study when they have answered every claim blind or pressed a reveal (a
-`study_reveals` row). This spec calls spec 17's two functions and decides nothing itself:
+17's (17 §4.1, and RULINGS "Sixth round"): a study's conclusions show to a member unless they are reviewing it
+blind, from the moment they start blind review (a `study_blinds` row) until they have answered every claim or
+pressed a reveal (a `study_reveals` row). *Seen* reads "the conclusions show to you": true for a member who never
+started. This spec calls spec 17's two functions and decides nothing itself:
 
 - `cosmos.studies.has_seen(db, user_id, study) -> bool` (true when `user_id` is None: a share link, a caller
   with no user);
@@ -1563,7 +1567,7 @@ n)`.
   from the page's registration, and `ThreadsTab` calls `setTabCount`. `lead` renders above the list (spec
   14's Home Agents block), `after` below it (spec 18's "Highlights here"). `ThreadsTab` derives from them its
   `GET /api/threads` scope, the "New thread" targets (2.2) and the SSE scopes. A page that sets `hold` (spec
-  17's study page before seen) never reaches it: the panel shows the hold node. On a sample page `transcript`
+  17's study page while the member reviews it blind) never reaches it: the panel shows the hold node. On a sample page `transcript`
   (spec 14's `TranscriptFacts`, today's `CommentPanel` props) places message and range threads, gives their
   anchor labels (falling back to `ThreadSummary.anchor.author` while `loaded` is false) and handles a citation
   chip: `transcript.onJump(seq, to?)` jumps to the cited message, so `<Markdown onCitation>` returns true there.
@@ -1740,7 +1744,7 @@ safe Markdown subset where spec 15 allows it". `docs/ui.md`: the kit list gains 
 7. **Live stream.** Access is checked when a connection opens and at each reconnect (at most every 10
    minutes); `moved` carries only a stream name and a number; every read goes through the per-kind access
    check, the ask rule and the veil; a revoked session ends the stream with `closed`.
-8. **The veil.** Until a member has seen a study (spec 17's `has_seen` and `veiled_idx`), the server sends
+8. **The veil.** While a member reviews a study blind (spec 17's `has_seen` and `veiled_idx`), the server sends
    them none of its veiled threads, their agent activity or their notification text, and refuses their asks
    about the study (4.12). The web shows spec 17's `Veil` through spec 14's `hold` and makes none of those requests.
    Blind review has no panel (spec 14's review layout), so agents stay out of it entirely.
@@ -1937,8 +1941,8 @@ Order inside shared files (hunk-local; whoever merges second rebases):
 - Admins cannot read private asks, nor see more of one than the "Private question → @<agent> · <time>" row
   every member sees: "private to the person" means just that; the Ask tab names who runs the agent so no one
   is misled. Asks are kept until the person deletes them (RULINGS).
-- The veil is per study, as spec 17 rules: until a member has seen a study, its threads are held and its
-  asks refused, because claim threads are where a verdict would be quoted. Project-wide asks stay open,
+- The veil is per study, as spec 17 rules: while a member reviews a study blind, its threads are held and its
+  asks refused or held, because claim threads are where a verdict would be quoted. Project-wide asks stay open,
   because cosmos does not read the question.
 - `block` is spec 16's target (its id, anchor, migration and resolver); this spec only resolves, reopens and
   lists such threads.

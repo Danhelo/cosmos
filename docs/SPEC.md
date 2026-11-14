@@ -720,7 +720,7 @@ Changed:
     text; closing returns focus to the opener at once. Open by default above 1100px on Home and sample pages
     only (a study page passes closed); the viewer's choice is kept per page kind in localStorage
     `cosmos.panel.{kind}` and applies above 1100px. Shown on pages in a project's scope only. A page whose
-    registration holds (a study the viewer has not seen) shows its hold node in Threads and Ask, hides the
+    registration holds (a study the viewer is reviewing blind) shows its hold node in Threads and Ask, hides the
     count, and the palette has no Ask row for it.
   - **Review layout** (`/studies/:slug/review`, `/studies/:slug/review/samples/:id` and
     `/p/:project/review/:audit/:item`): no sidebar, phone bar or side panel; the skip link and a full-width
@@ -4457,15 +4457,21 @@ same way: `seen` true, `blind` `none`, and its run references carry the stored l
   `tests/test_mcp.py` covers the four tools, never veiled.
 - The web mock's study `st4dy7ab` has 9 claims of every kind (2 disagreeing, 4 and 7; 1 existence, 5, with an
   unresolved citation and a checked quote with an earlier post; 1 other; 1 without a recount), recounts with
-  their runs, and a seen flag per session (`?mock_seen=1` starts seen, `?mock_answered=all` with every claim
-  answered, `?mock_claims=24` pads the study to 24 claims). `smoke_stack.py` checks every endpoint above, the veil
-  as a fresh viewer (veiled claims, `null` accuracy, no conclusions, the audit run's `study/claims.json` listed as
-  veiled and refused with 409) and the reveal (twice, the same `revealed_at`), the review queue's shapes and key
+  their runs, and a blind review state per session: the study opens shown (`blind: "none"`), `?mock_blind=1`
+  opens it with blind review open (the veil), `?mock_seen=1` with blind review closed, `?mock_answered=all` with
+  every claim answered blind, and `?mock_claims=24` pads the study to 24 claims. With blind review open the mock
+  also holds the viewer's ask on the study (409 `reason: "veiled"`, left out of the list) and sends the
+  notifications about the study's threads and that ask without their text. `smoke_stack.py` checks every
+  endpoint above: a fresh viewer sees the study (`blind: "none"`, verdicts, the conclusions, files open, a reveal
+  that writes nothing), starts blind review (twice, the same answer) and meets the veil (veiled claims, `null`
+  accuracy, no conclusions, the audit run's `study/claims.json` listed as veiled and refused with 409), then the
+  reveal (twice, the same `revealed_at`; blind review does not start again), the review queue's shapes and key
   walk, the frame's 200 and 404s, a blind answer after the reveal stored not blind, and the share link's
   unveiled claims. `browser_check.cjs` (`studyFlow`, at 1280 and 390 px in both themes, with fresh users each
-  time) has a viewer meet the veil on the Claims tab, in the side panel and on the audit run's Files tab, then
-  press `Show the verdicts` (groups, one open claim, the unresolved badge, the accuracy section against the API,
-  the brief's unchecked label); a reviewer answers blind (dots, the run frame and back, a filled mark, a claim
+  time) has a viewer see the claims grouped at once, start blind review with `Review blind`, then meet the veil
+  on the Claims tab, in the side panel and on the audit run's Files tab, then press `Show the verdicts` (groups,
+  one open claim, the unresolved badge, the accuracy section against the API, the brief's unchecked label); a
+  reviewer opens the review page directly (it starts blind review itself) and answers blind (dots, the run frame and back, a filled mark, a claim
   set aside, the results with their `h1` focused) while every `/api/` request is checked against spec 17 §7.2.
   `contrast.cjs` covers `study` (veiled), `study-seen`, `study-timeline`, `study-ledger`, `study-transcript`,
   `study-brief` (seen), `study-review`, `study-review-quote`, `study-review-frame`, `study-review-results`,
@@ -4807,7 +4813,7 @@ nothing here carries a claim outcome, a verdict, a recount or another person's a
   page of the app shell, share links included, keeps the two faint glows only. Above 1100px only, and only in
   the side margins, so no star sits behind text.
 - **Mock** (`web/src/mock/home.ts`): `ma-auto-evals` has a study (`st4dy7ab`: ended, 9 claims, 3 answered by
-  the mock viewer, not seen, a write-up), seven pinned runs and three agents (working, ready, away);
+  the mock viewer, shown until they start blind review, a write-up), seven pinned runs and three agents (working, ready, away);
   `orbit-dev` has none (its Home is the first-run panel, each command on one row with its Copy).
 
 ### Fixtures and checks
