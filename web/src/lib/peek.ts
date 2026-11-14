@@ -10,7 +10,7 @@ export const PEEK_WARM_MS = 300;
 export const PEEK_CLOSE_MS = 150;
 /** The gap between the trigger's line and the card. */
 export const PEEK_GAP = 4;
-/** The card keeps this far from the window's edges (overlay.css `.peek` writes twice it as `var(--s-24)`). */
+/** The card keeps this far from the window's edges (overlay.css `.peek` writes twice this, `var(--s-24)`, in its max-width). */
 export const PEEK_GUTTER = 12;
 /** The card's tallest; overlay.css `.peek` has the same as its `--peek-max-h` fallback. Its width is the CSS's
  * alone: placement reads the card's measured width. */
