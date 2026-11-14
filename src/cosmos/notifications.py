@@ -758,10 +758,10 @@ def _mail_user(db: Session, settings: Settings, user_id: int, now: datetime, cut
     held = held_projects(db, settings, user, {r.project_id for r in mentions + digest})
     opened = set(project_roles(db, settings, user)) - held
     mentions, digest = _due(db, user_id, prefs, opened, now, cutoff, lock=True)
-    held = held_text(db, load_caller(db, settings, user), mentions + digest)
+    quiet = held_text(db, load_caller(db, settings, user), mentions + digest)
     sent = 0
     for batch, is_digest in ((mentions, False), (digest, True)):
-        if batch and _mail(settings, user, batch, is_digest, held):
+        if batch and _mail(settings, user, batch, is_digest, quiet):
             for row in batch:
                 row.emailed_at = now
             sent += 1
