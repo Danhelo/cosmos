@@ -1927,14 +1927,14 @@ def main() -> int:
             page["total"] > 0 and all(m["kind"] == kind for m in page["items"]), f"messages ?kind={kind}"
         )
         if page["items"]:
-            first = page["items"][0]
+            head = page["items"][0]
             one = admin.get(
-                f"/api/samples/{l1['id']}/branches/branch-1/messages/{first['seq']}", params={"kind": kind}
+                f"/api/samples/{l1['id']}/branches/branch-1/messages/{head['seq']}", params={"kind": kind}
             )
             smoke.status(one, 200, f"GET .../messages/{{seq}}?kind={kind}")
             smoke.shape(one.json(), MESSAGE_AT, f"one Message ({kind})")
             smoke.check(
-                one.json() == {**first, "truncated": False},
+                one.json() == {**head, "truncated": False},
                 f"one message by its place is the list's ({kind})",
             )
     smoke.status(
