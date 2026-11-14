@@ -83,6 +83,10 @@ dialog::backdrop {
   gap: var(--s-8);
   width: 240px;
 }
+/* the placeholder bars one step above the raised card, which --skeleton matches in dark */
+.peek-loading .skeleton {
+  background: var(--surface-3);
+}
 /* a message citation's card (CiteChip): one size whether it loads, shows the message or failed, so it is placed
    once and nothing moves when the text lands: the author line and six lines of text */
 .peek-message {
