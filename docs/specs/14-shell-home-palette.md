@@ -781,9 +781,11 @@ in-app path: `/studies/{slug}`, `/runs/{slug}`, `/samples/{id}`, `/runs/{slug}#f
 link is built in the web with `rangeHref` (`lib/links.ts:26`). `quote` is cut to 140 characters. No trigram
 index: the expected size is up to about 100,000 samples and 2,000 runs per project, where the filtered
 `ILIKE` over the samples takes about 45 ms and the whole answer about 65 ms on a four-core machine (a CI
-runner measured about 1.6 times slower); `test_find.py` times a 100,000-sample project, each run's samples stored together as
-the loader writes them and the best of three per question, and fails over 150 ms, which is when a later
-migration would add a `pg_trgm` index. The messages count comes from the existing `GET
+runner measured more than twice that). A later migration adds a `pg_trgm` index when a project outgrows it.
+`test_find.py` holds the cost, not the clock: on a 100,000-sample project, each run's samples stored together
+as the loader writes them, it times one unindexed pass over the samples and each answer on the same machine,
+the best of five each, and fails when an answer takes more than three such passes and 20 ms. The messages
+count comes from the existing `GET
 /api/search?project=&q=&limit=1` `total`.
 
 **`GET /api/projects/{slug}/studies`** adds to each row: `audit_status` (the status of the audit run that
