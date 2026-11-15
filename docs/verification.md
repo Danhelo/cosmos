@@ -126,6 +126,7 @@ Spec 15 §2.13 and §4.18 (RULINGS eighth round), checked on 2026-11-15.
 
 | Step | Result |
 | --- | --- |
+| `uv run pytest -q`, `ruff check .`, `ruff format --check .` | 2,180 passed, 1 skipped; clean |
 | `npm run lint`, `npm run test`, `npm run build`, `npm run build:mock` in `web/` | clean; 1,122 vitest tests in 87 files |
 | Migration `0032` on a database at `0031` that held six agents, five of them switched off | upgraded; the six rows kept, none deleted, `uq_agents_live_handle` in place |
 | `scripts/smoke_stack.py` against that local stack | 3,010 checks passed, 0 failed (it deletes the agents it adds, takes a deleted handle again, and reads the old answer back as the deleted agent's) |
