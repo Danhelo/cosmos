@@ -120,6 +120,23 @@ configurations: `kit`, `reading`, `reports`, `print`, `shell.cjs --shell` and `-
 `motion.cjs` parts 1 to 3 were clean, and `contrast.cjs` audited 120 to 129 pages and parts per configuration
 with 0 failures.
 
+### Deleting an agent
+
+Spec 15 §2.13 and §4.18 (RULINGS eighth round), checked on 2026-11-15.
+
+| Step | Result |
+| --- | --- |
+| `npm run lint`, `npm run test`, `npm run build`, `npm run build:mock` in `web/` | clean; 1,122 vitest tests in 87 files |
+| Migration `0032` on a database at `0031` that held six agents, five of them switched off | upgraded; the six rows kept, none deleted, `uq_agents_live_handle` in place |
+| `scripts/smoke_stack.py` against that local stack | 3,010 checks passed, 0 failed (it deletes the agents it adds, takes a deleted handle again, and reads the old answer back as the deleted agent's) |
+| The real app on that stack, in Chromium | an agent deleted from its page left the Agents list and its page read "Agent not found"; a deleted agent's turn in a run's thread read "deleted" and offered no "Ask again" |
+| `panel.cjs` on the mock build, four configurations | ok: its new `deletedAgent` walks the disclosure, Cancel, the dialog, the list, the old turn, the composer and the page that is gone |
+| `contrast.cjs --only '^project-agent'` on the mock build, four configurations | 7 pages and parts each (the open "Delete" disclosure and its dialog among them), 0 failures |
+
+Not run again for this change: the other browser modules (no stylesheet and no shared component changed), and
+`browser_check.cjs` against a stack. `deletedAgent` is skipped on a stack, where it would take away the agent
+the other modules use.
+
 ## v2: Secret rescan
 
 `cosmos rescan`, checked on 2026-10-30 as an upgrade: a throwaway Postgres 16 cluster, the build from just
@@ -1346,6 +1363,10 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Study review (spec 17): the run-ready webhook text names the stored health level of an audit run, its
   held-back warnings included.
 - Mock mode: the mock viewer is always an admin, and the mock does not veil block threads on a study page.
+- Mock mode names agents by handle: after an agent is deleted there, a new agent added with its handle would
+  show under the deleted one's old turns. The server keeps the two apart (spec 15 §4.18).
+- Deleting an agent (spec 15 §4.18): a comment written before the delete keeps its `@<handle>` chip as stored,
+  also once a new agent has the handle; a deleted agent cannot be brought back short of the database.
 - The six comforts (RULINGS seventh round): the probes that checked them ran on the mock build only; against a
   stack, `smoke_stack.py` ran with its checks of the one-message read (`…/messages/{seq}` and its share twin)
   on 2026-11-14: 2,835 checks passed, 0 failed. Cancelling a restore by dragging the scrollbar or by find-in-page once the content shows was not
