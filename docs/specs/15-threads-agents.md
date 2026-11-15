@@ -199,6 +199,8 @@ agent in Slack, and keeps question and answer together when others commented mea
      answered ("Claude Code"), else the model label;
    - hosted: "<model> · hosted";
    - external: "<via or model label> · run by <owner>".
+   - a deleted agent (4.18): the same, then " · deleted" ("Claude Code · deleted"); "deleted" alone when
+     nothing else is known.
 2. **State line** (`.mention-state`, `role="status"`), only while there is no answer:
 
    | Mention status | `Satellite` state (spec 19 §2.2.6) | Line |
@@ -208,7 +210,7 @@ agent in Slack, and keeps question and answer together when others commented mea
    | `working` | `working` | the current step: its label and, for a read, " · <target label>" ("Read messages · branch-2"); "Working" before the first step; then, muted, how long ago the latest progress came in (`progress_at`, the full date in its `title`) |
    | `stopped` | `idle`, at once (no landing) | "Stopped by <login>" |
    | `failed` | `idle`, at once (no landing) | "Couldn't answer" and, muted, the runner's note as text |
-   | `expired` | `idle` | "No answer within <n> hours"; "Not woken · <reason>" for a guard ("chain limit", "thread limit", "<n> open mentions", "switched off", "comment deleted", "run deleted") |
+   | `expired` | `idle` | "No answer within <n> hours"; "Not woken · <reason>" for a guard ("chain limit", "thread limit", "<n> open mentions", "switched off", "deleted" for an agent deleted meanwhile, "comment deleted", "run deleted") |
    | `acked` | `idle` | "Closed without an answer" and the note, muted, when there is one |
    | `answered` | `done` (the satellite lands, M13, when this view rendered it `working`; otherwise the avatar stands alone) | no state line: the answer shows |
 
@@ -496,7 +498,14 @@ one column below.
     - "Switch off" / "Switch on" (`can_edit`): today's disable and enable (`:493-514`), relabelled: button
       "Switch off" (kit `ConfirmDialog`: title "Switch off @<handle>?", body "Its tokens stop working at
       once and its open mentions expire. Its comments stay.", button "Switch off") and "Switch on"; the note
-      "Switched off <time> by <login>." and " Only a project admin can switch it on again." when that holds.
+      "Switched off <time> by <login>." and " Only a project admin can switch it on again." when that holds;
+    - "Delete" (`can_edit`; RULINGS eighth round, 4.18): the muted line "What it wrote stays under its
+      name." and the button "Delete @<handle>" (kit `Button` `danger-ghost`; kit `ConfirmDialog`: title
+      "Delete @<handle>?", body "It leaves the project for good: its tokens, key and settings are removed,
+      and it cannot be mentioned or switched on again. What it wrote stays under its name.", button
+      "Delete"). Afterwards the toast "Deleted @<handle>" and the Agents list, replacing the agent's page in
+      the history (Back does not return to a page that is gone). It is the last disclosure: the one step
+      that cannot be undone sits after the one that can.
   - A token or webhook secret just made shows above the sections in today's `ShownOnce` (`.shown-once`).
 - Loading: kit `Skeleton` `variant="card"` `rows={2}`. Error: the kit error box "Couldn't load @<handle>."
   with "Try again". Unknown handle: spec 18's not-found page.
@@ -636,6 +645,7 @@ Nothing is removed. Rows marked "unchanged" keep their behaviour and move only a
 | Highlights it proposed (`:480-486`) | agent page › "Highlights it proposed" |
 | Recent mentions of one agent (`:487-492`) | agent page › "Recent work" |
 | Disable now / Enable again, who disabled (`:493-525`) | agent page › "Switch off" / "Switch on" (labels only; same API and rules) |
+| (none: an agent could only be disabled) | agent page › "Delete" (2.13, 4.18) |
 | Add an agent form: runner picker, handle, name, model label, description (`:567-637`) | `/p/:project/agents/new` (2.13) |
 | Read-only line for non-uploaders (`:760`) | "Uploaders and admins add agents." in the aside and on the add page |
 | Auto-triage select and its sentence, admins (`:639-674`) | the Auto-triage row and its dialog, the sentence as the dialog's help (2.12 item 3) |
@@ -1013,7 +1023,7 @@ null, `thread.url` null, `hidden: true`.
 | POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on, in the ask's project; not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved, or `reason: "veiled"` while it is held (4.12); into a block (spec 16 §4.7), the anchor is taken as a new block comment takes it: 422 `the page was deleted`, `no such block` or `this document already has 500 threads` |
 | DELETE `/api/asks/{id}` | its asker | | 204; stops an open mention, deletes the notifications about the ask's comments (as `comment_changed` does), then the ask's comments, mentions and steps (a hard delete); 409 once moved |
 
-`Ask`: `{id, project, agent: {handle, display_name, avatar_url, runner, owner}, context: {type, id, url,
+`Ask`: `{id, project, agent: {handle, display_name, avatar_url, runner, owner, deleted}, context: {type, id, url,
 label}, created_at, updated_at, moved: {target_type, target_id, url, at} | null}`. `AskSummary`: `Ask` plus
 `first: {body (≤ 140), created_at}` and `open` (a mention is open). Everyone but the asker gets 404 on every
 ask path: other members, project admins, site admins.
@@ -1354,6 +1364,34 @@ Add it to `src/cosmos/config.py`, `deploy/.env.example`, the `environment:` list
   `/api/agent/events`. Caddy and Traefik need no change.
 - 15-L writes these into `CHANGELOG.md` (**Deploy notes**) and `docs/self-hosting.md`, beside the
   `/api/agent/events` paragraph (`self-hosting.md:459-461`).
+- Migration `0032_agents_deleted` (4.18). No reindex, no variable.
+
+### 4.18 Deleting an agent (RULINGS eighth round)
+
+`POST /api/projects/{slug}/agents/{handle}/delete` (its owner or a project admin) → 204. `DELETE` on the
+agent still switches it off and can be undone; this cannot.
+
+- **A soft delete.** The row stays with `agents.deleted_at` set (migration `0032_agents_deleted`), because
+  comments, highlights, tags and pages point at their author with `ON DELETE SET NULL` and mentions, steps
+  and asks cascade: removing the row would turn its answers into nobody's and drop their traces.
+- **What goes.** `agent_tokens`, `agent_keys` and `agent_usage` rows; `settings` (instructions, limits, the
+  webhook URL) and `webhook_secret_enc`; open mentions expire through `inbox.release(db, agent, "deleted")`
+  with the note "@<handle> was deleted", as a switch-off expires them. `disabled_at`
+  is set if it was not. `settings.agents.on_run_ready` of the project becomes null when it names the handle.
+- **Where it no longer shows.** `find_agent` (every route under the handle: 404), the agents list and the
+  count against the 50, `mentionables`, `mentions.resolve` (so `@<handle>` in a new comment wakes nobody), the
+  project's recent mentions. Its event stream and inbox end with its tokens.
+- **The handle is free.** The unique constraint on `(project_id, handle)` becomes the partial unique index
+  `uq_agents_live_handle` (`WHERE deleted_at IS NULL`). A new agent with the handle is another row: old
+  turns keep pointing at the deleted one.
+- **What stays, and how it reads.** `author_json`, `mention_state` and an ask's `agent` carry `deleted:
+  true`. The turn's `<where>` (2.6) reads "<where> · deleted" ("Claude Code · deleted"; "deleted" alone when
+  nothing else is known), "Ask again" is not offered (`can_again` false; the route answers 422 "@<handle> was
+  deleted"), and an ask of it stays to read with its composer disabled ("@<handle> was deleted"; a follow-up
+  is 422). A turn that was open reads "Not woken · deleted".
+- **Live.** `steps.emit_agent` writes the project's `agent` event, as a switch-off does, so open pages read the agents again.
+- **Downgrade** of `0032` deletes the deleted agents' rows first (two live rows cannot share a handle under
+  the old constraint), and what they wrote falls to the foreign keys' rules.
 
 ## 5. Web
 
@@ -1630,7 +1668,9 @@ agent working, one answered with a trace of 6 steps and a Markdown table answer,
 study thread and a claim thread, two asks of `fx.ME` (one moved), agents in each activity, steps. Every
 endpoint of section 4 answers (`/api/live` answers 503 in mock mode, so the client polls); a scripted working
 mention advances one step per poll and answers after six, so the trace can be watched in `npm run dev:mock`
-(spec 19's motion check uses it).
+(spec 19's motion check uses it). The mock names agents by handle, so `threads.ts` keeps a deleted agent in a
+`gone` list for its old turns (4.18); adding an agent with a deleted one's handle would show the old turns
+under the new agent, which the server does not do.
 
 ## 6. Contracts and checks
 
@@ -1689,7 +1729,9 @@ Checks every endpoint of section 4 against its shapes: `/api/threads` (each scop
 `truncated`), resolve and reopen, `/api/mentions/{id}/steps|stop|again`, the agent `steps` endpoint and the 409
 `status` field, `/api/asks` (including 404 for a second user), `/api/live/{kind}/{key}` (`after`, `reset`),
 `/api/live` (reads `hello`, then closes), `/api/shared/{token}/comments` `threads`, and the new fields of
-`Comment`, `MentionState`, `Agent` and mention rows.
+`Comment`, `MentionState`, `Agent` and mention rows. For 4.18 it adds an agent, has it answer once, deletes
+it and checks: 204; 404 for its page and a second delete, 401 for its token; gone from the list and `mentionables`;
+its answer's `author.deleted`; the handle taken again with 201; 403 for a member who is neither.
 
 ### 6.4 docs/SPEC.md and other docs
 
@@ -1921,6 +1963,9 @@ Order inside shared files (hunk-local; whoever merges second rebases):
 - Entities are not decoded: one fewer way to smuggle a scheme or a tag, at the cost of `&amp;` showing as
   typed.
 - An agent's turn stays where it was asked, like an agent in Slack editing its placeholder.
+- Deleting an agent keeps what it wrote under its name (4.18): a thread must still say who answered, and
+  with what trace, after the agent is gone. `POST …/delete` beside `DELETE` (switch off), which keeps its
+  meaning for scripts written against it.
 - Any new comment reopens a resolved thread, an agent's answer included: nothing new hides in a folded thread.
 - The list shows open threads and folds resolved ones behind one text button: one control instead of a
   three-way filter, and most people only want what is open.

@@ -40,7 +40,10 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   the inbox over REST or MCP (`cosa_` agent tokens). Agents act with their owner's current access, may propose
   highlights, may answer a range of messages, and are guarded against loops (depth 3 across threads,
   per-thread and per-agent caps). Owners and project admins disable an agent; one a project admin disabled
-  only a project admin enables again. A project can run a triage agent on every new run. Mentions of people and agents' answers reach the
+  only a project admin enables again. They can also delete it for good ("Delete" on the agent's page, `POST
+  /api/projects/{slug}/agents/{handle}/delete`): it leaves the list and the `@` completion, its tokens, key
+  and settings are removed and its handle is free, while what it wrote stays under its name, marked
+  "deleted". A project can run a triage agent on every new run. Mentions of people and agents' answers reach the
   bell, inbox and email through the notifications above, once each.
 - **Threads, agent traces, Ask and the live stream** ([spec 15](docs/specs/15-threads-agents.md)): every thread
   (on a run, sample, branch, message, range, study, claim or report block) lives in the side panel's Threads
@@ -526,6 +529,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   whole `cosmos reindex`): its claims refresh stores the recounts' runs and the post citations' `branch`, `seq`
   and `quote_found`; until then those claims show their citations in blind review and no quote checks on the
   Claims tab. No new variable.
+- `0032_agents_deleted` adds `agents.deleted_at` and replaces the unique constraint on an agent's handle with
+  a unique index over the agents that are not deleted. No backfill, no reindex, no new variable.
 - Resizable columns, evidence peeks, the outline, reading mode, print and the restored place need no
   migration, no reindex and no new variable. The one-message read (`…/messages/{seq}`) sits under `/api` and
   `/api/shared/`, which a reverse proxy already passes.

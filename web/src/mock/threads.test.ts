@@ -211,7 +211,7 @@ describe("mock held asks and notifications (spec 15 §4.12)", () => {
   });
 });
 
-describe("mock: deleting an agent (spec 15 §4.13)", () => {
+describe("mock: deleting an agent (spec 15 §4.18)", () => {
   it("takes it out of the lists and keeps what it wrote under its name", async () => {
     const base = "/api/projects/ma-auto-evals";
     await mockRequest("POST", `${base}/agents`, { handle: "passing", runner: "bridge", display_name: "Passing" });

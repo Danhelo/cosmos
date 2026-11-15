@@ -10,7 +10,9 @@
 // 1000 and a sheet at 390 (no "Open full width"); open by default only above 1100px, and the viewer's choice
 // remembered per page kind; a pinned run listed in the sidebar without a reload; `div.app[data-reading]` on a
 // sample page and not on Home; Home's Agents block (`section.home-agents`, the Threads tab's lead) with up to three
-// agents.
+// agents; deleting an agent (spec 15 §4.18, the mock build only): "Delete" is the agent page's last disclosure, its
+// dialog names the agent, and afterwards the Agents list lacks it, its page is not found, its old turn reads
+// "· deleted" without "Ask again", and the composer no longer offers it.
 //
 // Without a server: `node scripts/browser_checks/panel.cjs [--dist web/dist-mock] [--out DIR] [--configs light-1280,...]`
 // runs the same checks against the mock build at 1280 and 390 in both themes and exits 1 on a problem.
@@ -31,8 +33,8 @@ const SHEET = "dialog.panel-sheet[open]";
 async function run(page, cfg, ctx) {
   const phone = cfg.viewport.width <= 720;
   const checks = phone
-    ? [sheet, heldPanel, reading, sheetHandle, sheetPeek]
-    : [chord, tabs, detailsTarget, params, fullWidth, escape, closing, heldPanel, drawer, defaults, pinned, reading, agentsBlock, columnHandle, heads, messagePeeks, peekSide];
+    ? [sheet, heldPanel, reading, sheetHandle, sheetPeek, deletedAgent]
+    : [chord, tabs, detailsTarget, params, fullWidth, escape, closing, heldPanel, drawer, defaults, pinned, reading, agentsBlock, columnHandle, heads, messagePeeks, peekSide, deletedAgent];
   for (const check of checks) {
     const t0 = Date.now();
     try {
@@ -839,6 +841,81 @@ async function sheetPeek(page, cfg, ctx) {
 }
 
 // ------------------------------------------------------------------ command line: the mock build
+
+/** Moves inside the app without a reload: the mock's state (a deleted agent) lives in the page. */
+async function route(page, url) {
+  await page.evaluate((to) => {
+    history.pushState({}, "", to);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, url);
+}
+
+// Deleting an agent (spec 15 §2.13, §4.18), on the mock build only: on a stack it would take away the agent the
+// other modules use. The next check's `goto` loads the mock again, so nothing is left behind.
+async function deletedAgent(page, cfg, ctx) {
+  if (!ctx.mock) return;
+  const phone = cfg.viewport.width <= 720;
+  const p = `/p/${ctx.ids.project}`;
+  const handle = "vera";
+  await open(page, ctx, `${p}/agents/${handle}`, ".agent-page .agent-aside-section");
+  const titles = await page.locator(".agent-page details.agent-aside-section > summary").evaluateAll((els) => els.map((el) => el.textContent.trim()));
+  if (titles.at(-1) !== "Delete" || titles.at(-2) !== "Switch off") throw new Error(`the agent page's disclosures end ${JSON.stringify(titles.slice(-2))}, not Switch off, Delete`);
+  const fold = page.locator(".agent-page details.agent-aside-section", { has: page.locator("summary", { hasText: /^\s*Delete\s*$/ }) });
+  if (await fold.evaluate((el) => el.open)) throw new Error("the Delete disclosure is open before anyone opens it");
+  await fold.locator("summary").click();
+  const button = fold.getByRole("button", { name: `Delete @${handle}`, exact: true });
+  await button.waitFor({ timeout: 5000 });
+  await button.scrollIntoViewIfNeeded();
+  if (!(await fold.textContent()).includes("What it wrote stays under its name.")) throw new Error("the Delete disclosure does not say what stays");
+  if (phone && (await button.boundingBox()).height < 32) throw new Error("Delete is under 32px tall on a touch screen");
+  await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `panel-delete-agent-${cfg.name}.png`) });
+
+  // Cancel leaves it; the dialog names the agent and fits the screen
+  await button.click();
+  const dialog = page.getByRole("dialog", { name: `Delete @${handle}?` }).or(page.getByRole("alertdialog", { name: `Delete @${handle}?` }));
+  await dialog.waitFor({ timeout: 5000 });
+  const box = await dialog.boundingBox();
+  const { width, height } = page.viewportSize();
+  if (box.x < 0 || box.y < 0 || box.x + box.width > width + 0.5 || box.y + box.height > height + 0.5) throw new Error(`the Delete dialog leaves the screen: ${JSON.stringify(box)}`);
+  if (!(await dialog.textContent()).includes("It leaves the project for good")) throw new Error("the Delete dialog does not say that it is for good");
+  await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `panel-delete-agent-dialog-${cfg.name}.png`) });
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.waitFor({ state: "hidden", timeout: 5000 });
+  if (!new URL(page.url()).pathname.endsWith(`/agents/${handle}`)) throw new Error("Cancel left the agent's page");
+
+  await button.click();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.waitForURL((u) => u.pathname === `${p}/agents`, { timeout: 10000 });
+  await page.locator(".toast-message", { hasText: `Deleted @${handle}` }).waitFor({ timeout: 5000 });
+  await page.locator(".agents-page .agent-card").first().waitFor({ timeout: 10000 });
+  if (await page.locator(`.agents-page a[href$="/agents/${handle}"]`).count()) throw new Error(`the Agents list still shows @${handle}`);
+  if (await sidewaysBy(page)) throw new Error("the Agents list scrolls sideways after a delete");
+  await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `panel-delete-agent-after-${cfg.name}.png`) });
+
+  if (!phone) {
+    // its old answer keeps its name and its trace, reads deleted, and cannot be asked again or mentioned
+    await route(page, `/runs/${ctx.ids.roll}?panel=threads&thread=${encodeURIComponent(`message:${ctx.ids.sample}:branch-1:14`)}`);
+    const turn = page.locator(`${PANEL} .agent-turn`, { has: page.locator(".agent-turn-head", { hasText: "Vera" }) }).first();
+    await turn.waitFor({ timeout: 15000 });
+    const head = (await turn.locator(".agent-turn-head").innerText()).replace(/\s+/g, " ");
+    if (!/· deleted\b/.test(head)) throw new Error(`a deleted agent's turn reads "${head}"`);
+    if (!(await turn.locator(".trace-toggle").count())) throw new Error("a deleted agent's answer lost its trace");
+    if (await turn.getByRole("button", { name: "Ask again" }).count()) throw new Error("a deleted agent's turn offers Ask again");
+    const composer = page.locator(`${PANEL} .thread-view form.composer textarea`);
+    await composer.fill("@ve");
+    await page.waitForTimeout(500);
+    const offered = await page.locator("[role=listbox] [role=option]").evaluateAll((els) => els.map((el) => el.textContent));
+    if (offered.some((text) => text.includes(`@${handle}`))) throw new Error(`the composer still offers @${handle}`);
+    await composer.fill("");
+    await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `panel-delete-agent-turn-${cfg.name}.png`) });
+  }
+  await route(page, `${p}/agents/${handle}`);
+  await page.locator("main", { hasText: "Agent not found" }).waitFor({ timeout: 10000 });
+}
+
+async function sidewaysBy(page) {
+  return page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
+}
 
 async function main(argv) {
   const arg = (key, fallback) => {

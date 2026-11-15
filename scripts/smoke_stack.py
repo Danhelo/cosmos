@@ -17,7 +17,7 @@ unfinished upload, all soft-deleted again; the first project's health rules are 
 defaults), a dozen feedback reports from two fresh users, and a few share links, all revoked again (sharing in
 the first project is left off; share tokens are never printed). The MCP checks walk the OAuth flow (register,
 authorize, consent, token, refresh, revoke) and call `/mcp` with an OAuth token and an API token. The agent
-checks add agents to the first project (disabled again at the end), mention them, answer through the inbox API
+checks add agents to the first project (deleted again at the end), mention them, answer through the inbox API
 and `/mcp`, and upload one more small run for auto-triage (deleted again); no hosted agent is mentioned, so no
 model provider is called. Exits 1 if any check fails.
 
@@ -242,10 +242,12 @@ AGENT = {
 }  # fmt: skip
 AGENT_AUTHOR = {
     "kind", "login", "avatar_url", "handle", "display_name", "model_label", "runner", "owner", "disabled",
+    "deleted",
 }  # fmt: skip
 AGENT_TOOLS = {"inbox", "progress", "reply", "ack", "fail", "whoami"}
 MENTION_STATE = {
     "id", "handle", "display_name", "status", "progress", "progress_at", "note", "answer_id", "created_at",
+    "deleted",
 }  # fmt: skip
 MENTION_ROW = {
     "id", "agent", "status", "depth", "attempts", "note", "progress", "created_at", "delivered_at",
@@ -2882,7 +2884,7 @@ def check_threads(
 ) -> None:
     """Spec 15 §4: thread state (`/api/threads` in each scope, resolve and reopen), an agent's steps, stop and
     ask again, private asks, the live stream (`/api/live/{kind}/{key}` and `/api/live`), and the new fields of
-    `Comment`, `MentionState`, `Agent` and mention rows. Adds one bridge agent (disabled at the end) and a few
+    `Comment`, `MentionState`, `Agent` and mention rows. Adds one bridge agent (deleted at the end) and a few
     comments, and a project for an outsider (deleted again); the asks are deleted or moved into a thread."""
     tag = f"{int(time.time() * 1000) % 1_000_000:06d}"
     base = f"/api/projects/{first}"
@@ -3286,7 +3288,7 @@ def check_threads(
             r.status_code in (401, 403), "GET /api/live takes a browser session, not a token", r.status_code
         )
 
-    smoke.status(uploader.delete(f"{base}/agents/{handle}"), 204, "disable the spec 15 agent")
+    smoke.status(uploader.post(f"{base}/agents/{handle}/delete"), 204, "delete the spec 15 agent")
     smoke.status(admin.delete(f"/api/projects/{elsewhere}"), 204, "delete the outsider's project")
 
 
@@ -3742,8 +3744,67 @@ def check_agents(
     )
     r = admin.patch(f"{base}/agents/{bridge}", json={"disabled": False})
     smoke.check(r.status_code == 200 and r.json()["disabled_by"] is None, "a project admin enables it again")
-    for handle in (bridge, hosted, external):
-        uploader.delete(f"{base}/agents/{handle}")
+
+    # --- deleting an agent (spec 15 §4.18): it leaves the project for good, what it wrote stays under its name
+    admin.patch(base, json={"settings": {"agents": {"on_run_ready": bridge}}})
+    smoke.status(viewer.post(f"{base}/agents/{bridge}/delete"), 403, "a viewer cannot delete an agent")
+    smoke.status(other.post(f"{base}/agents/{bridge}/delete"), 403, "nor can an uploader who does not own it")
+    smoke.status(
+        uploader.post(f"{base}/agents/{bridge}/delete"),
+        204,
+        "POST /api/projects/{slug}/agents/{handle}/delete",
+    )
+    smoke.status(agent_client.get("/api/agent/me"), 401, "a deleted agent's token is gone")
+    smoke.status(viewer.get(f"{base}/agents/{bridge}"), 404, "a deleted agent has no page")
+    smoke.status(uploader.post(f"{base}/agents/{bridge}/delete"), 404, "it is deleted once")
+    smoke.status(
+        admin.patch(f"{base}/agents/{bridge}", json={"disabled": False}),
+        404,
+        "it cannot be switched on again",
+    )
+    listed = {a["handle"] for a in viewer.get(f"{base}/agents").json()["items"]}
+    named = {m["handle"] for m in viewer.get(f"{base}/mentionables").json()["items"]}
+    smoke.check(bridge not in listed | named, "a deleted agent is in no list and cannot be mentioned")
+    smoke.status(viewer.get(f"{base}/mentions", params={"agent": bridge}), 404, "mentions of a deleted agent")
+    rows = viewer.get(f"{base}/mentions", params={"limit": 200}).json()["items"]
+    smoke.check(
+        all(row["agent"] != bridge for row in rows),
+        "its mentions leave the project's recent mentions",
+    )
+    smoke.check(
+        admin.get(base).json()["settings"]["agents"]["on_run_ready"] is None,
+        "auto-triage that named it is switched off",
+    )
+    thread = viewer.get("/api/comments", params={"run": run_slug}).json()["items"]
+    kept = next((c for c in thread if c["id"] == reply["id"]), None)
+    smoke.check(
+        kept is not None
+        and kept["author"]["handle"] == bridge
+        and kept["author"]["deleted"] is True
+        and kept["body"] == reply["body"],
+        "what it wrote stays under its name, marked deleted",
+        kept and kept["author"],
+    )
+    states = [s for c in thread for s in c.get("mention_states") or [] if s["handle"] == bridge]
+    smoke.check(
+        bool(states) and all(s["deleted"] and not s.get("can_again") for s in states),
+        "its turns are marked deleted and offer no ask again",
+    )
+    smoke.status(
+        viewer.post(f"/api/mentions/{mention_id}/again"), 422, "a deleted agent cannot be asked again"
+    )
+    r = uploader.post(f"{base}/agents", json={"handle": bridge, "runner": "bridge"})
+    smoke.status(r, 201, "a deleted agent's handle is free")
+    again = viewer.get("/api/comments", params={"run": run_slug}).json()["items"]
+    kept = next((c for c in again if c["id"] == reply["id"]), None)
+    smoke.check(
+        kept is not None and kept["author"]["deleted"] is True,
+        "the old answer stays with the deleted agent, not the new one of its handle",
+    )
+    for handle in (bridge, hosted, external, off):
+        smoke.status(
+            uploader.post(f"{base}/agents/{handle}/delete"), 204, f"delete {handle.replace(tag, 'TAG')}"
+        )
 
 
 def pkce_challenge(verifier: str) -> str:

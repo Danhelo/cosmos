@@ -132,6 +132,7 @@ def test_an_ask_is_a_private_comment_and_a_mention_of_its_agent(team: Team):
         "avatar_url": None,
         "runner": "bridge",
         "owner": "uli",
+        "deleted": False,
     }
     assert ask_row["context"] == {
         "type": "run",

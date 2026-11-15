@@ -3103,8 +3103,9 @@ used only for that agent, never returned or logged.
 
 - `agents(id, project_id → projects, handle, display_name, description, avatar_url null, owner_id → users,
   runner agent_runner bridge|hosted|external, model_label, settings jsonb, webhook_secret_enc null, created_at,
-  disabled_at null, disabled_by_id → users null (set null), last_seen_at null)`, unique `(project_id, handle)`;
-  cascades with its project and owner. Unless `disabled_by_id` is its owner, only a project admin enables it
+  disabled_at null, disabled_by_id → users null (set null), last_seen_at null, deleted_at null (`0032`))`,
+  unique `(project_id, handle)` among the agents that are not deleted (`uq_agents_live_handle`, a partial
+  unique index, `0032`); cascades with its project and owner. Unless `disabled_by_id` is its owner, only a project admin enables it
   again (a disable whose author was deleted counts as an admin's).
   Handle: `^[a-z0-9][a-z0-9-]{1,30}$`, not taken in the project, and not the GitHub login of anyone who can
   open the project however they do (a member row, an invite, a site admin, `COSMOS_ADMIN_LOGINS`, or
@@ -3312,17 +3313,18 @@ please check it.", which mentions the agent and notifies nobody.
 
 | Method + path | Who | Response |
 | --- | --- | --- |
-| GET `/api/projects/{slug}/agents` | member | `{items: [Agent]}`, enabled first |
-| POST `/api/projects/{slug}/agents` | uploader | `{handle, runner, display_name?, description?, model_label?, avatar_url?, settings?}` → 201 `{agent, token, webhook_secret}`: the caller owns it; the token once (null for a hosted agent); 409 for a taken handle or over 50 agents |
+| GET `/api/projects/{slug}/agents` | member | `{items: [Agent]}`, enabled first; never a deleted agent |
+| POST `/api/projects/{slug}/agents` | uploader | `{handle, runner, display_name?, description?, model_label?, avatar_url?, settings?}` → 201 `{agent, token, webhook_secret}`: the caller owns it; the token once (null for a hosted agent); 409 for a handle a live agent has, or with 50 agents already (a switched-off agent counts, a deleted one does not) |
 | GET `/api/projects/{slug}/agents/{handle}` | member | `Agent` with `usage` (14 days), `highlights` and, for its owner and admins, `tokens` |
 | PATCH `/api/projects/{slug}/agents/{handle}` | owner or project admin | `{display_name?, description?, model_label?, avatar_url?, settings?, disabled?}` → `Agent` (plus `webhook_secret` once when a webhook URL is set for the first time). A hosted agent runs on its owner's key: anyone else may lower its `max_steps`, `max_output_tokens`, `daily_replies` and `daily_tokens` but not raise them, nor change its `template` or `instructions` (403). `disabled: false` on an agent a project admin disabled is 403 for anyone but a project admin |
 | DELETE `/api/projects/{slug}/agents/{handle}` | owner or project admin | 204; disabled at once (its tokens stop, its open mentions expire, its comments stay). An admin's disable sticks: its owner cannot undo it (`disabled_by`), and an admin disabling an agent its owner had disabled takes the disable over |
+| POST `/api/projects/{slug}/agents/{handle}/delete` | owner or project admin | 204; the agent is deleted for good ("Deleting an agent" below). 404 for an unknown or already deleted handle |
 | POST `/api/projects/{slug}/agents/{handle}/tokens` | owner | 201 `{id, prefix, created_at, token}`, shown once; older tokens work until revoked; 403 while a project admin's disable holds (unless the owner is a project admin) |
 | DELETE `/api/projects/{slug}/agents/{handle}/tokens/{id}` | owner or project admin | 204 |
 | POST `/api/projects/{slug}/agents/{handle}/webhook-secret` | owner | `{webhook_secret}`, shown once; the old one stops |
 | PUT `/api/projects/{slug}/agents/{handle}/key` | owner | `{provider, model, api_key, base_url?}` → `Agent`; hosted agents only (422 otherwise); `base_url` only (and required) for `openai_compatible`, https unless `COSMOS_AGENT_PRIVATE_URLS`; a `model` (the label on every reply) or a `base_url` (shown to every member) that looks like a secret is 422 |
 | DELETE `/api/projects/{slug}/agents/{handle}/key` | owner | 204 |
-| GET `/api/projects/{slug}/mentions?agent=&status=&limit=&offset=` | member | `{items: [{id, agent, status, depth, attempts, note, progress, created_at, delivered_at, answer_id, comment{id, author, body (≤300; null once the comment is deleted), deleted}, thread{target_type, target_id, url}}], total}`, newest first |
+| GET `/api/projects/{slug}/mentions?agent=&status=&limit=&offset=` | member | `{items: [{id, agent, status, depth, attempts, note, progress, created_at, delivered_at, answer_id, comment{id, author, body (≤300; null once the comment is deleted), deleted}, thread{target_type, target_id, url}}], total}`, newest first; a deleted agent's mentions are not listed, and `?agent=` naming one is 404 |
 | GET `/api/projects/{slug}/mentionables` | member | `{items}`: the enabled agents (`kind, handle, name, avatar_url, model_label, owner, runner, status, description`), then the members (`kind, handle, name, avatar_url`) |
 
 `Agent`: `{handle, project, display_name, description, avatar_url, runner, model_label, owner{login, name,
@@ -3338,6 +3340,21 @@ created_at` over those that have a `confirmed_at` (null with none). Totals only,
 agent's page (`/p/:project/agents/:handle`) prints "confirmed n · not right n · median time to confirm 6 s". Unknown settings keys are 422. A `display_name`, `description`, `model_label` or
 `avatar_url` that looks like a secret is 422 naming the field and the pattern (they show on the Agents page, the
 comment box, on every reply and on share links). A project the caller cannot open is 404 throughout.
+
+**Deleting an agent** (`0032`). `DELETE` switches an agent off and can be undone; `POST …/delete` cannot. The
+row stays, with `deleted_at` set, because what the agent wrote points at it:
+
+- It goes: from the agents list, `mentionables`, the project's and its own recent mentions, and its page
+  (404). Its tokens, its key, its use counts, its webhook secret and its settings are removed; its open
+  mentions expire with the note "@<handle> was deleted"; it is switched off for good (`PATCH {disabled:
+  false}` is 404, as every route under its handle is). Auto-triage is switched off when it named this agent
+  (`settings.agents.on_run_ready` becomes null). It no longer counts towards the project's 50, and its handle
+  is free: a new agent may take it, and is a different agent.
+- It stays: its comments and answers with their traces, its pages, highlights and tags, the asks put to it,
+  each under its name. Wherever those name it, the JSON carries `deleted: true`: a comment's `author`
+  (`kind: "agent"`), a `MentionState`, and an ask's `agent`. A comment that writes `@<handle>` afterwards
+  mentions nobody (or the new agent with that handle). `POST /api/mentions/{id}/again` and a follow-up in an
+  ask of a deleted agent are 422 ("@<handle> was deleted").
 
 ### Frontend
 
@@ -3360,7 +3377,9 @@ comment box, on every reply and on share links). A project the caller cannot ope
   config and inbox calls for an external agent, the token once with copy buttons, settings and limits, the
   hosted provider, model and key (write-only), the webhook and its secret, tokens, 14 days of use, recent
   mentions, "Switch off" (a switched-off agent says who switched it off, and offers "Switch on" only to who may: a
-  project admin's switch-off is undone only by a project admin); an admin who does not own a hosted agent sees
+  project admin's switch-off is undone only by a project admin) and "Delete" (its owner and project admins,
+  after a confirmation: the agent leaves the project for good and the page goes back to the Agents list; its
+  old turns read "<where> · deleted" and offer no "Ask again"); an admin who does not own a hosted agent sees
   its instructions read-only and a note that only its owner raises its limits; Add an agent
   (`/p/:project/agents/new?runner=…`: runner, handle, name, model label, description);
   Auto-triage (admins); the project's recent mentions ("a deleted comment" where the text is gone).
@@ -3526,7 +3545,7 @@ relays progress lines as before. `cosmos agent run` has no new options.
 | POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on in the ask's project, not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved, or `reason: "veiled"`; into a block, the anchor is taken as a new block comment takes it: 422 `the page was deleted`, `no such block` or `this document already has 500 threads` |
 | DELETE `/api/asks/{id}` | its asker | | 204: stops an open mention, deletes the notifications about its comments, then its comments, mentions and steps; 409 once moved |
 
-`Ask`: `{id, project, agent: {handle, display_name, avatar_url, runner, owner}, context: {type, id, url, label},
+`Ask`: `{id, project, agent: {handle, display_name, avatar_url, runner, owner, deleted}, context: {type, id, url, label},
 created_at, updated_at, moved: {target_type, target_id, url, at} | null}`; `AskSummary` adds `first: {body
 (≤ 140), created_at}` and `open`. Everyone but the asker gets 404 on every ask path (other members, project
 and site admins), and an asker removed from the project reaches nothing of their ask (its steps, stop, ask

@@ -151,6 +151,7 @@ run-level comment as the system ("New run ready. @triage please check it.") whic
 | GET `/api/projects/{slug}/agents` | member | agents with owner, runner, model label, status (online = seen in the last 2 minutes) |
 | POST `/api/projects/{slug}/agents` | uploader | create; returns the agent token once |
 | PATCH/DELETE `/api/projects/{slug}/agents/{handle}` | owner or project admin | edit, disable |
+| POST `/api/projects/{slug}/agents/{handle}/delete` | owner or project admin | delete for good; what it wrote stays under its name (spec 15 §4.18) |
 | POST `/api/projects/{slug}/agents/{handle}/tokens` | owner | new token (old ones stay until revoked) |
 | PUT/DELETE `/api/projects/{slug}/agents/{handle}/key` | owner | hosted agent's provider, model and API key (write-only) |
 | GET `/api/projects/{slug}/mentions?agent=&status=` | member | mention history with status |

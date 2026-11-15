@@ -63,7 +63,7 @@ def stop(mention_id: int, caller: CallerDep, db: DbSession) -> dict:
 def again(mention_id: int, caller: CallerDep, db: DbSession) -> dict:
     """Ask the same agent again on the same comment: a new mention (`again_of`), woken as a new one is, the
     loop guards and its open-mention limit applied. 409 while it, or a newer one of the same agent on the
-    comment, is open; 422 once the agent is switched off."""
+    comment, is open; 422 once the agent is switched off or deleted."""
     mention, comment = _mention(db, caller, mention_id, lock=True)
     agent = mention.agent
     still_open = db.scalar(
@@ -76,7 +76,8 @@ def again(mention_id: int, caller: CallerDep, db: DbSession) -> dict:
     if still_open is not None:
         raise HTTPException(409, f"@{agent.handle} is still working on it; wait for it, or stop it")
     if agent.disabled_at is not None:
-        raise HTTPException(422, f"@{agent.handle} is switched off")
+        how = "was deleted" if agent.deleted_at is not None else "is switched off"
+        raise HTTPException(422, f"@{agent.handle} {how}")
     if not steps.can_again(caller, mention, comment, agent):
         raise HTTPException(403, "only members who may comment here can ask again")
     if (why := inbox.gone(db, mention)) is not None:

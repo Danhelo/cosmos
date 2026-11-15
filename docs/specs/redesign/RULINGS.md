@@ -278,3 +278,33 @@ questions and what the designs share. The same restraint holds: each addition is
   `docs/ui.md`, `docs/SPEC.md`, `CHANGELOG.md` or the specs. Package E-8 adds those assertions, `print.cjs`,
   the docs, and the spec sections (resizing and the restored place in 14, the peek, outline, reading mode and
   print in 16, the motion notes in 19) as built.
+
+## Eighth round: deleting an agent (the owner asked for it, 2026-11-15)
+
+Until now an agent could only be switched off: it stayed in the list for good and counted towards the
+project's 50. The owner asked for a way to delete one. As built (spec 15 §2.13 and §4.18):
+
+- **Who and where.** Its owner or a project admin, from a "Delete" disclosure on the agent's page, the last
+  one, after "Switch off": the step that cannot be undone sits after the one that can. One confirmation in the
+  kit's dialog, then the Agents list. No delete button on the list's cards: fewer buttons, and nobody deletes
+  an agent by a slip of the pointer.
+- **What it wrote stays under its name.** A thread must still say who answered and show the trace of what it
+  read once the agent is gone, so the row stays (`agents.deleted_at`) and its comments, answers, pages,
+  highlights, tags and asks keep their author, marked `deleted` in the JSON and "· deleted" in the byline.
+  Removing the row would have turned its answers into nobody's (the foreign keys set the author to null) and
+  dropped their traces (mentions cascade).
+- **Everything that lets it act goes.** Its tokens, key, use counts, webhook secret and settings (its
+  instructions among them) are removed, its open mentions end ("Not woken · deleted"), and it cannot be
+  mentioned, asked again or switched on. Auto-triage that named it is switched off, not left pointing at
+  nothing.
+- **The handle is free.** A new agent may take it and is a different agent: the old turns stay with the old
+  one. The handle is unique among live agents only (`uq_agents_live_handle`, migration `0032`).
+- **`POST …/agents/{handle}/delete`, not a new meaning for `DELETE`.** `DELETE` has switched an agent off
+  since spec 05, is deployed and may be scripted; changing it to something that cannot be undone would break
+  the one caller who relied on it in the worst way.
+- **Fixed labels:** `Delete`, `Delete @<handle>`, `Delete @<handle>?`, `Deleted @<handle>`, `deleted`. The
+  dialog's two sentences and the line "What it wrote stays under its name." are help text, as "Switch off"'s
+  are.
+- **Migrations.** `0032_agents_deleted` revises `0031`. The live-runs branch (PR #19) also carries a `0032`
+  and a `0033` that revise `0023`: whichever of the two pull requests merges second renumbers its own and
+  re-points `down_revision`.

@@ -374,6 +374,9 @@ def test_what_a_deleted_agent_wrote_keeps_its_name_and_its_trace(team: Team):
     question = next(c for c in items if c["id"] == asked["id"])
     assert question["mention_states"][0]["deleted"] is True
     assert question["mention_states"][0]["display_name"] == "Helper"
+    assert question["mention_states"][0]["can_again"] is False
+    again = team.vera.post(f"/api/mentions/{mention_id}/again")
+    assert again.status_code == 422 and again.json()["detail"] == "@helper was deleted"
     # the trace of the answer is still read
     steps_read = team.vera.get(f"/api/mentions/{mention_id}/steps")
     assert steps_read.status_code == 200 and len(steps_read.json()["items"]) == 1
@@ -852,6 +855,7 @@ def test_inbox_progress_reply_and_the_agent_badge(team: Team, told):
         "runner": "bridge",
         "owner": "uli",
         "disabled": False,
+        "deleted": False,
     }
     row = team.mention(mention)
     assert row.status == "answered" and row.answered_comment_id == posted["id"]

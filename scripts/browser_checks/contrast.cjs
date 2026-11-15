@@ -174,6 +174,8 @@ const OPENED = [
   },
   { from: "thread-message", label: "thread-message-peek-missing", only: "1280", steps: [{ eval: `location.assign(${JSON.stringify(`${MESSAGE_THREAD}&mock_missing=1`)})` }, { wait: MESSAGE_CHIP }, { hover: MESSAGE_CHIP }, { wait: ".peek .peek-message-failed" }], root: ".peek" },
   { from: "project-agent-off", label: "project-agent-off-open", steps: [{ click: ".agent-page summary:has-text('Switch on')" }, { wait: ".agent-page .agent-switch" }] },
+  { from: "project-agent", label: "project-agent-delete-open", steps: [{ click: ".agent-page summary:has-text('Delete')" }, { wait: ".agent-page button:has-text('Delete @')" }] },
+  { from: "project-agent", label: "project-agent-delete-dialog", steps: [{ click: ".agent-page summary:has-text('Delete')" }, { click: ".agent-page button:has-text('Delete @')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   { from: "thread-agent", label: "thread-agent-trace", steps: [{ click: ".agent-turn .trace-toggle" }, { wait: ".agent-turn .trace-step" }] },
   // the shell (spec 14): the sidebar's switcher, account menu and bell, the palette, the side panel, the phone's
   // Menu sheet and the rail's overlay sidebar (at 1000px: `width` resizes the page for the part)
