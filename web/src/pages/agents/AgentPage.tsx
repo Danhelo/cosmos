@@ -1,7 +1,7 @@
 // One agent (`/p/:project/agents/:handle`, docs/specs/15 §2.13): what it is doing now, its recent work, use and
-// highlights; in the aside how to run it and, for those who may, its key, settings, tokens and switch.
+// highlights; in the aside how to run it and, for those who may, its key, settings, tokens, switch and Delete.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError, api, type MentionRow, type ProjectAgent } from "../../api";
 import { Feedback, useAction } from "../../components/Forms";
 import { PanelToggle } from "../../components/SidePanel";
@@ -181,6 +181,37 @@ function SwitchSection({ project, agent, onChanged }: { project: string; agent: 
   );
 }
 
+/** Delete, for good: the agent leaves the project's lists, and what it wrote stays under its name. */
+function DeleteSection({ project, agent }: { project: string; agent: ProjectAgent }) {
+  const confirm = useConfirm();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const remove = useAction();
+  return (
+    <Disclosure title="Delete">
+      <div className="agent-switch">
+        <Button
+          variant="danger-ghost"
+          size="sm"
+          disabled={remove.busy}
+          onClick={async () => {
+            const body = "It leaves the project for good: its tokens, key and settings are removed, and it cannot be mentioned or switched on again. What it wrote stays under its name.";
+            if (!(await confirm({ title: `Delete @${agent.handle}?`, body, confirmLabel: "Delete" }))) return;
+            if (await remove.run(() => api.deleteAgent(project, agent.handle))) {
+              toast(`Deleted @${agent.handle}`);
+              navigate(projectPath(project, "/agents"), { replace: true });
+            }
+          }}
+        >
+          Delete @{agent.handle}
+        </Button>
+        <span className="small muted">What it wrote stays under its name.</span>
+        <Feedback error={remove.error} />
+      </div>
+    </Disclosure>
+  );
+}
+
 function AgentOf({ project, handle }: { project: string; handle: string }) {
   const me = useMe();
   const state = useAsync(() => api.agent(project, handle), [project, handle]);
@@ -298,6 +329,7 @@ function AgentOf({ project, handle }: { project: string; handle: string }) {
             </Disclosure>
           ) : null}
           {agent.can_edit ? <SwitchSection project={project} agent={agent} onChanged={changed} /> : null}
+          {agent.can_edit ? <DeleteSection project={project} agent={agent} /> : null}
         </aside>
       </div>
     </div>

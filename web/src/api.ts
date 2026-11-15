@@ -1494,6 +1494,8 @@ export type CommentAuthor =
       /** The login of the person who runs it. */
       owner: string | null;
       disabled: boolean;
+      /** The agent was deleted: what it wrote keeps its name, and its handle may name another agent now. */
+      deleted?: boolean;
     }
   | { kind: "system"; login: "cosmos"; avatar_url: null };
 
@@ -1513,6 +1515,8 @@ export interface MentionState {
   id: number;
   handle: string;
   display_name: string;
+  /** Its agent was deleted since (the handle may name another agent now). */
+  deleted?: boolean;
   status: MentionStatus;
   /** The agent's latest progress line, while it works. */
   progress: string | null;
@@ -2382,6 +2386,8 @@ export const api = {
     body: { display_name?: string; description?: string; model_label?: string; settings?: Partial<AgentSettings>; disabled?: boolean },
   ) => request<ProjectAgent & { webhook_secret?: string }>("PATCH", `/api/projects/${enc(slug)}/agents/${enc(handle)}`, body),
   disableAgent: (slug: string, handle: string) => request<void>("DELETE", `/api/projects/${enc(slug)}/agents/${enc(handle)}`),
+  /** For good: it leaves every list and its handle is free; what it wrote stays under its name. */
+  deleteAgent: (slug: string, handle: string) => request<void>("POST", `/api/projects/${enc(slug)}/agents/${enc(handle)}/delete`),
   newAgentToken: (slug: string, handle: string) =>
     request<{ id: number; prefix: string; created_at: string; token: string }>("POST", `/api/projects/${enc(slug)}/agents/${enc(handle)}/tokens`),
   revokeAgentToken: (slug: string, handle: string, id: number) =>
@@ -2914,7 +2920,7 @@ export type AskContextType = "project" | "run" | "sample" | "branch" | "message"
 export interface Ask {
   id: number;
   project: string;
-  agent: { handle: string; display_name: string; avatar_url: string | null; runner: AgentRunner; owner: string | null };
+  agent: { handle: string; display_name: string; avatar_url: string | null; runner: AgentRunner; owner: string | null; deleted?: boolean };
   context: { type: AskContextType; id: string; url: string; label: string };
   created_at: string;
   updated_at: string;

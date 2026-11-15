@@ -241,6 +241,7 @@ def ask_json(db: Session, settings: Settings, ask: Ask) -> dict[str, Any]:
             "avatar_url": agent.avatar_url,
             "runner": agent.runner,
             "owner": owner.login if owner is not None else None,
+            "deleted": agent.deleted_at is not None,
         },
         "context": context_json(db, ask),
         "created_at": ask.created_at,
@@ -488,6 +489,8 @@ def follow_up(db: Session, settings: Settings, caller: Caller, ask_id: int, body
     check_veil(db, caller, study)
     agent = db.get(Agent, ask.agent_id)
     assert agent is not None
+    if agent.deleted_at is not None:
+        raise HTTPException(422, f"agent: @{agent.handle} was deleted")
     if agent.disabled_at is not None:
         raise HTTPException(422, f"agent: @{agent.handle} is switched off")
     comment = _question(db, settings, caller, ask, agent, question_text(body))

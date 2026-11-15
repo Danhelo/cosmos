@@ -862,7 +862,17 @@ class Agent(Base):
     or `external` (anything that reads the inbox)."""
 
     __tablename__ = "agents"
-    __table_args__ = (UniqueConstraint("project_id", "handle"),)
+    __table_args__ = (
+        # a handle names one agent of a project at a time: a deleted agent keeps its handle for what it
+        # wrote, and a new agent may take it
+        Index(
+            "uq_agents_live_handle",
+            "project_id",
+            "handle",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
@@ -886,6 +896,10 @@ class Agent(Base):
     tokens meanwhile); a disable whose author was deleted counts as an admin's."""
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     """Its last call with an agent token (online = in the last 2 minutes)."""
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """When its owner or a project admin deleted it. The row stays for what it wrote (its comments, answers
+    with their traces, pages, highlights and tags keep its name), disabled for good and without its tokens, key,
+    webhook and settings; it is in no list, and its handle is free."""
 
     owner: Mapped[User] = relationship(foreign_keys=[owner_id])
     disabled_by: Mapped[User | None] = relationship(foreign_keys=[disabled_by_id])

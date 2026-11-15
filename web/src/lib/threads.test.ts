@@ -142,6 +142,8 @@ describe("turnLine (§2.6)", () => {
     expect(turnLine({ ...base, status: "expired", note: "not woken: 5 open mentions" })).toEqual({ text: "Not woken · 5 open mentions" });
     expect(turnLine({ ...base, status: "expired", note: "not woken: agent was disabled" })).toEqual({ text: "Not woken · switched off" });
     expect(turnLine({ ...base, status: "expired", note: "not woken: run deleted" })).toEqual({ text: "Not woken · run deleted" });
+    expect(turnLine({ ...base, status: "expired", note: "@vera was deleted" })).toEqual({ text: "Not woken · deleted" });
+    expect(turnLine({ ...base, status: "expired", note: "not woken: comment was deleted" })).toEqual({ text: "Not woken · comment deleted" });
   });
 });
 

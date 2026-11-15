@@ -211,6 +211,33 @@ describe("mock held asks and notifications (spec 15 §4.12)", () => {
   });
 });
 
+describe("mock: deleting an agent (spec 15 §4.13)", () => {
+  it("takes it out of the lists and keeps what it wrote under its name", async () => {
+    const base = "/api/projects/ma-auto-evals";
+    await mockRequest("POST", `${base}/agents`, { handle: "passing", runner: "bridge", display_name: "Passing" });
+    const asked = await mockRequest<Comment>("POST", "/api/comments", { target_type: "run", target_id: "k7q2m4xa", body: "@passing a look?" });
+    expect(asked.mention_states?.[0]).toMatchObject({ handle: "passing", status: "pending" });
+    const before = (await mockRequest<{ items: ProjectAgent[] }>("GET", `${base}/agents`)).items.length;
+
+    await mockRequest("POST", `${base}/agents/passing/delete`);
+    const after = (await mockRequest<{ items: ProjectAgent[] }>("GET", `${base}/agents`)).items;
+    expect(after).toHaveLength(before - 1);
+    expect(after.some((a) => a.handle === "passing")).toBe(false);
+    await expect(mockRequest("GET", `${base}/agents/passing`)).rejects.toMatchObject({ status: 404 });
+    await expect(mockRequest("POST", `${base}/agents/passing/delete`)).rejects.toMatchObject({ status: 404 });
+    const rows = await mockRequest<{ items: MentionRow[] }>("GET", `${base}/mentions?limit=100`);
+    expect(rows.items.some((r) => r.agent === "passing")).toBe(false);
+
+    const thread = await mockRequest<{ items: Comment[] }>("GET", "/api/comments?target_type=run&target_id=k7q2m4xa");
+    const state = thread.items.find((c) => c.id === asked.id)!.mention_states![0]!;
+    expect(state).toMatchObject({ handle: "passing", display_name: "Passing", deleted: true, status: "expired", note: "@passing was deleted", can_again: false, can_stop: false });
+    // the handle names nobody now
+    const plain = await mockRequest<Comment>("POST", "/api/comments", { target_type: "run", target_id: "k7q2m4xa", body: "@passing still there?" });
+    expect(plain.mentions ?? []).toEqual([]);
+    expect(plain.mention_states ?? []).toEqual([]);
+  });
+});
+
 describe("mock live stream (spec 15 §4.7)", () => {
   it("is off, so the client polls; streams read after a cursor", async () => {
     await expect(mockRequest("GET", "/api/live?project=ma-auto-evals")).rejects.toMatchObject({ status: 503 });

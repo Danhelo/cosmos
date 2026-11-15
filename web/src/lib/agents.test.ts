@@ -148,6 +148,9 @@ describe("agents in threads (spec 15 §2.3, §2.6, §2.10)", () => {
     expect(turnWhere({ runner: "hosted", owner: "dan", model_label: "claude-sonnet" }, "cosmos", "dan")).toBe("claude-sonnet · hosted");
     expect(turnWhere({ runner: "external", owner: "wl", model_label: "gpt" }, "Buzz", "dan")).toBe("Buzz · run by wl");
     expect(turnWhere({ runner: "external", owner: "wl", model_label: "gpt" }, null, "dan")).toBe("gpt · run by wl");
+    // an agent deleted since runs nowhere
+    expect(turnWhere({ runner: "bridge", owner: "dan", model_label: "claude-sonnet", deleted: true }, "Claude Code", "dan")).toBe("Claude Code · deleted");
+    expect(turnWhere({ runner: "hosted", owner: "dan", model_label: "", deleted: true }, null, "dan")).toBe("deleted");
   });
 
   it("says who runs an agent, with 'your' for its owner", () => {

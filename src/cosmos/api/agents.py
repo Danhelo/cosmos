@@ -3,8 +3,8 @@
 For people (a session or an API token; the project's access rules apply, a project the caller cannot open is
 a 404):
 
-- `/api/projects/{slug}/agents`: list (members), create (uploaders; the creator owns it), edit and disable
-  (its owner or a project admin), tokens, a hosted agent's provider and key (its owner, write-only);
+- `/api/projects/{slug}/agents`: list (members), create (uploaders; the creator owns it), edit, disable and
+  delete (its owner or a project admin), tokens, a hosted agent's provider and key (its owner, write-only);
 - `/api/projects/{slug}/mentions`: the mention history; `/api/projects/{slug}/mentionables`: who the comment
   box can @-mention.
 
@@ -26,7 +26,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, joinedload
 from starlette.datastructures import State
 
@@ -66,6 +66,7 @@ from cosmos.models import (
     AgentKey,
     AgentProgress,
     AgentToken,
+    AgentUsage,
     Comment,
     Mention,
     ProjectMember,
@@ -74,13 +75,13 @@ from cosmos.models import (
 )
 from cosmos.notifications import is_ci_user
 from cosmos.oauth import plain_url
-from cosmos.projects import Caller
+from cosmos.projects import Caller, project_settings
 from cosmos.scan import scan_text
 
 router = APIRouter(tags=["agents"])
 
 MAX_AGENTS = 50
-"""Agents one project may have (disabled ones count)."""
+"""Agents one project may have (disabled ones count, deleted ones do not)."""
 POLL_SECONDS = 2.0
 """How often a long poll or an event stream looks for new mentions."""
 HEARTBEAT_SECONDS = 25.0
@@ -182,6 +183,23 @@ def _disable(db: Session, caller: Caller, agent: Agent) -> None:
         agent.disabled_by_id = caller.user.id
 
 
+def _delete(db: Session, caller: Caller, agent: Agent) -> None:
+    """Delete the agent: disabled for good (its open mentions expire), without its tokens, key, webhook,
+    settings and use, in no list, and its handle free. Its row stays for what it wrote. The project stops
+    naming it as its auto-triage agent, so an agent that takes the handle later is not woken in its place."""
+    if agent.disabled_at is None:
+        agent.disabled_at, agent.disabled_by_id = utcnow(), caller.user.id
+    agent_inbox.release(db, agent, "deleted")
+    for model in (AgentToken, AgentKey, AgentUsage):
+        db.execute(delete(model).where(model.agent_id == agent.id))
+    agent.settings, agent.webhook_secret_enc = {}, None
+    agent.deleted_at = utcnow()
+    prefs = project_settings(agent.project)
+    if prefs.agents.on_run_ready == agent.handle:
+        prefs.agents.on_run_ready = None
+        agent.project.settings = prefs.model_dump()
+
+
 def _admin_disabled(agent: Agent) -> str:
     who = agent.disabled_by.login if agent.disabled_by is not None else "a project admin"
     return f"@{agent.handle} was disabled by {who}; only a project admin can enable it again"
@@ -251,11 +269,11 @@ def _webhook_secret(settings: Settings, agent: Agent, prefs: AgentSettings) -> s
 
 @router.get("/api/projects/{slug}/agents")
 def list_agents(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
-    """Every agent of the project, enabled first, oldest first."""
+    """Every agent of the project, enabled first, oldest first. A deleted agent is not one of them."""
     project = caller.project(slug)
     agents = db.scalars(
         select(Agent)
-        .where(Agent.project_id == project.id)
+        .where(Agent.project_id == project.id, Agent.deleted_at.is_(None))
         .options(joinedload(Agent.owner), joinedload(Agent.project))
         .order_by(Agent.disabled_at.is_not(None), Agent.created_at, Agent.id)
     )
@@ -276,9 +294,13 @@ def create_agent(
         raise HTTPException(422, problem)
     if find_agent(db, project.id, handle) is not None:
         raise HTTPException(409, f"@{handle} is taken in this project")
-    count = db.scalar(select(func.count()).select_from(Agent).where(Agent.project_id == project.id))
+    count = db.scalar(
+        select(func.count())
+        .select_from(Agent)
+        .where(Agent.project_id == project.id, Agent.deleted_at.is_(None))
+    )
     if (count or 0) >= MAX_AGENTS:
-        raise HTTPException(409, f"a project has at most {MAX_AGENTS} agents; disable or reuse one")
+        raise HTTPException(409, f"a project has at most {MAX_AGENTS} agents; delete or reuse one")
     if problem := avatar_problem(body.avatar_url):
         raise HTTPException(422, problem)
     _shown(
@@ -366,6 +388,18 @@ def disable_agent(slug: str, handle: str, caller: CallerDep, db: DbSession) -> R
     Its comments stay."""
     agent = _editable(db, caller, slug, handle)
     _disable(db, caller, agent)
+    steps.emit_agent(db, agent.project_id, agent.handle)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/api/projects/{slug}/agents/{handle}/delete", status_code=204)
+def delete_agent(slug: str, handle: str, caller: CallerDep, db: DbSession) -> Response:
+    """Delete it for good (its owner or a project admin): it is in no list and cannot be mentioned or
+    enabled again, its tokens, key, webhook and settings are gone, and its handle is free. What it wrote
+    stays under its name: its comments, its answers with their traces, its pages, highlights and tags."""
+    agent = _editable(db, caller, slug, handle)
+    _delete(db, caller, agent)
     steps.emit_agent(db, agent.project_id, agent.handle)
     db.commit()
     return Response(status_code=204)
@@ -534,12 +568,14 @@ def list_mentions(
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """The project's agent mentions, newest first, with their status (`?agent=<handle>`, `?status=`)."""
+    """The mentions of the project's agents, newest first, with their status (`?agent=<handle>`,
+    `?status=`). A deleted agent's are not listed: they stay in their threads."""
     project = caller.project(slug)
     query = (
         select(Mention)
         .join(Comment, Comment.id == Mention.comment_id)
-        .where(Mention.project_id == project.id)
+        .join(Agent, Agent.id == Mention.agent_id)
+        .where(Mention.project_id == project.id, Agent.deleted_at.is_(None))
     )
     query = query.outerjoin(Run, Run.id == Comment.run_id).where(Run.deleted_at.is_(None))
     if agent:

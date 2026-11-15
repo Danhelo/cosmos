@@ -176,13 +176,16 @@ export function AgentTurn({ state: given, answer, project, readOnly = false, lin
   };
 
   const author: AgentAuthor | undefined = answer?.author.kind === "agent" ? answer.author : undefined;
-  const agent = agents?.find((a) => a.handle === state.handle);
+  // a deleted agent's handle may name another agent now: the project's list says nothing of this turn's
+  const agent = state.deleted ? undefined : agents?.find((a) => a.handle === state.handle);
   const name = author?.display_name || agent?.display_name || state.display_name || state.handle;
   const where = author
     ? turnWhere(author, answer?.via, me?.login)
     : agent
       ? turnWhere({ runner: agent.runner, owner: agent.owner?.login ?? null, model_label: agent.model_label }, agent.via, me?.login)
-      : null;
+      : state.deleted
+        ? "deleted"
+        : null;
   const at = answer?.created_at ?? state.created_at;
   const line = state.status === "answered" ? null : turnLine(state);
   const stepCount = Math.max(state.steps ?? 0, answer?.turn?.steps ?? 0, steps?.length ?? 0);

@@ -315,6 +315,25 @@ def test_a_follow_up_waits_for_the_answer(team: Team):
     assert other == {"items": []}
 
 
+def test_an_ask_of_a_deleted_agent_stays_to_read(team: Team):
+    """The asker keeps the conversation and its answer; a follow-up is refused, also once another agent has
+    the handle, and a new ask goes to that agent."""
+    agent = runner(team)
+    ask_id = started(team)["ask"]["id"]
+    answer(team, agent)
+    assert team.uli.post("/api/projects/default/agents/runner/delete").status_code == 204
+    whole = team.vera.get(f"/api/asks/{ask_id}").json()
+    assert whole["ask"]["agent"]["handle"] == "runner" and whole["ask"]["agent"]["deleted"] is True
+    assert [c["body"] for c in whole["comments"]] == ["Is this run fine?", "Yes, it is."]
+    assert whole["comments"][1]["author"]["deleted"] is True
+    assert ask(team).status_code == 422
+    runner(team)
+    more = team.vera.post(f"/api/asks/{ask_id}/messages", json={"body": "And?"})
+    assert more.status_code == 422 and more.json()["detail"] == "agent: @runner was deleted"
+    fresh = started(team)["ask"]
+    assert fresh["id"] != ask_id and fresh["agent"]["deleted"] is False
+
+
 def test_an_answer_wakes_nobody_and_notifies_only_the_asker(team: Team):
     agent = runner(team)
     helper = runner(team, "helper")

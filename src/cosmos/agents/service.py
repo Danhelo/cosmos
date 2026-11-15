@@ -179,9 +179,15 @@ def avatar_problem(url: str | None) -> str | None:
 
 
 def find_agent(db: Session, project_id: int, handle: str) -> Agent | None:
+    """The project's agent of that handle. A deleted agent has none: its handle names nobody, or the agent
+    that took it since."""
     if "\x00" in handle:  # names no agent, and a Postgres text value cannot hold it
         return None
-    return db.scalar(select(Agent).where(Agent.project_id == project_id, Agent.handle == handle.lower()))
+    return db.scalar(
+        select(Agent).where(
+            Agent.project_id == project_id, Agent.handle == handle.lower(), Agent.deleted_at.is_(None)
+        )
+    )
 
 
 # --- tokens ---------------------------------------------------------------------------------
@@ -622,6 +628,7 @@ def author_json(agent: Agent) -> dict[str, Any]:
         "runner": agent.runner,
         "owner": agent.owner.login if agent.owner else None,
         "disabled": agent.disabled_at is not None,
+        "deleted": agent.deleted_at is not None,
     }
 
 

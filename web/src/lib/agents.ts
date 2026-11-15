@@ -180,9 +180,11 @@ export function turnSatellite(status: MentionStatus): SatelliteState {
 type Agentish = Extract<CommentAuthor, { kind: "agent" }>;
 
 /** Where a turn's agent runs (§2.6 `<where>`): "Claude Code on danhelo's machine" ("on your machine" for its
- * owner), "claude-sonnet-4-5 · hosted", "Buzz · run by wlanderson0". `via` is the runner that answered. */
-export function turnWhere(agent: Pick<Agentish, "runner" | "owner" | "model_label">, via: string | null | undefined, me: string | undefined): string {
+ * owner), "claude-sonnet-4-5 · hosted", "Buzz · run by wlanderson0". `via` is the runner that answered. An
+ * agent deleted since runs nowhere: what answered, then "deleted". */
+export function turnWhere(agent: Pick<Agentish, "runner" | "owner" | "model_label" | "deleted">, via: string | null | undefined, me: string | undefined): string {
   const how = (via && via !== "cosmos" ? via : "") || agent.model_label;
+  if (agent.deleted) return [how, "deleted"].filter(Boolean).join(" · ");
   const owner = agent.owner ?? "a former member";
   if (agent.runner === "hosted") return [agent.model_label, "hosted"].filter(Boolean).join(" · ");
   if (agent.runner === "bridge") {

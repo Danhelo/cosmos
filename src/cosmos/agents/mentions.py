@@ -89,7 +89,11 @@ def resolve(db: Session, settings: Settings, project_id: int, body: str) -> list
         return []
     agents = {
         a.handle: a
-        for a in db.scalars(select(Agent).where(Agent.project_id == project_id, Agent.handle.in_(handles)))
+        for a in db.scalars(
+            select(Agent).where(
+                Agent.project_id == project_id, Agent.handle.in_(handles), Agent.deleted_at.is_(None)
+            )
+        )
     }
     people = people_named(db, settings, project_id, handles)
     found: list[Resolved] = []
@@ -382,6 +386,7 @@ def mention_state(
         "id": mention.id,
         "handle": agent.handle,
         "display_name": agent.display_name,
+        "deleted": agent.deleted_at is not None,
         "status": mention.status,
         "progress": progress.text if progress is not None and mention.status in OPEN_STATUSES else None,
         "progress_at": progress.updated_at if progress is not None else None,

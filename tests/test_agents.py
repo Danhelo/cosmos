@@ -22,7 +22,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from cosmos.agents import jobs as agent_jobs
@@ -306,6 +306,118 @@ def test_an_admin_takes_over_an_owners_disable(team: Team):
     assert team.uli.get("/api/projects/default/agents/helper").json()["disabled_by"]["login"] == "pat"
     refused = team.uli.patch("/api/projects/default/agents/helper", json={"disabled": False})
     assert refused.status_code == 403
+
+
+def test_delete_is_for_owners_and_project_admins_and_frees_the_handle(team: Team):
+    """A deleted agent is in no list, cannot be reached or mentioned, and its handle can be taken again."""
+    _, token = team.make_agent("helper", settings={"instructions": "be brief"})
+    assert token is not None
+    mention_id = team.comment(team.vera, "@helper hi")["mention_states"][0]["id"]
+    assert team.vera.post("/api/projects/default/agents/helper/delete").status_code == 403
+    assert team.bob.post("/api/projects/default/agents/helper/delete").status_code == 404
+    assert team.uli.post("/api/projects/default/agents/helper/delete").status_code == 204
+
+    assert team.vera.get("/api/projects/default/agents").json()["items"] == []
+    for call in (
+        team.uli.get("/api/projects/default/agents/helper"),
+        team.pat.patch("/api/projects/default/agents/helper", json={"disabled": False}),
+        team.uli.post("/api/projects/default/agents/helper/tokens"),
+        team.uli.post("/api/projects/default/agents/helper/delete"),
+        team.vera.get("/api/projects/default/mentions", params={"agent": "helper"}),
+    ):
+        assert call.status_code == 404, call.text
+    assert team.agent_client(token).get("/api/agent/me").status_code == 401
+    assert team.mention(mention_id).status == "expired"
+    assert team.mention(mention_id).note == "@helper was deleted"
+    assert team.vera.get("/api/projects/default/mentions").json() == {"items": [], "total": 0}
+    assert "helper" not in {
+        i["handle"] for i in team.vera.get("/api/projects/default/mentionables").json()["items"]
+    }
+    # `@helper` now names nobody: plain text, and nobody is woken
+    plain = team.comment(team.vera, "@helper still there?")
+    assert plain["mentions"] == [] and plain["mention_states"] == []
+
+    row = team.db.scalar(select(Agent).where(Agent.handle == "helper"))
+    assert row is not None and row.deleted_at is not None and row.disabled_at is not None
+    assert row.settings == {} and row.webhook_secret_enc is None
+    assert team.db.scalar(select(func.count()).select_from(AgentToken)) == 0
+
+    again, fresh = team.make_agent("helper")
+    assert fresh is not None and again["status"] == "offline" and again["settings"]["instructions"] == ""
+    assert team.agent_client(fresh).get("/api/agent/me").json()["agent"]["handle"] == "helper"
+    assert [a["handle"] for a in team.vera.get("/api/projects/default/agents").json()["items"]] == ["helper"]
+    # the old question stays the deleted agent's, and the new one starts with none
+    state = team.vera.get("/api/comments", params={"run": team.run}).json()["items"][0]["mention_states"][0]
+    assert (state["id"], state["deleted"], state["can_again"]) == (mention_id, True, False)
+    assert team.vera.get("/api/projects/default/mentions", params={"agent": "helper"}).json()["total"] == 0
+
+
+def test_what_a_deleted_agent_wrote_keeps_its_name_and_its_trace(team: Team):
+    _, token = team.make_agent("helper", display_name="Helper", model_label="Codex")
+    assert token is not None
+    asked = team.comment(team.vera, "@helper why?")
+    agent = team.agent_client(token)
+    mention_id = agent.get("/api/agent/inbox").json()["items"][0]["id"]
+    step = {"key": "note-1", "kind": "note", "label": "Read the run", "status": "done"}
+    assert agent.post(f"/api/agent/mentions/{mention_id}/steps", json={"steps": [step]}).status_code == 200
+    reply = agent.post(f"/api/agent/mentions/{mention_id}/reply", json={"body": "Because."})
+    assert reply.status_code == 201, reply.text
+
+    assert team.pat.post("/api/projects/default/agents/helper/delete").status_code == 204
+    team.make_agent("helper", display_name="Another")
+    items = team.vera.get("/api/comments", params={"run": team.run}).json()["items"]
+    answer = next(c for c in items if c["id"] == reply.json()["id"])
+    assert answer["body"] == "Because." and answer["turn"]["steps"] == 1
+    author = answer["author"]
+    assert (author["kind"], author["handle"], author["display_name"]) == ("agent", "helper", "Helper")
+    assert author["deleted"] is True and author["disabled"] is True
+    question = next(c for c in items if c["id"] == asked["id"])
+    assert question["mention_states"][0]["deleted"] is True
+    assert question["mention_states"][0]["display_name"] == "Helper"
+    # the trace of the answer is still read
+    steps_read = team.vera.get(f"/api/mentions/{mention_id}/steps")
+    assert steps_read.status_code == 200 and len(steps_read.json()["items"]) == 1
+
+
+def test_deleting_the_triage_agent_stops_the_auto_triage(team: Team, upload_run):
+    """The project no longer names a deleted agent, so an agent that takes its handle is not woken for it."""
+    team.make_agent("triage")
+    on = team.pat.patch("/api/projects/default", json={"settings": {"agents": {"on_run_ready": "triage"}}})
+    assert on.status_code == 200
+    assert team.uli.post("/api/projects/default/agents/triage/delete").status_code == 204
+    assert team.pat.get("/api/projects/default").json()["settings"]["agents"]["on_run_ready"] is None
+    team.make_agent("triage")
+    slug = upload_run(team.uli, FIXTURES / "inspect", {"sha": "1234abc"})
+    run_worker(team.settings, once=True)
+    assert team.vera.get("/api/comments", params={"run": slug}).json()["items"] == []
+
+
+def test_a_deleted_agent_does_not_count_towards_the_projects_agents(
+    team: Team, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("cosmos.api.agents.MAX_AGENTS", 2)
+    team.make_agent("one")
+    team.make_agent("two")
+    full = team.uli.post("/api/projects/default/agents", json={"handle": "three", "runner": "bridge"})
+    assert full.status_code == 409 and "delete or reuse one" in full.json()["detail"]
+    assert team.uli.delete("/api/projects/default/agents/one").status_code == 204  # disabled: still counts
+    assert (
+        team.uli.post(
+            "/api/projects/default/agents", json={"handle": "three", "runner": "bridge"}
+        ).status_code
+        == 409
+    )
+    assert team.uli.post("/api/projects/default/agents/one/delete").status_code == 204
+    team.make_agent("three")
+
+
+def test_a_hosted_agents_key_goes_with_it(team: Team):
+    team.make_agent("triage", runner="hosted")
+    key = {"provider": "anthropic", "model": "claude-test", "api_key": "sk-test-0000000000"}
+    assert team.uli.put("/api/projects/default/agents/triage/key", json=key).status_code == 200
+    assert team.db.scalar(select(func.count()).select_from(AgentKey)) == 1
+    assert team.pat.post("/api/projects/default/agents/triage/delete").status_code == 204
+    assert team.db.scalar(select(func.count()).select_from(AgentKey)) == 0
 
 
 def test_tokens_new_and_revoked(team: Team):

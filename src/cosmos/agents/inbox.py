@@ -406,8 +406,9 @@ def whoami(db: Session, settings: Settings, auth: AgentAuth) -> dict[str, Any]:
     }
 
 
-def release(db: Session, agent: Agent) -> int:
-    """Expire the open mentions of an agent that was just disabled (flushes); returns how many."""
+def release(db: Session, agent: Agent, how: str = "disabled") -> int:
+    """Expire the open mentions of an agent that was just disabled, or `how` ("deleted") (flushes); returns
+    how many."""
     rows = list(
         db.scalars(
             select(Mention)
@@ -417,5 +418,5 @@ def release(db: Session, agent: Agent) -> int:
         )
     )
     for mention in rows:
-        steps.close(db, mention, "expired", f"@{agent.handle} was disabled")
+        steps.close(db, mention, "expired", f"@{agent.handle} was {how}")
     return len(rows)

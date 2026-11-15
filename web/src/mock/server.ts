@@ -787,7 +787,8 @@ function findMentions(slug: string | undefined, body: string): MentionRef[] {
 function simulateAgent(comment: Comment, state: MentionState) {
   const agent = fx.agents.find((a) => a.handle === state.handle)!;
   const row = fx.mentions.find((r) => r.id === state.id);
-  const step = (ms: number, apply: () => void) => setTimeout(apply, ms);
+  // an agent deleted meanwhile does nothing more
+  const step = (ms: number, apply: () => void) => setTimeout(() => (state.deleted ? undefined : apply()), ms);
   step(1500, () => {
     state.status = "working";
     state.progress = agent.runner === "hosted" ? "Calling get_run" : "Waking Claude Code";
@@ -944,6 +945,18 @@ const routes: [string, RegExp, Handler][] = [
     (m) => {
       const agent = agentOf(m[1]!, m[2]!);
       if (!agent.disabled_at) Object.assign(agent, { disabled_at: now(), disabled_by: fx.ME, can_enable: true, status: "disabled", open_mentions: 0 });
+    },
+  ],
+  [
+    // for good: out of every list (mock/threads.ts marks what it wrote, which keeps its name)
+    "POST",
+    /^\/api\/projects\/([^/]+)\/agents\/([^/]+)\/delete$/,
+    (m) => {
+      const agent = agentOf(m[1]!, m[2]!);
+      const row = fx.projects.find((p) => p.slug === agent.project);
+      if (row?.settings.agents?.on_run_ready === agent.handle) row.settings.agents.on_run_ready = null;
+      fx.agents.splice(fx.agents.indexOf(agent), 1);
+      for (let i = fx.mentions.length - 1; i >= 0; i--) if (fx.mentions[i]!.agent === agent.handle) fx.mentions.splice(i, 1);
     },
   ],
   [

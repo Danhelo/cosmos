@@ -817,7 +817,7 @@ def seen_studies(db: Session, user_id: int, study_ids: Iterable[int]) -> set[int
 
 
 def blind_state(db: Session, user_id: int | None, study: Study) -> str:
-    """"none", "open" or "closed" (above); blind_states(db, user_id, study_ids) answers it for many."""
+    """`none`, `open` or `closed` (above); blind_states(db, user_id, study_ids) answers it for many."""
 
 
 def start_blind(db: Session, user_id: int, study: Study) -> bool:

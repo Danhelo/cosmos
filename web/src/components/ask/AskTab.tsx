@@ -273,7 +273,7 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
   const followUp: ComposerDestination = {
     ...askDestination({ id: data.ask.id }),
     label: `Ask about ${data.ask.context.label}`,
-    disabled: open ? WAIT : undefined,
+    disabled: agent.deleted ? `@${agent.handle} was deleted` : open ? WAIT : undefined,
   };
 
   return (

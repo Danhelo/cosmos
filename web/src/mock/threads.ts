@@ -59,7 +59,10 @@ function fail(status: number, message: string): never {
 }
 
 const user = (login: string): CommentAuthor => ({ kind: "user", login, avatar_url: null });
-const agentNamed = (handle: string) => fx.agents.find((a) => a.project === MAIN && a.handle === handle)!;
+/** Deleted agents, kept for what they wrote: the handle of a state or an author still finds them (the mock
+ * names agents by handle, so one that takes a deleted agent's handle takes its old turns too). */
+const gone: ProjectAgent[] = [];
+const agentNamed = (handle: string) => (fx.agents.find((a) => a.project === MAIN && a.handle === handle) ?? gone.find((a) => a.handle === handle))!;
 const keyOf = (t: ThreadRef) => `${t.target_type}:${t.target_id}`;
 
 // ---------------------------------------------------------------- state
@@ -655,7 +658,7 @@ function shapeState(state: MentionState, c: Comment): MentionState {
     again_of: state.again_of ?? null,
     private: c.target_type === "ask",
     can_stop: open,
-    can_again: !open && !agent.disabled_at && !newer,
+    can_again: !open && !state.deleted && !agent.disabled_at && !newer,
   };
 }
 
@@ -981,6 +984,7 @@ function followUp(id: string, body: unknown) {
   if (ask.moved) fail(409, "this conversation is in a thread now");
   if (askOpen(ask)) fail(409, "wait for the answer, or stop it");
   refuseVeiledContext(ask.context.type, ask.context.id);
+  if (ask.agent.deleted) fail(422, `agent: @${ask.agent.handle} was deleted`);
   return shape(question(ask, (body as { body?: string })?.body ?? ""));
 }
 
@@ -1203,6 +1207,26 @@ export function threadRoutes(base: Route[]): Route[] {
       },
     ],
     ["GET", /^\/api\/projects\/([^/]+)\/agents\/([^/]+)$/, (m, q) => withActivity(call("GET", `/api/projects/${m[1]}/agents/${m[2]}`, q) as ProjectAgent)],
+    [
+      "POST",
+      /^\/api\/projects\/([^/]+)\/agents\/([^/]+)\/delete$/,
+      (m, q) => {
+        const slug = decodeURIComponent(m[1]!);
+        const handle = decodeURIComponent(m[2]!).replace(/^@/, "");
+        const agent = fx.agents.find((a) => a.project === slug && a.handle === handle);
+        const answer = call("POST", `/api/projects/${m[1]}/agents/${m[2]}/delete`, q);
+        if (!agent) return answer;
+        gone.push({ ...agent, disabled_at: agent.disabled_at ?? now(), status: "disabled" });
+        // what it wrote and its private conversations stay, and say so; its open turns end
+        for (const c of [...fx.comments, ...askComments]) if (c.project === slug && c.author.kind === "agent" && c.author.handle === handle) Object.assign(c.author, { disabled: true, deleted: true });
+        for (const { state, comment } of allStates()) {
+          if (comment.project !== slug || state.handle !== handle) continue;
+          Object.assign(state, { deleted: true }, OPEN.includes(state.status) ? { status: "expired", note: `@${handle} was deleted`, progress: null } : {});
+        }
+        for (const ask of asks) if (ask.project === slug && ask.agent.handle === handle) ask.agent.deleted = true;
+        return answer;
+      },
+    ],
     [
       "GET",
       /^\/api\/projects\/([^/]+)\/mentions$/,

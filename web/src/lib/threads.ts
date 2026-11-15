@@ -140,6 +140,7 @@ const GUARDS: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/thread limit|too many .*thread|per thread/i, () => "thread limit"],
   [/(\d+) open mentions/i, (m) => `${m[1]} open mentions`],
   [/disabled|switched off/i, () => "switched off"],
+  [/^@\S+ was deleted/i, () => "deleted"],
   [/comment (was )?deleted/i, () => "comment deleted"],
   [/run (was )?deleted/i, () => "run deleted"],
 ];
@@ -166,7 +167,7 @@ export function turnLine(state: Pick<MentionState, "status" | "handle" | "note" 
       const note = state.note ?? "";
       const hours = /no answer within (\d+) hours?/i.exec(note);
       if (hours) return { text: `No answer within ${hours[1]} hours` };
-      if (/^not woken|^not answered|was disabled|switched off/i.test(note)) {
+      if (/^not woken|^not answered|was disabled|switched off|^@\S+ was deleted/i.test(note)) {
         for (const [pattern, name] of GUARDS) {
           const m = note.match(pattern);
           if (m) return { text: `Not woken · ${name(m)}` };
