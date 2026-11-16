@@ -397,8 +397,9 @@ mailbox; the per-epoch subprocesses do not.
   and the per-epoch subprocess do not. So an audit reports a sandbox only when it has one, its brief does
   not allow written scenarios, and it has none to import (an analysis-only audit imports those of the
   audit it reads). The mailbox must lie outside every path a sandboxed run reads, the interpreter's
-  directories included, or the audit does not start. Sandboxing the epoch needs a proxy for the
-  provider, and is open.
+  directories included, or the audit does not start. On macOS the code can list the names, never the
+  files, in `/` and in the audit directory (the system's loader and `getcwd` must open them). Sandboxing
+  the epoch needs a proxy for the provider, and is open.
 - **Tests**: scripted (`--fake`) audits with a mailbox, driven by the local command: a note is delivered
   at the next step and recorded; an expired line, a line older than the audit and a malformed line are
   acked and not applied, also after a restart; a line with a key outside its kind's schema is refused;
