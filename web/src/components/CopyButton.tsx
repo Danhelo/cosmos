@@ -38,9 +38,10 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 /**
- * A copy button: "Copied" in place for a moment, or a toast saying the copy failed (inside a ToastProvider)
- * with the text in a read-only field, selected when it gets focus, so it can still be copied by hand (most
- * copy buttons copy a link that is not on the page). With `icon`, narrow screens show only a link icon (the
+ * A copy button: "Copied" with a check in place for a moment (M19: both labels share one grid cell, so the
+ * button keeps its width), or a toast saying the copy failed (inside a ToastProvider) with the text in a
+ * read-only field, selected when it gets focus, so it can still be copied by hand (most copy buttons copy a
+ * link that is not on the page). With `icon`, narrow screens show only a link icon (the
  * label stays for screen readers).
  */
 export function CopyButton({ text, label = "Copy", context, className = "", icon = false }: {
@@ -69,7 +70,13 @@ export function CopyButton({ text, label = "Copy", context, className = "", icon
   return (
     <button type="button" className={`btn btn-ghost btn-small ${className}${icon ? " copy-with-icon" : ""}`} onClick={click} aria-live="polite" title={icon ? label : undefined}>
       {icon ? <Icon name={copied ? "check" : "link"} size={14} className="copy-icon" /> : null}
-      <span className="copy-label">{copied ? "Copied" : label}</span>
+      <span className="copy-label copy-stack">
+        <span aria-hidden={copied ? "true" : undefined}>{label}</span>
+        <span aria-hidden={copied ? undefined : "true"}>
+          <Icon name="check" size={14} />
+          Copied
+        </span>
+      </span>
       {context && !copied ? <span className="sr-only"> {context}</span> : null}
     </button>
   );

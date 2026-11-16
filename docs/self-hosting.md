@@ -343,7 +343,7 @@ open. **Site admins** run the server: they see every project and the admin pages
 
 New projects: with `COSMOS_PROJECT_CREATION=approval` (the default) any GitHub account can sign in, and may
 request a project (three waiting at a time) at `/projects/new`, and a site admin approves or declines it on
-**Admin → Projects** (the header shows how many wait; set `COSMOS_ADMIN_WEBHOOK_URL` to also get a message per
+**Admin → Projects** (the account menu shows how many wait; set `COSMOS_ADMIN_WEBHOOK_URL` to also get a message per
 request, e.g. a Slack incoming webhook). `admin` lets only site admins create projects (on the same page, or
 `cosmos create-project SLUG --name N --repo owner/name`), and people without a project cannot sign in. `open`
 approves requests at once, for a server inside one organisation. Each project's storage is capped at its own
@@ -360,9 +360,11 @@ changes it, and lowering it shortens the links already made). Anyone holding a l
 at `/s/<token>` until it expires or is revoked (deleting a run revokes its links), and nothing else of the
 project. A link also stops opening once its creator could no longer make it: removed from the project, below
 `uploader`, or a disabled account. Requests through share links are limited per client IP address to
-`COSMOS_SHARE_RATE_PER_MINUTE` (default 120) per server process; `cosmos serve` takes the client address from
-the proxy's `X-Forwarded-For`. The tokens never appear in cosmos's own logs, but a reverse proxy's access log
-records the full `/s/<token>` URL: keep those logs private, or leave the path out of them.
+`COSMOS_SHARE_RATE_PER_MINUTE` (default 120) per server process; an uploaded HTML report opened through a link
+loads through a bucket of its own per address, the larger of that and 802 a minute (a report and the 400
+images a run may hold, twice). `cosmos serve` takes the client address from the proxy's `X-Forwarded-For`. The
+tokens never appear in cosmos's own logs, but a reverse proxy's access log records the full `/s/<token>` URL:
+keep those logs private, or leave the path out of them.
 
 ## Feedback
 
@@ -378,7 +380,7 @@ git checkout reads the commit itself; for an image built without `.git`, set `CO
 
 ## Notifications
 
-Everyone gets notifications in the app (the bell in the header and `/inbox`): mentions (`@login` in a
+Everyone gets notifications in the app (the sidebar's Inbox and `/inbox`): mentions (`@login` in a
 comment, by a person or an agent), replies in threads they wrote in (an agent's answer to their mention
 among them), their runs becoming ready or failing, regressions of their runs against the baseline, status
 changes of their feedback reports, their highlights being confirmed and new hits of saved searches. Each
@@ -431,7 +433,7 @@ nothing to set up beyond these, all optional:
 | --- | --- | --- |
 | `COSMOS_MCP` | `true` | serve `/mcp`, the OAuth endpoints and the consent page; `false` turns them off |
 | `COSMOS_OAUTH_DCR` | `true` | let clients register themselves (dynamic client registration, 10 an hour per IP) |
-| `COSMOS_RATE_LIMIT_PER_MINUTE` | `600` | requests per user per minute, API and MCP together, per server process (`0`: no limit; uploads are not counted) |
+| `COSMOS_RATE_LIMIT_PER_MINUTE` | `600` | requests per user per minute, API and MCP together, per server process (`0`: no limit; uploads are not counted; an uploaded HTML report's frame requests count in a bucket of their own of the same size) |
 
 Agents' tokens are bound to `<COSMOS_PUBLIC_URL>/mcp`, so `COSMOS_PUBLIC_URL` must be exactly the URL people
 use; changing it later disconnects every agent. Behind a reverse proxy, forward `X-Forwarded-For` so the
@@ -455,10 +457,14 @@ can neither be mentioned nor own agents.
 | --- | --- | --- |
 | `COSMOS_AGENT_MENTION_HOURS` | `24` | a mention no agent answered expires after this many hours (1–720) |
 | `COSMOS_AGENT_PRIVATE_URLS` | `false` | let agent webhooks and OpenAI-compatible model URLs reach private and loopback addresses, over http too (a model server on your network); off, they must be public https addresses |
+| `COSMOS_LIVE` | `true` | serve `/api/live` (Server-Sent Events), so new comments and agent steps appear at once; `false` makes the web app poll every 4 s, for a reverse proxy that buffers streams |
 
 Behind a reverse proxy, do not buffer `/api/agent/events` (Server-Sent Events; the response says
 `X-Accel-Buffering: no`) and allow responses of up to 10 minutes there; `/api/agent/inbox?wait=` long-polls,
-so its idle timeout must be above 60 seconds. Caddy and Traefik need no change for either.
+so its idle timeout must be above 60 seconds. The same holds for the web app's live stream `/api/live`: do not
+buffer it and allow responses of up to 10 minutes (each browser tab keeps one open and reconnects after 10
+minutes; a person may hold 8 at once per server process, and a ninth closes their oldest). Caddy and Traefik
+need no change for any of these. If your proxy cannot pass a stream unbuffered, set `COSMOS_LIVE=false`.
 
 ## Storage
 
@@ -526,9 +532,11 @@ compact` from `deploy/`). Until it runs, deleted runs keep their rows and blobs.
 cosmos scans every file for secrets when it arrives and never again, so runs stored before a release that adds
 or fixes a pattern keep what the old scan missed (2.0.0 finds keys at the start of a line in a log, which
 earlier builds missed). `cosmos rescan` scans them with the current patterns: every stored file (`.eval`
-members decompressed, streamed from disk or S3 in chunks), each run's manifest and the transcript text parsed
-from its logs. It prints, per run and file, the names of the patterns that hit, never the text, and exits 1
-when anything hit. It reads the database a page at a time, so it can run while the server is up:
+members decompressed, streamed from disk or S3 in chunks), each run's manifest, the paths of its files (2.0.0
+refuses a path that holds a key; runs stored before kept theirs) and the transcript text parsed from its logs.
+It prints, per run and file, the names of the patterns that hit, never the text (a path that hits is listed as
+`(a file whose name matches)`), and exits 1 when anything hit. It does not read pages or comments, which are
+scanned when they are written. It reads the database a page at a time, so it can run while the server is up:
 
 ```bash
 docker compose exec web cosmos rescan               # every run, or --project SLUG, --run SLUG, --since DATE

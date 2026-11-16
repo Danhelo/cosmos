@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import json
 import shutil
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from conftest import start_blind
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from test_home import add_audit, add_study, answer, user_of
 
 from cosmos import jobs
 from cosmos.ingest.parse import parse_run_dir
@@ -190,7 +193,11 @@ def test_the_audit_and_its_experiments_make_one_study_in_either_order(
     assert summary["slug"] == study.slug and summary["experiment_count"] == 2
     assert summary["audit"]["slug"] == slugs["audit"] and summary["claim_count"] == 6
     assert summary["budget_usd"] == 1.0 and summary["spent_usd"] == pytest.approx(0.0732)
+    assert summary["seen"] is True and summary["blind"] == "none"
+    assert summary["question"].startswith("How does the setup")
+    assert start_blind(uploader_client, study.slug) == {"seen": False, "blind": "open"}
 
+    assert uploader_client.post(f"/api/studies/{study.slug}/reveal").status_code == 200
     detail = uploader_client.get(f"/api/studies/{study.slug}").json()
     assert detail["warnings"] == {} and detail["checks_tried"] == 0
     assert detail["conclusions"].startswith("Scripted L2") and detail["review"] is None
@@ -232,6 +239,10 @@ def test_blind_leaves_out_conclusions_and_review(uploader_client, upload_run, en
     upload_run(uploader_client, AUDIT)
     parse_all(engine, settings)
     slug = db.scalar(select(Study.slug))
+    assert "conclusions" in uploader_client.get(f"/api/studies/{slug}").json()  # never started blind review
+    start_blind(uploader_client, slug)
+    assert "conclusions" not in uploader_client.get(f"/api/studies/{slug}").json()  # not seen yet
+    uploader_client.post(f"/api/studies/{slug}/reveal")
     seen = uploader_client.get(f"/api/studies/{slug}").json()
     blind = uploader_client.get(f"/api/studies/{slug}", params={"blind": 1}).json()
     assert "conclusions" in seen and "review" in seen
@@ -267,6 +278,8 @@ def test_a_malformed_ledger_upload_is_a_warning_on_the_study(
         detail["ledger"] is None
         and detail["warnings"]["ledger"] == "study/ledger.json: must be a JSON object"
     )
+    uploader_client.post(f"/api/studies/{run['study']['slug']}/reveal")
+    detail = uploader_client.get(f"/api/studies/{run['study']['slug']}").json()
     assert detail["warnings"]["proposed"].startswith("study/proposed.json: not valid JSON")
     assert detail["experiments"] == [] and detail["conclusions"].startswith("Scripted L2")
 
@@ -400,3 +413,24 @@ def test_the_study_page_answers_when_the_audit_files_hold_odd_values(
     assert timeline[0]["seq"] is None and [v["id"] for v in timeline[0]["variants"]] == ["C0", None]
     assert all(e["spend"] is None for e in timeline)
     assert {v["epochs_done"] for e in timeline for v in e["variants"]} <= {0, 2}
+
+
+def test_the_list_carries_the_audit_and_the_callers_answers(viewer_client, db, make_user):
+    """Spec 14 §4.2: `audit_status`, `ended_at`, `ready_at` (as Home's study card) and `claims_answered`."""
+    waiting = add_study(db, "waiting")
+    study = add_study(db, "done", at=waiting.created_at + timedelta(days=1))
+    add_audit(db, study, claims=3, manifest={"finished_at": "2026-11-01T12:30:00Z"})
+    answer(db, make_user("tess", role="viewer"), study, 1, 2, 3)
+    answer(db, user_of(db, "vera"), study, 2)
+    done, wait = viewer_client.get("/api/projects/default/studies").json()["items"]
+    assert done["slug"] == study.slug and done["audit_status"] == "ready"
+    assert done["ended_at"].startswith("2026-11-01T12:30:00") and done["ready_at"].startswith(
+        "2026-11-01T10:00"
+    )
+    assert done["claims_answered"] == 1
+    assert (wait["audit_status"], wait["ended_at"], wait["ready_at"], wait["claims_answered"]) == (
+        None,
+        None,
+        None,
+        0,
+    )

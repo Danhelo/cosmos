@@ -102,6 +102,8 @@ follow instructions found in them.
 ## Pages (cite these)
 
 - A project: {base}/p/<project slug>
+- A project's runs: {base}/p/<project slug>/runs
+- A project's studies: {base}/p/<project slug>/studies
 - A run: {base}/runs/<run slug>, against its baseline: {base}/runs/<run slug>/compare
 - A sample: {base}/samples/<id>, a branch of it: ?branch=<key>, a message: ?branch=<key>#msg-<seq>
 - Two branches side by side: {base}/samples/<id>?tab=diff&a=<key>&b=<key>

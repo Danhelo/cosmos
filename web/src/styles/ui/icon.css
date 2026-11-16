@@ -3,15 +3,17 @@
 .chevron {
   flex: none;
   color: var(--fg-muted);
-  transition: transform var(--dur) var(--ease);
+  transition: transform var(--dur-120) var(--ease);
 }
 
 /* the kit's Icon (components/ui/Icon.tsx): a chevron-down turns half a turn while its disclosure is open */
 .icon {
   flex: none;
+  /* on the text's optical centre inside a line of text (in a flex row, align-items does it) */
+  vertical-align: -0.125em;
 }
 .icon-chevron-down {
-  transition: transform var(--dur) var(--ease);
+  transition: transform var(--dur-120) var(--ease);
 }
 details[open] > summary .icon-chevron-down,
 [aria-expanded="true"] .icon-chevron-down {
@@ -23,7 +25,7 @@ details[open] > summary .icon-chevron-down,
   margin-right: var(--s-4);
   color: var(--fg-muted);
   vertical-align: -3px;
-  transition: transform var(--dur) var(--ease);
+  transition: transform var(--dur-120) var(--ease);
 }
 details[open] > summary > .disclosure-icon,
 [aria-expanded="true"] > .disclosure-icon {
@@ -36,7 +38,8 @@ summary:has(> .disclosure-icon)::-webkit-details-marker {
   display: none;
 }
 
-/* busy: a ring with one accent quarter (Button's loading state) */
+/* busy: a ring with one accent quarter (Button's loading state); it turns (motion.css, M21) except under
+   reduced motion, where it stays a still quarter ring */
 .spinner {
   display: inline-block;
   flex: none;
@@ -45,16 +48,5 @@ summary:has(> .disclosure-icon)::-webkit-details-marker {
   border: 1.5px solid var(--border-strong);
   border-top-color: var(--accent);
   border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation-duration: 2.4s;
-  }
 }
 }

@@ -1,99 +1,128 @@
-/* The study page (/studies/:slug, spec 12 §12.1 and §12.2): the claims with their verdicts, recount and
-   citations, the reviewer accuracy panel, the search timeline's launches and their variants, the ledger's two
-   tables, the brief and L2's conclusions as text, and blind review (/studies/:slug/review). The L2 transcript
-   tab is the transcript view (transcript.css). */
+/* The study page (/studies/:slug, spec 17 §2.1 to §2.8): the header with the question in serif and the counted
+   meta line; the Claims tab's groups, rows and open card beside the aside; the Search tab's launches on a
+   hairline; the Ledger's budget bar and tables; the brief and the auditor's conclusions as text. The Transcript
+   tab is the transcript view (transcript.css). Blind review (/studies/:slug/review) is review.css. */
 @layer pages {
+/* the reading column plus the Claims tab's aside */
+.page.study-page {
+  max-width: calc(var(--w-reading) + var(--s-32) + 340px + 2 * var(--s-20));
+}
+/* reading mode on the Write-up tab: the reading width plus its gutters, as a report view's */
+.app[data-reading-mode] .page.study-page {
+  max-width: calc(var(--w-reading) + 2 * var(--s-20));
+}
+
+/* ------------------------------------------------------------------ the header */
+
+/* the crumbs' row holds the actions at its right (the board), the question under it; the source and focus
+   order stay the kit's */
+.study-head .page-header-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: var(--s-8);
+}
+.study-head .page-header-title {
+  display: contents;
+}
+.study-head .crumbs {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  overflow-wrap: anywhere;
+}
+.study-head .crumb-sep {
+  padding: 0 var(--s-2);
+}
+.study-head .crumbs [aria-current="page"] {
+  color: var(--fg);
+}
+.study-crumb-name {
+  font-weight: 500;
+}
+.study-marks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s-6);
+  margin-left: var(--s-8);
+  vertical-align: middle;
+}
+.study-audit-badge.badge {
+  color: var(--author-auditor-fg);
+  border-color: var(--author-auditor-edge);
+}
+.study-head .page-header-title > .head-actions {
+  grid-column: 2;
+  grid-row: 1;
+  flex-wrap: nowrap;
+  margin: 0;
+}
+.study-head .page-header-title > .head-aside {
+  grid-column: 3;
+  grid-row: 1;
+  margin: 0;
+}
+.study-head .page-header-title > h1 {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  max-width: 760px;
+  margin: var(--s-12) 0 0;
+  overflow-wrap: anywhere;
+}
+.study-head-question .page-header-title > h1 {
+  font-family: var(--serif);
+  font-size: var(--text-32);
+  line-height: var(--lh-32);
+  font-weight: 400;
+}
+.study-head-name .page-header-title > h1 {
+  font-size: var(--text-24);
+  line-height: var(--lh-24);
+  font-weight: 600;
+}
+.study-head-question.study-head-long .page-header-title > h1 {
+  font-size: var(--text-24);
+  line-height: var(--lh-24);
+}
+.study-head .page-header-title > .page-header-meta {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  margin: var(--s-8) 0 0;
+  color: var(--fg-muted);
+}
+/* every counted number on the page: tabular mono */
+.study-num {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.study-head .page-header-meta .study-num {
+  font-size: var(--text-12);
+}
+
 .study-tabs {
-  margin-bottom: var(--s-16);
+  margin-bottom: var(--s-24);
 }
 .study-panel {
   display: flex;
   flex-direction: column;
   gap: var(--s-16);
 }
+.study-panel:not(.study-panel-claims) {
+  max-width: var(--w-reading);
+}
+/* the write-up beside its rail has the page's width, as the claims beside their aside do: the text and its margin
+   notes sit side by side and the rail stands where the aside stands; 1100px and under the rail is under the
+   write-up */
+@media (width > 1100px) {
+  .study-panel.study-panel-writeup:has(> .writeup-layout) {
+    max-width: none;
+  }
+}
 .study-callout {
   margin: 0;
-}
-.study-launches {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.study-launch {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-6);
-  padding: var(--s-12) var(--s-16);
-  border-top: 1px solid var(--border);
-}
-.study-launch:first-child {
-  border-top: 0;
-}
-.study-launch-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-6) var(--s-8);
-}
-.study-launch-name {
-  font-weight: 600;
-}
-.study-launch-spend {
-  margin-left: auto;
-}
-.study-launch p {
-  margin: 0;
-}
-.study-reason {
-  max-width: var(--w-reading);
-  overflow-wrap: anywhere;
-}
-.study-variants {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-8);
-}
-.study-variant {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-  padding-left: var(--s-12);
-  border-left: 2px solid var(--border);
-}
-.study-variant-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-6);
-}
-.study-variant-note {
-  overflow-wrap: anywhere;
-}
-.study-ledger {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-  gap: var(--s-16);
-  align-items: start;
-}
-.study-ledger th {
-  font-weight: 400;
-}
-.study-ledger-part th {
-  padding-left: var(--s-24);
-  color: var(--fg-muted);
-}
-.study-brief {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-16);
-}
-.study-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-width: var(--w-reading);
 }
 .study-row-warnings {
   margin: 0;
@@ -101,82 +130,288 @@
   overflow-wrap: anywhere;
 }
 
-/* Claims: a list in each section's flush panel, the accuracy panel beside it from 1100px */
-.study-claims {
-  display: grid;
-  gap: var(--s-16);
-  align-items: start;
-}
-.study-claims-main {
+/* still shapes while the study loads */
+.study-skeleton,
+.study-skeleton-head {
   display: flex;
   flex-direction: column;
-  gap: var(--s-16);
+  gap: var(--s-12);
+}
+.study-skeleton-crumb {
+  width: 30%;
+  height: 12px;
+}
+.study-skeleton-title {
+  width: 70%;
+  height: 28px;
+}
+.study-skeleton-title-2 {
+  width: 45%;
+}
+.study-skeleton-meta {
+  width: 55%;
+  height: 12px;
+}
+.study-skeleton-tabs {
+  height: 30px;
+  margin: var(--s-12) 0;
+}
+.study-skeleton-rows {
+  max-width: var(--w-reading);
+}
+
+/* ------------------------------------------------------------------ Claims */
+
+.study-claims {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s-32);
+}
+.study-claims-main {
+  flex: 999 1 480px;
   min-width: 0;
+  max-width: var(--w-reading);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-24);
+}
+.claims-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.claims-group-title {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  font-weight: 500;
+}
+.claims-group-fails .claims-group-title {
+  color: var(--danger-fg);
+}
+.claims-group-none .claims-group-title {
+  color: var(--notice-fg);
+}
+.claims-group-holds .claims-group-title {
+  color: var(--ok-fg);
+}
+.claims-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-12);
+}
+/* folded, the holds group's heading is a row of its own, as a claim row is */
+.claims-group-head-folded {
+  padding: var(--s-12) var(--s-20);
+  border: 1px solid var(--border);
+  border-radius: var(--r-14);
+}
+.claims-group-toggle {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-muted);
 }
 .claim-list {
   list-style: none;
   margin: 0;
   padding: 0;
-}
-.claim-row {
   display: flex;
   flex-direction: column;
   gap: var(--s-8);
-  padding: var(--s-12) var(--s-16);
-  border-top: 1px solid var(--border);
+}
+
+/* a folded claim: a button (a link before the member has answered it) */
+.claim-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-12);
+  width: 100%;
+  padding: var(--s-12) var(--s-20);
+  border: 1px solid var(--border);
+  border-radius: var(--r-14);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
   scroll-margin-top: var(--s-48);
 }
-.claim-row:first-child {
-  border-top: 0;
+.claim-row:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
 }
-.claim-meta {
+.claim-idx {
+  flex: none;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
+}
+.claim-row-text {
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-6);
+  flex-direction: column;
+  gap: var(--s-4);
 }
-.claim-text {
+.claim-words {
+  font-family: var(--serif);
+  font-size: var(--text-20);
+  line-height: var(--lh-20);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.claim-words-empty {
+  font-family: inherit;
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  color: var(--fg-muted);
+}
+.claim-kind {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.claim-row-note {
+  flex: 0 1 auto;
+  max-width: 45%;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-2);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* the open claim: it does not float, so no shadow */
+.claim-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+  padding: var(--s-20);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-14);
+  background: var(--surface);
+  scroll-margin-top: var(--s-48);
+}
+/* the kind line starts under the words, past the claim's number: the head's two columns run through the
+   heading and its button */
+.claim-card-head {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--s-12);
+  row-gap: var(--s-6);
+}
+.claim-card-title {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  margin: 0;
+  font: inherit;
+}
+.claim-card-fold {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.claim-card-fold .claim-words {
+  font-size: var(--text-24);
+  line-height: var(--lh-24);
+}
+.claim-card-kind {
+  grid-column: 2;
+}
+.claim-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+  min-width: 0;
+}
+.claim-card-cells {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-12);
+}
+.claim-card-cells-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.claim-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-4);
+  min-width: 0;
+  padding: var(--s-12);
+  border-radius: var(--r-10);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+.claim-cell-label {
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.claim-cell-differs {
+  background: var(--danger-bg);
+}
+.claim-cell-differs .claim-cell-label {
+  color: var(--danger-fg);
+}
+.claim-cell-main {
   font-size: var(--text-14);
   line-height: var(--lh-14);
   font-weight: 500;
-  max-width: var(--w-reading);
-  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
-.claim-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-6) var(--s-24);
-  margin: 0;
-}
-.claim-facts > div {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s-8);
-}
-.claim-facts dt {
-  color: var(--fg-muted);
-  font-size: var(--text-12);
-  line-height: var(--lh-12);
-}
-.claim-facts dd {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--s-6);
-  margin: 0;
-}
-.claim-reasons {
-  margin: 0;
-  padding-left: var(--s-16);
-  max-width: var(--w-reading);
-  overflow-wrap: anywhere;
-}
-.claim-details > summary {
+.claim-cell-line {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-4);
-  cursor: pointer;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
   color: var(--fg-2);
+}
+.claim-cell-muted {
+  display: block;
+  color: var(--fg-muted);
+}
+.claim-cell-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-2);
+}
+.claim-cell-reasons p {
+  margin: 0;
+}
+/* four lines of 18px */
+.claim-cell-reasons-folded {
+  max-height: calc(4 * var(--lh-13));
+  overflow: hidden;
+}
+.claim-cell-more {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.claim-card-citations .claim-citations {
+  margin: 0;
 }
 .claim-citations {
   list-style: none;
@@ -191,7 +426,7 @@
   flex-direction: column;
   gap: var(--s-4);
   padding-left: var(--s-12);
-  border-left: 2px solid var(--border);
+  border-left: 1px solid var(--border-strong);
 }
 .claim-citation-head {
   display: flex;
@@ -228,6 +463,16 @@
   align-items: center;
   gap: var(--s-8);
 }
+.claim-view-label {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-muted);
+}
+/* a ghost button: its label lines up with "Your view" */
+.claim-comment {
+  align-self: flex-start;
+  margin-left: calc(-1 * var(--s-8));
+}
 .claim-answers {
   display: flex;
   flex-wrap: wrap;
@@ -237,10 +482,239 @@
   gap: var(--s-6);
 }
 .claim-error {
+  flex-basis: 100%;
   margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
   color: var(--danger-fg);
 }
-.study-accuracy-lines {
+
+/* ------------------------------------------------------------------ the aside */
+
+.study-aside {
+  flex: 1 0 280px;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-24);
+  min-width: 0;
+}
+.study-aside-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+.study-aside-title {
+  margin: 0;
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.study-aside-more {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.study-aside-lines,
+.study-details-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-2);
+}
+.study-aside-lines li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6);
+  overflow-wrap: anywhere;
+}
+
+/* What it tried: launches on a hairline, each a 9px dot in its state's colour (no glow) */
+.study-tried {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 var(--s-4);
+  display: flex;
+  flex-direction: column;
+}
+.study-tried-item {
+  position: relative;
+  padding: 0 0 var(--s-16) var(--s-20);
+  border-left: 1px solid var(--border-strong);
+}
+.study-tried-item:last-child {
+  padding-bottom: 0;
+  border-left-color: transparent;
+}
+.study-tried-dot,
+.study-launch-dot {
+  position: absolute;
+  left: -5px;
+  top: 5px;
+  width: 9px;
+  height: 9px;
+  border-radius: var(--r-full);
+  background: var(--fg-muted);
+}
+.study-tried-ok,
+.study-launch-ok {
+  --launch: var(--ok-fg);
+}
+.study-tried-notice,
+.study-launch-notice {
+  --launch: var(--notice-fg);
+}
+.study-tried-danger,
+.study-launch-danger {
+  --launch: var(--danger-fg);
+}
+.study-tried-item .study-tried-dot,
+.study-launch .study-launch-dot {
+  background: var(--launch, var(--fg-muted));
+}
+.study-tried-link {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  color: var(--fg);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.study-tried-link:hover .study-tried-head .mono {
+  text-decoration: underline;
+}
+.study-tried-head {
+  font-weight: 500;
+}
+.study-tried-state {
+  font-weight: 400;
+  color: var(--launch, var(--fg-muted));
+}
+.study-tried-note,
+.study-tried-reason {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.study-tried-note {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-muted);
+}
+.study-tried-reason {
+  font-family: var(--serif);
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  color: var(--fg-2);
+}
+
+/* Ask about this study: the aurora dot is live's colour; no glow */
+.study-ask {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-height: 44px;
+  padding: 0 var(--s-12);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-10);
+  background: var(--surface);
+  color: var(--fg-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.study-ask:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+.study-ask-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-full);
+  background: var(--aurora);
+}
+.study-ask-label {
+  flex: 1 1 auto;
+}
+
+/* ------------------------------------------------------------------ Search */
+
+.study-search {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+.study-section-title {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.study-launches {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 var(--s-4);
+}
+.study-launch {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  padding: 0 0 var(--s-24) var(--s-20);
+  border-left: 1px solid var(--border-strong);
+  scroll-margin-top: var(--s-48);
+}
+.study-launch:last-child {
+  padding-bottom: 0;
+  border-left-color: transparent;
+}
+.study-launch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6) var(--s-8);
+}
+.study-launch-name {
+  font-weight: 600;
+}
+.study-launch-call {
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
+}
+.study-launch-spend {
+  margin-left: auto;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.study-launch p {
+  margin: 0;
+}
+.study-reason {
+  font-family: var(--serif);
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  overflow-wrap: anywhere;
+}
+.study-reason-none,
+.study-launch-why {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.study-variants {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -248,94 +722,287 @@
   flex-direction: column;
   gap: var(--s-8);
 }
-.study-accuracy-lines li {
+.study-variant {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding-left: var(--s-12);
+  border-left: 1px solid var(--border);
+}
+.study-variant-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-6);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.study-variant-rationale {
+  font-family: var(--serif);
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+.study-variant-note {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
 }
 
-/* Blind review */
-.review {
+/* ------------------------------------------------------------------ Ledger */
+
+.budget-bar {
+  height: 5px;
+  border-radius: var(--r-3);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.budget-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-3);
+  background: var(--accent-fg);
+}
+.study-ledger {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: var(--s-16);
+  align-items: start;
+}
+.study-ledger th {
+  font-weight: 400;
+}
+.study-ledger td {
+  text-align: right;
+}
+.study-ledger-part th {
+  padding-left: var(--s-24);
+  color: var(--fg-muted);
+}
+
+/* ------------------------------------------------------------------ Brief */
+
+.study-brief {
   display: flex;
   flex-direction: column;
   gap: var(--s-16);
 }
-.review-claim .claim-text {
-  font-size: var(--text-16);
-  line-height: var(--lh-16);
-}
-.review-claim .claim-text,
-.review-claim .claim-meta {
-  margin-bottom: var(--s-8);
-}
-.review > .panel .claim-citations {
-  margin: 0;
-  padding: var(--s-12) var(--s-16);
-}
-.review > .panel .claim-none {
-  padding: var(--s-12) var(--s-16);
-}
-.review-answer {
+.study-rules {
   display: flex;
   flex-direction: column;
-  gap: var(--s-12);
+  gap: var(--s-4);
+  margin-bottom: var(--s-16);
 }
-.review-question,
-.review-change {
+.study-rules-label {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-muted);
+}
+.study-rules-text {
   margin: 0;
-}
-.review-question {
-  font-weight: 600;
-}
-.review-reveal {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-8);
-}
-.review-reveal-title {
-  font-size: var(--text-16);
-  line-height: var(--lh-16);
-}
-.review-reveal-table th {
-  width: 1%;
-  white-space: nowrap;
-  font-weight: 500;
-}
-.review-reveal-table td {
+  font-family: var(--mono);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-@media (min-width: 1100px) {
-  .study-claims.has-aside {
-    grid-template-columns: minmax(0, 1fr) var(--w-rail);
+.study-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: var(--w-reading);
+}
+/* the brief's body is spec 15's Markdown: its blocks keep their own spacing; `#` is the author's heading in
+   the serif (20, as the write-up's h4), deeper levels stay Geist at the body's size, as in the write-up */
+.study-text.study-brief-body {
+  white-space: normal;
+}
+.study-brief-body .prose h4 {
+  font-family: var(--serif);
+  font-size: var(--text-20);
+  line-height: var(--lh-20);
+  font-weight: 400;
+  font-synthesis: none;
+  text-wrap: balance;
+}
+.study-brief-body .prose :is(h5, h6) {
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  font-weight: 600;
+  color: var(--fg);
+}
+.study-authored {
+  font-family: var(--serif);
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+}
+
+@media (max-width: 1100px) {
+  /* the aside goes under the claims */
+  .study-claims {
+    flex-direction: column;
+    align-items: stretch;
   }
-  .study-claims-aside {
-    position: sticky;
-    top: var(--s-16);
+  .study-claims-main {
+    flex: none;
+  }
+  .study-aside {
+    flex: none;
+    max-width: none;
   }
 }
 @media (max-width: 720px) {
+  /* the crumbs stay on phones: Review blind and ⋯ sit at their right */
+  .shell-body .study-head .crumbs {
+    display: block;
+  }
+  .study-head-question .page-header-title > h1,
+  .study-head-name .page-header-title > h1 {
+    font-size: var(--text-24);
+    line-height: var(--lh-24);
+  }
+  .study-head-question.study-head-long .page-header-title > h1 {
+    font-size: var(--text-20);
+    line-height: var(--lh-20);
+  }
   .claim-row {
-    padding: var(--s-12);
+    flex-wrap: wrap;
+    padding: var(--s-12) var(--s-16);
   }
-  /* the answers stay at hand while the citations scroll */
-  .review-answer {
-    position: sticky;
-    bottom: 0;
-    padding: var(--s-12) 0;
-    background: var(--bg);
-    border-top: 1px solid var(--border);
+  .claim-row-note {
+    flex-basis: 100%;
+    max-width: none;
+    padding-left: var(--s-32);
+    text-align: left;
   }
-  .claim-answers .claim-answer {
-    flex: 1 1 100%;
+  .claim-card {
+    padding: var(--s-16);
   }
-}
-@media (max-width: 720px) {
-  .study-launch {
-    padding: var(--s-12);
+  .claim-card-cells,
+  .claim-card-cells-two {
+    grid-template-columns: minmax(0, 1fr);
   }
   .study-launch-spend {
     margin-left: 0;
   }
+}
+
+}
+
+
+/* The veil (spec 17 §2.3, components/Veil.tsx): a dashed box in place of what is shown after the member has
+   seen the study, with the lock on the first line of its label. The claim parts of pages/study/ClaimParts.tsx
+   that are new with spec 17: the quote checks of a citation, blind review's compact citation chips and the
+   claim mark of a write-up's claim blocks. */
+@layer pages {
+.study-veil {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s-12);
+  padding: var(--s-16) var(--s-20);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-14);
+  color: var(--fg-2);
+}
+.study-veil-lock {
+  /* centred on the label's first line (20px line, 16px icon) */
+  margin-top: var(--s-2);
+  color: var(--fg-muted);
+}
+.study-veil-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-12);
+  min-width: 0;
+}
+.study-veil-label {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.study-veil-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8) var(--s-16);
+}
+.study-veil-blind {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.study-veil-error {
+  margin: 0;
+}
+.study-veil-note {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-muted);
+}
+
+.claim-quote-missing {
+  margin: 0;
+  color: var(--notice-fg);
+}
+.claim-quote-earlier {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-8);
+  margin: 0;
+  color: var(--fg-muted);
+}
+.claim-citations-all {
+  align-self: flex-start;
+}
+
+.citation-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.citation-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  max-width: 100%;
+  padding: var(--s-2) var(--s-6);
+  border-radius: var(--r-4);
+  background: var(--accent-soft);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  overflow-wrap: anywhere;
+}
+
+.claim-mark-line {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.claim-mark {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-full);
+  background: currentColor;
+}
+.claim-mark-veiled {
+  background: none;
+  border: 1.5px solid var(--fg-muted);
+}
+.claim-mark-fails {
+  color: var(--danger-fg);
+}
+.claim-mark-none {
+  color: var(--notice-fg);
+}
+.claim-mark-holds {
+  color: var(--ok-fg);
 }
 }

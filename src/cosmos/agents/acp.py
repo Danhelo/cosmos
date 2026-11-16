@@ -4,13 +4,17 @@ ACP (https://agentclientprotocol.com) is JSON-RPC 2.0, one message per line on t
 The bridge is the client: `initialize`, then `session/new` in the empty working directory with cosmos's MCP
 server (HTTP, the agent token as its bearer header: the agent process gets it as part of an MCP server's
 config, the model never sees it), then `session/prompt` with the mention. While the agent works it sends
-`session/update` notifications: its message chunks (the answer) and tool calls (relayed as progress).
+`session/update` notifications: its message chunks (the answer) and tool calls (tools that are not cosmos's
+become `tool` steps, their status from `tool_call_update`; against a server without steps, every tool call is
+relayed as progress). The cosmos server's headers name the mention (X-Cosmos-Mention) when the server records
+its tools' calls itself.
 
 The bridge offers no file system and no terminal. A permission request is allowed for reading, searching and
 thinking, and for cosmos's own MCP tools; anything else is refused: editing, deleting, moving, running
 commands, fetching URLs, other MCP servers' tools and kinds it does not know (the transcript the agent reads
 may ask it to do any of these). The agent process does not get the token in its environment: it has it only
-as the cosmos server's header. On a timeout it sends `session/cancel`, then stops the process.
+as the cosmos server's header. On a timeout, or when the mention is stopped, it sends `session/cancel`, then
+stops the process.
 """
 
 from __future__ import annotations
@@ -27,15 +31,19 @@ from collections import deque
 from typing import Any
 
 from cosmos.agents.bridge import (
+    MENTION_HEADER,
     TOKEN_ENV,
     RunFailed,
     Runner,
+    RunStopped,
     RunTimeout,
     Task,
     _duration,
     _stop,
     command_name,
     first_line,
+    program,
+    step_key,
 )
 
 PROTOCOL_VERSION = 1
@@ -50,6 +58,8 @@ GRACE = 5.0
 """Seconds an agent gets to wind down after `session/cancel`."""
 EXIT_WAIT = 2.0
 """Seconds an agent that has answered gets to exit on its own before it is stopped."""
+TOOL_STATUS = {"pending": "running", "in_progress": "running", "completed": "done", "failed": "failed"}
+"""An ACP tool call's status -> its step's."""
 
 
 class _Closed(Exception):
@@ -86,8 +96,8 @@ class Connection:
         for raw in self.proc.stdout:
             try:
                 message = json.loads(raw)
-            except ValueError:
-                continue  # not a protocol line (some agents log to stdout)
+            except (ValueError, RecursionError):
+                continue  # not a protocol line (some agents log to stdout), or nested deeper than Python reads
             if not isinstance(message, dict):
                 continue
             if "method" in message and "id" in message:
@@ -130,7 +140,7 @@ class Connection:
             if left <= 0:
                 raise RunTimeout(method)
             if self.stopping():
-                raise RunFailed("the bridge was stopped")
+                raise RunStopped("the bridge was stopped")
             try:
                 message = self.responses.get(timeout=min(left, 0.5))
             except queue.Empty:
@@ -166,15 +176,15 @@ class AcpRunner(Runner):
         self.via = command_name(command)[:60] or "ACP agent"
         self.chunks: list[str] = []
         self.task: Task | None = None
+        self.tools: dict[str, tuple[str, str, object]] = {}
+        """Tool call ids -> the key, label and kind of the tool steps sent for them."""
 
     def server(self, task: Task) -> dict[str, Any]:
         """cosmos's MCP server as ACP's `session/new` takes it."""
-        return {
-            "type": "http",
-            "name": "cosmos",
-            "url": task.mcp_url or "",
-            "headers": [{"name": "Authorization", "value": f"Bearer {task.token}"}],
-        }
+        headers = [{"name": "Authorization", "value": f"Bearer {task.token}"}]
+        if task.mention is not None:
+            headers.append({"name": MENTION_HEADER, "value": str(task.mention)})
+        return {"type": "http", "name": "cosmos", "url": task.mcp_url or "", "headers": headers}
 
     def on_request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method != "session/request_permission":
@@ -204,7 +214,27 @@ class AcpRunner(Runner):
                 self.chunks.append(str(content.get("text", "")))
         elif kind == "tool_call" and self.task is not None:
             title = str(update.get("title") or "a tool")
-            self.task.progress(f"Calling {title.removeprefix('mcp__cosmos__')}")
+            if self.task.step is None:
+                self.task.progress(f"Calling {title.removeprefix('mcp__cosmos__')}")
+            elif not cosmos_tool(update, self.task.tools):  # cosmos records its own tools' calls
+                call = str(update.get("toolCallId") or len(self.tools) + 1)
+                self.tools[call] = (step_key("tool", call), title, update.get("kind"))
+                self._step(call, update.get("status"))
+        elif kind == "tool_call_update" and str(update.get("toolCallId")) in self.tools:
+            call = str(update.get("toolCallId"))
+            key, title, tool_kind = self.tools[call]
+            if isinstance(update.get("title"), str) and update["title"].strip():
+                title = update["title"]
+            self.tools[call] = (key, title, update.get("kind") or tool_kind)
+            self._step(call, update.get("status"))
+
+    def _step(self, call: str, status: object) -> None:
+        if self.task is None or self.task.step is None:
+            return
+        key, title, kind = self.tools[call]
+        label = program(title) if kind == "execute" else title  # a command line's arguments are input
+        state = TOOL_STATUS.get(status, "running") if isinstance(status, str) else "running"
+        self.task.step({"key": key, "kind": "tool", "label": label, "status": state})
 
     def run(self, task: Task) -> str:
         self.task = task
@@ -258,11 +288,13 @@ class AcpRunner(Runner):
                 {"sessionId": session_id, "prompt": [{"type": "text", "text": task.prompt}]},
                 deadline,
             )
-        except RunTimeout:
+        except (RunTimeout, RunStopped) as exc:
             if session_id is not None:
                 conn.notify("session/cancel", {"sessionId": session_id})
                 time.sleep(min(GRACE, 0.5))
             _stop(proc)
+            if isinstance(exc, RunStopped):
+                raise
             raise RunTimeout(f"no answer within {_duration(task.timeout)} (--timeout)") from None
         except RunFailed as exc:
             _stop(proc)

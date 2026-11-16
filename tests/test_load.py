@@ -8,7 +8,14 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from cosmos.ingest.load import clean_json, is_off_seat, load_run, resolve_seat, scenario_seats
+from cosmos.ingest.load import (
+    MAX_SUMMARY_FINDINGS,
+    clean_json,
+    is_off_seat,
+    load_run,
+    resolve_seat,
+    scenario_seats,
+)
 from cosmos.ingest.parse import ParsedRun, match_results, parse_run_dir
 from cosmos.models import AuditorTurn, Branch, Intervention, Message, Run, Sample
 
@@ -201,6 +208,17 @@ def test_duplicate_samples_keep_the_last_and_warn(db: Session, rollback: ParsedR
     db.commit()
     assert result.samples == 3
     assert any("duplicate sample" in w for w in result.warnings)
+
+
+def test_findings_are_capped_with_a_warning(db: Session):
+    run = new_run(db)
+    findings = [{"title": f"t{i}", "body": ""} for i in range(MAX_SUMMARY_FINDINGS + 1)]
+    result = load_run(db, run, ParsedRun(samples=[], results_rows=[], findings=findings, warnings=[]))
+    db.commit()
+    assert len(run.summary["findings"]) == MAX_SUMMARY_FINDINGS
+    assert run.summary["findings"][-1]["title"] == f"t{MAX_SUMMARY_FINDINGS - 1}"
+    note = f"{MAX_SUMMARY_FINDINGS + 1} findings; the first {MAX_SUMMARY_FINDINGS} are kept"
+    assert note in result.warnings and note in run.summary["warnings"]
 
 
 def test_clean_json():

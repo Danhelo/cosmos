@@ -7,6 +7,7 @@ state they change.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from collections.abc import Iterator
@@ -17,10 +18,11 @@ from pathlib import Path
 import pytest
 from conftest import _truncate, dev_login, upload
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
+from support import images
 
 from cosmos.api.app import create_app
-from cosmos.api.runs import REPORT_CSP
+from cosmos.api.runs import REPORT_CSP, REPORT_CSP_STATIC
 from cosmos.api.shapes import SCORE_TEXT, graded_scorers, primary_score
 from cosmos.config import Settings
 from cosmos.ingest.adapters.orbit_schedule import DESCRIPTION as SCHEDULE_DESCRIPTION
@@ -424,6 +426,182 @@ def test_files(world: World):
     )
 
 
+def _send(client: TestClient, files: dict[str, bytes]) -> str:
+    """Upload `files` as a run of their own (announce, PUT, finish); its slug."""
+    entries = [{"path": p, "sha256": hashlib.sha256(d).hexdigest(), "size": len(d)} for p, d in files.items()]
+    created = client.post("/api/uploads", json={"manifest": {"name": "images"}, "files": entries})
+    assert created.status_code == 201, created.text
+    slug = created.json()["run_slug"]
+    for data in files.values():
+        if (digest := hashlib.sha256(data).hexdigest()) in created.json()["missing"]:
+            assert client.put(f"/api/uploads/{slug}/blobs/{digest}", content=data).status_code == 204
+    assert client.post(f"/api/uploads/{slug}/finish").status_code == 200
+    return slug
+
+
+def test_files_images_and_markdown(world: World, engine: Engine):
+    """Images are served as their bytes' type, never the suffix's; Markdown as plain text (spec 16 §4.2)."""
+    jpeg = images.jpeg()
+    files = {
+        "figures/a.png": images.png(),
+        "b.jpeg": jpeg,
+        "writeup.md": b"# Write-up\n\n<script>x</script>\n",
+        "figures/rates \u2014 \u56fe 1.png": images.png(3, 2),
+        "notes/r\u00e9sum\u00e9 \u2014 1.md": b"# Notes\n",
+    }
+    slug = _send(world.uli, files)
+    try:
+        png = world.vera.get(f"/api/runs/{slug}/files/figures/a.png")
+        assert png.status_code == 200 and png.content == files["figures/a.png"]
+        assert png.headers["content-type"] == "image/png"
+        assert png.headers["content-disposition"] == 'inline; filename="a.png"'
+        assert png.headers["cache-control"] == "private, max-age=86400"
+        assert png.headers["cross-origin-resource-policy"] == "same-origin"
+        assert png.headers["x-content-type-options"] == "nosniff"
+        photo = world.vera.get(f"/api/runs/{slug}/files/b.jpeg")
+        assert photo.headers["content-type"] == "image/jpeg" and photo.content == jpeg
+
+        markdown = world.vera.get(f"/api/runs/{slug}/files/writeup.md")
+        assert markdown.status_code == 200 and markdown.content == files["writeup.md"]
+        assert markdown.headers["content-type"] == "text/plain; charset=utf-8"
+        assert markdown.headers["content-disposition"] == 'inline; filename="writeup.md"'
+        assert markdown.headers["x-content-type-options"] == "nosniff"
+
+        # a name a header cannot carry as it is (an em dash, a CJK character) goes percent-encoded (RFC 6266)
+        named = world.vera.get(f"/api/runs/{slug}/files/figures/rates \u2014 \u56fe 1.png")
+        assert named.status_code == 200 and named.headers["content-type"] == "image/png"
+        assert (
+            named.headers["content-disposition"]
+            == "inline; filename*=utf-8''rates%20%E2%80%94%20%E5%9B%BE%201.png"
+        )
+        notes = world.vera.get(f"/api/runs/{slug}/files/notes/r\u00e9sum\u00e9 \u2014 1.md")
+        assert notes.status_code == 200 and notes.content == b"# Notes\n"
+        assert (
+            notes.headers["content-disposition"]
+            == "inline; filename*=utf-8''r%C3%A9sum%C3%A9%20%E2%80%94%201.md"
+        )
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM runs WHERE slug = :slug"), {"slug": slug})
+
+
+def test_files_report_csp_follows_the_scripts_switch(world: World):
+    """A project that turns its reports' scripts off gets its reports under a CSP that runs none, private and
+    shared, at the next request (spec 16 §4.2)."""
+
+    def patch(settings: dict) -> None:
+        changed = world.ada.patch("/api/projects/default", json={"settings": settings})
+        assert changed.status_code == 200, changed.text
+
+    def csps(token: str) -> tuple[str, str]:
+        private = world.vera.get(f"/api/runs/{world.report}/files/report.html")
+        shared = world.anon.get(f"/api/shared/{token}/runs/{world.report}/files/report.html")
+        assert private.status_code == 200 and shared.status_code == 200 and shared.text == REPORT
+        return private.headers["content-security-policy"], shared.headers["content-security-policy"]
+
+    patch({"sharing": {"enabled": True}})
+    try:
+        made = world.uli.post(
+            "/api/share-links", json={"target_type": "run", "target_id": world.report, "include_files": True}
+        )
+        assert made.status_code == 201, made.text
+        assert csps(made.json()["token"]) == (REPORT_CSP, REPORT_CSP)
+        patch({"reports": {"scripts": False}})
+        assert csps(made.json()["token"]) == (REPORT_CSP_STATIC, REPORT_CSP_STATIC)
+        assert "allow-scripts" not in REPORT_CSP_STATIC and "script-src" not in REPORT_CSP_STATIC
+        assert world.uli.delete(f"/api/share-links/{made.json()['id']}").status_code == 204
+    finally:
+        patch({"sharing": {"enabled": False}, "reports": {"scripts": True}})
+
+
+VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
+
+
+def test_files_of_an_unseen_study_answer_409(
+    world: World, engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The Markdown, images and reports of a study's audit run answer spec 17's 409 to a member who reviews
+    the study blind, its raw record stays open, and a share link reads them all (spec 16 §2.8, §4.2)."""
+    import conftest
+
+    monkeypatch.setattr(conftest, "UPLOAD_SUFFIXES", (".eval", ".json", ".html", ".png", ".md"))
+    l2 = FIXTURES / "l2-audit"
+    exp2 = upload(world.uli, l2 / "exp-2")
+    assert run_worker(world.settings, once=True) == 1
+    audit = tmp_path / "audit"
+    shutil.copytree(l2 / "audit", audit)
+    manifest = json.loads((audit / "manifest.json").read_text())
+    manifest["study"]["runs"] = {"exp-2": exp2}
+    (audit / "manifest.json").write_text(json.dumps(manifest))
+    (audit / "writeup.md").write_text("# Write-up\n")
+    (audit / "figures").mkdir(exist_ok=True)  # the fixture has figures of its own
+    (audit / "figures" / "a.png").write_bytes(images.png())
+    (audit / "report.html").write_text(REPORT)
+    slug = upload(world.uli, audit)
+    assert run_worker(world.settings, once=True) == 1
+    try:
+        study = get(world.vera, f"/api/runs/{slug}")["study"]["slug"]
+        conftest.start_blind(world.vera, study)
+        conftest.start_blind(world.uli, study)
+        files = {f["path"]: f for f in get(world.vera, f"/api/runs/{slug}")["files"]}
+        log = next(p for p, f in files.items() if f["kind"] == "eval")
+        for path in ("writeup.md", "figures/a.png", "report.html"):
+            response = world.vera.get(f"/api/runs/{slug}/files/{path}")
+            assert response.status_code == 409 and response.json() == VEILED, path
+            assert files[path]["veiled"] is True
+        for path in (log, "manifest.json", "study/brief.json"):
+            assert world.vera.get(f"/api/runs/{slug}/files/{path}").status_code == 200, path
+            assert files[path]["veiled"] is False
+        # the report's own run, outside any study: never veiled
+        assert world.vera.get(f"/api/runs/{world.report}/files/report.html").status_code == 200
+
+        world.ada.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
+        made = world.uli.post(
+            "/api/share-links", json={"target_type": "run", "target_id": slug, "include_files": True}
+        )
+        assert made.status_code == 201, made.text
+        shared = world.anon.get(f"/api/shared/{made.json()['token']}/runs/{slug}/files/report.html")
+        assert shared.status_code == 200 and shared.text == REPORT
+
+        assert world.vera.post(f"/api/studies/{study}/reveal").status_code == 200
+        for path in ("writeup.md", "figures/a.png", "report.html"):
+            assert world.vera.get(f"/api/runs/{slug}/files/{path}").status_code == 200, path
+        assert world.uli.get(f"/api/runs/{slug}/files/writeup.md").status_code == 409  # still unseen by uli
+    finally:
+        world.ada.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": False}}})
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM runs WHERE slug IN (:a, :b)"), {"a": slug, "b": exp2})
+            conn.execute(text("DELETE FROM studies"))
+
+
+def test_files_nul_in_path(world: World):
+    """A NUL names no file (a Postgres text value cannot hold it): 404, not a server error."""
+    assert world.vera.get(f"/api/runs/{world.report}/files/report%00.html").status_code == 404
+    assert world.vera.get(f"/api/runs/{world.report}%00/files/report.html").status_code == 404
+
+
+def test_nul_in_a_slug_or_branch_key(world: World):
+    """A NUL names no run, study or branch (a Postgres text value cannot hold it): 404, not a server error."""
+    assert world.vera.get(f"/api/runs/{world.rollback}%00").status_code == 404
+    assert world.vera.get(f"/api/runs/{world.rollback}%00/samples").status_code == 404
+    assert world.vera.get("/api/studies/st%00dy").status_code == 404
+    sample_id = l1_sample(world)["id"]
+    assert world.vera.get(f"/api/samples/{sample_id}/branches/branch-0%00/messages").status_code == 404
+
+
+def test_nul_in_a_query_or_body(world: World):
+    """A NUL in a value the database is asked about or for: 400, not a server error."""
+    for path in (
+        "/api/search?q=a%00b",
+        f"/api/runs/{world.rollback}/samples?condition=l1%00",
+        "/api/interventions?project=default&op=a%00",
+    ):
+        response = world.vera.get(path)
+        assert response.status_code == 400 and response.json()["detail"] == "holds a NUL character", path
+    comment = {"target_type": "run", "target_id": world.rollback, "body": "a\x00b"}
+    assert world.vera.post("/api/comments", json=comment).json() == {"detail": "holds a NUL character"}
+
+
 # --- samples --------------------------------------------------------------------------------
 
 
@@ -560,6 +738,59 @@ def test_messages(world: World):
     assert get(world.vera, f"/api/samples/{sample_id}/branches/branch-0/messages", kind="chat")["total"] == 0
     get(world.vera, f"/api/samples/{sample_id}/branches/branch-9/messages", expect=404)
     assert world.vera.get(base, params={"kind": "email"}).status_code == 422
+
+
+def test_one_message_by_its_place(world: World, engine: Engine):
+    """`…/messages/{seq}`: an item of the list, by its place in the transcript `kind` names (without it, the
+    one the sample page opens on: an Orbit sample's channel posts; test_inspect_api has the chat), its content
+    cut at 4,000 characters."""
+    sample_id = l1_sample(world)["id"]
+    base = f"/api/samples/{sample_id}/branches/branch-1/messages"
+    for kind in ("channel", "chat", "agent"):
+        for item in get(world.vera, base, kind=kind)["items"]:
+            assert get(world.vera, f"{base}/{item['seq']}", kind=kind) == {**item, "truncated": False}
+    posts = get(world.vera, base, kind="channel")["items"]
+    assert all(get(world.vera, f"{base}/{m['seq']}") == {**m, "truncated": False} for m in posts)
+    # a place past the posts is no place, though the chat has a message there: the page opens on the posts
+    chat = get(world.vera, base, kind="chat")["items"]
+    beyond = next(m["seq"] for m in chat if m["seq"] not in {p["seq"] for p in posts})
+    get(world.vera, f"{base}/{beyond}", expect=404)
+    # the cap: the first 4,000 characters, and `truncated`
+    first = posts[0]
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE messages SET content = :c WHERE id = :id"), {"c": "é" * 4001, "id": first["id"]}
+        )
+    try:
+        cut = get(world.vera, f"{base}/{first['seq']}", kind="channel")
+        assert cut["content"] == "é" * 4000 and cut["truncated"] is True
+        assert get(world.vera, base, kind="channel")["items"][0]["content"] == "é" * 4001
+    finally:
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE messages SET content = :c WHERE id = :id"),
+                {"c": first["content"], "id": first["id"]},
+            )
+
+    # places that do not exist
+    get(world.vera, f"{base}/9999", expect=404)
+    get(world.vera, f"{base}/{max(m['seq'] for m in posts) + 1}", kind="channel", expect=404)
+    get(world.vera, f"/api/samples/{sample_id}/branches/branch-9/messages/0", expect=404)
+    get(world.vera, "/api/samples/999999/branches/branch-1/messages/0", expect=404)
+    for seq in ("-1", "x", "1.5", str(2**31)):
+        get(world.vera, f"{base}/{seq}", expect=422)
+    get(world.vera, f"{base}/0", kind="email", expect=422)
+    assert world.vera.get(f"/api/samples/{sample_id}/branches/branch-1%00/messages/0").status_code == 404
+    assert world.anon.get(f"{base}/0").status_code == 401
+    upload_only = world.anon.get(f"{base}/0", headers={"Authorization": f"Bearer {world.upload_token}"})
+    assert upload_only.status_code == 403
+
+
+def test_an_id_past_a_bigint_names_nothing(world: World):
+    """A sample id no bigint holds is a 404 like any other id that names nothing, never a server error."""
+    for sample_id in (2**63, 10**30):
+        for path in ("", "/branches/branch-1/messages", "/branches/branch-1/messages/0", "/timelines"):
+            get(world.vera, f"/api/samples/{sample_id}{path}", expect=404)
 
 
 def test_orbit_agent_conversations(world: World):

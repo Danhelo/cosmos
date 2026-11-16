@@ -288,6 +288,26 @@ def test_a_file_name_that_matches_is_not_printed(stored, settings: Settings, db)
     no_secret_in(*report.lines())
 
 
+def test_a_path_that_matches_is_found_though_its_file_is_clean(stored, settings: Settings, db):
+    """A run stored before uploads scanned paths keeps a path that holds a secret, which every file list
+    shows: the rescan names the run for it, never the path, and quarantines it when asked."""
+    _, clean = stored
+    run_id = db.scalar(select(Run.id).where(Run.slug == clean))
+    path = min(p.name for p in INSPECT.glob("*.eval"))
+    db.execute(
+        update(RunFile)
+        .where(RunFile.run_id == run_id, RunFile.path == path)
+        .values(path=f"logs/{OR_KEY}.eval")
+    )
+    db.commit()
+    result = rescan(settings, run=clean, quarantine=True)
+    [report] = result.reports
+    assert report.files == {FILE_NAME: [Hit(label) for label in sorted(scan.labels_in(OR_KEY))]}
+    assert report.quarantined and db.scalar(select(Run.deleted_at).where(Run.slug == clean)) is not None
+    no_secret_in(*report.lines())
+    assert all(blob.scanned_at is not None for blob in db.scalars(select(Blob)))  # the blobs were clean
+
+
 class RangedS3(FakeS3):
     """FakeS3 that fails a GET of a whole object, and keeps the size of each range asked for."""
 

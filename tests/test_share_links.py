@@ -632,6 +632,76 @@ def test_branch_link_reaches_one_branch(world: World):
     missing(shared(world, token, f"/samples/{world.sibling}"))
 
 
+def test_one_message_by_its_place_through_a_link(world: World):
+    """`…/messages/{seq}` answers through a link exactly where the messages list does, and as the member
+    route gives it."""
+    branch = world.share(target_type="branch", target_id=f"{world.sample}:branch-1")["token"]
+    run = world.share(target_type="run", target_id=world.run)["token"]
+    items = ok(shared(world, branch, f"/samples/{world.sample}/branches/branch-1/messages"))["items"]
+    for m in items[:3]:
+        one = ok(
+            shared(
+                world,
+                branch,
+                f"/samples/{world.sample}/branches/branch-1/messages/{m['seq']}",
+                kind=m["kind"],
+            )
+        )
+        assert one == {**m, "truncated": False}
+        member = world.anna.get(
+            f"/api/samples/{world.sample}/branches/branch-1/messages/{m['seq']}", params={"kind": m["kind"]}
+        )
+        assert member.json() == one
+    missing(shared(world, branch, f"/samples/{world.sample}/branches/branch-1/messages/9999"))
+    # outside the link: the other branch, a sibling, another run, another project
+    missing(shared(world, branch, f"/samples/{world.sample}/branches/branch-0/messages/0"))
+    for token in (branch, run):
+        for sample in (world.sibling, world.other_sample, world.beta_sample):
+            missing(shared(world, token, f"/samples/{sample}/branches/branch-1/messages/0"))
+    ok(shared(world, run, f"/samples/{world.sibling}/branches/branch-0/messages/0"))
+    # the token is no login on the member route
+    bearer = {"Authorization": f"Bearer {branch}"}
+    path = f"/api/samples/{world.sample}/branches/branch-1/messages/0"
+    assert world.anon.get(path, headers=bearer).status_code == 401
+
+
+def test_one_message_through_a_link_is_never_more_than_the_list(world: World):
+    """Every kind of link, each branch, each transcript: `…/messages/{seq}` answers 200 only for a place the
+    link's own messages list gives, with that item, and a link that no longer opens gives none."""
+    sample = world.sample
+    links = {
+        "branch-0": world.share(target_type="branch", target_id=f"{sample}:branch-0"),
+        "branch-1": world.share(target_type="branch", target_id=f"{sample}:branch-1"),
+        "range": world.share(target_type="range", target_id=f"{sample}:branch-1:3-6"),
+        "sample": world.share(target_type="sample", target_id=str(sample)),
+    }
+    answered = 0
+    for name, link in links.items():
+        for key in ("branch-0", "branch-1"):
+            base = f"/samples/{sample}/branches/{key}/messages"
+            for kind in ("chat", "channel", "agent"):
+                listed = shared(world, link["token"], base, kind=kind)
+                items = {m["seq"]: m for m in listed.json()["items"]} if listed.status_code == 200 else {}
+                assert listed.status_code == (404 if name.startswith("branch") and name != key else 200)
+                for seq in range(max(items, default=0) + 3):
+                    one = shared(world, link["token"], f"{base}/{seq}", kind=kind)
+                    if seq in items:
+                        assert ok(one) == {**items[seq], "truncated": False}, (name, key, kind, seq)
+                        answered += 1
+                    else:
+                        missing(one)
+            # without `kind`: a channel post or a chat message of the list, never an agent's own conversation
+            whole = shared(world, link["token"], base)
+            ids = {m["id"] for m in whole.json()["items"]} if whole.status_code == 200 else set()
+            for seq in range(12):
+                one = shared(world, link["token"], f"{base}/{seq}")
+                assert one.status_code == 404 or one.json()["id"] in ids, (name, key, seq)
+    assert answered > 60
+    # revoked: the link is gone for this read as for every other
+    assert world.anna.delete(f"/api/share-links/{links['sample']['id']}").status_code == 204
+    gone(shared(world, links["sample"]["token"], f"/samples/{sample}/branches/branch-1/messages/0"))
+
+
 def test_range_link_shows_the_whole_sample(world: World):
     token = world.share(target_type="range", target_id=f"{world.sample}:branch-1:3-6")["token"]
     info = ok(shared(world, token))

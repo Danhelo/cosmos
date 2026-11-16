@@ -2,14 +2,17 @@
 
 The server scans a blob once, when it arrives (`blobs.scanned_at`), and parses its text into the derived tables,
 so a run stored before a pattern was added or fixed keeps whatever the scan of its day missed. `rescan` reads
-the chosen runs' blobs again as the upload scan does (`.eval` members decompressed), streamed from the store in
-chunks (`BlobStore.open`: ranged reads on S3, nothing downloaded whole), then each run's manifest and the parsed
-text of its samples, and reports per run and file the patterns that hit, never the matched text.
+the chosen runs' blobs again as the upload scan does (`.eval` members decompressed, an image's compressed
+metadata text too), streamed from the store in chunks (`BlobStore.open`: ranged reads on S3, nothing downloaded
+whole), then each run's manifest, the paths of its files (a run stored before uploads scanned them) and the
+parsed text of its samples, and reports per run and file the patterns that hit, never the matched text.
 
 A blob that hits loses its `scanned_at`, so the server scans it again, and refuses it, before it serves the file,
-reuses it for another upload or parses it. With `quarantine`, each run with a hit is soft-deleted as a project
-admin's delete does (`DELETE /api/runs/{slug}`): hidden from every page, search, share link and MCP tool, its
-share links revoked. A project admin restores it (`POST /api/runs/{slug}/restore`) once its owner has decided;
+reuses it for another upload or parses it; what the report views computed from it (`report_docs`: a Markdown
+file's blocks) is dropped with it, and the heading and excerpt block threads keep of it are blanked, so no part
+of it is served from there. With `quarantine`, each run with a hit
+is soft-deleted as a project admin's delete does (`DELETE /api/runs/{slug}`): hidden from every page, search,
+share link and MCP tool, its share links revoked. A project admin restores it (`POST /api/runs/{slug}/restore`) once its owner has decided;
 otherwise `cosmos compact` purges it 30 days later. cosmos keeps no audit trail of runs, so the command's output
 is the record of why a run was quarantined.
 
@@ -24,14 +27,26 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, exists, func, select, update
+from sqlalchemy import ColumnElement, Select, delete, exists, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.db import make_engine, make_sessionmaker
 from cosmos.github_app.checks import queue_check
-from cosmos.models import AuditorTurn, Blob, Branch, Intervention, Message, Project, Run, RunFile, Sample
+from cosmos.models import (
+    AuditorTurn,
+    Blob,
+    Branch,
+    Intervention,
+    Message,
+    Project,
+    ReportDoc,
+    Run,
+    RunFile,
+    Sample,
+)
+from cosmos.reports.threads import blank_anchors
 from cosmos.scan import Hit, labels_in, scan_all
 from cosmos.sharing import revoke_run_links
 from cosmos.storage import BlobStore, make_blob_store
@@ -231,6 +246,12 @@ class _Rescan:
                     .values(scanned_at=None)
                     .execution_options(synchronize_session=False)
                 )
+                blank_anchors(db, hits)
+                db.execute(
+                    delete(ReportDoc)
+                    .where(ReportDoc.source_sha256.in_(hits))
+                    .execution_options(synchronize_session=False)
+                )
             files = db.execute(
                 select(RunFile.path, RunFile.sha256, *RUN)
                 .join(Run, Run.id == RunFile.run_id)
@@ -248,7 +269,8 @@ class _Rescan:
         self._quarantine()
 
     def texts(self) -> None:
-        """Scan each chosen run's manifest and the parsed text of its samples, a run at a time."""
+        """Scan each chosen run's manifest, its files' paths and the parsed text of its samples, a run at a
+        time."""
         done, last = 0, 0
         while True:
             with self.sessions() as db:
@@ -268,6 +290,11 @@ class _Rescan:
                 if named := labels_in(json.dumps(manifest or {}, ensure_ascii=False)):
                     found["manifest"] = named
                 with self.sessions() as db:
+                    in_paths: set[str] = set()
+                    for path in db.scalars(select(RunFile.path).where(RunFile.run_id == run_id)):
+                        in_paths |= labels_in(path)
+                    if in_paths:
+                        self._report(*run).add(FILE_NAME, [Hit(label) for label in sorted(in_paths)])
                     for log, texts in parsed_text(db, run_id):
                         self.result.rows += 1
                         for text in texts:

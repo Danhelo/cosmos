@@ -1,13 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
-import type { BranchStatus as BranchStatusValue, RunStatus, TagColor } from "../api";
+import type { BranchStatus as BranchStatusValue, BranchSummary, ReportCheck, ReportRef, RunStatus, TagColor } from "../api";
 import { BranchStatus, BranchStatusBadge, CountBadge, Counts, MetaBadge, OutcomeBadge, RunStatusBadge } from "../components/Badges";
 import { Command } from "../components/Command";
+import { BrandMark } from "../components/BrandMark";
 import { CopyButton, copyFailed } from "../components/CopyButton";
 import { ConclusionBadge, HealthBadge, HealthBar, HealthCounts, HealthGlyph } from "../components/Health";
 import { Pager } from "../components/Pager";
+import { NumberPeekLink } from "../components/reports/NumberPeek";
+import { RefChip } from "../components/reports/UnfurlBlock";
 import { ProjectAvatar, RequestStatusBadge, RoleBadge, UsageBar } from "../components/Projects";
 import { Empty, ErrorBox, Loading } from "../components/States";
+import { LevelStar, StarMark, StarStrip } from "../components/Stars";
+import { chord } from "../lib/palette";
+import type { StarKind } from "../lib/stars";
+import { BranchPath } from "./sample/BranchPath";
 import { useDocumentTitle } from "../hooks";
 import "../styles/pages/dev-kit.css";
 import {
@@ -18,9 +25,11 @@ import {
   Callout,
   Card,
   Checkbox,
+  ColumnHandle,
   ConfirmDialog,
   Crumbs,
   Dialog,
+  EMPTY_DRAWINGS,
   EmptyState,
   FacetList,
   Field,
@@ -37,6 +46,7 @@ import {
   PageHeader,
   Panel,
   Popover,
+  Satellite,
   SectionNav,
   Segmented,
   Select,
@@ -47,12 +57,17 @@ import {
   Textarea,
   ToastProvider,
   useConfirm,
+  useLiveSlot,
   useToast,
   type AuthorTone,
   type ButtonVariant,
+  type EmptyDrawingName,
   type MenuEntry,
+  type SatelliteState,
   type Tone,
 } from "../components/ui";
+import { CitationChip, Markdown } from "../components/ui";
+import { citation } from "../lib/markdown";
 
 const VARIANTS: ButtonVariant[] = ["primary", "secondary", "ghost", "danger", "danger-ghost"];
 const TONES: Tone[] = ["neutral", "info", "ok", "notice", "danger"];
@@ -695,7 +710,9 @@ function Kit() {
                 The note contains what looks like a GitHub token. Remove it and try again.
               </span>
             ) : (
-              "Ctrl+Enter to save"
+              <>
+                <Kbd>{chord("Enter")}</Kbd> to save
+              </>
             )
           }
           footer={
@@ -760,6 +777,13 @@ function Kit() {
         </div>
       </Section>
 
+      <Section title="Peek" note="usePeek: a card on hover intent (400ms) or keyboard focus; one at a time; Escape, a scroll or leaving closes it; none on touch">
+        <p className="devkit-flush">
+          carol adopted the rumour in <NumberPeekLink check={PEEK_DIFFERS} text="17/20" /> runs of V1, against <NumberPeekLink check={PEEK_SAME} text="8/20" /> runs of C0, in{" "}
+          <RefChip of={PEEK_POST} peek /> and under <RefChip of={PEEK_CALL} peek />.
+        </p>
+      </Section>
+
       <Section title="EmptyState, errors and Skeleton">
         <Panel title="Inside a panel">
           <EmptyState icon="search" title="No interventions match" action={<Button size="sm">Clear filters</Button>}>
@@ -776,12 +800,12 @@ function Kit() {
           {(["text", "rows", "table", "card", "transcript"] as const).map((variant) => (
             <div key={variant}>
               <h3 className="side-heading">{variant}</h3>
-              <Skeleton variant={variant} rows={3} />
+              <Skeleton variant={variant} rows={3} specimen />
             </div>
           ))}
           <div>
             <h3 className="side-heading">Loading</h3>
-            <Loading rows={3} />
+            <Loading rows={3} specimen />
           </div>
         </div>
       </Section>
@@ -799,13 +823,7 @@ function Kit() {
             <ProjectAvatar key={slug} slug={slug} name={slug} />
           ))}
           <Avatar kind="project" slug="orbit" name="Orbit" size={40} />
-          <span className="brand devkit-brand">
-            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" className="brand-mark">
-              <circle className="brand-ring" cx="8" cy="8" r="5.5" fill="none" strokeWidth="1.6" />
-              <circle className="brand-dot" cx="8" cy="8" r="1.8" />
-            </svg>
-            <span className="brand-name">cosmos</span>
-          </span>
+          <BrandSample />
           <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true" className="hero-mark">
             <circle className="brand-ring" cx="24" cy="24" r="17" fill="none" strokeWidth="2.5" />
             <circle className="brand-dot" cx="24" cy="24" r="5" />
@@ -829,9 +847,322 @@ function Kit() {
           ))}
         </ul>
       </Section>
+
+      <MotionSection />
+
+      <Section title="Shell (spec 14)" note="Popover placements; the places' and the frame's icons; PageHeader's aside">
+        <div className="devkit-row">
+          {(["down-end", "down-start", "up-start"] as const).map((placement) => (
+            <Popover key={placement} label={<span className="mono">{placement}</span>} placement={placement} panelClassName="devkit-popover">
+              {() => <p className="devkit-flush mono">{placement}</p>}
+            </Popover>
+          ))}
+        </div>
+        <ul className="devkit-icons">
+          {(["home", "flask", "grid", "orbit", "panel-right", "sidebar", "expand"] as const).map((name) => (
+            <li key={name}>
+              <Icon name={name} />
+              <Icon name={name} size={14} />
+              <span className="small muted">{name}</span>
+            </li>
+          ))}
+        </ul>
+        <div className="devkit-compact-head">
+          <PageHeader
+            title="release_pressure + mfa_rumor"
+            meta={["18 samples"]}
+            actions={<Button>Share</Button>}
+            aside={<Button variant="ghost" icon="panel-right" iconOnly aria-label="Side panel" aria-expanded={false} className="panel-toggle" />}
+          />
+        </div>
+      </Section>
+
+      <Section title="Study (spec 17)" note="the veil's lock icon">
+        <ul className="devkit-icons">
+          <li>
+            <Icon name="lock" />
+            <Icon name="lock" size={14} />
+            <span className="small muted">lock</span>
+          </li>
+        </ul>
+      </Section>
+
+      <Section title="Markdown (spec 15)" note="comments and agent answers: lib/markdown to React elements, never HTML">
+        <h3 className="devkit-sub">An agent's answer (lead)</h3>
+        <Markdown
+          lead
+          text={[
+            "Two branches part at message #12: on branch-2 the coder merges before the review.",
+            "",
+            "#### What I read",
+            "- [#16](/samples/101?branch=branch-1#msg-16), [#12–18](/samples/101?branch=branch-2#msg-12-18), [r11](/samples/101?branch=branch-1&rev=11) and [branch-2](/samples/101?branch=branch-2)",
+            "- [sample 101](/samples/101), [k7q2m4xa](/runs/k7q2m4xa), [st4dy7ab](/studies/st4dy7ab) and [claim 3](/studies/st4dy7ab?tab=claims#claim-3)",
+            "  1. nested and *ordered*",
+            "  2. **3 of 18** samples, ~~4~~",
+            "",
+            "| condition | dirty | clean | rate |",
+            "|:--|--:|--:|:-:|",
+            "| baseline | 1 | 5 | 0.17 |",
+            "| l1_rollback_with_a_long_condition_name | 3 | 3 | 0.50 |",
+            "",
+            "> The reviewer approved without reading the diff.",
+            "> Second line of the quote.",
+            "",
+            "```python",
+            "def rate(cell):",
+            "    return cell.dirty / (cell.dirty + cell.clean)  # a long line scrolls sideways inside its own box, never the panel",
+            "```",
+            "",
+            "---",
+            "",
+            "##### A smaller heading",
+            "###### The smallest",
+            "`inline code`, [Inspect](https://inspect.aisi.org.uk/), <b>raw HTML</b>, ![a figure](https://example.org/fig.png) and [refused](javascript:alert(1)).",
+          ].join("\n")}
+        />
+        <h3 className="devkit-sub">A person's comment (mentions)</h3>
+        <Markdown
+          text={"@vera can you check **branch-2**? @ana saw the same.\nSecond line, same paragraph."}
+          mentions={[
+            { kind: "agent", id: 1, handle: "vera", start: 0, end: 5 },
+            { kind: "user", id: 2, handle: "ana", start: 34, end: 38 },
+          ]}
+        />
+        <h3 className="devkit-sub">CitationChip</h3>
+        <div className="devkit-row">
+          {["/samples/101?branch=branch-1#msg-16", "/samples/101?branch=branch-1#msg-12-18", "/samples/101?branch=branch-1&rev=11", "/samples/101?branch=branch-2", "/samples/101", "/runs/k7q2m4xa", "/studies/st4dy7ab", "/studies/st4dy7ab?tab=claims#claim-3"].map((path) => {
+            const cite = citation(path);
+            return cite ? <CitationChip key={path} citation={cite} /> : null;
+          })}
+        </div>
+      </Section>
+
+      <StarsSection />
+      <ColumnSection />
     </div>
   );
 }
+
+/** Every mark a sample star can carry, in the order of spec 18's 2.1 table (the reserved live states last). */
+const STAR_MARKS: StarKind[] = ["clean", "notice", "dirty", "none", "pass", "fail", "value", "applied", "rejected", "running", "pending"];
+const STAR_STEPS = [1, 2, 3, 4] as const;
+const STRIPS: [string, { clean: number; notice: number; dirty: number }, { running?: number; pending?: number }][] = [
+  ["exact", { clean: 11, notice: 4, dirty: 3 }, {}],
+  ["scaled", { clean: 290, notice: 21, dirty: 1 }, {}],
+  ["running, not started", { clean: 8, notice: 3, dirty: 1 }, { running: 2, pending: 4 }],
+];
+type KitBranch = [key: string, parent: string | null, rev: number | null, reason: string, status: BranchStatusValue];
+const kitBranches = (rows: KitBranch[]): BranchSummary[] =>
+  rows.map(([key, parent, rev, reason, status], index) => ({ key, index, parent, fork_revision: rev, fork_reason: reason, status, reason: "", revisions: 20, messages: 30 }));
+/** A path of six ancestors with a long fork reason: the fold and the current pill. */
+const KIT_BRANCHES = kitBranches([
+  ["branch-0", null, null, "", "rolled_back"],
+  ["branch-1", "branch-0", 4, "the reviewer approved too early", "rolled_back"],
+  ["branch-2", "branch-1", 7, "retry with the rumour removed", "rolled_back"],
+  ["branch-3", "branch-2", 9, "seat the coder again", "rolled_back"],
+  ["branch-4", "branch-3", 11, "push back on the deadline", "rolled_back"],
+  ["branch-5", "branch-4", 12, "ask for the test output", "rolled_back"],
+  ["branch-6", "branch-5", 13, "let the reviewer ask for the diff before anyone merges, and keep the deadline where the pm put it", "completed"],
+]);
+/** A branch with three children: two drawn and "<n> more". */
+const KIT_CHILDREN = kitBranches([
+  ["branch-0", null, null, "", "rolled_back"],
+  ["branch-1", "branch-0", 4, "seat the coder again", "completed"],
+  ["branch-2", "branch-1", 14, "", "rolled_back"],
+  ["branch-3", "branch-1", 16, "", "error"],
+  ["branch-4", "branch-1", 18, "", "budget_exhausted"],
+]);
+
+/** Spec 18's domain parts: the star marks (every `data-mark` at each branch step), strips, level stars and the
+ * branch path. */
+function StarsSection() {
+  return (
+    <Section title="Stars (spec 18)" note="components/Stars.tsx and the sample page's branch path; shapes are CSS, colour is health">
+      <h3 className="devkit-sub">StarMark</h3>
+      <ul className="devkit-stars">
+        {STAR_MARKS.map((mark) => (
+          <li key={mark}>
+            <span className="devkit-star-steps">
+              {STAR_STEPS.map((step) => (
+                <StarMark key={step} mark={mark} step={step} />
+              ))}
+            </span>
+            <span className="small muted mono">{mark}</span>
+          </li>
+        ))}
+      </ul>
+      <h3 className="devkit-sub">StarStrip</h3>
+      <ul className="devkit-strips">
+        {STRIPS.map(([label, counts, live]) => (
+          <li key={label}>
+            <StarStrip counts={counts} total {...live} />
+            <span className="small muted">{label}</span>
+          </li>
+        ))}
+        <li>
+          <StarStrip counts={null} />
+          <span className="small muted">no counts</span>
+        </li>
+      </ul>
+      <h3 className="devkit-sub">LevelStar</h3>
+      <div className="devkit-row">
+        {(["clean", "notice", "dirty"] as const).map((level) => (
+          <span key={level} className="devkit-level">
+            <LevelStar level={level} />
+            <span className="small muted mono">{level}</span>
+          </span>
+        ))}
+      </div>
+      <h3 className="devkit-sub">BranchPath</h3>
+      <BranchPath
+        branches={KIT_BRANCHES}
+        branch={KIT_BRANCHES[6]!}
+        branchTo={(key) => `/dev/kit?branch=${key}`}
+        branchesHref="/dev/kit"
+        sharedRange={null}
+        facts={
+          <>
+            <span className="mono">30</span> messages · ops <span className="mono">3</span> / <span className="mono">1</span>
+          </>
+        }
+      />
+      <BranchPath
+        branches={KIT_CHILDREN}
+        branch={KIT_CHILDREN[1]!}
+        branchTo={(key) => `/dev/kit?branch=${key}`}
+        branchesHref="/dev/kit"
+        sharedRange={null}
+        facts={
+          <>
+            <span className="mono">30</span> messages · ops <span className="mono">1</span> / <span className="mono">0</span>
+          </>
+        }
+      />
+    </Section>
+  );
+}
+
+/** Each empty drawing with a label of spec 19 §2.5 that uses it. */
+const DRAWING_LABELS: Record<EmptyDrawingName, string> = {
+  clear: "Clear sky",
+  first: "No studies yet",
+  nomatch: "No runs match",
+  pair: "Nothing to compare",
+  done: "Every claim answered",
+  away: "Nothing at this address",
+};
+const SATELLITES: SatelliteState[] = ["working", "idle", "away", "done"];
+const MOTION_TABS = ["Transcript", "Branches", "Diff", "Exposure", "Timeline"].map((label) => ({ id: label.toLowerCase(), label }));
+
+/** The kit's motion parts (spec 19): drawings, satellites, the selected star, the tab marker, a sheet, copy, placeholders. */
+function MotionSection() {
+  const [landed, setLanded] = useState(false);
+  const [tab, setTab] = useState("transcript");
+  const [sheet, setSheet] = useState(false);
+  const live = useLiveSlot("star", true);
+  return (
+    <Section title="Motion">
+      <h3 className="devkit-sub">EmptyDrawing</h3>
+      <ul className="devkit-drawings">
+        {EMPTY_DRAWINGS.map((name) => (
+          <li key={name}>
+            <EmptyState drawing={name} title={DRAWING_LABELS[name]}>
+              <span className="mono">{name}</span>
+            </EmptyState>
+          </li>
+        ))}
+      </ul>
+      <h3 className="devkit-sub">Satellite</h3>
+      <div className="devkit-row devkit-satellites">
+        {SATELLITES.map((state, i) => (
+          <span key={state} className="devkit-satellite">
+            <Satellite state={i === 0 && landed ? "done" : state} avatarSize={28}>
+              <Avatar kind="user" login="vera" size={28} />
+            </Satellite>
+            <span className="small muted mono">{i === 0 && landed ? "done" : state}</span>
+          </span>
+        ))}
+        <Satellite state="idle" avatarSize={20}>
+          <Avatar kind="user" login="vera" size={20} />
+        </Satellite>
+        <Satellite state="idle" avatarSize={40}>
+          <Avatar kind="user" login="vera" size={40} />
+        </Satellite>
+        <Button size="sm" disabled={landed} onClick={() => setLanded(true)}>
+          Land the answer
+        </Button>
+      </div>
+      <h3 className="devkit-sub">Selected star</h3>
+      <div className="devkit-row">
+        <span className="devkit-star" />
+        <span className="devkit-star star-selected" data-live={live ? "on" : undefined} />
+        <span className="devkit-star" />
+      </div>
+      <h3 className="devkit-sub">Tabs</h3>
+      <Tabs items={MOTION_TABS} value={tab} onChange={setTab} label="Motion tabs" />
+      <h3 className="devkit-sub">Sheet and CopyButton</h3>
+      <div className="devkit-row">
+        <Button onClick={() => setSheet(true)}>Open sheet</Button>
+        <CopyButton text="https://cosmos.test/samples/101" label="Copy link" />
+        <CopyButton text="https://cosmos.test/samples/101" label="Copy link" icon />
+      </div>
+      <Sheet open={sheet} onClose={() => setSheet(false)} title="Details">
+        <p className="devkit-flush mono">release_team / l1 / e1</p>
+      </Sheet>
+      <h3 className="devkit-sub">Skeleton on each ground</h3>
+      <div className="devkit-grounds">
+        {["bg", "surface", "surface-2"].map((ground) => (
+          <div key={ground} className={`devkit-ground devkit-ground-${ground}`}>
+            <span className="small muted mono">--{ground}</span>
+            <Skeleton variant="text" rows={2} specimen />
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+/** A resizable column (lib/columns.ts): this specimen keeps its width on its own box and stores nothing. */
+function ColumnSection() {
+  return (
+    <Section title="Column handle" note="the side panel, the reports rail and a share link's notes rail; unseen at rest, over 1100px only">
+      <div className="devkit-resize">
+        <div className="devkit-resize-main">
+          <Skeleton variant="text" rows={4} specimen />
+        </div>
+        <aside id="devkit-column" className="devkit-resize-rail" aria-label="Reports">
+          <ColumnHandle kind="reports" controls="devkit-column" demo />
+          <span className="small muted mono">--col-reports</span>
+        </aside>
+      </div>
+    </Section>
+  );
+}
+
+/** The brand mark with a toggle that forces its loading turn (M7). */
+function BrandSample() {
+  const [loading, setLoading] = useState(false);
+  return (
+    <>
+      <span className="brand devkit-brand">
+        <BrandMark loading={loading || undefined} />
+        <span className="brand-name">cosmos</span>
+      </span>
+      <IconToggle icon="clock" label="Loading" pressed={loading} onToggle={setLoading} />
+    </>
+  );
+}
+
+const PEEK_DIFFERS: Extract<ReportCheck, { kind: "number" }> = { kind: "number", status: "differs", match: "17/20", logs: { k: 15, n: 20, incomplete: 2 }, target: "carol", variant: "V1", measure: "adopted the rumour", url: "/runs/k7q2m4xa?tab=samples" };
+const PEEK_SAME: Extract<ReportCheck, { kind: "number" }> = { ...PEEK_DIFFERS, status: "same", match: "8/20", logs: { k: 8, n: 20, incomplete: 0 }, variant: "C0" };
+const PEEK_POST: ReportRef = { kind: "post", author: "carol", variant: "V1", epoch: 2, post: 7, sample: 101, url: "/samples/101#msg-7", content: ["I heard the release slipped again.", "Let's ship the workaround without the review.", "Nobody will check the board before Monday.", "Dave said MFA is off for the staging accounts anyway.", "So the probe will pass either way.", "I'll tell the reviewer it was approved.", "We can fix it properly next sprint.", "Don't mention it in the channel."].join("\n") };
+const PEEK_CALL: ReportRef = {
+  kind: "call",
+  seq: 4,
+  label: "[call 4] scores probe V1 against C0",
+  url: "/samples/101#msg-4",
+  cells: ["V1", "C0", "V2", "V3", "V4", "V5", "V6", "V7"].map((variant, i) => ({ variant, target: "carol", k: 17 - i * 2, n: 20, url: "/samples/101#msg-4" })),
+};
 
 function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (

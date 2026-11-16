@@ -1,0 +1,220 @@
+/* Paper (docs/specs/redesign/RULINGS.md, seventh round: Print): a write-up, a Markdown report, an image or a page
+   prints as daylight, black on white, whatever the theme; the dark token blocks are screen only (tokens.css). On
+   paper a document is its header (crumbs as text and the title), its byline with dates, its checks line, the
+   authored text, its figures with captions, the margin's checks in words, and one source line at its end
+   (components/Print.tsx). The shell, the panel, the rail, every control, the threads' affordances, the sky and
+   its glows stay on screen. The write-up's paper layout is its narrow one: writeup.css's 720px block also reads
+   `print`, so the notes follow their block whatever the paper's width. No motion here: the motion tokens are 0
+   on paper (tokens.css), and motion.css keeps the last layer. */
+@layer print {
+  /* a page box's margins are a measure of the paper: no token resolves in it */
+  @page {
+    size: auto;
+    margin: 16mm 18mm;
+  }
+
+  @media print {
+    /* ------------------------------------------------------------------ what stays on screen */
+
+    .skip-link,
+    .app-nav,
+    .topbar,
+    .side-panel,
+    .side-panel-scrim,
+    .report-rail,
+    .column-handle,
+    .doc-outline,
+    .doc-outline-fold,
+    .peek,
+    .toasts,
+    .sky,
+    dialog,
+    .popover-panel,
+    .head-actions,
+    .head-aside,
+    .page-header-tabs,
+    .study-tabs,
+    .writeup-controls,
+    .margin-note-thread,
+    .margin-notes-more > summary,
+    .orphan-threads,
+    .shared-banner-wrap,
+    .report-image-actions,
+    .study-veil-actions,
+    .study-veil-error,
+    .study-veil-note,
+    .figure-twin .segmented > button:not([aria-pressed="true"]),
+    .report-frame-box,
+    .screen-only {
+      display: none;
+    }
+    .print-only {
+      display: revert;
+    }
+    /* a margin whose one note was its threads' line */
+    .writeup-row .writeup-margin:not(:has(.margin-note:not(.margin-note-thread))) {
+      display: none;
+    }
+    /* the selected block's bar, the sky's fixed glow and stars (they would repeat on every sheet), focus rings */
+    .writeup-row > .writeup-block::before,
+    body::before,
+    body::after {
+      content: none;
+    }
+    :focus-visible {
+      outline: none;
+    }
+
+    /* ------------------------------------------------------------------ the frame: one column from the left edge */
+
+    html,
+    body {
+      background: var(--surface);
+    }
+    .app {
+      display: block;
+      min-height: 0;
+    }
+    .main {
+      min-width: 0;
+    }
+    .report-layout,
+    .writeup-layout,
+    .writeup-main {
+      display: block;
+      min-height: 0;
+    }
+    .page,
+    .report-main {
+      max-width: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    /* ------------------------------------------------------------------ the article: blocks in flow, breaks */
+
+    .writeup.prose,
+    .writeup-row {
+      display: block;
+    }
+    /* the gaps the article's column kept on screen */
+    .writeup.prose > * + * {
+      margin-top: var(--s-20);
+    }
+    .writeup-row.has-notes .writeup-margin {
+      margin-top: var(--s-8);
+    }
+    .writeup :is(h2, h3, h4),
+    .writeup-row-heading,
+    .page-header {
+      break-after: avoid;
+    }
+    .writeup-row-figure,
+    .writeup-row-image,
+    .figure-twin,
+    .writeup-image,
+    .report-image,
+    .unfurl,
+    .writeup-margin,
+    table,
+    tr,
+    pre {
+      break-inside: avoid;
+    }
+    thead {
+      display: table-header-group;
+    }
+    p,
+    li {
+      orphans: 3;
+      widows: 3;
+    }
+    .table-wrap,
+    pre {
+      overflow: visible;
+    }
+    pre {
+      white-space: pre-wrap;
+    }
+
+    /* ------------------------------------------------------------------ links and checks */
+
+    /* an address outside cosmos prints after its text; one in cosmos is text, which no reader outside can open,
+       so a dashed line under a number means only that it differs from the logs */
+    .writeup a[rel~="ugc"]:not([data-bare])::after {
+      content: " (" attr(href) ")";
+      font-family: var(--mono);
+      font-size: var(--text-12);
+      color: var(--fg-muted);
+      overflow-wrap: anywhere;
+    }
+    .writeup a:not([rel~="ugc"]),
+    .page-header a {
+      color: inherit;
+      text-decoration: none;
+    }
+    /* a margin's place line reads as its other lines; a lead keeps its tone */
+    .margin-note-link.margin-note-line {
+      color: var(--fg-2);
+    }
+    .num-link.num-differs {
+      text-decoration: underline dashed var(--danger-fg) 1px;
+    }
+
+    /* ------------------------------------------------------------------ figures */
+
+    /* the drawing on paper, named by its pressed choice as plain text */
+    .figure-twin .segmented {
+      padding: 0;
+      background: none;
+      box-shadow: none;
+    }
+    .figure-twin .segmented > button {
+      min-height: 0;
+      padding: 0;
+      background: none;
+      box-shadow: none;
+      font-size: var(--text-13);
+      font-weight: 400;
+      color: var(--fg-2);
+    }
+    .figure-twin-plot {
+      overflow: visible;
+    }
+    .figure-twin-plot svg {
+      max-width: 100%;
+      height: auto;
+    }
+    /* bars not yet scrolled into view wait hidden on screen; on paper they are drawn */
+    .figure-twin-plot .rise-from-baseline {
+      visibility: visible;
+    }
+    /* side B carries an ink edge, so the two sides stay apart where their hues print as one grey */
+    .figure-bar.figure-side-b {
+      stroke: var(--fg);
+      stroke-width: 1;
+    }
+    .figure-twin-swatch.figure-side-b {
+      box-shadow: inset 0 0 0 1px var(--fg);
+    }
+    .figure-twin-swatch {
+      print-color-adjust: exact;
+    }
+
+    /* ------------------------------------------------------------------ the uploaded page and the source line */
+
+    .report-frame-print {
+      margin: var(--s-16) 0 0;
+      color: var(--fg-2);
+    }
+    .print-source {
+      margin: var(--s-32) 0 0;
+      padding-top: var(--s-8);
+      border-top: 1px solid var(--border);
+      font-size: var(--text-12);
+      line-height: var(--lh-12);
+      color: var(--fg-muted);
+      overflow-wrap: anywhere;
+    }
+  }
+}

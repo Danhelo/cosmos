@@ -49,100 +49,9 @@
 .comment-head > .push {
   margin-left: auto;
 }
-.comment-body {
-  margin: var(--s-4) 0 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.comment-form {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--s-6);
-}
-
-/* ------------------------------------------------------------------ transcript comments */
-
-.comment-panel {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-6);
-  padding: var(--s-8) var(--s-12) var(--s-12);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-8);
-  min-width: 0;
-}
-.comment-panel-head {
-  display: flex;
-  align-items: center;
-  gap: var(--s-8);
-}
-.comment-panel .panel-title {
-  margin: 0;
-}
-.thread {
-  border-top: 1px solid var(--border);
-  padding-top: var(--s-8);
-  min-width: 0;
-}
-.thread-head {
-  display: flex;
-  align-items: center;
-  gap: var(--s-6);
-  min-height: 26px;
-  margin-bottom: var(--s-2);
-}
-.thread-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--s-6);
-  min-width: 0;
-  margin: 0;
-  font-size: var(--text-12);
-  font-weight: 600;
-  color: var(--fg-2);
-}
-.thread-title:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-.thread-open .thread-title {
-  color: var(--fg);
-}
-.comment-group {
-  margin: var(--s-6) 0 0;
-  font-size: var(--text-11);
-  font-weight: 600;
-  color: var(--fg-muted);
-}
-.comment-panel .comments {
-  gap: var(--s-8);
-  margin-bottom: var(--s-6);
-}
-.comment-panel .comment-body {
-  font-size: var(--text-13);
-}
-.comment-form-actions {
-  display: flex;
-  gap: var(--s-6);
-}
-.comment-elsewhere {
-  margin: 0;
-  border-top: 1px solid var(--border);
-  padding-top: var(--s-8);
-}
-/* a message card's comment button (dim with the card's other actions until it has comments) */
+/* a message card's thread marker */
 .msg-comments {
   gap: var(--s-4);
-}
-.msg-comments.has-comments {
-  color: var(--accent-fg);
-  font-weight: 600;
-}
-.bubble-icon {
-  flex: none;
 }
 .comment-via {
   display: inline-block;
@@ -165,16 +74,6 @@
 }
 .comment-head .avatar-fallback {
   font-size: var(--text-11);
-}
-.avatar.avatar-agent,
-.avatar-fallback.avatar-agent,
-.comment-head .avatar-agent {
-  border-radius: var(--r-6);
-}
-.avatar-fallback.avatar-agent {
-  background: var(--author-agent-bg);
-  color: var(--author-agent-fg);
-  box-shadow: inset 0 0 0 1px var(--author-agent-edge);
 }
 .avatar-fallback.avatar-system {
   background: var(--author-harness-bg);
@@ -328,5 +227,670 @@
 }
 .agent-status-disabled .status-dot {
   background: var(--st-error);
+}
+
+/* ------------------------------------------------------------------ the Threads tab (spec 15 §2.2 to §2.8) */
+
+.threads-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+  min-width: 0;
+}
+.threads-tab-head {
+  display: flex;
+  justify-content: flex-end;
+}
+/* a text button: "All threads", "Resolved <n>", "Show more", "Stop", "Ask again", "Show all" */
+.thread-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: var(--h-sm);
+  padding: 0 var(--s-4);
+  margin: 0 calc(-1 * var(--s-4));
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: var(--text-12);
+  cursor: pointer;
+}
+.thread-button:hover:not(:disabled) {
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+.thread-button:disabled {
+  cursor: default;
+  color: var(--fg-muted);
+}
+
+/* the list */
+.thread-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-8);
+  min-width: 0;
+}
+.thread-list > * {
+  align-self: stretch;
+}
+.thread-list > .thread-button {
+  align-self: flex-start;
+}
+.thread-rows {
+  list-style: none;
+  margin: 0 calc(-1 * var(--s-12));
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.thread-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  width: 100%;
+  padding: var(--s-8) var(--s-12);
+  border: 0;
+  border-radius: var(--r-10);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.thread-row:hover {
+  background: var(--surface-hover);
+}
+.thread-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+  min-width: 0;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
+}
+.thread-row-anchor {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-row-people {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex: none;
+}
+.thread-row-time {
+  margin-left: auto;
+  flex: none;
+  white-space: nowrap;
+}
+.thread-row-first {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+}
+.thread-row-state {
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
+}
+.thread-row-state.is-live {
+  color: var(--aurora);
+}
+.thread-row-state.is-accent {
+  color: var(--accent-fg);
+}
+.thread-row.is-resolved {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s-6);
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+}
+.thread-row-line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-check {
+  flex: none;
+}
+.thread-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.thread-group-title {
+  margin: 0;
+  font-size: var(--text-12);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.thread-also,
+.thread-none {
+  margin: 0;
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+}
+
+/* one thread */
+.thread-view {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.thread-view-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-width: 0;
+  padding-bottom: var(--s-8);
+}
+.thread-back {
+  flex: none;
+}
+.thread-view-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-14);
+  font-weight: 600;
+}
+.thread-view-title a {
+  color: inherit;
+}
+.thread-view-title a:hover {
+  color: var(--accent-fg);
+}
+.thread-view-state {
+  flex: none;
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+}
+.thread-resolve {
+  flex: none;
+  margin-left: auto;
+}
+/* hairlines between items meet the panel's edges */
+.thread-body {
+  display: flex;
+  flex-direction: column;
+  margin: 0 calc(-1 * var(--s-16));
+}
+.thread-body > * {
+  border-top: 1px solid var(--border);
+  padding: var(--s-12) var(--s-16);
+}
+.thread-body > .thread-earlier {
+  margin: 0;
+  border-radius: 0;
+  justify-content: center;
+}
+.thread-mark {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+  margin: 0;
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+}
+.thread-body > .thread-mark {
+  padding-top: var(--s-8);
+  padding-bottom: var(--s-8);
+}
+.thread-fold {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+  /* runs to the panel's edges and keeps the head's indent, as the thread's body does */
+  width: calc(100% + 2 * var(--s-16));
+  min-height: var(--h-md);
+  margin: 0 calc(-1 * var(--s-16));
+  padding: 0 var(--s-16);
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--text-12);
+  text-align: left;
+  cursor: pointer;
+}
+.thread-fold:hover {
+  background: var(--surface-hover);
+}
+.thread-new-replies {
+  align-self: center;
+  margin: var(--s-8) 0 0;
+}
+.thread-compose {
+  margin: 0 calc(-1 * var(--s-16));
+  padding: var(--s-12) var(--s-16) 0;
+  border-top: 1px solid var(--border);
+}
+.thread-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+/* a turn sits under the comment that mentioned it, in line with its body (avatar 28 and the gap) */
+.thread-item > .agent-turn {
+  margin-left: calc(var(--s-32) + var(--s-4));
+}
+.thread-list.is-readonly .thread-item > .agent-turn {
+  margin-left: 0;
+}
+.thread-views {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+.thread-list.is-readonly .thread-body {
+  margin: 0;
+}
+.thread-list.is-readonly .thread-body > * {
+  padding-left: 0;
+  padding-right: 0;
+}
+.thread-list-title {
+  margin: 0;
+  font-size: var(--text-14);
+  font-weight: 600;
+}
+
+/* a comment in a thread, and in an ask (its questions and the agent's turns are drawn as a thread's) */
+.thread-view .comment,
+.ask-tab .comment {
+  display: flex;
+  gap: var(--s-8);
+  min-width: 0;
+}
+.thread-view .comment-agent,
+.ask-tab .comment-agent {
+  border-left: 0;
+  padding-left: 0;
+}
+.comment-avatar {
+  flex: none;
+}
+.comment-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.thread-view .comment-head,
+.ask-tab .comment-head {
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+}
+.thread-view .comment-author,
+.ask-tab .comment-author {
+  font-size: var(--text-14);
+  font-weight: 600;
+  color: var(--fg);
+}
+.thread-view .comment-via,
+.ask-tab .comment-via {
+  background: none;
+  color: var(--fg-muted);
+  line-height: inherit;
+}
+.comment-more-wrap {
+  margin-left: auto;
+}
+.comment-more {
+  opacity: 0;
+}
+.comment:hover .comment-more,
+.comment:focus-within .comment-more,
+.agent-turn:hover .comment-more,
+.agent-turn:focus-within .comment-more,
+.comment-more[open] {
+  opacity: 1;
+}
+.comment-fold {
+  min-width: 0;
+}
+.comment-fold.is-cut {
+  overflow: hidden;
+}
+.comment-fold.is-cut.lines-24 {
+  max-height: calc(24 * var(--lh-prose-14));
+}
+.comment-fold.is-cut.lines-40 {
+  max-height: calc(40 * var(--lh-prose-14));
+}
+.comment-fold-toggle {
+  align-self: flex-start;
+}
+
+/* an agent's turn */
+.agent-turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  min-width: 0;
+}
+.agent-turn-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: var(--s-8);
+  row-gap: var(--s-2);
+  min-width: 0;
+}
+.agent-turn-who {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  min-width: 0;
+}
+.agent-turn-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-14);
+}
+.badge-agent {
+  font-size: var(--text-12);
+  color: var(--aurora);
+}
+.agent-turn-where {
+  display: inline-flex;
+  gap: var(--s-4);
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.agent-turn-where .comment-meta {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-turn .mention-state {
+  display: block;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-12);
+  color: var(--fg-2);
+}
+.mention-state-note {
+  color: var(--fg-muted);
+}
+.agent-turn-deleted {
+  margin: 0;
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+}
+.agent-turn-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+  min-height: var(--h-sm);
+  font-size: var(--text-12);
+}
+.agent-turn-foot > .thread-button {
+  margin: 0;
+}
+.agent-turn-tokens {
+  margin-left: auto;
+  font-family: var(--mono);
+  color: var(--fg-muted);
+}
+/* an answer's More menu sits after its token count */
+.agent-turn-tokens + .comment-more-wrap {
+  margin-left: 0;
+}
+.agent-turn-error {
+  margin: 0;
+  font-size: var(--text-12);
+  color: var(--danger-fg);
+}
+
+/* the trace */
+.trace {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.trace-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  align-self: flex-start;
+  min-height: var(--h-md);
+  padding: 0 var(--s-4);
+  margin: 0 calc(-1 * var(--s-4));
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: var(--text-12);
+  text-align: left;
+  cursor: pointer;
+}
+.trace-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+.trace-count {
+  margin: 0;
+  font-size: var(--text-12);
+  color: var(--fg-2);
+}
+.trace-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+}
+.trace-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.trace-step {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-8);
+  min-width: 0;
+  font-size: var(--text-12);
+  color: var(--fg-2);
+}
+.trace-mark {
+  flex: none;
+  position: relative;
+  top: -1px;
+  width: 6px;
+  height: 6px;
+  color: var(--fg-muted);
+}
+.trace-mark-running {
+  border-radius: 50%;
+  background: var(--aurora);
+}
+.trace-mark-read {
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.trace-mark-write {
+  border-radius: 50%;
+  background: var(--accent);
+}
+.trace-mark-think {
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.trace-mark-tool {
+  background: currentColor;
+}
+.trace-mark-note {
+  height: 2px;
+  top: -3px;
+  background: currentColor;
+}
+.trace-step-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.trace-failed {
+  color: var(--danger-fg);
+}
+.trace-numbers {
+  flex: none;
+  font-family: var(--mono);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.trace-foot {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+}
+.trace-error {
+  margin: 0;
+  font-size: var(--text-12);
+  color: var(--danger-fg);
+}
+
+/* the composer */
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  min-width: 0;
+}
+.composer-box {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-8);
+  padding: var(--s-8) var(--s-12);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-14);
+  background: var(--surface);
+}
+.composer-box:focus-within {
+  border-color: var(--accent);
+}
+.composer-box textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--h-touch-sm);
+  max-height: 40vh;
+  padding: var(--s-6) 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-14);
+  line-height: var(--lh-prose-14);
+  resize: none;
+  field-sizing: content;
+}
+.composer-box textarea:focus,
+.composer-box textarea:focus-visible {
+  outline: none;
+}
+.composer-send {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--h-touch-sm);
+  height: var(--h-touch-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: var(--accent);
+  color: var(--on-accent);
+  cursor: pointer;
+}
+.composer-send:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+.composer-send:disabled {
+  background: var(--surface-2);
+  color: var(--fg-muted);
+  cursor: default;
+}
+.composer .mention-list {
+  top: calc(100% + var(--s-2));
+}
+.composer .mention-list.is-above {
+  top: auto;
+  bottom: calc(100% + var(--s-2));
+}
+.composer-error {
+  margin: 0;
+}
+.composer-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+}
+.composer-hint {
+  flex: 1;
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+}
+/* a draft keeps the row (and Send) in place after a blur; the hint itself shows only with focus */
+.composer-hint.is-idle {
+  visibility: hidden;
+}
+
+@media (max-width: 720px) {
+  .composer-box textarea {
+    font-size: var(--text-16);
+  }
+  /* the composer sticks to the sheet's bottom, above the safe-area inset, on the sheet's own surface */
+  .thread-compose {
+    position: sticky;
+    bottom: calc(-1 * var(--s-16));
+    margin-bottom: calc(-1 * var(--s-16));
+    padding-bottom: calc(var(--s-12) + env(safe-area-inset-bottom));
+    background: var(--surface-raised);
+  }
+}
+/* touch screens: what shows on hover is always there, at touch size */
+@media (hover: none) {
+  .comment-more {
+    opacity: 1;
+  }
+  .thread-button {
+    min-height: var(--h-touch-sm);
+  }
 }
 }

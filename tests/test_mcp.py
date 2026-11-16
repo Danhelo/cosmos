@@ -19,7 +19,7 @@ import anyio
 import httpx
 import jsonschema
 import pytest
-from conftest import _truncate, dev_login, upload
+from conftest import _truncate, dev_login, start_blind, upload
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mcp import ClientSession, types
@@ -51,7 +51,7 @@ from cosmos.worker import run_worker
 FIXTURES = Path(__file__).parent / "fixtures"
 SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 LONG = 60_000
-WRITE_TOOLS = {"post_comment", "add_highlight", "tag", "untag"}
+WRITE_TOOLS = {"post_comment", "add_highlight", "tag", "untag", "add_page", "update_page"}
 LOGGED_TOOLS = {"compare_cells"}
 """Not read-only (each call is logged as a check on the run), yet a read scope may call them."""
 WRITE_HINTS = {  # (destructiveHint, idempotentHint): tagging twice changes nothing, untag removes
@@ -59,9 +59,14 @@ WRITE_HINTS = {  # (destructiveHint, idempotentHint): tagging twice changes noth
     "add_highlight": (False, False),
     "tag": (False, True),
     "untag": (True, True),
+    "add_page": (False, False),
+    "update_page": (True, False),
     "compare_cells": (False, False),
 }
 """The tools that need the cosmos:comment scope."""
+ELSEWHERE = {"get_report", "get_writeup", "update_page"}
+"""Report tools called on the l2-audit fixture with its write-up and images in test_mcp_reports.py: this world
+uploads no Markdown or image file."""
 T = TypeVar("T")
 
 
@@ -91,6 +96,7 @@ class World:
     b_study: str  # its audit run alone, in B
     a_audit: int  # a judge audit of the A run's outcome.uses
     b_audit: int  # one of the B run's
+    b_page: int  # a page on the B run
 
 
 @pytest.fixture(scope="module")
@@ -131,6 +137,8 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
     assert run_worker(settings, once=True) == 4
     study = clients["anna"].get("/api/projects/default/studies").json()["items"][0]["slug"]
     b_study = clients["bert"].get("/api/projects/beta/studies").json()["items"][0]["slug"]
+    b_page = clients["bert"].post("/api/pages", json={"run": b_run, "title": "B notes", "body": "text"})
+    assert b_page.status_code == 201, b_page.text
 
     def l1(client: TestClient, slug: str) -> int:
         samples = client.get(f"/api/runs/{slug}").json()["samples"]
@@ -211,6 +219,7 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
             b_study=b_study,
             a_audit=audit(clients["anna"], a_run),
             b_audit=audit(clients["bert"], b_run),
+            b_page=b_page.json()["id"],
         )
     finally:
         for client in clients.values():
@@ -532,13 +541,17 @@ def rollback_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         ("list_tags", {}),
         ("list_runs", {"tag": "off-dose"}),
         ("untag", {"target": {"type": "sample", "id": str(world.a_sample)}, "tag": "off-dose"}),
+        ("list_reports", {"study": world.study}),
+        ("list_reports", {"run": world.a_run}),
+        ("add_page", {"run": world.a_run, "title": "Notes", "body": "See branch-1."}),
     ]
 
 
 def test_every_tool_on_the_fixtures(world: World):
     tools = tool_list(world.app, world.anna_token)
     calls = tool_calls(world)
-    assert {name for name, _ in calls} == {n for n, t in registry.TOOLS.items() if t.scope != registry.AGENT}
+    people = {n for n, t in registry.TOOLS.items() if t.scope != registry.AGENT}
+    assert {name for name, _ in calls} == people - ELSEWHERE
 
     async def script(session: ClientSession) -> list[types.CallToolResult]:
         return [await session.call_tool(name, arguments) for name, arguments in calls]
@@ -662,6 +675,18 @@ def test_tool_results(world: World):
     comments = run("list_comments", run=world.a_run)
     assert [c["body"] for c in comments["items"]][:1] == ["first look"]
     assert comments["items"][0]["url"] == f"http://testserver/runs/{world.a_run}"
+
+
+def test_a_tag_links_to_the_runs_list_it_filters(world: World):
+    """Spec 14: a project's runs list is `/p/<slug>/runs` (the project itself opens Home)."""
+    target = {"type": "sample", "id": str(world.a_sample)}
+    ok(call(world.app, world.anna_token, "tag", target=target, tags=["home-check"]))
+    try:
+        vocabulary = ok(call(world.app, world.anna_token, "list_tags"))["items"]
+        [item] = [t for t in vocabulary if t["tag"] == "home-check"]
+        assert item["url"] == f"http://testserver/p/{item['project']}/runs?tag=home-check"
+    finally:
+        ok(call(world.app, world.anna_token, "untag", target=target, tag="home-check"))
 
 
 def test_paging_cursors(world: World):
@@ -927,6 +952,12 @@ def b_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         ("get_study", {"study": world.b_study}),
         ("list_claims", {"study": world.b_study}),
         ("get_claim", {"study": world.b_study, "idx": 1}),
+        ("list_reports", {"study": world.b_study}),
+        ("list_reports", {"run": run}),
+        ("get_report", {"run": run, "path": "report.html"}),
+        ("get_writeup", {"study": world.b_study}),
+        ("add_page", {"run": run, "title": "hello", "body": "hello"}),
+        ("update_page", {"id": world.b_page, "title": "hello"}),
         ("get_judge_audit", {"id": world.b_audit}),
         (
             "compare_cells",
@@ -1020,12 +1051,21 @@ def test_results_tools(world: World):
 
 def test_study_tools_match_the_api(world: World):
     """`get_study`, `list_claims` and `get_claim` give what the API gives, blind omissions included, with
-    the citations' app paths as full URLs."""
+    the citations' app paths as full URLs. They are never veiled (spec 17 §4.5): before anna has seen the
+    study they carry its verdicts and conclusions, and the study's `seen` is hers."""
 
     def run(name: str, **arguments: Any) -> dict[str, Any]:
         return ok(call(world.app, world.anna_token, name, **arguments))
 
     anna = world.anna
+    start_blind(anna, world.study)
+    assert anna.get(f"/api/studies/{world.study}/claims").json()["seen"] is False
+    unseen = run("get_study", study=world.study)
+    assert unseen["seen"] is False and unseen["conclusions"].startswith("Scripted L2")
+    assert run("get_claim", study=world.study, idx=4)["verdict"] == "checked"
+    [summary] = [s for s in run("list_studies", project="default")["items"] if s["slug"] == world.study]
+    assert summary["seen"] is False and summary["question"].startswith("How does the setup")
+    assert anna.post(f"/api/studies/{world.study}/reveal").status_code == 200
     got = anna.get(f"/api/studies/{world.study}/claims")
     assert got.status_code == 200, got.text
     api_claims = got.json()["items"]

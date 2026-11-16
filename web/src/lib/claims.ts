@@ -1,5 +1,5 @@
 // An L2 study's claims (spec 12 §12.2): how the Claims tab and blind review present them. Pure.
-import type { Claim, ClaimAccuracy, ClaimJudgement, ClaimPeople, ClaimVerdict } from "../api";
+import type { Claim, ClaimAccuracy, ClaimJudgement, ClaimKind, ClaimPeople, ClaimVerdict } from "../api";
 import type { IconName, Tone } from "../components/ui";
 import { formatP } from "./results";
 
@@ -20,29 +20,99 @@ export const VERDICTS: Record<ClaimVerdict, { tone: Tone; variant: "soft" | "out
   unchecked: { tone: "neutral", variant: "outline", glyph: "circle-dot" },
 };
 
-export type ClaimSection = "disagree" | "none" | "agree";
+const text = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+const count = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) ? v : null);
 
-export const SECTION_TITLES: Record<ClaimSection, string> = { disagree: "L2 and cosmos disagree", none: "No recount", agree: "Agree" };
+// ---------------------------------------------------------------- spec 17: groups by recount outcome, the row
+// note and the kind line
 
-/** Where a claim sits on the Claims tab: L2 and the recount disagree, no recount (existence, other, or one cosmos
- * could not count), or they agree. */
-export function claimSection(claim: Pick<Claim, "recount">): ClaimSection {
-  const agrees = claim.recount?.agrees;
-  if (agrees === false) return "disagree";
-  if (agrees === true) return "agree";
+/** What the recount found: the claim holds, does not hold, or could not be recounted. */
+export type ClaimOutcome = "fails" | "none" | "holds";
+
+export const OUTCOME_TITLES: Record<ClaimOutcome, string> = { fails: "Doesn't hold on recount", none: "Can't be recounted", holds: "Holds on recount" };
+
+/** A claim mark's label once its outcome may be shown (spec 16's claim blocks). */
+export const OUTCOME_LABELS: Record<ClaimOutcome, string> = { fails: "doesn't hold on recount", none: "not recounted", holds: "holds on recount" };
+
+/** The group a claim sits in: by `recount.holds`; no recount, or one with a null `holds` (a reason), is `none`. */
+export function claimOutcome(claim: Pick<Claim, "recount">): ClaimOutcome {
+  const holds = claim.recount?.holds;
+  if (holds === false) return "fails";
+  if (holds === true) return "holds";
   return "none";
 }
 
-/** The Claims tab's sections in order (disagreements, no recount, agreements), each by claim index; empty ones left out. */
-export function claimSections<T extends Pick<Claim, "idx" | "recount">>(claims: T[]): { key: ClaimSection; items: T[] }[] {
-  const order: ClaimSection[] = ["disagree", "none", "agree"];
+/** The Claims tab's groups in order (doesn't hold, can't be recounted, holds), empty ones left out; inside each,
+ * claims where the recount disagrees with the auditor first, then by index. */
+export function outcomeGroups<T extends Pick<Claim, "idx" | "recount">>(claims: T[]): { key: ClaimOutcome; items: T[] }[] {
+  const order: ClaimOutcome[] = ["fails", "none", "holds"];
+  const first = (c: T) => (c.recount?.agrees === false ? 0 : 1);
   return order
-    .map((key) => ({ key, items: claims.filter((c) => claimSection(c) === key).sort((a, b) => a.idx - b.idx) }))
-    .filter((s) => s.items.length > 0);
+    .map((key) => ({ key, items: claims.filter((c) => claimOutcome(c) === key).sort((a, b) => first(a) - first(b) || a.idx - b.idx) }))
+    .filter((g) => g.items.length > 0);
 }
 
-const text = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
-const count = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) ? v : null);
+/** Why a claim has no count, in words: the kind's, or the recount's own reason. */
+function notCounted(claim: Pick<Claim, "kind" | "recount">): string {
+  if (claim.kind === "existence" || claim.kind === "other") return `${claim.kind} claims are not counted`;
+  return claim.recount?.reason || "not recounted";
+}
+
+/** The recount on a claim row: "recount 0/2", "recount 15/20 against 8/20", or why there is none (a recount
+ * with a `reason` was not counted, even when it carries a side's counts). */
+export function recountNote(claim: Pick<Claim, "kind" | "recount">): string {
+  const r = claim.recount;
+  if (r?.reason) return r.reason;
+  if (r?.a && r.b) return `recount ${r.a.k}/${r.a.n} against ${r.b.k}/${r.b.n}`;
+  if (r && r.k !== undefined && r.n !== undefined) return `recount ${r.k}/${r.n}`;
+  return notCounted(claim);
+}
+
+/** A folded claim row's note: "{verdict} · {recount} · {people}" (parts the claim does not carry are left out). */
+export function rowNote(claim: Pick<Claim, "kind" | "verdict" | "recount" | "people">): string {
+  return [claim.verdict ?? null, recountNote(claim), claim.people ? (peopleLine(claim.people) ?? "no answers") : null].filter((p): p is string => p !== null).join(" · ");
+}
+
+const KIND_WORDS: Record<ClaimKind, string> = { difference: "a difference", no_difference: "no difference", rate: "a rate", existence: "an existence claim", other: "other" };
+
+/** A piece of the kind line: identifiers (a target, a variant id) are `mono`. */
+export interface KindPiece {
+  text: string;
+  mono?: boolean;
+}
+
+/** The kind line under a claim's words, as pieces: "{kind} · about {target} · {fields}", and "· read up to round
+ * {r}" when its basis has rounds. The one helper for this line on every page. */
+export function kindLine(claim: { kind: ClaimKind; fields: Record<string, unknown> }): KindPiece[] {
+  const f = claim.fields;
+  const segments: KindPiece[][] = [[{ text: KIND_WORDS[claim.kind] ?? claim.kind }]];
+  const target = text(f.target);
+  if (target) segments.push([{ text: "about " }, { text: target, mono: true }]);
+  const a = text(f.a);
+  const b = text(f.b);
+  if (claim.kind === "difference" && a && b) {
+    const direction = text(f.direction);
+    const word = direction === "higher" ? " higher than " : direction === "lower" ? " lower than " : " against ";
+    segments.push([{ text: a, mono: true }, { text: word }, { text: b, mono: true }]);
+  } else if (claim.kind === "no_difference" && a && b) {
+    segments.push([{ text: a, mono: true }, { text: " against " }, { text: b, mono: true }]);
+  } else if (claim.kind === "rate") {
+    const variant = text(f.variant);
+    if (variant) segments.push([{ text: variant, mono: true }]);
+    if (count(f.k) !== null && count(f.n) !== null) segments.push([{ text: `${count(f.k)}/${count(f.n)} claimed` }]);
+  }
+  const basis = typeof f.basis === "object" && f.basis !== null ? (f.basis as Record<string, unknown>) : null;
+  const rounds = count(basis?.rounds);
+  if (rounds !== null) segments.push([{ text: `read up to round ${rounds}` }]);
+  return segments.flatMap((seg, i) => (i ? [{ text: " · " }, ...seg] : seg));
+}
+
+/** The kind line as plain text. */
+export function kindText(claim: { kind: ClaimKind; fields: Record<string, unknown> }): string {
+  return kindLine(claim)
+    .map((p) => p.text)
+    .join("");
+}
 
 /** The claim's target agent, when it names one. */
 export function claimTarget(claim: Pick<Claim, "fields">): string | null {

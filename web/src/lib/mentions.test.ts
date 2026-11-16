@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MentionRef, MentionState, Mentionable } from "../api";
-import { applyMention, filterMentionables, mentionQuery, segments, stateLine, waitingOnAgents } from "./mentions";
+import { applyMention, filterMentionables, mentionQuery, segments, waitingOnAgents } from "./mentions";
 
 const agent = (handle: string, name = handle): Mentionable => ({
   kind: "agent",
@@ -114,35 +114,6 @@ describe("segments", () => {
   it("returns the body alone without mentions", () => {
     expect(segments("<b>plain</b>", undefined)).toEqual([{ text: "<b>plain</b>" }]);
     expect(segments("", [])).toEqual([]);
-  });
-});
-
-describe("stateLine", () => {
-  it("says what the agent is doing", () => {
-    expect(stateLine(state("pending"))).toEqual({ text: "waiting for @vera", tone: "busy" });
-    expect(stateLine(state("delivered"))).toEqual({ text: "@vera is reading the thread", tone: "busy" });
-    expect(stateLine(state("working"))).toEqual({ text: "@vera is working on it", tone: "busy" });
-    expect(stateLine(state("working", { progress: "Calling get_run" }))).toEqual({ text: "@vera: Calling get_run", tone: "busy" });
-  });
-
-  it("and how it ended", () => {
-    expect(stateLine(state("answered"))).toEqual({ text: "@vera answered", tone: "done" });
-    expect(stateLine(state("acked"))).toEqual({ text: "@vera had nothing to add", tone: "muted" });
-    expect(stateLine(state("acked", { note: "a duplicate" }))).toEqual({ text: "@vera closed it: a duplicate", tone: "muted" });
-    expect(stateLine(state("failed", { note: "daily budget reached" }))).toEqual({ text: "@vera couldn't answer: daily budget reached", tone: "warn" });
-    expect(stateLine(state("failed"))).toEqual({ text: "@vera couldn't answer", tone: "warn" });
-  });
-
-  it("explains an expired mention", () => {
-    expect(stateLine(state("expired"))).toEqual({ text: "@vera didn't answer", tone: "warn" });
-    expect(stateLine(state("expired", { note: "no answer within 24 hours" }))).toEqual({ text: "@vera didn't answer within 24 hours", tone: "warn" });
-    expect(stateLine(state("expired", { note: "not woken: @vera has 5 open mentions, its limit" }))).toEqual({
-      text: "@vera was not woken: @vera has 5 open mentions, its limit",
-      tone: "warn",
-    });
-    expect(stateLine(state("expired", { note: "@vera was disabled" }))).toEqual({ text: "@vera was disabled", tone: "warn" });
-    expect(stateLine(state("expired", { note: "not answered: the comment was deleted" }))).toEqual({ text: "@vera didn't answer: the comment was deleted", tone: "warn" });
-    expect(stateLine(state("expired", { note: "its owner left the project" }))).toEqual({ text: "@vera didn't answer: its owner left the project", tone: "warn" });
   });
 });
 

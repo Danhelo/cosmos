@@ -4,8 +4,8 @@ import type { MessageKind, SampleDetail } from "../../api";
 import { BranchStatusBadge } from "../../components/Badges";
 import { DiffRowView, type OpenLink } from "../../components/DiffRows";
 import { InterventionCard } from "../../components/EventCards";
-import { Async, Empty } from "../../components/States";
-import { Button, Segmented } from "../../components/ui";
+import { Async } from "../../components/States";
+import { Button, EmptyState, Segmented, Select } from "../../components/ui";
 import { useAsync, useReader } from "../../hooks";
 import { authorMarks } from "../../lib/authors";
 import { splitAtFork, summarize } from "../../lib/diff";
@@ -30,7 +30,7 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
   useStickyTop(root);
   const marks = useMemo(() => authorMarks(sample.agents), [sample.agents]);
 
-  if (sample.branches.length < 2) return <Empty title="This sample has a single branch, so there is nothing to diff." />;
+  if (sample.branches.length < 2) return <EmptyState drawing="pair" title="One branch, nothing to diff" />;
   const set = (patch: Record<string, string>) =>
     setParams((prev) => {
       const next = new URLSearchParams(prev);
@@ -42,23 +42,23 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
 
   return (
     <div className="diff" ref={root}>
-      <div className="toolbar" role="group" aria-label="Diff options">
-        <label className="field">
+      <div className="toolbar diff-bar" role="group" aria-label="Diff options">
+        <label className="diff-pick">
           <span className="field-label">A</span>
-          <select value={a} onChange={(e) => set({ a: e.target.value })}>
+          <Select size="sm" value={a} onChange={(e) => set({ a: e.target.value })}>
             {sample.branches.map((x) => (
               <option key={x.key}>{x.key}</option>
             ))}
-          </select>
+          </Select>
         </label>
         <Button variant="ghost" size="sm" icon="swap" iconOnly aria-label="Swap A and B" title="Swap A and B" onClick={() => a && b && set({ a: b, b: a })} />
-        <label className="field">
+        <label className="diff-pick">
           <span className="field-label">B</span>
-          <select value={b} onChange={(e) => set({ b: e.target.value })}>
+          <Select size="sm" value={b} onChange={(e) => set({ b: e.target.value })}>
             {sample.branches.map((x) => (
               <option key={x.key}>{x.key}</option>
             ))}
-          </select>
+          </Select>
         </label>
         <Segmented
           label="View"
@@ -73,8 +73,13 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
       {a === b ? <div className="notice">A and B are the same branch.</div> : null}
       <Async state={diff} rows={8}>
         {(result) => {
-          if (!result || !a || !b) return <Empty title="Pick two branches to compare." />;
-          if (!result.rows.length) return <Empty title="Neither branch has messages of this kind." />;
+          if (!result || !a || !b) return <EmptyState drawing="pair" title="Pick two branches" />;
+          if (!result.rows.length)
+            return (
+              <EmptyState drawing="pair" title="No messages of this kind">
+                Neither branch has messages of this kind.
+              </EmptyState>
+            );
           const { prefix, rest } = splitAtFork(result.rows, result.common_prefix);
           const hidden = showPrefix ? 0 : Math.max(0, prefix.length - PREFIX_TAIL);
           const counts = summarize(rest);
@@ -97,9 +102,9 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
                 {prefix.length} shared before the fork · after it: {counts.changed} changed, {counts.left_only} only in A, {counts.right_only} only in B, {counts.same} same
               </p>
               {hidden ? (
-                <button type="button" className="btn btn-small diff-expand" onClick={() => setShowPrefix(true)}>
+                <Button variant="ghost" size="sm" className="diff-expand" onClick={() => setShowPrefix(true)}>
                   Show {plural(hidden, "identical message")} before the fork
-                </button>
+                </Button>
               ) : null}
               {prefix.slice(hidden).map((row, i) => (
                 <DiffRowView key={`p${i}`} row={row} {...rowProps} />
@@ -109,7 +114,7 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
                   <span className="fork-label">
                     fork{result.fork_revision !== null ? ` at r${result.fork_revision}` : ""}
                   </span>
-                  {branchB?.fork_reason ? <span className="small">{branchB.fork_reason}</span> : null}
+                  {branchB?.fork_reason ? <span className="fork-reason">“{branchB.fork_reason}”</span> : null}
                 </div>
                 {result.interventions.length ? (
                   <div className="fork-ops">

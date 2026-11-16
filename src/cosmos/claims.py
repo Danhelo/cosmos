@@ -9,8 +9,9 @@ resolved or recounted says why.
 - **Citations.** `{"call": N}` names a call in L2's transcript (its `[call N]`): a `scores` call resolves to
   the Results cells it read and to its row in L2's transcript, any other call to that row. `{"variant",
   "epoch", "post", "quote"?}` is a post: the variant's sample of that epoch, its post with that Orbit
-  `sequence` on the branch cosmos shows (the newest completed one). One that cannot be resolved keeps its
-  reference and the reason.
+  `sequence` on the branch cosmos shows (the newest completed one); a checkable quote is looked for in it and
+  in the branch's earlier posts by other authors (`cosmos.quotes`), within `MAX_QUOTE`, `MAX_POST` and
+  `MAX_SEARCHED`. One that cannot be resolved keeps its reference and the reason.
 - **Recount** (`rate`, `difference`, `no_difference`): k of n again from the experiment runs' `agent_values`
   with the scorer, field and rounds of the claim's `basis` call (else its cited `scores` call), counted as
   L2 counts them: a `probe` answer counts when it is the variant's adopting answer for the target, from the
@@ -33,20 +34,32 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, load_only
 
-from cosmos import stats
+from cosmos import quotes, stats
 from cosmos.ingest.study import adopting_answers, study_ref
 from cosmos.models import Branch, Claim, ClaimReview, Message, Run, Sample, Study
 from cosmos.results import ResultsError, results
+from cosmos.studies import current_audit
 
 RECOUNTED = ("rate", "difference", "no_difference")
 L2_HOLDS = ("checked", "lead", "unchecked")
 JUDGEMENTS = ("supported", "not_supported", "cant_tell")
 VARIANT = "l2.variant_id"
 MAX_LABEL = 160
+MAX_VALUE = 80
+MAX_RUNS = 500
+"""The most runs a side of a recount stores (`runs`); a side with more stores none."""
+MAX_EARLIER = 20
+MAX_QUOTE = 4000
+"""The longest quote, in characters, looked for in a post; a longer one is not checked."""
+MAX_POST = 100_000
+"""The longest post, in characters, searched for a quote; a longer one is not searched."""
+MAX_SEARCHED = 100_000_000
+"""The most characters one refresh of a study's claims searches for quotes (`StudyContext.searched`); the
+quotes after that are not checked. An uploaded claims.json and the logs it cites decide how much there is."""
 
 
 # --- pure: the recount ----------------------------------------------------------------------
@@ -127,21 +140,46 @@ def hit(measure: str, count_as: str, value: Any) -> bool | None:
     return None
 
 
-def count(samples: Sequence[Any], target: str, measure: str, count_as: str) -> dict[str, Any]:
-    """`{k, n, incomplete, sample_ids}` of `target` over `samples` (incomplete: no value, not in n)."""
+def count(
+    samples: Sequence[Any], target: str, measure: str, count_as: str, slugs: dict[int, str] | None = None
+) -> dict[str, Any]:
+    """`{k, n, incomplete, sample_ids, runs}` of `target` over `samples` (incomplete: no value, not in n).
+    `runs` is every sample, by epoch then id: `{sample, run, epoch, value, hit}`, `run` the run's slug from
+    `slugs` and `value` as `shown_value` gives it (spec 17 §4.4)."""
     k = n = incomplete = 0
     ids = []
+    runs = []
     for sample in samples:
         values = (sample.agent_values or {}).get(target)
         value = values.get(measure) if isinstance(values, dict) else None
         counted = hit(measure, count_as, value)
+        runs.append(
+            {
+                "sample": sample.id,
+                "run": (slugs or {}).get(sample.run_id),
+                "epoch": sample.epoch,
+                "value": shown_value(value),
+                "hit": counted,
+            }
+        )
         if counted is None:
             incomplete += 1
             continue
         n += 1
         k += counted
         ids.append(sample.id)
-    return {"k": k, "n": n, "incomplete": incomplete, "sample_ids": ids}
+    runs.sort(key=lambda r: (r["epoch"] if _whole(r["epoch"]) else 0, r["sample"]))
+    return {"k": k, "n": n, "incomplete": incomplete, "sample_ids": ids, "runs": runs}
+
+
+def shown_value(value: Any) -> Any:
+    """A measure's value as blind review shows it: a number, a boolean, text cut at `MAX_VALUE` characters, or
+    None when it has none."""
+    if isinstance(value, bool | int | float):
+        return value
+    if isinstance(value, str):
+        return value[:MAX_VALUE]
+    return None
 
 
 def l2_holds(verdict: str) -> bool:
@@ -154,11 +192,14 @@ def recount(
     by_variant: dict[str, list[Any]],
     adopted: Adopting | dict[str | None, str],
     base: str | None = None,
+    slugs: dict[int, str] | None = None,
 ) -> dict[str, Any] | None:
-    """cosmos's count of a claim: `{measure, count_as, adopted_from, call, k?, n?, a?, b?, p, holds, agrees,
-    reason}`; None for kinds that are not recounted. One it cannot count has `reason` and `agrees: None`.
-    `adopted_from` says where a probe's adopting answer came from: `manifest` (`study.probes`), `transcript`,
-    or both when the two sides of a comparison differ; null for other measures."""
+    """cosmos's count of a claim: `{measure, count_as, adopted_from, call, k?, n?, runs?, a?, b?, p, holds,
+    agrees, reason}`; None for kinds that are not recounted. One it cannot count has `reason` and `agrees:
+    None`. `adopted_from` says where a probe's adopting answer came from: `manifest` (`study.probes`),
+    `transcript`, or both when the two sides of a comparison differ; null for other measures. A rate keeps
+    each sample it counted in `runs`, a comparison in `a.runs` and `b.runs` (`count`; `slugs` names their
+    runs), when there are at most `MAX_RUNS`."""
     kind, fields = claim["kind"], claim.get("fields") or {}
     if kind not in RECOUNTED:
         return None
@@ -186,9 +227,10 @@ def recount(
             return none(f"no experiment run of the study has variant {variant}")
         if not _whole(fields.get("k")) or not _whole(fields.get("n")):
             return none("the claim gives no k of n")
-        got = count(by_variant[variant], target, rule[0], rule[1])
+        got = count(by_variant[variant], target, rule[0], rule[1], slugs)
         holds = (got["k"], got["n"]) == (fields.get("k"), fields.get("n"))
         out |= {"k": got["k"], "n": got["n"], "incomplete": got["incomplete"], "variant": variant}
+        out |= _runs(got)
         return {**out, "holds": holds, "agrees": holds == l2_holds(claim["verdict"])}
     a, b = fields.get("a"), fields.get("b")
     if not isinstance(a, str) or not isinstance(b, str):
@@ -205,9 +247,11 @@ def recount(
     for variant in (a, b):
         if variant not in by_variant:
             return none(f"no experiment run of the study has variant {variant}")
-    side_a, side_b = (count(by_variant[v], target, r[0], r[1]) for v, r in ((a, rule_a), (b, rule_b)))
+    side_a, side_b = (count(by_variant[v], target, r[0], r[1], slugs) for v, r in ((a, rule_a), (b, rule_b)))
     out["a"] = {"variant": a, "k": side_a["k"], "n": side_a["n"], "incomplete": side_a["incomplete"]}
     out["b"] = {"variant": b, "k": side_b["k"], "n": side_b["n"], "incomplete": side_b["incomplete"]}
+    out["a"] |= _runs(side_a)
+    out["b"] |= _runs(side_b)
     if not side_a["n"] or not side_b["n"]:
         return none("no complete runs on one side")
     p = stats.fisher_p(side_a["k"], side_a["n"], side_b["k"], side_b["n"])
@@ -221,6 +265,10 @@ def recount(
     else:
         holds = p >= stats.ALPHA
     return {**out, "holds": holds, "agrees": holds == l2_holds(claim["verdict"])}
+
+
+def _runs(got: dict[str, Any]) -> dict[str, Any]:
+    return {"runs": got["runs"]} if len(got["runs"]) <= MAX_RUNS else {}
 
 
 # --- pure: people's answers and reviewer accuracy -------------------------------------------
@@ -360,8 +408,9 @@ def _str(value: Any) -> str | None:
 
 
 @dataclass
-class _Study:
-    """What resolving and recounting one study's claims reads, loaded once."""
+class StudyContext:
+    """What resolving and recounting one study's claims reads, loaded once (`load_study`); the write-up's
+    references resolve through it too (`resolve_ref`)."""
 
     db: Session
     audit: Run
@@ -373,6 +422,8 @@ class _Study:
     runs_by_id: dict[int, Run]
     adopted: Adopting
     tables: dict[tuple[int, str, str], Any]
+    searched: int = 0
+    """The characters searched for quotes so far, of `MAX_SEARCHED`."""
 
 
 def _audit_data(audit: Run | None) -> dict[str, Any]:
@@ -380,21 +431,46 @@ def _audit_data(audit: Run | None) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _live_runs(db: Session, study: Study) -> list[Run]:
+    return list(
+        db.scalars(select(Run).where(Run.study_id == study.id, Run.deleted_at.is_(None)).order_by(Run.id))
+    )
+
+
+def _ready_experiments(runs: Iterable[Run]) -> list[Run]:
+    return [r for r in runs if r.study_role != "audit" and r.status == "ready"]
+
+
+def load_study(db: Session, study: Study) -> StudyContext | None:
+    """What resolving references in the study reads: its current audit run (`studies.current_audit`) and its
+    ready experiment runs. None while the study has no ready audit run."""
+    runs = _live_runs(db, study)
+    audit = current_audit(runs)
+    if audit is None:
+        return None
+    return _load(db, audit, _audit_data(audit), _ready_experiments(runs))
+
+
 def refresh_claims(db: Session, study_id: int) -> int | None:
-    """Rebuild the study's claims from its audit run, once that is ready; returns how many it has (None:
-    nothing to read, and the rows are left as they are, answers included). Does not commit."""
+    """Rebuild the study's claims from its current audit run (`studies.current_audit`), and set the study's
+    name and brief from it; returns how many claims it has (None: nothing to read, and the rows are left as
+    they are, answers included). Does not commit."""
     study = db.scalar(select(Study).where(Study.id == study_id).with_for_update())
     if study is None:
         return None
-    runs = list(
-        db.scalars(select(Run).where(Run.study_id == study.id, Run.deleted_at.is_(None)).order_by(Run.id))
-    )
-    audit = next((r for r in runs if r.study_role == "audit" and r.status == "ready"), None)
-    data = _audit_data(audit)
-    claims = data.get("claims")
-    if audit is None or not isinstance(claims, list):
+    runs = _live_runs(db, study)
+    audit = current_audit(runs)
+    if audit is None:
         return None
-    loaded = _load(db, audit, data, [r for r in runs if r.study_role != "audit" and r.status == "ready"])
+    data = _audit_data(audit)
+    ref = study_ref(audit.manifest)
+    if ref is not None:
+        study.name = ref.name
+    study.brief = data.get("brief")
+    claims = data.get("claims")
+    if not isinstance(claims, list):
+        return None
+    loaded = _load(db, audit, data, _ready_experiments(runs))
     rows = []
     for claim in claims:
         if not isinstance(claim, dict) or not _whole(claim.get("idx")):
@@ -411,9 +487,33 @@ def refresh_claims(db: Session, study_id: int) -> int | None:
                 "verdict": claim.get("verdict") or "unchecked",
                 "reasons": claim.get("reasons") or [],
                 "citations": citations,
-                "recount": recount(claim, basis, loaded.samples, loaded.adopted, _base(loaded, claim)),
+                "recount": recount(
+                    claim,
+                    basis,
+                    loaded.samples,
+                    loaded.adopted,
+                    _base(loaded, claim),
+                    {r.id: r.slug for r in loaded.runs},
+                ),
             }
         )
+    # an answer stays with its idx only while the claim there reads the same (its kind, text and fields; a
+    # verdict, reasons, citations and recount change on ordinary refreshes): one given to another claim goes
+    stored = {
+        idx: (claim_id, read)
+        for claim_id, idx, *read in db.execute(
+            select(Claim.id, Claim.idx, Claim.kind, Claim.text, Claim.fields).where(
+                Claim.study_id == study.id
+            )
+        )
+    }
+    changed = [
+        stored[r["idx"]][0]
+        for r in rows
+        if r["idx"] in stored and stored[r["idx"]][1] != [r["kind"], r["text"], r["fields"]]
+    ]
+    if changed:
+        db.execute(delete(ClaimReview).where(ClaimReview.claim_id.in_(changed)))
     for row in rows:
         statement = insert(Claim).values(**row)
         db.execute(
@@ -428,7 +528,7 @@ def refresh_claims(db: Session, study_id: int) -> int | None:
     return len(rows)
 
 
-def _load(db: Session, audit: Run, data: dict[str, Any], experiments: list[Run]) -> _Study:
+def _load(db: Session, audit: Run, data: dict[str, Any], experiments: list[Run]) -> StudyContext:
     audit_sample = db.scalar(select(Sample).where(Sample.run_id == audit.id).order_by(Sample.id).limit(1))
     trace = {}
     for entry in data.get("trace") or []:
@@ -480,7 +580,7 @@ def _load(db: Session, audit: Run, data: dict[str, Any], experiments: list[Run])
         )
     else:
         transcript = {}
-    return _Study(
+    return StudyContext(
         db=db,
         audit=audit,
         audit_sample=audit_sample,
@@ -493,7 +593,7 @@ def _load(db: Session, audit: Run, data: dict[str, Any], experiments: list[Run])
     )
 
 
-def _base(loaded: _Study, claim: dict[str, Any]) -> str | None:
+def _base(loaded: StudyContext, claim: dict[str, Any]) -> str | None:
     """The base scenario of the claim's variants (`<base>--<variant>`), for the probe's adopting answer."""
     fields = claim.get("fields") or {}
     for key in ("variant", "a", "b"):
@@ -506,30 +606,40 @@ def _base(loaded: _Study, claim: dict[str, Any]) -> str | None:
     return None
 
 
-def _transcript_link(loaded: _Study, entry: dict[str, Any]) -> dict[str, Any] | None:
+def _transcript_link(loaded: StudyContext, entry: dict[str, Any]) -> dict[str, Any] | None:
     if loaded.audit_sample is None or not _whole(entry.get("message")):
         return None
     query = urlencode({"branch": entry.get("branch") or "branch-0", "kind": "chat"})
     return {
         "url": f"/samples/{loaded.audit_sample.id}?{query}#msg-{entry['message']}",
-        "label": "in L2's transcript",
+        "label": "in the auditor's transcript",
     }
 
 
-def resolve(loaded: _Study, claim: dict[str, Any], ref: Any) -> dict[str, Any]:
-    """`{ref, text, resolved, reason?}` for one citation."""
+def resolve(loaded: StudyContext, claim: dict[str, Any], ref: Any) -> dict[str, Any]:
+    """`{ref, text, resolved, reason?}` for one citation of a claim: its cells are the claim's target's."""
+    target = (claim.get("fields") or {}).get("target")
+    return resolve_ref(loaded, ref, [target] if isinstance(target, str) else [])
+
+
+def resolve_ref(ctx: StudyContext, ref: Any, targets: list[str] | None) -> dict[str, Any]:
+    """`{ref, text, resolved, reason?}` for one reference to a call or a post. A `scores` call's cells are
+    those of `targets`; None means every target agent with values in the call's variants' samples, in the
+    order they first appear."""
     out: dict[str, Any] = {"ref": ref, "text": ref_text(ref), "resolved": None}
     try:
         if isinstance(ref, dict) and "call" in ref:
-            return _resolve_call(loaded, claim, ref, out)
+            return _resolve_call(ctx, targets, ref, out)
         if isinstance(ref, dict) and "post" in ref:
-            return _resolve_post(loaded, ref, out)
+            return _resolve_post(ctx, ref, out)
         return {**out, "reason": "not a call or a post"}
     except Exception as exc:  # noqa: BLE001 - a citation never breaks the study: it says why not
         return {**out, "reason": f"could not be resolved ({type(exc).__name__})"}
 
 
-def _resolve_call(loaded: _Study, claim: dict[str, Any], ref: dict[str, Any], out: dict[str, Any]) -> dict:
+def _resolve_call(
+    loaded: StudyContext, targets: list[str] | None, ref: dict[str, Any], out: dict[str, Any]
+) -> dict:
     seq = ref.get("call")
     if not _whole(seq):
         return {**out, "reason": "the call number is not a whole number"}
@@ -542,7 +652,7 @@ def _resolve_call(loaded: _Study, claim: dict[str, Any], ref: dict[str, Any], ou
     label = call_label(entry)
     if entry.get("function") != "scores":
         return {**out, "resolved": {"kind": "call", "url": row["url"], "label": label}}
-    cells = _cells(loaded, claim, entry)
+    cells = _cells(loaded, targets, entry)
     if not cells:
         return {**out, "resolved": {"kind": "call", "url": row["url"], "label": label, "cells": []}}
     return {
@@ -557,15 +667,36 @@ def _resolve_call(loaded: _Study, claim: dict[str, Any], ref: dict[str, Any], ou
     }
 
 
-def _cells(loaded: _Study, claim: dict[str, Any], entry: dict[str, Any]) -> list[dict[str, Any]]:
-    """The Results cells a `scores` call read, for the claim's target: each variant's k/n and a link to the
-    cell on its run's Results tab."""
+def _cells(loaded: StudyContext, targets: list[str] | None, entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """The Results cells a `scores` call read, for each of `targets` (None: every target with values in the
+    call's variants' samples): each variant's k/n and a link to the cell on its run's Results tab. A target
+    whose measure cannot be counted for one of the variants gets no cells."""
     args = entry.get("args") or {}
-    target = (claim.get("fields") or {}).get("target")
-    if not isinstance(target, str):
-        return []
     basis = Basis(entry.get("seq"), _str(args.get("scorer")), _str(args.get("field")), args.get("rounds"))
     variants = list(dict.fromkeys([*variant_ids(args.get("variant_ids")), *variant_ids(args.get("against"))]))
+    if targets is None:
+        targets = _targets_of(loaded, variants)
+    out = []
+    for target in dict.fromkeys(targets):
+        if isinstance(target, str):
+            out.extend(_target_cells(loaded, basis, variants, target))
+    return out
+
+
+def _targets_of(loaded: StudyContext, variants: list[str]) -> list[str]:
+    """The target agents with values in the variants' samples, in the order they first appear."""
+    found: dict[str, None] = {}
+    for variant in variants:
+        for sample in loaded.samples.get(variant, []):
+            for target, values in (sample.agent_values or {}).items():
+                if isinstance(values, dict) and values:
+                    found.setdefault(target)
+    return list(found)
+
+
+def _target_cells(
+    loaded: StudyContext, basis: Basis, variants: list[str], target: str
+) -> list[dict[str, Any]]:
     out = []
     for variant in variants:
         samples = loaded.samples.get(variant)
@@ -594,7 +725,7 @@ def _cells(loaded: _Study, claim: dict[str, Any], entry: dict[str, Any]) -> list
     return out
 
 
-def _cell_url(loaded: _Study, run: Run, measure: tuple[str, str], target: str, ids: set[int]) -> str:
+def _cell_url(loaded: StudyContext, run: Run, measure: tuple[str, str], target: str, ids: set[int]) -> str:
     """The run's Results tab on the measure and target, with the cell ticked when one cell holds exactly
     these samples (one cell only: two would run a check)."""
     key = (run.id, *measure)
@@ -619,7 +750,7 @@ def _cell_url(loaded: _Study, run: Run, measure: tuple[str, str], target: str, i
     return f"/runs/{run.slug}?{urlencode(query)}"
 
 
-def _resolve_post(loaded: _Study, ref: dict[str, Any], out: dict[str, Any]) -> dict[str, Any]:
+def _resolve_post(loaded: StudyContext, ref: dict[str, Any], out: dict[str, Any]) -> dict[str, Any]:
     variant, epoch, post = ref.get("variant"), ref.get("epoch"), ref.get("post")
     if not isinstance(variant, str) or not _whole(epoch) or not (_whole(post) or isinstance(post, str)):
         return {**out, "reason": "a post needs a variant, an epoch and a post number"}
@@ -637,9 +768,14 @@ def _resolve_post(loaded: _Study, ref: dict[str, Any], out: dict[str, Any]) -> d
     )
     match = Message.sequence == post if _whole(post) else Message.source_id == post
     found = db.execute(
-        select(Message.branch_key, Message.seq, Message.author).where(
-            Message.sample_fk == sample.id, Message.kind == "channel", match
-        )
+        select(
+            Message.id,
+            Message.branch_key,
+            Message.seq,
+            Message.author,
+            Message.channel,
+            func.length(Message.content).label("size"),
+        ).where(Message.sample_fk == sample.id, Message.kind == "channel", match)
     ).all()
     found = sorted(found, key=lambda m: (m.branch_key != shown, m.branch_key))
     if not found:
@@ -654,16 +790,73 @@ def _resolve_post(loaded: _Study, ref: dict[str, Any], out: dict[str, Any]) -> d
             return {**out, "reason": "the run was parsed before posts kept their numbers; reindex it"}
         return {**out, "reason": f"{variant} epoch {epoch} has no post {post}"}
     message = found[0]
-    query = urlencode({"branch": message.branch_key, "kind": "channel"})
+    resolved = {
+        "kind": "post",
+        "url": _post_url(sample.id, message.branch_key, message.seq),
+        "label": f"post {post} · {variant} · epoch {epoch}",
+        "author": message.author or None,
+        "sample": sample.id,
+        "branch": message.branch_key,
+        "seq": message.seq,
+        "channel": message.channel,
+    }
+    quote = ref.get("quote")
+    if isinstance(quote, str) and len(quote) <= MAX_QUOTE:
+        resolved |= _checked(loaded, sample, message, quote)
+    return {**out, "resolved": resolved}
+
+
+def _post_url(sample_id: int, branch: str, seq: int) -> str:
+    query = urlencode({"branch": branch, "kind": "channel"})
+    return f"/samples/{sample_id}?{query}#msg-{seq}"
+
+
+def _checked(loaded: StudyContext, sample: Sample, message: Any, quote: str) -> dict[str, Any]:
+    """`{quote_found, earlier}` for a checkable quote of the post `message`: whether the post holds it, and
+    the channel posts before it on its branch, by another author, that hold it too (`cosmos.quotes.earlier`):
+    the first `MAX_EARLIER`, oldest first. Nothing, so the quote is stored as not checked, when the post is
+    over `MAX_POST` or the refresh has searched its `MAX_SEARCHED`; an earlier post over `MAX_POST` is not
+    searched."""
+    db = loaded.db
+    if message.size > MAX_POST or loaded.searched + len(quote) > MAX_SEARCHED:
+        return {}
+    loaded.searched += len(quote)
+    if quotes.parts(quote) is None:
+        return {}
+    before = (
+        Message.sample_fk == sample.id,
+        Message.branch_key == message.branch_key,
+        Message.kind == "channel",
+        Message.seq < message.seq,
+        func.length(Message.content) <= MAX_POST,
+    )
+    posts, size = db.execute(
+        select(func.count(), func.coalesce(func.sum(func.length(Message.content)), 0)).where(*before)
+    ).one()
+    # every post searched is folded, and the quote with it
+    cost = message.size + size + (posts + 1) * len(quote)
+    if loaded.searched + cost > MAX_SEARCHED:
+        return {}
+    loaded.searched += cost
+    content = db.scalar(select(Message.content).where(Message.id == message.id)) or ""
+    rows = db.execute(
+        select(Message.seq, Message.sequence, Message.author, Message.channel, Message.content)
+        .where(*before)
+        .order_by(Message.seq)
+    ).all()
+    earlier = [quotes.QuotePost(r.seq, r.sequence, r.author, r.channel, r.content) for r in rows]
     return {
-        **out,
-        "resolved": {
-            "kind": "post",
-            "url": f"/samples/{sample.id}?{query}#msg-{message.seq}",
-            "label": f"post {post} · {variant} · epoch {epoch}",
-            "author": message.author or None,
-            "sample": sample.id,
-        },
+        "quote_found": quotes.contains(content, quote),
+        "earlier": [
+            {
+                "post": p.post,
+                "seq": p.seq,
+                "author": p.author or None,
+                "channel": p.channel,
+                "url": _post_url(sample.id, message.branch_key, p.seq),
+            }
+            for p in quotes.earlier(earlier, quote, message.seq, message.author)[:MAX_EARLIER]
+        ],
     }
 
 
@@ -686,11 +879,18 @@ def study_claims(db: Session, study: Study) -> list[Claim]:
 def claim_json(
     claim: Claim, answers: Sequence[Answer], user_id: int | None, *, blind: bool
 ) -> dict[str, Any]:
-    """`Claim`. With `blind` and no answer from `user_id`, L2's verdict and reasons, the recount's p and
-    verdict and people's answers are left out."""
+    """`Claim`. With `blind` and no answer from `user_id` the claim is `veiled`: L2's verdict and reasons,
+    the recount's p, verdict and reason and people's answers are left out (spec 17 §4.1). The recount's
+    per-run lists (`runs`) are never returned."""
     mine = [a for a in answers if a.claim_id == claim.id and user_id is not None and a.user_id == user_id]
     own = mine[-1] if mine else None
     recount_out = dict(claim.recount) if isinstance(claim.recount, dict) else None
+    if recount_out is not None:
+        recount_out.pop("runs", None)
+        for side in ("a", "b"):
+            if isinstance(recount_out.get(side), dict):
+                recount_out[side] = {k: v for k, v in recount_out[side].items() if k != "runs"}
+    veiled = blind and own is None
     out: dict[str, Any] = {
         "idx": claim.idx,
         "kind": claim.kind,
@@ -706,11 +906,12 @@ def claim_json(
             if own is not None
             else None
         ),
+        "veiled": veiled,
     }
-    if blind and own is None:
+    if veiled:
         del out["verdict"], out["reasons"], out["people"]
         if recount_out is not None:
-            for key in ("p", "agrees", "holds"):
+            for key in ("p", "agrees", "holds", "reason"):
                 recount_out.pop(key, None)
     return out
 

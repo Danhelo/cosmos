@@ -1,11 +1,12 @@
 // Mock data and handlers for docs/specs/08-researcher-ux.md: highlights and project tags, notifications and
 // their preferences, saved searches. Shaped like the SPEC responses; state lives for the page's lifetime.
-import { ApiError, type AgentHighlightTotals, type AppNotification, type Highlight, type HighlightCreate, type NotificationKind, type NotificationPrefs, type ProjectTag, type SavedSearch, type SearchQuery, type TagColor } from "../api";
+import { ApiError, type AgentHighlightTotals, type AppNotification, type Highlight, type HighlightCreate, type NotificationKind, type NotificationPrefs, type ProjectTag, type SavedSearch, type SearchQuery, type TagColor, type ThreadTargetType } from "../api";
 import { groupHighlights, normalizeTag, placeLabel } from "../lib/highlights";
 import { KINDS } from "../lib/notifications";
 import { compactQuery, paramsFromQuery } from "../lib/searchQuery";
 import * as fx from "./fixtures";
 import { counts as tagUses } from "./tags";
+import { heldTarget } from "./threads";
 
 const HOUR = 3600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
@@ -329,6 +330,16 @@ function notifications(): AppNotification[] {
       read_at: null,
     },
     {
+      id: 10,
+      kind: "reply",
+      project: MAIN,
+      // an answer in the viewer's ask on the study (mock/threads.ts, ask 3): its excerpt goes while they review it blind
+      payload: { comment_id: 9003, author: "vera", author_kind: "agent", target_type: "ask", target_id: "3", where: "a private question", excerpt: "Claim 4: two variants, three epochs each.", mention_id: 9003, run_slug: null, run_name: null, pr: null },
+      url: "/studies/st4dy7ab?panel=ask&ask=3",
+      created_at: ago(0.29),
+      read_at: ago(0.2),
+    },
+    {
       id: 5,
       kind: "highlight_confirmed",
       project: MAIN,
@@ -336,6 +347,16 @@ function notifications(): AppNotification[] {
       url: `/samples/${RICH}?branch=branch-1&kind=channel#msg-12`,
       created_at: ago(0.3),
       read_at: null,
+    },
+    {
+      id: 9,
+      kind: "mention",
+      project: MAIN,
+      // the study's own thread (mock/threads.ts): its text goes while the viewer reviews the study blind
+      payload: { comment_id: 9001, author: "wlanderson0", author_kind: "user", target_type: "study", target_id: "st4dy7ab", where: "study mfa-fixture-audit", body: "@danhelo does the brief say how many epochs each variant gets?", run_slug: null, run_name: null, pr: null },
+      url: "/studies/st4dy7ab?panel=threads&thread=study%3Ast4dy7ab",
+      created_at: ago(0.9),
+      read_at: ago(0.8),
     },
     {
       id: 8,
@@ -413,12 +434,21 @@ function visible(): AppNotification[] {
   return notifications().filter((n) => prefs.items.find((i) => i.kind === n.kind)?.web !== false);
 }
 
+/** A notification as sent: one about a comment the viewer may not read now loses its text (spec 15 §4.12). */
+function sent(n: AppNotification): AppNotification {
+  const p = n.payload ?? {};
+  if (!(n.kind === "mention" || n.kind === "reply") || typeof p["target_type"] !== "string" || typeof p["target_id"] !== "string") return n;
+  if (!heldTarget({ target_type: p["target_type"] as ThreadTargetType, target_id: p["target_id"] })) return n;
+  const { body: _b, excerpt: _e, ...rest } = p;
+  return { ...n, payload: rest };
+}
+
 export function listNotifications(q: URLSearchParams) {
   const kind = q.get("kind");
   const items = visible().filter((n) => (q.get("unread") !== "true" && q.get("unread") !== "1" ? true : !n.read_at) && (!kind || n.kind === kind));
   const offset = Number(q.get("offset") ?? 0);
   const limit = Number(q.get("limit") ?? 30);
-  return { items: items.slice(offset, offset + limit), total: items.length, unread: visible().filter((n) => !n.read_at).length };
+  return { items: items.slice(offset, offset + limit).map(sent), total: items.length, unread: visible().filter((n) => !n.read_at).length };
 }
 
 export function markRead(body: { ids?: number[]; all?: boolean }) {

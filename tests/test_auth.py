@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import re
 from datetime import timedelta
 from pathlib import Path
@@ -12,7 +13,7 @@ from conftest import dev_login
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from cosmos import MIN_CLI_VERSION, __version__, auth
+from cosmos import MIN_CLI_VERSION, __version__, auth, filetypes
 from cosmos.config import Settings
 from cosmos.models import ApiToken, ProjectInvite, ProjectMember, ProjectRepo, User, WebSession
 
@@ -391,10 +392,38 @@ def test_validation_errors_have_string_detail(uploader_client: TestClient):
 
 def test_healthz_and_security_headers(client: TestClient):
     response = client.get("/healthz")
-    assert response.json() == {"ok": True, "version": __version__, "min_cli": MIN_CLI_VERSION}
+    assert response.json() == {
+        "ok": True,
+        "version": __version__,
+        "min_cli": MIN_CLI_VERSION,
+        "uploads": list(filetypes.UPLOAD_SUFFIXES),
+    }
+    assert filetypes.UPLOAD_SUFFIXES == (".eval", ".json", ".html", ".png", ".jpg", ".jpeg", ".webp", ".md")
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["referrer-policy"] == "same-origin"
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    # run files and frame URLs may be framed by the app itself; nothing else may
+    for path in ("/api/runs/abc12345/files/report.html", "/api/frames/t/report.html"):
+        assert client.get(path).headers["x-frame-options"] == "SAMEORIGIN"
+    assert client.get("/api/framesx/t").headers["x-frame-options"] == "DENY"
+
+
+def test_report_routers_mounted_private_and_shared():
+    from fastapi import APIRouter
+
+    from cosmos.api import frames, pages, reports
+    from cosmos.api.app import ROUTERS
+
+    for module in (reports, frames, pages):
+        name = module.__name__.rsplit(".", 1)[1]
+        assert name in ROUTERS and f"{name}:shared_router" in ROUTERS
+        assert isinstance(module.router, APIRouter)
+        assert module.shared_router.prefix == "/api/shared/{token}"
+    # every entry, `module` or `module:name`, names a router `_include` can mount
+    for entry in ROUTERS:
+        module_name, _, attribute = entry.partition(":")
+        module = importlib.import_module(f"cosmos.api.{module_name}")
+        assert isinstance(getattr(module, attribute or "router"), APIRouter), entry
 
 
 def test_spa_served_with_fallback(make_app, settings: Settings, tmp_path):

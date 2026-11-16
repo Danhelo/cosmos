@@ -1,0 +1,445 @@
+/* The Agents place (docs/specs/15 §2.12, §2.13): the Agents page, one agent's page and the add page. */
+@layer pages {
+  /* ------------------------------------------------------------------ layout: a main column and an aside */
+
+  .agents-lead {
+    margin: calc(-1 * var(--s-8)) 0 var(--s-24);
+    font-size: var(--text-14);
+    line-height: var(--lh-20);
+  }
+  .agents-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 760px) minmax(300px, 360px);
+    gap: var(--s-32);
+    align-items: start;
+  }
+  .agents-main {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-24);
+    min-width: 0;
+  }
+  .agents-main > div {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-16);
+    min-width: 0;
+  }
+  .agents-aside {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-24);
+    min-width: 0;
+  }
+  @media (max-width: 1100px) {
+    .agents-layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  /* ------------------------------------------------------------------ agent cards */
+
+  .agents-page .agent-list {
+    display: block;
+  }
+  .agent-cards {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-12);
+  }
+  .agents-page .agent-card {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s-16);
+    padding: var(--s-16) var(--s-20);
+    border: 1px solid var(--border);
+    border-radius: var(--r-14);
+    background: var(--surface);
+  }
+  .agent-card > .satellite {
+    flex: none;
+  }
+  .agent-card-body {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-6);
+  }
+  .agents-page .agent-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--s-4) var(--s-8);
+  }
+  .agents-page .agent-card-name {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-16);
+    line-height: var(--lh-24);
+    font-weight: 600;
+    color: var(--fg);
+    text-decoration: none;
+  }
+  .agents-page a.agent-card-name:hover {
+    color: var(--accent);
+  }
+  .agent-handle {
+    font-family: var(--mono);
+    font-size: var(--text-12);
+    color: var(--fg-muted);
+  }
+  .agent-status {
+    font-size: var(--text-12);
+    color: var(--fg-muted);
+  }
+  .agent-card-head .agent-status {
+    margin-left: auto;
+  }
+  .agent-status[data-tone="live"] {
+    color: var(--aurora);
+  }
+  .agent-status[data-tone="accent"] {
+    color: var(--accent);
+  }
+  .agent-status[data-tone="notice"] {
+    color: var(--notice-fg);
+  }
+  .agent-now {
+    margin: 0;
+    font-size: var(--text-14);
+    line-height: var(--lh-20);
+    color: var(--fg);
+    overflow-wrap: anywhere;
+  }
+  .agent-now.muted {
+    color: var(--fg-muted);
+  }
+  .agent-where {
+    margin: 0;
+    font-size: var(--text-13);
+    line-height: var(--lh-20);
+    color: var(--fg-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .agent-card-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--s-4) var(--s-16);
+    margin-top: var(--s-4);
+    padding-top: var(--s-8);
+    border-top: 1px solid var(--border);
+    font-size: var(--text-12);
+    line-height: var(--lh-16);
+    color: var(--fg-muted);
+  }
+  .agent-card-mentions {
+    margin-left: auto;
+  }
+
+  /* a switched-off agent: one compact dashed row */
+  .agents-page .agent-card.agent-card-disabled {
+    padding: 0;
+    border-style: dashed;
+    background: transparent;
+  }
+  .agent-card-row {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-4) var(--s-12);
+    padding: var(--s-12) var(--s-20);
+    border-radius: var(--r-14);
+    color: var(--fg-2);
+    text-decoration: none;
+  }
+  .agent-card-row:hover {
+    background: var(--surface-hover);
+  }
+  .agent-card-row .agent-card-name {
+    font-size: var(--text-14);
+    line-height: var(--lh-20);
+    font-weight: 500;
+    color: var(--fg-2);
+  }
+  .agent-card-row .agent-status {
+    margin-left: auto;
+  }
+
+  /* ------------------------------------------------------------------ auto-triage, recent mentions */
+
+  .auto-triage {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-8) var(--s-12);
+    padding: var(--s-12) var(--s-16);
+    border-radius: var(--r-14);
+    background: var(--accent-soft);
+  }
+  .auto-triage-text {
+    flex: 1 1 240px;
+    min-width: 0;
+  }
+  .auto-triage-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-16);
+  }
+  .auto-triage-form p {
+    margin: 0;
+  }
+  .agents-recent > summary {
+    display: flex;
+    align-items: center;
+    gap: var(--s-6);
+    min-height: var(--h-md);
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .agents-recent[open] > summary {
+    margin-bottom: var(--s-8);
+  }
+
+  /* ------------------------------------------------------------------ the aside */
+
+  .agents-aside-section {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .agents-aside-title {
+    margin: 0 0 var(--s-8);
+    font-size: var(--text-11);
+    line-height: var(--lh-11);
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--fg-muted);
+  }
+  .agents-aside-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--s-12);
+  }
+  .agent-path {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-2);
+    padding: var(--s-12) 0;
+    border-top: 1px solid var(--border);
+    color: var(--fg);
+    text-decoration: none;
+  }
+  .agent-path-title {
+    font-weight: 600;
+  }
+  .agent-path:hover .agent-path-title,
+  .agent-choice:hover .agent-path-title {
+    color: var(--accent);
+  }
+  .agent-path-text {
+    font-size: var(--text-12);
+    line-height: var(--lh-16);
+    color: var(--fg-2);
+  }
+  .agent-path-command {
+    margin-top: var(--s-6);
+    padding: var(--s-8) var(--s-12);
+    border-radius: var(--r-6);
+    background: var(--surface-2);
+    font-size: var(--text-12);
+    line-height: var(--lh-16);
+    color: var(--fg-2);
+    overflow-wrap: anywhere;
+  }
+  .agent-path-more {
+    padding-top: var(--s-12);
+    border-top: 1px solid var(--border);
+    font-size: var(--text-12);
+    line-height: var(--lh-16);
+    color: var(--fg-muted);
+  }
+  .agent-path-none,
+  .agent-apps-none {
+    margin: 0;
+    padding-top: var(--s-8);
+    border-top: 1px solid var(--border);
+  }
+  .agent-apps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .agent-apps li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--s-2) var(--s-12);
+    padding: var(--s-8) 0;
+    border-top: 1px solid var(--border);
+  }
+  .agent-app-name {
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  .agents-policy {
+    margin: 0;
+    font-size: var(--text-12);
+    line-height: var(--lh-16);
+    color: var(--fg-muted);
+  }
+
+  /* ------------------------------------------------------------------ one agent */
+
+  .agent-page-title {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-12);
+    max-width: 100%;
+    min-width: 0;
+    vertical-align: middle;
+  }
+  .agent-page-title > .satellite {
+    flex: none;
+  }
+  .agent-page-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .agent-page > .agent-where {
+    margin: 0 0 var(--s-24);
+  }
+  .agent-page .agent-section {
+    min-width: 0;
+  }
+  /* while the mentions load: three rows the height of a mention's two lines */
+  .agent-work-skeleton .skeleton {
+    height: 43px;
+    border-radius: var(--r-6);
+  }
+  .agent-section-title {
+    margin: 0 0 var(--s-8);
+    font-size: var(--text-14);
+    line-height: var(--lh-20);
+    font-weight: 600;
+  }
+  .agent-now-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-8);
+    margin: var(--s-6) 0 0;
+  }
+  .agent-more {
+    margin-top: var(--s-8);
+  }
+  .agent-page .table-wrap {
+    width: fit-content;
+    max-width: 100%;
+  }
+  .agent-aside {
+    gap: var(--s-12);
+  }
+  .agent-aside .shown-once {
+    margin: 0;
+  }
+  .agent-aside-section {
+    border-top: 1px solid var(--border);
+  }
+  .agent-aside-section:last-child {
+    border-bottom: 1px solid var(--border);
+  }
+  .agent-aside-section > summary {
+    display: flex;
+    align-items: center;
+    gap: var(--s-6);
+    min-height: var(--h-md);
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .agent-aside-body {
+    padding: var(--s-4) 0 var(--s-16);
+    min-width: 0;
+  }
+  .agent-aside-body fieldset,
+  .agent-made fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .agent-aside .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .agent-switch {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-8) var(--s-12);
+  }
+
+  /* ------------------------------------------------------------------ adding one */
+
+  .agent-choices {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s-12);
+  }
+  .agent-choice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-4);
+    padding: var(--s-16) var(--s-20);
+    border: 1px solid var(--border);
+    border-radius: var(--r-14);
+    background: var(--surface);
+    color: var(--fg);
+    text-decoration: none;
+  }
+  .agent-choice:hover {
+    border-color: var(--border-strong);
+  }
+  .agent-add-page .agent-made {
+    scroll-margin-top: calc(var(--topbar-h) + var(--s-16));
+  }
+  .agent-made-done {
+    align-self: flex-start;
+    margin-top: var(--s-12);
+  }
+  .agent-add-none {
+    margin: 0;
+  }
+  @media (max-width: 720px) {
+    /* a mention's lines wrap on phones */
+    .agent-work-skeleton .skeleton {
+      height: 83px;
+    }
+    .agent-choices {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .agents-page .agent-card {
+      gap: var(--s-12);
+      padding: var(--s-12) var(--s-16);
+    }
+    .agent-card-row {
+      padding: var(--s-12) var(--s-16);
+    }
+  }
+}

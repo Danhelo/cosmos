@@ -3,12 +3,13 @@ import { Link } from "react-router-dom";
 import { api, type ProjectDetail, type ShareLink, type ShareLinkCreated, type ShareTarget } from "../api";
 import { useAsync, useShare } from "../hooks";
 import { formatDate, plural, timeAgo } from "../lib/format";
+import { chord } from "../lib/palette";
 import { projectPath } from "../lib/projects";
 import { defaultExpiry, expiryChoices, expiryText, rangeTargetId, shareButtonMode, shareLinkLabel, shareTitle, targetPath } from "../lib/share";
 import { useCloseThen } from "./closing";
 import { CopyButton } from "./CopyButton";
 import { errorMessage, Feedback, useAction } from "./Forms";
-import { Button, cx, Dialog, useConfirm, useToast } from "./ui";
+import { Button, cx, Dialog, Kbd, useConfirm, useToast } from "./ui";
 
 const WHAT: Record<ShareTarget, string> = {
   run: "this run, its samples and their transcripts",
@@ -18,7 +19,7 @@ const WHAT: Record<ShareTarget, string> = {
 };
 
 const FILES: Record<ShareTarget, string | null> = {
-  run: "Include files: the run's report and logs, and each sample's store values",
+  run: "Include files: the run's reports, images and logs, and each sample's store values",
   sample: "Include the sample's store values (read from its log)",
   range: "Include the sample's store values (read from its log)",
   branch: null,
@@ -39,6 +40,16 @@ export interface ShareButtonProps {
   className?: string;
 }
 
+/** The Share button's place while the project that decides it loads: the same button, out of sight and out of
+ * the Tab order, so the header does not reflow when it lands. */
+export function ShareButtonHeld({ label = "Share", className = "" }: { label?: string; className?: string }) {
+  return (
+    <Button size="sm" className={cx("button-held", className)} tabIndex={-1} aria-hidden="true">
+      {label}
+    </Button>
+  );
+}
+
 /**
  * "Share": a dialog that creates a read-only link to a run, sample, branch or range for people without an
  * account, and lists the target's live links. Uploaders and admins of a project with sharing on see it;
@@ -51,7 +62,8 @@ export function ShareButton({ project, targetType, targetId, rangeOf, range, pla
   const [open, setOpen] = useState(false);
   const detail = loaded.data;
   const mode = detail ? shareButtonMode(detail.role, detail.settings.sharing, share !== null) : null;
-  if (!detail || mode === null) return null;
+  if (!detail) return loaded.error ? null : <ShareButtonHeld label={label} className={className} />;
+  if (mode === null) return null;
   return (
     <>
       <Button size="sm" className={cx("share-button", className)} aria-haspopup="dialog" onClick={() => setOpen(true)} title={mode === "create" ? "Create a read-only link for people without an account" : "Sharing is off in this project"}>
@@ -187,7 +199,7 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, range: fix
             <CopyButton text={created.url} label="Copy link" />
           </div>
         </div>
-        <p className="small muted">Anyone holding it reads {WHAT[created.target_type]} without signing in. Revoke it below or in the project&apos;s Sharing settings.</p>
+        <p className="small muted">Anyone holding it reads {WHAT[created.target_type]} without signing in. Revoke it below or in the project&apos;s Sharing settings. The browser&apos;s own headers and footers print this address on paper.</p>
         <LiveLinks links={links.data?.items} onChanged={links.reload} />
       </>,
       <>
@@ -288,7 +300,9 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, range: fix
         Create link
       </Button>
     </>,
-    "Ctrl+Enter to create",
+    <>
+      <Kbd>{chord("Enter")}</Kbd> to create
+    </>,
   );
 }
 

@@ -13,7 +13,8 @@
 // Every failure is a problem, whoever owns it (CONTRAST_GATE, default "all": A, B, C and a rule no list names;
 // a comma-separated list such as "A" narrows it, one owned by B and C together is gated by either), and so is
 // a page or part of the list that cannot be audited (it does not load or open, or the tour has no such page),
-// so coverage cannot shrink unseen.
+// so coverage cannot shrink unseen. In the dark configurations it also checks the sky's budget (skyBudget, spec
+// 19 §2.3), which is what makes auditing text against the solid --bg right; a failure there is owned by A.
 // kit.cjs runs the same audit on /dev/kit, where every failure is a problem.
 //
 // Without a server, against a mock build (`npm run build:mock`):
@@ -25,18 +26,25 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { REPO, mockDist, serve } = require("./mock.cjs");
+const { checkContext } = require("./theme.cjs");
 
 const STYLES = path.join(REPO, "web", "src", "styles");
 
 // The pages of the contrast list (labels of browser_check.cjs's page tour; MOCK_PAGES has the same labels).
 const PAGES = [
   "projects",
+  "home",
   "runs",
+  "studies",
   "run-rollback",
   "run-swarm",
   "run-results",
   "run-l2",
   "run-l2-score",
+  // spec 18: the grid coloured by ops and by score, and the baseline line with no baseline (the mock's run only)
+  "run-rollback-ops",
+  "run-inspect-score",
+  "run-no-baseline",
   "sample-l2",
   "compare-rollback",
   "transcript-rollback",
@@ -60,6 +68,14 @@ const PAGES = [
   "project-tags",
   "project-sharing",
   "project-agents",
+  // spec 15: the Threads tab, an agent's turn, the Ask tab and one agent's pages
+  "run-threads",
+  "sample-threads",
+  "thread-agent",
+  "run-ask",
+  "project-agent",
+  "project-agent-off",
+  "project-agent-new",
   "admin",
   "admin-users",
   "admin-server",
@@ -80,6 +96,14 @@ const PAGES = [
   "study-ledger",
   "study-transcript",
   "study-brief",
+  // the study while reviewed blind (the veil) and once closed, and blind review's states (spec 17 §6.3): the
+  // mock's pages only (MOCK_ONLY)
+  "study-blind",
+  "study-seen",
+  "study-review-quote",
+  "study-review-frame",
+  "study-review-results",
+  "study-review-many",
   // empty and edge states
   "project-empty",
   "compare",
@@ -98,26 +122,81 @@ const PAGES = [
   // a judge audit (made by browser_check.cjs's judgeAuditFlow on a stack, which audits its own views)
   "judge-audit",
   "judge-audit-item",
+  // spec 16's write-up, report views and pages (browser_checks/reports.cjs audits its own views on a stack)
+  "writeup",
+  "report-image",
+  "report-frame",
+  "page",
+  "page-editor",
+  // the message peek in a thread's agent answer (the mock's thread only)
+  "thread-message",
 ];
-const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer", "highlights-proposals", "highlights-not-right", "judge-audit", "judge-audit-item"]);
+const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer", "highlights-proposals", "highlights-not-right", "judge-audit", "judge-audit-item", "study-blind", "study-seen", "study-review-quote", "study-review-frame", "study-review-results", "study-review-many"]);
+for (const label of ["writeup", "report-image", "report-frame", "page", "page-editor"]) MOCK_ONLY.add(label);
+MOCK_ONLY.add("run-no-baseline");
+MOCK_ONLY.add("thread-message");
+
+// Opens (PANEL_OPEN) or closes (PANEL_SHUT) the side panel with the page header's toggle, whichever way it starts.
+const panelTo = (open) => `(() => { const b = document.querySelector('main .panel-toggle'); if (b && b.getAttribute('aria-expanded') === '${!open}') b.click(); })()`;
+const PANEL_OPEN = panelTo(true);
+const PANEL_SHUT = panelTo(false);
+
+// The mock's thread whose agent answer cites a message (web/src/mock/threads.ts), and that citation.
+const MESSAGE_THREAD = "/runs/k7q2m4xa?panel=threads&thread=message:101:branch-1:14";
+const MESSAGE_CHIP = 'a.cite-chip[href="/samples/101?branch=branch-1#msg-9"]';
+
+// Marks the write-up's chip of a call (`call N`), whose card unfurls the call's cells.
+const CALL_CHIP = "[...document.querySelectorAll('.writeup a.cite-chip')].find((a) => /^call \\d+$/.test(a.textContent.trim()))?.setAttribute('data-call', '')";
 
 // Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
 // label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
 // key; wait: a selector), `root` limits the audit to it (a modal dialog makes the page behind it inert, so
 // only the dialog is read). `only` keeps it to one width. A part that does not open is a problem.
 const OPENED = [
-  { from: "project-agents", label: "project-agents-disabled-open", steps: [{ click: ".agent-card-disabled .agent-card-head button[aria-expanded=false]" }, { wait: ".agent-card-disabled .agent-detail" }] },
-  { from: "runs", label: "switcher-open", steps: [{ click: ".switcher > summary" }, { wait: ".switcher-menu" }], root: ".switcher-menu" },
-  { from: "runs", label: "help-menu-open", only: "1280", steps: [{ click: ".help-menu > summary" }, { wait: ".help-menu [role=menu]" }], root: ".help-menu .popover-panel" },
-  { from: "runs", label: "avatar-menu-open", steps: [{ click: ".user-menu > summary" }, { wait: ".user-menu [role=menu]" }], root: ".user-menu .popover-panel" },
-  { from: "runs", label: "bell-open", steps: [{ click: ".bell > summary" }, { wait: ".bell-menu" }], root: ".bell-menu" },
+  // the comforts (RULINGS seventh round): a focused column handle's line, the evidence and message peeks, the outline
+  { from: "transcript-rollback", label: "panel-handle-focus", only: "1280", steps: [{ eval: PANEL_OPEN }, { wait: "aside.side-panel > .column-handle" }, { eval: "document.querySelector('aside.side-panel > .column-handle').focus()" }, { wait: "aside.side-panel > .column-handle:focus-visible" }], root: ".side-panel" },
+  { from: "writeup", label: "writeup-peek", only: "1280", steps: [{ hover: ".writeup a.num-link" }, { wait: ".peek" }], root: ".peek" },
+  { from: "writeup", label: "writeup-peek-call", only: "1280", steps: [{ eval: CALL_CHIP }, { hover: ".writeup a.cite-chip[data-call]" }, { wait: ".peek .unfurl-cells" }], root: ".peek" },
+  { from: "writeup", label: "writeup-outline-marked", only: "1280", steps: [{ eval: "window.scrollTo(0, document.documentElement.scrollHeight)" }, { wait: ".report-rail .doc-outline a[aria-current=location]" }], root: ".report-rail .doc-outline" },
+  { from: "writeup", label: "writeup-outline-fold", only: "390", steps: [{ click: ".doc-outline-fold > summary" }, { wait: ".doc-outline-fold[open] a" }], root: ".doc-outline-fold" },
+  { from: "thread-message", label: "thread-message-peek", only: "1280", steps: [{ hover: MESSAGE_CHIP }, { wait: ".peek .peek-message-text" }], root: ".peek" },
+  {
+    from: "thread-message",
+    label: "thread-message-peek-rewrite",
+    only: "1280",
+    steps: [
+      { fill: ["aside.side-panel textarea[placeholder='Reply, or @ an agent']", "The post [#4](/samples/101?branch=branch-1&kind=channel#msg-4)."] },
+      { click: "aside.side-panel button.composer-send[aria-label='Send']" },
+      { hover: "aside.side-panel a.cite-chip[href='/samples/101?branch=branch-1&kind=channel#msg-4']" },
+      { wait: ".peek .peek-message-text" },
+    ],
+    root: ".peek",
+  },
+  { from: "thread-message", label: "thread-message-peek-missing", only: "1280", steps: [{ eval: `location.assign(${JSON.stringify(`${MESSAGE_THREAD}&mock_missing=1`)})` }, { wait: MESSAGE_CHIP }, { hover: MESSAGE_CHIP }, { wait: ".peek .peek-message-failed" }], root: ".peek" },
+  { from: "project-agent-off", label: "project-agent-off-open", steps: [{ click: ".agent-page summary:has-text('Switch on')" }, { wait: ".agent-page .agent-switch" }] },
+  { from: "project-agent", label: "project-agent-delete-open", steps: [{ click: ".agent-page summary:has-text('Delete')" }, { wait: ".agent-page button:has-text('Delete @')" }] },
+  { from: "project-agent", label: "project-agent-delete-dialog", steps: [{ click: ".agent-page summary:has-text('Delete')" }, { click: ".agent-page button:has-text('Delete @')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  { from: "thread-agent", label: "thread-agent-trace", steps: [{ click: ".agent-turn .trace-toggle" }, { wait: ".agent-turn .trace-step" }] },
+  // the shell (spec 14): the sidebar's switcher, account menu and bell, the palette, the side panel, the phone's
+  // Menu sheet and the rail's overlay sidebar (at 1000px: `width` resizes the page for the part)
+  { from: "home", label: "switcher-open", steps: [{ click: ".switcher > summary" }, { wait: ".switcher[open] .switcher-menu" }], root: ".switcher[open] .switcher-menu" },
+  { from: "home", label: "avatar-menu-open", only: "1280", steps: [{ click: ".user-menu > summary" }, { wait: ".user-menu [role=menu]" }], root: ".user-menu .popover-panel" },
+  { from: "home", label: "bell-open", steps: [{ click: ".bell > summary" }, { wait: ".bell[open] .bell-menu" }], root: ".bell[open] .bell-menu" },
+  { from: "home", label: "palette-open", steps: [{ blur: true }, { press: "Control+k" }, { wait: "dialog.palette[open] .palette-row" }], root: "dialog.palette" },
+  { from: "home", label: "panel-open", only: "1280", steps: [{ eval: PANEL_OPEN }, { wait: "aside.side-panel .side-panel-body" }], root: ".side-panel" },
+  { from: "home", label: "menu-sheet-open", only: "390", steps: [{ click: "header.topbar-phone button[aria-label='Menu']" }, { wait: "dialog.menu-sheet[open]" }], root: "dialog.menu-sheet" },
+  { from: "home", label: "sidebar-overlay", only: "1280", steps: [{ eval: PANEL_SHUT }, { width: 1000 }, { click: "nav.app-nav-rail .app-nav-toggle" }, { wait: "nav.app-nav-overlay" }], root: "nav.app-nav-overlay" },
   { from: "runs", label: "runs-filters-sheet", only: "390", steps: [{ click: "main .filter-bar-open" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   {
     from: "run-results",
     label: "run-results-compare",
     steps: [{ click: ".results-table tbody tr:nth-child(1) td:nth-of-type(1) .results-pick input" }, { click: ".results-table tbody tr:nth-child(2) td:nth-of-type(1) .results-pick input" }, { wait: ".results-pickbar .results-pickbar-actions button" }],
   },
-  { from: "study-review", label: "study-review-answered", steps: [{ click: ".claim-answers button:has-text(\"Can't tell\")" }, { wait: ".review-reveal" }] },
+  { from: "study-review", label: "study-review-answered", steps: [{ click: ".review-answers button:has-text(\"Can't tell\")" }, { wait: ".review-mark-done" }] },
+  // the veil's button, when there is one: on a stack the tour's admin starts blind review at the tour's
+  // study-review and keeps the reveal of the next configuration; on the mock the study under ?mock_blind=1
+  { from: "study", label: "study-veil-open", steps: [{ eval: "document.querySelector('.study-veil button')?.click()" }, { wait: ".claim-card" }] },
+  { from: "study-blind", label: "study-blind-open", steps: [{ click: ".study-claims-main .study-veil button" }, { wait: ".claim-card" }] },
   { from: "run-results", label: "judge-audit-dialog", steps: [{ click: ".results-judge button:has-text('Audit this judge')" }, { wait: "dialog[open] .callout" }], root: "dialog[open]" },
   { from: "judge-audit", label: "judge-audit-cells", steps: [{ click: ".audit-cells > summary" }, { wait: ".audit-cells[open] li" }] },
   { from: "run-rollback", label: "run-share-dialog", steps: [{ click: "main .page-head button:has-text('Share')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
@@ -125,27 +204,34 @@ const OPENED = [
     from: "transcript-rollback",
     label: "feedback-dialog",
     steps: [
-      { click: ".help-menu > summary", only: "1280" },
-      { click: ".user-menu > summary", only: "390" },
-      { click: "[role=menuitem]:has-text('Send feedback')" },
-      { wait: "dialog[open]" },
+      { click: ".user-menu > summary", only: "1280" },
+      { click: "[role=menuitem]:has-text('Send feedback')", only: "1280" },
+      { click: "header.topbar-phone button[aria-label='Menu']", only: "390" },
+      { click: "dialog.menu-sheet .menu-sheet-item:has-text('Send feedback')", only: "390" },
+      { wait: "dialog[open]:not(.menu-sheet)" },
     ],
-    root: "dialog[open]",
+    root: "dialog[open]:not(.menu-sheet)",
   },
   { from: "transcript-rollback", label: "sample-share-dialog", steps: [{ click: "main .sample-head button:has-text('Share')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   { from: "transcript-rollback", label: "sample-overflow-menu", steps: [{ click: "main .sample-head .overflow-menu > summary" }, { wait: ".overflow-menu-panel [role=menuitem]" }], root: ".overflow-menu-panel" },
   { from: "transcript-rollback", label: "reproduce-dialog", steps: [{ click: "main .sample-head .overflow-menu > summary" }, { click: "[role=menuitem]:has-text('Reproduce')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
-  { from: "transcript-rollback", label: "compare-with-open", only: "1280", steps: [{ click: "main .compare-popover > summary" }, { wait: ".compare-popover .popover-panel" }], root: ".compare-popover .popover-panel" },
+  { from: "transcript-rollback", label: "compare-with-open", only: "1280", steps: [{ click: "main .sample-head .overflow-menu > summary" }, { click: "[role=menuitem]:has-text('Compare with')" }, { wait: "dialog.compare-with-dialog[open] .compare-choices" }], root: "dialog.compare-with-dialog[open]" },
   { from: "transcript-rollback", label: "keys-overlay", only: "1280", steps: [{ blur: true }, { press: "Shift+?" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   { from: "transcript-rollback", label: "highlight-dialog", steps: [{ click: "main button.msg-hl" }, { wait: "dialog[open]" }], root: "dialog[open]" },
-  { from: "transcript-rollback", label: "sample-rail-details", only: "1280", steps: [{ click: ".sample-rail [role=tab]:has-text('Details')" }, { wait: ".sample-rail .rail-details .side-block" }] },
-  { from: "transcript-rollback", label: "sample-sheet-notes", only: "390", steps: [{ click: "main .rail-open:has-text('Notes')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  // the sample's side panel (spec 18 §2.2: spec 14's panel on members' pages) on its Details tab, and on phones
+  // its sheet on Threads and on Details
+  { from: "transcript-rollback", label: "sample-panel-details", only: "1280", steps: [{ eval: PANEL_OPEN }, { click: "aside.side-panel [role=tab]:has-text('Details')" }, { wait: "aside.side-panel #side-panel-details .side-block" }], root: ".side-panel" },
+  { from: "transcript-rollback", label: "sample-sheet-threads", only: "390", steps: [{ click: "main button.panel-toggle" }, { wait: "dialog.panel-sheet[open] [role=tab]" }, { click: "dialog.panel-sheet[open] [role=tab]:has-text('Threads')" }, { wait: "dialog.panel-sheet[open] .threads-tab" }], root: "dialog.panel-sheet[open]" },
+  // the run page's grid view panel and its tag dialog (spec 18 §2.1)
+  { from: "run-rollback", label: "run-grid-view", steps: [{ click: ".grid-view > summary" }, { wait: ".grid-view[open] .grid-view-body" }], root: ".grid-view-panel" },
+  { from: "transcript-rollback", label: "message-actions-hover", only: "1280", steps: [{ hover: ".vrow[id^=msg-] .msg-head" }, { wait: ".vrow[id^=msg-]:hover .msg-actions" }], root: ".vrow[id^=msg-]:hover" },
+  { from: "run-rollback", label: "run-tag-dialog", steps: [{ click: "main .run-head .overflow-menu > summary" }, { click: "[role=menuitem]:has-text('Add a tag')" }, { wait: "dialog.tag-add-dialog[open]" }], root: "dialog.tag-add-dialog[open]" },
   {
     from: "timeline-agents",
     label: "timeline-agents-open",
     steps: [{ click: ".lanes-bar", only: "1280" }, { click: ".lanes-list-toggle", only: "390" }, { wait: ".lanes-detail" }],
   },
-  { from: "transcript-rollback", label: "sample-sheet-details", only: "390", steps: [{ click: "main .rail-open:has-text('Details')" }, { wait: "dialog[open] .side-block" }], root: "dialog[open]" },
+  { from: "transcript-rollback", label: "sample-sheet-details", only: "390", steps: [{ click: "main button.panel-toggle" }, { wait: "dialog.panel-sheet[open] [role=tab]" }, { click: "dialog.panel-sheet[open] [role=tab]:has-text('Details')" }, { wait: "dialog.panel-sheet[open] #side-panel-details .side-block" }], root: "dialog.panel-sheet[open]" },
 ];
 
 // The theme someone picks with the toggle (data-theme), against the system's: a rule that asks the system
@@ -159,12 +245,17 @@ const SHARED_OPENED = [{ label: "shared-sample-notes", only: "390", steps: [{ cl
 // The mock app's pages for the same labels (web/src/mock fixtures), for the command line.
 const MOCK_PAGES = [
   ["projects", "/", "ul.project-grid .project-card"],
-  ["runs", "/p/ma-auto-evals", "table.table tbody tr"],
+  ["home", "/p/ma-auto-evals", "main .home-runs"],
+  ["runs", "/p/ma-auto-evals/runs", "table.table tbody tr"],
+  ["studies", "/p/ma-auto-evals/studies", "main .studies-table, main .studies-card, main .empty-title"],
   ["run-rollback", "/runs/k7q2m4xa", ".grid-table"],
-  ["run-swarm", "/runs/s8w4rm2x", ".grid-table .sample-chip"],
+  ["run-swarm", "/runs/s8w4rm2x", ".grid-table .sample-star"],
   ["run-results", "/runs/l2gr1d4m?tab=results", ".results-table .results-count"],
   ["run-l2", "/runs/l2b0ard7", ".grid-factors"],
-  ["run-l2-score", "/runs/l2b0ard7?colour=score&target=carol", ".grid-table .chip-score-value"],
+  ["run-l2-score", "/runs/l2b0ard7?colour=score&target=carol", ".grid-table .star-value, .grid-stacked .sample-star"],
+  ["run-rollback-ops", "/runs/k7q2m4xa?colour=ops", ".grid-table .sample-star"],
+  ["run-inspect-score", "/runs/i5n3pq7t?colour=score", ".grid-table .sample-star"],
+  ["run-no-baseline", "/runs/n0b4s3ln", ".baseline-line:not([aria-busy])"],
   ["sample-l2", "/samples/801", ".meta-badge-factor"],
   ["compare-rollback", "/runs/k7q2m4xa/compare", ".verdict"],
   ["transcript-rollback", "/samples/101", "[id^=msg-]"],
@@ -190,7 +281,14 @@ const MOCK_PAGES = [
   ["project-health", "/p/ma-auto-evals/settings/health", "main .section-nav"],
   ["project-tags", "/p/ma-auto-evals/settings/tags", "main .section-nav"],
   ["project-sharing", "/p/ma-auto-evals/settings/sharing", "main .section-nav"],
-  ["project-agents", "/p/ma-auto-evals/settings/agents", ".agent-list .agent-card"],
+  ["project-agents", "/p/ma-auto-evals/agents", ".agents-page .agent-list .agent-card"],
+  ["run-threads", "/runs/k7q2m4xa?panel=threads", ".threads-tab .thread-row"],
+  ["sample-threads", "/samples/101?panel=threads", ".threads-tab .thread-row"],
+  ["thread-agent", "/runs/k7q2m4xa?panel=threads&thread=run%3Ak7q2m4xa", ".thread-view .agent-turn"],
+  ["run-ask", "/runs/k7q2m4xa?panel=ask", ".ask-tab"],
+  ["project-agent", "/p/ma-auto-evals/agents/triage", ".agent-page .agent-section"],
+  ["project-agent-off", "/p/ma-auto-evals/agents/judge-old", ".agent-page"],
+  ["project-agent-new", "/p/ma-auto-evals/agents/new?runner=bridge", "form[aria-labelledby=new-agent-heading]"],
   ["admin", "/admin", "main h1"],
   ["admin-users", "/admin/users", "main table"],
   ["admin-server", "/admin/server", "main h1"],
@@ -205,9 +303,15 @@ const MOCK_PAGES = [
   ["setup", "/setup?mock_setup=code", ".setup-steps .setup-step"],
   ["guide", "/guide", ".guide-step"],
   ["guide-agents", "/guide/agents", ".guide-step"],
-  ["study", "/studies/st4dy7ab", ".claim-row"],
-  ["study-timeline", "/studies/st4dy7ab?tab=timeline", ".study-launch"],
-  ["study-review", "/studies/st4dy7ab/review", ".review-claim"],
+  ["study", "/studies/st4dy7ab", ".claim-card"],
+  ["study-blind", "/studies/st4dy7ab?mock_blind=1", ".study-veil"],
+  ["study-seen", "/studies/st4dy7ab?mock_seen=1", ".claim-card"],
+  ["study-timeline", "/studies/st4dy7ab?tab=search", ".study-launch"],
+  ["study-review", "/studies/st4dy7ab/review?claim=7", ".review-claim"],
+  ["study-review-quote", "/studies/st4dy7ab/review?claim=5", ".quote-card"],
+  ["study-review-frame", "/studies/st4dy7ab/review/samples/101?claim=5", "[id^=msg-]"],
+  ["study-review-results", "/studies/st4dy7ab/review?mock_answered=all", ".review-results"],
+  ["study-review-many", "/studies/st4dy7ab/review?mock_claims=24", ".review-claim"],
   ["study-ledger", "/studies/st4dy7ab?tab=ledger", ".study-ledger table tbody tr"],
   ["study-transcript", "/studies/st4dy7ab?tab=transcript", "[id^=msg-]"],
   ["study-brief", "/studies/st4dy7ab?tab=brief", ".study-text"],
@@ -224,6 +328,13 @@ const MOCK_PAGES = [
   ["home-newcomer", "/?mock_me=newcomer", "main .hero h1"],
   ["judge-audit", "/p/ma-auto-evals/review/1", ".audit-reveal tbody tr"],
   ["judge-audit-item", "/p/ma-auto-evals/review/1/6", "#audit-ask-question"],
+  // spec 16 (the study shows by default: spec 17's veil holds only under ?mock_blind=1)
+  ["writeup", "/studies/st4dy7ab?tab=writeup", ".writeup-row"],
+  ["report-image", "/runs/k7q2m4xa/reports/screenshots/grid.png", "main img"],
+  ["report-frame", "/runs/k7q2m4xa/reports/report.html", "iframe.report-frame"],
+  ["page", "/pages/32", "article.writeup"],
+  ["page-editor", "/pages/new?run=k7q2m4xa", ".page-editor"],
+  ["thread-message", MESSAGE_THREAD, MESSAGE_CHIP],
 ];
 const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 
@@ -231,9 +342,9 @@ const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 
 const OWNERS = { A: "tokens and kit", B: "shell, lists, run, settings, admin, account", C: "reading" };
 const OWNED = {
-  A: ["tokens.css", "base.css", "index.css", "ui/", "pages/dev-kit.css"],
-  B: ["shell.css", ...["home", "runs", "run", "run-compare", "interventions", "search", "inbox", "settings", "admin", "account", "setup", "guide"].map((p) => `pages/${p}.css`)],
-  C: [...["sample", "transcript", "diff", "branches", "timeline", "exposure", "highlights", "share", "comments", "judge-audit"].map((p) => `pages/${p}.css`), "vendor/"],
+  A: ["tokens.css", "base.css", "index.css", "motion.css", "ui/", "pages/dev-kit.css"],
+  B: ["shell.css", "palette.css", "side-panel.css", ...["projects", "studies", "home", "runs", "run", "stars", "grid", "run-compare", "interventions", "search", "inbox", "settings", "admin", "account", "setup", "guide"].map((p) => `pages/${p}.css`)],
+  C: [...["sample", "transcript", "diff", "branches", "timeline", "exposure", "highlights", "share", "comments", "judge-audit", "study", "review"].map((p) => `pages/${p}.css`), "vendor/"],
 };
 
 /** The package that owns a stylesheet (a path under web/src/styles), or "?" for one no list names yet. */
@@ -791,18 +902,30 @@ async function audit(page, root = "body") {
         const value = Math.min(ratio(over(edge, fill), fill), ratio(over(edge, around), around));
         if (value + 0.005 < 3) fail("field", el, value, 3, "", [inkOf(el, "border-top-color"), backdropOf(el), backdropOf(el, false)]);
       }
-      const graphics = ".health-icon, .toast-icon, .health-seg, .status-dot, .chip-dot, .chip-agent-dot, .dot, .lanes-bar, .lanes-post";
+      // the health marks (spec 18: the stars of the grid, the level stars, the runs list's strips) draw their shape in
+      // currentColor, so their ink is their colour, against the tile or row behind them
+      const graphics = ".health-icon, .toast-icon, .health-seg, .star-mark, .level-star, .strip-star, .status-dot, .chip-dot, .chip-agent-dot, .dot, .lanes-bar, .lanes-post";
       for (const el of scope.querySelectorAll(graphics)) {
         if (!visible(el) || opacity(el) < 0.05) continue;
         const style = getComputedStyle(el);
         const icon = el.matches(".health-icon, .toast-icon");
-        const ink = parse(icon ? style.color : style.backgroundColor);
-        // a bar's segments fill its track, so they are seen against what is around the bar
+        const star = el.matches(".star-mark, .level-star, .strip-star");
+        const ink = parse(icon || star ? style.color : style.backgroundColor);
+        // a bar's segments fill its track, so they are seen against what is around the bar (the kit's HealthBar)
         const seg = el.matches(".health-seg");
         const around = seg ? behind(el.parentElement, false) : behind(el, icon);
         if (!ink || !around || ink.a === 0) continue;
         const value = ratio(over(ink, around), around);
-        if (value + 0.005 < 3) fail("graphic", el, value, 3, "", [inkOf(el, icon ? "color" : "background-color"), ...opacityOf(el), seg ? backdropOf(el.parentElement, false) : backdropOf(el, icon)]);
+        if (value + 0.005 < 3) fail("graphic", el, value, 3, "", [inkOf(el, icon || star ? "color" : "background-color"), ...opacityOf(el), seg ? backdropOf(el.parentElement, false) : backdropOf(el, icon)]);
+      }
+      // a column handle draws its line in its ::after (2px; --focus while focused): a graphic against the column
+      for (const el of scope.querySelectorAll(".column-handle")) {
+        if (!visible(el)) continue;
+        const ink = parse(getComputedStyle(el, "::after").backgroundColor);
+        const around = behind(el.parentElement, false);
+        if (!ink || !around || ink.a === 0) continue;
+        const value = ratio(over(ink, around), around);
+        if (value + 0.005 < 3) fail("graphic", el, value, 3, "", [backdropOf(el.parentElement, false)]);
       }
       return out;
     },
@@ -902,6 +1025,89 @@ function summarise(dir, configs) {
   fs.writeFileSync(path.join(dir, "contrast-summary.txt"), out.join("\n"));
 }
 
+// ------------------------------------------------------------------ the sky's budget (spec 19 §2.3)
+
+// Text over the sky is audited against the solid --bg (the sky is no ancestor of any text), which is right only
+// while the sky stays faint: every star (--sky-stars) at most 40 % alpha, every glow (an ellipse, --sky-glow) at
+// most 8 % and never in the aurora's hue, and --fg-muted on --bg under the brightest glow still 4.5:1.
+const SKY = { star: 40, glow: 8, text: 4.5 };
+
+/** rgb(r g b / a%), rgb(r, g, b, a) and the like as { r, g, b, a } (a from 0 to 1), or null. */
+function rgbOf(text) {
+  const m = /rgba?\(([^)]*)\)/.exec(text || "");
+  if (!m) return null;
+  const [r, g, b, a] = m[1].split(/[\s,/]+/).filter(Boolean);
+  const alpha = a === undefined ? 1 : a.endsWith("%") ? parseFloat(a) / 100 : parseFloat(a);
+  const out = { r: parseFloat(r), g: parseFloat(g), b: parseFloat(b), a: alpha };
+  return Object.values(out).every(Number.isFinite) ? out : null;
+}
+
+/** WCAG contrast of two opaque colours. */
+function contrastOf(x, y) {
+  const lum = ({ r, g, b }) =>
+    [r, g, b].map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const [hi, lo] = [lum(x), lum(y)].sort((a, b) => b - a);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/**
+ * What breaks the sky's budget, as contrast failures owned by A (tokens): `sky` is a dark theme's computed
+ * --sky-glow and --sky-stars ({ glow, stars }), `colours` the computed --fg-muted, --bg and --aurora (rgb()
+ * strings). [] when it holds.
+ */
+function skyBudget(sky, colours) {
+  const out = [];
+  const fail = (token, ratio, need, text) => out.push({ kind: "sky", selector: token, ratio, need, text, owner: "A", causes: [{ what: "token", file: "tokens.css", selector: token }] });
+  const [muted, bg, aurora] = [colours.fgMuted, colours.bg, colours.aurora].map(rgbOf);
+  if (!muted || !bg || !aurora) return fail("--sky-glow", 0, "colours", `unreadable --fg-muted, --bg or --aurora: ${JSON.stringify(colours)}`), out;
+  let worst = contrastOf(muted, bg);
+  for (const [token, value] of [["--sky-glow", sky.glow], ["--sky-stars", sky.stars]]) {
+    if (!value || value.trim() === "none") {
+      fail(token, 0, "a sky", `no ${token} in the dark theme`);
+      continue;
+    }
+    for (const layer of parts(value)) {
+      const colour = rgbOf(layer);
+      const glow = /\bellipse\b/.test(layer);
+      if (!colour) {
+        fail(token, 0, "an rgb() colour", `a layer whose colour cannot be read: ${layer.slice(0, 60)}`);
+        continue;
+      }
+      const pct = Math.round(colour.a * 1000) / 10;
+      if (pct > (glow ? SKY.glow : SKY.star)) fail(token, pct, `≤ ${glow ? SKY.glow : SKY.star}%`, `${glow ? "a glow" : "a star"} at ${pct}%: ${layer.slice(0, 60)}`);
+      if (!glow) continue;
+      if (colour.r === aurora.r && colour.g === aurora.g && colour.b === aurora.b) fail(token, pct, "not the aurora", `a glow in the aurora's hue: ${layer.slice(0, 60)}`);
+      const under = { r: colour.r * colour.a + bg.r * (1 - colour.a), g: colour.g * colour.a + bg.g * (1 - colour.a), b: colour.b * colour.a + bg.b * (1 - colour.a) };
+      worst = Math.min(worst, contrastOf(muted, under));
+    }
+  }
+  worst = Math.round(worst * 100) / 100;
+  if (worst + 0.005 < SKY.text) fail("--sky-glow", worst, SKY.text, "--fg-muted on --bg under the brightest glow");
+  return out;
+}
+
+/** Reads the sky and the colours it is measured with on `page` and adds the budget to `report` (dark only). */
+async function auditSky(page, cfg, report) {
+  if (cfg.colorScheme !== "dark") return;
+  try {
+    const read = await page.evaluate(() => {
+      const probe = document.createElement("span");
+      document.body.append(probe);
+      const colour = (token) => {
+        probe.style.color = `var(${token})`;
+        return getComputedStyle(probe).color;
+      };
+      const root = getComputedStyle(document.documentElement);
+      const out = { sky: { glow: root.getPropertyValue("--sky-glow"), stars: root.getPropertyValue("--sky-stars") }, fgMuted: colour("--fg-muted"), bg: colour("--bg"), aurora: colour("--aurora") };
+      probe.remove();
+      return out;
+    });
+    report.add("sky-budget", skyBudget(read.sky, read));
+  } catch (err) {
+    report.miss("sky-budget", err.message.split("\n")[0]);
+  }
+}
+
 const fits = (part, cfg) => !part.only || cfg.name.includes(part.only);
 
 /** Runs a part's steps. */
@@ -911,9 +1117,11 @@ async function open(page, part, cfg) {
     if (step.click) await page.locator(`${step.click} >> visible=true`).first().click({ timeout: 5000 }); else if (step.press) await page.keyboard.press(step.press);
     else if (step.blur) await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
     else if (step.eval) await page.evaluate(step.eval);
+    else if (step.hover) await page.locator(`${step.hover} >> visible=true`).first().hover({ timeout: 5000 });
+    else if (step.fill) await page.locator(`${step.fill[0]} >> visible=true`).first().fill(step.fill[1], { timeout: 5000 });
+    else if (step.width) await page.setViewportSize({ width: step.width, height: page.viewportSize().height });
     else if (step.wait) await page.locator(step.wait).first().waitFor({ timeout: 10000 });
   }
-  await page.waitForTimeout(250); // the opening animation
 }
 
 async function load(page, url, selector) {
@@ -934,12 +1142,15 @@ async function auditPages(page, cfg, pages, report) {
       continue;
     }
     for (const part of OPENED.filter((p) => p.from === label && fits(p, cfg))) {
+      const size = page.viewportSize();
       try {
         await load(page, url, selector);
         await open(page, part, cfg);
         report.add(part.label, await audit(page, part.root ?? "body"));
       } catch (err) {
         report.miss(part.label, `(from ${label}) ${err.message.split("\n")[0]}`);
+      } finally {
+        if (part.steps.some((s) => s.width)) await page.setViewportSize(size);
       }
     }
   }
@@ -948,7 +1159,7 @@ async function auditPages(page, cfg, pages, report) {
 /** The shared sample, signed out, in a context of the configuration's own. */
 async function auditShared(browser, cfg, url, report) {
   const { name, ...options } = cfg;
-  const context = await browser.newContext(options);
+  const context = await checkContext(browser, options);
   try {
     const page = await context.newPage();
     try {
@@ -998,6 +1209,7 @@ async function run(page, cfg, ctx) {
     ctx.pages.map(([label, url, selector]) => [label, `${ctx.base}${url}`, selector]),
     report,
   );
+  await auditSky(page, cfg, report);
   const token = ctx.ids && ctx.ids.share && ctx.ids.share.sample && ctx.ids.share.sample.token;
   if (token) await auditShared(page.context().browser(), cfg, `${ctx.base}/s/${token}`, report);
   else report.miss("shared-sample", "the tour made no share link for the sample");
@@ -1041,6 +1253,24 @@ function selfTest() {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+  // the sky's budget: today's dark sky holds; a bright star, a strong glow, a teal glow and a glow that drowns
+  // the muted text are each caught
+  const colours = { fgMuted: "rgb(141, 151, 183)", bg: "rgb(7, 10, 20)", aurora: "rgb(111, 231, 221)" };
+  const star = (a) => `radial-gradient(circle at 6% 38%, rgb(236 239 250 / ${a}%) 0 1px, transparent 1.6px)`;
+  const glow = (rgb, a) => `radial-gradient(ellipse 55% 45% at 92% 4%, rgb(${rgb} / ${a}%), transparent 70%)`;
+  // the layers given, sorted into the two tokens; a token given no layer keeps today's value
+  const split = (...layers) => ({
+    glow: layers.filter((l) => l.includes("ellipse")).join(", ") || glow("199 214 255", 6),
+    stars: layers.filter((l) => !l.includes("ellipse")).join(", ") || star(40),
+  });
+  const sky = (...layers) => skyBudget(split(...layers), colours).map((f) => f.need);
+  expect(sky(star(40), glow("199 214 255", 6), glow("157 177 255", 6)).length === 0, `the dark sky breaks its own budget: ${sky(star(40), glow("199 214 255", 6)).join(", ")}`);
+  expect(sky(star(45)).join() === "≤ 40%", `a star at 45 % is not caught (${sky(star(45))})`);
+  expect(sky(glow("199 214 255", 10)).join() === "≤ 8%", `a glow at 10 % is not caught (${sky(glow("199 214 255", 10))})`);
+  expect(sky(glow("111 231 221", 6)).join() === "not the aurora", `a teal glow is not caught (${sky(glow("111 231 221", 6))})`);
+  expect(skyBudget(split(glow("236 239 250", 8)), { ...colours, fgMuted: "rgb(80, 88, 112)" }).some((f) => f.need === SKY.text), "muted text under the brightest glow is not measured");
+  expect(skyBudget({ glow: "none", stars: "none" }, colours).length === 2, "a dark theme without a sky passes");
+  expect(skyBudget({ ...split(), stars: "none" }, colours).map((f) => f.selector).join() === "--sky-stars", "a dark theme without its stars passes");
   return wrong;
 }
 
@@ -1076,13 +1306,14 @@ async function main(argv) {
   try {
     for (const cfg of CONFIGS.filter((c) => names.includes(c.name))) {
       const { name, ...options } = cfg;
-      const context = await browser.newContext(options);
+      const context = await checkContext(browser, options);
       const page = await context.newPage();
       page.on("pageerror", (err) => console.log(`  ${name}: page error: ${err.message}`));
       const report = new Report(name, gated);
       if (!only) absent(MOCK_PAGES.map(([label]) => label), report);
       const pages = MOCK_PAGES.filter(([label]) => !only || only.test(label)).map(([label, url, selector]) => [label, `${base}${url}`, selector]);
       await auditPages(page, cfg, pages, report);
+      if (!only || only.test("sky-budget")) await auditSky(page, cfg, report);
       if (!only || only.test("shared-sample")) await auditShared(browser, cfg, `${base}${MOCK_SHARED}`, report);
       await context.close();
       report.write(out);
@@ -1111,4 +1342,4 @@ if (require.main === module) {
   );
 }
 
-module.exports = { run, audit, lines, why, ownerOf, gate, gatedOwner, Report, summarise, selfTest, sourceIndex, PAGES, OPENED, MOCK_PAGES };
+module.exports = { run, audit, lines, why, ownerOf, gate, gatedOwner, Report, summarise, selfTest, sourceIndex, skyBudget, PAGES, MOCK_ONLY, OPENED, MOCK_PAGES };

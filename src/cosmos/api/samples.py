@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import Path as PathParam
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
@@ -192,6 +193,50 @@ def branch_messages(
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(Message.seq, Message.id).offset(offset).limit(limit))
     return {"items": [message_json(m) for m in rows], "total": total}
+
+
+MESSAGE_CHARS = 4000
+"""The most of a message's `content` that one message by its place returns (the evidence peek's card)."""
+Seq = Annotated[int, PathParam(ge=0, le=2**31 - 1)]
+
+
+def opens_on(sample: Sample) -> str:
+    """The transcript the sample page opens on (the web's `hasChannelPosts`): the channel posts when Orbit
+    read the sample or it predates adapters, else the chat."""
+    adapters = sample.adapters or []
+    orbit = any(isinstance(a, dict) and a.get("name") in ("orbit", "orbit_audit") for a in adapters)
+    return "channel" if orbit or (not adapters and not (sample.facets or {}).get("task")) else "chat"
+
+
+@router.get("/api/samples/{sample_id}/branches/{key}/messages/{seq}")
+def branch_message(
+    sample_id: int,
+    key: str,
+    seq: Seq,
+    caller: CallerDep,
+    db: DbSession,
+    store: BlobStoreDep,
+    settings: SettingsDep,
+    kind: Kind | None = None,
+) -> dict:
+    """One message by its place, as an item of the messages list gives it, its `content` cut to
+    `MESSAGE_CHARS` (`truncated` says so). Without `kind`, the place is in the transcript the Transcript tab
+    opens on (`opens_on`), so a card shows the message a click on the same link lands on."""
+    sample, _run = get_sample(db, sample_id, caller)
+    get_branch(db, sample, key, caller)
+    restore_messages(db, store, settings, sample, required=True)
+    query = select(Message).where(
+        Message.sample_fk == sample.id,
+        Message.branch_key == key,
+        Message.kind == (kind or opens_on(sample)),
+        Message.seq == seq,
+    )
+    message = db.scalars(query.order_by(Message.id).limit(1)).first()
+    if message is None:
+        raise HTTPException(404, f"message {seq} not found")
+    shaped = message_json(message)
+    content = shaped["content"] or ""
+    return {**shaped, "content": content[:MESSAGE_CHARS], "truncated": len(content) > MESSAGE_CHARS}
 
 
 @router.get("/api/samples/{sample_id}/branches/{key}/events")

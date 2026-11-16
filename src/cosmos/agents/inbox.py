@@ -8,6 +8,10 @@ answered in time (`mentions.expire_overdue`). A finished mention cannot change a
 The inbox hands out every open mention, `working` ones too: a runner that stopped or crashed after its first
 progress line never finished it, and its next run must see it again. Whoever reads the inbox in a loop gets
 the same open mention more than once (the event stream's `Last-Event-ID` and the bridge skip repeats).
+
+A runner shows its work as steps (`post_steps`, `cosmos.agents.steps`); a progress line is also a `note`
+step. A finished mention, or one a person stopped, is 409 with its `status` (`Closed`), so a runner knows to
+stop.
 """
 
 from __future__ import annotations
@@ -15,11 +19,12 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, joinedload
 
-from cosmos.agents import mentions
+from cosmos import asks
+from cosmos.agents import mentions, steps
 from cosmos.agents.notify import Notification, notify
 from cosmos.agents.service import (
     OPEN_STATUSES,
@@ -39,17 +44,31 @@ HISTORY = 10
 """Earlier comments of the thread an inbox item carries."""
 HISTORY_CHARS = 2000
 MAX_PROGRESS = 200
-MAX_REPLY = 8000
+MAX_REPLY = 12_000
 MAX_NOTE = 500
+MAX_ID = 2**31 - 1
+
+
+FEATURES = ("steps", "stop", "asks")
+"""What this server offers runners beyond spec 05 (`whoami`): a runner posts steps only when it lists them."""
+
+
+class Closed(HTTPException):
+    """409 on a mention that is finished (or stopped): `status` is its status, sent beside `detail`."""
+
+    def __init__(self, status: str) -> None:
+        super().__init__(409, f"the mention is {status} already")
+        self.status = status
 
 
 # --- inbox items ----------------------------------------------------------------------------
 
 
 def _anchor(target_type: str, target_id: str) -> dict[str, Any]:
-    """The sample, branch and message a thread is on (None where it is not that deep); a range of messages
-    (`<from>-<to>`, spec 08) is `seq` to `seq_to`."""
-    parts = target_id.split(":") if target_type != "run" else []
+    """The sample, branch and message a thread is on (None where it is not that deep, and for a thread that
+    is not on a sample: a run, a study, a claim); a range of messages (`<from>-<to>`, spec 08) is `seq` to
+    `seq_to`."""
+    parts = target_id.split(":") if target_type in ("sample", "branch", "message", "range") else []
     low, _, high = parts[2].partition("-") if len(parts) > 2 else ("", "", "")
     return {
         "sample": int(parts[0]) if parts else None,
@@ -68,9 +87,25 @@ def _from(comment: Comment) -> dict[str, Any]:
 
 def item_json(db: Session, settings: Settings, mention: Mention) -> dict[str, Any]:
     """An inbox item: the comment that mentions the agent, its thread (with its page), the run, sample,
-    branch and message it is on, who wrote it, and the thread's earlier comments."""
+    branch and message it is on, who wrote it, and the thread's earlier comments. In a private ask (spec 15
+    §4.11) the thread's page is the ask's, the place is what it is about, and `ask` says so (null otherwise)."""
     comment = mention.comment
     run = db.get(Run, comment.run_id) if comment.run_id is not None else None
+    ask = steps.ask_of(db, comment) if comment.target_type == "ask" else None
+    if ask is not None:
+        url = asks.ask_url(settings, ask)
+        place = asks.context_place(db, ask)
+        about = {
+            "id": ask.id,
+            "context": {**asks.context_json(db, ask), "url": settings.public_url + ask.context_url},
+        }
+    else:
+        url = comments_api.thread_url(settings, comment.target_type, comment.target_id)
+        place = {
+            "run": run.slug if run is not None else None,
+            **_anchor(comment.target_type, comment.target_id),
+        }
+        about = None
     earlier = list(
         db.scalars(
             select(Comment)
@@ -101,11 +136,11 @@ def item_json(db: Session, settings: Settings, mention: Mention) -> dict[str, An
         "thread": {
             "target_type": comment.target_type,
             "target_id": comment.target_id,
-            "url": comments_api.thread_url(settings, comment.target_type, comment.target_id),
+            "url": url,
             "project": mention.agent.project.slug,
         },
-        "run": run.slug if run is not None else None,
-        **_anchor(comment.target_type, comment.target_id),
+        **place,
+        "ask": about,
         "from": _from(comment),
         "history": [
             {
@@ -151,13 +186,15 @@ def take(
     now = utcnow()
     for mention in db.scalars(query):
         if (why := gone(db, mention)) is not None:
-            mention.status, mention.note = "expired", f"not answered: {why}"
+            steps.close(db, mention, "expired", f"not answered: {why}")
             continue
         items.append(item_json(db, settings, mention))
+        mention.attempts += 1
         if mention.status == "pending":
             mention.status, mention.delivered_at = "delivered", now
             items[-1]["status"] = "delivered"
-        mention.attempts += 1
+            db.flush()
+            steps.emit_status(db, mention)
     db.commit()
     return items
 
@@ -171,23 +208,27 @@ def open_mention(db: Session, agent: Agent, mention_id: int) -> Mention:
     Read again: the hosted runner's session holds the mention from before its model call (sessions keep their
     rows across commits), and a mention answered, expired or released meanwhile (its agent disabled, another
     worker answering it) must not be answered a second time."""
-    mention = db.get(Mention, mention_id, with_for_update=True, populate_existing=True)
+    mention = None
+    if 0 < mention_id <= MAX_ID:  # a larger number is no row's id, and the database refuses to look for it
+        mention = db.get(Mention, mention_id, with_for_update=True, populate_existing=True)
     if mention is None or mention.agent_id != agent.id:
         raise HTTPException(404, "mention not found")
     if mention.status not in OPEN_STATUSES:
-        raise HTTPException(409, f"the mention is {mention.status} already")
+        raise Closed(mention.status)
     return mention
 
 
 def progress(db: Session, agent: Agent, mention_id: int, text: str) -> dict[str, Any]:
     """Show `text` (one line, at most 200 characters) under the mention; it is now `working`. Commits."""
-    line = " ".join(text.split())[:MAX_PROGRESS]
+    whole = " ".join(text.split())
+    line = whole[:MAX_PROGRESS]
     if not line:
         raise HTTPException(422, "text: a progress line cannot be empty")
-    if (label := scan_text(line)) is not None:
+    if (label := scan_text(whole)) is not None:  # before the cut, which could leave all but the end of one
         raise HTTPException(422, f"progress refused: it looked like it contained a secret (pattern {label})")
     mention = open_mention(db, agent, mention_id)
     now = utcnow()
+    was = mention.status
     mention.status = "working"
     mention.delivered_at = mention.delivered_at or now
     db.execute(
@@ -195,6 +236,9 @@ def progress(db: Session, agent: Agent, mention_id: int, text: str) -> dict[str,
         .values(mention_id=mention.id, text=line, updated_at=now)
         .on_conflict_do_update(index_elements=["mention_id"], set_={"text": line, "updated_at": now})
     )
+    steps.note(db, mention, line)  # old runners' lines show in the trace too
+    if was != "working":
+        steps.emit_status(db, mention)
     db.commit()
     return {"id": mention.id, "status": mention.status, "progress": line, "note": mention.note}
 
@@ -208,9 +252,14 @@ def reply(
     *,
     model_label: str | None = None,
     via: str | None = None,
+    usage: dict[str, int] | None = None,
+    record: bool = True,
 ) -> dict[str, Any]:
     """Post the agent's answer in the mention's thread (`parent_id` = the mention's comment), mark the
     mention `answered` and tell its writer. Returns the comment.
+
+    `usage` (`{input_tokens, output_tokens}`) becomes the mention's totals (else the sum of its steps'), and
+    with `record` it is added to the agent's use today (the hosted runner records each model call itself).
 
     A reply that looks like it holds a secret, in its body or in the model label or `via` shown with it, is
     refused (422) and fails the mention, naming the pattern only. A reply that cannot be posted at all (the
@@ -224,6 +273,8 @@ def reply(
         raise HTTPException(422, f"body: a reply is at most {MAX_REPLY} characters")
     label_text = (model_label or "").strip()[:100]
     via = (via or "").strip()[:60] or None
+    if any("\x00" in value for value in (text, label_text, via or "")):  # refused, the mention stays open
+        raise HTTPException(400, "holds a NUL character")
     mention = open_mention(db, agent, mention_id)
     for value in (text, label_text, via or ""):
         if (label := scan_text(value)) is not None:
@@ -248,14 +299,29 @@ def reply(
             parent_id=comment.id,
             answering_depth=mention.depth,
             commit=False,
+            ask=steps.ask_of(db, comment) if comment.target_type == "ask" else None,
         )
     except HTTPException as exc:  # the thread is gone (404), or full of agent comments (429), ...
         db.rollback()
         mention = open_mention(db, agent, mention_id)
         return _fail_and_raise(db, mention, exc.status_code, f"couldn't post: {exc.detail}")
-    mention.status, mention.answered_comment_id = "answered", posted["id"]
-    record_usage(db, agent.id, replies=1)
+    mention.answered_comment_id = posted["id"]
+    steps.close(db, mention, "answered", usage=usage)
+    counted = usage if usage is not None and record else {}
+    record_usage(
+        db,
+        agent.id,
+        replies=1,
+        input_tokens=counted.get("input_tokens") or 0,
+        output_tokens=counted.get("output_tokens") or 0,
+    )
     if comment.author_id is not None:
+        ask = steps.ask_of(db, comment) if comment.target_type == "ask" else None
+        if ask is not None:  # a private question: only its asker hears of the answer, at the ask's page
+            where, url = "your private question", asks.ask_url(settings, ask)
+        else:
+            where = "you on " + comments_api.thread_label(comment.target_type, comment.target_id)
+            url = comments_api.thread_url(settings, comment.target_type, comment.target_id)
         notify(
             db,
             Notification(
@@ -264,9 +330,8 @@ def reply(
                 project_id=comment.project_id,
                 comment_id=posted["id"],
                 actor={"kind": "agent", "handle": agent.handle, "owner": agent.owner.login},
-                text=f"@{agent.handle} answered you on "
-                + comments_api.thread_label(comment.target_type, comment.target_id),
-                url=comments_api.thread_url(settings, comment.target_type, comment.target_id),
+                text=f"@{agent.handle} answered {where}",
+                url=url,
                 extra={
                     "mention_id": mention.id,
                     "target_type": comment.target_type,
@@ -279,22 +344,44 @@ def reply(
 
 
 def _fail_and_raise(db: Session, mention: Mention, status: int, note: str) -> Any:
-    mention.status, mention.note = "failed", note[:MAX_NOTE]
+    steps.close(db, mention, "failed", note[:MAX_NOTE])
     db.commit()
     raise HTTPException(status, note)
 
 
 def finish(db: Session, agent: Agent, mention_id: int, status: str, note: str | None) -> dict[str, Any]:
     """`acked` (done without a reply, e.g. "not for me") or `failed` ("couldn't answer: <note>"). Commits."""
-    text = " ".join((note or "").split())[:MAX_NOTE] or None
+    whole = " ".join((note or "").split())
+    text = whole[:MAX_NOTE] or None
     if status == "failed" and not text:
         raise HTTPException(422, "note: say why the mention could not be answered")
-    if text is not None and (label := scan_note(text)) is not None:  # may quote a refusal's "(pattern X)"
+    if text is not None and (label := scan_note(whole)) is not None:  # may quote a refusal's "(pattern X)"
         raise HTTPException(422, f"note refused: it looked like it contained a secret (pattern {label})")
     mention = open_mention(db, agent, mention_id)
-    mention.status, mention.note = status, text
+    steps.close(db, mention, status, text)
     db.commit()
     return {"id": mention.id, "status": mention.status, "note": mention.note}
+
+
+def post_steps(db: Session, agent: Agent, mention_id: int, posted: list[steps.StepIn]) -> dict[str, Any]:
+    """A runner's steps on its open mention (spec 15 §4.3): appended, or updated by key, so a retried request
+    changes nothing. 422 for a label that looks like a secret (nothing is stored) or past 200 steps, 429 over
+    5 requests a second. Commits; returns `{mention: MentionState}`."""
+    checked = steps.check(posted)
+    mention = open_mention(db, agent, mention_id)
+    steps.limit_rate(mention.id)  # its own mention's rate: another agent's requests never count towards it
+    was = mention.status
+    steps.upsert(db, mention, checked)
+    if was != "working":
+        steps.emit_status(db, mention)
+    db.commit()
+    return {"mention": state(db, mention)}
+
+
+def state(db: Session, mention: Mention) -> dict[str, Any]:
+    """The mention's `MentionState`, as its agent sees it."""
+    found = mentions.mention_states(db, [mention.comment_id])[mention.comment_id]
+    return next(s for s in found if s["id"] == mention.id)
 
 
 def whoami(db: Session, settings: Settings, auth: AgentAuth) -> dict[str, Any]:
@@ -315,15 +402,21 @@ def whoami(db: Session, settings: Settings, auth: AgentAuth) -> dict[str, Any]:
         "mcp_url": settings.mcp_url if settings.mcp else None,
         "inbox_url": f"{settings.public_url}/api/agent/inbox",
         "tools": [t.name for t in available({READ, COMMENT, AGENT})],
+        "features": list(FEATURES),
     }
 
 
-def release(db: Session, agent: Agent) -> int:
-    """Expire the open mentions of an agent that was just disabled (flushes); returns how many."""
-    result = db.execute(
-        update(Mention)
-        .where(Mention.agent_id == agent.id, Mention.status.in_(OPEN_STATUSES))
-        .values(status="expired", note=f"@{agent.handle} was disabled")
-        .execution_options(synchronize_session=False)
+def release(db: Session, agent: Agent, how: str = "disabled") -> int:
+    """Expire the open mentions of an agent that was just disabled, or `how` ("deleted") (flushes); returns
+    how many."""
+    rows = list(
+        db.scalars(
+            select(Mention)
+            .where(Mention.agent_id == agent.id, Mention.status.in_(OPEN_STATUSES))
+            .order_by(Mention.id)
+            .with_for_update()
+        )
     )
-    return result.rowcount or 0
+    for mention in rows:
+        steps.close(db, mention, "expired", f"@{agent.handle} was {how}")
+    return len(rows)

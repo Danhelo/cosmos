@@ -9,10 +9,11 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError, type CellComparison, type HolmResult, type ResultCheck, type Results, type ResultValue, type RunDetail } from "../../api";
 import { Async, ErrorBox } from "../../components/States";
 import { ScopedLink } from "../../components/ScopedLink";
-import { Badge, Button, Checkbox, EmptyState, FilterBar, FilterChip, Select, usePhone } from "../../components/ui";
+import { Badge, Button, Checkbox, cx, EmptyState, FilterBar, FilterChip, Select, usePhone } from "../../components/ui";
 import { useAsync, useReader, useShare } from "../../hooks";
 import { plural } from "../../lib/format";
 import { auditFor, auditLine } from "../../lib/judgeAudits";
+import { usePaletteActions } from "../../lib/palette";
 import { projectPath } from "../../lib/projects";
 import { JudgeAuditDialog, type AuditCell } from "./JudgeAuditDialog";
 import { apiQuery, cellName, cellOf, cellSamplesQuery, countLabel, countOptions, decodePick, encodePick, formatP, levelLabel, pickRef, rateStep, readResultsQuery, RESULT_KEYS, type CellPick, type ResultsQuery } from "../../lib/results";
@@ -53,7 +54,7 @@ export function ResultsTab({ run }: { run: RunDetail }) {
       ) : null}
       {failed ? (
         <EmptyState
-          icon="filter"
+          drawing="nomatch"
           title="This measure has no values in this run"
           action={
             <Button variant="secondary" size="sm" onClick={() => update(Object.fromEntries(TABLE_KEYS.map((k) => [k, null])))}>
@@ -214,6 +215,8 @@ function ResultsBody({ run, results, query, update, measureRef, readOnly }: { ru
   const audits = useAsync(() => (readOnly ? Promise.resolve({ items: [] }) : api.runJudgeAudits(run.slug)), [run.slug, readOnly]);
   const audit = auditFor(audits.data?.items ?? [], results.measure, results.count_as);
   const [auditing, setAuditing] = useState<AuditCell[] | null>(null);
+  // the palette's counterpart of "Audit this judge…", while the judge line offers it (spec 17)
+  usePaletteActions(readOnly || noValues ? [] : [{ id: "run.audit-judge", label: "Audit this judge", icon: "check", run: () => setAuditing([]) }]);
   const pickedCells = [a, b].flatMap((p) => {
     const ref = p ? pickRef(results, p) : null;
     return p && ref ? [{ target: p.target, ...ref }] : [];
@@ -245,7 +248,11 @@ function ResultsBody({ run, results, query, update, measureRef, readOnly }: { ru
               ) : null}
             </>
           ) : (
-            <span className="muted"> · not audited</span>
+            // held, unseen, while the audits load: "not audited" only once they say so
+            <span className={cx("muted", !audits.data && !audits.error && "results-judge-held")} aria-hidden={!audits.data && !audits.error ? true : undefined}>
+              {" "}
+              · not audited
+            </span>
           )}
           {!readOnly && !noValues ? (
             <Button size="sm" variant="ghost" onClick={() => setAuditing([])}>
@@ -255,7 +262,7 @@ function ResultsBody({ run, results, query, update, measureRef, readOnly }: { ru
         </span>
       </div>
       {noValues || !results.targets.length ? (
-        <EmptyState icon="filter" title={results.targets.length ? "No sample has a value of this measure" : "No targets picked"}>
+        <EmptyState drawing="nomatch" title={results.targets.length ? "No values for this measure" : "No targets picked"}>
           {results.targets.length ? "Pick another measure." : "Pick at least one target."}
         </EmptyState>
       ) : (

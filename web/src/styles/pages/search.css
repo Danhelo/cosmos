@@ -1,6 +1,18 @@
 /* Search: the query box, the hits (identical text folded into "Same text in N samples"), and what the search
    and Interventions pages share: "Save search", the run combobox and "Saved as". */
 @layer pages {
+/* the rail: the sidebar's width (--w-nav, so page titles share one edge), no panel, a hairline on its right only (as the runs list's) */
+@media (width > 720px) {
+  .search-page.page-split {
+    grid-template-columns: var(--w-nav) minmax(0, 1fr);
+  }
+}
+.search-rail {
+  align-self: stretch;
+  padding-right: var(--s-12);
+  border-right: 1px solid var(--border);
+}
+
 /* ------------------------------------------------------------------ the query */
 
 .search-box {
@@ -22,19 +34,23 @@
 
 /* ------------------------------------------------------------------ hits */
 
+/* the hits: one list on a hairline frame, a hairline between hits, no box per hit */
 .search-results {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--s-8);
-}
-.search-hit {
-  padding: var(--s-8) var(--s-12);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-6);
+  border-radius: var(--r-14);
+  overflow: hidden;
+}
+.search-hit {
+  padding: var(--s-12) var(--s-16);
+}
+.search-hit + .search-hit {
+  border-top: 1px solid var(--border);
 }
 .hit-head {
   display: flex;
@@ -42,22 +58,44 @@
   align-items: center;
   gap: var(--s-4) var(--s-12);
 }
+/* the hit's place: quiet, the link colour only on hover and focus */
 .hit-where {
   min-width: 0;
   overflow-wrap: anywhere;
+  color: var(--fg-2);
+  text-decoration: none;
+}
+.hit-where:hover,
+.hit-where:focus-visible {
+  color: var(--accent-fg);
+  text-decoration: underline;
+}
+.hit-where .mono {
+  font-size: var(--text-12);
 }
 .hit-run {
-  font-weight: 600;
+  font-weight: 500;
+  color: var(--fg);
+}
+.hit-where:hover .hit-run,
+.hit-where:focus-visible .hit-run {
+  color: inherit;
 }
 .hit-slug {
   margin-left: auto;
 }
+/* the logged text, plain; the matched words on the accent's soft fill */
 .hit-text {
-  margin: var(--s-4) 0 0;
+  margin: var(--s-6) 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: var(--text-13);
-  line-height: var(--lh-13);
+  font-size: var(--text-14);
+  line-height: var(--lh-prose-14);
+}
+.hit-text mark {
+  background: var(--accent-soft);
+  color: var(--fg);
+  box-shadow: -1px 0 0 var(--accent-soft), 1px 0 0 var(--accent-soft);
 }
 .hit-same {
   margin-top: var(--s-6);
@@ -93,6 +131,9 @@
 @media (max-width: 720px) {
   .hit-slug {
     margin-left: 0;
+  }
+  .search-hit {
+    padding: var(--s-12);
   }
 }
 

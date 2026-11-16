@@ -1,4 +1,4 @@
-/* Highlights: tags, marks, cards, the dialog, the board. */
+/* Highlights: tags, marks, cards, the dialog, the board (docs/specs/18 2.4: the rail, the groups and cards). */
 @layer pages {
 .tag-gray { --tag-fg: var(--tag-gray-fg); --tag-bg: var(--tag-gray-bg); --tag-edge: var(--tag-gray-edge); }
 .tag-blue { --tag-fg: var(--tag-blue-fg); --tag-bg: var(--tag-blue-bg); --tag-edge: var(--tag-blue-edge); }
@@ -157,7 +157,6 @@ mark.hl-mark {
   color: var(--fg);
   font-weight: 600;
   box-shadow: var(--shadow-pop);
-  animation: hl-pop 0.12s ease-out;
 }
 .hl-float:hover:not(:disabled) {
   background: var(--surface-hover);
@@ -165,52 +164,39 @@ mark.hl-mark {
 .hl-float kbd {
   margin-left: var(--s-2);
 }
-@keyframes hl-pop {
-  from {
-    transform: translateY(4px);
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hl-float {
-    animation: none;
-  }
-}
 
 /* cards: the board and the transcript's side column */
-/* a neutral card; its colour is the quote's rail (the first tag's dot colour) */
+/* a neutral card on a hairline; its colour is the quote's rail (the first tag's dot colour). A proposal says
+   so in its badge, not in its border. */
 .hl-card {
   display: flex;
   flex-direction: column;
   gap: var(--s-8);
   height: 100%;
-  padding: var(--s-12);
+  padding: var(--s-12) var(--s-16);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-6);
+  border-radius: var(--r-14);
   min-width: 0;
 }
-.hl-proposal {
-  border-style: dashed;
-}
+/* the quote first, in the transcript's author style: who wrote it, then the logged text after a 2px rail */
 .hl-quote-box {
   display: flex;
   flex-direction: column;
   gap: var(--s-4);
-  padding: var(--s-6) var(--s-12);
-  border-left: 3px solid var(--tag-edge);
-  border-radius: var(--r-4);
-  background: var(--surface-2);
+  padding: var(--s-2) 0 var(--s-2) var(--s-12);
+  border-left: 2px solid var(--tag-edge);
   min-width: 0;
 }
 .hl-quote-by {
   display: flex;
   min-width: 0;
 }
+/* a person's selection of logged text: plain text at 14, never serif */
 .hl-quote {
   margin: 0;
-  font-size: var(--text-13);
-  line-height: 1.5;
+  font-size: var(--text-14);
+  line-height: var(--lh-prose-14);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   display: -webkit-box;
@@ -222,14 +208,16 @@ mark.hl-mark {
 .hl-card-compact {
   padding: var(--s-8) var(--s-12);
   gap: var(--s-6);
+  border-radius: var(--r-10);
 }
 .hl-card-compact .hl-quote {
   -webkit-line-clamp: 4;
   line-clamp: 4;
   font-size: var(--text-12);
+  line-height: var(--lh-12);
 }
 .hl-card-compact .hl-quote-box {
-  padding: var(--s-4) var(--s-8);
+  padding-left: var(--s-8);
 }
 .hl-tags {
   display: flex;
@@ -250,8 +238,9 @@ mark.hl-mark {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--fg);
+  color: var(--fg-2);
   font-size: var(--text-13);
+  line-height: var(--lh-13);
 }
 .hl-card-compact .hl-note {
   font-size: var(--text-12);
@@ -352,16 +341,6 @@ mark.hl-mark {
   flex-direction: column;
   gap: var(--s-8);
 }
-.hl-welcome-icon {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--r-10);
-  background: var(--surface-2);
-  color: var(--fg-2);
-}
 /* the dialog's quote: the marker's look, as the text it will mark */
 .hl-dialog-quote {
   max-height: 180px;
@@ -377,7 +356,17 @@ mark.hl-mark {
   margin-top: var(--s-4);
 }
 
-/* the board */
+/* the board: the facet rail at the sidebar's width (--w-nav) with a hairline on its right only (as the runs list's) */
+@media (width > 720px) {
+  .hl-page.page-split {
+    grid-template-columns: var(--w-nav) minmax(0, 1fr);
+  }
+}
+.hl-rail {
+  align-self: stretch;
+  padding-right: var(--s-12);
+  border-right: 1px solid var(--border);
+}
 .hl-group {
   margin-bottom: var(--s-24);
 }
@@ -420,23 +409,17 @@ mark.hl-mark {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* the empty board: the drawing, its fixed copy and the way to a run, as the kit's empty states sit */
 .hl-welcome {
-  max-width: 620px;
-  margin: var(--s-12) auto;
-  padding: var(--s-32) var(--s-24) var(--s-24);
+  max-width: 560px;
+  margin: 0 auto;
+  padding: var(--s-32) 0 var(--s-24);
   text-align: center;
-  background: var(--surface);
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--r-10);
-}
-.hl-welcome-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--r-10);
 }
 .hl-welcome h2 {
   margin: var(--s-12) 0 var(--s-6);
   font-size: var(--text-16);
+  line-height: var(--lh-16);
 }
 .hl-welcome p {
   margin: 0 auto var(--s-12);
@@ -482,6 +465,15 @@ mark.hl-mark {
   gap: var(--s-4);
   min-width: 0;
 }
+/* a chip's still shape while a target's tags load */
+.tags-skeleton {
+  padding: 0;
+}
+.tags-skeleton .skeleton {
+  width: 96px;
+  height: 20px;
+  border-radius: var(--r-full);
+}
 .tag-add > summary {
   gap: var(--s-2);
   height: 20px;
@@ -508,6 +500,9 @@ mark.hl-mark {
     height: var(--h-touch-sm);
     min-height: var(--h-touch-sm);
     padding: 0 var(--s-8);
+  }
+  .tags-skeleton .skeleton {
+    height: var(--h-touch-sm);
   }
   .tag-chip:has(.tag-remove) {
     height: var(--h-touch-sm);

@@ -161,7 +161,13 @@ def creator_shares(db: Session, settings: Settings, link: ShareLink) -> bool:
 def open_link(db: Session, settings: Settings, token: str) -> OpenedLink | None:
     """The link `token` names when it opens now (see the module docstring), else None."""
     link = find_link(db, token)
-    if link is None or link_state(link) != "live":
+    return None if link is None else open_row(db, settings, link)
+
+
+def open_row(db: Session, settings: Settings, link: ShareLink) -> OpenedLink | None:
+    """`link` when it opens now, else None: what a frame token minted through it re-checks on every request
+    (`cosmos.api.frames`), with no token to hand."""
+    if link_state(link) != "live":
         return None
     project: Project = link.project
     run: Run = link.run

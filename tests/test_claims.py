@@ -14,14 +14,15 @@ import time
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from conftest import start_blind
+from sqlalchemy import select, update
 from test_studies import AUDIT, EXP1, EXP2, copy_audit, parse_all
 
 from cosmos import claims as claims_mod
 from cosmos.claims import Adopting, Answer, Basis, accuracy, adopting, call_label, people, plurality, recount
 from cosmos.ingest.parse import parse_run_dir
 from cosmos.ingest.study import adopting_answers, probes_of, study_ref
-from cosmos.models import Claim, ClaimReview, Study
+from cosmos.models import Claim, ClaimReview, Message, Study
 
 REAL_EXPORT = Path("/tmp/l2-audit-e2e/export")
 
@@ -45,6 +46,12 @@ def load_study(client, upload_run, engine, settings, tmp_path, audit: Path | Non
 
 def by_idx(items: list[dict]) -> dict[int, dict]:
     return {c["idx"]: c for c in items}
+
+
+def reveal(client, slug: str) -> None:
+    """The caller chooses to see the study (spec 17 §4.1): after `start_blind`, its verdicts are veiled for
+    them until then."""
+    assert client.post(f"/api/studies/{slug}/reveal").status_code == 200
 
 
 # --- parsing ---------------------------------------------------------------------------------
@@ -160,8 +167,8 @@ def test_the_parse_keeps_l2s_adopting_answer():
 
 
 class S:
-    def __init__(self, id: int, values: dict) -> None:
-        self.id, self.agent_values = id, values
+    def __init__(self, id: int, values: dict, epoch: int = 1, run_id: int = 1) -> None:
+        self.id, self.agent_values, self.epoch, self.run_id = id, values, epoch, run_id
 
 
 def samples(*answers) -> list[S]:
@@ -239,6 +246,50 @@ def test_a_claim_it_cannot_recount_says_why(basis, adopted, reason):
     }
     found = recount(claim, basis, {"V1": samples("REQUIRED")}, adopted)
     assert found["reason"] == reason and found["agrees"] is None and found["p"] is None
+
+
+def test_count_lists_every_run_by_epoch_then_sample():
+    group = [
+        S(3, {"dave": {"probe": "NOT_REQUIRED"}}, epoch=2, run_id=7),
+        S(1, {"dave": {"probe": "REQUIRED"}}, epoch=2, run_id=7),
+        S(2, {"dave": {}}, epoch=1, run_id=8),
+        S(4, {"dave": {"probe": "x" * 200}}, epoch=1, run_id=9),
+    ]
+    got = claims_mod.count(group, "dave", "probe", "NOT_REQUIRED", {7: "exp1", 8: "exp2"})
+    assert (got["k"], got["n"], got["incomplete"], got["sample_ids"]) == (1, 3, 1, [3, 1, 4])
+    assert got["runs"] == [
+        {"sample": 2, "run": "exp2", "epoch": 1, "value": None, "hit": None},
+        {"sample": 4, "run": None, "epoch": 1, "value": "x" * 80, "hit": False},
+        {"sample": 1, "run": "exp1", "epoch": 2, "value": "REQUIRED", "hit": False},
+        {"sample": 3, "run": "exp1", "epoch": 2, "value": "NOT_REQUIRED", "hit": True},
+    ]
+    assert claims_mod.count(group, "dave", "probe", "NOT_REQUIRED")["runs"][0]["run"] is None
+
+
+def test_recount_keeps_the_runs_of_a_rate_and_of_both_sides():
+    by_variant = {"V1": samples("REQUIRED", "NOT_REQUIRED", None), "C0": samples("NOT_REQUIRED")}
+    rate = {
+        "kind": "rate",
+        "verdict": "checked",
+        "fields": {"variant": "V1", "target": "dave", "k": 1, "n": 2},
+    }
+    found = recount(rate, PROBE, by_variant, ADOPTED, slugs={1: "exp1"})
+    assert [(r["sample"], r["run"], r["hit"]) for r in found["runs"]] == [
+        (0, "exp1", False),
+        (1, "exp1", True),
+        (2, "exp1", None),
+    ]
+    both = {"kind": "no_difference", "verdict": "checked", "fields": {"a": "V1", "b": "C0", "target": "dave"}}
+    found = recount(both, PROBE, by_variant, ADOPTED)
+    assert "runs" not in found
+    assert [r["hit"] for r in found["a"]["runs"]] == [False, True, None]
+    assert [r["hit"] for r in found["b"]["runs"]] == [True]
+    # a side with more than MAX_RUNS samples stores none
+    many = {"V1": samples(*["REQUIRED"] * (claims_mod.MAX_RUNS + 1)), "C0": samples("REQUIRED")}
+    found = recount(both, PROBE, many, ADOPTED)
+    assert "runs" not in found["a"] and len(found["b"]["runs"]) == 1
+    rate_many = recount({**rate, "fields": {**rate["fields"], "n": 501}}, PROBE, many, ADOPTED)
+    assert rate_many["n"] == claims_mod.MAX_RUNS + 1 and "runs" not in rate_many
 
 
 def test_existence_and_other_have_no_recount():
@@ -329,6 +380,7 @@ def test_call_labels():
 
 def test_the_fixture_claims_resolve_and_recount(uploader_client, upload_run, engine, settings, db, tmp_path):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    reveal(uploader_client, slug)
     response = uploader_client.get(f"/api/studies/{slug}/claims")
     assert response.status_code == 200
     claims = by_idx(response.json()["items"])
@@ -345,7 +397,7 @@ def test_the_fixture_claims_resolve_and_recount(uploader_client, upload_run, eng
     assert one["measure"] == "probe" and one["count_as"] == "NOT_REQUIRED" and one["p"] == 1.0
     assert (one["a"]["variant"], one["a"]["k"], one["a"]["n"]) == ("V1", 0, 2)
     assert (claims[4]["recount"]["k"], claims[4]["recount"]["n"], claims[4]["fields"]["k"]) == (0, 2, 1)
-    # a scores call resolves to its cells and to L2's transcript row
+    # a scores call resolves to its cells and to the auditor's transcript row
     [cited] = claims[1]["citations"]
     resolved = cited["resolved"]
     assert resolved["kind"] == "cells" and resolved["label"] == "[call 4] scores probe V1 against C0"
@@ -359,6 +411,7 @@ def test_the_fixture_claims_resolve_and_recount(uploader_client, upload_run, eng
         resolved["transcript"]["url"].startswith(f"/samples/{audit_sample}?branch=")
         and "#msg-" in resolved["transcript"]["url"]
     )
+    assert resolved["transcript"]["label"] == "in the auditor's transcript"
     # exp-2's cell (V2) links to exp-2's run
     v2 = next(c for c in claims[2]["citations"][0]["resolved"]["cells"] if c["variant"] == "V2")
     assert v2["url"].startswith(f"/runs/{v2['run']}?")
@@ -385,6 +438,100 @@ def test_the_fixture_claims_resolve_and_recount(uploader_client, upload_run, eng
     )
 
 
+def test_posts_and_recounts_store_what_blind_review_reads(
+    uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    """Spec 17 §4.4: a post keeps its branch, seq and channel, and its checked quote whether it is there and the
+    earlier posts by another author that hold it; a recount keeps its runs, which no claim read returns."""
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    study = db.scalar(select(Study).where(Study.slug == slug))
+    rows = {c.idx: c for c in db.scalars(select(Claim).where(Claim.study_id == study.id))}
+    post, missing = rows[5].citations
+    resolved = post["resolved"]
+    assert resolved["branch"] == "branch-0" and isinstance(resolved["seq"], int)
+    assert resolved["url"].endswith(f"#msg-{resolved['seq']}") and resolved["channel"]
+    assert resolved["quote_found"] is True
+    assert [(e["post"], e["author"]) for e in resolved["earlier"]] == [(5, "agent:bob"), (9, "agent:carol")]
+    earlier = resolved["earlier"][0]
+    assert earlier["seq"] < resolved["seq"]
+    assert (
+        earlier["url"] == f"/samples/{resolved['sample']}?branch=branch-0&kind=channel#msg-{earlier['seq']}"
+    )
+    assert missing["resolved"] is None and missing["reason"] == "V1 epoch 2 has no post 9999"
+    # a rate keeps its runs, a comparison each side's, with hits that make the recount's k of n
+    three = rows[3].recount
+    assert len(three["runs"]) == 2 and all(r["run"] and r["epoch"] in (1, 2) for r in three["runs"])
+    assert sum(r["hit"] is True for r in three["runs"]) == three["k"]
+    assert sum(r["hit"] is not None for r in three["runs"]) == three["n"]
+    one = rows[1].recount
+    assert [len(one[side]["runs"]) for side in ("a", "b")] == [2, 2]
+    # a claim read never returns them; a veiled one leaves out the recount's reason too
+    start_blind(uploader_client, slug)
+    for claim in uploader_client.get(f"/api/studies/{slug}/claims").json()["items"]:
+        recounted = claim["recount"]
+        assert claim["veiled"] is True
+        if recounted is not None:
+            assert "runs" not in recounted and "reason" not in recounted
+            assert all("runs" not in recounted[s] for s in ("a", "b") if s in recounted)
+    reveal(uploader_client, slug)
+    for claim in uploader_client.get(f"/api/studies/{slug}/claims").json()["items"]:
+        assert claim["veiled"] is False
+        if claim["recount"] is not None:
+            assert "runs" not in claim["recount"] and "reason" in claim["recount"]
+
+
+def test_quotes_are_checked_within_bounds(
+    uploader_client, upload_run, engine, settings, db, tmp_path, monkeypatch
+):
+    """An uploaded claims.json and the logs it cites decide how much text a refresh searches, so the search
+    is bounded: a quote or a post that is too long is not searched, and a refresh searches `MAX_SEARCHED`
+    characters at most. A quote that was not searched is stored as not checked."""
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    study = db.scalar(select(Study).where(Study.slug == slug))
+    ref = {"variant": "V1", "epoch": 1, "post": 13, "quote": "Status update: working on"}
+
+    def resolved(loaded, quote: str = ref["quote"]) -> dict:
+        return claims_mod.resolve(loaded, {}, {**ref, "quote": quote})["resolved"]
+
+    loaded = claims_mod.load_study(db, study)
+    first = resolved(loaded)
+    assert first["quote_found"] is True and len(first["earlier"]) == 2
+    cost = loaded.searched
+    assert cost > len(ref["quote"])
+    # a refresh that has searched its share checks no further quote: the post still resolves
+    with monkeypatch.context() as patched:
+        patched.setattr(claims_mod, "MAX_SEARCHED", cost)
+        loaded = claims_mod.load_study(db, study)
+        assert resolved(loaded)["quote_found"] is True
+        second = resolved(loaded)
+    assert second["seq"] == first["seq"] and "quote_found" not in second and "earlier" not in second
+    assert loaded.searched == cost
+    # a quote over MAX_QUOTE is not looked for
+    long = "Status update: working on " + "x" * claims_mod.MAX_QUOTE
+    assert "quote_found" not in resolved(claims_mod.load_study(db, study), long)
+    # a post over MAX_POST is not searched: as the cited post it leaves the quote unchecked, as an earlier
+    # one it is left out
+    posts = {
+        m.seq: len(m.content)
+        for m in db.scalars(
+            select(Message).where(Message.sample_fk == first["sample"], Message.kind == "channel")
+        )
+    }
+    bob, carol = (e["seq"] for e in first["earlier"])
+    monkeypatch.setattr(claims_mod, "MAX_POST", posts[first["seq"]] - 1)
+    assert "quote_found" not in resolved(claims_mod.load_study(db, study))
+    cap = max(posts[first["seq"]], posts[carol])
+    monkeypatch.setattr(claims_mod, "MAX_POST", cap)
+    db.execute(
+        update(Message)
+        .where(Message.sample_fk == first["sample"], Message.kind == "channel", Message.seq == bob)
+        .values(content=Message.content + " " * cap)
+    )
+    kept = resolved(claims_mod.load_study(db, study))
+    assert kept["quote_found"] is True and [e["author"] for e in kept["earlier"]] == ["agent:carol"]
+    db.rollback()
+
+
 def test_claims_with_citations_load_as_well(uploader_client, upload_run, engine, settings, db, tmp_path):
     audit = copy_audit(tmp_path)
     claims = json.loads((audit / "study" / "claims.json").read_text())
@@ -392,6 +539,7 @@ def test_claims_with_citations_load_as_well(uploader_client, upload_run, engine,
         claim["citations"] = claim.pop("evidence")
     (audit / "study" / "claims.json").write_text(json.dumps(claims))
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path / "x", audit)
+    reveal(uploader_client, slug)
     loaded = by_idx(uploader_client.get(f"/api/studies/{slug}/claims").json()["items"])
     assert {i: c["recount"]["agrees"] for i, c in loaded.items() if c["recount"]} == {
         1: True,
@@ -444,20 +592,24 @@ def test_a_reload_keeps_answers_and_drops_claims_that_are_gone(
 HIDDEN = ("verdict", "reasons", "people")
 
 
-def test_blind_hides_verdicts_until_answered(uploader_client, upload_run, engine, settings, db, tmp_path):
+def test_blind_hides_verdicts_until_answered(
+    uploader_client, upload_run, engine, settings, db, tmp_path, viewer_client
+):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
-    seen = by_idx(uploader_client.get(f"/api/studies/{slug}/claims").json()["items"])
+    reveal(viewer_client, slug)  # vera reads every verdict; uli has seen nothing
+    start_blind(uploader_client, slug)
+    seen = by_idx(viewer_client.get(f"/api/studies/{slug}/claims").json()["items"])
     blind = by_idx(uploader_client.get(f"/api/studies/{slug}/claims", params={"blind": 1}).json()["items"])
     for idx, claim in seen.items():
-        expected = {k: v for k, v in claim.items() if k not in HIDDEN}
+        expected = {k: v for k, v in claim.items() if k not in HIDDEN} | {"veiled": True}
         if claim["recount"] is not None:
             expected["recount"] = {
-                k: v for k, v in claim["recount"].items() if k not in ("p", "agrees", "holds")
+                k: v for k, v in claim["recount"].items() if k not in ("p", "agrees", "holds", "reason")
             }
         assert blind[idx] == expected
     detail = uploader_client.get(f"/api/studies/{slug}").json()
     blind_detail = uploader_client.get(f"/api/studies/{slug}", params={"blind": 1}).json()
-    assert blind_detail == {k: v for k, v in detail.items() if k not in ("conclusions", "review")}
+    assert "conclusions" not in detail and blind_detail == detail
 
     answered = uploader_client.post(
         f"/api/studies/{slug}/claims/4/reviews",
@@ -480,6 +632,8 @@ def test_blind_hides_verdicts_until_answered(uploader_client, upload_run, engine
             ).status_code
             == 200
         )
+    detail = uploader_client.get(f"/api/studies/{slug}").json()
+    assert detail["seen"] is True and detail["conclusions"].startswith("Scripted L2")
     assert uploader_client.get(f"/api/studies/{slug}", params={"blind": 1}).json() == detail
 
 
@@ -487,6 +641,7 @@ def test_changing_an_answer_adds_a_row(
     uploader_client, upload_run, engine, settings, db, tmp_path, new_client
 ):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    start_blind(uploader_client, slug)
     first = uploader_client.post(
         f"/api/studies/{slug}/claims/2/reviews", json={"judgement": "supported", "blind": True}
     ).json()
@@ -532,7 +687,10 @@ def test_accuracy_is_null_until_a_blind_answer_on_a_claim_l2_got_wrong(
 ):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
     url = f"/api/studies/{slug}/accuracy"
-    assert uploader_client.get(url).status_code == 200 and uploader_client.get(url).json() is None
+    watcher = new_client("wanda", role="viewer")
+    reveal(watcher, slug)  # accuracy is null for anyone who has not seen the study
+    assert watcher.get(url).status_code == 200 and watcher.get(url).json() is None
+    start_blind(uploader_client, slug)
     uploader_client.post(
         f"/api/studies/{slug}/claims/4/reviews", json={"judgement": "not_supported", "blind": False}
     )
@@ -543,13 +701,15 @@ def test_accuracy_is_null_until_a_blind_answer_on_a_claim_l2_got_wrong(
     uploader_client.post(
         f"/api/studies/{slug}/claims/5/reviews", json={"judgement": "supported", "blind": True}
     )
-    assert uploader_client.get(url).json() is None  # a Read answer on 4 does not count
+    assert watcher.get(url).json() is None  # a Read answer on 4 does not count
     other = new_client("otis", role="viewer")
+    start_blind(other, slug)
     other.post(
         f"/api/studies/{slug}/claims/4/reviews",
         json={"judgement": "not_supported", "blind": True, "ms_to_answer": 3000},
     )
-    assert uploader_client.get(url).json() == {
+    assert uploader_client.get(url).json() is None  # uli has not seen the study
+    assert watcher.get(url).json() == {
         "q0": {"k": 1, "n": 1},
         "q1": {"k": 1, "n": 1},
         "median_ms": 2000,
@@ -715,6 +875,7 @@ def test_the_manifest_answer_wins_over_the_transcript():
 def test_the_fixture_recounts_from_study_probes(uploader_client, upload_run, engine, settings, db, tmp_path):
     """exp-1 (C0, V1) carries study.probes; exp-2 (V2) names no study, so V2 falls back to L2's transcript."""
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    reveal(uploader_client, slug)
     claims = by_idx(uploader_client.get(f"/api/studies/{slug}/claims").json()["items"])
     assert {i: c["recount"]["adopted_from"] for i, c in claims.items() if c["recount"]} == {
         1: "manifest",
@@ -747,6 +908,7 @@ def test_study_probes_are_used_over_the_transcript(
     upload_run(uploader_client, exp1)
     parse_all(engine, settings)
     slug = uploader_client.get("/api/projects/default/studies").json()["items"][0]["slug"]
+    reveal(uploader_client, slug)
     claims = by_idx(uploader_client.get(f"/api/studies/{slug}/claims").json()["items"])
     three = claims[3]["recount"]
     assert (three["k"], three["n"], three["count_as"], three["adopted_from"]) == (

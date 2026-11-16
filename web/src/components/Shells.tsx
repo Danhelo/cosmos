@@ -8,7 +8,7 @@ import { GUIDE_SECTIONS } from "../lib/guide";
 import { isSiteAdmin } from "../lib/projects";
 import { ACCOUNT_SECTIONS, adminAttention, adminSections, type Section } from "../lib/shell";
 import { Loading } from "./States";
-import { Avatar, cx, EmptyState, Icon, SectionNav } from "./ui";
+import { Avatar, cx, EmptyState, Icon, SectionNav, Skeleton } from "./ui";
 
 /** A page with a section nav at its left; `head` names what the nav belongs to (hidden on phones). */
 export function ShellFrame({ head, label, sections, wide = false, children }: { head?: ReactNode; label: string; sections: Section[]; wide?: boolean; children: ReactNode }) {
@@ -37,7 +37,9 @@ export function AccountShell() {
             <Avatar kind="user" login={me.login} src={me.avatar_url} size={20} />
             <span>{me.login}</span>
           </>
-        ) : null
+        ) : (
+          <Skeleton variant="text" rows={1} className="shell-nav-skeleton" />
+        )
       }
     >
       <Outlet />
@@ -97,7 +99,7 @@ function SiteAdminsOnly() {
   useDocumentTitle("Site admins only");
   return (
     <div className="page page-reading">
-      <EmptyState variant="page" icon="gear" heading="h1" title="Site admins only.">
+      <EmptyState variant="page" icon="gear" heading="h1" title="Site admins only">
         These pages manage the whole server. A site admin can make you one.
       </EmptyState>
     </div>

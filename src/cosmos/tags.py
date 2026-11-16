@@ -63,7 +63,9 @@ def resolve(db: Session, caller: Caller, target_type: str, target_id: str) -> tu
     """The normalised id of a target the caller can see, and its run (404 otherwise; 400 for a bad id)."""
     if target_type not in TARGET_TYPES:
         raise HTTPException(400, f"a tag goes on a {', '.join(TARGET_TYPES[:-1])} or {TARGET_TYPES[-1]}")
-    return resolve_target(db, target_type, target_id.strip(), caller)
+    target = resolve_target(db, target_type, target_id.strip(), caller)
+    assert target.run is not None  # the tag targets are all on a run
+    return target.id, target.run
 
 
 # --- writing --------------------------------------------------------------------------------

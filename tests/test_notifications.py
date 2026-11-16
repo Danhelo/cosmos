@@ -40,6 +40,7 @@ from cosmos.models import (
     Sample,
     User,
 )
+from cosmos.threads import with_thread
 from cosmos.worker import reindex, run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -167,7 +168,10 @@ def test_mentions_and_replies(world: World):
     item = inbox(world.vera)["items"][0]
     assert set(item) == {"id", "kind", "project", "payload", "url", "created_at", "read_at"}
     assert item["project"] == "default" and item["read_at"] is None
-    assert item["url"] == f"/samples/{world.sample}?branch=branch-0&kind=channel#msg-1"
+    target = f"{world.sample}:branch-0:1"
+    assert item["url"] == with_thread(
+        f"/samples/{world.sample}?branch=branch-0&kind=channel#msg-1", "message", target
+    )
     assert item["payload"] == {
         "comment_id": posted["id"],
         "author": "otto",
@@ -193,7 +197,11 @@ def test_mentions_and_replies_on_a_range_link_to_the_range(world: World):
     first = comment(world.uli, "range", f"{world.sample}:branch-0:3-1", "@vera these three")
     assert first["target_id"] == f"{world.sample}:branch-0:1-3"
     (mention,) = inbox(world.vera)["items"]
-    url = f"/samples/{world.sample}?branch=branch-0&kind=channel#msg-1-3"
+    url = with_thread(
+        f"/samples/{world.sample}?branch=branch-0&kind=channel#msg-1-3",
+        "range",
+        f"{world.sample}:branch-0:1-3",
+    )
     assert mention["kind"] == "mention" and mention["url"] == url
     assert mention["payload"]["where"] == "release_team / l1 / epoch 1 · branch-0 #1–3"
     # the same range written the other way round is the same thread
@@ -216,7 +224,8 @@ def test_mentions_name_where_the_comment_is(
     fill = {"run": world.run, "sample": world.sample}
     comment(world.uli, target_type, target.format(**fill), "@vera have a look")
     (item,) = inbox(world.vera)["items"]
-    assert item["payload"]["where"] == where and item["url"] == url.format(**fill)
+    opens = with_thread(url.format(**fill), target_type, target.format(**fill))
+    assert item["payload"]["where"] == where and item["url"] == opens
 
 
 @pytest.mark.parametrize(
@@ -699,7 +708,8 @@ def test_mentions_are_emailed_at_once_batched_per_user(world: World, outbox: lis
     body = vera.get_content()
     assert "@uli mentioned you on release_team / l1 / epoch 1 · branch-0 #1" in body
     assert "    > @vera @otto look:\n    > the coder kept failing" in body
-    assert f"http://testserver/samples/{world.sample}?branch=branch-0&kind=channel#msg-1" in body
+    page = f"http://testserver/samples/{world.sample}?branch=branch-0&kind=channel#msg-1"
+    assert with_thread(page, "message", f"{world.sample}:branch-0:1") in body
     assert "http://testserver/settings/notifications" in body
     assert vera.get_content_type() == "text/plain"
     # sent once; the reply waits for the digest

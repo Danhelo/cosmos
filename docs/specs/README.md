@@ -54,6 +54,24 @@ that showing raters the AI's answer made them catch fewer of its mistakes. The w
 | Citations | Read `citations` when a claim has it, else `evidence` (confirm with Sarah) | [12](12-l2-review.md) |
 | Exporting human labels to ma-auto-evals | Later, with pseudonyms | [12](12-l2-review.md) |
 
+## Decisions taken on 2026-11-11 and 2026-11-12 (specs 14 to 19, the "night sky" redesign)
+
+The design brief is [redesign/DESIGN-BRIEF.md](redesign/DESIGN-BRIEF.md), the boards are in
+[redesign/boards/](redesign/boards/), and [redesign/RULINGS.md](redesign/RULINGS.md) settles what the six
+specs share; a ruling wins over spec text.
+
+| Topic | Decision (Daniel) | Spec |
+| --- | --- | --- |
+| Scope | Redesign every page, keep every feature, fewer controls on each page | 14 to 19 |
+| Look | Night sky, dark by default; daylight stays; details and motion with restraint | [19](19-motion-detail.md) |
+| Words on screen | Cosmos writes no sentences: authored text has a byline, the rest is counts and labels | all |
+| Agent traces | Every runner posts step events to cosmos; shown live in the thread; keys stay with the owner | [15](15-threads-agents.md) |
+| Formatted text | Comments and agent answers render a safe subset of Markdown (changes the text-only rule) | [15](15-threads-agents.md) |
+| Ask | Conversations in the Ask tab are private until moved into a thread | [15](15-threads-agents.md) |
+| Uploaded HTML reports | Scripts run by default in a sandboxed frame with no network; a project admin can switch them off | [16](16-reports.md) |
+| Run outputs | Write-ups, images and HTML reports are first-class; what cosmos does not recognise still shows | [16](16-reports.md) |
+| Human first | Blind review is offered before conclusions; one press shows them and is recorded | [17](17-study-review.md) |
+
 ## The specs
 
 | # | Spec | One line |
@@ -71,6 +89,12 @@ that showing raters the AI's answer made them catch fewer of its mistakes. The w
 | 11 | [L2 studies](11-l2-studies.md) | Per-target results, factor grids and chance checks for ma-auto-evals L2 experiments |
 | 12 | [L2 review](12-l2-review.md) | Study page, L2's claims with citations and a recount, opt-in blind review, judge audits, "Not right" on proposals |
 | 13 | [Tags](13-tags.md) | Tags on runs, samples, branches and messages, tag filters, and L2's annotations imported |
+| 14 | [Shell, Home and command palette](14-shell-home-palette.md) | Left sidebar, Home, a Studies list, the command palette, the side panel (Threads, Ask, Details) |
+| 15 | [Threads and agents](15-threads-agents.md) | Resolvable threads, Markdown answers, agent traces shown live, private Ask, the Agents page |
+| 16 | [Reports](16-reports.md) | The reports shelf, image and Markdown uploads, HTML reports in a sandboxed frame, the write-up page |
+| 17 | [Study and blind review](17-study-review.md) | The study page, the veil, blind review with evidence shaped to the claim |
+| 18 | [Run, sample and list pages](18-run-sample-pages.md) | The run page and its constellation, the reading-first transcript, the lists |
+| 19 | [Motion and detail](19-motion-detail.md) | Motion tokens, the few shared movements, empty and loading states, the reduced-motion check |
 
 ## Build order
 
@@ -125,6 +149,14 @@ renumber its migration (and `down_revision`) before merging.
 | `0021_tags` | 13 |
 | `0022_judge_audits` | 12, R10 |
 | `0023_highlight_rejections` | 12, R12 |
+| `0024_project_visits` | 14 |
+| `0025_threads` | 15 |
+| `0026_agent_steps` | 15 |
+| `0027_asks` | 15 |
+| `0028_report_files` | 16 |
+| `0029_report_docs` | 16 |
+| `0030_pages` | 16 |
+| `0031_study_reveals` | 17 |
 
 `0005` to `0017` are final; `0018` to `0023` are reserved, in build order. Each revision's `down_revision` is the one above it: `0005` to `0017` are
 merged, one unbroken chain (`0007_github_app` revises `0006`, `0008_oauth_mcp` revises `0007`,
@@ -140,8 +172,8 @@ merged; `0015` went to the retry delay of jobs that the cross-feature review add
 - One spec, one PR (08 may be several). Each PR runs the full CI locally: ruff, pytest against Postgres, web
   lint/test/build, and the compose check when `deploy/` changes.
 - Each spec's "Acceptance" list is the definition of done. Add the tests it names.
-- Keep the security rules: text-only rendering, secret scanning on both sides, no tokens in logs or output,
-  the parser never raises on unknown shapes.
+- Keep the security rules: text rendering, or the safe Markdown subset where spec 15 allows it, secret
+  scanning on both sides, no tokens in logs or output, the parser never raises on unknown shapes.
 - Keep cosmos independent of `orbit`, `orbit_audit` and `inspect_swarm`: it reads their records from the logs,
   it never imports them (fixture scripts excepted).
 - No deploys. A spec that needs a deploy-time step (a new variable, a GitHub App registration, a reindex) says

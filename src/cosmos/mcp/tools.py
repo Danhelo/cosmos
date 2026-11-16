@@ -9,6 +9,7 @@ characters (see `cosmos.mcp.registry`).
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from urllib.parse import urlencode
@@ -73,6 +74,7 @@ from cosmos.mcp.registry import (
 )
 from cosmos.models import Agent, Branch, Comment, Highlight, Message, Run, Sample, Tag
 from cosmos.oauth import COMMENT
+from cosmos.projects import Caller
 from cosmos.results import measures
 from cosmos.scan import scan_text
 
@@ -347,6 +349,8 @@ def _intervention(ctx: ToolContext, sample_id: int, row: dict[str, Any]) -> dict
 
 def _comment_url(ctx: ToolContext, comment: dict[str, Any]) -> str:
     target, kind = comment["target_id"], comment["target_type"]
+    if kind not in ("run", "sample", "branch", "message", "range"):  # a study or a claim
+        return comments_api.thread_url(ctx.settings, kind, target)
     if kind == "run":
         return run_url(ctx.settings, target)
     parts = target.split(":")
@@ -1298,12 +1302,14 @@ def search(
         "run": RUN,
         "sample": SAMPLE,
         "target_type": param(
-            {"type": "string", "enum": ["run", "sample", "branch", "message", "range"]}, "Target type."
+            {"type": "string", "enum": ["run", "sample", "branch", "message", "range", "study", "claim"]},
+            "Target type.",
         ),
         "target_id": param(
             STR,
-            "Target id: a run slug, a sample id, <sample id>:<branch>, <sample id>:<branch>:<seq> or, for a "
-            "range of messages, <sample id>:<branch>:<from>-<to>.",
+            "Target id: a run slug, a sample id, <sample id>:<branch>, <sample id>:<branch>:<seq>, for a "
+            "range of messages <sample id>:<branch>:<from>-<to>, a study slug, or <study slug>:<idx> for a "
+            "claim.",
         ),
         "limit": _limit(100, 50),
         "cursor": CURSOR,
@@ -1322,6 +1328,8 @@ def list_comments(
     offset = decode_cursor("list_comments", cursor).get("o", 0)
     if not run and sample is None and not (target_type and target_id):
         raise ToolError("pass run, sample, or target_type and target_id")
+    if target_type == "ask":  # private to its asker (spec 15 §4.11); never listed here
+        raise ToolError("asks are private: list_comments does not read them")
     found = comments_api.list_comments(
         caller=ctx.caller,
         db=ctx.db,
@@ -1329,6 +1337,7 @@ def list_comments(
         target_id=target_id,
         run=run,
         sample=_sample_id(sample) if sample is not None else None,
+        veil=False,
     )["items"]
     items = [{**c, "url": _comment_url(ctx, c)} for c in found[offset : offset + limit]]
     return Paged({"items": items, "total": len(found)}, offset_cursor("list_comments", offset, len(found)))
@@ -1853,17 +1862,19 @@ def get_judge_audit(ctx: ToolContext, id: int) -> dict[str, Any]:
 @tool(
     "post_comment",
     title="Post a comment",
-    description="Post a comment in your name on a run, sample, branch, message or range of messages; it shows "
+    description="Post a comment in your name on a run, sample, branch, message or range of messages, a study "
+    "or a claim; it shows "
     "which app posted it. Cite cosmos links for what you refer to. Text that looks like a secret (an API key "
     "or token) is refused. At most 30 comments an hour per connected app or API token.",
     params={
         "target_type": param(
-            {"type": "string", "enum": ["run", "sample", "branch", "message", "range"]}, "Target type."
+            {"type": "string", "enum": ["run", "sample", "branch", "message", "range", "study", "claim"]},
+            "Target type.",
         ),
         "target_id": param(
             STR,
-            "A run slug, a sample id, <sample id>:<branch>, <sample id>:<branch>:<seq> or, for a range of "
-            "messages, <sample id>:<branch>:<from>-<to>.",
+            "A run slug, a sample id, <sample id>:<branch>, <sample id>:<branch>:<seq>, for a range of "
+            "messages <sample id>:<branch>:<from>-<to>, a study slug, or <study slug>:<idx> for a claim.",
             minLength=1,
             maxLength=300,
         ),
@@ -1877,6 +1888,8 @@ def get_judge_audit(ctx: ToolContext, id: int) -> dict[str, Any]:
     idempotent=False,
 )
 def post_comment(ctx: ToolContext, target_type: str, target_id: str, body: str) -> dict[str, Any]:
+    if target_type == "ask":  # an agent answers a private question through `reply` only
+        raise ToolError("comment refused (422): asks are private: post_comment does not write in them")
     if (label := scan_text(body)) is not None:
         raise ToolError(f"comment refused (422): it looks like it contains a secret (pattern {label})")
     agent = ctx.db.get(Agent, ctx.agent_id) if ctx.agent_id is not None else None
@@ -1907,6 +1920,7 @@ def post_comment(ctx: ToolContext, target_type: str, target_id: str, body: str) 
         grant_id=ctx.grant_id,
         api_token_id=ctx.api_token_id,
         agent=agent,
+        veil=False,
     )
     return {"comment": {**comment, "url": _comment_url(ctx, comment)}}
 
@@ -2080,6 +2094,7 @@ CLAIM_OUT = obj(
     recount=ANY,
     people=ANY,
     mine=ANY,
+    veiled=BOOL,
     url=URL,
 )
 
@@ -2106,18 +2121,38 @@ def _claim_out(ctx: ToolContext, slug: str, claim: dict[str, Any]) -> dict[str, 
     return {**_absolute(ctx, claim), "url": _study_url(ctx, slug, tab="claims") + f"#claim-{claim['idx']}"}
 
 
+def _own_state(ctx: ToolContext, study: dict[str, Any]) -> dict[str, Any]:
+    """A study with the reveal state and answer count the connection may read. An agent acts as its owner and
+    answers whoever mentions it, and a member's reveal of a study and their answers are theirs alone (spec 17
+    §7.1): an agent gets what a caller with no user gets."""
+    if ctx.agent_id is None:
+        return study
+    own = {"seen": True, "blind": "none", "claims_answered": 0} | (
+        {"revealed_at": None} if "revealed_at" in study else {}
+    )
+    return {**study, **own}
+
+
+def _study_reader(ctx: ToolContext) -> Caller:
+    """The caller a study's claims and detail are read as: `ctx.caller`, or for an agent the same without its
+    owner's user, so no answer of the owner's reaches whoever mentions it (`mine` null, every claim veiled in
+    a blind read). The access check stays with `ctx.caller`."""
+    return ctx.caller if ctx.agent_id is None else replace(ctx.caller, user=None)
+
+
 @tool(
     "list_studies",
     title="List L2 studies",
-    description="A project's L2 studies (spec 12): each L2 audit with its experiment count, its audit run, the "
-    "spend against the budget and how many claims L2 made, newest first.",
+    description="A project's L2 studies (spec 12): each L2 audit with its question (from the brief), its "
+    "experiment count, its audit run, the spend against the budget, how many claims L2 made and whether you "
+    "have seen its conclusions in the app (seen), newest first.",
     params={"project": param(STR, "Project slug (from list_projects).")},
     required=("project",),
     output=_list_of(ANY),
 )
 def list_studies(ctx: ToolContext, project: str) -> dict[str, Any]:
     items = studies_api.list_studies(project, ctx.caller, ctx.db)["items"]
-    return {"items": [{**s, "url": _study_url(ctx, s["slug"])} for s in items]}
+    return {"items": [{**_own_state(ctx, s), "url": _study_url(ctx, s["slug"])} for s in items]}
 
 
 @tool(
@@ -2125,15 +2160,16 @@ def list_studies(ctx: ToolContext, project: str) -> dict[str, Any]:
     title="Get an L2 study",
     description="One L2 study: the brief, the search timeline (each experiment L2 launched, why, what it "
     "cost, its variants and run), the ledger, L2's prose conclusions and any review of the audit (both "
-    "interpretation, unchecked), and the chance checks tried across its runs. " + UNTRUSTED,
+    "interpretation, unchecked), the chance checks tried across its runs, the judge audits of its experiment "
+    "runs, and your own state: claims_answered, seen and revealed_at. " + UNTRUSTED,
     params={"study": STUDY, "blind": BLIND},
     required=("study",),
     output=obj("slug", "name", "url", slug=STR, name=STR, url=URL),
 )
 def get_study(ctx: ToolContext, study: str, blind: bool = False) -> dict[str, Any]:
     found = studies_api.get_study(ctx.db, study, ctx.caller)
-    detail = studies_api.detail_json(ctx.db, found, ctx.caller, blind=blind)
-    return {**detail, "url": _study_url(ctx, found.slug)}
+    detail = studies_api.detail_json(ctx.db, found, _study_reader(ctx), blind=blind)
+    return {**_own_state(ctx, detail), "url": _study_url(ctx, found.slug)}
 
 
 @tool(
@@ -2154,7 +2190,7 @@ def list_claims(
 ) -> Paged:
     offset = decode_cursor("list_claims", cursor).get("o", 0)
     found = studies_api.get_study(ctx.db, study, ctx.caller)
-    items = studies_api.claims_json(ctx.db, found, ctx.caller, blind=blind)
+    items = studies_api.claims_json(ctx.db, found, _study_reader(ctx), blind=blind)
     page = [_claim_out(ctx, found.slug, c) for c in items[offset : offset + limit]]
     return Paged({"items": page, "total": len(items)}, offset_cursor("list_claims", offset, len(items)))
 
@@ -2169,9 +2205,8 @@ def list_claims(
 )
 def get_claim(ctx: ToolContext, study: str, idx: int, blind: bool = False) -> dict[str, Any]:
     found = studies_api.get_study(ctx.db, study, ctx.caller)
-    claim = next(
-        (c for c in studies_api.claims_json(ctx.db, found, ctx.caller, blind=blind) if c["idx"] == idx), None
-    )
+    items = studies_api.claims_json(ctx.db, found, _study_reader(ctx), blind=blind)
+    claim = next((c for c in items if c["idx"] == idx), None)
     if claim is None:
         raise ToolError(f"study {study} has no claim {idx}")
     return _claim_out(ctx, found.slug, claim)
@@ -2317,7 +2352,7 @@ def list_tags(
                         "description": item["description"],
                         "tagged": item["tagged"],
                         "highlights": item["count"],
-                        "url": f"{ctx.settings.project_url(the_project.slug)}?{urlencode({'tag': item['tag']})}",
+                        "url": f"{ctx.settings.project_url(the_project.slug)}/runs?{urlencode({'tag': item['tag']})}",
                     }
                 )
         return {"items": vocabulary, "total": len(vocabulary)}

@@ -1,13 +1,24 @@
 /* Branch tree. */
 @layer pages {
-/* branch tree */
+/* branch tree: a hairline panel; the nodes hairline cards on --surface, the adopted one with a --fg dot */
+.branches-bar {
+  padding: 0;
+  background: none;
+  border: 0;
+  min-height: var(--h-md);
+}
+.branches-picked {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s-6);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .flow-wrap {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-6);
+  border-radius: var(--r-14);
   margin-bottom: var(--s-8);
-  background-image: radial-gradient(var(--border) 1px, transparent 1px);
-  background-size: 16px 16px;
 }
 .flow-wrap .react-flow__pane {
   cursor: grab;
@@ -15,35 +26,20 @@
 .flow-node {
   width: 210px;
   background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-left: 5px solid var(--st-unknown);
-  border-radius: var(--r-6);
-  padding: var(--s-6) var(--s-8);
-  box-shadow: var(--shadow-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-10);
+  padding: var(--s-6) var(--s-8) var(--s-6) var(--s-12);
   cursor: pointer;
   color: var(--fg);
   font-size: var(--text-13);
 }
 .flow-node:hover {
-  border-color: var(--accent);
+  border-color: var(--border-strong);
 }
-.flow-node.status-completed {
-  border-left-color: var(--st-completed);
-}
-.flow-node.status-rolled_back {
-  border-left-color: var(--st-rolled_back);
-}
-.flow-node.status-replay_desync {
-  border-left-color: var(--st-replay_desync);
-}
-.flow-node.status-budget_exhausted {
-  border-left-color: var(--st-budget_exhausted);
-}
-.flow-node.status-error {
-  border-left-color: var(--st-error);
-}
+/* ticked for a diff: spec 19's selection language, the fill and a 2px accent bar at the left edge */
 .flow-selected {
-  box-shadow: 0 0 0 2px var(--focus);
+  background: var(--surface-selected);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .flow-node-head {
   display: flex;
@@ -52,8 +48,17 @@
   font-weight: 600;
 }
 .flow-node-body {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
   margin-top: var(--s-4);
-  color: var(--fg-2);
+  color: var(--fg-muted);
+}
+.flow-adopted .flow-node-status {
+  color: var(--fg);
+}
+.flow-dot-adopted {
+  background: var(--fg);
 }
 .flow-select {
   display: inline-flex;
@@ -98,7 +103,7 @@
 }
 .flow-edge {
   stroke: var(--border-strong);
-  stroke-width: 1.5;
+  stroke-width: 1;
 }
 .flow-edge-label {
   position: absolute;
@@ -108,21 +113,22 @@
   overflow: hidden;
   text-overflow: ellipsis;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-4);
-  padding: 1px var(--s-6);
+  padding: 0 var(--s-4);
   font-size: var(--text-11);
+  line-height: var(--lh-11);
   font-family: var(--mono);
-  color: var(--fg-2);
+  color: var(--fg-muted);
   cursor: help;
 }
+/* the zoom controls float over the tree: the one shadow here */
 .flow-wrap .react-flow__controls {
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-pop);
+  border: 1px solid var(--border);
   border-radius: var(--r-6);
   overflow: hidden;
 }
 .flow-wrap .react-flow__controls-button {
-  background: var(--surface);
+  background: var(--surface-raised);
   border: 0;
   border-bottom: 1px solid var(--border);
   width: 26px;
@@ -130,6 +136,13 @@
   display: grid;
   place-items: center;
   cursor: pointer;
+  color: var(--fg-2);
+}
+.flow-wrap .react-flow__controls-button:last-child {
+  border-bottom: 0;
+}
+.flow-wrap .react-flow__controls-button:hover {
+  background: var(--surface-hover);
   color: var(--fg);
 }
 @media (hover: none) {
@@ -200,6 +213,16 @@
   }
   .branch-table .branch-actions {
     margin-left: auto;
+  }
+  /* the branch's name and its tags on one line, apart (td., to outweigh the td:not(.hide-sm) block above) */
+  .branch-table td.branch-cell-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-4) var(--s-8);
+  }
+  .branch-table .branch-tags {
+    margin-top: 0;
   }
   /* the branch's name is its Open (.hide-sm sits in the base layer, under the button's display) */
   .branch-table .branch-open {

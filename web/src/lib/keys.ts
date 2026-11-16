@@ -23,23 +23,36 @@ export type Action =
   | "highlight"
   | "share"
   | "copy.link"
+  | "go.home"
   | "go.run"
   | "go.search"
   | "go.interventions"
+  | "palette"
+  | "panel"
+  | "reading"
   | "help";
 
-export type ShortcutGroup = "Transcript" | "Samples" | "Go to" | "Help";
+export type ShortcutGroup = "Transcript" | "Samples" | "Run grid" | "Blind review" | "Write-up" | "Go to" | "Help";
 
-export interface Shortcut {
+/** The kinds of page a row of the `?` overlay can be limited to. */
+export type ShortcutPage = "run" | "sample" | "review" | "writeup";
+
+interface ShortcutRow {
   /** What to press: each entry is one key, a key sequence written with a space (`g r`), or a chord written
    * with a plus (`Shift+J`). */
   keys: string[];
-  action: Action;
   label: string;
   group: ShortcutGroup;
-  /** How the overlay joins the keys: "/" (one or the other, the default) or "–" (a run of keys, 1–5). */
-  join?: "/" | "–";
+  /** How the overlay joins the keys: "/" (one or the other, the default), "–" (a run of keys, 1–5) or " "
+   * (keys listed side by side, `← → ↑ ↓`). */
+  join?: "/" | "–" | " ";
+  /** Only on pages of these kinds (unset: every page). */
+  pages?: ShortcutPage[];
 }
+
+/** A shortcut the app's key reader runs (`action`), or a row that only lists keys a part of a page handles
+ * itself while it has focus (`display`, the run grid's arrows). */
+export type Shortcut = (ShortcutRow & { action: Action; display?: undefined }) | (ShortcutRow & { display: true; action?: undefined });
 
 /** Every shortcut, in the order the `?` overlay lists them. */
 export const SHORTCUTS: Shortcut[] = [
@@ -55,7 +68,21 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ["1", "5"], join: "–", action: "tab.1", label: "Switch to the sample's 1st to 5th tab (Transcript, Branches, …)", group: "Samples" },
   { keys: ["e"], action: "sample.next", label: "Next sample in the run grid with the same health level (in a health queue, the queue's next)", group: "Samples" },
   { keys: ["Shift+E"], action: "sample.prev", label: "Previous sample in the run grid with the same health level (in a health queue, the queue's previous)", group: "Samples" },
-  { keys: ["/"], action: "search", label: "Search: the page's search box, else the project's search page", group: "Go to" },
+  { keys: ["←", "→", "↑", "↓"], join: " ", display: true, label: "Move between samples on the grid", group: "Run grid", pages: ["run"] },
+  { keys: ["Home", "End"], join: " ", display: true, label: "First or last sample of the row", group: "Run grid", pages: ["run"] },
+  { keys: ["Enter"], display: true, label: "Open the sample", group: "Run grid", pages: ["run"] },
+  { keys: ["1", "2", "3"], display: true, label: "Answer the claim", group: "Blind review", pages: ["review"] },
+  { keys: ["e"], display: true, label: "Set the claim aside", group: "Blind review", pages: ["review"] },
+  { keys: ["j", "k"], display: true, label: "Next / previous block", group: "Write-up", pages: ["writeup"] },
+  { keys: ["c"], display: true, label: "Comment on the selected block", group: "Write-up", pages: ["writeup"] },
+  { keys: ["f"], action: "reading", label: "Enter or leave reading mode", group: "Write-up", pages: ["writeup"] },
+  // reading mode takes Esc through `range.clear` (components/ReadingMode.tsx); a document part that registers its
+  // own `range.clear` must call `setReading(false)` first while the mode is shown, or use the kit's Popover
+  { keys: ["Esc"], display: true, label: "Leave reading mode", group: "Write-up", pages: ["writeup"] },
+  { keys: ["⌘K"], action: "palette", label: "Search, go to or ask", group: "Go to" },
+  { keys: ["/"], action: "search", label: "Search: the page's search box, else the palette", group: "Go to" },
+  { keys: ["⌘J"], action: "panel", label: "Open or close the side panel", group: "Go to" },
+  { keys: ["g h"], action: "go.home", label: "Go to Home", group: "Go to" },
   { keys: ["g r"], action: "go.run", label: "Go to the run", group: "Go to" },
   { keys: ["g s"], action: "go.search", label: "Go to search", group: "Go to" },
   { keys: ["g i"], action: "go.interventions", label: "Go to interventions", group: "Go to" },
@@ -81,8 +108,26 @@ export const SHARED_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   "tab.5",
   "comment",
   "copy.link",
+  "reading",
   "help",
 ]);
+
+/** The kind of page a path shows, for the overlay's rows: a run (`/runs/x`, also on a share link), a sample, a
+ * study's blind review, or a write-up (a report, a page, a study's Write-up tab). */
+export function shortcutPage(pathname: string, search = ""): ShortcutPage | null {
+  if (/^\/studies\/[^/]+\/review\/?$/.test(pathname)) return "review";
+  if (/^(\/s\/[^/]+)?\/runs\/[^/]+\/reports\/./.test(pathname) || /^(\/s\/[^/]+)?\/pages\/\d+\/?$/.test(pathname)) return "writeup";
+  if (/^(\/s\/[^/]+)?\/studies\/[^/]+\/?$/.test(pathname) && new URLSearchParams(search).get("tab") === "writeup") return "writeup";
+  if (/^(\/s\/[^/]+)?\/runs\/[^/]+\/?$/.test(pathname)) return "run";
+  if (/^(\/s\/[^/]+)?\/samples\//.test(pathname)) return "sample";
+  return null;
+}
+
+/** The rows the `?` overlay lists on a page of this kind; on a share link's pages the actions are the reading
+ * ones (`SHARED_ACTIONS`) and the rows that only list keys stay. */
+export function shownShortcuts(page: ShortcutPage | null, shared: boolean): Shortcut[] {
+  return SHORTCUTS.filter((s) => (!s.pages || (page !== null && s.pages.includes(page))) && (s.display || !shared || SHARED_ACTIONS.has(s.action)));
+}
 
 const SINGLE: Record<string, Action> = {
   j: "message.next",
@@ -107,10 +152,12 @@ const SINGLE: Record<string, Action> = {
   h: "highlight",
   s: "share",
   y: "copy.link",
+  f: "reading",
   "?": "help",
 };
 
 const SEQUENCES: Record<string, Action> = {
+  "g h": "go.home",
   "g r": "go.run",
   "g s": "go.search",
   "g i": "go.interventions",
@@ -129,7 +176,7 @@ export interface KeyStroke {
 /**
  * A reader of keystrokes: each call takes one key press and returns the action it completes, if any. `g`
  * starts a sequence; a second key that completes none is read on its own (so `g j` still moves on). Keys
- * with Ctrl, Cmd or Alt are the browser's.
+ * with Ctrl, Cmd or Alt are the browser's (⌘K and ⌘J are read by the palette's chords, components/Palette.tsx).
  */
 export function createKeyReader(timeout = SEQUENCE_MS): (stroke: KeyStroke, now: number) => Action | null {
   let pending: { key: string; at: number } | null = null;
