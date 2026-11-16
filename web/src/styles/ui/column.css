@@ -1,0 +1,63 @@
+/* The column handle (ColumnHandle): a 9px strip centred on a resizable column's left edge, its first child.
+   At rest nothing shows. Hover thickens the edge to a 2px --border-strong line after a short delay, so a pointer
+   passing by never flashes it; focus draws the line in --focus at once (the strip's only focus look, no ring);
+   a drag draws it in --accent. While a drag runs, :root[data-resizing] keeps the resize cursor everywhere, stops
+   text selection and lets the pointer cross an iframe. Touch widens the strip; 1100px and under there is no
+   handle; on paper print.css hides it. */
+@layer ui {
+/* the column holds its handle; a page's own position for it (sticky, fixed) comes in a later layer and wins */
+:where(:has(> .column-handle)) {
+  position: relative;
+}
+.column-handle {
+  position: absolute;
+  inset-block: 0;
+  left: -5px;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.column-handle::after {
+  content: "";
+  width: 2px;
+  background-color: transparent;
+  transition: background-color var(--dur-120) var(--ease);
+}
+.column-handle:hover::after {
+  background-color: var(--border-strong);
+  transition-delay: var(--dur-200);
+}
+.column-handle:focus-visible {
+  outline: none;
+}
+.column-handle:focus-visible::after {
+  background-color: var(--focus);
+  transition-delay: 0s;
+}
+.column-handle[data-dragging]::after {
+  background-color: var(--accent);
+  transition-delay: 0s;
+}
+:root[data-resizing],
+:root[data-resizing] * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+:root[data-resizing] iframe {
+  pointer-events: none;
+}
+@media (hover: none) {
+  .column-handle {
+    left: -10px;
+    width: 20px;
+  }
+}
+@media (max-width: 1100px) {
+  .column-handle {
+    display: none;
+  }
+}
+}

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, type GridKey, type GridSettings, type ProjectDetail, type ProjectMember, type ProjectRepo, type ProjectTag, type RepoCI, type Role, type TagColor } from "../api";
 import { forgetProjectTags, TagChip } from "../components/Highlights";
 import { Feedback, ReadOnly, useAction } from "../components/Forms";
 import { ProjectAvatar, RepoIcon, RoleBadge, UsageBar } from "../components/Projects";
+import { scriptsLabel } from "../components/reports/FrameReport";
 import { LiveLinks } from "../components/ShareButton";
 import { ShellFrame } from "../components/Shells";
 import { Async } from "../components/States";
@@ -13,9 +14,8 @@ import { GRID_KEYS, gridLabel } from "../lib/adapters";
 import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
 import { CI_OPTIONS } from "../lib/github";
 import { normalizeTag } from "../lib/highlights";
-import { bytesToGb, gbToBytes, hasRole, isSiteAdmin, normalizeRepo, projectPath, roleIn, ROLES } from "../lib/projects";
+import { bytesToGb, gbToBytes, hasRole, isSiteAdmin, normalizeRepo, projectPath, roleIn, ROLES, runsPath } from "../lib/projects";
 import { SETTINGS_SECTIONS, settingsPath, settingsSections, settingsTab } from "../lib/shell";
-import { AgentsTab } from "./ProjectAgentsTab";
 import { HealthRulesTab } from "./settings/HealthRulesTab";
 import { SaveBar } from "./settings/SaveBar";
 
@@ -38,6 +38,8 @@ function GeneralTab({ project, admin, onSaved, onDiscard }: { project: ProjectDe
   const [gridCols, setGridCols] = useState<GridKey | "">(project.settings.grid?.cols ?? "");
   const [shareSlug, setShareSlug] = useState(project.settings.feedback_share_slug ?? false);
   const [webhook, setWebhook] = useState(project.settings.notify_webhook_url ?? "");
+  const [scripts, setScripts] = useState(project.settings.reports?.scripts ?? true);
+  const scriptsHint = useId();
   const webhookBad = webhook.trim() !== "" && !WEBHOOK.test(webhook.trim());
   const save = useAction();
   const remove = useAction();
@@ -54,6 +56,7 @@ function GeneralTab({ project, admin, onSaved, onDiscard }: { project: ProjectDe
     grid?.rows !== savedGrid?.rows ||
     grid?.cols !== savedGrid?.cols ||
     shareSlug !== (project.settings.feedback_share_slug ?? false) ||
+    scripts !== (project.settings.reports?.scripts ?? true) ||
     (admin && (webhook.trim() || null) !== (project.settings.notify_webhook_url ?? null));
 
   const submit = async (event: FormEvent) => {
@@ -68,6 +71,7 @@ function GeneralTab({ project, admin, onSaved, onDiscard }: { project: ProjectDe
           default_branch: branch.trim() || null,
           grid,
           feedback_share_slug: shareSlug,
+          reports: { scripts },
           ...(admin ? { notify_webhook_url: webhook.trim() || null } : {}),
         },
       }),
@@ -109,6 +113,17 @@ function GeneralTab({ project, admin, onSaved, onDiscard }: { project: ProjectDe
           <Field label="Description" className="form-row-wide">
             {(id) => <Textarea id={id} value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={2000} placeholder="What this team evaluates" />}
           </Field>
+          {/* spec 16 §2.9: the switch for admins, its state as text for everyone else */}
+          {admin ? (
+            <div className="ui-field form-row-wide">
+              <Checkbox label="Uploaded pages run their scripts" checked={scripts} onChange={(e) => setScripts(e.target.checked)} aria-describedby={scriptsHint} />
+              <span className="field-help" id={scriptsHint}>
+                In a sandboxed frame with no network. Turn off to show them as static pages.
+              </span>
+            </div>
+          ) : (
+            <span className="small form-static form-row-wide">{scriptsLabel(scripts)}</span>
+          )}
         </fieldset>
         <h2 className="form-section-title">Repository access</h2>
         <fieldset disabled={!admin || save.busy} className="form-grid">
@@ -316,7 +331,7 @@ function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin
           ))}
         </ul>
       ) : (
-        <EmptyState icon="link" title="No linked repositories.">
+        <EmptyState drawing="first" title="No linked repositories">
           Without one, only invited members and site admins can open this project.
         </EmptyState>
       )}
@@ -515,7 +530,7 @@ function MembersTab({ project, admin }: { project: ProjectDetail; admin: boolean
                   </table>
                 </div>
               ) : (
-                <EmptyState icon="user" title="No members yet." />
+                <EmptyState drawing="first" title="No members yet" />
               )}
               <p className="small muted">
                 Site admins can open every project; they are listed only when they are members too. People who join through a linked repository can be given another role, but not
@@ -581,7 +596,7 @@ function TagUses({ project, items }: { project: string; items: readonly ProjectT
           <ul className="tag-uses chip-list">
             {used.map((t) => (
               <li key={t.tag}>
-                <Link to={projectPath(project, `?tag=${encodeURIComponent(t.tag)}`)} className="tag-use-link" aria-label={`${t.tag}: ${plural(t.tagged ?? 0, "use")}, show the runs`}>
+                <Link to={runsPath(project, `?tag=${encodeURIComponent(t.tag)}`)} className="tag-use-link" aria-label={`${t.tag}: ${plural(t.tagged ?? 0, "use")}, show the runs`}>
                   <TagChip tag={t.tag} color={t.color} count={t.tagged} />
                 </Link>
               </li>
@@ -673,7 +688,7 @@ function TagsTab({ project, editor, onDiscard }: { project: ProjectDetail; edito
               ))}
             </ul>
           ) : (
-            <EmptyState icon="highlighter" title="No tags yet.">
+            <EmptyState drawing="first" title="No tags yet">
               {editor ? "Add the tags your team uses to sort findings." : null}
             </EmptyState>
           )}
@@ -885,7 +900,6 @@ export function ProjectSettingsPage() {
                 {tab === "storage" ? <StorageTab project={p} onSaved={project.reload} /> : null}
                 {tab === "health" ? <HealthRulesTab project={p} admin={admin} /> : null}
                 {tab === "sharing" ? <SharingTab key={`${p.slug}-${version}`} project={p} admin={admin} onSaved={project.reload} onDiscard={discard} /> : null}
-                {tab === "agents" ? <AgentsTab project={p} canCreate={hasRole(p.role, "uploader")} admin={admin} onProjectSaved={project.reload} /> : null}
               </div>
             </>
           );

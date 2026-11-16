@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { BranchStatus as BranchStatusValue, RunStatus } from "../api";
+import { statusTone } from "../lib/adapters";
 import { parseAuthor } from "../lib/authors";
 import { cx } from "./ui/cx";
 
@@ -29,9 +30,10 @@ export function branchStatusLabel(status: BranchStatusValue | null | undefined):
   return status ? (BRANCH_STATUS_LABEL[status] ?? status.replace(/_/g, " ")) : "running";
 }
 
-export function BranchStatusBadge({ status }: { status: BranchStatusValue | null }) {
+/** A branch's status as a badge; `adopted` names the completed branch as the branch tree does (spec 18 §2.2). */
+export function BranchStatusBadge({ status, adopted = false }: { status: BranchStatusValue | null; adopted?: boolean }) {
   if (!status) return <span className="badge branch-unknown">running</span>;
-  return <span className={`badge branch-${status}`}>{BRANCH_STATUS_LABEL[status] ?? status}</span>;
+  return <span className={`badge branch-${status}`}>{adopted && status === "completed" ? "adopted" : (BRANCH_STATUS_LABEL[status] ?? status)}</span>;
 }
 
 /** A branch's status as a dot and its label (no status yet: running). */
@@ -41,6 +43,12 @@ export function BranchStatus({ status }: { status: BranchStatusValue | null }) {
       <span className={`dot status-dot-${status ?? "unknown"}`} aria-hidden="true" /> {status ? (BRANCH_STATUS_LABEL[status] ?? status) : "running"}
     </span>
   );
+}
+
+/** An agent's status (Inspect's or a framework's word for how its run ended) as a dot named by the word. */
+export function StatusDot({ status }: { status: string | null }) {
+  if (!status) return null;
+  return <span className={`status-dot status-${statusTone(status)}`} role="img" title={status} aria-label={status} />;
 }
 
 export function OutcomeBadge({ outcome }: { outcome: string }) {

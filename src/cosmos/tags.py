@@ -66,7 +66,9 @@ def resolve(
     `anchoring` (a new tag): a message of a live sample is refused with a 409 (spec 21 §5.4)."""
     if target_type not in TARGET_TYPES:
         raise HTTPException(400, f"a tag goes on a {', '.join(TARGET_TYPES[:-1])} or {TARGET_TYPES[-1]}")
-    return resolve_target(db, target_type, target_id.strip(), caller, anchoring=anchoring)
+    target = resolve_target(db, target_type, target_id.strip(), caller, anchoring=anchoring)
+    assert target.run is not None  # the tag targets are all on a run
+    return target.id, target.run
 
 
 # --- writing --------------------------------------------------------------------------------

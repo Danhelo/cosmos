@@ -67,7 +67,14 @@ To stop, run `docker compose down` in `deploy/`. Add `-v` to delete the database
 
 ## Using cosmos
 
-Once you are signed in, **Help > Getting started** (`/guide`; on a phone, in the avatar menu) walks through
+A project opens on **Home** (`/p/<project>`): what is new since you were here, the newest study and the newest
+runs. The sidebar holds its places (Home, Studies, Runs, Interventions, Highlights, Agents), your pinned runs,
+the Inbox and the account menu; **⌘K** (Ctrl+K) opens the command palette and **⌘J** (Ctrl+J) the side panel
+beside the page (Threads, Ask and Details). A study's page (`/studies/<slug>`) leads with its claims, and
+**Review them blind** (`/studies/<slug>/review`) answers them one at a time before you see the auditor's
+verdicts. A run's and a study's reports (uploaded pages, images, the auditor's write-up) open inside cosmos.
+
+Once you are signed in, **Getting started** in the account menu (`/guide`) walks through
 uploading a run, finding your way, reading and triaging, commenting and @-mentions, and share links, with
 commands for your server to copy. **Connect an agent** (`/guide/agents`) does the same for MCP clients (Claude,
 ChatGPT, Codex and others) and agents in threads. `scripts/make_guide_shots.cjs` remakes the guide's
@@ -108,7 +115,7 @@ See [`docs/ci-upload.md`](docs/ci-upload.md).
 
 ## Agents in threads
 
-Add an agent on a project's **Settings > Agents** page and @-mention it in any comment ("@codex-dan why was
+Add an agent on a project's **Agents** page (`/p/<project>/agents`) and @-mention it in any comment ("@codex-dan why was
 this rollback refused?"): it reads the run through cosmos's tools and answers in the thread, with links. Each
 person brings their own agent and credentials. `cosmos agent run --agent codex-dan -- codex` wakes Codex, Claude
 Code (`-- claude`), Gemini CLI (`-- gemini`), any ACP agent (`--acp -- <command>`) or any script (`--exec --
@@ -151,8 +158,9 @@ In `web/`, `npm run dev` serves the app on `http://localhost:5173` and proxies `
 with no backend; both serve the component kit at `/dev/kit`. Styles live in `web/src/styles/` (one file per
 owner, in cascade layers) and follow [`docs/ui.md`](docs/ui.md): `npm run test` fails on a literal colour, a
 size off the scales or an inline style outside the few measured ones, and `scripts/browser_check.cjs` (with
-its `scripts/browser_checks/` modules) checks the kit, the shell, the reading pages and AA contrast in both
-themes at 1280 and 390 px. See [`web/README.md`](web/README.md).
+its `scripts/browser_checks/` modules) checks the kit, the shell, the palette, the side panel, the reading
+pages, the reports, AA contrast and motion (still under reduced motion, still at rest) in both themes at 1280
+and 390 px; each module also runs alone on the mock build ([`docs/verification.md`](docs/verification.md)). See [`web/README.md`](web/README.md).
 
 The package is published as `cosmos-evals`: the plain install is the CLI, and the server's dependencies
 come with the `server` extra (`pip install 'cosmos-evals[server]'`; `uv sync` installs them through the dev

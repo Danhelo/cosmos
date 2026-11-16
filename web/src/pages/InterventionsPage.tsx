@@ -5,11 +5,11 @@ import { DebouncedInput } from "../components/DebouncedInput";
 import { Pager } from "../components/Pager";
 import { Async } from "../components/States";
 import { useUrlFilters } from "../components/useUrlFilters";
-import { Button, Callout, Checkbox, EmptyState, FacetList, FilterBar, PageHeader, PHONE_QUERY, Select, useMediaQuery, type ActiveFilter, type Facet } from "../components/ui";
+import { Button, Callout, Checkbox, EmptyState, FacetList, FilterBar, PageHeader, PHONE_QUERY, Select, useArrival, useMediaQuery, type ActiveFilter, type Facet } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { offSeatTitle } from "../lib/events";
 import { normalizePr, type Filters } from "../lib/filters";
-import { plural, truncate } from "../lib/format";
+import { plural } from "../lib/format";
 import { momentHref } from "../lib/links";
 import { queryFromParams, runnable } from "../lib/searchQuery";
 import { cellOptions, CellSelect, RunCombobox, runLabel, SAVED_AS_ID, SaveSearch, useProjectRuns, useSavedFacets, useSavedSearches } from "./SearchShared";
@@ -36,8 +36,9 @@ function facetValues(key: (typeof FACETS)[number]["key"], counts: Record<string,
   return entries.map(([value, count]) => ({ value, count, label: key === "op" ? <span className="mono">{value}</span> : facetLabel(key, value) }));
 }
 
-/** The interventions as a table (cards on phones): where each happened (the run by its name, unless the table
- * is the run's own: `hideRun`), the op, its outcome, who and why. */
+/** The interventions as a table (cards on phones): where each happened (the cell, and under it the run by its
+ * name, unless the table is the run's own: `hideRun`, with the branch and revision), the op, its outcome, who and
+ * why (the reason in two lines at most, the whole of it in its title). The row opens the moment. */
 export function AuditTable({ rows, hideRun = false }: { rows: AuditRow[]; hideRun?: boolean }) {
   const navigate = useNavigate();
   return (
@@ -58,29 +59,28 @@ export function AuditTable({ rows, hideRun = false }: { rows: AuditRow[]; hideRu
             return (
               <tr key={`${row.run_slug}-${row.id}`} className="click-row" onClick={(e) => !(e.target as HTMLElement).closest("a") && navigate(href)}>
                 <td className="cell-moment">
-                  <span className="audit-moment">
-                    <Link to={href} className="mono small">
+                  <span className="audit-moment mono">
+                    <Link to={href}>
                       {row.scenario}/{row.condition}/e{row.epoch}
                     </Link>
-                    <span className="muted small audit-where">
+                    <span className="audit-where">
                       {hideRun ? null : (
                         <>
                           <span className="audit-run" title={`Run ${row.run_slug}`}>
-                            {row.run_name ?? <span className="mono">{row.run_slug}</span>}
+                            {row.run_name ?? row.run_slug}
                           </span>
                           {" · "}
                         </>
                       )}
-                      <span className="mono">
-                        {row.branch_key} · r{row.revision}
-                      </span>
+                      {row.branch_key} · r{row.revision}
                     </span>
                   </span>
                 </td>
                 <td className="cell-op" data-label="Op">
                   <span className="audit-op">
-                    <span className="mono">{row.op}</span>
-                    <span className="small muted">{row.boundary.replace(/_/g, " ")}</span>
+                    <span className="mono" title={row.boundary.replace(/_/g, " ")}>
+                      {row.op}
+                    </span>
                     {row.off_seat ? (
                       <span className="badge off-seat" title={offSeatTitle(row.agents, row.seat)}>
                         off-seat
@@ -99,11 +99,11 @@ export function AuditTable({ rows, hideRun = false }: { rows: AuditRow[]; hideRu
                 <td className="cell-author" data-label="By">
                   <span>
                     {row.author ? <AuthorChip author={row.author} /> : <span className="small">{row.actor}</span>}
-                    {row.agents.length ? <span className="small muted"> → {row.agents.join(", ")}</span> : null}
+                    {row.agents.length ? <span className="small muted audit-agents"> → {row.agents.join(", ")}</span> : null}
                   </span>
                 </td>
-                <td className="small reason-cell cell-reason" data-label="Reason" title={row.reason}>
-                  {row.reason ? truncate(row.reason, 160) : <span className="muted">–</span>}
+                <td className="cell-reason" data-label="Reason" title={row.reason || undefined}>
+                  {row.reason ? <span className="audit-reason">{row.reason}</span> : <span className="muted">–</span>}
                 </td>
               </tr>
             );
@@ -167,6 +167,8 @@ export function InterventionsPage() {
       facets={facetValues(f.key, facets?.[f.key], f.fallback, filters[f.key])}
       value={filters[f.key]}
       onPick={(v) => set({ [f.key]: v })}
+      // the operations come with the counts; the other sections have their values already
+      loading={f.key === "op" && !facets && !audit.error ? 8 : undefined}
       className={i === FACETS.length - 1 ? "saved-searches" : undefined}
       {...(i === FACETS.length - 1 ? { saved: savedFacets.facets, savedValue: saved.current?.id, onPickSaved: savedFacets.open } : {})}
     />
@@ -189,10 +191,11 @@ export function InterventionsPage() {
     ...(filters.include_replayed ? [{ key: "include_replayed", label: "with replayed", onRemove: () => set({ include_replayed: undefined }) }] : []),
   ];
   const filtering = active.length > 0 || Boolean(filters.q);
+  const arrive = useArrival(audit.data !== undefined, project);
   const moreCount = [pr, filters.sha, filters.include_replayed, ...(phone ? FACETS.map((f) => filters[f.key]) : [])].filter(Boolean).length;
 
   return (
-    <div className="page page-split">
+    <div className="page page-split interventions-page">
       {phone ? null : (
         <aside className="sidebar interventions-rail" aria-label="Facets and saved searches">
           {rail}
@@ -211,6 +214,7 @@ export function InterventionsPage() {
               </span>
             ) : null,
           ]}
+          metaLoading={!audit.data && !audit.error}
           actions={runnable(search) && !saved.current ? <SaveSearch project={project} query={search} onSaved={saved.reload} note={unsaved.length ? `The search keeps its words, run, cell and facets, not ${unsaved.join(" or ")}.` : undefined} /> : undefined}
         />
         {pr === null ? (
@@ -227,32 +231,36 @@ export function InterventionsPage() {
           moreCount={moreCount}
           active={active}
           count={active.length}
-          onClear={clear}
+          onClear={active.length || moreCount ? clear : undefined}
         />
-        <Async state={audit} rows={10}>
-          {({ items, total }) =>
-            items.length ? (
-              <>
-                <AuditTable rows={items} />
-                <Pager offset={offset} limit={LIMIT} total={total} onChange={(o) => set({ offset: String(o) })} />
-              </>
-            ) : filtering ? (
-              <EmptyState
-                icon="filter"
-                title="No interventions match these filters."
-                action={
-                  <Button size="sm" onClick={clear}>
-                    Clear filters
-                  </Button>
-                }
-              />
-            ) : (
-              <EmptyState icon="info" title="No interventions recorded yet.">
-                Interventions appear once a run with orbit_audit events is parsed.
-              </EmptyState>
-            )
-          }
-        </Async>
+        <div className={arrive}>
+          <Async state={audit} rows={10}>
+            {({ items, total }) =>
+              items.length ? (
+                <>
+                  <AuditTable rows={items} />
+                  <Pager offset={offset} limit={LIMIT} total={total} onChange={(o) => set({ offset: String(o) })} />
+                </>
+              ) : filtering ? (
+                <EmptyState
+                  drawing="nomatch"
+                  title="No interventions match"
+                  action={
+                    <Button size="sm" onClick={clear}>
+                      Clear filters
+                    </Button>
+                  }
+                >
+                  No interventions match these filters.
+                </EmptyState>
+              ) : (
+                <EmptyState drawing="first" title="No interventions yet">
+                  Interventions appear once a run with orbit_audit events is parsed.
+                </EmptyState>
+              )
+            }
+          </Async>
+        </div>
       </section>
     </div>
   );

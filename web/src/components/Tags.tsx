@@ -9,11 +9,17 @@ import { hasRole, roleIn } from "../lib/projects";
 import { groupByName, removable, TAGS_CHANGED, taggedBy } from "../lib/tags";
 import { errorMessage } from "./Forms";
 import { forgetProjectTags, TagChip, TagInput, useProjectTags } from "./Highlights";
-import { Icon, Popover, useToast } from "./ui";
+import { Dialog, Icon, Popover, Skeleton, useToast } from "./ui";
 
 /** Tell every tag view of the page that tags changed (they reload). */
 export function tagsChanged(): void {
   window.dispatchEvent(new Event(TAGS_CHANGED));
+}
+
+/** A chip's still shape while the tags of a target known to carry some load, so the row is there before they
+ * land. */
+export function TagsPlaceholder() {
+  return <Skeleton variant="text" rows={1} label="Loading the tags" className="tags-skeleton" />;
 }
 
 /** The tags `query` lists, reloaded whenever a tag is added or removed anywhere on the page. */
@@ -105,7 +111,20 @@ export function AddTag({ project, targetType, targetId, label }: { project: stri
   );
 }
 
-function AddTagForm({ project, targetType, targetId, label, onDone }: { project: string; targetType: TagTarget; targetId: string; label: string; onDone: () => void }) {
+/**
+ * "Add a tag…" from a page's ⋯ menu and the palette: the same picker as `AddTag`, in a dialog. Focus goes back
+ * to what opened it when it closes.
+ */
+export function AddTagDialog({ project, targetType, targetId, label, open, onClose }: { project: string; targetType: TagTarget; targetId: string; label: string; open: boolean; onClose: () => void }) {
+  return (
+    <Dialog open={open} onClose={onClose} title={`Add a tag to ${label}`} size={480} className="tag-add-dialog">
+      <AddTagForm project={project} targetType={targetType} targetId={targetId} label={label} onDone={onClose} titled />
+    </Dialog>
+  );
+}
+
+/** `titled`: the dialog's title already names it, so the field's label is for screen readers only. */
+function AddTagForm({ project, targetType, targetId, label, onDone, titled = false }: { project: string; targetType: TagTarget; targetId: string; label: string; onDone: () => void; titled?: boolean }) {
   const id = useId();
   const vocabulary = useProjectTags(project);
   const [busy, setBusy] = useState(false);
@@ -135,7 +154,7 @@ function AddTagForm({ project, targetType, targetId, label, onDone }: { project:
   );
   return (
     <div className="tag-add-body">
-      <label className="form-label" htmlFor={id}>
+      <label className={titled ? "sr-only" : "form-label"} htmlFor={id}>
         Add a tag to {label}
       </label>
       <TagInput id={id} value={[]} onChange={(tags) => void add(tags)} vocabulary={vocabulary.data ?? []} />

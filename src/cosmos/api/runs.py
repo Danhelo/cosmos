@@ -5,14 +5,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.sql.elements import ColumnElement
 
-from cosmos import jobs
+from cosmos import filetypes, jobs
 from cosmos import tags as tag_service
 from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
 from cosmos.api.shapes import (
@@ -30,11 +31,17 @@ from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.github_app.checks import queue_check
 from cosmos.health import NotComparable, comparison, ensure_health
-from cosmos.models import Blob, Commit, Run, RunFile, Sample
-from cosmos.projects import Caller
+from cosmos.health.flags import worst
+from cosmos.health.rules import LEVELS
+from cosmos.health.store import SAMPLE_WARNING
+from cosmos.models import Blob, Commit, Project, Run, RunFile, Sample, Study
+from cosmos.projects import Caller, project_settings
+from cosmos.reports.access import VEILED, awaited_veil, note_seen, raw_record, veiled_run_file
 from cosmos.results import measures
-from cosmos.scan import scan_file
+from cosmos.scan import MetadataTooLarge, scan_file
 from cosmos.sharing import revoke_run_links
+from cosmos.storage import BlobStore
+from cosmos.studies import has_seen
 
 router = APIRouter(tags=["runs"])
 
@@ -51,13 +58,7 @@ REPORT_CSP = (
     "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
     "style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"
 )
-MEDIA_TYPES = {
-    "report": "text/html; charset=utf-8",
-    "eval": "application/zip",
-    "results": "application/json",
-    "findings": "application/json",
-    "manifest": "application/json",
-}
+MEDIA_TYPES = filetypes.MEDIA_TYPES
 
 
 def _escape_like(value: str) -> str:
@@ -73,15 +74,68 @@ def _has_sample(condition: ColumnElement[bool]) -> ColumnElement[bool]:
     return exists(select(Sample.id).where(Sample.run_id == Run.id, condition))
 
 
-def run_summaries(db: Session, runs: Sequence[Run], settings: Settings) -> list[dict]:
+def run_summaries(
+    db: Session, runs: Sequence[Run], settings: Settings, caller: Caller | None = None
+) -> list[dict]:
     """RunSummary of each run, with `stalled`: an upload that has received nothing for an hour, and `tags`:
-    the tags on the run itself."""
+    the tags on the run itself. With `caller` (the app's endpoints, not the MCP tools), the counts and the
+    health level leave out the warnings held back from them (`withheld_warnings`)."""
     stalled = stalled_uploads(db, runs)
     tagged = tag_service.names_on(db, "run", [run.slug for run in runs])
-    return [
-        {**run_summary(run, settings), "stalled": run.id in stalled, "tags": tagged.get(run.slug, [])}
-        for run in runs
-    ]
+    held = withheld_warnings(db, caller, runs) if caller is not None else {}
+    out = []
+    for run in runs:
+        summary = {
+            **run_summary(run, settings),
+            "stalled": run.id in stalled,
+            "tags": tagged.get(run.slug, []),
+        }
+        if withheld := held.get(run.id):
+            summary["warning_count"] = max(0, summary["warning_count"] - len(withheld))
+            if summary["health"] is not None:
+                summary["health"] = {**summary["health"], "level": held_health(run.health, withheld)["level"]}
+        out.append(summary)
+    return out
+
+
+def withheld_warnings(db: Session, caller: Caller, runs: Sequence[Run]) -> dict[int, list[str]]:
+    """{run id: the warnings held back from the caller}: an audit run's claim row warnings, for a member who
+    has not seen its study (spec 17 §4.1). Every place that reports a run's warnings, their count or its
+    health level to that member leaves them out, so no count tells a veiled fact; share links (and the MCP
+    tools, which pass no caller) get them all."""
+    user_id = caller.user.id if caller.share is None and caller.user is not None else None
+    if user_id is None:
+        return {}
+    audits = [run for run in runs if run.study_role == "audit" and run.study_id is not None]
+    rows = {run.id: _claim_row_warnings(run.summary or {}) for run in audits}
+    wanted = {run.study_id for run in audits if rows[run.id]}
+    if not wanted:
+        return {}
+    studies = db.scalars(select(Study).where(Study.id.in_(wanted)))
+    unseen = {study.id for study in studies if not has_seen(db, user_id, study)}
+    # every claim row warning, not only those among the warnings the summary keeps: the counts take them all
+    return {run.id: rows[run.id] for run in audits if run.study_id in unseen and rows[run.id]}
+
+
+def held_health(health: dict | None, withheld: Sequence[str]) -> dict:
+    """`runs.health` with the run-level warnings `withheld` taken out: their count, the level they raise and
+    the `parse_warning` severity they alone put there (`health.flags.run_health`: the samples' worst level,
+    and the `parse_warning` severity while a run-level warning is left; with none left, the severity stays
+    only for a sample's own warning)."""
+    health = dict(health or {})
+    run_level = sum(1 for w in withheld if not SAMPLE_WARNING.match(w))
+    if not health or not run_level:
+        return health
+    left = max(0, int(health.get("warnings") or 0) - run_level)
+    samples = health.get("samples") or {}
+    levels = [name for name in LEVELS if samples.get(name)]
+    severities = dict(health.get("severity") or {})
+    severity = severities.get("parse_warning")
+    if left and severity in ("notice", "dirty"):
+        levels.append(severity)
+    elif not left and not (health.get("flags") or {}).get("parse_warning"):
+        severities.pop("parse_warning", None)
+    return {**health, "warnings": left, "level": worst(levels), "severity": severities}
 
 
 def sample_tags(db: Session, samples: Sequence[Sample]) -> dict[int, list[str]]:
@@ -212,8 +266,11 @@ def run_query(
     health: str | None = None,
     tag: str | None = None,
     deleted: bool = False,
+    held: dict[int, str] | None = None,
 ) -> Select[tuple[Run]]:
-    """The runs `GET /api/runs` lists (newest first), for the caller's projects; the MCP tools add to it."""
+    """The runs `GET /api/runs` lists (newest first), for the caller's projects; the MCP tools add to it.
+    `held`: {run id: the health level the caller reads} of the runs whose stored level counts warnings held
+    back from them (`held_levels`), which the `health` filter takes instead."""
     ids = caller.scope(project)
     if deleted:
         ids = [project_id for project_id in ids if caller.can(project_id, "admin")]
@@ -257,7 +314,11 @@ def run_query(
             _has_sample(or_(name == model, name.like(f"%/{_escape_like(model)}", escape="\\")))
         )
     if health:
-        query = query.where(Run.status == "ready", Run.health["level"].astext == health)
+        level = Run.health["level"].astext == health
+        if held:
+            shown = [run_id for run_id, held_level in held.items() if held_level == health]
+            level = or_(and_(level, Run.id.not_in(list(held))), Run.id.in_(shown))
+        query = query.where(Run.status == "ready", level)
     if tag:
         query = query.where(tag_service.run_clause(tag_service.filter_name(tag)))
     if q and q.strip():
@@ -332,9 +393,32 @@ def list_runs(
         health=health,
         tag=tag or None,
         deleted=deleted,
+        held=held_levels(db, caller, project, deleted) if health else None,
     )
     runs, total = page_runs(db, query, limit, offset)
-    return {"items": run_summaries(db, runs, settings), "total": total}
+    return {"items": run_summaries(db, runs, settings, caller), "total": total}
+
+
+def held_levels(db: Session, caller: Caller, project: str | None, deleted: bool) -> dict[int, str]:
+    """{run id: the health level the caller reads} of the ready audit runs in reach whose warnings are partly
+    held back from them (`withheld_warnings`), so the `health` filter finds a run under the level its row
+    shows. Audit runs are few: one for each study revision."""
+    if caller.share is not None or caller.user is None:
+        return {}
+    audits = db.scalars(
+        select(Run).where(
+            Run.project_id.in_(caller.scope(project)),
+            Run.study_role == "audit",
+            Run.status == "ready",
+            Run.deleted_at.is_not(None) if deleted else Run.deleted_at.is_(None),
+        )
+    ).all()
+    held = withheld_warnings(db, caller, audits)
+    return {
+        run.id: held_health(run.health, held[run.id]).get("level") or "clean"
+        for run in audits
+        if run.id in held
+    }
 
 
 @router.get("/api/runs/{slug}")
@@ -357,23 +441,64 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
     graded = graded_scorers(s.scores for s in samples)
     tagged = sample_tags(db, samples)
     summary = run.summary or {}
-    return {
-        **run_summaries(db, [run], settings)[0],
+    user_id = caller.user.id if caller.share is None and caller.user is not None else None
+    unseen = _unseen_audit(db, user_id, run)
+    # asked once for the run, not per file: every file but the raw record is veiled then (`veiled_run_file`)
+    held = unseen or awaited_veil(db, caller, run)
+    health = (run.health or None) if run.status == "ready" else None
+    # the counts hold only what is sent: a warning held back is in neither
+    shown = run_summaries(db, [run], settings, caller)[0]
+    withheld = withheld_warnings(db, caller, [run]).get(run.id, [])
+    held_back = set(withheld)
+    warnings = [w for w in summary.get("warnings", []) if w not in held_back]
+    if health is not None and withheld:
+        health = held_health(health, withheld)
+    detail = {
+        **shown,
         "manifest": run.manifest,
-        "files": [{"path": path, "kind": kind, "size": size} for path, kind, size in files],
+        "files": [
+            {
+                "path": path,
+                "kind": kind,
+                "size": size,
+                "veiled": held and not raw_record(path),
+            }
+            for path, kind, size in files
+        ],
         "samples": [
             sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded, tagged.get(s.id))
             for s in samples
         ],
         "error": run.error,
-        "warnings": summary.get("warnings", []),
+        "warnings": warnings,
         "reindex_error": summary.get("reindex_error"),
-        "findings": summary.get("findings", []),
+        "findings": [] if unseen else summary.get("findings", []),
         "deleted_at": run.deleted_at,
-        "health": (run.health or None) if run.status == "ready" else None,
+        "health": health,
         "factors": run.factors or [],
         "measures": measures(samples),
     }
+    if not unseen and note_seen(db, caller, run):
+        db.commit()
+    return detail
+
+
+def _unseen_audit(db: Session, user_id: int | None, run: Run) -> bool:
+    """Whether the run is an audit run of a study (the current one or an earlier one) that the member has not
+    seen (spec 17 §4.1): its result files, findings and claim row warnings wait for the reveal."""
+    if run.study_role != "audit" or run.study_id is None:
+        return False
+    study = db.get(Study, run.study_id)
+    return study is not None and not has_seen(db, user_id, study)
+
+
+def _claim_row_warnings(summary: dict) -> list[str]:
+    """The audit run's warnings about single claims (`study.row_warnings.claims`): one can quote a claim's
+    verdict or say why it cannot be recounted, so they are veiled like the claims."""
+    study = summary.get("study")
+    rows = study.get("row_warnings") if isinstance(study, dict) else None
+    claims = rows.get("claims") if isinstance(rows, dict) else None
+    return [str(w) for w in claims] if isinstance(claims, list) else []
 
 
 @router.get("/api/runs/{slug}/samples")
@@ -462,7 +587,9 @@ def compare_run(
     if baseline is not None and not caller.reaches_run(baseline):
         # a share link reaches one run: the baseline is another, so the comparison is not shared
         raise HTTPException(404, "run not found")
-    head_summary, *base_summary = run_summaries(db, [head, *([baseline] if baseline else [])], settings)
+    head_summary, *base_summary = run_summaries(
+        db, [head, *([baseline] if baseline else [])], settings, caller
+    )
     pairs = transcript_pairs(db, head, baseline)
     return {
         "head": head_summary,
@@ -508,7 +635,7 @@ def _set_pinned(slug: str, pinned: bool, caller: CallerDep, db: DbSession, setti
     caller.require(run.project_id, "uploader")
     run.pinned = pinned
     db.commit()
-    return run_summaries(db, [run], settings)[0]
+    return run_summaries(db, [run], settings, caller)[0]
 
 
 @router.post("/api/runs/{slug}/pin")
@@ -549,11 +676,28 @@ def restore_run(slug: str, caller: CallerDep, db: DbSession, settings: SettingsD
     queue_check(db, run)
     db.commit()
     ensure_health(db, run)  # the rules may have changed while it was deleted (no recompute reached it)
-    return run_summaries(db, [run], settings)[0]
+    return run_summaries(db, [run], settings, caller)[0]
+
+
+# A project that turned its reports' scripts off (`settings.reports.scripts`, docs/specs/16-reports.md 4.2)
+# gets its reports as HTML and CSS alone, here as in the frame, so no URL runs what the project turned off.
+REPORT_CSP_STATIC = (
+    "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; "
+    "base-uri 'none'"
+)
+
+
+def report_csp(project: Project) -> str:
+    """The files endpoint's CSP for a report of the project, by its scripts switch (read on every request)."""
+    return REPORT_CSP if project_settings(project).reports.scripts else REPORT_CSP_STATIC
 
 
 @router.get("/api/runs/{slug}/files/{path:path}")
 def run_file(slug: str, path: str, caller: CallerDep, db: DbSession, store: BlobStoreDep) -> Response:
+    """A run's stored file. A result file of a study's audit run answers 409 to a member who has not seen the
+    study (`reports.access.veiled_run_file`; spec 17 §4.1, spec 16 §4.2); its raw record stays open."""
+    if "\x00" in slug or "\x00" in path:  # names no run or file, and a Postgres text value cannot hold it
+        raise HTTPException(404, "file not found")
     run = get_run(db, slug, caller)
     row = db.execute(
         select(RunFile.kind, Blob)
@@ -563,25 +707,55 @@ def run_file(slug: str, path: str, caller: CallerDep, db: DbSession, store: Blob
     if row is None:
         raise HTTPException(404, "file not found")
     kind, blob = row
+    if veiled_run_file(db, caller, run, path):
+        return JSONResponse(VEILED, status_code=409)
+    if note_seen(db, caller, run, path):
+        db.commit()
+    return file_response(db, store, path, kind, blob, report_csp=report_csp(run.project))
+
+
+def _filename(path: str) -> str:
+    """The `filename` of a run file's Content-Disposition: its name in quotes, or, for a name a header cannot
+    carry as it is (a character outside printable Latin-1), percent-encoded UTF-8 (RFC 6266)."""
+    name = path.rsplit("/", 1)[-1].replace('"', "")
+    if all(" " <= ch <= "~" or "\xa0" <= ch <= "\xff" for ch in name):
+        return f'filename="{name}"'
+    return f"filename*=utf-8''{quote(name)}"
+
+
+def file_response(
+    db: Session, store: BlobStore, path: str, kind: str, blob: Blob, *, report_csp: str = REPORT_CSP
+) -> StreamingResponse:
+    """A run file as the files endpoint serves it (docs/specs/16-reports.md, 4.2): an image as the type its
+    bytes have, never the suffix's, inline and cached privately; Markdown as plain text, never HTML; a report
+    under `report_csp`; logs and other files as attachments. A blob stored before every file was scanned is
+    scanned once first, and never handed out with a secret (403)."""
     storage_key, size = blob.storage_key, blob.size
     if storage_key is None:
         raise HTTPException(404, "file was never uploaded")
     if blob.scanned_at is None:
         # Stored before every file was scanned: scan once now, and never hand out a file with a secret.
         with store.local_file(storage_key) as local:
-            hit = scan_file(local)
+            try:
+                hit = scan_file(local)
+            except MetadataTooLarge as exc:
+                raise HTTPException(403, f"{path}: its {exc}; not served") from None
         if hit is not None:
             raise HTTPException(403, f"{path}: contains a secret matching {hit.describe()}; not served")
         blob.scanned_at = utcnow()
         db.commit()
-    name = path.rsplit("/", 1)[-1].replace('"', "")
+    filename = _filename(path)
     headers = {"Content-Length": str(size)}
-    if kind == "report":
-        headers["Content-Security-Policy"] = REPORT_CSP
-    elif kind in ("eval", "other"):
-        headers["Content-Disposition"] = f'attachment; filename="{name}"'
-    return StreamingResponse(
-        store.iter_chunks(storage_key),
-        media_type=MEDIA_TYPES.get(kind, "application/octet-stream"),
-        headers=headers,
-    )
+    media_type = MEDIA_TYPES.get(kind, "application/octet-stream")
+    if kind == "image" and blob.image_type in filetypes.IMAGE_TYPES:
+        media_type = filetypes.IMAGE_TYPES[blob.image_type]
+        headers["Content-Disposition"] = f"inline; {filename}"
+        headers["Cache-Control"] = "private, max-age=86400"
+        headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    elif kind == "markdown":
+        headers["Content-Disposition"] = f"inline; {filename}"
+    elif kind == "report":
+        headers["Content-Security-Policy"] = report_csp
+    elif kind in ("eval", "other", "image"):  # an image here was never validated: a download
+        headers["Content-Disposition"] = f"attachment; {filename}"
+    return StreamingResponse(store.iter_chunks(storage_key), media_type=media_type, headers=headers)

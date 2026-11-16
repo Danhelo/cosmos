@@ -195,6 +195,12 @@
 .storage-quota > .ui-field {
   max-width: var(--w-rail);
 }
+/* on phones a rail is nearly the panel: take the panel, so the field's edge meets the others' */
+@media (max-width: 720px) {
+  .storage-quota > .ui-field {
+    max-width: none;
+  }
+}
 .share-links-head {
   display: flex;
   flex-wrap: wrap;
@@ -398,107 +404,8 @@
   }
 }
 
-/* ------------------------------------------------------------------ the project's Agents section */
+/* ------------------------------------------------------------------ agents: a key, a secret shown once, the runner, mentions */
 
-.agent-policy {
-  margin-bottom: var(--s-12);
-}
-.agent-made {
-  scroll-margin-top: calc(var(--topbar-h) + var(--s-16));
-}
-.agent-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-12);
-}
-.agent-card {
-  border: 1px solid var(--border);
-  border-radius: var(--r-6);
-  padding: var(--s-12);
-  background: var(--surface);
-  min-width: 0;
-}
-/* a disabled agent: a recessed card (its status says "disabled"); its text and controls keep their contrast,
-   since Manage and Enable still work */
-.agent-card-disabled {
-  background: var(--surface-2);
-}
-/* ...but its open Manage panel is on --surface, edge to edge under the card's head, since the field border
-   reaches 3:1 against --surface only */
-.agent-card-disabled .agent-detail {
-  margin: var(--s-12) calc(-1 * var(--s-12)) calc(-1 * var(--s-12));
-  padding: var(--s-12);
-  background: var(--surface);
-  border-radius: 0 0 var(--r-4) var(--r-4);
-}
-.agent-card fieldset {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.agent-card .table-wrap {
-  width: fit-content;
-  max-width: 100%;
-  margin: 0;
-}
-.agent-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-6) var(--s-12);
-}
-.agent-card-head .avatar,
-.agent-card-head .avatar-fallback {
-  width: 28px;
-  height: 28px;
-  font-size: var(--text-13);
-  flex: none;
-}
-.agent-card-name {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 220px;
-  min-width: 0;
-}
-.agent-card-name strong {
-  overflow-wrap: anywhere;
-}
-.agent-card-description {
-  margin: var(--s-6) 0 0;
-  color: var(--fg-2);
-  overflow-wrap: anywhere;
-}
-.agent-card-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-2) var(--s-16);
-  margin: var(--s-6) 0 0;
-}
-.agent-detail {
-  border-top: 1px solid var(--border);
-  margin-top: var(--s-12);
-  padding-top: var(--s-12);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-16);
-  min-width: 0;
-}
-.agent-section {
-  min-width: 0;
-}
-.agent-section > .sub-heading {
-  margin-top: 0;
-}
-.agent-danger {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-8) var(--s-12);
-}
 .run-it {
   display: flex;
   flex-direction: column;
@@ -623,18 +530,6 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
-}
-.mention-badge-busy {
-  background: var(--info-bg);
-  color: var(--info-fg);
-}
-.mention-badge-done {
-  background: var(--ok-bg);
-  color: var(--ok-fg);
-}
-.mention-badge-warn {
-  background: var(--notice-bg);
-  color: var(--notice-fg);
 }
 .usage-table {
   max-width: 420px;

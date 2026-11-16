@@ -1,8 +1,15 @@
 /* Exposure tab. */
 @layer pages {
-/* the exposure view */
-.exposure-intro {
-  margin: 0;
+/* the exposure view: the matrix scrolls inside its box, hairlines, the agents' hue dots */
+.exposure-bar {
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.exposure-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
 }
 .exposure-legend {
   list-style: none;

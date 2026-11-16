@@ -4,8 +4,8 @@ import { api, type CompareResult, type CompareSide, type Intervention, type Mess
 import { BranchStatusBadge, branchStatusLabel } from "../components/Badges";
 import { DiffRowView, type MarkOf, type OpenLink } from "../components/DiffRows";
 import { InterventionCard } from "../components/EventCards";
-import { Async, Empty, ErrorBox, Loading } from "../components/States";
-import { Button, DisclosureIcon, PageHeader, Segmented, Select, type Crumb } from "../components/ui";
+import { Async, ErrorBox, Loading } from "../components/States";
+import { Button, DisclosureIcon, EmptyState, PageHeader, Segmented, Select, useArrival, type Crumb } from "../components/ui";
 import { useAsync, useCurrentProject, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { hasChannelPosts } from "../lib/adapters";
 import { authorMarks } from "../lib/authors";
@@ -13,7 +13,7 @@ import { defaultKind, parseRef, refString, sampleTitle } from "../lib/compare";
 import { splitAtFork, summarize } from "../lib/diff";
 import { plural } from "../lib/format";
 import { branchHref, messageHref } from "../lib/links";
-import { projectPath } from "../lib/projects";
+import { projectPath, runsPath } from "../lib/projects";
 import { defaultBranch } from "../lib/tree";
 import { breakable } from "../lib/wrap";
 import { ComparePick } from "./ComparePick";
@@ -93,7 +93,11 @@ function Ops({ label, ops, seat }: { label: string; ops: Intervention[]; seat: s
 function Result({ result, kind, agent, details }: { result: CompareResult; kind: MessageKind; agent: string | null; details: [SampleDetail | undefined, SampleDetail | undefined] }) {
   const [showPrefix, setShowPrefix] = useState(false);
   if (!result.rows.length) {
-    return <Empty title={kind === "agent" ? `Neither side has a conversation of ${agent}.` : `Neither side has ${kind === "chat" ? "model chat messages" : "channel posts"}.`} />;
+    return (
+      <EmptyState drawing="pair" title="Neither side has this conversation">
+        {kind === "agent" ? `Neither side has a conversation of ${agent}.` : `Neither side has ${kind === "chat" ? "model chat messages" : "channel posts"}.`}
+      </EmptyState>
+    );
   }
   const { prefix, rest } = splitAtFork(result.rows, result.common_prefix);
   const hidden = showPrefix ? 0 : Math.max(0, prefix.length - PREFIX_TAIL);
@@ -108,7 +112,7 @@ function Result({ result, kind, agent, details }: { result: CompareResult; kind:
     <>
       <p className="small muted diff-summary">
         {!rest.length ? (
-          `The two transcripts are alike: ${plural(prefix.length, "message")}, none different.`
+          `${plural(prefix.length, "message")} alike · none different`
         ) : (
           <>
             {prefix.length ? `${plural(prefix.length, "message")} alike at the start · then: ` : ""}
@@ -138,8 +142,8 @@ function Result({ result, kind, agent, details }: { result: CompareResult; kind:
         </div>
       </div>
       {hidden ? (
-        <Button size="sm" className="diff-expand" onClick={() => setShowPrefix(true)}>
-          Show {plural(hidden, "identical message")} at the start
+        <Button variant="ghost" size="sm" className="diff-expand" onClick={() => setShowPrefix(true)}>
+          Show the shared start
         </Button>
       ) : null}
       {prefix.slice(hidden).map((row, i) => (
@@ -147,7 +151,7 @@ function Result({ result, kind, agent, details }: { result: CompareResult; kind:
       ))}
       {prefix.length && rest.length ? (
         <div className="compare-split" role="separator" aria-label="The transcripts differ from here">
-          <span>they differ from here</span>
+          <span>The transcripts differ from here</span>
         </div>
       ) : null}
       {rest.map((row, i) => (
@@ -204,10 +208,11 @@ export function TranscriptComparePage() {
   const current = useCurrentProject().slug;
   const project = data?.samples.a.project ?? (ready ? undefined : current);
   const projectName = project && (me?.projects.find((p) => p.slug === project)?.name ?? project);
-  const crumbs: Crumb[] = [...(project ? [{ label: projectName, to: projectPath(project) }, { label: "Runs", to: projectPath(project) }] : []), { label: "Compare transcripts" }];
+  const crumbs: Crumb[] = [...(project ? [{ label: projectName, to: projectPath(project) }, { label: "Runs", to: runsPath(project) }] : []), { label: "Compare transcripts" }];
   const page = useRef<HTMLDivElement>(null);
   // the A and B heads stick under the top bar where it stays on screen
   useStickyTop(page, undefined, [Boolean(data)]);
+  const arrive = useArrival(Boolean(details.data && data), `${rawA}|${rawB}`);
 
   return (
     <div className="page compare-page" ref={page}>
@@ -223,7 +228,7 @@ export function TranscriptComparePage() {
           <Loading rows={8} />
         )
       ) : (
-        <>
+        <div className={arrive}>
           <div className="compare-sides">
             <SideCard label="A" side={data.samples.a} detail={detailA} onBranch={(branch) => set({ a: refString({ sample: data.samples.a.id, branch }) })} />
             <Button variant="ghost" size="sm" icon="swap" iconOnly className="compare-swap" onClick={swap} aria-label="Swap A and B" title="Swap A and B" />
@@ -250,7 +255,7 @@ export function TranscriptComparePage() {
           <Async state={result} rows={8}>
             {(r) => (r ? <Result key={`${r.a}|${r.b}|${r.kind}|${r.agent ?? ""}`} result={r} kind={kind} agent={agent} details={[detailA, detailB]} /> : null)}
           </Async>
-        </>
+        </div>
       )}
     </div>
   );

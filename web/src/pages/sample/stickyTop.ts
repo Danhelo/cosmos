@@ -2,9 +2,10 @@ import { useLayoutEffect, type DependencyList, type RefObject } from "react";
 
 /**
  * What sticks under the page's top on a reading page, as custom properties on `layout` for what sits under
- * it: `--reading-top`, the top bar's height where it stays on screen (0 where it scrolls away), and with a
- * `toolbar`, `--toolbar-h`, its height where it sticks (0 where it scrolls away). Measured again when either
- * changes size, and when `deps` change.
+ * it: `--reading-top`, what stays on screen above `layout` (the top bar where it stays, 0 where it scrolls away
+ * or there is none, plus the sample bar when `layout` sits under it), and with a `toolbar`, `--toolbar-h`, its
+ * height where it sticks (0 where it scrolls away). The sample page measures its bar so; the transcript under
+ * it measures its own toolbar. Measured again when any of them changes size, and when `deps` change.
  */
 export function useStickyTop(layout: RefObject<HTMLElement>, toolbar?: RefObject<HTMLElement>, deps: DependencyList = []): void {
   useLayoutEffect(() => {
@@ -12,15 +13,19 @@ export function useStickyTop(layout: RefObject<HTMLElement>, toolbar?: RefObject
     if (!root) return;
     const bar = toolbar?.current ?? null;
     const topbar = document.querySelector<HTMLElement>("header.topbar");
+    // the sample bar of the page `layout` is in, when `layout` is under it rather than holding it
+    const page = root.closest<HTMLElement>(".sample-page");
+    const above = page?.querySelector<HTMLElement>(".sample-bar") ?? null;
+    const over = above && !root.contains(above) && above !== bar ? above : null;
     const stays = (el: Element) => ["sticky", "fixed"].includes(getComputedStyle(el).position);
+    const height = (el: HTMLElement | null) => (el && stays(el) ? Math.ceil(el.getBoundingClientRect().height) : 0);
     const measure = () => {
-      if (topbar) root.style.setProperty("--reading-top", stays(topbar) ? `${Math.ceil(topbar.getBoundingClientRect().height)}px` : "0px");
-      if (bar) root.style.setProperty("--toolbar-h", stays(bar) ? `${Math.ceil(bar.getBoundingClientRect().height)}px` : "0px");
+      root.style.setProperty("--reading-top", `${height(topbar) + height(over)}px`);
+      if (bar) root.style.setProperty("--toolbar-h", `${height(bar)}px`);
     };
     measure();
     const observer = new ResizeObserver(measure);
-    if (bar) observer.observe(bar);
-    if (topbar) observer.observe(topbar);
+    for (const el of [bar, topbar, over]) if (el) observer.observe(el);
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();

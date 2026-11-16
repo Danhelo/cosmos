@@ -1,0 +1,345 @@
+/* Reports: the shelf, images, frames and pages (docs/specs/16). */
+@layer pages {
+  /* ------------------------------------------------------------------ a report view: main column and rail */
+
+  .page.report-page {
+    max-width: none;
+    padding: 0;
+    /* what sits above the frame: the topbar on phones, the page's top padding and the header */
+    --report-frame-top: calc(var(--topbar-h) + 176px);
+  }
+  /* the rail's width: as the write-up's (writeup.css), the main column keeping 480 inside its padding */
+  .report-layout {
+    --reports-w: clamp(var(--w-col-min), var(--col-reports, var(--w-reports-rail)), max(var(--w-reports-rail), min(var(--w-col-max), calc(100% - var(--w-read-min) - 2 * var(--s-20)))));
+    display: flex;
+    align-items: stretch;
+    min-height: calc(100dvh - var(--topbar-h));
+  }
+  .report-main {
+    flex: 999 1 560px;
+    min-width: 0;
+    padding: var(--s-16) var(--s-20) var(--s-48);
+  }
+  /* the rail shares the right column with the side panel (hidden while the panel is open) */
+  .report-rail {
+    flex: 0 0 var(--reports-w);
+    max-width: none;
+    border-left: 1px solid var(--border);
+    padding: var(--s-24) var(--s-20) var(--s-20);
+  }
+  /* the rail is the column: its edge and its handle run the height of the text. Its body holds still beside the
+     text and scrolls within itself, so the outline stays in view; the 4px above and below is room for focus
+     rings inside that scroll, and the 12px each side for the shelf rows' highlight and the outline's bar */
+  .report-rail-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-24);
+    position: sticky;
+    top: calc(var(--topbar-h) + var(--s-16));
+    max-height: calc(100dvh - var(--topbar-h) - var(--s-32));
+    margin: calc(-1 * var(--s-4)) calc(-1 * var(--s-12));
+    padding: var(--s-4) var(--s-12);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  /* reading mode (components/ReadingMode.tsx): the rail leaves and the view is one centred column, the reading
+     width plus its gutters; an HTML report keeps the whole width */
+  .app[data-reading-mode] .report-page:not(.report-page-frame) .report-main {
+    max-width: calc(var(--w-reading) + 2 * var(--s-20));
+    margin-inline: auto;
+  }
+  .app[data-reading-mode] .report-rail {
+    display: none;
+  }
+
+  /* a file's name heads its view, small and in mono; a page's title is authored, in the serif */
+  .report-head h1 .mono {
+    font-size: var(--text-14);
+    line-height: var(--lh-14);
+  }
+  .report-head-page h1 .serif {
+    font-size: var(--text-32);
+    line-height: var(--lh-40);
+  }
+  .report-status {
+    white-space: nowrap;
+  }
+  .report-main > .study-veil {
+    margin-top: var(--s-16);
+  }
+
+  /* ------------------------------------------------------------------ the shelf */
+
+  .reports-shelf {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .reports-shelf-heading {
+    margin: 0 0 var(--s-8);
+    font-size: var(--text-11);
+    line-height: var(--lh-11);
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+  }
+  .reports-shelf-items {
+    display: flex;
+    flex-direction: column;
+  }
+  .report-item {
+    display: flex;
+    gap: var(--s-12);
+    min-width: 0;
+    color: var(--fg);
+    text-decoration: none;
+  }
+  .report-item-title {
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  .report-item-title.mono {
+    font-size: var(--text-12);
+    line-height: var(--lh-16);
+    font-weight: 400;
+  }
+  .report-item-label {
+    font-size: var(--text-13);
+    line-height: var(--lh-16);
+    color: var(--fg-muted);
+  }
+  .report-author-agent {
+    color: var(--aurora);
+  }
+  .report-author-person {
+    color: var(--fg-2);
+  }
+  .reports-shelf-all,
+  .reports-shelf-add {
+    align-self: flex-start;
+    margin-top: var(--s-8);
+    font-size: var(--text-13);
+    color: var(--fg-muted);
+  }
+  .reports-shelf-all:hover,
+  .reports-shelf-add:hover {
+    color: var(--fg);
+  }
+
+  /* cards: a thumbnail, then the title over the label */
+  .reports-shelf-cards .report-item {
+    align-items: center;
+    padding: var(--s-8) 0;
+  }
+  .reports-shelf-cards .report-item:hover .report-item-title {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .report-item-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  /* list: the title on the left and the label on the right, wrapping under it when the row is narrow */
+  .reports-shelf-list .report-item {
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    column-gap: var(--s-12);
+    row-gap: 0;
+    padding: var(--s-8) var(--s-12);
+    margin: 0 calc(-1 * var(--s-12));
+    border-radius: var(--r-10);
+  }
+  .reports-shelf-list .report-item:hover {
+    background: var(--surface-hover);
+  }
+  .reports-shelf-list .report-item[aria-current="page"] {
+    background: var(--surface-selected);
+  }
+
+  /* thumbnails: still glyphs (a figure never draws its rates), or the image itself */
+  .report-thumb {
+    position: relative;
+    flex: 0 0 52px;
+    height: 40px;
+    box-sizing: border-box;
+    border-radius: var(--r-6);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-raised);
+    overflow: hidden;
+  }
+  .report-thumb-text {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-4);
+    padding: var(--s-8);
+  }
+  .report-thumb-text > span {
+    height: 2px;
+    background: var(--border-strong);
+  }
+  .report-thumb-text > span:first-child {
+    height: 3px;
+    width: 70%;
+    background: var(--fg-2);
+  }
+  .report-thumb-text > span:last-child {
+    width: 60%;
+  }
+  .report-thumb-agent::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--aurora);
+  }
+  .report-thumb-figure {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--s-4);
+    padding: var(--s-6) var(--s-8);
+  }
+  .report-thumb-figure > span {
+    flex: 1;
+    background: var(--border-strong);
+  }
+  .report-thumb-figure > span:nth-child(1) {
+    height: 30%;
+  }
+  .report-thumb-figure > span:nth-child(2) {
+    height: 26%;
+  }
+  .report-thumb-figure > span:nth-child(3) {
+    height: 90%;
+    margin-left: var(--s-4);
+  }
+  .report-thumb-figure > span:nth-child(4) {
+    height: 48%;
+  }
+  .report-thumb-window {
+    display: flex;
+    flex-direction: column;
+  }
+  .report-thumb-strip {
+    flex: 0 0 9px;
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    padding-left: var(--s-4);
+    border-bottom: 1px solid var(--border-strong);
+  }
+  .report-thumb-strip > span {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--border-strong);
+  }
+  .report-thumb-html {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--mono);
+    font-size: var(--text-11);
+    line-height: var(--lh-11);
+    color: var(--fg-muted);
+  }
+  .report-thumb-image img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  /* ------------------------------------------------------------------ the HTML frame */
+
+  /* the box is there at once (nothing jumps); the page inside keeps its own colours on the paper */
+  .report-frame-box {
+    position: relative;
+    height: calc(100dvh - var(--report-frame-top));
+    min-height: 480px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-14);
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .report-frame {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: var(--report-paper);
+  }
+  .report-frame-loading {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    color: var(--fg-muted);
+    background: var(--surface);
+  }
+
+  /* ------------------------------------------------------------------ the image view */
+
+  .report-image {
+    margin: var(--s-16) 0 0;
+  }
+  .report-image img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+    border-radius: var(--r-14);
+    background: var(--report-paper);
+  }
+  .report-image-facts {
+    margin-top: var(--s-8);
+    text-align: center;
+    font-size: var(--text-12);
+    color: var(--fg-muted);
+  }
+
+  @media (max-width: 1100px) {
+    .report-layout {
+      flex-direction: column;
+      min-height: 0;
+    }
+    .report-main {
+      flex: none;
+    }
+    .report-rail {
+      flex: none;
+      max-width: none;
+      border-left: 0;
+      border-top: 1px solid var(--border);
+    }
+    .report-rail-body {
+      position: static;
+      max-height: none;
+      overflow: visible;
+    }
+  }
+  @media (max-width: 720px) {
+    .report-main {
+      padding: var(--s-12) var(--s-16) var(--s-32);
+    }
+    .report-rail {
+      padding: var(--s-24) var(--s-16);
+    }
+    .report-head .head-actions {
+      width: 100%;
+    }
+    .report-head .head-actions > .btn {
+      flex: 1;
+    }
+  }
+}

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useLocation } from "react-router-dom";
-import { api, sharedReader, type Me, type Reader, type SharedInfo } from "./api";
+import { api, sharedReader, type Me, type Reader, type SharedInfo, type ShellData } from "./api";
 import { clearPageFacts, setPageFacts } from "./lib/feedback";
 import { documentTitle, type TitlePart } from "./lib/shell";
 
@@ -11,9 +11,15 @@ export interface AsyncState<T> {
   reload: () => void;
 }
 
-/** Run `load` whenever `deps` change; stale responses are dropped. */
+/** Whether two dependency lists are the same (as React compares them). */
+export function sameDeps(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
+}
+
+/** Run `load` whenever `deps` change; stale responses are dropped. Data is kept while the next loads; an error
+ * is not: on the render where `deps` change it is already gone (a page must not act on the last one's error). */
 export function useAsync<T>(load: () => Promise<T>, deps: readonly unknown[]): AsyncState<T> {
-  const [state, setState] = useState<{ data?: T; error?: Error; loading: boolean }>({ loading: true });
+  const [state, setState] = useState<{ data?: T; error?: Error; loading: boolean; deps?: readonly unknown[] }>({ loading: true });
   const [tick, setTick] = useState(0);
   const loadRef = useRef(load);
   loadRef.current = load;
@@ -23,7 +29,7 @@ export function useAsync<T>(load: () => Promise<T>, deps: readonly unknown[]): A
     setState((s) => ({ data: s.data, loading: true }));
     loadRef.current().then(
       (data) => live && setState({ data, loading: false }),
-      (error: unknown) => live && setState({ error: error instanceof Error ? error : new Error(String(error)), loading: false }),
+      (error: unknown) => live && setState({ error: error instanceof Error ? error : new Error(String(error)), loading: false, deps }),
     );
     return () => {
       live = false;
@@ -31,7 +37,8 @@ export function useAsync<T>(load: () => Promise<T>, deps: readonly unknown[]): A
   }, [...deps, tick]);
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
-  return { data: state.data, error: state.error, loading: state.loading, reload };
+  const stale = state.deps !== undefined && !sameDeps(state.deps, deps);
+  return { data: state.data, error: stale ? undefined : state.error, loading: stale || state.loading, reload };
 }
 
 export const MeContext = createContext<Me | undefined>(undefined);
@@ -127,4 +134,53 @@ export function useDocumentTitle(title: string, crumbs?: readonly TitlePart[]): 
   useEffect(() => {
     document.title = text;
   }, [text]);
+}
+
+/**
+ * The sidebar's counts, agents and pinned runs for `slug` (`/shell`): fetched when the project changes and when a
+ * run is pinned or unpinned anywhere (`cosmos:pins-changed`, sent by `api.pin`). Undefined while it loads, when
+ * it failed and without a project, so the sidebar never shows another project's counts.
+ */
+export function useShell(slug: string | undefined): ShellData | undefined {
+  const [state, setState] = useState<{ slug: string; data: ShellData }>();
+  useEffect(() => {
+    if (!slug) return;
+    let live = true;
+    const load = () =>
+      api.shell(slug).then(
+        (data) => live && setState({ slug, data }),
+        () => live && setState((s) => (s?.slug === slug ? s : undefined)),
+      );
+    void load();
+    window.addEventListener("cosmos:pins-changed", load);
+    return () => {
+      live = false;
+      window.removeEventListener("cosmos:pins-changed", load);
+    };
+  }, [slug]);
+  return state && state.slug === slug ? state.data : undefined;
+}
+
+const VISIT_EVERY_MS = 5 * 60_000;
+const VISIT_FOCUS_MS = 60_000;
+
+/** Record the person's visit to `slug` (spec 14 §4.2): on entering it, every 5 minutes while the tab is
+ * visible, and when the window gets focus (at most once a minute). Nothing without a project. */
+export function useVisit(slug: string | undefined): void {
+  useEffect(() => {
+    if (!slug) return;
+    let last = 0;
+    const visit = () => {
+      last = Date.now();
+      void api.visit(slug).catch(() => undefined);
+    };
+    visit();
+    const timer = window.setInterval(() => document.visibilityState === "visible" && visit(), VISIT_EVERY_MS);
+    const onFocus = () => Date.now() - last >= VISIT_FOCUS_MS && visit();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [slug]);
 }

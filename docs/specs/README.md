@@ -53,7 +53,8 @@ to the feature set and asked for the security to be worked through first; spec 2
 | Forking mid-sample, the auditor's seat | Outline only until agreed in ma-auto-evals | [25](25-forks-auditor-seat.md) |
 | Signed requests | In the first release of steering: a passkey signs each request in the browser, the machine checks it against keys trusted there; GitHub stays the login | [26](26-signed-requests.md) |
 | The setup walkthrough | Spec 26 says what it must contain; the redesign owns how it looks | [26](26-signed-requests.md) |
-| Sandboxing the auditor's code | Recommended to ma-auto-evals whatever else is built; steering stays with owner and named stewards until it exists | [20](20-live-steering-security.md) |
+| Sandboxing the auditor's code | A precondition, since John's review of 2026-11-15 (rule R18): text from cosmos (a note, a free-text answer, a text launch parameter) reaches an auditor only when its code runs in a sandbox. Controls (stop, pause, resume, answers by choice, budget up to the local cap) ship first | [20](20-live-steering-security.md), [22](22-steering.md), [23](23-runner-launches.md) |
+| Writing to the auditor on the machine | A local command appends to the mailbox with no server in the path; it lets ma-auto-evals' side be built and tested first | [22](22-steering.md) |
 
 ## Decisions taken on 2026-11-06 (specs 11 to 13)
 
@@ -73,6 +74,24 @@ that showing raters the AI's answer made them catch fewer of its mistakes. The w
 | Citations | Read `citations` when a claim has it, else `evidence` (confirm with Sarah) | [12](12-l2-review.md) |
 | Exporting human labels to ma-auto-evals | Later, with pseudonyms | [12](12-l2-review.md) |
 
+## Decisions taken on 2026-11-11 and 2026-11-12 (specs 14 to 19, the "night sky" redesign)
+
+The design brief is [redesign/DESIGN-BRIEF.md](redesign/DESIGN-BRIEF.md), the boards are in
+[redesign/boards/](redesign/boards/), and [redesign/RULINGS.md](redesign/RULINGS.md) settles what the six
+specs share; a ruling wins over spec text.
+
+| Topic | Decision (Daniel) | Spec |
+| --- | --- | --- |
+| Scope | Redesign every page, keep every feature, fewer controls on each page | 14 to 19 |
+| Look | Night sky, dark by default; daylight stays; details and motion with restraint | [19](19-motion-detail.md) |
+| Words on screen | Cosmos writes no sentences: authored text has a byline, the rest is counts and labels | all |
+| Agent traces | Every runner posts step events to cosmos; shown live in the thread; keys stay with the owner | [15](15-threads-agents.md) |
+| Formatted text | Comments and agent answers render a safe subset of Markdown (changes the text-only rule) | [15](15-threads-agents.md) |
+| Ask | Conversations in the Ask tab are private until moved into a thread | [15](15-threads-agents.md) |
+| Uploaded HTML reports | Scripts run by default in a sandboxed frame with no network; a project admin can switch them off | [16](16-reports.md) |
+| Run outputs | Write-ups, images and HTML reports are first-class; what cosmos does not recognise still shows | [16](16-reports.md) |
+| Human first | Blind review is offered before conclusions; one press shows them and is recorded | [17](17-study-review.md) |
+
 ## The specs
 
 | # | Spec | One line |
@@ -90,16 +109,19 @@ that showing raters the AI's answer made them catch fewer of its mistakes. The w
 | 11 | [L2 studies](11-l2-studies.md) | Per-target results, factor grids and chance checks for ma-auto-evals L2 experiments |
 | 12 | [L2 review](12-l2-review.md) | Study page, L2's claims with citations and a recount, opt-in blind review, judge audits, "Not right" on proposals |
 | 13 | [Tags](13-tags.md) | Tags on runs, samples, branches and messages, tag filters, and L2's annotations imported |
-| 20 | [Live and steering: rules](20-live-steering-security.md) | Permissions, threat model and the seventeen rules that specs 21 to 26 must keep |
+| 14 | [Shell, Home and command palette](14-shell-home-palette.md) | Left sidebar, Home, a Studies list, the command palette, the side panel (Threads, Ask, Details) |
+| 15 | [Threads and agents](15-threads-agents.md) | Resolvable threads, Markdown answers, agent traces shown live, private Ask, the Agents page |
+| 16 | [Reports](16-reports.md) | The reports shelf, image and Markdown uploads, HTML reports in a sandboxed frame, the write-up page |
+| 17 | [Study and blind review](17-study-review.md) | The study page, the veil, blind review with evidence shaped to the claim |
+| 18 | [Run, sample and list pages](18-run-sample-pages.md) | The run page and its constellation, the reading-first transcript, the lists |
+| 19 | [Motion and detail](19-motion-detail.md) | Motion tokens, the few shared movements, empty and loading states, the reduced-motion check |
+| 20 | [Live and steering: rules](20-live-steering-security.md) | Permissions, threat model and the eighteen rules that specs 21 to 26 must keep |
 | 21 | [Live runs](21-live-runs.md) | A run shows while it runs: an Inspect hook streams events, a provisional parse, live pages |
 | 22 | [Steering](22-steering.md) | Notes to the L2 auditor, questions from it, pause, stop and budget, all recorded in the run |
 | 23 | [Runner and launches](23-runner-launches.md) | `cosmos runner`: re-run with a change, follow-up audits and re-judging, from recipes on the researcher's machine |
 | 24 | [Hypotheses and watches](24-hypotheses-watches.md) | Hypotheses with the runs and claims that test them, predictions before results; watches on live runs |
 | 25 | [Forks and the auditor's seat](25-forks-auditor-seat.md) | Outline: branch a finished transcript from a chosen point; a person as the L1 auditor |
 | 26 | [Signed requests](26-signed-requests.md) | Passkeys, keys trusted on the machine, what is signed and verified, the setup walkthrough |
-
-14 to 19 are the "night sky" redesign (shell and Home, threads and agent traces, reports, study and review,
-run and sample pages, motion). They are written on the redesign branch and land with it.
 
 ## Build order
 
@@ -154,12 +176,20 @@ renumber its migration (and `down_revision`) before merging.
 | `0021_tags` | 13 |
 | `0022_judge_audits` | 12, R10 |
 | `0023_highlight_rejections` | 12, R12 |
-| `0024` to `0031` | 14 to 17 (the redesign; its specs name them) |
-| `0032_live_runs` | 21 |
-| `0033_passkeys` | 26 |
-| `0034_run_requests` | 22 |
-| `0035_runners` | 23 |
-| `0036_hypotheses`, `0037_watches` | 24 |
+| `0024_project_visits` | 14 |
+| `0025_threads` | 15 |
+| `0026_agent_steps` | 15 |
+| `0027_asks` | 15 |
+| `0028_report_files` | 16 |
+| `0029_report_docs` | 16 |
+| `0030_pages` | 16 |
+| `0031_study_reveals` | 17 |
+| `0032_agents_deleted` | 15 (deleting an agent) |
+| `0033_live_runs` | 21 |
+| `0034_passkeys` | 26 |
+| `0035_run_requests` | 22 |
+| `0036_runners` | 23 |
+| `0037_hypotheses`, `0038_watches` | 24 |
 
 `0005` to `0017` are final; `0018` to `0023` are reserved, in build order. Each revision's `down_revision` is the one above it: `0005` to `0017` are
 merged, one unbroken chain (`0007_github_app` revises `0006`, `0008_oauth_mcp` revises `0007`,
@@ -177,10 +207,19 @@ redesign 15 (live stream) ──> 21 live runs ──> 22 steering ──┐
                                    └──────────> 23 runner ────┘         25 (after agreement in ma-auto-evals)
 ```
 
-20 is rules and is read with each of the others. 21's and 26's server and client packages can be built on
-`main` (they are, on the branch `claude/live-runs`); every page waits for the redesign branch. 22 and 23
-are independent of each other and both need 26. 22-C, 23-D and 25 change ma-auto-evals and need its
-maintainers.
+20 is rules and is read with each of the others. 21's and 26's server and client packages are built (the
+branch `claude/live-runs`); their pages can be built now that the redesign is on `main` (2026-11-16). 22
+and 23 are independent of each other and both need 26.
+
+Steering ships in two releases (spec 22 §9). The first is the controls: stop, pause and resume, answers by
+choice, the budget. The second adds text (notes, free-text answers, text launch parameters) and waits for
+the sandbox of the auditor's code, which rule R18 makes a precondition. So within 22 the order is: 22-C
+first (ma-auto-evals' mailbox reader and the local command, which need no cosmos package and can be built
+and tested alone), 22-A, 22-B and 22-D for the controls, then 22-S (the sandbox), then 22-E (the text
+half of the web). In 23, the `l2-followup` recipe waits for 22-S in the same way.
+
+22-C, 22-S, 23-D and 25 change ma-auto-evals and need its maintainers. John offered in review to build
+22-C's reader and local command and has taken up 22-S.
 
 ## Rules for whoever builds these
 
@@ -189,8 +228,8 @@ maintainers.
 - One spec, one PR (08 may be several). Each PR runs the full CI locally: ruff, pytest against Postgres, web
   lint/test/build, and the compose check when `deploy/` changes.
 - Each spec's "Acceptance" list is the definition of done. Add the tests it names.
-- Keep the security rules: text-only rendering, secret scanning on both sides, no tokens in logs or output,
-  the parser never raises on unknown shapes.
+- Keep the security rules: text rendering, or the safe Markdown subset where spec 15 allows it, secret
+  scanning on both sides, no tokens in logs or output, the parser never raises on unknown shapes.
 - Keep cosmos independent of `orbit`, `orbit_audit` and `inspect_swarm`: it reads their records from the logs,
   it never imports them (fixture scripts excepted).
 - No deploys. A spec that needs a deploy-time step (a new variable, a GitHub App registration, a reindex) says

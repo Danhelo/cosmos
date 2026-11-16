@@ -6,10 +6,13 @@ import { AccountShell, AdminSectionOrPage, AdminShell, GuideShell } from "./comp
 import { Loading } from "./components/States";
 import { ButtonLink, EmptyState } from "./components/ui";
 import { MeContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject, useDocumentTitle, useEnterProject, useMe } from "./hooks";
-import { loadLastProject, pickProject, projectFromPath, projectPath, roleIn, saveLastProject } from "./lib/projects";
+import { loadLastProject, pickProject, projectFromPath, projectPath, roleIn, runsRedirect, saveLastProject } from "./lib/projects";
 import { AdminFeedbackPage } from "./pages/AdminFeedbackPage";
 import { AdminPage, AdminUsersPage } from "./pages/AdminPage";
 import { AdminProjectsPage } from "./pages/AdminProjectsPage";
+import { AddAgentPage } from "./pages/agents/AddAgentPage";
+import { AgentPage } from "./pages/agents/AgentPage";
+import { AgentsPage } from "./pages/agents/AgentsPage";
 import { ConnectAgentPage } from "./pages/ConnectAgentPage";
 import { ConnectedAppsPage } from "./pages/ConnectedAppsPage";
 import { ConsentPage } from "./pages/ConsentPage";
@@ -24,11 +27,16 @@ import { JudgeAuditItemPage, JudgeAuditPage } from "./pages/JudgeAuditPage";
 import { MyFeedbackPage } from "./pages/MyFeedbackPage";
 import { NotFound } from "./pages/NotFound";
 import { NotificationSettingsPage } from "./pages/NotificationSettingsPage";
+import { PageEditor } from "./pages/PageEditor";
 import { ProjectSettingsPage } from "./pages/ProjectSettingsPage";
+import { ProjectsPage } from "./pages/ProjectsPage";
+import { ReportPage } from "./pages/ReportPage";
 import { RequestProjectPage } from "./pages/RequestProjectPage";
 import { RunComparePage } from "./pages/RunComparePage";
 import { RunPage } from "./pages/RunPage";
+import { StudiesPage } from "./pages/StudiesPage";
 import { StudyPage } from "./pages/StudyPage";
+import { StudyReviewFramePage } from "./pages/StudyReviewFramePage";
 import { StudyReviewPage } from "./pages/StudyReviewPage";
 import { RunsPage } from "./pages/RunsPage";
 import { SamplePage } from "./pages/SamplePage";
@@ -58,25 +66,47 @@ function ProjectNotFound() {
   useDocumentTitle("Project not found");
   return (
     <div className="page page-reading">
-      <EmptyState variant="page" icon="search" heading="h1" title="Project not found." action={
+      <EmptyState
+        variant="page"
+        drawing="away"
+        heading="h1"
+        title="Project not found"
+        action={
           <ButtonLink to="/" size="sm">
             Back to your projects
           </ButtonLink>
-        }>
-        It does not exist, or you are not a member. A project admin can invite you.
+        }
+      >
+        It does not exist, or you are not a member.
       </EmptyState>
     </div>
   );
 }
 
-/** `/interventions`, `/search` and `/highlights` without a project: the current project's page, same query. */
-function ToCurrentProject({ page }: { page: "interventions" | "search" | "highlights" }) {
+/** `/p/:project`: Home, unless the query carries a runs filter (a link from before Home, `/p/x?pr=12`), which goes
+ * on to the runs list with the same query. */
+function ProjectHome() {
+  const { project = "" } = useParams();
+  const { search } = useLocation();
+  const runs = runsRedirect(project, search);
+  return runs ? <Navigate to={runs} replace /> : <HomePage />;
+}
+
+/** `/interventions`, `/search`, `/highlights`, `/runs`, `/studies` and `/agents` without a project: the current
+ * project's page, same query. */
+function ToCurrentProject({ page }: { page: "interventions" | "search" | "highlights" | "runs" | "studies" | "agents" }) {
   const me = useMe();
   const location = useLocation();
   const { slug } = useCurrentProject();
   if (!me) return <div className="page"><Loading rows={6} /></div>;
   if (!slug) return <Navigate to="/" replace />;
   return <Navigate to={projectPath(slug, `/${page}${location.search}`)} replace />;
+}
+
+/** `/p/:project/settings/agents`, the agents' old place: the Agents page (spec 15 §5.2). */
+function ToAgents() {
+  const { project = "" } = useParams();
+  return <Navigate to={projectPath(project, "/agents")} replace />;
 }
 
 /** `/setup` stands alone: it works before anyone can sign in, so it never asks for `/api/me` (whose 401
@@ -106,9 +136,15 @@ function SignedInApp() {
         <ProjectContext.Provider value={project}>
           <Routes>
             <Route element={<Layout />}>
-              <Route index element={<HomePage />} />
+              <Route index element={<ProjectsPage />} />
               <Route path="p/:project" element={<ProjectGate />}>
-                <Route index element={<RunsPage />} />
+                <Route index element={<ProjectHome />} />
+                <Route path="runs" element={<RunsPage />} />
+                <Route path="studies" element={<StudiesPage />} />
+                <Route path="agents" element={<AgentsPage />} />
+                <Route path="agents/new" element={<AddAgentPage />} />
+                <Route path="agents/:handle" element={<AgentPage />} />
+                <Route path="settings/agents" element={<ToAgents />} />
                 <Route path="interventions" element={<InterventionsPage />} />
                 <Route path="search" element={<SearchPage />} />
                 <Route path="highlights" element={<HighlightsPage />} />
@@ -129,12 +165,20 @@ function SignedInApp() {
               <Route path="runs/:slug" element={<RunPage />} />
               <Route path="studies/:slug" element={<StudyPage />} />
               <Route path="studies/:slug/review" element={<StudyReviewPage />} />
+              <Route path="studies/:slug/review/samples/:id" element={<StudyReviewFramePage />} />
               <Route path="runs/:slug/compare" element={<RunComparePage />} />
+              <Route path="runs/:slug/reports/*" element={<ReportPage />} />
+              <Route path="pages/:id" element={<ReportPage mode="page" />} />
+              <Route path="pages/new" element={<PageEditor />} />
+              <Route path="pages/:id/edit" element={<PageEditor />} />
               <Route path="samples/:id" element={<SamplePage />} />
               <Route path="compare" element={<TranscriptComparePage />} />
               <Route path="interventions" element={<ToCurrentProject page="interventions" />} />
               <Route path="search" element={<ToCurrentProject page="search" />} />
               <Route path="highlights" element={<ToCurrentProject page="highlights" />} />
+              <Route path="runs" element={<ToCurrentProject page="runs" />} />
+              <Route path="studies" element={<ToCurrentProject page="studies" />} />
+              <Route path="agents" element={<ToCurrentProject page="agents" />} />
               <Route path="inbox" element={<InboxPage />} />
               <Route path="settings" element={<AccountShell />}>
                 <Route index element={<Navigate to="/settings/notifications" replace />} />

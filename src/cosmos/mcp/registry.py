@@ -6,6 +6,11 @@ JSON-safe result under `MAX_RESULT_CHARS`. `/mcp` (`cosmos.mcp.server`) serves t
 05's hosted agents call `call_tool` in-process with their own `ToolContext`, and later specs register more
 tools the same way (`add_highlight`, `inbox`, ...).
 
+An agent's calls on behalf of one of its mentions (`ctx.mention_id`: the hosted runner sets it, `/mcp` sets it
+from `X-Cosmos-Mention` or the agent's only open mention) are recorded as steps of that mention
+(`cosmos.agents.steps.record`, spec 15 §4.8): the tool's title and a target derived from the call, never its
+arguments or result. The agents' own tools (`inbox`, `reply`, ...) are not recorded.
+
 Tools see data only through `ctx.caller` (a `cosmos.projects.Caller`) and the HTTP API's own lookups, so a
 row in a project the caller cannot open is "not found" here exactly as it is a 404 there.
 """
@@ -17,6 +22,7 @@ import binascii
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -60,6 +66,8 @@ class ToolContext:
     """The API token behind the call, when not a grant (its comments are rate-limited per token)."""
     agent_id: int | None = None
     """The agent behind the call (docs/specs/05-agents.md): its comments are the agent's, not the user's."""
+    mention_id: int | None = None
+    """The agent's open mention the call is for: recorded as a step of it (spec 15 §4.8)."""
 
 
 @dataclass
@@ -151,10 +159,32 @@ def available(scopes: frozenset[str] | set[str]) -> list[Tool]:
 
 
 def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
-    """Run a tool for `ctx`; raises ToolError with a message for the agent."""
+    """Run a tool for `ctx`; raises ToolError with a message for the agent. With `ctx.mention_id`, the call
+    (failed or not) is recorded as a step of that mention."""
     found = TOOLS.get(name)
     if found is None:
         raise ToolError(f"unknown tool {name!r}")
+    if ctx.mention_id is None or found.scope == AGENT:
+        return _call(ctx, found, arguments)
+    from cosmos.agents import steps  # cosmos.agents imports this package's tools
+
+    started = datetime.now(UTC)
+    try:
+        result = _call(ctx, found, arguments)
+    except ToolError:
+        ctx.db.rollback()
+        steps.record(
+            ctx.db, ctx.settings, ctx.mention_id, found, arguments or {}, None, started, datetime.now(UTC)
+        )
+        raise
+    steps.record(
+        ctx.db, ctx.settings, ctx.mention_id, found, arguments or {}, result, started, datetime.now(UTC)
+    )
+    return result
+
+
+def _call(ctx: ToolContext, found: Tool, arguments: dict[str, Any] | None) -> dict[str, Any]:
+    name = found.name
     if found.scope == AGENT and AGENT not in ctx.scopes:
         raise ToolError(
             f"{name} is for agents: connect with an agent token (cosa_...) from the project's Agents page"
@@ -169,6 +199,8 @@ def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any] | None) -> 
     if errors:
         where = ".".join(str(p) for p in errors[0].path)
         raise ToolError(f"invalid arguments: {where + ': ' if where else ''}{errors[0].message}")
+    if _holds_nul(arguments):  # a Postgres text or jsonb value cannot hold one: the comment tools' 400
+        raise ToolError(_http_message(HTTPException(400, "holds a NUL character")))
     try:
         result = found.fn(ctx, **arguments)
     except HTTPException as exc:
@@ -180,6 +212,17 @@ def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any] | None) -> 
 
 
 SCOPE_LABELS = {COMMENT: "commenting"}
+
+
+def _holds_nul(value: Any) -> bool:
+    """Whether a NUL is in any key or string of a tool's arguments."""
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(_holds_nul(k) or _holds_nul(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_holds_nul(v) for v in value)
+    return False
 
 
 def _http_message(exc: HTTPException) -> str:

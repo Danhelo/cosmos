@@ -114,6 +114,16 @@ class LiveSettings(BaseModel):
     `ready` (spec 20, rule R15). Share links never do."""
 
 
+class ReportSettings(BaseModel):
+    """`settings.reports` (docs/specs/16-reports.md, 4.9): how uploaded HTML reports are shown."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scripts: bool = True
+    """Uploaded pages run their scripts, in a sandboxed frame with no network. Off: the frame and the files
+    endpoint serve them under a CSP that runs no script (read on every request)."""
+
+
 class ProjectSettings(BaseModel):
     """`projects.settings`. Later specs add their own keys; unknown keys are refused so typos show."""
 
@@ -143,6 +153,8 @@ class ProjectSettings(BaseModel):
     """Auto-triage: the agent mentioned when a run is ready."""
     live: LiveSettings = Field(default_factory=LiveSettings)
     """Live runs; replaced as a whole by a PATCH."""
+    reports: ReportSettings = Field(default_factory=ReportSettings)
+    """Uploaded HTML reports; replaced as a whole by a PATCH, like `sharing`."""
 
 
 def project_settings(project: Project) -> ProjectSettings:

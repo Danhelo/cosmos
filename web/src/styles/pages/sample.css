@@ -1,22 +1,93 @@
 /* Sample page: header, outcome strip, transcript layout and rail, side blocks, health block, popovers' content, keyboard help. */
 @layer pages {
-/* ------------------------------------------------------------------ the header */
+/* ------------------------------------------------------------------ the header band */
 
-/* crumbs on one line, the sample's name (identifiers in mono, the separators and the epoch in the sans), its
-   facts; at the right the position in the run, Compare with…, Share and the overflow menu */
+/* one band (docs/specs/18 §2.2): the crumb row (the run and "Sample n of N" at the left; previous, next,
+   Share, ⋯ and the side panel's toggle at the right), the sample's name in mono with its factor badges, the
+   outcome line and, when tagged, the tags line. The kit's PageHeader puts its actions on the title's row: the
+   band draws them on the crumbs' row instead (the source and focus order stay the kit's). */
 .sample-head {
-  margin-bottom: var(--s-12);
+  margin-bottom: var(--s-8);
+}
+.sample-head .page-header-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: var(--s-8);
+}
+.sample-head .page-header-title {
+  display: contents;
 }
 .sample-head .crumbs {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  overflow-wrap: anywhere;
 }
-.sample-head h1 {
-  margin: var(--s-2) 0 0;
+.sample-head .page-header-title > .head-actions {
+  grid-column: 2;
+  grid-row: 1;
+  flex-wrap: nowrap;
+  gap: var(--s-4);
+  margin: 0;
+}
+.sample-head .page-header-title > .head-aside {
+  grid-column: 3;
+  grid-row: 1;
+  margin: 0;
+}
+.sample-head .page-header-title > h1 {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  margin: var(--s-8) 0 0;
+  font-family: var(--mono);
   font-size: var(--text-20);
   line-height: var(--lh-20);
   font-weight: 500;
+}
+/* no crumbs (a share link to one sample): the title takes the crumbs' place, beside the actions */
+.sample-head .page-header-main:not(:has(> .crumbs)) > .page-header-title > h1 {
+  grid-column: 1;
+  grid-row: 1;
+  margin: 0;
+}
+.sample-head .crumb-sep {
+  padding: 0 var(--s-2);
+}
+/* wider than a phone the crumbs keep one line whatever the column's width: the run's name gives way (an
+   ellipsis; its title has it whole) and the sample's place stays. So the row has one height from the first
+   paint, whenever the run's name and the steps beside it land */
+@media (width > 720px) {
+  .sample-head .crumbs {
+    display: flex;
+    align-items: baseline;
+    overflow-wrap: normal;
+    white-space: nowrap;
+  }
+  .sample-head .crumbs > * {
+    flex: none;
+  }
+  .sample-head .crumbs > :first-child {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: baseline;
+    min-width: 0;
+  }
+  .sample-head .crumb-run {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sample-head .crumb-sep {
+    white-space: pre;
+  }
+}
+.sample-crumb-pos {
+  color: var(--fg-muted);
+  white-space: nowrap;
 }
 .sample-title .mono {
   font-weight: 500;
@@ -26,24 +97,24 @@
   color: var(--fg-muted);
   font-weight: 400;
 }
-.sample-title-epoch {
-  color: var(--fg-muted);
-  font-weight: 400;
+/* the factor values (an L2 variant's model and opening), inline after the title */
+.sample-factors {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+  margin-left: var(--s-8);
+  vertical-align: middle;
+  font-family: var(--font);
 }
-.sample-position {
+.page-head h1 .sample-factors .badge {
+  margin-left: 0;
+}
+.sample-steps {
   display: inline-flex;
   align-items: center;
   gap: var(--s-2);
-  margin-right: var(--s-4);
 }
-.sample-position-text {
-  min-width: 52px;
-  text-align: center;
-  font-size: var(--text-12);
-  color: var(--fg-2);
-  white-space: nowrap;
-}
-/* the step that is not there (the first or last sample): a faint chevron the size of the button, no box */
+/* the step that is not there (the first or last sample): a faint chevron the size of the link, no box */
 .sample-step-none {
   display: inline-grid;
   place-items: center;
@@ -53,24 +124,33 @@
 }
 @media (hover: none) {
   .sample-step-none {
-    width: var(--h-touch-sm);
-    height: var(--h-touch-sm);
+    width: var(--h-touch);
+    height: var(--h-touch);
+  }
+  .sample-head .head-actions .btn,
+  .sample-head .head-aside .btn {
+    min-width: var(--h-touch);
+    min-height: var(--h-touch);
   }
 }
-.compare-label-short {
-  display: none;
+/* the ⋯ menu's Share this branch…: the branch's Share button, out of sight while its dialog (in the top layer)
+   is open */
+.sample-branch-share {
+  position: fixed;
+  width: 0;
+  height: 0;
+  overflow: hidden;
 }
-/* a sample opened from a health queue (?queue=health:<level>): its place in the queue, steps, back to the run */
+/* a sample opened from a health queue (?queue=health:<level>): its place in the queue, steps, back to the run;
+   one row with a hairline under it, not sticky */
 .triage-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-4) var(--s-12);
+  min-height: var(--h-md);
   margin: 0 0 var(--s-12);
-  padding: var(--s-4) var(--s-8) var(--s-4) var(--s-12);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-6);
+  padding: 0 0 var(--s-4);
+  border-bottom: 1px solid var(--border);
   font-size: var(--text-13);
   line-height: var(--lh-13);
 }
@@ -97,40 +177,66 @@
 .error-box.sample-error-box {
   margin: 0 0 var(--s-12);
 }
-.sample-tabs {
-  margin-bottom: var(--s-12);
+/* the sample's own tags, under the outcome line */
+.sample-own-tags {
+  margin: 0 0 var(--s-12);
 }
 @media (max-width: 720px) {
-  /* the facts line is in the Details tab on phones */
-  .sample-head .page-header-meta {
-    display: none;
+  /* the crumbs wrap above the actions; the shell's rule that hides a phone page's crumbs does not apply here:
+     they hold the run and the sample's place in it */
+  .shell-body .sample-head .crumbs {
+    display: block;
   }
-  .sample-head h1 {
-    font-size: var(--text-16);
-    line-height: var(--lh-16);
+  .sample-head .page-header-main {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
-  /* the position and the three actions on one row down to 360px, with touch-sized buttons */
-  .sample-head .head-actions {
-    gap: var(--s-6);
+  .sample-head .crumbs {
+    grid-column: 1 / -1;
   }
-  .sample-position {
-    margin-right: 0;
+  /* two lines of crumbs, the run's PR badge setting their height */
+  .sample-head-run-pending .crumbs {
+    min-height: calc(2 * var(--lh-12) + var(--s-4));
   }
-  .compare-label-long {
-    display: none;
+  .sample-head .page-header-title > .head-actions {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: start;
+    margin-top: var(--s-4);
   }
-  .compare-label-short {
-    display: inline;
+  .sample-head .page-header-title > .head-aside {
+    grid-column: 2;
+    grid-row: 2;
+    margin-top: var(--s-4);
   }
-  .sample-tabs {
-    margin-bottom: var(--s-8);
+  .sample-head .page-header-title > h1 {
+    grid-row: 3;
+  }
+  .sample-head .page-header-main:not(:has(> .crumbs)) > .page-header-title > :is(.head-actions, .head-aside) {
+    grid-row: 1;
+    margin-top: 0;
+  }
+  .sample-head .page-header-main:not(:has(> .crumbs)) > .page-header-title > h1 {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-top: var(--s-8);
+  }
+  /* a share link to one sample (no crumbs, no panel toggle): the title keeps the first row, Copy link at its
+     right edge */
+  .sample-head-shared .page-header-main:not(:has(> .crumbs)) > .page-header-title > .head-actions {
+    grid-column: 2;
+    justify-self: end;
+    align-self: start;
+  }
+  .sample-head-shared .page-header-main:not(:has(> .crumbs)) > .page-header-title > h1 {
+    grid-column: 1;
+    grid-row: 1;
+    margin-top: 0;
   }
   /* the triage bar keeps to one row: the level, "k/M", the steps and the back icon; a long label truncates */
   .triage-bar {
     flex-wrap: nowrap;
     gap: var(--s-8);
     margin-bottom: var(--s-8);
-    padding: var(--s-2) var(--s-2) var(--s-2) var(--s-8);
   }
   .triage-position {
     flex: 1 1 auto;
@@ -154,42 +260,66 @@
   }
 }
 
-/* ------------------------------------------------------------------ the outcome strip */
-
-/* one hairline card of items; each item has a hairline at its left and top, which the card's edge clips for
-   the first of each row and the first row, so wrapped rows stay divided */
-/* the sample's factor values (an L2 variant's model and opening), under its title */
-.sample-factors {
-  margin: calc(-1 * var(--s-4)) 0 var(--s-12);
-}
-.outcome-strip {
+/* still shapes of the band while the sample loads (and above a load error) */
+.sample-head-skeleton {
   display: flex;
-  flex-wrap: wrap;
-  margin: 0 0 var(--s-12);
-  overflow: hidden;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-6);
-  font-size: var(--text-13);
-  line-height: var(--lh-13);
+  flex-direction: column;
+  gap: var(--s-12);
+  margin: 0 0 var(--s-16);
 }
-.outcome-item {
+.sample-head-skeleton .skeleton {
+  height: 12px;
+}
+.sample-skeleton-crumb {
+  width: 32%;
+}
+.sample-head-skeleton .sample-skeleton-title {
+  width: 48%;
+  height: 20px;
+}
+.sample-skeleton-outcome {
+  width: 64%;
+}
+.sample-bar-skeleton {
+  height: var(--h-lg);
+}
+
+/* ------------------------------------------------------------------ the outcome line */
+
+/* facts, never a sentence: each item a muted label and its value, the items joined by " · ", wrapping. Each
+   item carries its separator in a gutter at its left; the line is pulled left by one gutter and clipped there,
+   so the item that starts a row shows none */
+.outcome-strip {
+  --outcome-sep: var(--s-16); /* the gutter: the margin, padding and width below use the same token */
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-4) var(--s-8);
+  row-gap: var(--s-4);
+  max-width: calc(720px + var(--outcome-sep));
+  margin: var(--s-8) 0 var(--s-12) calc(-1 * var(--s-16));
+  clip-path: inset(calc(-1 * var(--s-8)) calc(-1 * var(--s-8)) calc(-1 * var(--s-8)) var(--s-12));
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  color: var(--fg-2);
+}
+.outcome-item {
+  position: relative;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-6);
   min-width: 0;
-  margin: -1px 0 0 -1px;
-  padding: var(--s-8) var(--s-12);
-  border-left: 1px solid var(--border);
-  border-top: 1px solid var(--border);
+  padding-left: var(--s-16);
+}
+.outcome-item::before {
+  content: "·";
+  position: absolute;
+  left: 0;
+  width: var(--outcome-sep);
+  text-align: center;
+  color: var(--fg-muted);
 }
 .outcome-label {
-  font-size: var(--text-11);
-  line-height: var(--lh-11);
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--fg-muted);
 }
 .outcome-health .health-badge {
@@ -225,26 +355,26 @@
   white-space: nowrap;
 }
 .outcome-score-name {
-  color: var(--fg-2);
+  color: var(--fg-muted);
 }
-.outcome-score strong {
-  font-weight: 600;
+.outcome-value {
+  color: var(--fg);
+  font-weight: 500;
 }
 .outcome-more {
   padding: 0;
   border: 0;
   background: none;
   font: inherit;
-  font-size: var(--text-12);
   color: var(--accent-fg);
   cursor: pointer;
 }
 .outcome-more:hover {
   text-decoration: underline;
 }
-/* the answer takes the room left, on one line */
+/* the answer on one line, cut when it is longer than its row */
 .outcome-answer {
-  flex: 1 1 180px;
+  flex: 0 1 auto;
   flex-wrap: nowrap;
 }
 .outcome-answer-text {
@@ -253,6 +383,7 @@
   gap: var(--s-6);
   min-width: 0;
   color: var(--fg);
+  font-weight: 500;
 }
 a.outcome-answer-text:hover {
   text-decoration: none;
@@ -262,12 +393,10 @@ a.outcome-answer-text:hover .outcome-answer-quote {
 }
 .outcome-answer-who {
   flex: none;
-  font-family: var(--mono);
-  font-size: var(--text-12);
+  font-weight: 400;
   color: var(--fg-2);
 }
-.outcome-answer-quote,
-span.outcome-answer-text {
+.outcome-answer-quote {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -278,13 +407,15 @@ span.outcome-answer-text {
   align-items: center;
   gap: var(--s-8);
   font-family: var(--mono);
-  font-size: var(--text-12);
   color: var(--fg-muted);
 }
 .outcome-count {
   display: inline-flex;
   align-items: center;
   gap: var(--s-2);
+}
+a.outcome-count:hover {
+  text-decoration: underline;
 }
 /* the numbers are text: the status text colours (the solid op colours are for glyphs and bars) */
 .outcome-count-applied {
@@ -296,64 +427,107 @@ span.outcome-answer-text {
 }
 .outcome-scope {
   color: var(--fg-muted);
-  font-size: var(--text-12);
   white-space: nowrap;
 }
 .outcome-adopted-branch {
   display: inline-flex;
   align-items: center;
   gap: var(--s-4);
-  color: var(--fg-2);
-  font-size: var(--text-12);
+  color: var(--fg);
+  font-weight: 500;
   white-space: nowrap;
 }
 .outcome-limit .badge {
   margin: 0;
 }
-/* nothing to say (no health yet, no scorer, no answer found): no empty frame */
-.outcome-strip:empty {
+/* the phones' fold: shown at 720px and below only */
+.outcome-unfold {
   display: none;
+  margin-left: var(--s-16);
 }
-/* a finger's target for the strip's links */
+/* a finger's target for the line's links */
 @media (hover: none) {
   .outcome-flag,
-  .outcome-more {
+  .outcome-more,
+  a.outcome-count,
+  a.outcome-answer-text {
     min-height: var(--h-touch-sm, 32px);
   }
 }
 @media (max-width: 720px) {
-  /* on phones the health is the banner over the transcript and the adopted branch the toolbar's branch menu */
-  .outcome-strip:not(:has(> .outcome-item:not(.outcome-health, .outcome-adopted))) {
+  .outcome-folded {
     display: none;
   }
-  .outcome-strip {
-    margin-bottom: var(--s-8);
-    font-size: var(--text-12);
-    line-height: var(--lh-12);
+  .outcome-unfold {
+    display: inline-flex;
+    align-items: center;
   }
-  .outcome-item {
-    padding: var(--s-6) var(--s-8);
+}
+
+/* ------------------------------------------------------------------ the sample bar */
+
+/* the tabs at the left and the slot at the right (the Transcript tab's view controls, or its count), sticky
+   under what stays at the page's top; on phones two rows, the tabs scrolling sideways inside their own row.
+   SamplePage measures it (--toolbar-h). */
+.sample-bar {
+  position: sticky;
+  top: var(--reading-top);
+  z-index: calc(var(--z-topbar) - 1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  column-gap: var(--s-16);
+  margin: 0 0 var(--s-12);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.sample-bar .sample-tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  border-bottom: 0;
+}
+.sample-bar-slot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8);
+  min-height: var(--h-lg);
+  margin-left: auto;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.sample-bar-slot:empty {
+  display: none;
+}
+/* one view: no tab row; with nothing in the slot either, the bar draws nothing */
+.sample-bar:not(:has(.sample-tabs)):has(.sample-bar-slot:empty) {
+  display: none;
+}
+@media (max-width: 720px) {
+  .sample-bar .sample-tabs {
+    flex: 1 1 100%;
   }
-  .outcome-health,
-  .outcome-adopted,
-  .outcome-scope {
-    display: none;
+  .sample-bar-slot {
+    flex: 1 1 100%;
+    margin-left: 0;
   }
-  /* the answer, then the ops at its end of the same row */
-  .outcome-answer {
-    flex-basis: 160px;
-    order: 1;
-  }
-  .outcome-ops {
-    order: 2;
+  /* a plain transcript (no tabs, no view controls): the bar scrolls away on phones */
+  .sample-bar:not(:has(.sample-tabs, .agent-picker, .toolbar-options)) {
+    position: static;
   }
 }
 
 /* ------------------------------------------------------------------ the transcript and its rail */
 
+/* what sticks under the page's top, for what sits under it (a message scrolled to): the top bar where it stays
+   on screen and the sample bar; SamplePage measures both (stickyTop.ts) */
+.sample-page {
+  --reading-top: var(--topbar-h);
+  --toolbar-h: 44px;
+}
 .transcript-layout {
-  /* what sticks under the page's top, for what sits under it (the range bar, a message scrolled to): the top
-     bar where it stays on screen and the toolbar; TranscriptTab measures both */
+  /* the same under the transcript's own toolbar, which TranscriptTab measures */
   --reading-top: var(--topbar-h);
   --toolbar-h: 44px;
   display: grid;
@@ -411,11 +585,19 @@ span.outcome-answer-text {
    last 40px of scroll pushed it up under the top bar. The transcript column carries that space instead, so
    the grid (and the rail's room) reaches the end of the page */
 @media (width > 1100px) {
-  .sample-page:has(> .tab-panel > .transcript-layout) {
+  .sample-page:has(.tab-panel > .transcript-layout) {
     padding-bottom: 0;
   }
   .transcript-main {
     padding-bottom: var(--s-48);
+  }
+  /* a share link's rail: the person's width (ColumnHandle) from 280 to 560, the transcript keeping 480 */
+  .transcript-layout:has(> .sample-rail) {
+    grid-template-columns: minmax(0, 1fr) clamp(var(--w-col-min), var(--col-notes, var(--w-rail)), max(var(--w-rail), min(var(--w-col-max), calc(100% - var(--w-read-min) - var(--s-20)))));
+  }
+  /* the rail has no edge of its own: its handle's line sits in the middle of the gap, clear of both texts */
+  .sample-rail > .column-handle {
+    translate: calc(-1 * var(--s-20) / 2) 0;
   }
 }
 
@@ -429,12 +611,6 @@ span.outcome-answer-text {
   z-index: 1;
   margin-bottom: var(--s-8);
   background: var(--surface-raised);
-}
-.sample-sheet .comment-panel {
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  background: none;
 }
 @media (width > 720px) {
   .dialog.sheet.sample-sheet {
@@ -823,11 +999,7 @@ span.outcome-answer-text {
   color: var(--fg-2);
   overflow-wrap: anywhere;
 }
-.compare-with-panel {
-  width: min(360px, calc(100vw - 24px));
-}
-.repro-title,
-.compare-menu-title {
+.repro-title {
   margin: 0 0 var(--s-8);
   font-weight: 600;
 }
@@ -876,7 +1048,7 @@ span.outcome-answer-text {
   color: var(--fg-muted);
 }
 .compare-menu section:first-of-type .compare-menu-heading {
-  margin-top: var(--s-4);
+  margin-top: 0;
 }
 .compare-choices {
   list-style: none;
@@ -977,5 +1149,111 @@ span.outcome-answer-text {
 /* the sample's own tags, under its header */
 .sample-tags {
   margin: 0 0 var(--s-8);
+}
+
+/* ------------------------------------------------------------------ highlights in the side panel */
+/* "Highlights here" and its count */
+.sample-highlights-head {
+  display: flex;
+  align-items: center;
+}
+/* HighlightsBlock's list (Highlights here, and the rail's Notes) in the thread rows' language: no card, a
+   hairline between items, the quote as a quiet quote with a 2px rule in its author's colour, the note in body
+   text, small tags, the byline and place in 12px --fg-2, the actions as text buttons. The board's cards
+   (HighlightsPage) keep their own look. */
+.hl-side-list.hl-side-list {
+  gap: 0;
+}
+.hl-side-list > li + li {
+  border-top: 1px solid var(--border);
+}
+.hl-side-list .hl-card.hl-card-compact {
+  gap: var(--s-6);
+  padding: var(--s-12) 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.hl-side-list .hl-card-compact .hl-quote-box {
+  gap: var(--s-4);
+  padding: 0 0 0 var(--s-12);
+  border-left: 2px solid var(--agent-dot, var(--author-agent-fg));
+  border-radius: 0;
+  background: none;
+}
+.hl-side-list .hl-card-compact .hl-quote-box.hl-quote-amber {
+  border-left-color: var(--author-as-fg);
+}
+.hl-side-list .hl-card-compact .hl-quote-box.hl-quote-violet {
+  border-left-color: var(--author-auditor-fg);
+}
+.hl-side-list .hl-card-compact .hl-quote-box.hl-quote-muted {
+  border-left-color: var(--border-strong);
+}
+.hl-side-list .hl-card-compact .hl-quote {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-2);
+}
+.hl-side-list .hl-card-compact .hl-note {
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  color: var(--fg);
+}
+.hl-side-list .hl-card-compact .tag-chip {
+  height: 18px;
+  padding: 0 var(--s-6) 0 var(--s-4);
+  background: none;
+}
+.hl-side-list .hl-card-compact .hl-proposed {
+  height: auto;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.hl-side-list .hl-card-compact .hl-proposed:not(.badge-danger) {
+  color: var(--fg-2);
+}
+.hl-side-list .hl-card-compact .hl-tags {
+  gap: var(--s-4) var(--s-8);
+}
+.hl-side-list .hl-card-compact .hl-foot,
+.hl-side-list .hl-card-compact .hl-place {
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-2);
+}
+.hl-side-list .hl-card-compact .hl-by strong {
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.hl-side-list .hl-card-compact .hl-by .muted {
+  color: var(--fg-2);
+}
+.hl-side-list .hl-card-compact .agent-badge {
+  height: auto;
+  padding: 0;
+  box-shadow: none;
+  font-size: var(--text-12);
+  color: var(--fg-2);
+}
+.hl-side-list .hl-card-compact .hl-place:hover,
+.hl-side-list .hl-card-compact .hl-place:focus-visible {
+  color: var(--accent-fg);
+}
+.hl-side-list .hl-card-compact .hl-actions {
+  gap: 0;
+  margin: calc(-1 * var(--s-4)) 0 calc(-1 * var(--s-6)) calc(-1 * var(--s-8));
+}
+.hl-side-list .hl-card-compact .hl-actions .btn {
+  font-weight: 400;
+}
+@media (max-width: 720px) {
+  .hl-side-list .hl-card-compact .hl-decide,
+  .hl-side-list .hl-card-compact .hl-decide .btn {
+    flex: none;
+  }
 }
 }

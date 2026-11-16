@@ -5,13 +5,14 @@ import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type Keyb
 import { Link } from "react-router-dom";
 import { api, type Highlight, type HighlightCreate, type ProjectTag, type TagColor } from "../api";
 import { useAsync, useMe } from "../hooks";
-import type { AgentMark } from "../lib/authors";
+import { parseAuthor, type AgentMark } from "../lib/authors";
 import { formatDate, timeAgo } from "../lib/format";
+import { chord } from "../lib/palette";
 import { canEditHighlight, highlightHref, MAX_NOTE, MAX_TAGS, normalizeTag, placeLabel, seqLabel, tagColor, tagSuggestions } from "../lib/highlights";
 import { useCloseThen } from "./closing";
 import { errorMessage } from "./Forms";
 import { AuthorChip } from "./MessageCard";
-import { Badge, Button, Dialog, focusAfterRemoval, useConfirm, useToast } from "./ui";
+import { Badge, Button, Dialog, focusAfterRemoval, Kbd, useConfirm, useToast } from "./ui";
 
 /** A marker pen: the highlight icon wherever highlights are offered. */
 export function HighlighterIcon({ size = 14 }: { size?: number }) {
@@ -228,8 +229,9 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
   const others = groupTag !== undefined ? item.tags.filter((t) => t !== groupTag) : item.tags;
   return (
     <article ref={card} className={`hl-card tag-${color}${item.confirmed ? "" : " hl-proposal"}${compact ? " hl-card-compact" : ""}`} aria-label={`Highlight on ${place}`}>
-      {/* the quote on --surface-2 with a rail in its first tag's colour, under who wrote the message */}
-      <div className="hl-quote-box">
+      {/* the quote after a rail in its first tag's colour, under who wrote the message (a compact card draws
+          the rail in that author's colour) */}
+      <div className={`hl-quote-box${quoteBy ? ` hl-quote-${parseAuthor(quoteBy.author).tone}${quoteBy.mark ? ` agent-hue-${quoteBy.mark.hue}` : ""}` : ""}`}>
         {quoteBy ? (
           <div className="hl-quote-by">
             <AuthorChip author={quoteBy.author} mark={quoteBy.mark} />
@@ -298,12 +300,13 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
             </Link>
           ) : null}
           {waiting && me ? (
-            // the two answers to a proposal: the same kind and size, side by side (40 px on phones)
+            // the two answers to a proposal: the same kind and size, side by side (40 px on phones); quiet text
+            // buttons on a compact card
             <div className="hl-decide" role="group" aria-label="Is this proposal right?">
-              <Button variant="secondary" size="sm" disabled={busy} onClick={() => act(() => api.confirmHighlight(item.id))} title="It counts on the board once confirmed" aria-label={`Confirm the highlight on ${place}`}>
+              <Button variant={compact ? "ghost" : "secondary"} size="sm" disabled={busy} onClick={() => act(() => api.confirmHighlight(item.id))} title="It counts on the board once confirmed" aria-label={`Confirm the highlight on ${place}`}>
                 Confirm
               </Button>
-              <Button variant="secondary" size="sm" disabled={busy} onClick={() => act(() => api.rejectHighlight(item.id))} title="It leaves the waiting list and stays on record" aria-label={`Not right: the highlight on ${place}`}>
+              <Button variant={compact ? "ghost" : "secondary"} size="sm" disabled={busy} onClick={() => act(() => api.rejectHighlight(item.id))} title="It leaves the waiting list and stays on record" aria-label={`Not right: the highlight on ${place}`}>
                 Not right
               </Button>
             </div>
@@ -407,7 +410,11 @@ export function HighlightDialog({ project, draft, editing, onClose, onSaved }: {
       subtitle={<PlaceLabel place={place} />}
       icon="highlighter"
       className="hl-dialog"
-      hint={<span className="hide-sm">Ctrl+Enter to save</span>}
+      hint={
+        <span className="hide-sm">
+          <Kbd>{chord("Enter")}</Kbd> to save
+        </span>
+      }
       footer={
         <>
           <Button variant="ghost" onClick={() => done.close(null)}>

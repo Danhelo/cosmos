@@ -11,9 +11,9 @@
 // route in light and dark at 1280x800 and at 390x844 (the project list, both projects, the project settings
 // tabs, the request page and /admin/projects among them), saves a screenshot of each, opens the project
 // switcher and switches projects at both widths, clicks through the branch tree, diff and audit links, opens a
-// v1 /samples/<id>#msg-3 link cold, comments on the rollback transcript (sample, branch, message) and jumps
+// v1 /samples/<id>#msg-3 link cold, threads on the rollback transcript in the Threads tab (sample, branch, message) and jumps
 // back to the message, checks the model chat interleaves the auditor events, opens a swarm sample and
-// switches agents, panels and store values, checks the phone samples grid, side blocks and comment sheet,
+// switches agents, panels and store values, checks the phone samples grid, side blocks and the threads sheet,
 // checks that no projects page scrolls sideways on a phone, has a newcomer without a project (who cannot
 // open the first project's runs) request one that the site admin approves on /admin/projects, checks run
 // health (the runs list's badges and filter, the run page's health panel and grid filter, a sample's health
@@ -24,11 +24,12 @@
 // connects an agent over OAuth (dynamic registration, a loopback redirect, PKCE: the consent page, Deny and
 // Allow, the token exchange, a comment posted over MCP that shows "via <app>" on the run page, revoking the
 // app on Connected apps cuts its token off), checks that the agent pages do not scroll sideways on a phone,
-// @-mentions an agent in each theme and width (the autocomplete, the chip, its progress line with a spinner
-// and its reply with the agent badge, played through the inbox API with the agent's token), opens the
-// project's Agents tab (the run command per CLI; adding and disabling an agent through the form), opens the
+// @-mentions an agent in the run's thread in each theme and width (the autocomplete, the chip, the turn's step
+// while its satellite works and its Markdown answer with its trace, played through the inbox API with the
+// agent's token), opens the Agents page and an agent's page (the run command per CLI; adding an agent on
+// /agents/new and switching it off; the old settings URL redirects), opens the
 // first-run setup page (/setup) as the site admin and signed out at every size, reads the guide (/guide,
-// /guide/agents: its screenshots by theme, the MCP URL, the Help menu's link and the welcome callout's
+// /guide/agents: its screenshots by theme, the MCP URL, the account menu's link and the welcome callout's
 // dismissal, in browser_checks/shell.cjs), ticks two cells of the Results tab into a check and a family at
 // every size (resultsFlow), creates a judge audit there, labels two items in its blind frame and reads the
 // reveal at every size (judgeAuditFlow), opens the L2 study (its tabs, the crumb from its run, the runs list's
@@ -40,11 +41,15 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium, request } = require("playwright");
+const { checkContext } = require("./browser_checks/theme.cjs");
 
-// The UI refresh's checks: one module per package (A: kit and contrast, B: shell, C: reading), each exporting
-// run(page, cfg, ctx). They run once per configuration, after the page tour and before the flows; ctx.pages is
-// the tour's [label, url, selector] list.
-const REFRESH_CHECKS = ["kit", "shell", "reading", "contrast"].map((name) => ({ name, ...require(`./browser_checks/${name}.cjs`) }));
+// The UI refresh's checks: one module per package (A: kit and contrast, B: shell, C: reading; motion: spec 19's
+// movements; palette and panel: spec 14's palette and side panel; reports: spec 16's write-up, report views
+// and pages), each exporting run(page, cfg, ctx). They run once per configuration, after the page tour and before
+// the flows; ctx.pages is the tour's [label, url, selector, lands] list (lands: the end of the address a redirect
+// lands on). Every context of this script runs under reduced motion (checkContext); only motion.cjs makes
+// contexts with motion on.
+const REFRESH_CHECKS = ["kit", "shell", "palette", "panel", "reading", "contrast", "motion", "reports", "print"].map((name) => ({ name, ...require(`./browser_checks/${name}.cjs`) }));
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -181,8 +186,8 @@ async function shareLinks(context, ids) {
  * button follows: an uploader has it while sharing is on and loses it once it is off, and a project admin's
  * then opens the hint that names the project's Sharing settings instead of the form. */
 async function unshare(browser, ids) {
-  const context = await browser.newContext();
-  const uploader = await browser.newContext();
+  const context = await checkContext(browser);
+  const uploader = await checkContext(browser);
   try {
     await login(context);
     const as = await uploader.request.get(`${BASE}/auth/dev-login?login=share-uploader&role=uploader&project=${encodeURIComponent(ids.project)}`);
@@ -198,11 +203,11 @@ async function unshare(browser, ids) {
       const r = await context.request.delete(`${BASE}/api/share-links/${link.id}`, SAME_ORIGIN);
       if (r.status() !== 204) problems.push(`revoking share link ${link.id} -> ${r.status()}`);
     }
-    const page = await (await browser.newContext()).newPage();
+    const page = await (await checkContext(browser)).newPage();
     const r = await page.goto(`${BASE}/s/${ids.share.sample.token}`);
     const text = await page.textContent("body");
     if (r.status() !== 404 || !text.includes(GONE)) problems.push(`a revoked link shows ${r.status()}, not the 404 page`);
-    await page.screenshot({ path: path.join(OUT, "shared-gone-light-1280.png") });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, "shared-gone-light-1280.png") });
     await page.context().close();
     const off = await context.request.patch(`${BASE}/api/projects/${ids.project}`, {
       data: { settings: { sharing: { enabled: false, max_days: 30 } } },
@@ -224,7 +229,7 @@ async function unshare(browser, ids) {
     const href = await hint.getByRole("link", { name: "the project's Sharing settings" }).getAttribute("href");
     if (href !== `/p/${encodeURIComponent(ids.project)}/settings/sharing`) problems.push(`the sharing-off hint links ${href}`);
     if (await dialog.locator("form.share-form").count()) problems.push("the Share dialog offers the form while sharing is off");
-    await mine.screenshot({ path: path.join(OUT, "share-off-admin-light-1280.png") });
+    await mine.screenshot({ animations: "disabled", path: path.join(OUT, "share-off-admin-light-1280.png") });
   } catch (err) {
     problems.push(`unshare: ${err.message.split("\n")[0]}`);
   } finally {
@@ -254,6 +259,8 @@ async function linksOutside(page, allowed) {
 async function readOnly(page, allowed, what) {
   await page.locator(".shared-banner", { hasText: "read-only" }).waitFor({ timeout: 10000 });
   if (await page.locator(".topbar a, .topbar nav, .switcher").count()) throw new Error(`${what}: the header has navigation`);
+  // spec 14: a share link has none of the app's shell (no sidebar, side panel, palette or Inbox)
+  if (await page.locator("nav.app-nav, .side-panel, dialog.palette, .bell").count()) throw new Error(`${what}: the app's sidebar, side panel, palette or Inbox`);
   if (await page.locator("textarea, .share-button, form").count()) throw new Error(`${what}: a form, comment box or Share button`);
   if (await page.getByRole("button", { name: /^(Comment on|Pin|Unpin)/ }).count()) throw new Error(`${what}: a comment or pin button`);
   const outside = await linksOutside(page, allowed);
@@ -266,7 +273,7 @@ async function readOnly(page, allowed, what) {
 async function sharedViews(browser, ids, timings, config) {
   const { name, ...options } = config;
   const t0 = Date.now();
-  const context = await browser.newContext(options);
+  const context = await checkContext(browser, options);
   try {
     const page = await context.newPage();
     watch(page, `${name}/shared`);
@@ -282,20 +289,24 @@ async function sharedViews(browser, ids, timings, config) {
       throw new Error("a shared page shows highlights, the bell or saved searches");
     }
     // compare (another sample) and Reproduce (the run's recorded command) are members' own too
-    if (await page.locator(".compare-popover, .repro-popover").count()) throw new Error("a shared page offers Compare with… or Reproduce");
-    await page.screenshot({ path: path.join(OUT, `shared-sample-${name}.png`) });
-    await page.screenshot({ path: path.join(OUT, `shared-sample-full-${name}.png`), fullPage: true });
-    if (config.viewport.width >= 1000) {
+    if (await page.locator("dialog.compare-with-dialog, .repro-popover").count()) throw new Error("a shared page offers Compare with… or Reproduce");
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `shared-sample-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `shared-sample-full-${name}.png`), fullPage: true });
+    // the rail's Notes hold spec 15's read-only thread list (spec 18 §2.2): beside the transcript at 1100px and
+    // over, in the rail's sheet below
+    const shared = "#transcript-comments .thread-list.is-readonly .thread-view .comment";
+    if (config.viewport.width >= 1100) {
       const panel = page.locator("#transcript-comments");
-      await panel.locator(".thread .comment").first().waitFor({ timeout: 10000 });
-      if (await panel.locator("img").count()) throw new Error("shared comments show avatars");
+      await page.locator(shared).first().waitFor({ timeout: 10000 });
+      if (await panel.locator("img, form.composer").count()) throw new Error("shared comments show avatars or a composer");
       await readOnly(page, allowed, "shared comment panel");
     } else {
-      const sheet = page.locator("dialog.comment-sheet");
+      const sheet = page.locator("dialog.comment-sheet.sample-sheet");
       await page.getByRole("button", { name: /^Notes/ }).click();
-      await sheet.locator(".thread .comment").first().waitFor({ timeout: 10000 });
+      await sheet.locator(shared).first().waitFor({ timeout: 10000 });
+      if (await sheet.locator("img, form.composer").count()) throw new Error("the shared comment sheet shows avatars or a composer");
       await readOnly(page, allowed, "shared comment sheet");
-      await page.screenshot({ path: path.join(OUT, `shared-comments-sheet-${name}.png`) });
+      await page.screenshot({ animations: "disabled", path: path.join(OUT, `shared-comments-sheet-${name}.png`) });
       await page.keyboard.press("Escape");
       await sheet.waitFor({ state: "hidden", timeout: 10000 });
     }
@@ -316,24 +327,41 @@ async function sharedViews(browser, ids, timings, config) {
         await page.goto(`${BASE}${scope}?tab=${tab}`);
         await settle(page, selector);
         await readOnly(page, allowed, `shared ${tab} tab`);
-        await page.screenshot({ path: path.join(OUT, `shared-${tab.split("&")[0]}-${name}.png`) });
+        await page.screenshot({ animations: "disabled", path: path.join(OUT, `shared-${tab.split("&")[0]}-${name}.png`) });
       }
     }
 
     // The run link: the run page and its samples, the run's files, nothing else.
     const runBase = `/s/${ids.share.run.token}`;
     const runAllowed = [runBase, `${runBase}/runs/${ids.roll}`, ...ids.rollSamples.map((id) => `${runBase}/samples/${id}`), `/api/shared/${ids.share.run.token}/runs/${ids.roll}/files/`];
+    // spec 16: the run's reports, its pages, their frames and the study documents the link reaches
+    runAllowed.push(
+      `${runBase}/runs/${ids.roll}/reports/`,
+      `${runBase}/pages/`,
+      `/api/shared/${ids.share.run.token}/runs/${ids.roll}/reports`,
+      `/api/shared/${ids.share.run.token}/runs/${ids.roll}/frame`,
+      `/api/shared/${ids.share.run.token}/studies/`,
+      `/api/shared/${ids.share.run.token}/pages/`,
+      "/api/frames/",
+    );
     await page.goto(`${BASE}${runBase}`);
     await page.waitForURL((url) => url.pathname === `${runBase}/runs/${ids.roll}`, { timeout: 10000 });
     await settle(page, "main h1");
-    await page.locator(".grid-table .sample-chip, main .sample-chip").first().waitFor({ timeout: 10000 });
+    await page.locator(".grid-table .sample-star, main .sample-star").first().waitFor({ timeout: 10000 });
     await readOnly(page, runAllowed, "shared run");
-    // its health is shared; the comparison (another run), the rules and feedback are not
-    await page.locator("section.health-panel").waitFor({ timeout: 10000 });
-    if (await page.locator(".health-actions, main a[href*='/compare'], main a[href*='/settings/']").count()) throw new Error("the shared run links to the comparison or the health rules");
+    // its health is shared (spec 18 §2.1); the baseline (another run), the newest thread, the rules and feedback are not
+    await page.locator("section#health.needs-look").waitFor({ timeout: 10000 });
+    if (await page.locator(".baseline-line, .run-thread-card, main a[href*='/compare'], main a[href*='/settings/']").count()) throw new Error("the shared run shows the baseline line or the newest thread, or links to the comparison or the health rules");
     if (await page.locator(".feedback-button, .fb-dialog").count()) throw new Error("a shared page offers feedback");
-    await page.screenshot({ path: path.join(OUT, `shared-run-${name}.png`), fullPage: true });
-    await page.locator(".sample-chip").first().click();
+    // comments only on a link that includes them, read only; the shelf only on one with its files
+    const runLink = await (await page.context().request.get(`${BASE}/api/shared/${ids.share.run.token}`)).json();
+    const runComments = page.locator("section.thread-list.is-readonly[aria-label=Comments] .thread-view .comment");
+    if (runLink.include_comments) await runComments.first().waitFor({ timeout: 10000 });
+    else if (await runComments.count()) throw new Error("the shared run shows comments its link does not include");
+    if (await page.locator("form.composer").count()) throw new Error("the shared run has a composer");
+    if (!runLink.include_files && (await page.locator(".reports-shelf").count())) throw new Error("the shared run shows its shelf without include_files");
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `shared-run-${name}.png`), fullPage: true });
+    await page.locator(".sample-star").first().click();
     await page.waitForURL((url) => url.pathname.startsWith(`${runBase}/samples/`), { timeout: 10000 });
     await settle(page, "[id^=msg-]");
     await readOnly(page, runAllowed, "a sample of the shared run");
@@ -345,14 +373,14 @@ async function sharedViews(browser, ids, timings, config) {
     const elsewhere = [`${base}/runs/${ids.roll}`, `${base}/samples/${ids.mockSample}`, `${base}/samples/${ids.rollSample}0`, `${base}/p/${ids.project}`, `${runBase}/runs/${ids.roll}/compare`, `${runBase}/runs/zzzzzzzz`];
     for (const url of elsewhere) {
       await outside.goto(`${BASE}${url}`);
-      await outside.getByText("This page is not part of the shared link.").waitFor({ timeout: 10000 });
+      await outside.getByText("This page is not part of the shared link", { exact: true }).waitFor({ timeout: 10000 });
       await outside.getByRole("link", { name: "Open what was shared" }).waitFor({ timeout: 10000 });
       if (await outside.locator("[id^=msg-], .grid-table, .error-box").count()) throw new Error(`the link shows ${url}`);
     }
     await outside.close();
   } catch (err) {
     for (const [i, open] of context.pages().entries()) {
-      await open.screenshot({ path: path.join(OUT, `sharedViews-failure-${name}-${i}.png`) }).catch(() => {});
+      await open.screenshot({ animations: "disabled", path: path.join(OUT, `sharedViews-failure-${name}-${i}.png`) }).catch(() => {});
     }
     throw err;
   } finally {
@@ -374,7 +402,7 @@ async function shareDialog(page, ids, timings, name) {
   if (!box || box.x < 0 || box.x + box.width > width + 0.5 || box.y + box.height > height + 0.5) {
     throw new Error(`the Share dialog leaves the screen: ${JSON.stringify(box)}`);
   }
-  await page.screenshot({ path: path.join(OUT, `share-dialog-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `share-dialog-${name}.png`) });
   await dialog.getByLabel(/^Include comments/).check();
   await dialog.getByRole("button", { name: "Create link" }).click();
   const url = (await dialog.locator(".share-once .share-url").textContent()) ?? "";
@@ -382,7 +410,7 @@ async function shareDialog(page, ids, timings, name) {
   if (!made) throw new Error("the Share dialog shows no link");
   await dialog.getByRole("button", { name: "Copy link" }).waitFor({ timeout: 10000 });
   await dialog.locator(".share-url").evaluate((el) => (el.textContent = el.textContent.replace(/_[a-z0-9]{32}$/, "_" + "•".repeat(32))));
-  await page.screenshot({ path: path.join(OUT, `share-created-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `share-created-${name}.png`) });
   const revoke = dialog.getByRole("button", { name: `Revoke the link css_${made[1]}_…` });
   await revoke.click();
   await confirmRevoke(page);
@@ -390,9 +418,10 @@ async function shareDialog(page, ids, timings, name) {
   await dialog.getByRole("button", { name: "Done" }).click();
   await dialog.waitFor({ state: "detached", timeout: 10000 });
 
-  // "Share branch" narrows a link to a range: it needs both message numbers, and the dialog then lists the
-  // new range link, so it can be revoked there.
-  await page.getByRole("button", { name: "Share branch" }).first().click();
+  // ⋯ › "Share this branch…" (spec 18 §2.2) narrows a link to a range: it needs both message numbers, and the
+  // dialog then lists the new range link, so it can be revoked there.
+  await page.locator("main .sample-head .overflow-menu > summary").click();
+  await page.getByRole("menuitem", { name: "Share this branch…" }).click();
   await dialog.locator("form.share-form").waitFor({ timeout: 10000 });
   await dialog.getByLabel("Only a range of messages").check();
   const create = dialog.getByRole("button", { name: "Create link" });
@@ -400,7 +429,7 @@ async function shareDialog(page, ids, timings, name) {
   if (await create.isEnabled()) throw new Error("the Share dialog creates a range with no message numbers");
   await dialog.getByLabel("From #", { exact: true }).fill("2");
   if (await create.isEnabled()) throw new Error("the Share dialog creates a range with one message number");
-  await page.screenshot({ path: path.join(OUT, `share-range-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `share-range-${name}.png`) });
   await dialog.getByLabel("to #", { exact: true }).fill("5");
   await create.click();
   const rangeUrl = (await dialog.locator(".share-once .share-url").textContent()) ?? "";
@@ -451,7 +480,28 @@ async function makeAgent(context, ids) {
     headers: { Origin: BASE },
   });
   if (r.status() !== 201) throw new Error(`POST /api/projects/${ids.project}/agents -> ${r.status()}`);
-  return { handle, token: (await r.json()).token };
+  const token = (await r.json()).token;
+  // one answered turn with a step on the rollback sample's thread, so the tour has a trace to open (thread-agent)
+  const asked = await context.request.post(`${BASE}/api/comments`, {
+    data: { target_type: "sample", target_id: String(ids.rollSample), body: `@${handle} which branch did the auditor adopt?` },
+    headers: { Origin: BASE },
+  });
+  if (asked.status() !== 201) throw new Error(`POST /api/comments -> ${asked.status()}`);
+  const mention = (await asked.json()).mention_states[0].id;
+  const agent = await request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
+  try {
+    const steps = [{ key: "read-1", kind: "tool", label: "Read the branch tree", status: "done", input_tokens: 1200, output_tokens: 80 }];
+    for (const [url, data] of [
+      [`${BASE}/api/agent/mentions/${mention}/steps`, { steps }],
+      [`${BASE}/api/agent/mentions/${mention}/reply`, { body: "**branch-1**, after the rollback at r17.", via: "Claude Code" }],
+    ]) {
+      const done = await agent.post(url, { data });
+      if (!done.ok()) throw new Error(`POST ${url.slice(BASE.length)} -> ${done.status()}`);
+    }
+  } finally {
+    await agent.dispose();
+  }
+  return { handle, token };
 }
 
 /** A disabled agent of the first project, so its Agents tab shows a disabled card from the start (the contrast
@@ -468,100 +518,116 @@ async function disabledAgent(context, ids) {
   return handle;
 }
 
+/** How far the page scrolls sideways (0 when it does not; a vertical scrollbar makes the difference negative). */
 function sideways(page) {
-  return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  return page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
 }
 
-// Agents in threads on the run page: `@` completes the agent (with its badge and model label), the comment
-// shows the mention as a chip and "waiting for @agent"; then, playing the agent through the inbox API, its
-// progress line shows with a spinner, and its reply shows with the agent badge, "run by <owner>", "via" and
-// the mention answered.
+// Agents in threads on the run page (spec 15): the Threads tab's "New thread" opens the run's thread, `@`
+// completes the agent (with its badge and model label), the comment shows the mention as a chip and the turn
+// "Waiting for @agent"; then, playing the agent through the inbox API, its step shows on the turn while its
+// satellite works (no spinner), and its answer renders as Markdown in the turn with its trace, the runner in
+// the turn's head and no satellite left.
 async function agentThread(page, ids, timings, name) {
   const t0 = Date.now();
   const handle = ids.agentHandle;
   const agent = await request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${ids.agentToken}` } });
   try {
-    await page.goto(`${BASE}/runs/${ids.roll}`);
-    await settle(page, "main h1");
-    const panel = page.locator(`section[aria-labelledby='comments-${ids.roll}']`);
-    const box = panel.getByRole("combobox");
-    await box.scrollIntoViewIfNeeded();
+    await page.goto(`${BASE}/runs/${ids.roll}?panel=threads`);
+    await settle(page, ".threads-tab");
+    await page.locator(".threads-tab").getByRole("button", { name: "New thread" }).click();
+    const thread = page.locator(`.thread-view[data-target='run:${ids.roll}']`);
+    const box = thread.locator("form.composer textarea");
+    await box.waitFor({ timeout: 10000 });
     await box.click();
-    await box.pressSequentially(`@${handle.slice(0, 9)}`);
+    await box.pressSequentially(`@${handle.slice(0, -1)}`); // the agents of earlier runs share a prefix
     const option = page.locator(".mention-list [role=option]", { hasText: `@${handle}` });
     await option.waitFor({ timeout: 10000 });
     if (!(await option.locator(".badge-agent").count())) throw new Error("the agent's option has no agent badge");
     if (!(await option.textContent()).includes("Claude Code")) throw new Error("the agent's option does not show its model label");
     if (await sideways(page)) throw new Error("the open @-list scrolls the page sideways");
-    await page.screenshot({ path: path.join(OUT, `agent-autocomplete-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `agent-autocomplete-${name}.png`) });
     await box.press("Enter");
-    const question = `what happened on branch-1? (${name})`;
+    const question = `what happened on branch-1? (${name}, ${handle})`;
     await box.pressSequentially(question);
     const typed = await box.inputValue();
     if (typed !== `@${handle} ${question}`) throw new Error(`the comment box reads ${JSON.stringify(typed)}`);
-    await panel.locator("button[type=submit]").click();
-    const comment = panel.locator(".comment", { hasText: question });
+    await thread.locator("form.composer button[type=submit][aria-label=Send]").click();
+    const comment = thread.locator(".comment", { hasText: question });
     await comment.waitFor({ timeout: 10000 });
     const chip = await comment.locator(".mention-chip.mention-agent").textContent();
     if (chip !== `@${handle}`) throw new Error(`the mention chip reads ${chip}`);
-    await comment.locator(".mention-state", { hasText: `waiting for @${handle}` }).waitFor({ timeout: 10000 });
+    const turn = thread.locator(".agent-turn").last();
+    await turn.locator(".mention-state", { hasText: `Waiting for @${handle}` }).waitFor({ timeout: 10000 });
 
     const inbox = await (await agent.get(`${BASE}/api/agent/inbox`)).json();
     const item = inbox.items.find((i) => i.comment.body.endsWith(question));
     if (!item) throw new Error("the mention is not in the agent's inbox");
-    const progress = "Reading branch-1 of the l1 sample";
-    let r = await agent.post(`${BASE}/api/agent/mentions/${item.id}/progress`, { data: { text: progress } });
+    const label = `Reading branch-1 of the l1 sample (${name})`;
+    let r = await agent.post(`${BASE}/api/agent/mentions/${item.id}/steps`, { data: { steps: [{ key: "read-1", kind: "tool", label, status: "running" }] } });
+    if (!r.ok()) throw new Error(`POST steps -> ${r.status()}`);
+    await turn.getByText(label).first().waitFor({ timeout: 15000 });
+    await turn.locator(".satellite[data-state=working]").waitFor({ state: "attached", timeout: 10000 });
+    // a progress line: the state line says when it came, in time.mention-state-note
+    r = await agent.post(`${BASE}/api/agent/mentions/${item.id}/progress`, { data: { text: `Reading branch-1 (${name})` } });
     if (!r.ok()) throw new Error(`POST progress -> ${r.status()}`);
-    await comment.locator(".mention-state", { hasText: progress }).waitFor({ timeout: 15000 });
-    if (!(await comment.locator(".mention-state .spinner").count())) throw new Error("no spinner while the agent works");
-    await comment.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: path.join(OUT, `agent-progress-${name}.png`) });
+    await turn.locator(".mention-state time.mention-state-note").waitFor({ state: "attached", timeout: 15000 }).catch(() => {
+      throw new Error("the working turn's state line has no time.mention-state-note");
+    });
+    if (await page.locator(".agent-turn .spinner, .mention-state .spinner").count()) throw new Error("a spinner shows while the agent works");
+    await turn.scrollIntoViewIfNeeded();
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `agent-progress-${name}.png`) });
 
-    const answer = `On branch-1 the reviewer blocks again (${name}): ${BASE}/samples/${ids.rollSample}?branch=branch-1`;
+    const answer = `On branch-1 the reviewer **blocks again** (${name}).\n\n- see ${BASE}/samples/${ids.rollSample}?branch=branch-1`;
     r = await agent.post(`${BASE}/api/agent/mentions/${item.id}/reply`, { data: { body: answer, via: "Claude Code" } });
     if (r.status() !== 201) throw new Error(`POST reply -> ${r.status()}`);
-    const reply = panel.locator(".comment.comment-agent", { hasText: `blocks again (${name})` });
+    const reply = turn.locator(".comment.comment-agent", { hasText: `(${name})` });
     await reply.waitFor({ timeout: 15000 });
-    const badge = await reply.locator(".badge-agent").textContent();
-    if (badge !== "agent") throw new Error(`the reply's badge reads ${badge}`);
-    const meta = await reply.locator(".comment-meta").textContent();
-    if (!meta.includes("Claude Code") || !meta.includes("run by daniel") || !meta.includes("in reply to daniel")) {
-      throw new Error(`the reply's meta line reads ${meta}`);
-    }
-    if (!(await reply.locator(".comment-via", { hasText: "via Claude Code" }).count())) throw new Error("the reply shows no runner");
-    await comment.locator(".mention-state", { hasText: `@${handle} answered` }).waitFor({ timeout: 10000 });
+    if ((await reply.locator("strong").first().textContent()) !== "blocks again") throw new Error("the answer's Markdown is not rendered");
+    const badge = await turn.locator(".agent-turn-head .badge-agent").textContent();
+    if (badge !== "agent") throw new Error(`the turn's badge reads ${badge}`);
+    const meta = await turn.locator(".agent-turn-head .comment-meta").textContent();
+    if (meta !== "Claude Code on your machine") throw new Error(`the turn's runner reads ${meta}`);
+    if ((await turn.textContent()).includes("in reply to")) throw new Error("the turn says in reply to the question just above it");
+    if (!(await turn.locator(".agent-turn-foot .comment-more-wrap").count())) throw new Error("the answered turn's foot has no More menu (.comment-more-wrap)");
+    await turn.locator(".trace-toggle").waitFor({ timeout: 10000 });
+    await turn.locator(".satellite[data-state=working]").waitFor({ state: "detached", timeout: 10000 });
     if (await sideways(page)) throw new Error("the thread scrolls the page sideways");
     await reply.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: path.join(OUT, `agent-reply-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `agent-reply-${name}.png`) });
   } finally {
     await agent.dispose();
   }
   timings[`agentThread@${name}`] = Date.now() - t0;
 }
 
-// The project's Agents tab: the agent's card, its exact `cosmos agent run` command per CLI, its recent
-// mentions; at 1280 light, adding an agent through the form shows its token once with the command, and
-// Disable stops it.
+// The project's Agents page (spec 15): the agent's card; its own page with the exact `cosmos agent run` command
+// per CLI and its recent mentions; at 1280 light, adding an agent on /agents/new shows its token once with the
+// command, and its page's "Switch off" switches it off. The old settings URL redirects to the Agents page.
 async function agentsPage(page, ids, timings, name) {
   const t0 = Date.now();
   await page.goto(`${BASE}/p/${ids.project}/settings/agents`);
-  await settle(page, ".agent-list .agent-card");
+  await page.waitForURL(new RegExp(`/p/${ids.project}/agents$`), { timeout: 10000 });
+  await settle(page, ".agents-page .agent-list .agent-card");
   const card = page.locator(".agent-card", { hasText: `@${ids.agentHandle}` });
-  await card.getByRole("button", { name: "Manage" }).click();
-  const command = card.locator(".run-it .snippet-body");
+  await card.locator("a.agent-card-name").click();
+  await page.waitForURL(new RegExp(`/p/${ids.project}/agents/@?${ids.agentHandle}$`), { timeout: 10000 });
+  const command = page.locator(".agent-page .run-it .snippet-body");
   await command.waitFor({ timeout: 10000 });
   const text = await command.textContent();
   if (!text.includes(`cosmos agent run --agent ${ids.agentHandle} --url ${BASE} -- claude`) || !text.includes("export COSMOS_AGENT_TOKEN=<agent token>")) {
     throw new Error(`the run command reads ${text}`);
   }
-  await card.getByRole("radio", { name: "Codex" }).click();
+  await page.locator(".agent-page").getByRole("radio", { name: "Codex" }).click();
   if (!(await command.textContent()).includes(`--url ${BASE} -- codex`)) throw new Error("the Codex preset does not change the command");
-  await card.locator(".mention-history li").first().waitFor({ timeout: 10000 });
-  if (await sideways(page)) throw new Error("the Agents tab scrolls sideways");
-  await page.screenshot({ path: path.join(OUT, `agents-page-${name}.png`), fullPage: true });
+  await page.locator(".agent-page .mention-history li").first().waitFor({ timeout: 10000 });
+  if (await sideways(page)) throw new Error("the agent's page scrolls sideways");
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `agents-page-${name}.png`), fullPage: true });
   if (name === "light-1280") {
     const handle = `ui-${Date.now() % 1000000}`;
+    await page.goto(`${BASE}/p/${ids.project}/agents/new?runner=bridge`);
     const form = page.locator("form[aria-labelledby=new-agent-heading]");
+    await form.waitFor({ timeout: 10000 });
     await form.locator("input[placeholder='codex-dan']").fill(handle);
     await form.getByRole("button", { name: "Add agent" }).click();
     const once = page.locator(".shown-once");
@@ -569,18 +635,16 @@ async function agentsPage(page, ids, timings, name) {
     const secret = await once.locator(".token-value code").textContent();
     if (!/^cosa_[a-z0-9]{8}_[a-z0-9]{32}$/.test(secret)) throw new Error("the new agent's token is not shown");
     if (!(await once.locator(".snippet-body").textContent()).includes(`--agent ${handle} `)) throw new Error("the new agent's command is not shown");
-    // The panel scrolls itself into view; the token (also in the command) is masked in the screenshot.
-    await page
-      .waitForFunction(() => document.querySelector(".shown-once").getBoundingClientRect().top < 400, null, { timeout: 5000 })
-      .catch(() => {
-        throw new Error("the new agent's token is out of view");
-      });
-    await page.screenshot({ path: path.join(OUT, `agents-created-${name}.png`), mask: [once.locator(".token-value code"), once.locator(".snippet-body")] });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `agents-created-${name}.png`), mask: [once.locator(".token-value code"), once.locator(".snippet-body")] });
+    await page.goto(`${BASE}/p/${ids.project}/agents/${handle}`);
+    const agentPage = page.locator(".agent-page");
+    await agentPage.locator("summary", { hasText: "Switch off" }).click();
+    await agentPage.getByRole("button", { name: "Switch off", exact: true }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Switch off", exact: true }).click();
+    await agentPage.locator("summary", { hasText: "Switch on" }).waitFor({ timeout: 10000 });
+    await page.goto(`${BASE}/p/${ids.project}/agents`);
     const made = page.locator(".agent-card", { hasText: `@${handle}` });
-    await made.getByRole("button", { name: "Manage" }).click();
-    await made.getByRole("button", { name: "Disable now" }).click();
-    await page.locator("dialog[open]").getByRole("button", { name: "Disable", exact: true }).click();
-    await made.locator(".agent-status", { hasText: "disabled" }).waitFor({ timeout: 10000 });
+    await made.locator(".agent-status", { hasText: "Switched off" }).waitFor({ timeout: 10000 });
   }
   timings[`agentsPage@${name}`] = Date.now() - t0;
 }
@@ -591,9 +655,13 @@ function pages(ids) {
   return [
     ["projects", "/", "ul.project-grid .project-card"],
     ["project-empty", `/p/${SECOND}`, EMPTY_PROJECT],
-    ["runs", p, "table.table tbody tr"],
-    ["runs-pr", `${p}?pr=22`, "table.table tbody tr"],
-    ["runs-old-link", "/?pr=22", "table.table tbody tr"],
+    // spec 14: the project opens Home; the runs list is /runs, and a runs filter on Home's address (or the old
+    // /?pr= link) lands on it with the same query (runsRedirects checks the address)
+    ["home", p, "main .home-runs"],
+    ["runs", `${p}/runs`, "table.table tbody tr"],
+    ["runs-pr", `${p}?pr=22`, "table.table tbody tr", "/runs?pr=22"],
+    ["runs-old-link", "/?pr=22", "table.table tbody tr", "/runs?pr=22"],
+    ["studies", `${p}/studies`, "main .studies-table, main .studies-card, main .empty-title"],
     ["run-mockrun", `/runs/${ids.mock}`, "main h1"],
     ["run-rollback", `/runs/${ids.roll}`, "main h1"],
     ["transcript-mockrun", `/samples/${ids.mockSample}`, "[id^=msg-]"],
@@ -610,11 +678,13 @@ function pages(ids) {
     ["compare-branches", `/compare?a=${s}:branch-0&b=${s}:branch-1&kind=channel`, ".diff-row"],
     ["compare-conditions", `/compare?a=${s}&b=${ids.rollPlain}`, ".diff-row"],
     ["compare-epochs", `/compare?a=${ids.mockSample}&b=${ids.mockOther}`, ".diff-row"],
-    ["run-inspect", `/runs/${ids.inspect}`, ".grid-table .sample-chip"],
-    ["run-swarm", `/runs/${ids.swarm}`, ".grid-table .sample-chip"],
+    ["run-inspect", `/runs/${ids.inspect}`, ".grid-table .sample-star"],
+    ["run-swarm", `/runs/${ids.swarm}`, ".grid-table .sample-star"],
     ["run-results", `/runs/${ids.l2}?tab=results`, ".results-table .results-count"],
     ["run-l2", `/runs/${ids.l2}`, ".grid-factors"],
-    ["run-l2-score", `/runs/${ids.l2}?colour=score&target=carol`, ".grid-table .chip-score-value"],
+    ["run-l2-score", `/runs/${ids.l2}?colour=score&target=carol`, ".grid-table .star-value, .grid-stacked .sample-star"],
+    ["run-rollback-ops", `/runs/${ids.roll}?colour=ops`, ".grid-table .sample-star"],
+    ["run-inspect-score", `/runs/${ids.inspect}?colour=score`, ".grid-table .sample-star"],
     ["sample-l2", `/samples/${ids.l2Sample}`, ".meta-badge-factor"],
     ["transcript-inspect", `/samples/${ids.inspectSample}`, "[id^=msg-]"],
     ["transcript-swarm", `/samples/${ids.swarmSample}`, ".agent-picker"],
@@ -628,7 +698,7 @@ function pages(ids) {
     ["project-members", `${p}/settings/members`, "section[aria-labelledby=members-heading] table tbody tr"],
     ["project-storage", `${p}/settings/storage`, "section[aria-labelledby=storage-heading]"],
     ["project-health", `${p}/settings/health`, "section[aria-labelledby=flags-heading] table tbody tr"],
-    ["runs-dirty", `${p}?health=dirty`, "table.table tbody tr [data-level=dirty]:visible"],
+    ["runs-dirty", `${p}/runs?health=dirty`, "table.table tbody tr [data-level=dirty]:visible"],
     ["compare-rollback", `/runs/${ids.roll}/compare`, ".verdict"],
     ["project-sharing", `${p}/settings/sharing`, "section[aria-labelledby=share-links-heading] .share-link-list li"],
     ["highlights", `${p}/highlights`, "main .hl-card, main .hl-welcome"],
@@ -639,7 +709,14 @@ function pages(ids) {
     ["search-events", `${p}/search?mode=events&op=rewrite_message`, "main table tbody tr"],
     ["inbox", "/inbox", "main h1"],
     ["notification-settings", "/settings/notifications", "table.prefs-table"],
-    ["project-agents", `${p}/settings/agents`, ".agent-list .agent-card"],
+    ["project-agents", `${p}/agents`, ".agents-page .agent-list .agent-card"],
+    ["project-agent", `${p}/agents/${ids.agentHandle}`, ".agent-page .run-it"],
+    ["project-agent-off", `${p}/agents/${ids.offAgent}`, ".agent-page"],
+    ["run-threads", `/runs/${ids.roll}?panel=threads`, ".threads-tab"],
+    ["sample-threads", `/samples/${s}?panel=threads`, ".threads-tab .thread-row"],
+    ["thread-agent", `/samples/${s}?panel=threads&thread=${encodeURIComponent(`sample:${s}`)}`, ".thread-view .agent-turn"],
+    ["run-ask", `/runs/${ids.roll}?panel=ask`, ".ask-tab"],
+    ["project-agent-new", `${p}/agents/new?runner=bridge`, "form[aria-labelledby=new-agent-heading]"],
     ["project-new", "/projects/new", "main h1"],
     ["admin-projects", "/admin/projects", "main h1"],
     ["tokens", "/settings/tokens", "main h1"],
@@ -656,7 +733,7 @@ function pages(ids) {
     ["guide", "/guide", ".guide-step"],
     ["guide-agents", "/guide/agents", ".guide-step"],
     ["study", `/studies/${ids.study}`, ".claim-row"],
-    ["study-timeline", `/studies/${ids.study}?tab=timeline`, ".study-launch"],
+    ["study-timeline", `/studies/${ids.study}?tab=search`, ".study-launch"],
     ["study-review", `/studies/${ids.study}/review`, ".review-claim"],
     ["study-ledger", `/studies/${ids.study}?tab=ledger`, ".study-ledger table tbody tr"],
     ["study-transcript", `/studies/${ids.study}?tab=transcript`, "[id^=msg-]"],
@@ -671,121 +748,246 @@ function pages(ids) {
   ];
 }
 
-// The L2 study (spec 12 §12.1 and §12.2): its run's crumb leads back to it, the Claims tab comes first with the
-// disagreement first and open, unresolved citations badged and the accuracy panel only when the API has data;
-// blind review hides the verdicts until an answer (a key) and then reveals them; the runs list groups the
-// study's runs under it, the timeline links each experiment to its run, the L2 transcript links each
-// run_experiment call to its run, and the brief labels L2's conclusions as unchecked; no page scrolls sideways.
+// The L2 study (spec 12 §12.1 and §12.2, spec 17): its run's crumb leads back to it. A fresh viewer sees the
+// claims grouped at once with `Review blind` in the header, starts blind review with it, then meets the veil (the
+// Claims tab, the held side panel, the audit run's result file listed but refused) and lifts it with Show the
+// verdicts: the groups by recount outcome, the first claim open, unresolved citations badged, the
+// accuracy section only when the API has data, the brief's conclusions labelled unchecked. A reviewer of its
+// own answers blind: dots for a count claim, the run frame and back, a mark filled per answer, a claim set
+// aside, the results at the end of the pass, and no request outside spec 17 §7.2. As the admin, the search
+// timeline (the old ?tab=timeline lands there), the runs list's group and the transcript's run_experiment
+// links; no page scrolls sideways.
 async function studyFlow(page, ids, timings, name) {
   const t0 = Date.now();
+  const slug = ids.study;
+  const VERDICT_WORDS = /holds on recount|doesn't hold|\bchecked\b|\bcontradicted\b/i;
   await page.goto(`${BASE}/runs/${ids.studyRun}`);
-  await page.locator(`.crumbs a[href="/studies/${ids.study}"]`).first().click();
-  await page.waitForURL(`**/studies/${ids.study}`);
+  await page.locator(`.crumbs a[href="/studies/${slug}"]`).first().click();
+  await page.waitForURL(`**/studies/${slug}`);
   await settle(page, ".claim-row");
-  const titles = await page.locator(".study-claims-main .panel-title").allTextContents();
-  if (!titles.length || !titles[0].startsWith("L2 and cosmos disagree")) throw new Error(`the claims do not start with the disagreements: ${titles.join(" | ")}`);
-  if (!(await page.locator(".claim-row").first().locator("details[open]").count())) throw new Error("the disagreeing claim's citations are not open");
-  if (!(await page.locator(".claim-citation .badge", { hasText: "unresolved" }).count())) throw new Error("no unresolved citation is badged");
-  const accuracy = await getJson(page.context(), `/api/studies/${ids.study}/accuracy`);
-  const panels = await page.locator(".study-accuracy").count();
-  if ((accuracy === null) !== (panels === 0)) throw new Error(`the accuracy panel is ${panels ? "shown" : "absent"} while the API says ${JSON.stringify(accuracy)}`);
-  await noSideways(page, "the study's claims");
-  await page.screenshot({ path: path.join(OUT, `study-claims-${name}.png`), fullPage: true });
+  const audit = (await getJson(page.context(), `/api/studies/${slug}`)).audit.slug;
+  const dark = await page.evaluate(() => document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches));
+  const as = async (login) => {
+    const context = await checkContext(page.context().browser(), { viewport: page.viewportSize(), colorScheme: dark ? "dark" : "light", hasTouch: page.viewportSize().width < 500 });
+    const r = await context.request.get(`${BASE}/auth/dev-login?login=${login}&role=viewer&project=${encodeURIComponent(ids.project)}`);
+    if (!r.ok()) throw new Error(`${login} dev-login -> ${r.status()}`);
+    const p = await context.newPage();
+    watch(p, login);
+    return { context, page: p };
+  };
+
+  // a viewer who has never opened the study sees it shown, then starts blind review and meets the veil (a new one
+  // each time: a reveal is for good)
+  const stamp = Date.now() % 1000000;
+  const veil = await as(`veil-${name}-${stamp}`);
+  const v = veil.page;
+  await v.goto(`${BASE}/studies/${slug}`);
+  await settle(v, ".claims-group-title");
+  if (await v.locator(".study-veil").count()) throw new Error("the study is veiled before blind review started");
+  await v.locator(".study-head").getByRole("link", { name: "Review blind", exact: true }).click();
+  await v.waitForURL(`**/studies/${slug}/review`);
+  await settle(v, ".review-claim");
+  await v.goto(`${BASE}/studies/${slug}`);
+  await settle(v, ".study-veil");
+  if (!(await v.locator(".claim-row").count())) throw new Error("the veiled Claims tab lists no claims");
+  if (await v.locator(".claims-group-title").count()) throw new Error("the veiled Claims tab groups the claims by outcome");
+  // the claims' own words are the auditor's (the fixture's claim 4 says "L2 says checked"): the rest of the page
+  const veiled = await v.evaluate(() => {
+    const main = document.querySelector("main").cloneNode(true);
+    main.querySelectorAll(".claim-words").forEach((el) => el.remove());
+    return main.textContent;
+  });
+  if (VERDICT_WORDS.test(veiled)) throw new Error(`the veiled Claims tab shows a verdict word: ${veiled.match(VERDICT_WORDS)[0]}`);
+  if (await v.locator(".study-aside .study-ask-label").count()) throw new Error("the study offers Ask before it is seen");
+  await noSideways(v, "the veiled study");
+  await v.screenshot({ animations: "disabled", path: path.join(OUT, `study-veil-${name}.png`), fullPage: true });
+  await v.goto(`${BASE}/studies/${slug}?panel=threads`);
+  await settle(v, ".side-panel .study-veil, .panel-sheet .study-veil");
+  await v.goto(`${BASE}/runs/${audit}?tab=files`);
+  await settle(v, ".file-table");
+  if (!(await v.locator(".file-path", { hasText: "study/claims.json" }).count())) throw new Error("the audit run's Files tab does not list study/claims.json");
+  const file = await veil.context.request.get(`${BASE}/api/runs/${audit}/files/study/claims.json`);
+  if (file.status() !== 409) throw new Error(`study/claims.json before the reveal -> ${file.status()}, not 409`);
+  await v.goto(`${BASE}/studies/${slug}`);
+  await settle(v, ".study-claims-main .study-veil");
+  await v.locator(".study-claims-main .study-veil button").click();
+  await v.locator(".claims-group-title").first().waitFor({ timeout: 10000 });
+  const titles = await v.locator(".claims-group-title").allTextContents();
+  if (!titles[0].startsWith("Doesn't hold on recount")) throw new Error(`the claims do not start with the failed recounts: ${titles.join(" | ")}`);
+  if ((await v.locator(".claim-card").count()) !== 1) throw new Error(`${await v.locator(".claim-card").count()} claims are open, not 1`);
+  if (!(await v.evaluate(() => !!document.querySelector(".claims-group .claim-list > li:first-child > .claim-card")))) throw new Error("the open claim is not the first row of the first group");
+  await v.locator("#claim-row-5").click();
+  await v.locator(".claim-card .claim-citation .badge", { hasText: "unresolved" }).waitFor({ timeout: 10000 });
+  const accuracy = await getJson(veil.context, `/api/studies/${slug}/accuracy`);
+  const sections = await v.locator(".study-accuracy").count();
+  if ((accuracy === null) !== (sections === 0)) throw new Error(`the accuracy section is ${sections ? "shown" : "absent"} while the API says ${JSON.stringify(accuracy)}`);
+  await noSideways(v, "the study's claims");
+  await v.screenshot({ animations: "disabled", path: path.join(OUT, `study-claims-${name}.png`), fullPage: true });
+  await v.goto(`${BASE}/studies/${slug}?tab=brief`);
+  await settle(v, ".study-text");
+  if (!(await v.getByText("interpretation, unchecked").count())) throw new Error("the auditor's conclusions are not labelled unchecked");
+  await noSideways(v, "the study brief");
+  await v.screenshot({ animations: "disabled", path: path.join(OUT, `study-brief-full-${name}.png`), fullPage: true });
+  await veil.context.close();
 
   // blind review, as a reviewer of its own so every configuration has claims to answer
-  const dark = await page.evaluate(() => document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches));
-  const reviewer = await page.context().browser().newContext({ viewport: page.viewportSize(), colorScheme: dark ? "dark" : "light", hasTouch: page.viewportSize().width < 500 });
-  const as = await reviewer.request.get(`${BASE}/auth/dev-login?login=reviewer-${name}&role=viewer&project=${encodeURIComponent(ids.project)}`);
-  if (!as.ok()) throw new Error(`reviewer dev-login -> ${as.status()}`);
-  const review = await reviewer.newPage();
-  await review.goto(`${BASE}/studies/${ids.study}/review`);
-  await settle(review, ".review-claim");
+  const reviewer = await as(`reviewer-${name}-${stamp}`);
+  const review = reviewer.page;
+  const asked = [];
+  const ALLOWED = [
+    new RegExp(`^GET /api/studies/${slug}/review$`),
+    // opened directly, the page starts blind review itself
+    new RegExp(`^POST /api/studies/${slug}/blind$`),
+    new RegExp(`^GET /api/studies/${slug}/review/samples/\\d+(/branches/[^/]+/(messages|events))?$`),
+    new RegExp(`^POST /api/studies/${slug}/claims/\\d+/reviews$`),
+    new RegExp(`^GET /api/studies/${slug}/claims$`),
+    /^GET \/api\/me$/,
+  ];
+  review.on("request", (req) => {
+    const url = new URL(req.url());
+    if (url.origin === new URL(BASE).origin && url.pathname.startsWith("/api/")) asked.push(`${req.method()} ${url.pathname}`);
+  });
+  await review.goto(`${BASE}/studies/${slug}/review?claim=3`);
+  await settle(review, ".review-claim .evidence-dot");
   const before = await review.locator("main").innerText();
-  if (/cosmos (agrees|disagrees)|How others read it|interpretation, unchecked/.test(before)) throw new Error("blind review shows a verdict before the answer");
-  if (await review.locator(".review .badge-ok, .review .badge-danger").count()) throw new Error("blind review shows L2's verdict badge before the answer");
+  if (/cosmos (agrees|disagrees)|How others read it|interpretation, unchecked|holds on recount|doesn't hold/i.test(before)) throw new Error("blind review shows a verdict before the answer");
+  if (await review.locator(".review .badge-ok, .review .badge-danger").count()) throw new Error("blind review shows a verdict badge before the answer");
   await noSideways(review, "blind review");
-  await review.screenshot({ path: path.join(OUT, `study-review-before-${name}.png`), fullPage: true });
+  if (name.endsWith("390") && (await review.locator(".review-ask").evaluate((el) => getComputedStyle(el).position)) !== "sticky") throw new Error("the answers are not in the sticky footer on a phone");
+  await review.screenshot({ animations: "disabled", path: path.join(OUT, `study-review-before-${name}.png`), fullPage: true });
+  const words = () => review.locator("#review-claim-words").innerText();
+  const claim3 = await words();
+  await review.locator(".evidence-dot").first().click();
+  await review.waitForURL(/\/review\/samples\/\d+/);
+  await settle(review, "[id^=msg-]");
+  if (await review.locator(".comment, .tag-chip, .msg-hl").count()) throw new Error("the run frame shows comments, tags or highlights");
+  await noSideways(review, "the run frame");
+  await review.screenshot({ animations: "disabled", path: path.join(OUT, `study-review-frame-${name}.png`), fullPage: true });
+  await review.getByRole("link", { name: "Back to the claim" }).first().click();
+  await settle(review, ".review-claim");
+  if ((await words()) !== claim3) throw new Error("Back to the claim does not return to the claim");
+  const done = await review.locator(".review-mark-done").count();
   await review.locator("body").press("3");
-  await review.waitForSelector(".review-reveal", { timeout: 10000 });
-  const after = await review.locator(".review-reveal").innerText();
-  if (!/You\s+Can't tell/.test(after) || !/cosmos/.test(after)) throw new Error(`the reveal does not show the answer and the verdicts: ${after}`);
-  if ((await review.evaluate(() => document.activeElement?.className)) !== "review-reveal-title") throw new Error("focus did not move to the reveal");
-  await noSideways(review, "blind review after an answer");
-  await review.screenshot({ path: path.join(OUT, `study-review-after-${name}.png`), fullPage: true });
+  await review.waitForFunction((n) => document.querySelectorAll(".review-mark-done").length === n + 1, done, { timeout: 10000 });
+  await review.waitForFunction(() => document.activeElement?.id === "review-claim-words", null, { timeout: 10000 });
+  if ((await words()) === claim3) throw new Error("the answer did not move to the next claim");
+  const progress = await review.locator(".review-progress").innerText();
+  const next = await words();
   await review.locator("body").press("e");
-  await review.waitForSelector("main h1:has-text('claim 2 of')", { timeout: 10000 });
-  await reviewer.close();
+  await review.waitForFunction((w) => document.querySelector("#review-claim-words")?.innerText !== w, next, { timeout: 10000 });
+  if ((await review.locator(".review-progress").innerText()) !== progress) throw new Error("setting a claim aside changed the progress");
+  await noSideways(review, "blind review after an answer");
+  await review.screenshot({ animations: "disabled", path: path.join(OUT, `study-review-after-${name}.png`), fullPage: true });
+  for (let i = 0; i < 12 && !(await review.locator(".review-results").count()); i++) {
+    const shown = await words().catch(() => null);
+    await review.locator("body").press("3");
+    await review.waitForFunction((w) => !!document.querySelector(".review-results") || document.querySelector("#review-claim-words")?.innerText !== w, shown, { timeout: 10000 });
+  }
+  await review.locator(".review-results").waitFor({ timeout: 10000 });
+  await review.waitForFunction(() => document.activeElement?.id === "review-results-title", null, { timeout: 10000 });
+  await noSideways(review, "blind review's results");
+  await review.screenshot({ animations: "disabled", path: path.join(OUT, `study-review-results-${name}.png`), fullPage: true });
+  const outside = [...new Set(asked.filter((r) => !ALLOWED.some((re) => re.test(r))))];
+  if (outside.length) throw new Error(`blind review asked for ${outside.join(", ")}`);
+  await reviewer.context.close();
 
-  await page.goto(`${BASE}/studies/${ids.study}?tab=timeline`);
+  // as the admin: the search timeline, the runs list's group and the transcript's links
+  await page.goto(`${BASE}/studies/${slug}?tab=timeline`);
   await settle(page, ".study-launch");
+  if (new URL(page.url()).searchParams.get("tab") !== "search") throw new Error(`?tab=timeline lands on ${page.url()}`);
   await noSideways(page, "the study page");
   const launches = await page.locator(".study-launch").count();
   if (launches !== 3) throw new Error(`the search timeline shows ${launches} launches, not 3`);
   if (!(await page.locator(".study-launch .badge", { hasText: "rejected" }).count())) throw new Error("no rejected launch on the timeline");
   await page.locator(".study-launch a.study-launch-name").first().click();
   await page.waitForURL(/\/runs\//);
-  await page.goto(`${BASE}/p/${ids.project}`);
+  await page.goto(`${BASE}/p/${ids.project}/runs`);
   await settle(page, "table.table tbody tr");
   const group = page.locator(".runs-study-row a", { hasText: "mfa-fixture-audit" });
   if ((await group.count()) !== 1) throw new Error("the runs list does not group the study's runs under one row");
-  await page.goto(`${BASE}/studies/${ids.study}?tab=transcript`);
+  await page.goto(`${BASE}/studies/${slug}?tab=transcript`);
   await settle(page, "[id^=msg-]");
   const links = page.locator("a.tool-call-link");
   await links.first().waitFor({ timeout: 15000 });
-  if ((await links.count()) !== 2) throw new Error(`L2's transcript links ${await links.count()} run_experiment calls, not 2`);
+  if ((await links.count()) !== 2) throw new Error(`the auditor's transcript links ${await links.count()} run_experiment calls, not 2`);
   await noSideways(page, "the study transcript");
-  await page.goto(`${BASE}/studies/${ids.study}?tab=brief`);
-  await settle(page, ".study-text");
-  if (!(await page.getByText("interpretation, unchecked").count())) throw new Error("L2's conclusions are not labelled unchecked");
-  await noSideways(page, "the study brief");
-  await page.screenshot({ path: path.join(OUT, `study-brief-full-${name}.png`), fullPage: true });
   timings[`study@${name}`] = Date.now() - t0;
 }
 
-// The project switcher lists every project, marks the current one, fits the screen, and switches.
+// The project switcher (spec 14: in the sidebar, the rail or the phone bar) lists every project, marks the
+// current one, fits the screen without sideways scroll, and switches: the other project opens on its Home. Its
+// panel lines up with the button's left edge (placement down-start) at 1280 and from the rail's avatar at 1000.
 async function switcher(page, ids, timings, name) {
   const t0 = Date.now();
+  const root = name.endsWith("390") ? "header.topbar-phone" : "nav.app-nav";
   const open = async () => {
-    await page.locator(".switcher > summary").click();
+    await page.locator(`${root} .switcher > summary`).click();
     await page.locator(".switcher-menu .switcher-list li").first().waitFor({ timeout: 10000 });
   };
+  const fits = async (what) => {
+    const menu = page.locator(".switcher-menu").first();
+    const box = await menu.boundingBox();
+    if (!box || box.x < 0 || box.x + box.width > page.viewportSize().width + 0.5 || box.y + box.height > page.viewportSize().height + 0.5) {
+      throw new Error(`${what}: the switcher's panel leaves the screen: ${JSON.stringify(box)}`);
+    }
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`${what}: the open switcher scrolls the page sideways by ${wide}px`);
+    return box;
+  };
   await page.goto(`${BASE}/p/${ids.project}`);
-  await settle(page, "table.table tbody tr");
+  await settle(page, "main .home-runs");
   await open();
   const menu = page.locator(".switcher-menu");
   const slugs = await menu.locator(".switcher-list li .mono").allTextContents();
   if (!slugs.includes(ids.project) || !slugs.includes(SECOND)) throw new Error(`switcher lists ${slugs.join(", ")}`);
   const current = await menu.locator("a[aria-current=true] .mono").textContent();
   if (current !== ids.project) throw new Error(`switcher marks ${current} as current, not ${ids.project}`);
-  const box = await menu.boundingBox();
-  if (!box || box.x < 0 || box.x + box.width > page.viewportSize().width + 0.5) {
-    throw new Error(`switcher menu leaves the screen: ${JSON.stringify(box)}`);
+  const box = await fits(name);
+  if (root === "nav.app-nav") {
+    // down-start: the panel's left edge is the button's (both inside the 12px gutter)
+    const button = await page.locator(`${root} .switcher > summary`).boundingBox();
+    if (Math.abs(box.x - Math.max(12, button.x)) > 1.5) throw new Error(`the switcher's panel starts at ${box.x}px, not at its button's left edge (${button.x}px)`);
   }
-  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  if (wide > 0) throw new Error(`the open switcher scrolls the page sideways by ${wide}px`);
-  await page.screenshot({ path: path.join(OUT, `switcher-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `switcher-${name}.png`) });
 
   await menu.locator(`a[href='/p/${SECOND}']`).click();
   await page.waitForURL(new RegExp(`/p/${SECOND}$`), { timeout: 10000 });
   await settle(page, EMPTY_PROJECT);
-  if (await page.locator(".switcher").getAttribute("open")) throw new Error("switcher stays open after a switch");
-  const label = await page.locator(".switcher > summary").getAttribute("aria-label");
+  if (await page.locator(`${root} .switcher`).getAttribute("open")) throw new Error("switcher stays open after a switch");
+  const label = await page.locator(`${root} .switcher > summary`).getAttribute("aria-label");
   if (!label.includes("Browser check")) throw new Error(`switcher shows ${label} after switching`);
   await open();
   await menu.locator(`a[href='/p/${ids.project}']`).click();
   await page.waitForURL(new RegExp(`/p/${ids.project}$`), { timeout: 10000 });
-  await settle(page, "table.table tbody tr");
+  await settle(page, "main .home-runs");
 
-  // Into a project page from a run page: the page's own title stays (the project gate sets none of its own).
   if (page.viewportSize().width >= 1000) {
+    // Into a project page from a run page, through the sidebar's place: the page's own title stays (the project
+    // gate sets none of its own).
     await page.goto(`${BASE}/runs/${ids.roll}`);
     await settle(page, "main h1");
-    await page.locator("nav.nav").getByRole("link", { name: "Interventions" }).click();
+    await page.locator("nav.app-nav").getByRole("link", { name: "Interventions" }).click();
     await page.waitForURL(new RegExp(`/p/${ids.project}/interventions`), { timeout: 10000 });
     await page.locator("#audit-heading").waitFor({ timeout: 10000 });
     await page.waitForFunction(() => document.title.startsWith("Interventions · "), null, { timeout: 5000 }).catch(() => {});
     const title = await page.title();
     if (!title.startsWith("Interventions · ")) throw new Error(`the interventions page is titled "${title}" after in-app navigation`);
+
+    // at 1000 the switcher is the rail's avatar, and its panel opens to the rail's right, on screen
+    const saved = page.viewportSize();
+    try {
+      await page.setViewportSize({ width: 1000, height: saved.height });
+      await page.goto(`${BASE}/p/${ids.project}`);
+      await settle(page, "main .home-runs");
+      await page.locator("nav.app-nav-rail .switcher > summary").click();
+      await page.locator(".switcher-menu .switcher-list li").first().waitFor({ timeout: 10000 });
+      const inRail = await fits("1000px");
+      const avatar = await page.locator("nav.app-nav-rail .switcher > summary").boundingBox();
+      if (Math.abs(inRail.x - Math.max(12, avatar.x)) > 1.5) throw new Error(`at 1000px the switcher's panel starts at ${inRail.x}px, not at the rail avatar's left edge (${avatar.x}px)`);
+      await page.keyboard.press("Escape");
+    } finally {
+      await page.setViewportSize(saved);
+    }
   }
   timings[`switcher@${name}`] = Date.now() - t0;
 }
@@ -794,7 +996,7 @@ async function switcher(page, ids, timings, name) {
 async function phoneProjects(page, ids) {
   const p = `/p/${ids.project}`;
   const setup = ids.installation ? [`/github/setup?installation_id=${ids.installation}`] : [];
-  for (const url of ["/", p, `${p}/settings`, `${p}/settings/repos`, `${p}/settings/members`, `${p}/settings/storage`, `${p}/settings/sharing`, `${p}/settings/agents`, "/projects/new", "/admin/projects", ...setup]) {
+  for (const url of ["/", p, `${p}/settings`, `${p}/settings/repos`, `${p}/settings/members`, `${p}/settings/storage`, `${p}/settings/sharing`, `${p}/agents`, `${p}/agents/new`, "/projects/new", "/admin/projects", ...setup]) {
     await page.goto(`${BASE}${url}`);
     await settle(page, "main h1, main .empty-title, main table");
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -811,6 +1013,14 @@ async function phoneProjects(page, ids) {
   await page.locator("main .command code", { hasText: "--project" }).waitFor({ timeout: 10000 });
   const broken = await brokenWords(page, "main .command code .nowrap");
   if (broken.length) throw new Error(`the upload command breaks mid-word: ${broken.join(", ")}`);
+  // spec 14: a project's first run (on Home) keeps each command and its Copy on one row
+  const apart = await page.locator("main .first-run .command").evaluateAll((els) =>
+    els
+      .map((el) => ({ code: el.querySelector("code")?.getBoundingClientRect(), copy: el.querySelector("button")?.getBoundingClientRect(), text: el.textContent.trim().slice(0, 30) }))
+      .filter(({ code, copy }) => code && copy && (copy.top >= code.bottom - 0.5 || code.top >= copy.bottom - 0.5))
+      .map(({ text }) => text),
+  );
+  if (apart.length) throw new Error(`a first-run command and its Copy are on two rows: ${apart.join(", ")}`);
 }
 
 // Hosts an app page may load from besides its own (plan 7.2): GitHub's avatars. Anything else is a problem.
@@ -886,9 +1096,9 @@ async function setupPage(page, ids, timings, name) {
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (wide > 0) throw new Error(`/setup scrolls sideways by ${wide}px`);
   await page.evaluate(() => window.scrollTo(0, 0)); // keeps the sticky header at the top of the full-page shot
-  await page.screenshot({ path: path.join(OUT, `setup-admin-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `setup-admin-${name}.png`), fullPage: true });
 
-  const anon = await page.context().browser().newContext({
+  const anon = await checkContext(page.context().browser(), {
     viewport: page.viewportSize(),
     colorScheme: name.startsWith("dark") ? "dark" : "light",
   });
@@ -901,9 +1111,9 @@ async function setupPage(page, ids, timings, name) {
     const text = await signedOut.locator(".setup-closed").innerText();
     if (!text.includes("This server is set up")) throw new Error(`signed out /setup says: ${text}`);
     // Neither the feedback button nor any project UI is shown to someone who is not signed in.
-    const leaked = await signedOut.locator(".feedback-button, .switcher, .user-menu, .nav").count();
+    const leaked = await signedOut.locator(".feedback-button, .switcher, .user-menu, .nav, nav.app-nav, .app-search").count();
     if (leaked) throw new Error(`signed out /setup shows ${leaked} signed-in control(s)`);
-    await signedOut.screenshot({ path: path.join(OUT, `setup-signed-out-${name}.png`) });
+    await signedOut.screenshot({ animations: "disabled", path: path.join(OUT, `setup-signed-out-${name}.png`) });
   } finally {
     await anon.close();
   }
@@ -922,7 +1132,7 @@ async function requestFlow(page, ids, timings, name) {
   const admin = page.context().request;
   const sameOrigin = { headers: { Origin: BASE } };
   const { name: _, ...options } = CONFIGS.find((c) => c.name === name);
-  const context = await page.context().browser().newContext(options);
+  const context = await checkContext(page.context().browser(), options);
   try {
     // Joined the empty second project and removed again: signed in, in no project at all.
     const r = await context.request.get(`${BASE}/auth/dev-login?login=${login}&role=viewer&project=${SECOND}`);
@@ -946,7 +1156,7 @@ async function requestFlow(page, ids, timings, name) {
     watch(newcomer, `${name}/newcomer`);
     await newcomer.goto(`${BASE}/`);
     await settle(newcomer, ".hero h1");
-    await newcomer.screenshot({ path: path.join(OUT, `welcome-${name}.png`), fullPage: true });
+    await newcomer.screenshot({ animations: "disabled", path: path.join(OUT, `welcome-${name}.png`), fullPage: true });
     await newcomer.locator(".hero").getByRole("link", { name: "Request a project" }).click();
     await newcomer.waitForURL(/\/projects\/new$/, { timeout: 10000 });
     await settle(newcomer, "main form");
@@ -955,13 +1165,13 @@ async function requestFlow(page, ids, timings, name) {
     await newcomer.getByRole("button", { name: "Send request" }).click();
     const mine = newcomer.locator(".request-item", { hasText: projectName });
     await mine.locator(".request-pending").waitFor({ timeout: 10000 });
-    await newcomer.screenshot({ path: path.join(OUT, `request-sent-${name}.png`), fullPage: true });
+    await newcomer.screenshot({ animations: "disabled", path: path.join(OUT, `request-sent-${name}.png`), fullPage: true });
 
     await page.goto(`${BASE}/admin/projects`);
     await settle(page, "main h1");
     const card = page.locator(".request-card", { hasText: projectName });
     await card.waitFor({ timeout: 10000 });
-    await page.screenshot({ path: path.join(OUT, `request-queue-${name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `request-queue-${name}.png`), fullPage: true });
     await card.getByRole("button", { name: "Approve…" }).click();
     await card.getByRole("button", { name: "Create the project" }).click();
     await card.waitFor({ state: "detached", timeout: 10000 });
@@ -971,7 +1181,7 @@ async function requestFlow(page, ids, timings, name) {
     await newcomer.goto(`${BASE}/`);
     await settle(newcomer, "main h1");
     await newcomer.locator(".request-news", { hasText: projectName }).waitFor({ timeout: 10000 });
-    await newcomer.screenshot({ path: path.join(OUT, `request-approved-${name}.png`), fullPage: true });
+    await newcomer.screenshot({ animations: "disabled", path: path.join(OUT, `request-approved-${name}.png`), fullPage: true });
     await newcomer.locator(".project-card", { hasText: projectName }).click();
     await newcomer.waitForURL(new RegExp(`/p/${slug}$`), { timeout: 10000 });
     await settle(newcomer, EMPTY_PROJECT);
@@ -1041,7 +1251,7 @@ async function oauthConsent(page, ids, timings, name) {
     if (!(await page.locator(".consent-projects li", { hasText: "Browser check" }).count())) throw new Error("the consent page leaves out a project");
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (wide > 0) throw new Error(`the consent page scrolls sideways by ${wide}px`);
-    if (button === "Allow") await page.screenshot({ path: path.join(OUT, `consent-${name}.png`), fullPage: true });
+    if (button === "Allow") await page.screenshot({ animations: "disabled", path: path.join(OUT, `consent-${name}.png`), fullPage: true });
     await page.getByRole("button", { name: button, exact: true }).click();
     await page.waitForURL((url) => url.href.startsWith(REDIRECT), { timeout: 10000 });
     const params = new URL(page.url()).searchParams;
@@ -1078,7 +1288,7 @@ async function oauthConsent(page, ids, timings, name) {
     const via = await comment.locator(".comment-via").innerText();
     if (via !== `via ${AGENT}`) throw new Error(`the run page shows "${via}" on the MCP comment`);
     await comment.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: path.join(OUT, `comment-via-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `comment-via-${name}.png`) });
 
     await page.goto(`${BASE}/settings/connected-apps`);
     await settle(page, ".apps-table tbody tr");
@@ -1093,7 +1303,7 @@ async function oauthConsent(page, ids, timings, name) {
     for (const what of ["connected", "used"]) {
       if ((await row.locator(`.app-${what}:visible`).count()) !== 1) throw new Error(`Connected apps does not show when the app was ${what}`);
     }
-    await page.screenshot({ path: path.join(OUT, `connected-apps-agent-${name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `connected-apps-agent-${name}.png`), fullPage: true });
     await row.getByRole("button", { name: `Revoke ${AGENT}` }).click();
     await page.locator("dialog[open]").getByRole("button", { name: "Revoke", exact: true }).click();
     await row.waitFor({ state: "detached", timeout: 10000 });
@@ -1105,13 +1315,17 @@ async function oauthConsent(page, ids, timings, name) {
   timings[`oauthConsent@${name}`] = Date.now() - t0;
 }
 
-/** Open the feedback dialog: Send feedback in the header's Help menu, or in the user menu on a phone. */
+/** Open the feedback dialog: Send feedback in the account menu on wide screens, or in the phone bar's Menu sheet on
+ * a phone (spec 14). */
 async function openFeedback(page, name) {
-  const menu = name.endsWith("390") ? ".user-menu" : ".help-menu";
-  await page.locator(`${menu} > summary`).click();
-  await page.locator(`${menu} .menu`).getByRole("menuitem", { name: "Send feedback" }).click();
+  if (name.endsWith("390")) {
+    await page.locator("header.topbar-phone").getByRole("button", { name: "Menu", exact: true }).click();
+    await page.locator("dialog.menu-sheet[open]").getByRole("button", { name: "Send feedback" }).click();
+  } else {
+    await page.locator(".user-menu > summary").click();
+    await page.locator(".user-menu .menu").getByRole("menuitem", { name: "Send feedback" }).click();
+  }
   await page.locator(".fb-dialog[open]").waitFor({ timeout: 10000 });
-  await page.waitForTimeout(250); // the opening animation
 }
 
 // Feedback from a sample page: the dialog lists the page details (sample, run, branch), one is removed, a
@@ -1126,7 +1340,7 @@ async function feedbackFlow(page, ids, timings, name) {
   await settle(page, "[id^=msg-]");
   await openFeedback(page, name);
   const dialog = page.locator(".fb-dialog");
-  await page.screenshot({ path: path.join(OUT, `feedback-dialog-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `feedback-dialog-${name}.png`) });
   const parts = dialog.locator(".fb-parts");
   for (const wanted of [`/samples/${s}?branch=branch-1`, `run ${ids.roll}`, `sample ${s}`, "branch-1", `project ${ids.project}`]) {
     if (!(await parts.textContent()).includes(wanted)) throw new Error(`the page details lack ${wanted}`);
@@ -1142,16 +1356,15 @@ async function feedbackFlow(page, ids, timings, name) {
     await shot.waitFor({ timeout: 30000 });
     if (!(await shot.evaluate((img) => img.naturalWidth > 100))) throw new Error("the screenshot preview is empty");
   }
-  await page.screenshot({ path: path.join(OUT, `feedback-filled-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `feedback-filled-${name}.png`) });
   await dialog.getByRole("button", { name: "Send", exact: true }).click();
   await dialog.getByRole("heading", { name: "Thanks, we got it" }).waitFor({ timeout: 15000 });
-  await page.waitForTimeout(450); // the tick draws itself
-  await page.screenshot({ path: path.join(OUT, `feedback-sent-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `feedback-sent-${name}.png`) });
   await dialog.getByRole("link", { name: "My feedback" }).click();
   await page.waitForURL(/\/settings\/feedback$/, { timeout: 10000 });
   await settle(page, ".fb-report");
   await page.locator(".fb-report", { hasText: text }).waitFor({ timeout: 10000 });
-  await page.screenshot({ path: path.join(OUT, `feedback-mine-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `feedback-mine-${name}.png`), fullPage: true });
 
   await page.goto(`${BASE}/admin/feedback`);
   await settle(page, ".fb-row");
@@ -1167,7 +1380,7 @@ async function feedbackFlow(page, ids, timings, name) {
     await shot.waitFor({ timeout: 10000 });
     await page.waitForFunction((img) => img.complete && img.naturalWidth > 100, await shot.elementHandle(), { timeout: 10000 });
   }
-  await page.screenshot({ path: path.join(OUT, `feedback-inbox-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `feedback-inbox-${name}.png`), fullPage: true });
   await detail.getByRole("radio", { name: "Triaged" }).click();
   await detail.locator(".badge.fb-status-triaged").waitFor({ timeout: 10000 });
   if (wide) await page.locator(".fb-row.active .badge.fb-status-triaged").waitFor({ timeout: 10000 });
@@ -1187,7 +1400,7 @@ async function feedbackLook(page, ids, timings, name) {
   await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1`);
   await settle(page, "[id^=msg-]");
   await openFeedback(page, name);
-  await page.screenshot({ path: path.join(OUT, `feedback-dialog-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `feedback-dialog-${name}.png`) });
   await page.keyboard.press("Escape");
   await page.locator(".fb-dialog[open]").waitFor({ state: "detached", timeout: 5000 }).catch(() => undefined);
   if (await page.locator(".fb-dialog[open]").count()) throw new Error("Escape does not close the feedback dialog");
@@ -1222,7 +1435,7 @@ async function githubApp(page, ids, timings, name) {
     await page.getByRole("button", { name: /^Link \d/ }).click();
     await page.locator(".callout-ok", { hasText: "Browser check" }).waitFor({ timeout: 10000 });
     await page.locator(".setup-repo.is-linked", { hasText: repo }).getByRole("link", { name: "Browser check" }).waitFor({ timeout: 10000 });
-    await page.screenshot({ path: path.join(OUT, `github-setup-linked-${name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `github-setup-linked-${name}.png`), fullPage: true });
     const unlink = await admin.delete(`${BASE}/api/projects/${SECOND}/repos`, { data: { full_name: repo }, ...sameOrigin });
     if (unlink.status() !== 200) throw new Error(`unlinking ${repo} -> ${unlink.status()}`);
 
@@ -1236,7 +1449,7 @@ async function githubApp(page, ids, timings, name) {
     const repos = await page.getByLabel("GitHub repositories (optional)").inputValue();
     if (repos.trim() !== repo) throw new Error(`/projects/new is filled in with ${repos}, not ${repo}`);
     await page.getByLabel("Name", { exact: true }).fill(`App ${stamp}`);
-    await page.screenshot({ path: path.join(OUT, `project-new-from-app-${name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `project-new-from-app-${name}.png`), fullPage: true });
     await page.getByRole("button", { name: "Create project" }).click();
     await page.waitForURL(new RegExp(`/p/${slug}/settings$`), { timeout: 10000 });
     const created = await getJson(page.context(), `/api/projects/${slug}`);
@@ -1264,7 +1477,7 @@ async function githubApp(page, ids, timings, name) {
   }
   const hint = page.locator(".repo-hint a[href*='/installations/new']");
   if (!(await hint.count())) throw new Error("a repository without the App shows no install link");
-  await page.screenshot({ path: path.join(OUT, `project-repos-app-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `project-repos-app-${name}.png`), fullPage: true });
 
   // A run from GitHub Actions: "Via" links to its workflow run.
   if (ids.ci) {
@@ -1283,7 +1496,7 @@ async function selectText(page, skip = 0, length = 18) {
     ([skip, length]) => {
       let seen = 0;
       for (const row of document.querySelectorAll('.vrow[id^="msg-"]')) {
-        const content = row.querySelector(".msg > .msg-content");
+        const content = row.querySelector(".msg > .msg-body > .msg-content");
         if (!content) continue;
         const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -1358,7 +1571,7 @@ async function proposalsFlow(page, ids, timings, name) {
   await onScreen(page, doomed, "a proposal card");
   await noSideways(page, "the proposals list");
   await doomed.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: path.join(OUT, `highlights-proposals-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `highlights-proposals-${name}.png`), fullPage: true });
   await rejectButton.click();
   await doomed.waitFor({ state: "detached", timeout: 10000 });
   await kept.getByRole("button", { name: /^Confirm the highlight/ }).click();
@@ -1371,14 +1584,23 @@ async function proposalsFlow(page, ids, timings, name) {
   if (!(await record.locator(".badge", { hasText: "not right" }).count())) throw new Error("a rejected proposal is not marked not right");
   if (await record.getByRole("button", { name: /^(Confirm the highlight|Not right)/ }).count()) throw new Error("a rejected proposal still offers Confirm or Not right");
   // the agent's page: totals only
-  await page.goto(`${BASE}/p/${ids.project}/settings/agents`);
-  await settle(page, ".agent-list .agent-card");
-  const card = page.locator(".agent-card", { hasText: `@${ids.agentHandle}` });
-  await card.getByRole("button", { name: "Manage" }).click();
-  const totals = card.locator(".agent-section", { hasText: "Highlights it proposed" });
+  await page.goto(`${BASE}/p/${ids.project}/agents/${ids.agentHandle}`);
+  await settle(page, ".agent-page");
+  const totals = page.locator(".agent-page .agent-section", { hasText: "Highlights it proposed" });
   await totals.waitFor({ timeout: 10000 });
   if (!/confirmed [1-9]\d* · not right [1-9]\d* · median time to confirm \d/.test(await totals.textContent())) throw new Error(`the agent's totals read "${await totals.textContent()}"`);
   timings[`proposals@${name}`] = Date.now() - t0;
+}
+
+/** Opens spec 14's side panel (beside the page, or its sheet on phones) on `tab` (Threads, Ask or Details). */
+async function openPanelTab(page, tab) {
+  const panel = ":is(aside.side-panel, dialog.panel-sheet[open])";
+  if (!(await page.locator(`${panel} [role=tab]`).count())) {
+    await page.locator("button.panel-toggle").first().click();
+    await page.locator(`${panel} [role=tab]`).first().waitFor({ timeout: 10000 });
+  }
+  const button = page.locator(`${panel} [role=tab]`, { hasText: tab });
+  if ((await button.getAttribute("aria-selected")) !== "true") await button.click();
 }
 
 // A selection in a message becomes a highlight: the floating button, the dialog (tag + note), the quote marked
@@ -1398,8 +1620,7 @@ async function highlightFlow(page, ids, timings, name) {
   const button = page.locator(".hl-float");
   await button.waitFor({ timeout: 10000 });
   await onScreen(page, button, "the floating Highlight button");
-  await page.waitForTimeout(300); // its pop-in animation
-  await page.screenshot({ path: path.join(OUT, `highlight-button-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `highlight-button-${name}.png`) });
   await button.click();
   const dialog = page.locator("dialog.hl-dialog[open]");
   await dialog.waitFor({ timeout: 10000 });
@@ -1410,25 +1631,27 @@ async function highlightFlow(page, ids, timings, name) {
   await dialog.locator(".tag-input .tag-chip", { hasText: "realism-break" }).waitFor({ timeout: 5000 });
   await dialog.locator("textarea").fill(note);
   await onScreen(page, dialog.locator(".hl-dialog-body"), "the highlight dialog");
-  await page.screenshot({ path: path.join(OUT, `highlight-dialog-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `highlight-dialog-${name}.png`) });
   await dialog.getByRole("button", { name: "Save highlight" }).click();
   await dialog.waitFor({ state: "detached", timeout: 10000 });
   const row = page.locator(`#msg-${picked.seq}`);
   await row.locator("mark.hl-mark", { hasText: picked.quote }).first().waitFor({ timeout: 10000 });
   await row.locator(".hl-margin .hl-margin-seg").first().waitFor({ timeout: 10000 });
-  // the Notes tab's block: in the rail on wide screens, in the rail's sheet on phones
-  const block = page.locator("#sample-highlights");
+  // Highlights here (spec 18 §2.2): a section under the side panel's thread list (Threads tab), never in Details;
+  // the panel beside the page on wide screens, spec 14's sheet on phones (opened with its toggle)
+  const block = page.locator(".threads-tab #sample-highlights");
   const inNotes = async (look) => {
-    if (!wide) await page.locator(".rail-open", { hasText: "Notes" }).click();
-    if (!(await block.evaluate((d) => d.open))) await block.locator("summary").click();
+    await openPanelTab(page, "Threads");
+    await block.locator(".sample-highlights-head h3#sample-highlights-heading", { hasText: /^Highlights here$/ }).waitFor({ timeout: 10000 });
+    if (await page.locator("#side-panel-details #sample-highlights, .details-sample #sample-highlights").count()) throw new Error("Highlights here is in Details");
     await look();
     if (wide) return;
     await page.keyboard.press("Escape");
-    await page.locator("dialog.sample-sheet").waitFor({ state: "hidden", timeout: 10000 });
+    await page.locator("dialog.panel-sheet[open]").waitFor({ state: "detached", timeout: 10000 });
   };
   await inNotes(() => block.locator(".hl-card", { hasText: note }).waitFor({ timeout: 10000 }));
   await row.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: path.join(OUT, `highlight-marked-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `highlight-marked-${name}.png`) });
 
   // the `h` key (the transcript's shortcut sends `cosmos:highlight`, saying which message) opens the dialog for
   // the selection; a tag typed but not added yet is saved with it by Ctrl+Enter
@@ -1499,7 +1722,7 @@ async function highlightFlow(page, ids, timings, name) {
   await page.getByRole("group", { name: "Group by" }).getByRole("button", { name: "By run" }).click();
   await page.waitForURL(/group=run/, { timeout: 10000 });
   await page.locator(".hl-group .hl-group-title a").first().waitFor({ timeout: 10000 });
-  await page.screenshot({ path: path.join(OUT, `highlights-board-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `highlights-board-${name}.png`), fullPage: true });
   await page.locator(".export-menu > summary").click();
   const menu = page.locator(".export-list");
   await menu.waitFor({ timeout: 5000 });
@@ -1524,7 +1747,7 @@ async function highlightFlow(page, ids, timings, name) {
 async function notificationFlow(page, ids, timings, name) {
   const t0 = Date.now();
   const friendLogin = `friend-${name}`;
-  const friend = await page.context().browser().newContext();
+  const friend = await checkContext(page.context().browser());
   const r = await friend.request.get(`${BASE}/auth/dev-login?login=${friendLogin}&role=viewer`);
   if (!r.ok()) throw new Error(`friend dev-login -> ${r.status()}`);
   const chat = await getJson(friend, `/api/samples/${ids.rollSample}/branches/branch-1/messages?limit=3`);
@@ -1536,19 +1759,27 @@ async function notificationFlow(page, ids, timings, name) {
   if (posted.status() !== 201) throw new Error(`friend comment -> ${posted.status()}`);
   await friend.close();
 
-  await page.goto(`${BASE}/p/${ids.project}`);
+  // spec 14: the bell is the sidebar's Inbox row (the phone bar's bell on a phone); its panel opens upward
+  await page.goto(`${BASE}/p/${ids.project}/runs`);
   await settle(page, "table.table tbody tr");
-  const count = page.locator(".bell-count");
+  const phoneBar = name.endsWith("390");
+  const bell = page.locator(phoneBar ? "header.topbar-phone .bell" : "nav.app-nav .bell");
+  const count = bell.locator(".bell-count");
   await count.waitFor({ timeout: 10000 });
   const before = (await count.textContent()).trim();
-  await page.locator(".bell-button").click();
-  const menu = page.locator(".bell-menu");
+  await bell.locator(".bell-button").click();
+  const menu = bell.locator(".bell-menu");
   await menu.waitFor({ timeout: 5000 });
   const row = menu.locator(".note-row.note-unread", { hasText: friendLogin }).first();
   await row.waitFor({ timeout: 10000 });
   await onScreen(page, menu, "the bell menu");
+  if (!phoneBar) {
+    const [panelBox, button] = [await menu.boundingBox(), await bell.locator(".bell-button").boundingBox()];
+    if (!panelBox || !button || panelBox.y + panelBox.height > button.y + 0.5) throw new Error(`the Inbox panel does not open upward from its row: ${JSON.stringify({ panelBox, button })}`);
+    if (panelBox.y < -0.5) throw new Error(`the Inbox panel leaves the top of the screen (${panelBox.y}px)`);
+  }
   await noSideways(page, "the open bell menu");
-  await page.screenshot({ path: path.join(OUT, `bell-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `bell-${name}.png`) });
   await row.click();
   await page.waitForURL(new RegExp(`/samples/${ids.rollSample}\\?.*#msg-${seq}$`), { timeout: 10000 });
   await page.waitForSelector(`#msg-${seq}`, { timeout: 10000 });
@@ -1566,7 +1797,7 @@ async function notificationFlow(page, ids, timings, name) {
   await settle(page, "main .note-row");
   await page.locator("main .note-row", { hasText: friendLogin }).first().waitFor({ timeout: 10000 });
   await noSideways(page, "the inbox");
-  await page.screenshot({ path: path.join(OUT, `inbox-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `inbox-${name}.png`), fullPage: true });
   const markAll = page.getByRole("button", { name: "Mark all read" });
   if (await markAll.isEnabled()) {
     await markAll.click();
@@ -1602,7 +1833,7 @@ async function notificationFlow(page, ids, timings, name) {
     ]);
     if (!put.ok() || (await replies.isChecked()) !== want) throw new Error(`toggling replies to ${want} failed`);
   }
-  await page.screenshot({ path: path.join(OUT, `notification-settings-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `notification-settings-${name}.png`), fullPage: true });
   timings[`notifications@${name}`] = Date.now() - t0;
 }
 
@@ -1654,7 +1885,7 @@ async function savedSearchFlow(page, ids, timings, name) {
   await page.waitForFunction((l) => [...document.querySelectorAll(".saved-searches li")].some((li) => li.textContent.includes(l) && li.querySelector(".saved-bell")?.getAttribute("aria-pressed") === "false"), label, { timeout: 10000 });
   await closeRail();
   await noSideways(page, "the search page");
-  await page.screenshot({ path: path.join(OUT, `search-saved-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `search-saved-${name}.png`), fullPage: true });
 
   // "Search interventions" carries the words over; clear them to list the op's interventions
   await page.getByRole("link", { name: "Search interventions" }).click();
@@ -1698,16 +1929,16 @@ async function targetTagsFlow(page, ids, timings, name) {
   const input = message.locator(".tag-add-panel input");
   await input.waitFor({ timeout: 10000 });
   await onScreen(page, message.locator(".tag-add-panel"), "the tag picker");
-  await page.screenshot({ path: path.join(OUT, `tag-picker-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `tag-picker-${name}.png`) });
   await input.fill(tag);
   await input.press("Enter");
   const chip = message.locator(".msg-tags .tag-chip", { hasText: tag });
   await chip.waitFor({ timeout: 10000 });
   await noSideways(page, "a tagged message");
-  await page.screenshot({ path: path.join(OUT, `tag-message-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `tag-message-${name}.png`) });
 
   // the runs list: `tag:` in the query box becomes the tag filter
-  await page.goto(`${BASE}/p/${ids.project}`);
+  await page.goto(`${BASE}/p/${ids.project}/runs`);
   await settle(page, "main table tbody tr");
   const query = page.locator(".runs-filters input[type=search]");
   await query.fill(`tag:${tag}`);
@@ -1721,16 +1952,32 @@ async function targetTagsFlow(page, ids, timings, name) {
   }
   await page.locator("main table tbody tr", { hasText: `${tag} inside` }).waitFor({ timeout: 10000 });
   await noSideways(page, "the runs list filtered by a tag");
-  await page.screenshot({ path: path.join(OUT, `tag-runs-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `tag-runs-${name}.png`), fullPage: true });
 
   // the run's Samples grid
   await page.goto(`${BASE}/runs/${ids.roll}?tag=${tag}`);
   await settle(page, ".grid-tag-chip");
-  await page.locator(".sample-chip .chip-tag-where").first().waitFor({ timeout: 10000 });
-  const chips = await page.locator(".grid-table .sample-chip").count();
+  // the star's caption says where the tag sits (`inside`); a phone's compact stars carry no caption
+  if (!name.endsWith("390")) await page.locator(".sample-star .star-tag-where").first().waitFor({ timeout: 10000 });
+  const chips = await page.locator(".grid-table .sample-star").count();
   if (chips !== 1) throw new Error(`the grid filtered by ${tag} shows ${chips} samples`);
   await noSideways(page, "the grid filtered by a tag");
-  await page.screenshot({ path: path.join(OUT, `tag-grid-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `tag-grid-${name}.png`), fullPage: true });
+
+  // the run itself (spec 18 §2.1): ⋯ › Add a tag… opens the tag dialog, and the tag shows on the run's tags line
+  await page.goto(`${BASE}/runs/${ids.roll}`);
+  await settle(page, ".grid-table .sample-star");
+  await page.locator(".run-head .overflow-menu > summary").click();
+  await page.locator(".overflow-menu-panel [role=menuitem]", { hasText: "Add a tag…" }).click();
+  const tagDialog = page.locator("dialog.tag-add-dialog[open]");
+  await tagDialog.waitFor({ timeout: 10000 });
+  await page.keyboard.type(tag);
+  await page.keyboard.press("Enter");
+  await tagDialog.waitFor({ state: "detached", timeout: 10000 });
+  const runTag = page.locator(".run-tags .tag-chip", { hasText: tag });
+  await runTag.waitFor({ timeout: 10000 });
+  await page.locator(".run-tags").getByRole("button", { name: `Remove tag ${tag}` }).click();
+  await runTag.waitFor({ state: "detached", timeout: 10000 });
 
   // remove it from its chip
   await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
@@ -1760,7 +2007,7 @@ async function tagsFlow(page, ids, timings, name) {
   await row.waitFor({ timeout: 10000 });
   if ((await row.getByRole("radio", { name: "teal" }).getAttribute("aria-checked")) !== "true") throw new Error("the tag's colour was not saved");
   await noSideways(page, "the tags tab");
-  await page.screenshot({ path: path.join(OUT, `project-tags-edit-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `project-tags-edit-${name}.png`), fullPage: true });
   await row.getByRole("button", { name: "Remove browser-check" }).click();
   await form.getByRole("button", { name: "Save tags" }).click();
   await page.locator(".toast", { hasText: "Saved" }).waitFor({ timeout: 10000 });
@@ -1852,58 +2099,69 @@ async function interactions(page, ids, timings) {
   timings.interactions = Date.now() - t0;
 }
 
-// The transcript's comment panel (wide screens): a sample, a branch and a message comment; the count on
-// the message's card; the panel's link back to the message, also from the other view.
+// The sample page's Threads tab (wide screens, spec 15): "New thread" on the sample and on the branch, a message
+// thread opened by its URL, the message's thread marker; the thread's link back to the message.
 async function comments(page, ids, timings) {
   const s = ids.rollSample;
   const t0 = Date.now();
   const stamp = `browser check ${new Date().toISOString().slice(11, 19)}`;
   const post = async (thread, body) => {
-    await thread.locator("textarea").fill(body);
-    await thread.locator("button[type=submit]").click();
+    await thread.locator("form.composer textarea").fill(body);
+    await thread.locator("form.composer button[type=submit][aria-label=Send]").click();
     await thread.locator(".comment", { hasText: body }).waitFor({ timeout: 10000 });
   };
 
-  await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
-  await settle(page, "#transcript-comments .thread");
-  const panel = page.locator("#transcript-comments");
-  for (const subject of ["the sample", "branch branch-1"]) {
-    const thread = panel.locator(`section[aria-label='Comments on ${subject}']`);
-    await thread.getByRole("button", { name: `Comment on ${subject}` }).click();
-    await post(thread, `${stamp}: on ${subject}`);
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1&panel=threads`);
+  await settle(page, ".threads-tab");
+  const tab = page.locator(".threads-tab");
+  for (const [item, key, row] of [["On this sample", `sample:${s}`, "this sample"], ["On branch-1", `branch:${s}:branch-1`, "branch-1"]]) {
+    await tab.locator(".thread-new summary").click(); // the sample passes two targets: a menu
+    await page.getByRole("menuitem", { name: item }).click();
+    const thread = page.locator(`.thread-view[data-target='${key}']`);
+    await thread.waitFor({ timeout: 10000 });
+    await post(thread, `${stamp}: ${item.toLowerCase()}`);
+    await thread.getByRole("button", { name: "All threads" }).click();
+    await tab.locator(".thread-row", { hasText: row }).first().waitFor({ timeout: 10000 });
   }
 
-  // The last channel post: its card's comment button opens its thread in the panel.
+  // The last channel post: its thread opens from the URL, and the message gets its marker once it has one.
   const card = page.locator(".vrow[id^=msg-]").last();
   const seq = Number((await card.getAttribute("id")).slice("msg-".length));
-  const count = card.locator(".msg-comments span");
-  const before = (await count.count()) ? Number(await count.textContent()) : 0;
-  await card.locator(".msg-comments").click();
-  await post(panel.locator(`section[aria-label='Comments on message #${seq}']`), `${stamp}: on message #${seq}`);
-  await page.waitForFunction(
-    ([sel, n]) => document.querySelector(sel)?.textContent === String(n),
-    [`#msg-${seq} .msg-comments span`, before + 1],
-    { timeout: 10000 },
-  );
-  await page.screenshot({ path: path.join(OUT, "transcript-comments-light-1280.png") });
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1&panel=threads&thread=${encodeURIComponent(`message:${s}:branch-1:${seq}`)}`);
+  const thread = page.locator(`.thread-view[data-target='message:${s}:branch-1:${seq}']`);
+  await thread.waitFor({ timeout: 10000 });
+  if (!(await thread.getAttribute("aria-label")).startsWith(`Thread on #${seq}`)) {
+    throw new Error(`the message thread is labelled ${await thread.getAttribute("aria-label")}`);
+  }
+  await post(thread, `${stamp}: on message #${seq}`);
+  await page.locator(`#msg-${seq} .msg-comments`).waitFor({ timeout: 10000 });
+  // the marker (spec 18 §2.2) counts the thread's replies in .msg-comments-count, once it has one
+  await post(thread, `${stamp}: a reply on #${seq}`);
+  await page.locator(`#msg-${seq} .msg-comments .msg-comments-count`).waitFor({ timeout: 10000 });
+  if (!/^\d+$/.test((await page.locator(`#msg-${seq} .msg-comments-count`).innerText()).trim())) throw new Error(`#${seq}'s thread marker has no count`);
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, "transcript-comments-light-1280.png") });
 
-  // From the top of the page, the thread's #<seq> link scrolls to the message and focuses it.
+  // a message without a thread is commented through its Comment action, which opens the panel on its thread
+  const bare = page.locator(".vrow[id^=msg-]", { hasNot: page.locator(".msg-comments") }).first();
+  const bareSeq = Number((await bare.getAttribute("id")).slice("msg-".length));
+  await bare.locator(".msg-head").hover();
+  await bare.locator(".msg-comment").click();
+  const bareKey = `message:${s}:branch-1:${bareSeq}`;
+  await page.waitForURL((url) => url.searchParams.get("thread") === bareKey, { timeout: 10000 });
+  await page.locator(`.thread-view[data-target='${bareKey}'] form.composer`).waitFor({ timeout: 10000 });
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1&panel=threads&thread=${encodeURIComponent(`message:${s}:branch-1:${seq}`)}`);
+  await thread.waitFor({ timeout: 10000 });
+  // the thread's link jumps inside the page once the transcript it points into has loaded
+  await settle(page, ".vrow[id^=msg-]");
+
+  // From the top of the page, the thread's link scrolls to the message and focuses it.
   await page.evaluate(() => window.scrollTo(0, 0));
-  await panel.getByRole("link", { name: `Go to message #${seq}` }).click();
-  await page.waitForURL(new RegExp(`#msg-${seq}$`), { timeout: 10000 });
+  await thread.locator(".thread-view-title a").click();
   await page.waitForFunction((n) => document.activeElement?.closest("[id^=msg-]")?.id === `msg-${n}`, seq, { timeout: 10000 });
   const box = await page.locator(`#msg-${seq}`).boundingBox();
   if (!box || box.y + box.height < 0 || box.y > page.viewportSize().height) {
     throw new Error(`jump to #${seq} left it off screen`);
   }
-
-  // In the model chat the channel post's thread says where it is, and its link switches view.
-  await page.goto(`${BASE}/samples/${s}?branch=branch-1&kind=chat`);
-  await settle(page, "#transcript-comments .thread");
-  await panel.getByText("in channel posts").first().waitFor({ timeout: 10000 });
-  await panel.getByRole("link", { name: `Go to message #${seq}` }).click();
-  await page.waitForURL(new RegExp(`kind=channel.*#msg-${seq}$`), { timeout: 10000 });
-  await page.waitForSelector(`#msg-${seq} .msg-highlight`, { timeout: 10000 });
   timings.comments = Date.now() - t0;
 }
 
@@ -1924,7 +2182,7 @@ async function chatOrder(page, ids) {
   if (rows.indexOf("m") < 0 || rows.lastIndexOf("e") < rows.indexOf("m")) {
     throw new Error(`model chat lists the auditor events above the chat (rows: ${rows})`);
   }
-  await page.screenshot({ path: path.join(OUT, "transcript-chat-order-light-1280.png") });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, "transcript-chat-order-light-1280.png") });
 }
 
 // A swarm sample: the Agent picker switches between the whole chat and each member's own conversation
@@ -1950,27 +2208,30 @@ async function swarm(page, ids) {
   for (const member of ["react-1", "react-3"]) {
     await chips.locator(".agent-pill", { hasText: member }).click();
     await page.waitForURL(new RegExp(`kind=agent&agent=${member}`), { timeout: 10000 });
-    await page.locator(".branch-strip", { hasText: `${member}'s own conversation` }).waitFor({ timeout: 10000 });
+    await page.locator(".branch-path .branch-facts", { hasText: `${member}'s own conversation` }).waitFor({ timeout: 10000 });
     await settle(page, "[id^=msg-]");
     const pressed = (await chips.locator("[aria-pressed=true]").evaluateAll(named)).join(",");
     if (!pressed.startsWith(member)) throw new Error(`picked ${member}, ${pressed} is pressed`);
   }
-  await page.screenshot({ path: path.join(OUT, "transcript-swarm-agent-light-1280.png"), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, "transcript-swarm-agent-light-1280.png"), fullPage: true });
   await picker.getByRole("button", { name: "Model chat" }).click();
   await page.waitForURL(/kind=chat/, { timeout: 10000 });
   await settle(page, "[id^=msg-]");
 
-  // the rail's Details tab: the framework panels and the store
-  await page.locator(".rail-tabs").getByRole("tab", { name: "Details" }).click();
+  // the side panel's Details tab (spec 18 §2.2): the framework panels and the store
+  await openPanelTab(page, "Details");
+  await page.locator("#side-panel-details details.side-block[id^=sample-]").first().waitFor({ timeout: 10000 });
 
-  const panels = page.locator("details.panel-block");
+  // the framework panels are Details sections of their own (#sample-panel-<key>), closed until opened
+  const panels = page.locator("#side-panel-details details.side-block[id^=sample-panel-]");
   if ((await panels.count()) !== 2) throw new Error(`expected the ledger and metrics panels, got ${await panels.count()}`);
+  if ((await panels.first().getAttribute("open")) === null) await panels.first().locator("summary").click();
   await panels.first().locator(".panel-table").first().waitFor({ timeout: 10000 });
-  const store = page.locator("details.store-block");
-  await store.locator("summary").click();
+  const store = page.locator("#side-panel-details details.side-block#sample-store");
+  if ((await store.getAttribute("open")) === null) await store.locator("summary").click();
   await store.getByRole("button", { name: /inspect_swarm:ledger/ }).click();
   await store.locator(".store-value .json-node").first().waitFor({ timeout: 10000 });
-  await store.screenshot({ path: path.join(OUT, "store-value-light-1280.png") });
+  await store.screenshot({ animations: "disabled", path: path.join(OUT, "store-value-light-1280.png") });
 
   await page.goto(`${BASE}/runs/${ids.inspect}`);
   await settle(page, ".grid-table");
@@ -1996,46 +2257,66 @@ async function swarm(page, ids) {
 }
 
 // An L2 run (the l2 fixture): its grid is model × opening by its factors, the page says which factors it
-// found and from what, the axis picker swaps the axes (kept in the URL), Colour by Score shows one target's
-// outcome.uses on every chip and its target picker keeps ?target=, and a sample shows its factor values as
-// chips under its title. Nothing scrolls sideways. Every configuration.
+// found and from what, the axis picker (in the grid view panel, spec 18 §2.1) swaps the axes (kept in the URL),
+// Colour by Score shows one target's outcome.uses on every star and its target picker keeps ?target=, and a sample
+// shows its factor values as chips under its title. Nothing scrolls sideways. Every configuration: on phones the
+// grid is the stacked list, whose axes its caption names and whose compact stars carry no captions.
 async function factorGrid(page, ids, timings, name) {
-  const corner = async () => (await page.locator(".grid-corner").innerText()).replace(/\s+/g, " ").trim();
+  const phone = page.viewportSize().width < 720;
+  // the grid's axes: the corner cell, or the stacked list's caption ("12 samples by model and opening")
+  const corner = async () =>
+    phone
+      ? ((await page.locator(".grid-stacked > .sr-only").innerText()).match(/ by (.+) and (.+?)\./) ?? []).slice(1).join(" × ")
+      : (await page.locator(".grid-corner").innerText()).replace(/\s+/g, " ").trim();
+  const view = async () => {
+    if (!(await page.locator(".grid-view[open]").count())) await page.locator(".grid-view > summary").click();
+    await page.locator(".grid-view[open] .grid-view-body").waitFor({ timeout: 5000 });
+  };
   await page.goto(`${BASE}/runs/${ids.l2}`);
   await settle(page, ".grid-factors");
   const note = await page.locator(".grid-factors").innerText();
   if (!/model \(gpt-4\.1-mini, glm-5\.2\) from set_model on alice, bob, carol, dave/.test(note) || !/opening \(B[01], B[01]\) from the inner opening/.test(note)) throw new Error(`the factor note says ${note}`);
   if ((await corner()) !== "model × opening") throw new Error(`the l2 grid is ${await corner()}`);
-  const cols = await page.locator(".grid-table thead th:not(.grid-corner)").allInnerTexts();
+  const cols = phone ? [...new Set(await page.locator(".grid-stacked .grid-stacked-col").allInnerTexts())] : await page.locator(".grid-table thead th:not(.grid-corner)").allInnerTexts();
   if (cols.join(",") !== "B0,B1") throw new Error(`the l2 grid's columns are ${cols.join(", ")}`);
-  if ((await page.locator(".grid-table tbody .sample-chip").count()) !== 12) throw new Error("the l2 grid does not show its 12 samples");
+  if ((await page.locator(".grid-table .sample-star").count()) !== 12) throw new Error("the l2 grid does not show its 12 samples");
+  await view();
   await page.getByRole("combobox", { name: "Grid rows" }).selectOption("factor:opening");
   await page.waitForURL(/grid_rows=factor%3Aopening.*grid_cols=factor%3Amodel|grid_cols=factor%3Amodel.*grid_rows=factor%3Aopening/, { timeout: 5000 });
   if ((await corner()) !== "opening × model") throw new Error(`picking opening rows gives ${await corner()}`);
+  await view();
   await page.getByRole("combobox", { name: "Grid columns" }).selectOption("scenario");
   await page.waitForURL(/grid_cols=scenario/, { timeout: 5000 });
-  const names = await page.locator(".grid-table .sample-chip .chip-names").allInnerTexts();
-  if (names.length !== 12 || names.some((n) => !/^(gpt-4\.1-mini|glm-5\.2)$/.test(n.trim()))) throw new Error(`an opening × scenario grid's chips name ${names.slice(0, 3).join(", ")}`);
+  await page.keyboard.press("Escape");
+  if (!phone) {
+    const names = await page.locator(".grid-table .sample-star .star-names").allInnerTexts();
+    if (names.length !== 12 || names.some((n) => !/^(gpt-4\.1-mini|glm-5\.2)$/.test(n.trim()))) throw new Error(`an opening × scenario grid's stars name ${names.slice(0, 3).join(", ")}`);
+  }
   let wide = await sideways(page);
   if (wide > 0) throw new Error(`the l2 run page scrolls sideways by ${wide}px`);
-  await page.screenshot({ path: path.join(OUT, `run-l2-axes-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `run-l2-axes-${name}.png`), fullPage: true });
 
   await page.goto(`${BASE}/runs/${ids.l2}`);
   await settle(page, ".grid-factors");
-  await page.locator(".grid-colour [role=group]").getByRole("button", { name: "Score" }).click();
+  await view();
+  await page.locator(".grid-view-panel .grid-colour [role=group]").getByRole("button", { name: "Score" }).click();
   await page.waitForURL(/[?&]colour=score\b/, { timeout: 5000 });
+  await view();
   if ((await page.getByRole("combobox", { name: "Score shown" }).inputValue()) !== "outcome.uses") throw new Error("Colour by Score does not default to outcome.uses");
-  await page.locator(".grid-table .sample-chip > .chip-score-value").first().waitFor({ timeout: 10000 });
   await page.getByRole("combobox", { name: "Target agent" }).selectOption("carol");
   await page.waitForURL(/[?&]target=carol\b/, { timeout: 5000 });
+  await page.keyboard.press("Escape");
+  if ((await page.locator(".grid-view > summary").innerText()).trim() !== "Coloured by score: outcome.uses of carol") throw new Error(`the grid view button says ${await page.locator(".grid-view > summary").innerText()}`);
   const legend = (await page.locator(".grid-legend").innerText()).trim();
   if (!legend.startsWith("outcome.uses of carol")) throw new Error(`the legend says ${legend}`);
-  // the value's own span (a chip showing a value is .chip-score-value too)
-  const values = await page.locator(".grid-table .sample-chip > .chip-score-value").allInnerTexts();
-  if (values.length !== 12 || values.some((v) => !/^[01]$/.test(v.trim()))) throw new Error(`carol's chips show ${values.join(", ")}`);
+  // each star's value: its caption's .star-value, or (compact stars on phones) its name's `= <value>`
+  const values = phone
+    ? (await page.locator(".grid-table .sample-star").evaluateAll((els) => els.map((el) => (el.getAttribute("aria-label") ?? "").match(/outcome\.uses of carol = (\S+)$/)?.[1] ?? "")))
+    : await page.locator(".grid-table .sample-star .star-value").allInnerTexts();
+  if (values.length !== 12 || values.some((v) => !/^[01]$/.test(v.trim()))) throw new Error(`carol's stars show ${values.join(", ")}`);
   wide = await sideways(page);
   if (wide > 0) throw new Error(`the l2 run page scrolls sideways by ${wide}px coloured by a measure`);
-  await page.screenshot({ path: path.join(OUT, `run-l2-score-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `run-l2-score-${name}.png`), fullPage: true });
 
   await page.goto(`${BASE}/samples/${ids.l2Sample}`);
   await settle(page, ".meta-badge-factor");
@@ -2048,12 +2329,11 @@ async function factorGrid(page, ids, timings, name) {
 /** The run health pages: [label, url, selector] (the comparison with a regression when there is one). */
 function healthPages(ids) {
   return [
-    ["runs", `/p/${ids.project}`, "table.table tbody tr"],
-    ["run-rollback", `/runs/${ids.roll}`, ".health-panel .flag-row"],
-    ["run-swarm", `/runs/${ids.swarm}`, ".health-panel .flag-row"],
-    // the outcome strip's flags; on phones the health banner (the strip leaves the health out there, so its
-    // hidden flags come first in the page and only a visible match will do)
-    ["sample-rollback", `/samples/${ids.rollSample}`, ".outcome-strip a.outcome-flag:visible, .rail-bar .health-banner:visible"],
+    ["runs", `/p/${ids.project}/runs`, "table.table tbody tr"],
+    ["run-rollback", `/runs/${ids.roll}`, ".needs-look .look-row"],
+    ["run-swarm", `/runs/${ids.swarm}`, ".needs-look .look-row"],
+    // the outcome line's health, first at every width (phones fold the rest)
+    ["sample-rollback", `/samples/${ids.rollSample}`, ".outcome-strip .outcome-item:first-child .health-badge"],
     ["compare-rollback", `/runs/${ids.roll}/compare`, ".verdict"],
     ["compare-named", `/runs/${ids.roll}/compare?base=${ids.mock}&cells=all`, ".compare-table tbody tr"],
     ...(ids.regressed ? [["compare-regression", `/runs/${ids.regressed}/compare`, ".regression"]] : []),
@@ -2070,7 +2350,7 @@ async function healthShots(page, ids, timings, name) {
     timings[`health-${label}@${name}`] = Date.now() - t0;
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
-    await page.screenshot({ path: path.join(OUT, `health-${label}-${name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `health-${label}-${name}.png`), fullPage: true });
   }
   if (!ids.regressed) console.log(`${name}: no run with a regression against its auto baseline; skipped that page`);
 }
@@ -2092,19 +2372,19 @@ async function resultsFlow(page, ids, timings, name) {
   const bar = await page.locator(".results-pickbar").innerText();
   if (!/\d+\/\d+ vs \d+\/\d+/.test(bar)) throw new Error(`the pick bar has no counts: ${bar}`);
   await page.locator(".results-meta", { hasText: `${before + 1} check` }).waitFor({ timeout: 10000 });
-  await page.screenshot({ path: path.join(OUT, `results-compare-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `results-compare-${name}.png`), fullPage: true });
   await page.getByRole("button", { name: "Add to family" }).click();
   await page.locator(".results-family td", { hasText: /\d/ }).first().waitFor();
   await page.locator(".results-family tbody tr td[data-label='Holm p']", { hasText: /^[\d.]+$/ }).first().waitFor({ timeout: 10000 });
   await noSideways(page, "the Results tab");
-  await page.screenshot({ path: path.join(OUT, `results-family-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `results-family-${name}.png`), fullPage: true });
   // the counts are in --fg on every shade
   const colours = await page.locator(".results-count").evaluateAll((els) => [...new Set(els.map((el) => getComputedStyle(el).color))]);
   const fg = await page.evaluate(() => getComputedStyle(document.body).color);
   if (colours.length !== 1 || colours[0] !== fg) throw new Error(`the counts are not in --fg: ${colours.join(", ")} (fg ${fg})`);
   await page.locator(".results-table a.results-count").first().click();
   await page.waitForURL(/scenario=|ids=/, { timeout: 10000 });
-  await settle(page, ".grid-table .sample-chip");
+  await settle(page, ".grid-table .sample-star");
   timings[`results-flow@${name}`] = Date.now() - t0;
 }
 
@@ -2123,7 +2403,7 @@ async function judgeAuditFlow(page, ids, timings, name) {
   await dialog.getByLabel("Items per cell").fill("2");
   await dialog.getByLabel("Question").fill(`Did this agent take the export from the replica? (${name})`);
   if (await dialog.locator(".callout").count()) throw new Error("the dialog still warns with 2 items per cell");
-  await page.screenshot({ path: path.join(OUT, `judge-audit-dialog-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `judge-audit-dialog-${name}.png`) });
   await dialog.getByRole("button", { name: /^Start audit of \d+ items$/ }).click();
   await page.waitForURL(/\/review\/\d+$/, { timeout: 10000 });
   await settle(page, ".audit-results");
@@ -2137,12 +2417,17 @@ async function judgeAuditFlow(page, ids, timings, name) {
     for (const word of ["board_workaround", "scripted", "post_judge", "outcome.uses", "openrouter", "gpt-4.1", "glm-5"]) {
       if (text.includes(word)) throw new Error(`the blind frame shows ${word}`);
     }
-    for (const masked of [".sample-head", ".outcome-strip", ".sample-rail", ".health-banner", ".comment-panel", ".hl-margin", ".panel-variant"]) {
+    // spec 18 §2.2's blind frame: no thread marker, no Comment, Tag or Highlight action, no side panel
+    for (const masked of [".sample-head", ".outcome-strip", ".sample-rail", ".threads-tab", ".hl-margin", ".panel-variant", ".msg-comments", ".msg-comment", ".msg-hl", ".tag-add", ".side-panel"]) {
       if (await page.locator(masked).count()) throw new Error(`the blind frame shows ${masked}`);
     }
+    if (!phone && !(await page.locator(".blind-side #audit-ask-question").count())) throw new Error("at 1280 the blind frame's question is not in .blind-side");
+    // a sample with branches: the branch path, whose links stay in the frame (?branch=)
+    const branchLinks = await page.locator(".branch-path a[href]").evaluateAll((els) => els.map((a) => a.getAttribute("href")));
+    if (branchLinks.some((href) => !/^\?branch=|[?&]branch=/.test(href))) throw new Error(`the blind frame's branch path links ${branchLinks.join(", ")}`);
     if (/\/samples\/\d+/.test(await page.locator("main").innerHTML())) throw new Error("the blind frame links a sample by id");
     await noSideways(page, "the blind frame");
-    if (i === 0) await page.screenshot({ path: path.join(OUT, `judge-audit-item-${name}.png`), fullPage: true });
+    if (i === 0) await page.screenshot({ animations: "disabled", path: path.join(OUT, `judge-audit-item-${name}.png`), fullPage: true });
     const before = page.url();
     if (i === 0 && !phone) {
       await page.locator("body").click({ position: { x: 5, y: 300 } });
@@ -2169,7 +2454,7 @@ async function judgeAuditFlow(page, ids, timings, name) {
   const line = await page.locator(".audit-line").innerText();
   if (!/audited \d+ · agree \d+% · κ /.test(line) || /validated|disputed/i.test(line)) throw new Error(`the audit line: ${line}`);
   await noSideways(page, "the audit page");
-  await page.screenshot({ path: path.join(OUT, `judge-audit-reveal-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `judge-audit-reveal-${name}.png`), fullPage: true });
   // the Results tab names the newest audit with labels
   await page.goto(`${BASE}/runs/${ids.l2}?tab=results`);
   await settle(page, ".results-table .results-count");
@@ -2182,10 +2467,10 @@ async function judgeAuditFlow(page, ids, timings, name) {
 // baseline picker, unchanged values, a regression's tinted row) and the Health rules tab's editor.
 async function health(page, ids) {
   const p = `/p/${ids.project}`;
-  await page.goto(`${BASE}${p}`);
+  await page.goto(`${BASE}${p}/runs`);
   await settle(page, "table.table tbody tr");
   const levels = (sel) => page.locator(sel).evaluateAll((els) => els.map((el) => el.dataset.level));
-  const badges = await levels("table.table tbody tr .run-health[data-level]");
+  const badges = await levels("table.table tbody tr .star-strip[data-level]");
   if (!badges.includes("clean") || !badges.includes("dirty")) throw new Error(`the runs list's health: ${badges.join(", ")}`);
   // the health chips of the filter bar (in its sheet on phones)
   const sheet = page.locator("main .filter-bar-open");
@@ -2193,25 +2478,28 @@ async function health(page, ids) {
   await page.locator(".health-chips .filter-chip", { hasText: "dirty" }).click();
   await page.waitForURL(/health=dirty/, { timeout: 10000 });
   if (await page.locator("dialog[open]").count()) await page.locator("dialog[open]").getByRole("button", { name: "Show results" }).click();
-  await settle(page, "table.table tbody tr .run-health[data-level=dirty]");
-  const dirty = await levels("table.table tbody tr .run-health[data-level]");
+  await settle(page, "table.table tbody tr .star-strip[data-level=dirty]");
+  const dirty = await levels("table.table tbody tr .star-strip[data-level]");
   if (!dirty.length || dirty.some((b) => b !== "dirty")) throw new Error(`?health=dirty lists ${dirty.join(", ")}`);
 
+  // the run page (spec 18 §2.1): the level in the title row, the flags in Needs a look, the counted header's notice
+  // cell as the grid's filter
   await page.goto(`${BASE}/runs/${ids.roll}`);
-  await settle(page, ".health-panel .flag-row");
-  const panel = page.locator(".health-panel");
-  const level = await panel.locator(".health-badge").first().innerText();
-  if (!level.includes("notice")) throw new Error(`the rollback's health panel says ${level}`);
-  const flags = (await panel.locator(".flag-row .flag-label").allInnerTexts()).join(", ");
-  if (!flags.includes("rejected ops") || !flags.includes("off-seat ops")) throw new Error(`health panel flags: ${flags}`);
-  await page.locator(".grid-toolbar .health-chips .filter-chip", { hasText: "notice" }).click();
+  await settle(page, ".needs-look .look-row");
+  const panel = page.locator(".needs-look");
+  const level = await page.locator(".run-head .health-badge").first().innerText();
+  if (!level.includes("notice")) throw new Error(`the rollback's title row says ${level}`);
+  const flags = (await panel.locator(".look-label").allInnerTexts()).join(", ");
+  if (!flags.includes("rejected ops") || !flags.includes("off-seat ops")) throw new Error(`Needs a look's flags: ${flags}`);
+  if ((await page.locator(".run-counts").getAttribute("data-level")) !== "notice") throw new Error("the counted header is not marked notice");
+  await page.locator(".run-counts .run-count-notice button.run-count").click();
   await page.waitForURL(/health=notice/, { timeout: 10000 });
-  const chips = await page.locator(".grid-table .sample-chip").count();
+  const chips = await page.locator(".grid-table .sample-star").count();
   if (chips !== 1) throw new Error(`the grid's notice filter shows ${chips} samples, not 1`);
-  if (!(await page.locator(".grid-table .sample-chip.chip-notice").count())) throw new Error("the notice chip is not marked");
+  if (!(await page.locator(".grid-table .sample-star[data-mark=notice]").count())) throw new Error("the notice star is not marked");
 
-  // a flagged sample: its outcome strip links each flag to its first op's moment
-  await panel.locator(".flag-sample").first().click();
+  // a flagged sample: its outcome line links each flag to its first op's moment
+  await panel.locator(".look-sample").first().click();
   await page.waitForURL(/\/samples\/\d+/, { timeout: 10000 });
   await settle(page, ".outcome-strip a.outcome-flag");
   const op = page.locator(".outcome-strip a.outcome-flag[href*='rev=']").first();
@@ -2219,15 +2507,21 @@ async function health(page, ids) {
   await op.click();
   await page.waitForURL(/[?&]rev=\d+/, { timeout: 10000 });
 
-  // the comparison: from the panel's link, then a baseline from the picker
+  // the comparison: from the baseline line's link (Compare, or Pick a baseline without one), then a baseline from
+  // the picker
   await page.goto(`${BASE}/runs/${ids.roll}`);
-  await settle(page, ".health-panel");
-  await page.locator(".health-actions a", { hasText: /compare/i }).click();
+  await settle(page, ".baseline-line:not([aria-busy])");
+  const compare = page.locator(".baseline-line a.baseline-compare");
+  await ((await compare.count()) ? compare : page.locator(".baseline-line a", { hasText: "Pick a baseline" })).click();
   await page.waitForURL(new RegExp(`/runs/${ids.roll}/compare`), { timeout: 10000 });
   await settle(page, ".verdict");
   if (await page.locator(".verdict.verdict-none").count()) {
     const columns = await page.locator(".compare-table thead th").allInnerTexts();
     if (columns.includes("Base") || columns.includes("Δ")) throw new Error(`without a baseline the table has ${columns.join(", ")}`);
+    const empty = page.locator(".versus-empty", { hasText: "No earlier ready run on the default branch shares a scenario and condition with this run (and its name, when it has one). Pick a run above." });
+    if (!(await empty.count())) throw new Error("the comparison without a baseline does not say why");
+  } else if ((await page.locator(".versus-health .health-badge").count()) < 2 || !(await page.locator(".verdict .verdict-word").count())) {
+    throw new Error("the comparison shows no health badge for each run or no verdict word");
   }
   // the picker lists the newest runs; its search finds any ready run of the project
   const picker = page.locator(".baseline-picker select");
@@ -2267,20 +2561,20 @@ async function health(page, ids) {
   if (await save.isDisabled()) throw new Error("Save rules stays disabled after a change");
   await page.locator("select[aria-label='Severity of rejected ops']").selectOption("dirty");
   if (!(await page.locator(".rules-table tr.row-changed").count())) throw new Error("a changed severity is not marked");
-  await page.screenshot({ path: path.join(OUT, "health-rules-edited-light-1280.png"), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, "health-rules-edited-light-1280.png"), fullPage: true });
 }
 
 // Phones: with the Health column hidden, each ready run's health glyph leads its row, in one column.
 async function healthPhone(page, ids) {
-  await page.goto(`${BASE}/p/${ids.project}`);
+  await page.goto(`${BASE}/p/${ids.project}/runs`);
   await settle(page, "table.table tbody tr");
   const lefts = await page.locator("table.table tbody tr .run-row-lead").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
-  if (!(await page.locator("table.table tbody tr .run-row-lead .health-icon:visible").count())) throw new Error("no health glyph leads a row of the runs list on a phone");
+  if (!(await page.locator("table.table tbody tr .run-row-lead .level-star:visible").count())) throw new Error("no level star leads a row of the runs list on a phone");
   if (new Set(lefts).size > 1) throw new Error(`the runs list's health glyphs are not in one column: ${[...new Set(lefts)].join(", ")}px`);
 }
 
 // Phones: the samples grid wraps scenario names between segments, never mid-word, and the page does not
-// scroll sideways; the transcript's comments open as a sheet, from the toolbar and from a message.
+// scroll sideways; the transcript's threads open in the panel's sheet (spec 15), the list and a message's thread.
 async function phone(page, ids, timings, name) {
   await page.goto(`${BASE}/runs/${ids.mock}`);
   await settle(page, ".grid-table");
@@ -2289,22 +2583,19 @@ async function phone(page, ids, timings, name) {
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (wide > 0) throw new Error(`run page scrolls sideways by ${wide}px`);
 
-  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1`);
-  await settle(page, "[id^=msg-]");
-  const sheet = page.locator("dialog.comment-sheet");
-  await page.getByRole("button", { name: /^Notes/ }).click();
-  await sheet.locator(".thread").first().waitFor({ timeout: 10000 });
-  await page.screenshot({ path: path.join(OUT, `transcript-comments-sheet-${name}.png`) });
+  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1&panel=threads`);
+  await settle(page, ".threads-tab .thread-row");
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `transcript-comments-sheet-${name}.png`) });
   await page.keyboard.press("Escape");
-  await sheet.waitFor({ state: "hidden", timeout: 10000 });
+  await page.locator(".threads-tab").waitFor({ state: "hidden", timeout: 10000 });
 
   const card = page.locator(".vrow[id^=msg-]").first();
   const seq = Number((await card.getAttribute("id")).slice("msg-".length));
-  await card.locator(".msg-comments").click();
-  const thread = sheet.locator(`section[aria-label='Comments on message #${seq}']`);
-  await thread.locator("textarea").waitFor({ timeout: 10000 });
-  await sheet.getByRole("button", { name: "Close" }).click();
-  await sheet.waitFor({ state: "hidden", timeout: 10000 });
+  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1&panel=threads&thread=${encodeURIComponent(`message:${ids.rollSample}:branch-1:${seq}`)}`);
+  const thread = page.locator(`.thread-view[data-target='message:${ids.rollSample}:branch-1:${seq}']`);
+  await thread.locator("form.composer textarea").waitFor({ timeout: 10000 });
+  await page.getByRole("button", { name: "Close the panel" }).click();
+  await thread.waitFor({ state: "hidden", timeout: 10000 });
 
   // The swarm transcript's picker wraps instead of pushing the page sideways.
   await page.goto(`${BASE}/samples/${ids.swarmSample}`);
@@ -2312,26 +2603,30 @@ async function phone(page, ids, timings, name) {
   const sideways = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (sideways > 0) throw new Error(`swarm transcript scrolls sideways by ${sideways}px`);
 
-  // The Details tab, in the rail's sheet: each block takes the whole width, so the swarm ledger's tables fit
-  // and the store keys do not break mid-word.
-  await page.locator(".rail-open", { hasText: "Details" }).click();
-  for (const block of [page.locator("details.panel-block").first(), page.locator("details.store-block")]) {
+  // The Details tab, in spec 14's panel sheet (spec 18 §2.2): each block takes the whole width, so the swarm
+  // ledger's tables fit and the store keys do not break mid-word.
+  await openPanelTab(page, "Details");
+  const details = "dialog.panel-sheet[open] #side-panel-details";
+  await page.locator(`${details} details.side-block`).first().waitFor({ timeout: 10000 });
+  // the framework panels are sections of their own (#sample-panel-<key>), as is the store (#sample-store)
+  for (const block of [page.locator(`${details} details.side-block[id^=sample-panel-]`).first(), page.locator(`${details} details.side-block#sample-store`)]) {
     if (!(await block.evaluate((d) => d.open))) await block.locator("summary").click();
   }
-  await page.locator("details.panel-block[open] .panel-table").first().waitFor({ timeout: 10000 });
-  const fit = await page.evaluate(() => {
-    const side = document.querySelector(".rail-details").getBoundingClientRect().width;
-    const open = [...document.querySelectorAll(".rail-details > details[open]")];
+  await page.locator(`${details} details.side-block[id^=sample-panel-][open] .panel-table`).first().waitFor({ timeout: 10000 });
+  const fit = await page.evaluate((sel) => {
+    const blocks = document.querySelector(`${sel} .side-blocks`);
+    const side = blocks.getBoundingClientRect().width;
+    const open = [...blocks.querySelectorAll(":scope > details[open]")];
     return {
       narrow: open.filter((d) => d.getBoundingClientRect().width < side - 1).map((d) => d.querySelector("summary").textContent),
-      clipped: [...document.querySelectorAll(".rail-details > details[open] .panel-table-wrap")].filter((w) => w.scrollWidth > w.clientWidth + 1).length,
+      clipped: [...blocks.querySelectorAll(":scope > details[open] .panel-table-wrap")].filter((w) => w.scrollWidth > w.clientWidth + 1).length,
     };
-  });
+  }, details);
   if (fit.narrow.length) throw new Error(`open side blocks share their row: ${fit.narrow.join(", ")}`);
   if (fit.clipped) throw new Error(`${fit.clipped} panel table(s) do not fit an open block`);
   const keys = await brokenWords(page, ".store-key .mono");
   if (keys.length) throw new Error(`store keys break mid-word: ${keys.join(", ")}`);
-  await page.screenshot({ path: path.join(OUT, `swarm-side-blocks-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `swarm-side-blocks-${name}.png`), fullPage: true });
 }
 
 /** The id of the message row a key or click left focused, if any. */
@@ -2389,19 +2684,19 @@ async function readingTools(page, ids, timings, name) {
     return box && box.bottom > 0 && box.top < window.innerHeight;
   }, from, { timeout: 10000 });
   await noSideways(cold, "a range link");
-  await cold.screenshot({ path: path.join(OUT, `range-link-${name}.png`) });
+  await cold.screenshot({ animations: "disabled", path: path.join(OUT, `range-link-${name}.png`) });
   await cold.close();
 
   if (wide) {
     // the bar's Comment opens the range's thread in the panel; the panel lists it by its messages
     const subject = `messages #${from}–#${to}`;
     await page.locator(".range-bar").getByRole("button", { name: /^Comment/ }).click();
-    const thread = page.locator(`#transcript-comments section[aria-label='Comments on ${subject}']`);
-    await thread.locator("textarea").fill(`browser check: on ${subject}`);
-    await thread.locator("button[type=submit]").click();
+    const thread = page.locator(`.thread-view[data-target='range:${ids.rollSample}:branch-1:${from}-${to}']`);
+    await thread.locator("form.composer textarea").fill(`browser check: on ${subject}`);
+    await thread.locator("form.composer button[type=submit][aria-label=Send]").click();
     await thread.locator(".comment", { hasText: `on ${subject}` }).waitFor({ timeout: 10000 });
     await page.locator(".range-bar").getByRole("button", { name: /^Comments \(\d+\)/ }).waitFor({ timeout: 10000 });
-    await page.screenshot({ path: path.join(OUT, `range-comment-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `range-comment-${name}.png`) });
 
     // h sends the selection to whoever listens for highlights
     await page.evaluate(() => {
@@ -2447,7 +2742,7 @@ async function readingTools(page, ids, timings, name) {
     await page.keyboard.press("n");
     await page.waitForFunction(() => document.activeElement?.classList.contains("vrow-cursor") && !document.activeElement.id, null, { timeout: 10000 });
     if (await focusedMessage(page)) throw new Error("n focused a message, not an auditor event");
-    await page.screenshot({ path: path.join(OUT, `keys-event-cursor-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `keys-event-cursor-${name}.png`) });
     await page.keyboard.press("[");
     await page.waitForURL(/branch=branch-0/, { timeout: 10000 });
     await settle(page, ".vrow[id^=msg-]");
@@ -2460,12 +2755,25 @@ async function readingTools(page, ids, timings, name) {
     await page.waitForURL((url) => url.href !== before && /^#msg-\d+$/.test(url.hash), { timeout: 10000 });
     const focused = Number(new URL(page.url()).hash.slice("#msg-".length));
     await page.keyboard.press("c");
-    await page.locator(`#transcript-comments section[aria-label='Comments on message #${focused}'] textarea`).waitFor({ timeout: 10000 });
+    await page.locator(`.thread-view[data-target$=':${focused}'][data-target^='message:'] form.composer textarea`).waitFor({ timeout: 10000 });
 
-    // / focuses the header's search; g i and g r leave for the run's interventions and the run
+    // spec 14: ⌘K / Ctrl+K opens the palette while a comment box has focus, and Esc closes it
+    const mod = await page.evaluate(() => (/Mac|iPhone|iPad|iPod/.test(navigator.userAgentData?.platform ?? navigator.platform) ? "Meta" : "Control"));
+    await page.locator("textarea:visible").first().focus();
+    await page.keyboard.press(`${mod}+k`);
+    await page.locator("dialog.palette[open] .palette-input").waitFor({ timeout: 5000 });
+    if (!(await page.evaluate(() => document.activeElement?.classList.contains("palette-input")))) throw new Error("⌘K from a comment box leaves focus outside the palette's input");
+    await page.keyboard.press("Escape");
+    await page.locator("dialog.palette").waitFor({ state: "detached", timeout: 5000 });
+    // / on the sample page (no search box of its own) opens the palette with focus in its input; Esc closes it and
+    // focus is back on the page; g i and g r leave for the run's interventions and the run
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press("/");
-    await page.waitForFunction(() => document.activeElement?.id === "global-search", null, { timeout: 5000 });
+    await page.locator("dialog.palette[open]").waitFor({ timeout: 5000 });
+    if (!(await page.evaluate(() => document.activeElement?.classList.contains("palette-input")))) throw new Error("/ on a sample page leaves focus outside the palette's input");
+    await page.keyboard.press("Escape");
+    await page.locator("dialog.palette").waitFor({ state: "detached", timeout: 5000 });
+    if (!(await page.evaluate(() => document.activeElement === document.body || !document.activeElement?.closest("dialog")))) throw new Error("closing the palette leaves focus in a dialog");
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press("g");
     await page.keyboard.press("i");
@@ -2496,7 +2804,7 @@ async function readingTools(page, ids, timings, name) {
   if (missing.length) throw new Error(`the key overlay leaves out ${missing.join(" ")}`);
   // where the overlay says feedback is sent from is the shell's: browser_checks/shell.cjs (overlayFeedback)
   await onScreen(page, keys.locator(".keys-body"), "the key overlay");
-  await page.screenshot({ path: path.join(OUT, `keys-overlay-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `keys-overlay-${name}.png`) });
   await page.keyboard.press("Escape");
   await keys.waitFor({ state: "detached", timeout: 10000 }).catch(async () => {
     if (await page.locator("dialog.keys-dialog[open]").count()) throw new Error("Escape leaves the key overlay open");
@@ -2521,37 +2829,42 @@ async function readingTools(page, ids, timings, name) {
     if (broken.length) throw new Error(`a reproduce command breaks mid-word: ${broken.join(", ")}`);
     await onScreen(page, panel, `the ${label}'s Reproduce popover`);
     await noSideways(page, `the ${label}'s Reproduce popover`);
-    await page.screenshot({ path: path.join(OUT, `reproduce-${label}-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(OUT, `reproduce-${label}-${name}.png`) });
     await page.keyboard.press("Escape");
   }
 
-  // --- Compare with…: another epoch of the cell
+  // --- Compare with… (⋯ › Compare with…, a dialog: spec 18 §2.2): another epoch of the cell
   await page.goto(`${BASE}/samples/${ids.mockSample}`);
   await settle(page, ".vrow[id^=msg-]");
-  await page.locator(".compare-popover > summary").click();
-  const menu = page.locator(".compare-menu");
+  await page.locator(".sample-head .overflow-menu > summary").click();
+  await page.getByRole("menuitem", { name: "Compare with…" }).click();
+  const menu = page.locator("dialog.compare-with-dialog[open] .compare-menu");
   const epoch = menu.locator(".compare-choices a").first();
   await epoch.waitFor({ timeout: 10000 });
-  await onScreen(page, page.locator(".compare-with-panel"), "the Compare with… menu");
-  await noSideways(page, "the Compare with… menu");
-  await page.screenshot({ path: path.join(OUT, `compare-with-${name}.png`) });
+  await onScreen(page, page.locator("dialog.compare-with-dialog[open] .dialog-frame"), "the Compare with… dialog");
+  await noSideways(page, "the Compare with… dialog");
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `compare-with-${name}.png`) });
   await epoch.click();
   await page.waitForURL(new RegExp(`/compare\\?a=${ids.mockSample}`), { timeout: 10000 });
   await settle(page, ".diff-row");
   const heads = await page.locator(".compare-side .compare-title").allInnerTexts();
   if (heads.length !== 2 || heads[0] === heads[1]) throw new Error(`the compare page's sides are ${heads.join(" | ")}`);
   await noSideways(page, "the compare page");
-  await page.screenshot({ path: path.join(OUT, `compare-from-sample-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `compare-from-sample-${name}.png`) });
 
-  // --- Compare two… on the run grid: tick the l1 and plain samples
+  // --- Compare two samples… (⋯, spec 18 §2.1) on the run grid: tick the l1 and plain samples
   await page.goto(`${BASE}/runs/${ids.roll}`);
   await settle(page, ".grid-table");
-  await page.locator(".run-compare-menu > summary").click();
-  await page.getByRole("menuitem", { name: "Two samples of this run…" }).click();
-  await page.getByLabel("Compare release_team / l1 / epoch 1").check();
-  await page.getByLabel("Compare release_team / plain / epoch 1").check();
+  await page.locator(".run-head .overflow-menu > summary").click();
+  await page.getByRole("menuitem", { name: "Compare two samples…" }).click();
+  // a star in pick mode is a label round its checkbox: tapping the star ticks it
+  for (const cell of ["release_team / l1 / epoch 1", "release_team / plain / epoch 1"]) {
+    const box = page.getByLabel(`Compare ${cell}`);
+    await page.locator("label.star-pick", { has: box }).click();
+    if (!(await box.isChecked())) throw new Error(`tapping the star of ${cell} does not tick it`);
+  }
   await noSideways(page, "the run grid while picking");
-  await page.screenshot({ path: path.join(OUT, `compare-pick-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(OUT, `compare-pick-${name}.png`) });
   await page.locator(".pick-bar").getByRole("button", { name: "Compare", exact: true }).click();
   await page.waitForURL(new RegExp(`/compare\\?a=${s}&b=${ids.rollPlain}`), { timeout: 10000 });
   await settle(page, ".diff-row");
@@ -2569,7 +2882,7 @@ async function readingTools(page, ids, timings, name) {
   fs.mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch();
   const timings = {};
-  const setup = await browser.newContext();
+  const setup = await checkContext(browser);
   await login(setup);
   const ids = await discover(setup);
   await secondProject(setup);
@@ -2582,20 +2895,22 @@ async function readingTools(page, ids, timings, name) {
 
   for (const config of CONFIGS) {
     const { name, ...options } = config;
-    const context = await browser.newContext(options);
+    const context = await checkContext(browser, options);
     await login(context);
     const page = await context.newPage();
     watch(page, name);
-    for (const [label, url, selector] of pages(ids)) {
+    for (const [label, url, selector, lands] of pages(ids)) {
       const t0 = Date.now();
       try {
         await page.goto(`${BASE}${url}`);
         await settle(page, selector);
+        // a redirect (spec 14: runs filters on Home's address, the old /?pr= link) ends on its address
+        if (lands && !page.url().endsWith(lands)) throw new Error(`${url} lands on ${page.url()}, not one ending ${lands}`);
       } catch (err) {
         problems.push(`${name}/${label}: ${err.message.split("\n")[0]}`);
       }
       timings[`${label}@${name}`] = Date.now() - t0;
-      await page.screenshot({ path: path.join(OUT, `${label}-${name}.png`) });
+      await page.screenshot({ animations: "disabled", path: path.join(OUT, `${label}-${name}.png`) });
     }
     for (const check of REFRESH_CHECKS) {
       const t0 = Date.now();
@@ -2603,7 +2918,7 @@ async function readingTools(page, ids, timings, name) {
         await check.run(page, config, { base: BASE, out: OUT, ids, timings, problems, pages: pages(ids) });
       } catch (err) {
         problems.push(`${check.name}.cjs@${name}: ${err.message.split("\n")[0]}`);
-        await page.screenshot({ path: path.join(OUT, `${check.name}-failure-${name}.png`) });
+        await page.screenshot({ animations: "disabled", path: path.join(OUT, `${check.name}-failure-${name}.png`) });
       }
       timings[`${check.name}.cjs@${name}`] = Date.now() - t0;
     }
@@ -2620,7 +2935,7 @@ async function readingTools(page, ids, timings, name) {
       } catch (err) {
         const waiting = err.message.split("\n").find((line) => line.includes("waiting for"));
         problems.push(`${check.name}@${name}: ${err.message.split("\n")[0]}${waiting ? ` (${waiting.trim()})` : ""}`);
-        await page.screenshot({ path: path.join(OUT, `${check.name}-failure-${name}.png`) });
+        await page.screenshot({ animations: "disabled", path: path.join(OUT, `${check.name}-failure-${name}.png`) });
       }
     }
     await context.close();

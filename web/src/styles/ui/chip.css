@@ -184,8 +184,8 @@ a.chip:hover {
   font-weight: 500;
   cursor: pointer;
   transition:
-    background-color var(--dur) var(--ease),
-    border-color var(--dur) var(--ease);
+    background-color var(--dur-120) var(--ease),
+    border-color var(--dur-120) var(--ease);
 }
 .filter-chip:hover {
   background: var(--surface-2);
@@ -200,6 +200,9 @@ a.chip:hover {
 .filter-chip-count {
   color: var(--fg-muted);
   font-variant-numeric: tabular-nums;
+}
+.filter-chip-count-held {
+  visibility: hidden;
 }
 .filter-chip-active .filter-chip-count {
   color: inherit;

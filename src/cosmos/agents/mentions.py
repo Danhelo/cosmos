@@ -33,16 +33,17 @@ from datetime import timedelta
 from typing import Any, Literal
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, joinedload
 
 from cosmos import jobs
+from cosmos.agents import steps
 from cosmos.agents.notify import Notification, notify
 from cosmos.agents.service import OPEN_STATUSES, SYSTEM_VIA, agent_settings, find_agent, utcnow
 from cosmos.config import Settings
-from cosmos.models import Agent, AgentProgress, Comment, Mention, Run, User
+from cosmos.models import Agent, AgentProgress, AgentStep, Comment, Mention, Run, User
 from cosmos.notifications import is_ci_user
-from cosmos.projects import live_until_ready, project_roles, project_settings
+from cosmos.projects import Caller, live_until_ready, project_roles, project_settings
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +89,11 @@ def resolve(db: Session, settings: Settings, project_id: int, body: str) -> list
         return []
     agents = {
         a.handle: a
-        for a in db.scalars(select(Agent).where(Agent.project_id == project_id, Agent.handle.in_(handles)))
+        for a in db.scalars(
+            select(Agent).where(
+                Agent.project_id == project_id, Agent.handle.in_(handles), Agent.deleted_at.is_(None)
+            )
+        )
     }
     people = people_named(db, settings, project_id, handles)
     found: list[Resolved] = []
@@ -281,7 +286,6 @@ def create_mentions(
         agent_comments_in_thread(db, comment.project_id, comment.target_type, comment.target_id)
         >= THREAD_AGENT_COMMENTS_PER_HOUR
     )
-    held = held_run(db, comment) is not None
     rows: list[Mention] = []
     seen: set[int] = set()
     for item in resolved:
@@ -289,29 +293,54 @@ def create_mentions(
         if agent is None or agent.id in seen or _text_only(item, author):
             continue
         seen.add(agent.id)
-        row = Mention(project_id=comment.project_id, comment_id=comment.id, agent_id=agent.id, depth=depth)
-        row.status, row.note = "pending", None
-        if depth > MAX_DEPTH:
-            row.status, row.note = (
-                "expired",
-                f"not woken: a chain of agent-to-agent mentions stops at depth {MAX_DEPTH}",
-            )
-        elif thread_full:
-            row.status = "expired"
-            row.note = (
-                f"not woken: this thread had {THREAD_AGENT_COMMENTS_PER_HOUR} agent comments in the last hour"
-            )
-        elif (count := open_mentions(db, agent.id)) >= agent_settings(agent).max_pending:
-            row.status, row.note = (
-                "expired",
-                f"not woken: @{agent.handle} has {count} open mentions, its limit",
-            )
-        db.add(row)
-        db.flush()
-        rows.append(row)
-        if row.status == "pending" and not held:
-            _wake(db, agent, row.id)
+        rows.append(create_mention(db, comment, agent, depth, thread_full=thread_full))
     return rows
+
+
+def create_mention(
+    db: Session,
+    comment: Comment,
+    agent: Agent,
+    depth: int,
+    *,
+    thread_full: bool | None = None,
+    again_of: Mention | None = None,
+) -> Mention:
+    """One mention of `agent` on the comment, after the loop guards (a guard expires it at once, with its
+    note); a pending one queues the hosted reply and the webhook push, unless the comment is on a live run
+    agents do not see yet (`held_run`). `again_of`: the mention it asks again (spec 15 §4.10). Flushes and
+    writes the streams."""
+    if thread_full is None:
+        thread_full = (
+            agent_comments_in_thread(db, comment.project_id, comment.target_type, comment.target_id)
+            >= THREAD_AGENT_COMMENTS_PER_HOUR
+        )
+    row = Mention(project_id=comment.project_id, comment_id=comment.id, agent_id=agent.id, depth=depth)
+    row.status, row.note = "pending", None
+    row.again_of_id = again_of.id if again_of is not None else None
+    if depth > MAX_DEPTH:
+        row.status, row.note = (
+            "expired",
+            f"not woken: a chain of agent-to-agent mentions stops at depth {MAX_DEPTH}",
+        )
+    elif thread_full:
+        row.status = "expired"
+        row.note = (
+            f"not woken: this thread had {THREAD_AGENT_COMMENTS_PER_HOUR} agent comments in the last hour"
+        )
+    elif (count := open_mentions(db, agent.id)) >= agent_settings(agent).max_pending:
+        row.status, row.note = (
+            "expired",
+            f"not woken: @{agent.handle} has {count} open mentions, its limit",
+        )
+    if row.status != "pending":
+        row.finished_at = utcnow()
+    db.add(row)
+    db.flush()
+    if row.status == "pending" and held_run(db, comment) is None:
+        _wake(db, agent, row.id)
+    steps.emit_status(db, row)
+    return row
 
 
 def notify_people(db: Session, comment: Comment, resolved: list[Resolved], url: str, where: str) -> set[int]:
@@ -353,36 +382,70 @@ def notify_people(db: Session, comment: Comment, resolved: list[Resolved], url: 
 
 
 def expire_overdue(db: Session, settings: Settings, agent_id: int | None = None) -> int:
-    """Expire open mentions older than AGENT_MENTION_HOURS (of one agent, or all). Flushes; returns how many."""
+    """Expire open mentions older than AGENT_MENTION_HOURS (of one agent, or all), each written to its
+    streams. Flushes; returns how many."""
     hours = settings.agent_mention_hours
     query = (
-        update(Mention)
+        select(Mention)
         .where(Mention.status.in_(OPEN_STATUSES), Mention.created_at < utcnow() - timedelta(hours=hours))
-        .values(status="expired", note=f"no answer within {hours} hours")
-        .execution_options(synchronize_session=False)
+        .order_by(Mention.id)
+        .with_for_update(of=Mention, skip_locked=True)
     )
     if agent_id is not None:
         query = query.where(Mention.agent_id == agent_id)
-    result = db.execute(query)
-    return result.rowcount or 0
+    rows = list(db.scalars(query))
+    for mention in rows:
+        steps.close(db, mention, "expired", f"no answer within {hours} hours")
+    return len(rows)
 
 
-def mention_state(mention: Mention, agent: Agent, progress: AgentProgress | None) -> dict[str, Any]:
+def mention_state(
+    db: Session,
+    mention: Mention,
+    agent: Agent,
+    progress: AgentProgress | None,
+    *,
+    step: AgentStep | None = None,
+    count: int = 0,
+    comment: Comment | None = None,
+    caller: Caller | None = None,
+) -> dict[str, Any]:
+    """`MentionState`: how far the agent got (spec 05), with its steps and tokens (spec 15 §4.3); `can_stop`
+    and `can_again` are the caller's."""
+    stopper = db.get(User, mention.stopped_by_id) if mention.stopped_by_id is not None else None
+    comment = comment or mention.comment
     return {
         "id": mention.id,
         "handle": agent.handle,
         "display_name": agent.display_name,
+        "deleted": agent.deleted_at is not None,
         "status": mention.status,
         "progress": progress.text if progress is not None and mention.status in OPEN_STATUSES else None,
         "progress_at": progress.updated_at if progress is not None else None,
         "note": mention.note,
         "answer_id": mention.answered_comment_id,
         "created_at": mention.created_at,
+        "step": steps.step_json(step) if step is not None else None,
+        "steps": count,
+        "reads": steps.reads_json(mention),
+        "started_at": mention.started_at or mention.delivered_at,
+        "finished_at": mention.finished_at,
+        "input_tokens": mention.input_tokens,
+        "output_tokens": mention.output_tokens,
+        "attempts": mention.attempts,
+        "stopped_by": {"login": stopper.login} if stopper is not None else None,
+        "again_of": mention.again_of_id,
+        "private": comment.target_type == "ask",
+        "can_stop": steps.can_stop(caller, mention, comment, agent),
+        "can_again": steps.can_again(caller, mention, comment, agent),
     }
 
 
-def mention_states(db: Session, comment_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
-    """For each comment, the agents it woke (or tried to) and how far they got."""
+def mention_states(
+    db: Session, comment_ids: list[int], caller: Caller | None = None
+) -> dict[int, list[dict[str, Any]]]:
+    """For each comment, the agents it woke (or tried to) and how far they got; `can_stop` and `can_again`
+    for `caller` (false without one)."""
     if not comment_ids:
         return {}
     rows = db.execute(
@@ -390,12 +453,39 @@ def mention_states(db: Session, comment_ids: list[int]) -> dict[int, list[dict[s
         .join(Agent, Agent.id == Mention.agent_id)
         .outerjoin(AgentProgress, AgentProgress.mention_id == Mention.id)
         .where(Mention.comment_id.in_(comment_ids))
+        .options(joinedload(Mention.comment))
         .order_by(Mention.id)
-    )
+    ).all()
+    found = steps.current(db, [mention.id for mention, _, _ in rows])
     states: dict[int, list[dict[str, Any]]] = {}
     for mention, agent, progress in rows:
-        states.setdefault(mention.comment_id, []).append(mention_state(mention, agent, progress))
+        step, count = found.get(mention.id, (None, 0))
+        states.setdefault(mention.comment_id, []).append(
+            mention_state(db, mention, agent, progress, step=step, count=count, caller=caller)
+        )
     return states
+
+
+def turns(db: Session, comment_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """`Comment.turn` of each agent's comment that answers a mention: its time, steps, reads and tokens."""
+    if not comment_ids:
+        return {}
+    rows = list(db.scalars(select(Mention).where(Mention.answered_comment_id.in_(comment_ids))))
+    found = steps.current(db, [m.id for m in rows])
+    return {
+        m.answered_comment_id: {
+            "mention_id": m.id,
+            "started_at": m.started_at or m.delivered_at,
+            "finished_at": m.finished_at,
+            "steps": found.get(m.id, (None, 0))[1],
+            "reads": steps.reads_json(m),
+            "input_tokens": m.input_tokens,
+            "output_tokens": m.output_tokens,
+            "attempts": m.attempts,
+        }
+        for m in rows
+        if m.answered_comment_id is not None
+    }
 
 
 # --- auto-triage ----------------------------------------------------------------------------

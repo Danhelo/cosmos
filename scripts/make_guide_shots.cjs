@@ -14,6 +14,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require("playwright");
 const { REPO, mockDist } = require("./browser_checks/mock.cjs");
+const { followSystemTheme } = require("./browser_checks/theme.cjs");
 
 const ORIGIN = "https://cosmos.example.org";
 const OUT = path.join(REPO, "web", "public", "guide");
@@ -56,18 +57,19 @@ const SHOTS = [
     clip: (page) => around(page, ["main .first-run"], { pad: 8 }),
   },
   {
+    // the sidebar's switcher (spec 14), open over the top of the sidebar
     name: "switcher",
     url: "/p/ma-auto-evals",
-    ready: "table.runs-table tbody tr",
+    ready: "main .home-runs",
     steps: async (page) => {
-      await page.locator(".switcher > summary").click();
+      await page.locator("nav.app-nav .switcher > summary").click();
       await page.locator(".switcher-menu .switcher-list li").first().waitFor();
     },
-    clip: async (page) => ({ ...(await around(page, [".topbar-start", ".switcher-menu"], { pad: 16 })), x: 0, y: 0 }),
+    clip: async (page) => ({ ...(await around(page, ["nav.app-nav .switcher", ".switcher-menu"], { pad: 16 })), x: 0, y: 0 }),
   },
   {
     name: "runs",
-    url: "/p/ma-auto-evals",
+    url: "/p/ma-auto-evals/runs",
     ready: "table.runs-table tbody tr",
     clip: (page) => around(page, ["main .page-split"], { pad: 0, maxHeight: 440 }),
   },
@@ -102,10 +104,11 @@ const SHOTS = [
     clip: (page) => around(page, ["main .page-head", "main .verdict"], { pad: 12, maxHeight: 520 }).then((c) => ({ ...c, height: Math.min(520, VIEWPORT.height - c.y) })),
   },
   {
+    // the side panel's Threads tab (spec 14, spec 18 §2.2) beside the transcript
     name: "comments",
-    url: "/samples/101",
-    ready: ".sample-rail [class*=comment]",
-    clip: (page) => around(page, [".sample-rail"], { pad: 8, maxHeight: 560 }),
+    url: "/samples/101?panel=threads",
+    ready: "aside.side-panel .threads-tab [class*=thread]",
+    clip: (page) => around(page, ["aside.side-panel"], { pad: 8, maxHeight: 560 }),
   },
   {
     name: "share",
@@ -128,7 +131,7 @@ const SHOTS = [
     name: "agents",
     url: "/p/ma-auto-evals/settings/agents",
     ready: ".agent-list .agent-card",
-    clip: (page) => around(page, ["main .shell-body"], { pad: 8, maxHeight: 560 }),
+    clip: (page) => around(page, ["main .agents-page, main .shell-body"], { pad: 8, maxHeight: 560 }),
   },
 ];
 
@@ -172,7 +175,7 @@ async function toWebp(encoder, png) {
   const encoder = await (await browser.newContext()).newPage();
   const problems = [];
   for (const theme of ["light", "dark"]) {
-    const context = await browser.newContext({ viewport: VIEWPORT, colorScheme: theme, deviceScaleFactor: 1, reducedMotion: "reduce" });
+    const context = await followSystemTheme(await browser.newContext({ viewport: VIEWPORT, colorScheme: theme, deviceScaleFactor: 1, reducedMotion: "reduce" }));
     await routeDist(context, dist);
     await context.addInitScript(() => {
       try {

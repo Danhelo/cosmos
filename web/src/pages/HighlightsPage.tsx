@@ -2,16 +2,16 @@ import { useState, type MouseEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, type Highlight, type HighlightFacets, type ProjectTag } from "../api";
 import { DebouncedInput } from "../components/DebouncedInput";
-import { HighlightCard, HighlightDialog, HighlighterIcon, TagChip, useProjectTags } from "../components/Highlights";
+import { HighlightCard, HighlightDialog, TagChip, useProjectTags } from "../components/Highlights";
 import { Pager } from "../components/Pager";
-import { Async, Empty } from "../components/States";
-import { Button, ButtonLink, FacetList, FilterBar, PageHeader, Segmented, usePhone, type Facet } from "../components/ui";
+import { Async, Loading } from "../components/States";
+import { Button, ButtonLink, EmptyDrawing, EmptyState, FacetList, FilterBar, PageHeader, Segmented, useArrival, usePhone, type Facet } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
 import { useAsync, useDismiss, useDocumentTitle, useMe } from "../hooks";
 import { activeCount, type Filters } from "../lib/filters";
 import { plural } from "../lib/format";
 import { groupHighlights, tagColor, type GroupBy } from "../lib/highlights";
-import { hasRole, projectPath, roleIn } from "../lib/projects";
+import { hasRole, projectPath, roleIn, runsPath } from "../lib/projects";
 
 const KEYS = ["tag", "run", "scenario", "author", "confirmed", "q", "group", "offset"] as const;
 type Key = (typeof KEYS)[number];
@@ -185,6 +185,7 @@ export function HighlightsPage() {
     setFresh((n) => n + 1);
   };
   const filterCount = activeCount(filters, ["offset", "group"]);
+  const arrive = useArrival(board.data !== undefined, project);
   const clear = () => set(Object.fromEntries(KEYS.filter((k) => k !== "group").map((k) => [k, undefined])) as Filters<Key>);
   const search = <DebouncedInput type="search" className="grow hl-search" aria-label="Search quotes and notes" placeholder="Search quotes and notes…" value={filters.q ?? ""} onCommit={(v) => set({ q: v.trim() || undefined }, true)} />;
   const facetsPanel = <Facets facets={facets} filters={filters} set={set} vocabulary={vocabulary} project={project} canTag={canTag} />;
@@ -202,16 +203,16 @@ export function HighlightsPage() {
     />
   );
   return (
-    <div className={phone ? "page" : "page page-split"}>
+    <div className={phone ? "page hl-page" : "page page-split hl-page"}>
       {/* the filters: a rail on wide screens; on phones the kit's "Filters (n)" sheet under the title */}
       {!phone ? (
-        <aside className="sidebar" aria-label="Filters">
+        <aside className="sidebar hl-rail" aria-label="Filters">
           {facetsPanel}
         </aside>
       ) : null}
       <section className="content" aria-labelledby="board-heading">
         {/* as Runs and Interventions: no crumbs (the switcher names the project), the count on the meta line */}
-        <PageHeader compact live title={<span id="board-heading">Highlights</span>} meta={board.data ? [plural(board.data.total, "highlight")] : undefined} actions={<ExportMenu query={query} total={board.data?.total ?? 0} />} />
+        <PageHeader compact live title={<span id="board-heading">Highlights</span>} meta={board.data ? [plural(board.data.total, "highlight")] : undefined} metaLoading={!board.data && !board.error} actions={<ExportMenu query={query} total={board.data?.total ?? 0} />} />
         {phone ? (
           <>
             <FilterBar label="Filter highlights" query={search} controls={facetsPanel} count={filterCount} onClear={filterCount ? clear : undefined} />
@@ -233,38 +234,49 @@ export function HighlightsPage() {
             Agents and MCP clients propose highlights; they join the board and the exports once someone in the project confirms them.
           </p>
         ) : null}
-        <Async state={board} rows={8}>
-          {(page) =>
-            page.items.length ? (
-              <>
-                <Groups items={page.items} by={group} vocabulary={vocabulary} onEdit={setEditing} onChanged={changed} />
-                <Pager offset={offset} limit={LIMIT} total={page.total} onChange={(o) => set({ offset: String(o) })} />
-              </>
-            ) : filterCount ? (
-              <Empty title="No highlights match these filters.">
-                <Button size="sm" onClick={clear}>
-                  Clear filters
-                </Button>
-              </Empty>
-            ) : (
-              <div className="hl-welcome">
-                <span className="hl-welcome-icon" aria-hidden="true">
-                  <HighlighterIcon size={22} />
-                </span>
-                <h2>Collect what you find</h2>
-                <p>
-                  Select text in any message of a transcript and press <strong>Highlight</strong> (or <kbd>h</kbd>). Give it tags like <code>auditor-leak</code> or{" "}
-                  <code>realism-break</code> and a note: it lands here, grouped by tag, ready to export into a write-up.
-                </p>
-                <p>
-                  <ButtonLink to={projectPath(project)} size="sm" variant="primary">
-                    Open a run
-                  </ButtonLink>
-                </p>
-              </div>
-            )
-          }
-        </Async>
+        <div className={arrive}>
+          <Async state={board} rows={8}>
+            {(page) =>
+              /* grouped by tag, the groups' names, order and descriptions come from the vocabulary: hold the rows until it lands */
+              page.items.length && group === "tag" && tags.data === undefined && !tags.error ? (
+                <Loading rows={8} />
+              ) : page.items.length ? (
+                <>
+                  <Groups items={page.items} by={group} vocabulary={vocabulary} onEdit={setEditing} onChanged={changed} />
+                  <Pager offset={offset} limit={LIMIT} total={page.total} onChange={(o) => set({ offset: String(o) })} />
+                </>
+              ) : filterCount ? (
+                <EmptyState
+                  drawing="nomatch"
+                  title="No highlights match"
+                  action={
+                    <Button size="sm" onClick={clear}>
+                      Clear filters
+                    </Button>
+                  }
+                >
+                  No highlights match these filters.
+                </EmptyState>
+              ) : (
+                <div className="hl-welcome">
+                  <span className="empty-state-icon" aria-hidden="true">
+                    <EmptyDrawing name="first" />
+                  </span>
+                  <h2>Collect what you find</h2>
+                  <p>
+                    Select text in any message of a transcript and press <strong>Highlight</strong> (or <kbd>h</kbd>). Give it tags like <code>auditor-leak</code> or{" "}
+                    <code>realism-break</code> and a note: it lands here, grouped by tag, ready to export into a write-up.
+                  </p>
+                  <p>
+                    <ButtonLink to={runsPath(project)} size="sm" variant="primary">
+                      Open a run
+                    </ButtonLink>
+                  </p>
+                </div>
+              )
+            }
+          </Async>
+        </div>
       </section>
       {editing ? (
         <HighlightDialog

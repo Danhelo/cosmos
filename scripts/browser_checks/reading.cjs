@@ -6,6 +6,24 @@
 "use strict";
 
 const path = require("node:path");
+const { checkContext } = require("./theme.cjs");
+
+// The mock build's facts (web/src/mock/): its API answers inside the app, so a page's fetch cannot read it.
+const MOCK_IDS = {
+  project: "ma-auto-evals",
+  roll: "k7q2m4xa",
+  rollSample: 101,
+  rollPlain: 201,
+  mockSample: 202,
+  inspectSample: 501,
+  swarmSample: 401,
+  chatSample: 1015, // DEEP_SAMPLE: a model chat whose channel_post carries no content
+  review: "/p/ma-auto-evals/review/1/6",
+  reviewBranches: 1, // the masked sample of that item has one branch
+  share: { sample: { token: "css_demo0001_0123456789abcdefghijklmnopqrstuv" } },
+};
+const MOCK_LEVELS = { 101: "notice" };
+let mockBase = "\0";
 
 /** On phones the transcript's first message starts within this many pixels of the top of the page (plan 7.2:
  * the auditor's scaffolding before it folds onto the messages it wrote, so the message itself is measured). */
@@ -31,7 +49,8 @@ async function firstRowTop(page) {
 }
 
 /** A sample's health level from the API (null when the server sends none), read from a page of the app. */
-const levelOf = (page, id) => page.evaluate(async (id) => (await (await fetch(`/api/samples/${id}`)).json())?.health?.level ?? null, id);
+const levelOf = (page, id) =>
+  MOCK_LEVELS[id] !== undefined && page.url().startsWith(mockBase) ? MOCK_LEVELS[id] : page.evaluate(async (id) => (await (await fetch(`/api/samples/${id}`)).json())?.health?.level ?? null, id);
 
 /** What has keyboard focus, for a message. */
 const focused = (page) => page.evaluate(() => document.activeElement?.outerHTML.slice(0, 90) ?? "nothing");
@@ -57,7 +76,7 @@ async function smallControls(page, required, optional = []) {
           // a checkbox's target is the label around it
           const b = (el.matches("input[type=checkbox], input[type=radio]") && el.closest("label")) ? el.closest("label").getBoundingClientRect() : el.getBoundingClientRect();
           // an inline link in a sentence is exempt (WCAG 2.5.8); the sentence's own buttons are not
-          if (el.tagName === "A" && getComputedStyle(el).display === "inline" && el.closest(".msg-note")) continue;
+          if (el.tagName === "A" && getComputedStyle(el).display === "inline" && el.closest(".msg-note, .branch-fork")) continue;
           if (b.height < min) problems.push(`${(el.getAttribute("aria-label") || el.textContent.trim()).slice(0, 28) || el.className} ${Math.round(b.height)}px`);
         }
       }
@@ -88,7 +107,7 @@ async function roundTrip(page, { what, selector, open, trigger, problems, name, 
     const s = getComputedStyle(d);
     return `${s.borderTopLeftRadius} | ${s.boxShadow}`;
   });
-  if (shot) await page.screenshot({ path: shot });
+  if (shot) await page.screenshot({ animations: "disabled", path: shot });
   await page.keyboard.press("Escape");
   await page.locator(`${selector}[open]`).waitFor({ state: "detached", timeout: 10000 });
   if (trigger && !(await trigger.evaluate((el) => el === document.activeElement))) {
@@ -141,7 +160,7 @@ async function run(page, cfg, ctx) {
     // the shared page, as someone without an account sees it
     if (ids.share?.sample?.token) {
       const { name: _name, ...options } = cfg;
-      const context = await page.context().browser().newContext(options);
+      const context = await checkContext(page.context().browser(), options);
       try {
         const shared = await context.newPage();
         await shared.goto(`${base}/s/${ids.share.sample.token}`);
@@ -157,26 +176,27 @@ async function run(page, cfg, ctx) {
     }
   }
 
-  // --- the sample page's structure: crumbs, title, the outcome strip, at most 3 buttons and the overflow
+  // --- the sample page's structure (spec 18 §2.2): crumbs that end in the sample's place in its run, the title,
+  // the outcome line, at most 3 buttons (previous, next, Share) and the overflow
   await page.goto(sample);
   await settle(page, ".vrow[id^=msg-]");
   const head = await page.evaluate(() => {
     const header = document.querySelector(".sample-head");
     const actions = header?.querySelector(".head-actions");
     const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
-    const buttons = actions ? [...actions.querySelectorAll("button, summary")].filter((b) => visible(b) && !b.closest(".overflow-menu")) : [];
+    const buttons = actions ? [...actions.querySelectorAll("a[href], button, summary")].filter((b) => visible(b) && !b.closest(".overflow-menu, .panel-toggle")) : [];
     return {
-      crumbs: header?.querySelector(".crumbs")?.textContent ?? "",
+      crumbs: (header?.querySelector(".crumbs")?.textContent ?? "").replace(/\s+/g, " ").trim(),
       title: header?.querySelector("h1")?.textContent ?? "",
       buttons: buttons.map((b) => b.textContent.trim() || b.getAttribute("aria-label")),
       overflow: Boolean(header?.querySelector(".overflow-menu > summary")),
       strip: Boolean(document.querySelector(".outcome-strip .outcome-item")),
     };
   });
-  if (!/Runs/.test(head.crumbs) || !/ \/ .* \/ e\d+$/.test(head.crumbs)) problems.push(`reading@${name}: the sample's crumbs read "${head.crumbs}"`);
+  if (!/Sample \d+ of \d+$/.test(head.crumbs)) problems.push(`reading@${name}: the sample's crumbs read "${head.crumbs}"`);
   if (!/epoch \d+$/.test(head.title)) problems.push(`reading@${name}: the sample's title reads "${head.title}"`);
   if (head.buttons.length > 3 || !head.overflow) problems.push(`reading@${name}: the sample header shows ${head.buttons.join(", ")}${head.overflow ? " and ⋯" : " and no ⋯"}`);
-  if (!head.strip) problems.push(`reading@${name}: the sample has no outcome strip`);
+  if (!head.strip) problems.push(`reading@${name}: the sample has no outcome line`);
   // on a phone, with touch-sized buttons, the position and the actions share one row: no ⋯ alone on a row
   if (phone) {
     const row = await page.evaluate(() => {
@@ -193,10 +213,10 @@ async function run(page, cfg, ctx) {
     if (cfg.hasTouch && !row.touch) problems.push(`reading@${name}: (hover: none) does not match on a touch configuration`);
     if (!row.oneRow) problems.push(`reading@${name}: the sample header's position and actions wrap (tops ${row.tops.join(", ")})`);
   }
-  // touch screens: the header's and the toolbar's controls, the note's "Show the replayed ops", the timeline's
-  // rows and the branch tree's zoom buttons reach a finger's size
+  // touch screens: the header's and the sample bar's controls, the branch path's, the note's "Show the replayed
+  // ops", the timeline's rows and the branch tree's zoom buttons reach a finger's size
   if (cfg.hasTouch) {
-    const small = await smallControls(page, [".sample-head .head-actions", ".transcript-toolbar", ".vrow .msg-head"], [".msg-note"]);
+    const small = await smallControls(page, [".sample-head .head-actions", ".sample-bar", ".vrow .msg-head", ".branch-path"], [".msg-note"]);
     await page.goto(`${base}/samples/${ids.rollSample}?tab=timeline`);
     await settle(page, ".timeline-toggle");
     small.push(...(await smallControls(page, [".timeline-toggle"])));
@@ -207,84 +227,196 @@ async function run(page, cfg, ctx) {
     await page.goto(sample);
     await settle(page, ".vrow[id^=msg-]");
   }
-  // the rollback sample is not clean: its flags link to their first op, and on phones (where the strip leaves
-  // the health out) a banner over the transcript says so; wider screens have the strip alone
-  if (!phone && !(await page.locator(".outcome-strip a.outcome-flag[href*='rev=']").count())) problems.push(`reading@${name}: the outcome strip links no flag to its op`);
-  const banners = await page.locator(".rail-banner .health-banner").count();
-  if (phone && !banners) problems.push(`reading@${name}: the not-clean sample has no health banner`);
-  if (!phone && banners) problems.push(`reading@${name}: the health banner repeats the outcome strip's health`);
-  if ((await sideways(page)) > 0) problems.push(`reading@${name}: the sample page scrolls sideways`);
-
-  // the message actions show at full strength without a hover (quiet by their colour, never faded)
-  const dim = await page.evaluate(() => {
-    const actions = [...document.querySelectorAll(".vrow[id^=msg-] .msg-actions > *")].slice(0, 6);
-    return actions.length ? Math.min(...actions.map((a) => Number(getComputedStyle(a).opacity))) : null;
-  });
-  if (dim === null || dim < 1) problems.push(`reading@${name}: a message's actions are faded (opacity ${dim})`);
-
-  // --- the rail: beside the transcript on wide screens; below 1100px one sheet with Notes | Details
-  const shapes = [];
-  if (desk) {
-    const tabs = await page.locator(".sample-rail .rail-tabs [role=tab]").allInnerTexts();
-    if (!tabs.some((t) => t.startsWith("Notes")) || !tabs.some((t) => t.startsWith("Details"))) problems.push(`reading@${name}: the rail's tabs are ${tabs.join(", ")}`);
-    if (await page.locator(".rail-bar").count()) problems.push(`reading@${name}: the rail's sheet buttons show beside the rail`);
-  } else {
-    if (await page.locator(".sample-rail, .transcript-side").count()) problems.push(`reading@${name}: a phone shows the rail inline`);
-    const notes = page.locator(".rail-bar .rail-open", { hasText: "Notes" });
-    shapes.push(
-      await roundTrip(page, {
-        what: "Notes sheet",
-        selector: "dialog.sample-sheet",
-        open: () => notes.click(),
-        trigger: notes,
-        problems,
-        name,
-        shot: path.join(out, `sample-sheet-notes-${name}.png`),
-      }),
+  // the rollback sample is not clean: its flags link to their first op; the outcome line keeps the health first at
+  // every width (on phones too, where the rest folds), and no banner repeats it
+  if (!phone && !(await page.locator(".outcome-strip a.outcome-flag[href*='rev=']").count())) problems.push(`reading@${name}: the outcome line links no flag to its op`);
+  if ((await levelOf(page, ids.rollSample)) !== "clean") {
+    const lead = await page.locator(".outcome-strip .outcome-item").first().evaluate((el) => Boolean(el.querySelector(".health-badge"))).catch(() => false);
+    if (!lead) problems.push(`reading@${name}: the not-clean sample's outcome line does not start with its level`);
+  }
+  if (await page.locator(".health-banner").count()) problems.push(`reading@${name}: a health banner repeats the outcome line's health`);
+  // an op card in the transcript (spec 18 §2.2): where and when in .event-at, its author's chip in the head, its op
+  // name with no title (the name is the text)
+  const opCards = () =>
+    page.$$eval(".vlist .event-op", (cards) =>
+      cards.map((card) => ({
+        where: Boolean(card.querySelector(".event-head .event-at .event-where")),
+        titled: card.querySelector(".op-name")?.hasAttribute("title") ?? false,
+        author: Boolean(card.querySelector(".event-head .author")),
+      })),
     );
-    const details = page.locator(".rail-bar .rail-open", { hasText: "Details" });
-    await details.click();
-    const sheet = page.locator("dialog.sample-sheet[open]");
-    await sheet.locator(".rail-details .side-block").first().waitFor({ timeout: 10000 });
-    const tabs = await sheet.locator(".rail-tabs [role=tab]").allInnerTexts();
-    if (!tabs.some((t) => t.startsWith("Notes")) || !tabs.some((t) => t.startsWith("Details"))) problems.push(`reading@${name}: the sheet's tabs are ${tabs.join(", ")}`);
-    await page.screenshot({ path: path.join(out, `sample-sheet-details-${name}.png`) });
-    await page.keyboard.press("Escape");
-    await sheet.waitFor({ state: "detached", timeout: 10000 });
-    // the toolbar stays under the top while the transcript scrolls
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight / 2));
-    await page.waitForTimeout(300);
-    const stuck = await page.evaluate(() => {
-      const bar = document.querySelector(".transcript-toolbar")?.getBoundingClientRect();
-      const top = document.querySelector("header.topbar");
-      const under = top && ["sticky", "fixed"].includes(getComputedStyle(top).position) ? top.getBoundingClientRect().bottom : 0;
-      return bar ? Math.abs(bar.top - under) <= 1 : false;
-    });
-    if (!stuck) problems.push(`reading@${name}: the transcript toolbar scrolls away`);
-    // the banner opens Details at the health; an op's link there closes the sheet and lands on its moment
-    await page.evaluate(() => window.scrollTo(0, 0));
-    if (!phone) {
-      await details.click();
-    } else {
-      await page.locator(".rail-banner .health-banner").click();
-    }
-    const op = sheet.locator(".flag-links a[href*='rev=']").first();
-    await op.waitFor({ timeout: 10000 });
-    await op.click();
-    await sheet.waitFor({ state: "detached", timeout: 10000 }).catch(() => problems.push(`reading@${name}: an op's link leaves the sheet open over its moment`));
-    await page.waitForFunction(() => /^#msg-\d+/.test(location.hash), null, { timeout: 10000 }).catch(() => null);
-    await page.waitForTimeout(600);
-    const landed = await page.evaluate(() => {
-      const seq = location.hash.match(/^#msg-(\d+)/)?.[1];
-      const row = seq ? document.getElementById(`msg-${seq}`) : null;
-      if (!row) return `no message (${location.hash || "no hash"})`;
-      const box = row.getBoundingClientRect();
-      return box.bottom > 0 && box.top < window.innerHeight ? "" : `#msg-${seq} off screen at ${Math.round(box.top)}px`;
-    });
-    if (landed) problems.push(`reading@${name}: an op's link in the sheet lands on ${landed}`);
+  let ops = await opCards();
+  // the rollback fixture's branch-1 folds its ops into provenance rows; its root branch keeps the cards
+  if (!ops.length) {
+    await page.goto(`${base}/samples/${ids.rollSample}?branch=branch-0`);
+    await settle(page, ".vrow[id^=msg-]");
+    ops = await opCards();
     await page.goto(sample);
     await settle(page, ".vrow[id^=msg-]");
   }
+  if (!ops.length) problems.push(`reading@${name}: the rollback sample's transcript shows no op card`);
+  if (ops.some((op) => !op.where)) problems.push(`reading@${name}: an op card has no .event-at with its .event-where`);
+  if (ops.some((op) => op.titled)) problems.push(`reading@${name}: an op card's .op-name has a title`);
+  if (!ops.some((op) => op.author)) problems.push(`reading@${name}: no op card names its author in its head`);
+  if ((await sideways(page)) > 0) problems.push(`reading@${name}: the sample page scrolls sideways`);
+
+  // the message actions (spec 18 §2.2): with a mouse, hidden at rest and shown on hover and on keyboard focus in
+  // the row; on touch screens shown at rest at 40px; the highlight action of a message with highlights shows at
+  // rest everywhere (its count is information)
+  const hover = await page.evaluate(() => matchMedia("(hover: hover)").matches);
+  const actionsOf = (row) =>
+    row.evaluate((el) =>
+      // a popover's target is its summary
+      [...el.querySelectorAll(".msg-actions > *")].map((a) => ({ shown: Number(getComputedStyle(a).opacity), h: Math.round((a.matches("details") ? a.querySelector(":scope > summary") ?? a : a).getBoundingClientRect().height), hl: a.matches(".msg-hl.has-highlights"), what: a.className })),
+    );
+  const row = page.locator(".vrow[id^=msg-]", { has: page.locator(".msg-actions") }).first();
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(200);
+  const rest = await actionsOf(row);
+  if (!rest.length) problems.push(`reading@${name}: a message has no actions`);
+  const lit = await page.$$eval(".vrow[id^=msg-] .msg-actions > .msg-hl.has-highlights", (els) => els.map((a) => Number(getComputedStyle(a).opacity)));
+  if (lit.some((o) => o < 1)) problems.push(`reading@${name}: the highlight action of a message with highlights is faded at rest`);
+  if (hover) {
+    const shown = rest.filter((a) => !a.hl && a.shown > 0);
+    if (shown.length) problems.push(`reading@${name}: a message's actions show at rest with a mouse (${shown.map((a) => `${a.what} ${a.shown}`).join(", ")})`);
+    await row.locator(".msg-head").hover();
+    await page.waitForTimeout(250);
+    const hovered = (await actionsOf(row)).filter((a) => a.shown < 1);
+    if (hovered.length) problems.push(`reading@${name}: hovering a message leaves its actions faded`);
+    await page.mouse.move(0, 0);
+    await row.locator("a.msg-seq").focus();
+    await page.waitForTimeout(250);
+    const focusedRow = (await actionsOf(row)).filter((a) => a.shown < 1);
+    if (focusedRow.length) problems.push(`reading@${name}: keyboard focus in a message leaves its actions faded`);
+    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  } else {
+    const faded = rest.filter((a) => a.shown < 1 || a.h < 40);
+    if (faded.length) problems.push(`reading@${name}: on a touch screen a message's actions are faded or under 40px (${faded.map((a) => `${a.what} ${a.shown} ${a.h}px`).join(", ")})`);
+  }
+
+  // the transcript's measure at 1280 (spec 18 §2.2): 16px text on a 26px line, at most 68ch wide; no box around a
+  // message; no serif inside the transcript
+  if (cfg.viewport.width === 1280) {
+    const measure = await page.evaluate(() => {
+      const content = document.querySelector(".vrow[id^=msg-] .msg-content");
+      if (!content) return null;
+      const s = getComputedStyle(content);
+      const probe = document.createElement("span");
+      probe.style.cssText = "position:absolute;visibility:hidden;width:68ch";
+      content.append(probe);
+      const limit = probe.getBoundingClientRect().width;
+      probe.remove();
+      const boxed = [...document.querySelectorAll(".vlist .msg")].filter((m) => {
+        const b = getComputedStyle(m);
+        return ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(b[`border${side}Width`]) > 0 && b[`border${side}Style`] !== "none");
+      }).length;
+      const serif = [...document.querySelectorAll(".vlist *")].filter((el) => /instrument serif|georgia|times|ui-serif/i.test(getComputedStyle(el).fontFamily.split(",")[0])).length;
+      return { size: s.fontSize, line: s.lineHeight, width: Math.round(content.getBoundingClientRect().width), limit: Math.round(limit), boxed, serif };
+    });
+    if (!measure) problems.push(`reading@${name}: no message text to measure`);
+    else {
+      if (measure.size !== "16px" || measure.line !== "26px") problems.push(`reading@${name}: a message's text is ${measure.size} on ${measure.line}, not 16px on 26px`);
+      if (measure.width > measure.limit + 1) problems.push(`reading@${name}: a message's text is ${measure.width}px wide, over 68ch (${measure.limit}px)`);
+      if (measure.boxed) problems.push(`reading@${name}: ${measure.boxed} messages have a border`);
+      if (measure.serif) problems.push(`reading@${name}: ${measure.serif} elements in the transcript use the serif`);
+    }
+  }
+
+  // --- the side panel on members' pages (spec 18 §2.2; spec 14's panel.cjs owns the frame): ⌘J opens it with
+  // Threads, Ask and Details; Details holds the sample's sections (details.side-block#sample-*); an op's link there lands on its
+  // moment (on phones the sheet closes first); a message's thread marker opens the Threads tab; a phone's sheet
+  // closes with Esc and gives focus back to the toggle
+  const shapes = [];
+  const panel = phone ? "dialog.panel-sheet[open]" : "aside.side-panel";
+  const toggle = page.locator("main button.panel-toggle, header.topbar-phone button.panel-toggle").first();
+  if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
+  await page.waitForFunction(() => document.querySelector("button.panel-toggle")?.getAttribute("aria-expanded") === "false", null, { timeout: 5000 }).catch(() => null);
+  await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  const mod = await page.evaluate(() => (/Mac|iPhone|iPad|iPod/.test(navigator.userAgentData?.platform ?? navigator.platform) ? "Meta" : "Control"));
+  await page.keyboard.press(`${mod}+j`);
+  const opened = await page.locator(`${panel} [role=tab]`).first().waitFor({ timeout: 10000 }).then(() => true, () => false);
+  if (!opened) problems.push(`reading@${name}: ⌘J does not open the side panel`);
+  else {
+    const tabs = await page.locator(`${panel} [role=tab]`).allInnerTexts();
+    for (const want of ["Threads", "Ask", "Details"]) if (!tabs.some((t) => t.startsWith(want))) problems.push(`reading@${name}: the side panel's tabs are ${tabs.join(", ")}`);
+    await page.locator(`${panel} [role=tab]`, { hasText: "Details" }).click();
+    await page.locator(`${panel} #side-panel-details details.side-block[id^=sample-]`).first().waitFor({ timeout: 10000 }).catch(() => problems.push(`reading@${name}: the panel's Details has no section of the sample`));
+    await page.screenshot({ animations: "disabled", path: path.join(out, `sample-panel-details-${name}.png`) });
+    if (phone) {
+      // the sheet as a phone opens it, from the toggle: Esc closes it and gives focus back to the toggle
+      await page.keyboard.press("Escape");
+      await page.locator(panel).waitFor({ state: "detached", timeout: 10000 }).catch(() => problems.push(`reading@${name}: Esc leaves the panel's sheet open`));
+      await toggle.click();
+      await page.locator(`${panel} [role=tab]`).first().waitFor({ timeout: 10000 }).catch(() => problems.push(`reading@${name}: the toggle does not open the panel's sheet`));
+      await page.keyboard.press("Escape");
+      await page.locator(panel).waitFor({ state: "detached", timeout: 10000 }).catch(() => problems.push(`reading@${name}: Esc leaves the panel's sheet open`));
+      if (!(await page.evaluate(() => document.activeElement?.matches("button.panel-toggle")))) problems.push(`reading@${name}: closing the panel's sheet leaves focus on ${await focused(page)}`);
+      await toggle.click();
+      await page.locator(`${panel} [role=tab]`, { hasText: "Details" }).click();
+    }
+    const op = page.locator(`${panel} #side-panel-details .flag-links a[href*='rev=']`).first();
+    if (await op.waitFor({ timeout: 10000 }).then(() => true, () => false)) {
+      await op.click();
+      if (phone) await page.locator(panel).waitFor({ state: "detached", timeout: 10000 }).catch(() => problems.push(`reading@${name}: an op's link leaves the panel's sheet open over its moment`));
+      await page.waitForFunction(() => /^#msg-\d+/.test(location.hash), null, { timeout: 10000 }).catch(() => null);
+      await page.waitForTimeout(600);
+      const landed = await page.evaluate(() => {
+        const seq = location.hash.match(/^#msg-(\d+)/)?.[1];
+        const row = seq ? document.getElementById(`msg-${seq}`) : null;
+        if (!row) return `no message (${location.hash || "no hash"})`;
+        const box = row.getBoundingClientRect();
+        return box.bottom > 0 && box.top < window.innerHeight ? "" : `#msg-${seq} off screen at ${Math.round(box.top)}px`;
+      });
+      if (landed) problems.push(`reading@${name}: an op's link in Details lands on ${landed}`);
+    } else problems.push(`reading@${name}: the not-clean sample's Details links no flag to its op`);
+  }
+  await page.goto(sample);
+  await settle(page, ".vrow[id^=msg-]");
+  const marker = page.locator(".vrow[id^=msg-] button.msg-comments").first();
+  if (await marker.count()) {
+    await marker.click();
+    await page.locator(`${panel} [role=tab][aria-selected=true]`, { hasText: "Threads" }).waitFor({ timeout: 10000 }).catch(() => problems.push(`reading@${name}: a message's thread marker does not open the Threads tab`));
+    // threads on the sample's other branches: "Also on" links each branch by name
+    const also = await page.locator(`${panel} .threads-tab .thread-also a`).evaluateAll((els) => els.map((a) => ({ mono: a.classList.contains("mono"), href: a.getAttribute("href") ?? "" })));
+    if (also.some((a) => !a.mono || !/[?&]branch=/.test(a.href))) problems.push(`reading@${name}: the Threads tab's "Also on" links ${JSON.stringify(also)}`);
+    if (phone) await page.keyboard.press("Escape");
+    await page.goto(sample);
+    await settle(page, ".vrow[id^=msg-]");
+  }
+
+  // the sample bar stays at the top while the transcript scrolls: at 0 beside the sidebar (spec 14), under the
+  // phone's bar on phones; a message moved to (j) is not under it
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight / 2));
+  await page.waitForTimeout(300);
+  const stuck = await page.evaluate(() => {
+    const bar = document.querySelector(".sample-bar")?.getBoundingClientRect();
+    const top = innerWidth > 720 ? null : document.querySelector("header.topbar-phone");
+    const under = top && ["sticky", "fixed"].includes(getComputedStyle(top).position) ? top.getBoundingClientRect().bottom : 0;
+    return bar ? Math.abs(bar.top - under) <= 1 : false;
+  });
+  if (!stuck) problems.push(`reading@${name}: the sample bar scrolls away`);
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
+  await page.keyboard.press("j");
+  await page.keyboard.press("j");
+  await page.waitForTimeout(400);
+  const covered = await page.evaluate(() => {
+    const seq = location.hash.match(/^#msg-(\d+)/)?.[1];
+    const row = seq ? document.getElementById(`msg-${seq}`) : null;
+    const bar = document.querySelector(".sample-bar")?.getBoundingClientRect();
+    return row && bar ? Math.round(bar.bottom - row.getBoundingClientRect().top) : null;
+  });
+  if (covered !== null && covered > 1) problems.push(`reading@${name}: the sample bar covers the message moved to by ${covered}px`);
+  await page.goto(sample);
+  await settle(page, ".vrow[id^=msg-]");
+
+  // --- a share link keeps the rail (spec 18 §2.2): beside the transcript at 1100px and over; below, one sheet with
+  // Notes | Details
+  if (ids.share?.sample?.token) await sharedRail(page, cfg, { base, out, ids, problems });
+  if (ids.share?.sample?.token) await notesHandle(page, cfg, { base, ids, problems });
+  await transcriptBack(page, cfg, { base, ids, problems });
 
   // --- the dialogs: each opens, stays on screen, closes with Escape and gives focus back
   const share = page.locator(".sample-head .share-button");
@@ -305,21 +437,19 @@ async function run(page, cfg, ctx) {
   );
   const mark = page.locator(".vrow[id^=msg-] .msg-hl").first();
   shapes.push(await roundTrip(page, { what: "highlight dialog", selector: "dialog.hl-dialog", open: () => mark.click(), trigger: mark, problems, name }));
-  const hint = page.locator(".keys-hint");
-  shapes.push(
-    await roundTrip(page, {
-      what: "key overlay",
-      selector: "dialog.keys-dialog",
-      open: async () => {
-        if (desk) return hint.click();
-        await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
-        await page.keyboard.press("?");
-      },
-      trigger: desk ? hint : null,
-      problems,
-      name,
-    }),
-  );
+  // the key overlay opens with ? at every width (the ? Keys button is gone); it lists the Run grid keys on a run
+  // page only
+  const overlay = async () => {
+    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+    await page.keyboard.press("?");
+  };
+  const grid = async () => /Run grid/.test(await page.locator("dialog.keys-dialog[open]").textContent());
+  await overlay();
+  await page.locator("dialog.keys-dialog[open]").waitFor({ timeout: 10000 }).catch(() => null);
+  if (await grid().catch(() => false)) problems.push(`reading@${name}: the sample page's key overlay lists the Run grid keys`);
+  await page.keyboard.press("Escape");
+  await page.locator("dialog.keys-dialog[open]").waitFor({ state: "detached", timeout: 10000 }).catch(() => null);
+  shapes.push(await roundTrip(page, { what: "key overlay", selector: "dialog.keys-dialog", open: overlay, trigger: null, problems, name }));
   // a phone's sheet is a bottom sheet: compare the centred dialogs among themselves, and the sheets
   const centred = shapes.filter(([what]) => !/sheet/i.test(what));
   if (new Set(centred.map(([, shape]) => shape)).size > 1) problems.push(`reading@${name}: the dialogs differ: ${centred.map(([w, s]) => `${w} ${s}`).join("; ")}`);
@@ -364,6 +494,15 @@ async function run(page, cfg, ctx) {
   }
   await page.keyboard.press("2");
   await page.waitForURL(/[?&]tab=branches/, { timeout: 5000 }).catch(() => problems.push(`reading@${name}: 2 does not open the Branches tab`));
+
+  // the run page's key overlay lists the Run grid keys
+  await page.goto(`${base}/runs/${ids.roll}`);
+  await settle(page, ".sample-star");
+  await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  await page.keyboard.press("?");
+  const runKeys = await page.locator("dialog.keys-dialog[open]").textContent({ timeout: 10000 }).catch(() => "");
+  if (!/Run grid/.test(runKeys)) problems.push(`reading@${name}: the run page's key overlay does not list the Run grid keys`);
+  await page.keyboard.press("Escape");
 
   // --- a health queue (?queue=health:<level>, the run's health panel links it): the triage bar is the page's
   // one prev/next (the header's run-wide position is left out), its steps keep the queue, and e opens the
@@ -420,7 +559,7 @@ async function run(page, cfg, ctx) {
     await page.locator(".toolbar-options > summary").click();
     await page.locator(".toolbar-options-body .check").first().waitFor({ timeout: 10000 });
     if ((await sideways(page)) > 0) problems.push(`reading@${name}: the Options menu pushes the page sideways`);
-    await page.screenshot({ path: path.join(out, `transcript-options-${name}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(out, `transcript-options-${name}.png`) });
     await page.keyboard.press("Escape");
   }
   await page.goto(`${base}/samples/${ids.swarmSample}?kind=agent&agent=react-2`);
@@ -436,8 +575,199 @@ async function run(page, cfg, ctx) {
   const pressed = chips.filter((c) => c.pressed === "true").map((c) => c.text);
   if (chips.length !== 3 || pressed.length !== 1 || !pressed[0].startsWith("react-2")) problems.push(`reading@${name}: the agent chips are ${JSON.stringify(chips)}`);
   if ((await sideways(page)) > 0) problems.push(`reading@${name}: the agent chips push the page sideways`);
-  await page.screenshot({ path: path.join(out, `transcript-agent-chips-${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: path.join(out, `transcript-agent-chips-${name}.png`) });
   await agentLanes(page, cfg, { url: `${base}/samples/${ids.rollPlain}?tab=timeline`, out, problems });
+
+  // --- tool calls (spec 18 §2.2): a channel_post's message shows with no click, also on an assistant message whose
+  // own content is empty (the mock's Model chat); the rollback fixture records its agents' calls in each agent's
+  // own conversation, so on a stack the One agent view of its first poster is read when Model chat has none
+  const callsShown = () =>
+    page.$$eval(".vrow[id^=msg-] .tool-call-line", (lines) =>
+      lines
+        .filter((line) => line.querySelector(".tool-fn")?.textContent === "channel_post")
+        .map((line) => {
+          const text = line.parentElement.querySelector(".msg-call-text");
+          return Boolean(text && text.getClientRects().length && getComputedStyle(text).visibility !== "hidden");
+        }),
+    );
+  await page.goto(`${base}/samples/${ids.chatSample ?? ids.rollSample}?kind=chat`);
+  await settle(page, ".vrow[id^=msg-]");
+  let posts = await callsShown();
+  if (!posts.length && !ids.chatSample) {
+    await page.goto(`${base}/samples/${ids.rollSample}?branch=branch-1&kind=agent&agent=pm`);
+    await settle(page, ".vrow[id^=msg-]");
+    posts = await callsShown();
+  }
+  if (!posts.length) problems.push(`reading@${name}: Model chat shows no channel_post call`);
+  else if (posts.some((shown) => !shown)) problems.push(`reading@${name}: ${posts.filter((shown) => !shown).length} channel_post calls in Model chat hide their message until clicked`);
+
+  // --- the blind frame (spec 18 §2.2, a judge audit's item) at 1280 and 390: the view controls and the branch path
+  // when the sample has them; no thread marker, no comment, tag or highlight action
+  if (cfg.viewport.width === 1280 || cfg.viewport.width === 390) {
+    let item = ids.review ?? null;
+    let branchCount = ids.reviewBranches ?? 0;
+    if (!item && ids.l2) {
+      const found = await page
+        .evaluate(async (slug) => {
+          const audits = (await (await fetch(`/api/runs/${slug}/judge-audits`)).json())?.items ?? [];
+          if (!audits.length) return null;
+          const masked = await (await fetch(`/api/judge-audits/${audits[0].id}/items/1`)).json();
+          return { id: audits[0].id, branches: masked?.sample?.branches?.length ?? 0 };
+        }, ids.l2)
+        .catch(() => null);
+      if (found) {
+        item = `/p/${ids.project}/review/${found.id}/1`;
+        branchCount = found.branches;
+      }
+    }
+    if (!item) console.log(`reading@${name}: no judge audit on ${ids.l2 ?? "the L2 run"} yet, so the blind frame is not checked (judgeAuditFlow makes one)`);
+    else {
+      await page.goto(`${base}${item}`);
+      await settle(page, ".vrow[id^=msg-]");
+      const frame = await page.evaluate(() => ({
+        toolbar: Boolean(document.querySelector("main .transcript-toolbar")),
+        path: Boolean(document.querySelector("main .branch-path")),
+        masked: [".msg-comments", ".msg-comment", ".msg-hl", ".tag-add", ".side-panel", "button.panel-toggle"].filter((sel) => document.querySelector(sel)),
+        note: document.querySelector("main .audit-item-note")?.textContent ?? "",
+      }));
+      if (!frame.toolbar) problems.push(`reading@${name}: the blind frame has no view controls`);
+      if (branchCount > 1 && !frame.path) problems.push(`reading@${name}: the blind frame's sample has branches and no branch path`);
+      if (frame.masked.length) problems.push(`reading@${name}: the blind frame shows ${frame.masked.join(", ")}`);
+      if (frame.note !== "Blind: the sample's name, condition, scores and notes are hidden until you stop.") problems.push(`reading@${name}: the blind frame's note reads ${JSON.stringify(frame.note)}`);
+      if ((await sideways(page)) > 0) problems.push(`reading@${name}: the blind frame scrolls sideways`);
+    }
+  }
+}
+
+/**
+ * The share link's notes rail at its own width (spec 14 §2.7): above 1100px its handle, `Notes and details width`,
+ * resizes it from 320 by pointer and key while the transcript keeps 480; at 390 there is no handle.
+ */
+async function notesHandle(page, cfg, { base, ids, problems }) {
+  const { name, ...options } = cfg;
+  const context = await checkContext(page.context().browser(), options);
+  try {
+    const shared = await context.newPage();
+    await shared.goto(`${base}/s/${ids.share.sample.token}`);
+    await settle(shared, ".vrow[id^=msg-]");
+    const visible = await shared.evaluate(() => [...document.querySelectorAll(".column-handle")].some((h) => getComputedStyle(h).display !== "none" && h.getBoundingClientRect().width > 0));
+    if (cfg.viewport.width <= 1100) {
+      if (visible) problems.push(`reading@${name}: the shared sample shows a column handle`);
+      return;
+    }
+    const H = ".sample-rail > .column-handle";
+    const width = (sel) => shared.evaluate((s) => Math.round(document.querySelector(s).getBoundingClientRect().width), sel);
+    const label = await shared.locator(H).getAttribute("aria-label");
+    const w0 = await width(".sample-rail");
+    if (label !== "Notes and details width" || w0 !== 320) problems.push(`reading@${name}: the shared notes rail's handle is ${JSON.stringify(label)} on a rail ${w0} wide, not \`Notes and details width\` on 320`);
+    // the handle's line sits in the middle of the gap between the transcript and the rail, not on the text
+    const gap = await shared.evaluate((sel) => {
+      const h = document.querySelector(sel).getBoundingClientRect();
+      return { line: h.left + h.width / 2, from: document.querySelector(".transcript-main").getBoundingClientRect().right, to: document.querySelector(".sample-rail").getBoundingClientRect().left };
+    }, H);
+    if (Math.abs(gap.line - (gap.from + gap.to) / 2) > 1) problems.push(`reading@${name}: the shared notes rail's handle line is at ${Math.round(gap.line)}, not in the middle of the gap ${Math.round(gap.from)}..${Math.round(gap.to)}`);
+    const b = await shared.locator(H).boundingBox();
+    await shared.mouse.move(b.x + b.width / 2, b.y + 200);
+    await shared.mouse.down();
+    await shared.mouse.move(b.x + b.width / 2 - 120, b.y + 200, { steps: 12 });
+    await shared.mouse.up();
+    const max = Number(await shared.locator(H).getAttribute("aria-valuemax"));
+    const w1 = await width(".sample-rail");
+    if (w1 !== Math.min(max, w0 + 120)) problems.push(`reading@${name}: a 120px drag on the shared notes rail gives ${w1}, not ${Math.min(max, w0 + 120)}`);
+    await shared.locator(H).focus();
+    await shared.keyboard.press("End");
+    const main = await width(".transcript-main");
+    if (main < 480) problems.push(`reading@${name}: the shared notes rail at its widest leaves the transcript ${main} wide, under 480`);
+    await shared.keyboard.press("Enter");
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * The transcript's place kept on Back (spec 14 §2.8): a late message a third of the way down, the run opened from
+ * the sample's crumbs and Back; the message is at its old top, and nothing is held a second later (the reveal).
+ */
+async function transcriptBack(page, cfg, { base, ids, problems }) {
+  const { name } = cfg;
+  await page.goto(`${base}/samples/${ids.rollSample}`);
+  await settle(page, ".vrow[id^=msg-]");
+  const late = await page.evaluate(() => [...document.querySelectorAll(".vrow[id^=msg-]")].map((e) => e.id).at(-2));
+  await page.evaluate((id) => {
+    const el = document.getElementById(id);
+    window.scrollTo(0, Math.max(0, el.getBoundingClientRect().top + window.scrollY - window.innerHeight / 3));
+  }, late);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const top = () => page.evaluate((id) => {
+    const el = document.getElementById(id);
+    return el ? Math.round(el.getBoundingClientRect().top) : null;
+  }, late);
+  const saved = await top();
+  const run = `/runs/${ids.roll}`;
+  const link = page.locator(`#main a[href="${run}"]`).first();
+  if (!(await link.count())) return problems.push(`reading@${name}: the sample page has no link to its run`);
+  await page.evaluate((h) => document.querySelector(`#main a[href="${h}"]`).click(), run);
+  await page.waitForURL((u) => u.pathname === run, { timeout: 15000 });
+  await page.waitForFunction(() => !document.querySelector(".skeleton"), null, { timeout: 15000 });
+  await page.goBack();
+  const t0 = Date.now();
+  await page.waitForFunction(() => !document.documentElement.hasAttribute("data-restoring"), null, { timeout: 15000 });
+  const held = Date.now() - t0;
+  const back = await top();
+  if (back === null || Math.abs(back - saved) > 4) problems.push(`reading@${name}: Back to the transcript puts ${late} at ${back}, not its ${saved}`);
+  if (held > 1000) problems.push(`reading@${name}: Back to the transcript holds the page ${held}ms (the reveal path ends within 1000ms)`);
+}
+
+/**
+ * A share link's rail (spec 18 §2.2, kept for share links only), as someone without an account sees it: beside the
+ * transcript at 1100px and over with Notes | Details; below, the rail's buttons open one sheet with both tabs, it
+ * closes with Escape and gives focus back, and an op's link in Details closes the sheet and lands on its moment.
+ * Returns nothing; its problems go to `problems`.
+ */
+async function sharedRail(page, cfg, { base, out, ids, problems }) {
+  const { name, ...options } = cfg;
+  const desk = cfg.viewport.width > 1100;
+  const context = await checkContext(page.context().browser(), options);
+  try {
+    const shared = await context.newPage();
+    await shared.goto(`${base}/s/${ids.share.sample.token}`);
+    await settle(shared, ".vrow[id^=msg-]");
+    if (desk) {
+      const tabs = await shared.locator(".sample-rail .rail-tabs [role=tab]").allInnerTexts();
+      if (!tabs.some((t) => t.startsWith("Notes")) || !tabs.some((t) => t.startsWith("Details"))) problems.push(`reading@${name}: the shared rail's tabs are ${tabs.join(", ")}`);
+      if (await shared.locator(".rail-bar").count()) problems.push(`reading@${name}: the shared rail's sheet buttons show beside the rail`);
+      return;
+    }
+    if (await shared.locator(".sample-rail, .transcript-side").count()) problems.push(`reading@${name}: a shared page under 1100px shows the rail inline`);
+    const notes = shared.locator(".rail-bar .rail-open", { hasText: "Notes" });
+    await roundTrip(shared, { what: "shared Notes sheet", selector: "dialog.sample-sheet", open: () => notes.click(), trigger: notes, problems, name, shot: path.join(out, `shared-sheet-notes-${name}.png`) });
+    const details = shared.locator(".rail-bar .rail-open", { hasText: "Details" });
+    await details.click();
+    const sheet = shared.locator("dialog.sample-sheet[open]");
+    await sheet.locator(".rail-details .side-block").first().waitFor({ timeout: 10000 });
+    const tabs = await sheet.locator(".rail-tabs [role=tab]").allInnerTexts();
+    if (!tabs.some((t) => t.startsWith("Notes")) || !tabs.some((t) => t.startsWith("Details"))) problems.push(`reading@${name}: the shared sheet's tabs are ${tabs.join(", ")}`);
+    await shared.screenshot({ animations: "disabled", path: path.join(out, `shared-sheet-details-${name}.png`) });
+    const op = sheet.locator(".flag-links a[href*='rev=']").first();
+    if (!(await op.waitFor({ timeout: 10000 }).then(() => true, () => false))) {
+      problems.push(`reading@${name}: the shared sample's Details links no flag to its op`);
+      return;
+    }
+    await op.click();
+    await sheet.waitFor({ state: "detached", timeout: 10000 }).catch(() => problems.push(`reading@${name}: an op's link leaves the shared sheet open over its moment`));
+    await shared.waitForFunction(() => /^#msg-\d+/.test(location.hash), null, { timeout: 10000 }).catch(() => null);
+    await shared.waitForTimeout(600);
+    const landed = await shared.evaluate(() => {
+      const seq = location.hash.match(/^#msg-(\d+)/)?.[1];
+      const row = seq ? document.getElementById(`msg-${seq}`) : null;
+      if (!row) return `no message (${location.hash || "no hash"})`;
+      const box = row.getBoundingClientRect();
+      return box.bottom > 0 && box.top < window.innerHeight ? "" : `#msg-${seq} off screen at ${Math.round(box.top)}px`;
+    });
+    if (landed) problems.push(`reading@${name}: an op's link in the shared sheet lands on ${landed}`);
+  } finally {
+    await context.close();
+  }
 }
 
 /**
@@ -553,7 +883,7 @@ async function agentLanes(page, cfg, { url, out, problems }) {
       const shown = await page.locator(".lanes-picked .lanes-post-text").first().textContent().catch(() => "");
       if (!said || !shown || !shown.replace(/\s+/g, " ").startsWith(said.trim())) fail(`a post's dot opens ${JSON.stringify(shown)}, not its text`);
     } else fail("no post dots");
-    await page.screenshot({ path: path.join(out, `timeline-agents-${name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(out, `timeline-agents-${name}.png`), fullPage: true });
     // the List view: the same rows as on phones
     await page.locator(".agent-lanes .segmented button", { hasText: "List" }).click();
     await page.locator(".lanes-list .lanes-list-toggle").first().waitFor({ timeout: 5000 }).catch(() => fail("the List view shows no rows"));
@@ -561,7 +891,67 @@ async function agentLanes(page, cfg, { url, out, problems }) {
     if ((await sideways(page)) > 0) fail("the List view pushes the page sideways");
     return;
   }
-  await page.screenshot({ path: path.join(out, `timeline-agents-${name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(out, `timeline-agents-${name}.png`), fullPage: true });
 }
 
 module.exports = { run, agentLanes };
+
+/** Alone, against a mock build: `node scripts/browser_checks/reading.cjs [--dist web/dist-mock] [--out DIR]
+ * [--configs light-1280,...]`. */
+async function main(argv) {
+  const { mockDist, serve } = require("./mock.cjs");
+  const arg = (flag) => {
+    const i = argv.indexOf(`--${flag}`);
+    return i >= 0 ? argv[i + 1] : null;
+  };
+  const dist = mockDist(arg("dist"));
+  if (!dist) throw new Error("no mock build: run `npm run build:mock` in web/, or pass --dist DIR");
+  const out = arg("out") || path.join(require("node:os").tmpdir(), "cosmos-reading");
+  require("node:fs").mkdirSync(out, { recursive: true });
+  const configs = [
+    { name: "light-1280", viewport: { width: 1280, height: 800 }, colorScheme: "light" },
+    { name: "dark-1280", viewport: { width: 1280, height: 800 }, colorScheme: "dark" },
+    { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
+    { name: "dark-390", viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true },
+  ];
+  const names = (arg("configs") || configs.map((c) => c.name).join(",")).split(",");
+  const server = await serve(dist);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  mockBase = base;
+  const { chromium } = require("playwright");
+  const browser = await chromium.launch();
+  let failed = 0;
+  try {
+    for (const cfg of configs.filter((c) => names.includes(c.name))) {
+      const { name: _name, ...options } = cfg;
+      const context = await checkContext(browser, { ...options, reducedMotion: "reduce" });
+      const page = await context.newPage();
+      const problems = [];
+      page.on("pageerror", (err) => problems.push(`reading@${cfg.name}: page error: ${err.message}`));
+      try {
+        await run(page, cfg, { base, out, ids: MOCK_IDS, problems, mock: true });
+      } catch (err) {
+        problems.push(`reading@${cfg.name}: ${err.message.split("\n")[0]}`);
+      } finally {
+        await context.close();
+      }
+      failed += problems.length;
+      console.log(`reading.cjs@${cfg.name}: ${problems.length ? `${problems.length} problem(s)` : "ok"}`);
+      for (const p of problems) console.log(`  PROBLEM ${p}`);
+    }
+  } finally {
+    await browser.close();
+    server.close();
+  }
+  return failed ? 1 : 0;
+}
+
+if (require.main === module) {
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (err) => {
+      console.error(err);
+      process.exit(1);
+    },
+  );
+}

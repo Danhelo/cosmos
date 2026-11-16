@@ -51,6 +51,23 @@ export function projectPath(slug: string, rest = ""): string {
   return `/p/${encodeURIComponent(slug)}${rest}`;
 }
 
+/** The runs list's filter keys (its URL query). Home (`/p/<slug>`) sends a link that carries any of them on to
+ * the runs list with the same query, so links from before Home (`/p/x?pr=12`) keep working. */
+export const RUNS_KEYS = ["pr", "sha", "scenario", "condition", "adapter", "status", "health", "has_rejected", "pinned", "tag", "q", "offset"] as const;
+
+/** `/p/<slug>/runs`, with `query` (`"?pr=12"`, `"pr=12"` or URLSearchParams) when it has any. */
+export function runsPath(slug: string, query?: string | URLSearchParams): string {
+  const text = (typeof query === "string" ? query : (query?.toString() ?? "")).replace(/^\?/, "");
+  return projectPath(slug, `/runs${text ? `?${text}` : ""}`);
+}
+
+/** Where Home sends a link with a runs filter in its query (`search`, as `location.search`): the runs list with
+ * the same query; null when the query has no runs filter key. */
+export function runsRedirect(slug: string, search: string): string | null {
+  const params = new URLSearchParams(search);
+  return RUNS_KEYS.some((key) => params.has(key)) ? runsPath(slug, params) : null;
+}
+
 /** The project slug in a pathname like `/p/<slug>/...`, if any. */
 export function projectFromPath(pathname: string): string | undefined {
   const match = /^\/p\/([^/]+)/.exec(pathname);

@@ -41,6 +41,100 @@ dialog::backdrop {
   text-align: left;
   white-space: normal;
 }
+/* Popover placement="up-start": above the button (the sidebar's account menu, at the bottom of the screen) */
+.popover-panel.popover-up {
+  top: auto;
+  bottom: calc(100% + var(--s-4));
+}
+
+/* ------------------------------------------------------------------ peeks (usePeek: the evidence behind a number or a chip) */
+
+/* the popover's surface, fixed and portalled; usePeek writes the measured place (--peek-x, --peek-y) and the room
+   it has (--peek-max-h). Never in flow, so nothing shifts; nothing in it is focusable. The 320px fallback is
+   PEEK_MAX_H and the var(--s-24) twice PEEK_GUTTER (lib/peek.ts) */
+.peek {
+  position: fixed;
+  left: var(--peek-x, 0);
+  top: var(--peek-y, 0);
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  width: max-content;
+  max-width: min(360px, calc(100vw - var(--s-24)));
+  max-height: var(--peek-max-h, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--s-12);
+  background: var(--surface-raised);
+  color: var(--fg);
+  border: 1px solid var(--border-raised);
+  border-radius: var(--r-10);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* content still loading (PeekLoad): a fixed size, so the card is placed once */
+.peek-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  width: 240px;
+}
+/* the placeholder bars one step above the raised card, which --skeleton matches in dark */
+.peek-loading .skeleton {
+  background: var(--surface-3);
+}
+/* a message citation's card (CiteChip): one width, and as tall as what it holds: the author line and the text,
+   at most six lines, so a two-line post is not a box of air. While it loads it stands two lines tall, the size
+   of a short post; Peek places the card again when its height changes, its edge at the trigger still */
+.peek-message {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  width: min(320px, calc(100vw - var(--s-24) * 2 - 2px));
+  max-height: calc(20px + var(--s-8) + var(--lh-13) * 6);
+  overflow: hidden;
+}
+.peek-message > .peek-loading {
+  width: auto;
+  min-height: calc(20px + var(--s-8) + var(--lh-13) * 2);
+}
+.peek-message-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-width: 0;
+  height: 20px;
+}
+/* a long author or place gives way, cut, inside the card's width */
+.peek-message-head > .author {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.peek-message-place {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.peek-message-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+.peek-message-failed {
+  color: var(--fg-muted);
+}
 
 /* ------------------------------------------------------------------ menus (the old .menu and the kit's Menu) */
 

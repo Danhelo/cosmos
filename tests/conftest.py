@@ -33,6 +33,12 @@ Helpers
                     may be a single log, uploaded under its own name.
     mockrun_dir     Path of tests/fixtures/mockrun (real `experiments.run --mock` output).
 
+Blind review (spec 17 §4.1: a study's conclusions show to a member unless they review it blind)
+    start_blind     start_blind(client, slug) -> body: POST /api/studies/{slug}/blind as that client, asserted
+                    200 (a plain function: `from conftest import start_blind`). The veil holds from then on.
+    begin_blind     begin_blind(db, user_id, study_id): the member's study_blinds row written directly
+                    (committed), for a study the route will not start (one without claims).
+
 GitHub App
     github          a FakeGitHub (tests/github_fake.py) answering every call to github.com, api.github.com
                     and the Actions OIDC issuer (respx; nothing reaches the network), with the App's caches
@@ -79,7 +85,7 @@ from cosmos.api.app import create_app
 from cosmos.auth import create_api_token, upsert_user
 from cosmos.config import Settings
 from cosmos.migrations import upgrade
-from cosmos.models import PROJECT_ROLES, Base, Project, ProjectRepo, User
+from cosmos.models import PROJECT_ROLES, Base, Project, ProjectRepo, StudyBlind, User
 from cosmos.projects import grant
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -384,6 +390,17 @@ def make_token(db: Session) -> Callable[..., str]:
 
 def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+def start_blind(client: TestClient, slug: str) -> dict[str, Any]:
+    response = client.post(f"/api/studies/{slug}/blind")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def begin_blind(db: Session, user_id: int, study_id: int) -> None:
+    db.add(StudyBlind(study_id=study_id, user_id=user_id))
+    db.commit()
 
 
 @pytest.fixture(name="bearer")

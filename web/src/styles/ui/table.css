@@ -138,7 +138,7 @@
 @media (hover: hover) {
   .table tr .row-actions > * {
     opacity: 0;
-    transition: opacity var(--dur) var(--ease);
+    transition: opacity var(--dur-120) var(--ease);
   }
   .table tr:hover .row-actions > *,
   .table tr:focus-within .row-actions > * {

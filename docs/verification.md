@@ -4,7 +4,7 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v2: UI refresh](#v2-ui-refresh), [v2: Secret rescan](#v2-secret-rescan), [v2: First run with Docker
+[Sandbox limits](#sandbox-limits). [v2: Night sky redesign](#v2-night-sky-redesign), [v2: UI refresh](#v2-ui-refresh), [v2: Secret rescan](#v2-secret-rescan), [v2: First run with Docker
 Compose](#v2-first-run-with-docker-compose), [v2: Agents in threads](#v2-agents-in-threads), [v2: MCP server](#v2-mcp-server), [v2: GitHub App](#v2-github-app), [v2:
 Reading tools](#v2-reading-tools), [v2 wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2:
 Projects](#v2-projects) and [v1.1](#v11) come first; the sections after them are the v1 run, except [Known
@@ -34,6 +34,109 @@ The screenshots come from a Playwright tool outside the repository that opens ev
 mock build (menus, dialogs, sheets, toasts, phone layouts, the dev kit) in Chromium at 1280×800 and at 390×844
 with touch, waits until it stops moving, and compares sets by pixel; before-and-after montages against the
 build the refresh started from were looked at page by page in each wave.
+
+## v2: Night sky redesign
+
+The redesign of specs 14 to 19 (the sidebar, Home, palette and side panel; threads, Ask and the live stream;
+reports; the study page and blind review; the run, sample and list pages; motion and detail), checked on
+2026-11-13 when its last package had landed. Every check module of `scripts/browser_checks/` ran alone against
+the mock build (`npm run build:mock`), one configuration per command, with its output outside the repository.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean (322 files) |
+| `uv run pytest -q` | **2152 passed, 1 skipped** (the real ma-auto-evals export is not on the machine), 13 min 48 s |
+| `web`: `lint`, `test`, `build`, `build:mock` | all pass; **985 vitest tests** (76 files), `styles.test.ts` with the motion rules among them |
+| `kit.cjs` | 0 problems in each configuration (about 11 s each) |
+| `shell.cjs --shell`, `--run`, `--guide` | ok in each configuration (50 to 80 s, 30 s and 15 s each) |
+| `palette.cjs`, `panel.cjs` | ok in all four configurations (about 80 s each, all four in one command) |
+| `reading.cjs` | ok in each configuration (about 1 min each) |
+| `reports.cjs` | 0 problems in each configuration (about 15 s each) |
+| `contrast.cjs`, gate on every owner | **116 to 119 pages and parts** audited per configuration, **0 failures** in all four, the sky's budget included (about 2 min each) |
+| `motion.cjs`, parts 1 to 3 | **0 problems** in all four configurations (about 7.5 min each): 87 pages still after the load and after each step under reduced motion (palette, menu, side panel, tab, star, blind review answer, theme), still at rest with motion on, and the movements with their keyframes and tokens |
+
+Each module runs alone on a mock build as `node scripts/browser_checks/<module>.cjs [--dist web/dist-mock]
+[--out DIR] [--configs light-1280,dark-1280,light-390,dark-390]` (`shell.cjs` with `--shell`, `--run` or
+`--guide`; `palette.cjs` and `panel.cjs` always run the four configurations; `motion.cjs` takes `--parts
+1,2,3` and `--only REGEX` and writes no files). The modules alone took about 55 minutes for the four
+configurations, `motion.cjs` 30 of them. The whole `scripts/browser_check.cjs` against a stack (the tour, its
+flows and every module, in four configurations) takes more than 50 minutes; while working on one area, run the
+module that checks it, one configuration at a time.
+
+`motion.cjs` gates the layout shift from a page's placeholder to its content at 0.02 (the bar of spec 19 §10.2)
+in all four configurations, and prints it per page. Before the placeholders were shaped like what replaces them
+(header rows, column grid, reserved heights, the kit's Skeleton in the shape of the rows), fifteen pages were
+over it at dark-1280 (`connect-agent` 0.105, `run-ask` 0.056, `home` 0.055, `admin-projects` and
+`admin-feedback-report` 0.052 the most) and eleven or twelve at 390 (`run-threads` 0.221, `admin-projects` 0.197,
+`project-agent` 0.113 the most). Four are left over it, each in `SHIFT_ALLOWED` with its configurations, number
+and reason: `connect-agent-mcp-off` 0.082 at 1280 (whether MCP is on is known only from `/api/me`),
+`sample-l2` 0.072 and `transcript-inspect` 0.038 at 390 (the crumbs hold two lines until the run's name lands,
+and these names fit on one), and `run-results` 0.049 at 390 (the judge's audit line arrives on its own request).
+
+### The six comforts
+
+Resizable columns, the evidence peek and message peeks, the outline, reading mode, the restored place and
+print (RULINGS seventh round; specs 14 §2.7 and §2.7.1, 16 §2.2, §2.3, §2.10 and §2.11), checked on 2026-11-13
+and 2026-11-14 package by package, each against the mock build in Chromium with a Playwright probe kept outside
+the repository, then reviewed with the probe run again. The pure parts have vitest files beside them:
+`lib/columns.test.ts`, `lib/peek.test.ts`, `lib/messagePeek.test.ts`, `components/CiteChip.test.ts`,
+`lib/outline.test.ts`, `lib/reading.test.ts`, `lib/scrollMemory.test.ts` and `lib/print.test.ts`; with them
+`npm run test` passes **1121 tests** (87 files).
+
+| Feature | What was checked | Result |
+| --- | --- | --- |
+| Resizable columns | the three handles at 1440, 1280, 1100 and 390 in both themes and under reduced motion: drag, keys (modified keys left to the browser), reset, the limits, storage, no handle at 1100 and under; screenshots at rest, hover, focus and drag | 192 of 192 |
+| Evidence peek | hover intent, warm opening, focus, Escape before the side panel, scroll, touch, blind review, placement in the gutters, at 1440 and 390 in both themes | 114 of 114, and 10 of 10 in review |
+| Message peeks | `tests/test_read_api.py`, `test_share_links.py`, `test_study_blind.py`, `test_isolation.py` and `test_inspect_api.py` for the one-message read; the card's size while loading and after, the cache, `Message not available` (`?mock_missing=1`); every share link type against every branch, kind and `seq` 0 to 59 | pytest and vitest pass; the share twin answers only what the link's list gives |
+| Outline | three surfaces (the Write-up tab, `notes.md`, page 32), the mark after jumps, End and Home, the fold, at 1440, 1100 and 390 in both themes and under reduced motion | 458 passed; the one failure predates the outline and passed when run again |
+| Reading mode | `f`, the toggle, the palette row, every way it ends, a reload with `?panel=`, the header holding still, on the write-up, an image, a frame, a page and a share link, at 1440, 900 and 390 | 89 of 89 at 1440, 9 of 9 at 390; layout shift on a reload in the mode 0.001 at most |
+| Restored place | Back, Forward and reload on the run, study, write-up and sample pages, focus given back, cancelling by input, a foreign scroll during the hold, the share router, at 1440 and 390, fast and with `?mock_slow=1` and CPU throttling | layout shift on Back 0 on every page probed; `motion.cjs` and `shell.cjs --shell`/`--run` pass at dark-1280 |
+| Print | the paper under `print` media on the write-up, an image, a page and frames, a member's and a share link's, in dark and light at 1440 and 390; the Print command by keyboard and by palette; PDFs (A4 and Letter, portrait and landscape) looked at | 242 of 242 at 1440, 139 of 139 at 390 in each theme |
+
+Screenshots of each feature were looked at in both themes at 1440 and 390 after each review.
+
+The six comforts and the veil's default are covered by the same modules on the mock build. `reports.cjs` drags,
+keys and resets the reports rail's handle and checks the stored width, opens the evidence peek by hover intent,
+keyboard focus and a tap (none on a phone; a dot only while a member reviews blind, `?mock_blind=1`), and drives
+reading mode and the write-up's outline at 1280 and 390, with the last read's fixes: a pointer drag that takes no
+focus and holds every key but Esc, a drag the window narrows under, focus given to main or back to what opened the
+palette, a focused number's card that follows it, a margin note's thread line while reading, and the rail's edges.
+`panel.cjs` checks the side panel's handle, the sample's and run's heads beside a wide panel and, with
+`?mock_slow=1` and `?mock_missing=1`, a thread's message peeks (their size by what they hold; above the citation near the window's bottom, from the
+loading card to the text or `Message not available`; the sheet at 390).
+`reading.cjs` checks the notes rail's handle (its line in the gap) and the transcript's place on Back, and `shell.cjs` the place kept on Back on a run, a study's
+tabs, the write-up and a share link, also while the page is held, and blind review that begins around a page's
+read (`lateVeil`: from another tab with `?mock_blind=late`, on the write-up and an HTML report; and Back from the
+review page before its first read, while its start is on its way, and after). `kit.cjs` checks the Column handle and Peek
+specimens, `contrast.cjs` audits the focused handle, the peeks and the outline, and `motion.cjs` checks that the
+handle and the peeks hold still under reduced motion, that stored widths, reading mode and Back stay at rest, and
+the peek's rise. The new `print.cjs` prints the write-up, an image, a page and their share links to A4 PDFs from
+the ⋯ menu and the palette, and checks the paper (screen-only parts hidden, light colours, notes after their
+block, links and the source line, the veil without its buttons). The checks that need the mock's data are skipped on a stack, and
+the stack paths of `print.cjs` and the panel's handle have not been run against one.
+
+On 2026-11-14, on the final code of the round, every module ran alone again on the mock build in the four
+configurations: `kit`, `reading`, `reports`, `print`, `shell.cjs --shell` and `--run`, `panel`, `palette` and
+`motion.cjs` parts 1 to 3 were clean, and `contrast.cjs` audited 120 to 129 pages and parts per configuration
+with 0 failures.
+
+### Deleting an agent
+
+Spec 15 §2.13 and §4.18 (RULINGS eighth round), checked on 2026-11-15.
+
+| Step | Result |
+| --- | --- |
+| `uv run pytest -q`, `ruff check .`, `ruff format --check .` | 2,180 passed, 1 skipped; clean |
+| `npm run lint`, `npm run test`, `npm run build`, `npm run build:mock` in `web/` | clean; 1,122 vitest tests in 87 files |
+| Migration `0032` on a database at `0031` that held six agents, five of them switched off | upgraded; the six rows kept, none deleted, `uq_agents_live_handle` in place |
+| `scripts/smoke_stack.py` against that local stack | 3,010 checks passed, 0 failed (it deletes the agents it adds, takes a deleted handle again, and reads the old answer back as the deleted agent's) |
+| The real app on that stack, in Chromium | an agent deleted from its page left the Agents list and its page read "Agent not found"; a deleted agent's turn in a run's thread read "deleted" and offered no "Ask again" |
+| `panel.cjs` on the mock build, four configurations | ok: its new `deletedAgent` walks the disclosure, Cancel, the dialog, the list, the old turn, the composer and the page that is gone |
+| `contrast.cjs --only '^project-agent'` on the mock build, four configurations | 7 pages and parts each (the open "Delete" disclosure and its dialog among them), 0 failures |
+
+Not run again for this change: the other browser modules (no stylesheet and no shared component changed), and
+`browser_check.cjs` against a stack. `deletedAgent` is skipped on a stack, where it would take away the agent
+the other modules use.
 
 ## v2: Secret rescan
 
@@ -184,6 +287,20 @@ mention shows "Waking …" and tool calls as progress, the reply is posted as th
 | Hosted, OpenAI and OpenRouter | the same with those keys | `max_completion_tokens` (OpenAI) and `max_tokens` (OpenRouter) accepted | not yet |
 | Webhook | an `external` agent with a webhook URL | the receiver verifies `X-Cosmos-Signature` with the secret shown once | not yet |
 
+Spec 15 adds the header `X-Cosmos-Mention: <mention id>` to the cosmos MCP server in each CLI's config, so
+cosmos records the agent's reads as steps of the mention it answers. Whether a CLI sends a configured header
+depends on its version; without it, cosmos still records the calls when the agent has exactly one open mention
+(the bridge answers one at a time unless `--concurrency` is raised). Check by hand that the mention's trace
+lists the reads ("Get a run", "Read messages") and put the date in the last column.
+
+| CLI | Where the bridge writes the header | Last checked |
+| --- | --- | --- |
+| Claude Code | `headers` beside `Authorization` in the `mcpServers` config (`--mcp-config`) | not yet |
+| Codex CLI | `http_headers = { "X-Cosmos-Mention" = "<id>" }` in `[mcp_servers.cosmos]` of the temporary `config.toml` | not yet |
+| Gemini CLI | `headers` of the `cosmos` server in its system settings | not yet |
+| ACP agents | `session/new` `mcpServers[].headers` | the tests' fake ACP agent receives it (`agent_bridge_check.py`, 2026-11-12); real agents not yet |
+| `--exec` | none: the command gets `COSMOS_MCP_URL` and the mention's `id` on stdin, and sends the header itself | `agent_bridge_check.py`, 2026-11-12 |
+
 Merged into v2 afterwards: the migration became `0016_agents` (after `0015_job_retry_after`, and it adds the
 `highlights.author_agent_id` foreign key); mentions of people and agents' answers reach people through spec
 08's notifications (one mention parser, `cosmos.agents.mentions`; `told` keeps anyone from hearing of one
@@ -230,6 +347,40 @@ secret-looking error line printed it and left the mention `working` (it now send
 integrated stack passed again afterwards: `smoke_stack.py` 2033 checks (an admin's disable that its owner
 cannot undo among them), `browser_check.cjs` 325 page loads, `agent_bridge_check.py` 40 and the agents check
 133 (the webhook retried after a 500 as a queued job), and every other extra check.
+
+## v2: Threads, traces, Ask and the live stream
+
+[`docs/specs/15-threads-agents.md`](specs/15-threads-agents.md), checked on 2026-11-12 (contract in SPEC.md,
+"v2: Threads, traces, Ask and the live stream"). A throwaway Postgres 16 cluster, `cosmos migrate` (to 0031),
+`cosmos serve` and `cosmos worker` on the host with `COSMOS_DEV_LOGIN=true`, the fixtures uploaded by
+`smoke_stack.py`.
+
+New checks. `smoke_stack.py` (`check_threads`) posts a run thread and lists it in each scope (`run`, `sample`,
+the target, the paged project scope; no scope or two is 400, another project's caller gets 404), resolves it
+(`ThreadState` and its marks; idempotent; the open list leaves it out), reopens it by a new comment (the mark
+names the comment) and by `reopen`; refuses an `ask` target on `POST /api/comments`; then plays a bridge agent:
+`whoami` lists the features `steps`, `stop` and `asks`, a batch of steps (the mention becomes `working`, the
+running step is its step, a retried batch adds nothing, a secret-looking label is 422 naming the step and not
+the match, a bad key, a `read` kind or an empty label is 422), `GET /api/mentions/{id}/steps` in `idx` order
+(404 for an outsider), ask again while open (409), stop by who asked (the running step stops; the runner's
+next post is 409 with `status: "stopped"`), ask again (`again_of`), a reply with `usage` (the answer's `turn`),
+the new fields of `Agent` and mention rows; an ask (private comment and mention; listed for its asker only; 404
+for a second member, a site admin and an outsider; a follow-up while the agent works is 409; an off-app URL, an
+unknown agent, an unreachable context and a NUL refused), moved into a sample thread (then not deletable), and
+a project ask deleted; the live stream (`GET /api/live/thread/run:<slug>` holds the comment events, nothing after
+the head, `limit` above 500 is 422, an unregistered kind and an outsider 404, an ask's stream 404 for anyone but
+its asker; `GET /api/live` says `hello`, 400 without a scope, 404 for a scope the caller cannot open, and refuses
+an agent token). The share links block checks that `GET /api/shared/{token}/comments` sends one `threads` entry
+per target. `agent_bridge_check.py` adds the `--exec` answer's steps (the bridge's note "Waking …", a
+`{"step": …}` line, stderr lines as notes, and cosmos's read of the run for the `get_run` call the command made
+with `X-Cosmos-Mention`), the header in the ACP agent's `session/new`, and a listening bridge whose mention a
+person stops (it prints "mention <id>: stopped by <login> in <n> s"; the mention stays stopped with no reply).
+
+| Step | Result |
+| --- | --- |
+| `smoke_stack.py`, spec 15's checks (`check_threads` and the share links block, run alone) | **147 checks, 0 failed** |
+| `smoke_stack.py`, whole | stops in the studies checks before reaching spec 15's (spec 17's veil changed the claim shapes; spec 17's checks package updates them) |
+| `agent_bridge_check.py` | **48 checks, 0 failed** |
 
 ## v2: MCP server
 
@@ -906,12 +1057,29 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   of the same measure and count rule; older audits are on their own pages only. The cell's "⋯" menu of the
   design is the pick bar's "Audit this cell…" / "Audit these cells…". The `1`, `2`, `3` and `e` keys of the blind
   frame reuse the sample page's tab and next-sample shortcuts, so the `?` overlay still names those.
+- Run and sample pages (v2, spec 18): the `l2-audit` fixture's audit run has no findings (its write-up is
+  `writeup.md`, which spec 16's veil covers), so on a stack the run aside's check follows the viewer's own
+  state (the Findings veil only while blind review is open) but has no finding to find; the mock's audit run
+  has one, and `shell.cjs --run` checks its three states there (by default, `?mock_blind=1`, `?mock_seen=1`).
+- Night sky redesign (v2, specs 14 to 19): the full `scripts/browser_check.cjs` was never run in one go over
+  the four configurations on a stack after the redesign (it takes more than 50 minutes); its modules and flows
+  ran one configuration at a time, and on a stack the flows were never run at dark-1280 or light-390. The
+  check modules ran alone on the mock build in all four configurations
+  ([v2: Night sky redesign](#v2-night-sky-redesign)).
+- Motion (v2, spec 19): `motion.cjs` reads animations through `document.getAnimations()` and the
+  `animationstart` and `transitionrun` events in Chromium; the view transition of a theme switch is checked as
+  one call of `startViewTransition`, not as pixels. Reduced motion is Playwright's emulation of the media
+  query, not a system setting.
+- Night sky redesign (v2): `motion.cjs` gates the placeholder-to-content layout shift at 0.02; four pages are
+  allowed over it in `SHIFT_ALLOWED` (listed in [v2: Night sky redesign](#v2-night-sky-redesign)), because what
+  decides their space arrives after the placeholder: `connect-agent-mcp-off` at 1280, `sample-l2`,
+  `transcript-inspect` and `run-results` at 390. The 390 numbers come from Playwright's touch emulation, whose
+  input flag on shifts is erratic.
 - Live runs (v2, spec 21, packages 21-A, 21-B and 21-C): the server side, the provisional parse, the Inspect
   plugin and `cosmos live` are built. The live pages (21-D) are not, so a live run shows as a `running` run
   whose samples fill in as their events are parsed, and `announce` is an empty seam. Steering, the runner,
   hypotheses and watches (specs 22 to 24) are not built. The per-key rate limit is per process (as the user
-  limit is). Migration `0032_live_runs` revises `0023` while `0024`-`0031` are reserved for other branches;
-  its `down_revision` must be re-pointed at merge. `smoke_stack.py`'s live checks, the plugin and `cosmos
+  limit is). `smoke_stack.py`'s live checks, the plugin and `cosmos
   live` have been run against a local stack only, never against a deployed server.
 - Live runs, the provisional parse (v2, spec 21 §5.1, 21-B): checked on the fixture logs' events dumped as the
   plugin dumps them (`tests/test_live_parse.py`) and by the plugin's own runs in `tests/test_inspect_plugin.py`,
@@ -1197,6 +1365,69 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   cosmos does not limit what a bridge's CLI does on its owner's machine beyond the tools and sandbox flags it
   passes (Claude Code: cosmos's tools only; Codex: a read-only sandbox; Gemini CLI: no shell tool; ACP: edit,
   delete, move, execute and fetch permissions refused).
+- Threads and agent steps (v2, spec 15): deleting an ask while its mention is open sends the runner no `stop`
+  event; the runner learns of it from the 404 on its next post (step, progress or reply) and stops then.
+- Agent steps (v2, spec 15): an ACP agent's tool step is labelled with the tool call's `title` as the agent
+  wrote it (scanned, cut to 200 characters), so its wording is the agent's, not cosmos's.
+- Agent steps (v2, spec 15): the bridge's stream readers for Claude Code (`stream-json`), Codex (`--json`) and
+  Gemini CLI (`stream-json`) are tested against hand-written event fixtures that follow each CLI's documented
+  format, not against recorded output of the real CLIs (see "Real agent CLIs" above).
+
+- Study review (v2, spec 17): a study's conclusions show to a member unless they are reviewing it blind
+  (RULINGS sixth round); `blind` on an answer means "was reviewing the study blind when this answer arrived",
+  not "saw nothing": a member can read the conclusions, then start blind review, and their answers are then
+  stored as blind (reviewer accuracy counts them). While reviewing blind, without recording a reveal, a member can read the raw
+  record: the raw counts of a count
+  claim (and whether a claim shows dots or citations, which says whether cosmos could count it), the Brief,
+  Search, Ledger and Transcript tabs, the audit run's own page (but its Findings block) and file names, its
+  `.eval` log and sample page (L2's `request_review` call holds its draft claims and the checker's reading of
+  them, `end_audit` the final claims and the conclusions), and the experiment runs and their samples. MCP tools
+  are never veiled, so a member who asks an agent reads the verdicts with no reveal recorded, and a member who
+  opens a share link of a study's run reads them too (a share link is never veiled). These are accepted (spec 17
+  §7.2, decision 11).
+- Study review (v2): the checks do not cover the Write-up tab's veil and Home's two doors in a browser (the
+  l2-audit fixture has no write-up; Home is spec 14's), the review layout's palette state, an agent
+  connection's `seen: true` over MCP (pytest only), or the review queue's caps (200 quote cards and 4,000,000
+  characters searched per queue; quotes up to 4,000 characters in posts up to 100,000 and 100,000,000 characters
+  per claims refresh) and the 404 and 400 answers to a NUL character, which only pytest exercises. A share link's
+  `POST …/studies/{slug}/reveal` and `…/blind` answer 405, not 404 (no route takes a POST there).
+- Reports (spec 16): the pixels of uploaded images are not scanned for secrets (their bytes and PNG metadata
+  text are); a key visible in a screenshot is uploaded. The CLI says so on every upload with images.
+- Reports (spec 16): a sandboxed report can still navigate its own frame to another site, and CSP has no
+  directive that stops it. What it could carry out is what it can read: its own content, its run's images and
+  its frame URL.
+- Reports (spec 16): a frame URL opens its report and that run's images for 8 hours to whoever holds it (the
+  owner's ruling: "Open in a new tab" keeps it), and only while its minting user still opens the project or its
+  share link still opens. Frame responses send `Referrer-Policy: no-referrer`, and access logs blank the token.
+- Reports (spec 16): MCP report tools are outside the veil, as spec 17's other MCP tools are.
+- Reports (spec 16): MCP `get_report` of an image or an HTML page builds the run's whole shelf to find its one
+  item.
+- Studies (spec 17): `GET /api/projects/{slug}/studies` computes each study's summary on its own, a few queries
+  per study.
+- Study review (spec 17): a held-back claim row warning that names a sample still counts in that sample's stored
+  health level; only the run's own counts and level leave it out.
+- Study review (spec 17): the run-ready webhook text names the stored health level of an audit run, its
+  held-back warnings included.
+- Mock mode: the mock viewer is always an admin, and the mock does not veil block threads on a study page.
+- Mock mode names agents by handle: after an agent is deleted there, a new agent added with its handle would
+  show under the deleted one's old turns. The server keeps the two apart (spec 15 §4.18).
+- Deleting an agent (spec 15 §4.18): a comment written before the delete keeps its `@<handle>` chip as stored,
+  also once a new agent has the handle; a deleted agent cannot be brought back short of the database.
+- The six comforts (RULINGS seventh round): the probes that checked them ran on the mock build only; against a
+  stack, `smoke_stack.py` ran with its checks of the one-message read (`…/messages/{seq}` and its share twin)
+  on 2026-11-14: 2,835 checks passed, 0 failed. Cancelling a restore by dragging the scrollbar or by find-in-page once the content shows was not
+  tried in a browser; in a browser that fires no `pointerdown` on a drag of the root's scrollbar (Firefox),
+  such a drag during the hold is undone until the content shows (at most 4 s).
+- Reading mode (spec 16 §2.10): right after Esc closes the ⋯ menu, focus stays on the menu's button, and a
+  second Esc does not leave the mode until focus moves: `ESC_OWNERS` in `components/Shortcuts.tsx` asks whether
+  the key came from inside a popover, open or not. Clearing a transcript range behaves the same way.
+- Message peeks (spec 16 §2.3): only `content` is cut at 4,000 characters; a post's `rewrites[].content` and
+  its tool calls' arguments come back whole, as the list gives them. A citation with `?kind=agent` and no
+  `agent=` peeks the agent message at that `seq`, while the sample page opens on its default transcript.
+- Blind review (spec 17, sixth round): for up to one heartbeat (25 s) after a member starts blind review, their
+  open `/api/live` connection still hears the names and `seq` of the study's streams (reading them is 404 at
+  once). While an ask is held and its agent is still at work, the asker can neither stop the mention (404) nor
+  follow up (409); deleting the ask stops it.
 
 ## How to repeat
 
@@ -1218,12 +1449,23 @@ uv run cosmos upload tests/fixtures/rollback --pr 21 --sha 6560a1f --url http://
 # (on a stack with more than one project, add --project default to both uploads)
 # smoke_stack.py uploads the inspect and swarm fixtures into the same project when they are missing
 uv run python scripts/smoke_stack.py --url http://localhost:8000
+# it can be rerun against the same stack: checked four times on one stack, 274 events on a run's thread stream
 uv run python scripts/mcp_oauth_check.py --url http://localhost:8000
 uv run python scripts/agent_bridge_check.py --url http://localhost:8000   # runs `cosmos agent run` locally
 
-# 5: browser check (screenshots into ./screens)
+# 5: browser check (screenshots into ./screens); over 50 minutes for the four configurations
 NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
   node scripts/browser_check.cjs --url http://localhost:8000 --out screens
+# each module alone on a mock build (npm run build:mock in web/ first), output outside the repository
+O=/tmp/checks
+node scripts/browser_checks/kit.cjs --out $O/kit
+node scripts/browser_checks/shell.cjs --shell --out $O/shell   # and --run, --guide
+node scripts/browser_checks/palette.cjs --out $O/palette
+node scripts/browser_checks/panel.cjs --out $O/panel
+node scripts/browser_checks/reading.cjs --out $O/reading
+node scripts/browser_checks/reports.cjs --out $O/reports
+node scripts/browser_checks/contrast.cjs --out $O/contrast
+node scripts/browser_checks/motion.cjs --parts 1,2,3   # --configs dark-1280 for one configuration
 
 # 6
 docker stats --no-stream && (cd deploy && docker compose down -v)

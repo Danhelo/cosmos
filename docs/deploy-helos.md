@@ -132,7 +132,7 @@ App is installed there with Issues write), `COSMOS_FEEDBACK_AUTO_ISSUE=false`, `
 `COSMOS_LIVE_MAX_SAMPLE_MB=64`, `COSMOS_LIVE_MAX_RUN_MB=1024`, `COSMOS_LIVE_STALL_MINUTES=30`, `COSMOS_LIVE_KEEP_DAYS=7`,
 `COSMOS_LIVE_PARSE_SECONDS=3`, `COSMOS_LIVE_RATE_PER_MINUTE=120` (live runs need 4 MB request bodies on `/api/live-runs/`; Traefik sets no body limit unless a middleware does),
 `COSMOS_SMTP_URL` and `COSMOS_MAIL_FROM` empty (no notification emails; set both to send them),
-`COSMOS_MAIL_DIGEST_HOUR=7`, `COSMOS_AGENT_MENTION_HOURS=24`, `COSMOS_AGENT_PRIVATE_URLS=false`,
+`COSMOS_MAIL_DIGEST_HOUR=7`, `COSMOS_AGENT_MENTION_HOURS=24`, `COSMOS_AGENT_PRIVATE_URLS=false`, `COSMOS_LIVE=true`,
 `COSMOS_ALLOWED_HOSTS` empty: the host of `COSMOS_PUBLIC_URL` is accepted, and Traefik forwards the original Host header). No
 Traefik compress middleware is needed: the app gzips its own responses. Do not set `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`
 or `COSMOS_IMAGE` here: Coolify names the project after the resource UUID and builds the image from the

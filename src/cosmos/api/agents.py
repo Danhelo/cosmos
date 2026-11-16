@@ -3,14 +3,15 @@
 For people (a session or an API token; the project's access rules apply, a project the caller cannot open is
 a 404):
 
-- `/api/projects/{slug}/agents`: list (members), create (uploaders; the creator owns it), edit and disable
-  (its owner or a project admin), tokens, a hosted agent's provider and key (its owner, write-only);
+- `/api/projects/{slug}/agents`: list (members), create (uploaders; the creator owns it), edit, disable and
+  delete (its owner or a project admin), tokens, a hosted agent's provider and key (its owner, write-only);
 - `/api/projects/{slug}/mentions`: the mention history; `/api/projects/{slug}/mentionables`: who the comment
   box can @-mention.
 
 For agents (`Authorization: Bearer cosa_...`): `/api/agent/me`, `/api/agent/inbox` (long-poll with `?wait=`),
-`/api/agent/events` (Server-Sent Events, resumed with `Last-Event-ID`) and the mention transitions. The same
-operations are MCP tools (`cosmos.agents.tools`).
+`/api/agent/events` (Server-Sent Events, resumed with `Last-Event-ID`; a `stop` event when a person stops one of
+its mentions), the mention transitions and its steps (spec 15 §4.3). A transition on a finished mention is 409
+with the mention's `status` beside `detail`. The same operations are MCP tools (`cosmos.agents.tools`).
 """
 
 from __future__ import annotations
@@ -23,15 +24,15 @@ from typing import Annotated, Any, Literal
 import anyio
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, joinedload
 from starlette.datastructures import State
 
-from cosmos import site_secrets
+from cosmos import asks, site_secrets, threads
 from cosmos.agents import inbox as agent_inbox
-from cosmos.agents import mentions
+from cosmos.agents import mentions, steps
 from cosmos.agents.service import (
     AgentAuth,
     AgentRefused,
@@ -54,6 +55,7 @@ from cosmos.agents.service import (
     touch,
     utcnow,
 )
+from cosmos.agents.steps import MAX_BATCH, StepIn
 from cosmos.api.comments import AUTHORS, thread_url
 from cosmos.api.shapes import MAX_LIMIT, comment_author
 from cosmos.auth import CallerDep, SettingsDep, count_request
@@ -64,6 +66,7 @@ from cosmos.models import (
     AgentKey,
     AgentProgress,
     AgentToken,
+    AgentUsage,
     Comment,
     Mention,
     ProjectMember,
@@ -72,13 +75,13 @@ from cosmos.models import (
 )
 from cosmos.notifications import is_ci_user
 from cosmos.oauth import plain_url
-from cosmos.projects import Caller
+from cosmos.projects import Caller, project_settings
 from cosmos.scan import scan_text
 
 router = APIRouter(tags=["agents"])
 
 MAX_AGENTS = 50
-"""Agents one project may have (disabled ones count)."""
+"""Agents one project may have (disabled ones count, deleted ones do not)."""
 POLL_SECONDS = 2.0
 """How often a long poll or an event stream looks for new mentions."""
 HEARTBEAT_SECONDS = 25.0
@@ -90,7 +93,9 @@ OWNER_LIMITS = ("max_steps", "max_output_tokens", "daily_replies", "daily_tokens
 """A hosted agent's limits on its owner's API key: a project admin who is not its owner may lower them but
 not raise them (nor change its instructions, which go out under that key)."""
 Runner = Literal["bridge", "hosted", "external"]
-MentionStatus = Literal["pending", "delivered", "working", "answered", "acked", "failed", "expired"]
+MentionStatus = Literal[
+    "pending", "delivered", "working", "answered", "acked", "failed", "expired", "stopped"
+]
 
 
 # --- bodies ---------------------------------------------------------------------------------
@@ -127,12 +132,23 @@ class ProgressBody(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
 
 
+class Usage(BaseModel):
+    input_tokens: int = Field(ge=0, le=steps.MAX_TOKENS)
+    output_tokens: int = Field(ge=0, le=steps.MAX_TOKENS)
+
+
 class ReplyBody(BaseModel):
     body: str = Field(min_length=1, max_length=20_000)
     model_label: str | None = Field(None, max_length=100)
     """Updates the model label shown on the agent's replies."""
     via: str | None = Field(None, max_length=60)
     """The runner that answered ("Codex CLI"), shown on the reply."""
+    usage: Usage | None = None
+    """The tokens the whole answer used: the mention's totals, and the agent's use today."""
+
+
+class StepsBody(BaseModel):
+    steps: list[StepIn] = Field(min_length=1, max_length=MAX_BATCH)
 
 
 class NoteBody(BaseModel):
@@ -165,6 +181,23 @@ def _disable(db: Session, caller: Caller, agent: Agent) -> None:
         agent_inbox.release(db, agent)
     elif agent.owner_id != caller.user.id:
         agent.disabled_by_id = caller.user.id
+
+
+def _delete(db: Session, caller: Caller, agent: Agent) -> None:
+    """Delete the agent: disabled for good (its open mentions expire), without its tokens, key, webhook,
+    settings and use, in no list, and its handle free. Its row stays for what it wrote. The project stops
+    naming it as its auto-triage agent, so an agent that takes the handle later is not woken in its place."""
+    if agent.disabled_at is None:
+        agent.disabled_at, agent.disabled_by_id = utcnow(), caller.user.id
+    agent_inbox.release(db, agent, "deleted")
+    for model in (AgentToken, AgentKey, AgentUsage):
+        db.execute(delete(model).where(model.agent_id == agent.id))
+    agent.settings, agent.webhook_secret_enc = {}, None
+    agent.deleted_at = utcnow()
+    prefs = project_settings(agent.project)
+    if prefs.agents.on_run_ready == agent.handle:
+        prefs.agents.on_run_ready = None
+        agent.project.settings = prefs.model_dump()
 
 
 def _admin_disabled(agent: Agent) -> str:
@@ -236,11 +269,11 @@ def _webhook_secret(settings: Settings, agent: Agent, prefs: AgentSettings) -> s
 
 @router.get("/api/projects/{slug}/agents")
 def list_agents(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
-    """Every agent of the project, enabled first, oldest first."""
+    """Every agent of the project, enabled first, oldest first. A deleted agent is not one of them."""
     project = caller.project(slug)
     agents = db.scalars(
         select(Agent)
-        .where(Agent.project_id == project.id)
+        .where(Agent.project_id == project.id, Agent.deleted_at.is_(None))
         .options(joinedload(Agent.owner), joinedload(Agent.project))
         .order_by(Agent.disabled_at.is_not(None), Agent.created_at, Agent.id)
     )
@@ -261,9 +294,13 @@ def create_agent(
         raise HTTPException(422, problem)
     if find_agent(db, project.id, handle) is not None:
         raise HTTPException(409, f"@{handle} is taken in this project")
-    count = db.scalar(select(func.count()).select_from(Agent).where(Agent.project_id == project.id))
+    count = db.scalar(
+        select(func.count())
+        .select_from(Agent)
+        .where(Agent.project_id == project.id, Agent.deleted_at.is_(None))
+    )
     if (count or 0) >= MAX_AGENTS:
-        raise HTTPException(409, f"a project has at most {MAX_AGENTS} agents; disable or reuse one")
+        raise HTTPException(409, f"a project has at most {MAX_AGENTS} agents; delete or reuse one")
     if problem := avatar_problem(body.avatar_url):
         raise HTTPException(422, problem)
     _shown(
@@ -337,6 +374,8 @@ def patch_agent(
         _disable(db, caller, agent)
     elif body.disabled is False:
         agent.disabled_at = agent.disabled_by_id = None
+    if body.disabled is not None:
+        steps.emit_agent(db, agent.project_id, agent.handle)
     db.commit()
     db.refresh(agent)
     result = agent_json(db, settings, agent, caller, detail=True)
@@ -347,7 +386,21 @@ def patch_agent(
 def disable_agent(slug: str, handle: str, caller: CallerDep, db: DbSession) -> Response:
     """Disable at once (its owner or a project admin): its tokens stop working and its open mentions expire.
     Its comments stay."""
-    _disable(db, caller, _editable(db, caller, slug, handle))
+    agent = _editable(db, caller, slug, handle)
+    _disable(db, caller, agent)
+    steps.emit_agent(db, agent.project_id, agent.handle)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/api/projects/{slug}/agents/{handle}/delete", status_code=204)
+def delete_agent(slug: str, handle: str, caller: CallerDep, db: DbSession) -> Response:
+    """Delete it for good (its owner or a project admin): it is in no list and cannot be mentioned or
+    enabled again, its tokens, key, webhook and settings are gone, and its handle is free. What it wrote
+    stays under its name: its comments, its answers with their traces, its pages, highlights and tags."""
+    agent = _editable(db, caller, slug, handle)
+    _delete(db, caller, agent)
+    steps.emit_agent(db, agent.project_id, agent.handle)
     db.commit()
     return Response(status_code=204)
 
@@ -444,30 +497,63 @@ def delete_key(slug: str, handle: str, caller: CallerDep, db: DbSession) -> Resp
     return Response(status_code=204)
 
 
-def _mention_row(settings: Settings, mention: Mention, progress: AgentProgress | None) -> dict[str, Any]:
+def _mention_row(
+    db: Session,
+    settings: Settings,
+    caller: Caller,
+    veil: threads.Veil,
+    mention: Mention,
+    progress: AgentProgress | None,
+    count: int,
+) -> dict[str, Any]:
+    """A row of the mention history. Someone else's private question shows only that it was one (no body, no
+    author, no thread, nor who stopped it: its asker, most often); its asker gets the ask's page as its link,
+    unless the ask is held from them (`cosmos.asks.veiled`): it then reads as someone else's.
+    A thread veiled for the caller (spec 15 §4.12) shows no body and no link. Neither shows the agent's own
+    words about it (its note, its progress line)."""
     comment = mention.comment
+    private = comment.target_type == "ask"
+    mine = private and caller.user is not None and comment.author_id == caller.user.id
+    if mine:
+        ask = steps.ask_of(db, comment)
+        mine = ask is None or not asks.veiled(db, caller, ask, veil)
+    hidden = not private and veil.hides(comment.target_type, comment.target_id, comment.study_id)
+    others = private and not mine
+    stopped_by = None if others else mention.stopped_by_id
+    stopper = db.get(User, stopped_by) if stopped_by is not None else None
+    if others:
+        thread: dict[str, Any] = {"target_type": "ask", "target_id": None, "url": None}
+    elif mine:
+        link = steps.ask_link(db, settings, comment)
+        thread = {"target_type": "ask", "target_id": link["target_id"], "url": link["url"]}
+    else:
+        url = None if hidden or private else thread_url(settings, comment.target_type, comment.target_id)
+        thread = {"target_type": comment.target_type, "target_id": comment.target_id, "url": url}
     return {
         "id": mention.id,
         "agent": mention.agent.handle,
         "status": mention.status,
         "depth": mention.depth,
         "attempts": mention.attempts,
-        "note": mention.note,
-        "progress": progress.text if progress is not None else None,
+        "note": None if others or hidden else mention.note,
+        "progress": None if others or hidden or progress is None else progress.text,
         "created_at": mention.created_at,
         "delivered_at": mention.delivered_at,
         "answer_id": mention.answered_comment_id,
+        "private": private,
+        "hidden": hidden,
+        "reads": steps.reads_json(mention),
+        "steps": count,
+        "input_tokens": mention.input_tokens,
+        "output_tokens": mention.output_tokens,
+        "stopped_by": {"login": stopper.login} if stopper is not None else None,
         "comment": {
             "id": comment.id,
-            "author": comment_author(comment),
-            "body": None if comment.deleted_at is not None else comment.body[:300],
+            "author": None if others else comment_author(comment),
+            "body": None if comment.deleted_at is not None or hidden or others else comment.body[:300],
             "deleted": comment.deleted_at is not None,
         },
-        "thread": {
-            "target_type": comment.target_type,
-            "target_id": comment.target_id,
-            "url": thread_url(settings, comment.target_type, comment.target_id),
-        },
+        "thread": thread,
     }
 
 
@@ -482,12 +568,14 @@ def list_mentions(
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """The project's agent mentions, newest first, with their status (`?agent=<handle>`, `?status=`)."""
+    """The mentions of the project's agents, newest first, with their status (`?agent=<handle>`,
+    `?status=`). A deleted agent's are not listed: they stay in their threads."""
     project = caller.project(slug)
     query = (
         select(Mention)
         .join(Comment, Comment.id == Mention.comment_id)
-        .where(Mention.project_id == project.id)
+        .join(Agent, Agent.id == Mention.agent_id)
+        .where(Mention.project_id == project.id, Agent.deleted_at.is_(None))
     )
     query = query.outerjoin(Run, Run.id == Comment.run_id).where(Run.deleted_at.is_(None))
     if agent:
@@ -509,8 +597,13 @@ def list_mentions(
         .limit(limit)
         .offset(offset)
     ).all()
+    veil = threads.Veil(db, threads.viewer_id(caller))
+    counts = steps.current(db, [mention.id for mention, _ in rows])
     return {
-        "items": [_mention_row(settings, mention, progress) for mention, progress in rows],
+        "items": [
+            _mention_row(db, settings, caller, veil, mention, progress, counts.get(mention.id, (None, 0))[1])
+            for mention, progress in rows
+        ],
         "total": total,
     }
 
@@ -629,6 +722,18 @@ async def get_inbox(
         await anyio.sleep(min(POLL_SECONDS, max(0.0, deadline - time.monotonic())))
 
 
+def _stops(state: State, agent_id: int, since: Any) -> list[dict[str, Any]]:
+    """The agent's mentions people stopped since `since`: `{mention_id, by}` (`by` their login)."""
+    with state.sessionmaker() as db:
+        rows = db.execute(
+            select(Mention.id, User.login)
+            .outerjoin(User, User.id == Mention.stopped_by_id)
+            .where(Mention.agent_id == agent_id, Mention.status == "stopped", Mention.finished_at > since)
+            .order_by(Mention.id)
+        ).all()
+        return [{"mention_id": mention_id, "by": login} for mention_id, login in rows]
+
+
 def _event(kind: str, data: Any, event_id: int | None = None) -> str:
     lines = [f"id: {event_id}"] if event_id is not None else []
     lines += [f"event: {kind}", f"data: {json.dumps(data, separators=(',', ':'))}"]
@@ -646,7 +751,11 @@ async def events(
     mentions after that one; without it, every open mention first (a runner that stopped mid-answer picks
     its `working` ones up again). The stream ends after 10 minutes (reconnect), or with a `closed` event
     once the agent can no longer act (the token revoked, the agent disabled, its owner out of the project:
-    checked every round, as each request is)."""
+    checked every round, as each request is).
+
+    A `stop` event (`{mention_id, by}`, no `id:` line, so it never moves the runner's cursor) tells the
+    runner a person stopped one of its mentions: each stop since the stream opened (on connect, of the last
+    10 minutes), once per stream."""
     after = int(last_event_id) if last_event_id and last_event_id.isdigit() else None
     state, agent_id = request.app.state, auth.agent.id
     token_id = auth.token.id if auth.token is not None else 0
@@ -654,6 +763,7 @@ async def events(
     async def stream() -> AsyncIterator[str]:
         cursor = after
         started = beat = time.monotonic()
+        since, stopped = utcnow() - steps.STOPS_FOR, set()
         yield "retry: 5000\n\n"
         while time.monotonic() - started < STREAM_SECONDS:
             try:
@@ -664,6 +774,10 @@ async def events(
             for item in items:
                 cursor = item["id"]
                 yield _event("mention", item, cursor)
+            for stop in await anyio.to_thread.run_sync(_stops, state, agent_id, since):
+                if stop["mention_id"] not in stopped:
+                    stopped.add(stop["mention_id"])
+                    yield _event("stop", stop)
             if time.monotonic() - beat >= HEARTBEAT_SECONDS:
                 beat = time.monotonic()
                 yield _event("heartbeat", {"at": int(time.time())})
@@ -678,25 +792,50 @@ async def events(
     )
 
 
+def _closed(exc: agent_inbox.Closed) -> JSONResponse:
+    """409 on a finished mention: today's `detail` and the mention's `status` (a runner stops on `stopped`)."""
+    return JSONResponse({"detail": exc.detail, "status": exc.status}, status_code=409)
+
+
+@router.post("/api/agent/mentions/{mention_id}/steps")
+def post_steps(mention_id: int, body: StepsBody, auth: AgentDep, db: DbSession) -> Any:
+    """Add the runner's steps (think, tool, note), or update them by key: a retried request changes nothing."""
+    try:
+        return agent_inbox.post_steps(db, auth.agent, mention_id, body.steps)
+    except agent_inbox.Closed as exc:
+        return _closed(exc)
+
+
 @router.post("/api/agent/mentions/{mention_id}/progress")
-def post_progress(mention_id: int, body: ProgressBody, auth: AgentDep, db: DbSession) -> dict:
-    return agent_inbox.progress(db, auth.agent, mention_id, body.text)
+def post_progress(mention_id: int, body: ProgressBody, auth: AgentDep, db: DbSession) -> Any:
+    try:
+        return agent_inbox.progress(db, auth.agent, mention_id, body.text)
+    except agent_inbox.Closed as exc:
+        return _closed(exc)
 
 
 @router.post("/api/agent/mentions/{mention_id}/reply", status_code=201)
-def post_reply(
-    mention_id: int, body: ReplyBody, auth: AgentDep, db: DbSession, settings: SettingsDep
-) -> dict:
-    return agent_inbox.reply(
-        db, settings, auth, mention_id, body.body, model_label=body.model_label, via=body.via
-    )
+def post_reply(mention_id: int, body: ReplyBody, auth: AgentDep, db: DbSession, settings: SettingsDep) -> Any:
+    usage = body.usage.model_dump() if body.usage is not None else None
+    try:
+        return agent_inbox.reply(
+            db, settings, auth, mention_id, body.body, model_label=body.model_label, via=body.via, usage=usage
+        )
+    except agent_inbox.Closed as exc:
+        return _closed(exc)
 
 
 @router.post("/api/agent/mentions/{mention_id}/ack")
-def post_ack(mention_id: int, body: NoteBody, auth: AgentDep, db: DbSession) -> dict:
-    return agent_inbox.finish(db, auth.agent, mention_id, "acked", body.note)
+def post_ack(mention_id: int, body: NoteBody, auth: AgentDep, db: DbSession) -> Any:
+    try:
+        return agent_inbox.finish(db, auth.agent, mention_id, "acked", body.note)
+    except agent_inbox.Closed as exc:
+        return _closed(exc)
 
 
 @router.post("/api/agent/mentions/{mention_id}/fail")
-def post_fail(mention_id: int, body: NoteBody, auth: AgentDep, db: DbSession) -> dict:
-    return agent_inbox.finish(db, auth.agent, mention_id, "failed", body.note)
+def post_fail(mention_id: int, body: NoteBody, auth: AgentDep, db: DbSession) -> Any:
+    try:
+        return agent_inbox.finish(db, auth.agent, mention_id, "failed", body.note)
+    except agent_inbox.Closed as exc:
+        return _closed(exc)

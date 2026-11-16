@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cx } from "./cx";
 import { Icon } from "./Icon";
+import { Skeleton } from "./Skeleton";
 
 export type Facet = {
   value: string;
@@ -16,7 +17,7 @@ export type SavedFacet = { id: string | number; label: ReactNode; /** Whether ne
  * The left rail of a list page: one section of values with counts (the active one marked), and optionally the
  * saved searches with a bell toggle.
  */
-export function FacetList({ label, facets, value, onPick, saved, savedValue, onPickSaved, className }: {
+export function FacetList({ label, facets, value, onPick, saved, savedValue, onPickSaved, loading, className }: {
   /** The section label (also the group's accessible name). */
   label: string;
   facets: Facet[];
@@ -26,21 +27,28 @@ export function FacetList({ label, facets, value, onPick, saved, savedValue, onP
   saved?: SavedFacet[];
   savedValue?: string | number;
   onPickSaved?: (id: string | number) => void;
+  /** While the values load: this many rows of still shapes in place of the list, so what sits under the
+   * section stays put when they land. */
+  loading?: number;
   className?: string;
 }) {
   return (
     <section className={cx("facet-section", className)} aria-label={label}>
       <h2 className="side-heading">{label}</h2>
-      <ul className="pick-list facet-list">
-        {facets.map((f) => (
-          <li key={f.value}>
-            <button type="button" className={f.value === value ? "active" : ""} aria-pressed={f.value === value} onClick={() => onPick(f.value === value ? undefined : f.value)}>
-              <span className="facet-value">{f.label}</span>
-              {f.count !== undefined ? <span className={cx("facet-count", "num", f.alert && "facet-count-action")}>{f.count}</span> : null}
-            </button>
-          </li>
-        ))}
-      </ul>
+      {loading ? (
+        <Skeleton variant="rows" rows={loading} label={`Loading ${label.toLowerCase()}`} className="facet-skeleton" />
+      ) : (
+        <ul className="pick-list facet-list">
+          {facets.map((f) => (
+            <li key={f.value}>
+              <button type="button" className={f.value === value ? "active" : ""} aria-pressed={f.value === value} onClick={() => onPick(f.value === value ? undefined : f.value)}>
+                <span className="facet-value">{f.label}</span>
+                {f.count !== undefined ? <span className={cx("facet-count", "num", f.alert && "facet-count-action")}>{f.count}</span> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {saved?.length ? (
         <>
           <h2 className="side-heading">Saved</h2>

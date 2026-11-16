@@ -11,6 +11,7 @@ import { formatBytes, formatDate, timeAgo } from "../lib/format";
 import { slugify, slugProblem } from "../lib/projects";
 import { setupStepStates, type StepStatus } from "../lib/setup";
 import { ADMIN_CRUMB } from "../lib/shell";
+import { useOpenSky } from "../lib/sky";
 import { DiskBar } from "./AdminPage";
 
 const MOCK = import.meta.env.VITE_MOCK === "1";
@@ -600,9 +601,10 @@ function SetupSteps({ inAdmin = false }: { inAdmin?: boolean }) {
 }
 
 /** `/setup`: the first-run setup, outside the signed-in app (it works before anyone can sign in), in the
- * focused shell: the mark and the theme around one column. */
+ * focused shell: the mark and the theme around one column, under the open sky. */
 export function SetupPage() {
   useDocumentTitle("Set up cosmos");
+  useOpenSky();
   // outside the signed-in app's layout, so with its own toasts and confirmations
   return (
     <ToastProvider>

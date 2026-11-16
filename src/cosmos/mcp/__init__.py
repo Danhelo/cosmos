@@ -14,5 +14,6 @@ and call `registry.call_tool`. An agent token also gets the agents' own tools (`
 
 # isort: off
 from cosmos.mcp import tools as tools  # registers the tools
+from cosmos.mcp import report_tools as report_tools  # the report tools (spec 16 §4.8)
 import cosmos.agents.tools  # noqa: F401  (the agents' tools, listed after the read tools)
 # isort: on

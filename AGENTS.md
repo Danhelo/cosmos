@@ -38,6 +38,10 @@ src/cosmos/
   results.py         pure: a run's results by target (measures, factors, count rules, cells; spec 11)
   stats.py           pure: Fisher's exact test, Holm, the smallest detectable count, Cohen's kappa (stdlib only)
   judge_audits.py    pure: a judge audit's seeded draw, each person's order, agreement with the judge (spec 12)
+  threads.py, asks.py threads (states, marks, order) and private asks (spec 15)
+  live.py            the live feed's write side (named streams, `emit`); live_stream.py its read side (/api/live)
+  reports/           a run's and a study's reports: the shelf, frames, write-ups, checks, pages, access (spec 16)
+  quotes.py          pure: the one quote rule (spec 17); visits.py: when a person last opened a project (spec 14)
   page_style.py      the colours, brand and layout of the pages the server writes itself (404, sign-in, OAuth)
   agents/            agents in threads: mentions (the one @-mention parser), inbox, hosted runner, the
                      `cosmos agent run` bridge (bridge.py, acp.py: CLI-only, no server imports), templates/
@@ -52,10 +56,15 @@ web/                 React 18 + Vite + TypeScript app (see web/README.md)
                      lib/fixtures/ holds API responses for tests (scripts/make_web_fixtures.py writes them)
   src/components/ui/ the component kit (Button, Dialog, Menu, PageHeader, SectionNav, FilterBar, Toast, ...;
                      index.ts exports it), shown at /dev/kit (pages/DevKitPage.tsx) in dev and mock builds only
-  src/components/    the app's shared components (Layout: the header and shells; comments, share, ...)
-  src/pages/         one file per route; pages/sample/ holds the transcript, comment panel, branch tree, diff
+  src/components/    the app's shared components (Layout, Sidebar, PhoneBar, Palette, SidePanel: the shell;
+                     BrandMark, Sky, RouteMark; Stars, Veil; comments, share, ...); threads/, ask/, home/,
+                     panel/ and reports/ hold the threads, Ask, Home, side panel and reports parts
+                     (reading comforts: ScrollMemory, ReadingMode, Print, CiteChip, ui/ColumnHandle, ui/Peek)
+  src/pages/         one file per route; pages/sample/ holds the transcript, comment panel, branch tree, diff;
+                     run/, study/, agents/ and settings/ the parts of those pages
   src/styles/        index.css imports tokens.css (the only literal colours), base.css, ui/ (the kit),
-                     shell.css and pages/ (one per page), each in its cascade layer; docs/ui.md explains them
+                     shell.css, pages/ (one per page), print.css (the paper) and motion.css (every
+                     animation, last), each in its cascade layer; docs/ui.md explains them
   src/mock/          fixtures and an in-browser API for mock mode
 action/              the upload action (`uses: Danhelo/cosmos/action@v2`): action.yml, install.sh, upload.sh
 deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh,
@@ -64,7 +73,8 @@ scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.
                      make_l2_audit_fixture.py, make_signing_vectors.py,
                      make_web_fixtures.py, compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
                      OAuth flow), browser_check.cjs (Playwright check; browser_checks/ holds its kit, shell,
-                     reading and contrast modules), github_app_check.py (the GitHub App
+                     palette, panel, reading, reports, contrast, motion and print modules,
+                     theme.cjs and mock.cjs), github_app_check.py (the GitHub App
                      end to end, against tests/github_fake.py), setup_check.py (first-run setup),
                      agent_bridge_check.py (`cosmos agent run` against a running stack)
 tests/               pytest; conftest.py documents the shared fixtures; support/ holds fake agents for the
@@ -147,8 +157,9 @@ The package is published to PyPI as `cosmos-evals`. Its plain install is the CLI
 dev group and the image installs with `--extra server`. So:
 
 - `cli.py`'s client commands (`upload`, `import-drive`, `login`, `doctor`) and the modules they import
-  (`cosmos.scan`, `cosmos.logfiles`, `cosmos/__init__.py`) must not import a server dependency at module level.
-  Server commands are registered with `@server_command()` and import the server inside the function.
+  (`cosmos.scan`, `cosmos.logfiles`, `cosmos.filetypes`, `cosmos.images`, `cosmos/__init__.py`) must not import a
+  server dependency at module level. Server commands are registered with `@server_command()` and import the
+  server inside the function.
   `tests/test_distribution.py` runs the CLI with the server's modules blocked, and CI's `cli` job installs the
   wheel alone.
 - A new server dependency goes into `[project.optional-dependencies] server`, a new CLI one into
@@ -254,7 +265,7 @@ tests read, and `tests/test_web_fixtures.py` fails until they are current.
 ## Web mock mode
 
 `npm run dev:mock` (`VITE_MOCK=1`) runs the app against `web/src/mock/` instead of a server: `fixtures.ts`
-holds data shaped like the SPEC responses, and `server.ts` routes each request to it. The header shows a
+holds data shaped like the SPEC responses, and `server.ts` routes each request to it. The sidebar shows a
 "mock" badge. `npm run build:mock` writes `dist-mock/`. When the UI starts using a new endpoint, parameter or
 field, add it to the mock as well, so mock mode keeps working.
 
@@ -274,10 +285,12 @@ variable, a reindex), say so in your report.
 
 ## Rules
 
-- Render transcript text, comments and any other uploaded or user-written text as text. No
-  `dangerouslySetInnerHTML`, no Markdown-to-HTML, no raw HTML. An uploaded `report.html` is served only through
-  the files endpoint, under its sandbox CSP. `web/index.html` has no inline scripts: the app's CSP is
-  `script-src 'self'`, and a test checks it.
+- Render transcript text and any uploaded text as text. Comments, agent answers and write-ups render the safe
+  Markdown subset of spec 15 through `web/src/lib/markdown` and the kit's `Markdown` component: our own parser to
+  React elements, links http(s) and in-app only, no raw HTML, no `dangerouslySetInnerHTML`, no Markdown-to-HTML
+  library. An uploaded `report.html` is served only through the files endpoint and the frames endpoint, each
+  under its sandbox CSP. `web/index.html` has no inline scripts: the app's CSP is `script-src 'self'`, and a
+  test checks it.
 - Never log, print, echo or return tokens, secrets, session cookies or API keys: not in log lines, error
   messages, test output, docs or PR text. A secret-scan hit names the file and the pattern, never the match.
   Use obviously fake values in tests. `deploy/.env` is gitignored; keep it that way.

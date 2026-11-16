@@ -8,6 +8,10 @@ its own project only, as a viewer, and also gets the agents' tools). Without one
 accounts, the per-user rate limit (`count_request`) and the repo access re-check (`ensure_access`); each tool
 call loads the user's `Caller` (limited to a bound token's project) and runs `registry.call_tool`.
 
+An agent token's request may send `X-Cosmos-Mention: <mention id>` (spec 15 §4.3): when that mention is the
+agent's and open, its tool calls are recorded as steps of it; without one, of the agent's only delivered or
+working mention, if it has exactly one. The header never widens what the token may read.
+
 Each POST gets its own SDK transport and server task, so nothing depends on the app's lifespan. `GET` (the
 optional server-to-client SSE stream) and `DELETE` (session end) are 405: the server is stateless.
 """
@@ -34,6 +38,7 @@ from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
 from cosmos import __version__, oauth, site_secrets
+from cosmos.agents import steps
 from cosmos.agents.service import AgentRefused, agent_caller, lookup_agent_token, touch
 from cosmos.auth import count_request, ensure_access, lookup_api_token, utcnow
 from cosmos.config import Settings
@@ -55,6 +60,7 @@ INSTRUCTIONS = (
 )
 MAX_BODY_BYTES = 1024 * 1024
 """A tool call's arguments are small; the SDK's default allows 4 MiB."""
+MENTION_HEADER = "x-cosmos-mention"
 PRINCIPAL_KEY = "cosmos.principal"
 """Where the authenticated caller sits in the ASGI scope, for the SDK handlers to read."""
 
@@ -73,6 +79,8 @@ class Principal:
     api_token_id: int | None = None
     agent_id: int | None = None
     """An agent token's agent: its comments are the agent's, and it acts as `agent_caller` says."""
+    mention: int | None = None
+    """The mention `X-Cosmos-Mention` names (an agent token's only), whose step its calls are."""
 
 
 BearerResolver = Callable[[Session, Settings, str], Principal | None]
@@ -179,6 +187,10 @@ def authenticate(state: State, request: Request) -> Principal:
             if exc.status_code == 401:
                 raise Unauthorized(str(exc.detail)) from exc
             raise
+    named = request.headers.get(MENTION_HEADER, "").strip()
+    digits = named.isascii() and named.isdigit() and len(named) <= 10
+    if principal.agent_id is not None and digits and int(named) <= registry.MAX_INT:
+        principal = replace(principal, mention=int(named))
     return principal
 
 
@@ -199,9 +211,11 @@ def run_tool(
                 caller = agent_caller(db, settings, agent)
             except AgentRefused as exc:
                 raise registry.ToolError(exc.detail) from exc
+            mention = steps.mention_for(db, agent.id, principal.mention)
         else:
             # every MCP client is an app: a live run is hidden from it until ready (spec 20, rule R15)
             caller = replace(load_caller(db, settings, user, principal.token_project_id), app=True)
+            mention = None
         ctx = registry.ToolContext(
             db=db,
             settings=settings,
@@ -212,6 +226,7 @@ def run_tool(
             grant_id=principal.grant_id,
             api_token_id=principal.api_token_id,
             agent_id=principal.agent_id,
+            mention_id=mention,
         )
         return registry.call_tool(ctx, name, arguments)
 

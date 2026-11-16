@@ -19,10 +19,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from cosmos import threads
 from cosmos.api import comments, results, runs, samples, studies
 from cosmos.api.deps import BlobStoreDep, DbSession, SettingsDep
 from cosmos.api.samples import DiffKind, Kind
-from cosmos.models import Intervention, Project
+from cosmos.models import Intervention, Project, Run
 from cosmos.projects import ShareScope, project_settings
 from cosmos.sharing import GONE, OpenedLink, count_view, open_link
 
@@ -151,9 +152,10 @@ def shared_study(slug: str, link: SharedLink, db: DbSession) -> dict:
 
 @router.get("/studies/{slug}/claims")
 def shared_claims(slug: str, link: SharedLink, db: DbSession) -> dict:
-    """The study's claims in the Read view, without anyone's answers."""
+    """The study's claims in the Read view, without anyone's answers; never veiled (a share link is a
+    deliberate showing)."""
     study = studies.get_study(db, slug, link.caller)
-    return {"items": studies.claims_json(db, study, link.caller, blind=False)}
+    return {"items": studies.claims_json(db, study, link.caller, blind=False), "seen": True, "blind": "none"}
 
 
 # --- samples ----------------------------------------------------------------------------------
@@ -209,6 +211,20 @@ def shared_messages(
     return samples.branch_messages(
         sample_id, key, link.caller, db, store, settings, kind=kind, agent=agent, offset=offset, limit=limit
     )
+
+
+@router.get("/samples/{sample_id}/branches/{key}/messages/{seq}")
+def shared_message(
+    sample_id: int,
+    key: str,
+    seq: samples.Seq,
+    link: SharedLink,
+    db: DbSession,
+    store: BlobStoreDep,
+    settings: SettingsDep,
+    kind: Kind | None = None,
+) -> dict:
+    return samples.branch_message(sample_id, key, seq, link.caller, db, store, settings, kind=kind)
 
 
 @router.get("/samples/{sample_id}/branches/{key}/events")
@@ -269,15 +285,31 @@ def shared_comments(
 ) -> dict:
     """As `GET /api/comments`, when the link includes comments; authors without their avatars. An agent's
     reply shows as one (`author.kind` agent, its handle, name and model label), with the mention states of
-    the comments that woke it."""
+    the comments that woke it. `threads` gives the state of each listed thread. Never veiled."""
     scope = link.scope
     if not scope.comments:
         raise HTTPException(404, "comments are not shared")
     listed = comments.list_comments(link.caller, db, target_type, target_id, run, sample)
+    items = [
+        {**item, "author": {**item["author"], "avatar_url": None}}
+        for item in listed["items"]
+        if _under(scope, item)
+    ]
+    shared_run = db.get(Run, scope.run_id)
+    keys = list(dict.fromkeys((item["target_type"], item["target_id"]) for item in items))
+    found = threads.states(db, [(shared_run.project_id, tt, tid) for tt, tid in keys]) if shared_run else {}
+    states = {(tt, tid): row for (_, tt, tid), row in found.items()}
     return {
-        "items": [
-            {**item, "author": {**item["author"], "avatar_url": None}}
-            for item in listed["items"]
-            if _under(scope, item)
-        ]
+        "items": items,
+        "threads": [
+            {
+                "target_type": tt,
+                "target_id": tid,
+                "status": states[(tt, tid)].status if (tt, tid) in states else "open",
+                "resolved_at": states[(tt, tid)].resolved_at
+                if (tt, tid) in states and states[(tt, tid)].status == "resolved"
+                else None,
+            }
+            for tt, tid in keys
+        ],
     }

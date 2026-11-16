@@ -1,0 +1,129 @@
+/* Sample stars and star strips (docs/specs/18). */
+@layer pages {
+  /* A star is a box of its branch step; its shape is drawn inside the box in currentColor (the colour of its
+     data-mark), and nothing of it outside: a disc, a ring, a ring and dot, a diamond. ::after is left to the
+     selected star's halo (motion.css). */
+  .star-mark,
+  .strip-star,
+  .level-star {
+    position: relative;
+    display: inline-block;
+    flex: none;
+    box-sizing: border-box;
+    width: var(--star-box);
+    height: var(--star-box);
+    vertical-align: middle;
+    color: var(--star-none);
+  }
+  /* on the grid the box sits centred in a 20 px slot, so marks of every size share one baseline */
+  .star-size-grid {
+    margin: calc((var(--s-20) - var(--star-box)) / 2);
+  }
+  .star-s1 {
+    --star-box: var(--star-1);
+    --star-dot: 3px;
+  }
+  .star-s2 {
+    --star-box: var(--star-2);
+    --star-dot: 4px;
+  }
+  .star-s3 {
+    --star-box: var(--star-3);
+    --star-dot: 5px;
+  }
+  .star-s4 {
+    --star-box: var(--star-4);
+    --star-dot: 5px;
+  }
+  .star-size-strip,
+  .strip-star {
+    --star-box: var(--star-strip);
+    --star-dot: 1px;
+  }
+  .star-size-level,
+  .level-star {
+    --star-box: var(--star-1);
+    --star-dot: 3px;
+  }
+
+  /* colours: clean is starlight, notice and dirty their health; green only for an explicit pass or applied op */
+  :is(.star-mark, .strip-star, .level-star)[data-mark="clean"] {
+    color: var(--star-clean);
+  }
+  :is(.star-mark, .strip-star, .level-star)[data-mark="notice"] {
+    color: var(--star-notice);
+  }
+  :is(.star-mark, .strip-star, .level-star):is([data-mark="dirty"], [data-mark="fail"]) {
+    color: var(--star-dirty);
+  }
+  .star-mark[data-mark="pass"] {
+    color: var(--star-pass);
+  }
+  /* an op's outcome takes the health reds and greens: --op-rejected (the dark solid) is under 3:1 on a selected
+     tile in dark, the lighter --star-dirty keeps it */
+  .star-mark[data-mark="rejected"] {
+    color: var(--star-dirty);
+  }
+  .star-mark[data-mark="applied"] {
+    color: var(--star-pass);
+  }
+  :is(.star-mark, .strip-star)[data-mark="running"] {
+    color: var(--aurora);
+  }
+
+  /* shapes */
+  :is(.star-mark, .strip-star, .level-star):is([data-mark="clean"], [data-mark="none"], [data-mark="pass"], [data-mark="value"], [data-mark="applied"], [data-mark="running"]) {
+    border-radius: 50%;
+    background: currentColor;
+  }
+  :is(.star-mark, .strip-star, .level-star):is([data-mark="notice"], [data-mark="fail"], [data-mark="rejected"]) {
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+  }
+  :is(.star-mark, .strip-star)[data-mark="pending"] {
+    border: 1px solid currentColor;
+    border-radius: 50%;
+  }
+  /* in the strip's 5 px box a ring is 1 px */
+  :is(.strip-star, .star-size-strip):is([data-mark="notice"], [data-mark="fail"], [data-mark="rejected"]) {
+    border-width: 1px;
+  }
+  /* the centre dot: a third of the box, in whole pixels so it stays round and centred inside the ring */
+  .star-mark:is([data-mark="fail"], [data-mark="rejected"])::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: var(--star-dot);
+    height: var(--star-dot);
+    margin: auto;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  /* a square at 45 degrees whose corners touch the box's edges */
+  :is(.star-mark, .strip-star, .level-star)[data-mark="dirty"]::before {
+    content: "";
+    position: absolute;
+    inset: 14.645%;
+    background: currentColor;
+    transform: rotate(45deg);
+  }
+
+  /* a run's strip: 5 px stars 3 px apart, twelve to a row, two rows at most (93 × 13 px) */
+  .star-strip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-8);
+    vertical-align: middle;
+  }
+  .star-strip-stars {
+    display: grid;
+    grid-template-columns: repeat(12, var(--star-strip));
+    grid-auto-rows: var(--star-strip);
+    gap: calc(var(--s-6) / 2);
+  }
+  .star-strip-total {
+    font-size: var(--text-12);
+    line-height: var(--lh-12);
+    color: var(--fg-muted);
+  }
+}

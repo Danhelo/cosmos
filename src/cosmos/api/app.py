@@ -11,13 +11,15 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from sqlalchemy.exc import DataError
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from cosmos import MIN_CLI_VERSION, __version__, feedback, notifications, page_style, site_secrets
+from cosmos import MIN_CLI_VERSION, __version__, feedback, filetypes, notifications, page_style, site_secrets
 from cosmos.agents import notify as agent_notify
+from cosmos.api import frames as frames_api
 from cosmos.api.passkeys import ENROL_PER_HOUR
 from cosmos.api.previews import anonymous_head_tags, head_tags, render_index
 from cosmos.api.shared import limit_rate
@@ -26,6 +28,7 @@ from cosmos.config import Settings, get_settings
 from cosmos.db import DbSession, make_engine, make_sessionmaker
 from cosmos.github_app.credentials import check_credentials
 from cosmos.github_app.issues import can_open_issues, create_issue
+from cosmos.live_stream import lifespan as live_lifespan
 from cosmos.logs import quiet_http_clients, redact_access_logs
 from cosmos.oauth import FETCHES_PER_HOST, FETCHES_PER_USER, MetadataFetcher
 from cosmos.ratelimit import RateLimiter
@@ -41,15 +44,19 @@ ROUTERS = (
     "passkeys",
     "admin",
     "projects",
+    "home",
     "runs",
     "results",
     "studies",
+    "study_review",
     "judge_audits",
     "samples",
     "compare",
     "reproduce",
     "interventions",
     "comments",
+    "threads",
+    "live",
     "search",
     "connect",
     "feedback",
@@ -62,7 +69,16 @@ ROUTERS = (
     "notifications",
     "saved_searches",
     "agents",
+    "mentions",
+    "asks",
+    "reports",
+    "reports:shared_router",
+    "frames",
+    "frames:shared_router",
+    "pages",
+    "pages:shared_router",
 )
+"""Modules of `cosmos.api` whose `router` is mounted; `module:name` mounts another router of the module."""
 MCP_ROUTERS = ("oauth",)
 """Mounted only with COSMOS_MCP on (with `/mcp` itself)."""
 MCP_PATHS = (
@@ -94,8 +110,8 @@ SERVER_PATHS = ("/oauth/", "/.well-known/", "/mcp", "/llms.txt")
 SPA_PATHS = ("/oauth/consent",)
 SPA_VARY = "Cookie, Authorization"
 """Pages are titled for whoever asks (`previews.head_tags`), so a cache must keep one copy per caller."""
-# Stored run files (HTML reports) are embedded in the SPA's sandboxed iframe.
-FRAMEABLE = re.compile(r"^/api/(shared/[^/]+/)?runs/[^/]+/files/")
+# Stored run files (HTML reports) are embedded in the SPA's sandboxed iframe, as are frame URLs.
+FRAMEABLE = re.compile(r"^/api/((shared/[^/]+/)?runs/[^/]+/files/|frames/)")
 # What a share link shows (docs/specs/09-share-links.md): never indexed, cached or passed on as a referrer.
 SHARED = re.compile(r"^/(api/shared|s)/")
 SHARED_HEADERS = {
@@ -204,8 +220,9 @@ async def _not_served(_: Request) -> JSONResponse:
     return JSONResponse({"detail": "Not Found"}, status_code=404)
 
 
-def _include(app: FastAPI, module_name: str) -> None:
-    router: APIRouter = importlib.import_module(f"cosmos.api.{module_name}").router
+def _include(app: FastAPI, name: str) -> None:
+    module_name, _, attribute = name.partition(":")
+    router: APIRouter = getattr(importlib.import_module(f"cosmos.api.{module_name}"), attribute or "router")
     app.include_router(router, prefix="" if _declares_full_paths(router) else "/api")
 
 
@@ -279,7 +296,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     check_credentials(settings)  # an unreadable App key stops the start, not every signed-in request
     # No Swagger/ReDoc pages (they load scripts from a CDN, which the CSP below blocks), and the schema
     # is served by an authenticated route below: nothing is readable without login.
-    app = FastAPI(title="cosmos", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title="cosmos",
+        version=__version__,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=live_lifespan,  # the live stream's pump, one per process (spec 15 §4.7)
+    )
     app.state.settings = settings
     app.state.engine = make_engine(settings.database_url)
     app.state.sessionmaker = make_sessionmaker(app.state.engine)
@@ -292,6 +316,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.share_limiter = ShareRateLimiter(settings.share_rate_per_minute)
     app.state.live_limiter = RateLimiter(settings.live_rate_per_minute, 60)
     app.state.passkey_limiter = RateLimiter(ENROL_PER_HOUR, 3600)
+    app.state.share_frame_limiter = ShareRateLimiter(
+        max(settings.share_rate_per_minute, frames_api.SHARE_FRAMES_PER_MINUTE)
+    )
     app.state.share_views = ViewCounter()
     redact_access_logs()
     quiet_http_clients()
@@ -310,9 +337,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             parts.append(f"{loc}: {error.get('msg')}" if loc else str(error.get("msg")))
         return JSONResponse({"detail": "; ".join(parts) or "invalid request"}, status_code=422)
 
+    @app.exception_handler(DataError)
+    async def value_postgres_cannot_hold(request: Request, exc: DataError) -> JSONResponse:
+        """A value Postgres cannot hold is the caller's mistake, not a server error. A NUL in a query value or
+        a body (no text or jsonb value holds it): 400. A whole number past a bigint: 404 where it is an id in
+        the path, which names nothing, else 400. Any other data error stays one."""
+        if "NUL" in str(exc.orig) or "\\u0000" in str(exc.orig):
+            return JSONResponse({"detail": "holds a NUL character"}, status_code=400)
+        if getattr(exc.orig, "sqlstate", None) == "22003":
+            ids = (str(v) for v in request.path_params.values())
+            if any(v.isascii() and v.isdigit() and int(v) >= 2**63 for v in ids):
+                return JSONResponse({"detail": "not found"}, status_code=404)
+            return JSONResponse({"detail": "a number is out of range"}, status_code=400)
+        raise exc
+
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict:
-        return {"ok": True, "version": __version__, "min_cli": MIN_CLI_VERSION}
+        return {
+            "ok": True,
+            "version": __version__,
+            "min_cli": MIN_CLI_VERSION,
+            "uploads": list(filetypes.UPLOAD_SUFFIXES),
+        }
 
     @app.get("/api/openapi.json", include_in_schema=False)
     def openapi_schema(_: CurrentUser) -> dict:

@@ -1,7 +1,9 @@
 /* cosmos styles. The cascade layers, in order: a later layer wins over an earlier one whatever the
    selectors' specificity, so a page rule beats a kit rule and a kit rule beats a base rule. Each file wraps its
-   rules in its layer; see docs/ui.md for who owns which file. */
-@layer tokens, base, ui, shell, pages;
+   rules in its layer; see docs/ui.md for who owns which file. motion.css comes last: every animation is there
+   (spec 19), and no page, shell or kit rule overrides it. print.css, the paper, comes just before it and holds
+   no motion. */
+@layer tokens, base, ui, shell, pages, print, motion;
 
 @import "./tokens.css";
 @import "./base.css";
@@ -13,6 +15,7 @@
 @import "./ui/page.css";
 @import "./ui/forms.css";
 @import "./ui/tabs.css";
+@import "./ui/column.css";
 @import "./ui/panel.css";
 @import "./ui/table.css";
 @import "./ui/states.css";
@@ -42,3 +45,17 @@
 @import "./pages/exposure.css";
 @import "./pages/guide.css";
 @import "./pages/judge-audit.css";
+@import "./palette.css";
+@import "./side-panel.css";
+@import "./ui/markdown.css";
+@import "./pages/projects.css";
+@import "./pages/studies.css";
+@import "./pages/agents.css";
+@import "./pages/ask.css";
+@import "./pages/reports.css";
+@import "./pages/writeup.css";
+@import "./pages/review.css";
+@import "./pages/stars.css";
+@import "./pages/grid.css";
+@import "./print.css";
+@import "./motion.css";

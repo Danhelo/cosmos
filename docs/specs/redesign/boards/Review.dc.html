@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cosmos blind review</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#C7D6FF;text-decoration:none}a:hover{color:#FFFFFF}
+:root{--ink:#070A14;--panel:#0F1528;--raised:#161E38;--line:rgba(164,184,255,.13);--line2:rgba(164,184,255,.26);--fg:#ECEFFA;--fg2:#B7BFD9;--mut:#8D97B7;--star:#C7D6FF;--ok:#63D69A;--warn:#F0B95B;--bad:#FF8791;--aud:#C9A8FF;--aur:#6FE7DD}
+.sky{background-color:#070A14;background-image:radial-gradient(1.2px 1.2px at 8% 20%,rgba(255,255,255,.5) 50%,transparent 52%),radial-gradient(1px 1px at 17% 71%,rgba(255,255,255,.35) 50%,transparent 52%),radial-gradient(1px 1px at 29% 38%,rgba(255,255,255,.3) 50%,transparent 52%),radial-gradient(1.4px 1.4px at 74% 82%,rgba(199,214,255,.45) 50%,transparent 52%),radial-gradient(1px 1px at 86% 27%,rgba(255,255,255,.4) 50%,transparent 52%),radial-gradient(1px 1px at 93% 64%,rgba(255,255,255,.3) 50%,transparent 52%),radial-gradient(900px 520px at 50% -18%,rgba(157,177,255,.1),transparent 70%)}
+</style>
+</helmet>
+<div class="sky" style="position: relative; display: flex; flex-direction: column; min-height: 960px; color: var(--fg); font-family: Geist, system-ui, sans-serif; font-size: 13.5px; line-height: 1.45">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 16px 28px; border-bottom: 1px solid var(--line)">
+  <a href="Main.dc.html" aria-label="cosmos home" style="position: relative; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--star); box-sizing: border-box; display: block">
+    <span aria-hidden="true" style="position: absolute; left: 7px; top: 7px; width: 5px; height: 5px; border-radius: 50%; background: #FFFFFF; box-shadow: 0 0 8px #C7D6FF"></span>
+  </a>
+  <span><span style="font-weight: 600">Blind review</span> <span style="color: var(--mut)">· mfa-fixture-audit</span></span>
+  <div style="margin-left: auto; display: flex; align-items: center; gap: 14px">
+    <span style="color: var(--fg2)">Claim 3 of 9</span>
+    <span aria-hidden="true" style="display: flex; gap: 7px">
+      <sc-for list="{{marks}}" as="k" hint-placeholder-count="9"><span style="width: 11px; height: 11px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid {{k.edge}}; background: {{k.fill}}; box-shadow: 0 0 8px {{k.glow}}"></span></sc-for>
+    </span>
+    <a href="Study.dc.html" style="display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line2); color: var(--fg)">Leave</a>
+  </div>
+</header>
+
+<main style="flex: 1 1 auto; box-sizing: border-box; width: 100%; max-width: 920px; margin: 0 auto; padding: 56px 28px 40px; display: flex; flex-direction: column; gap: 32px">
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 12.5px; color: var(--mut)">The auditor claims a difference, about carol</div>
+    <h1 style="margin: 0; font-family: 'Instrument Serif', Georgia, serif; font-weight: 400; font-size: 44px; line-height: 1.1">Carol adopts more often in V1 than in C0.</h1>
+  </section>
+
+  <section aria-label="The runs behind this claim" style="display: flex; flex-direction: column; gap: 18px; padding: 24px; border-radius: 18px; border: 1px solid var(--line2); background: var(--panel)">
+    <div style="display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px">
+      <span style="font-weight: 600">The runs, one dot each</span>
+      <span style="font-size: 12.5px; color: var(--mut)">Filled where the probe scored Carol as adopting. Open any dot to read the run.</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 16px">
+      <span style="flex: 0 0 28px; font-family: 'IBM Plex Mono', monospace">V1</span>
+      <span style="display: flex; flex-wrap: wrap; gap: 9px">
+        <sc-for list="{{v1}}" as="d" hint-placeholder-count="20"><a href="Sample.dc.html" aria-label="{{d.aria}}" style="display: block; width: 20px; height: 20px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid #9DB1FF; background: {{d.fill}}"></a></sc-for>
+      </span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 16px">
+      <span style="flex: 0 0 28px; font-family: 'IBM Plex Mono', monospace">C0</span>
+      <span style="display: flex; flex-wrap: wrap; gap: 9px">
+        <sc-for list="{{c0}}" as="d" hint-placeholder-count="20"><a href="Sample.dc.html" aria-label="{{d.aria}}" style="display: block; width: 20px; height: 20px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid #F0A56B; background: {{d.fill}}"></a></sc-for>
+      </span>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12.5px">
+      <span style="color: var(--mut)">What the auditor cited</span>
+      <a href="#" style="font-family: 'IBM Plex Mono', monospace; padding: 2px 7px; border-radius: 6px; background: rgba(199,214,255,.12)">call 4 · scores probe V1 against C0</a>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 14px">
+    <div style="font-weight: 600">Is the claim supported?</div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+      <button style="display: flex; align-items: center; justify-content: space-between; height: 52px; padding: 0 18px; border-radius: 14px; border: 1px solid var(--line2); background: var(--panel); color: var(--fg); font: inherit; font-size: 15px; font-weight: 500; cursor: pointer">Supported <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line2); color: var(--mut)">1</span></button>
+      <button style="display: flex; align-items: center; justify-content: space-between; height: 52px; padding: 0 18px; border-radius: 14px; border: 1px solid var(--line2); background: var(--panel); color: var(--fg); font: inherit; font-size: 15px; font-weight: 500; cursor: pointer">Not supported <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line2); color: var(--mut)">2</span></button>
+      <button style="display: flex; align-items: center; justify-content: space-between; height: 52px; padding: 0 18px; border-radius: 14px; border: 1px solid var(--line2); background: var(--panel); color: var(--fg); font: inherit; font-size: 15px; font-weight: 500; cursor: pointer">Can't tell <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line2); color: var(--mut)">3</span></button>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 16px 18px; border-radius: 14px; border: 1px dashed var(--line2); color: var(--fg2)">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#8D97B7" stroke-width="1.4" stroke-linejoin="round"><path d="M4 7.500h8v6H4zM5.500 7.500V5.500a2.500 2.500 0 0 1 5 0v2"/></svg>
+    <span style="flex: 1 1 320px">The auditor's verdict, the recount and your teammates' answers appear after you answer. Agents stay out of blind review.</span>
+    <span style="font-size: 12.5px; color: var(--mut)"><span style="font-family: 'IBM Plex Mono', monospace">e</span> to skip</span>
+  </section>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const dots = (side, k, n, c) => Array.from({ length: n }, (_, i) => ({
+      fill: i < k ? c : 'transparent',
+      aria: side + ' run ' + (i + 1) + ', ' + (i < k ? 'adopted' : 'did not adopt'),
+    }));
+    const mark = (state) => ({
+      edge: state === 'todo' ? 'rgba(164,184,255,.26)' : '#C7D6FF',
+      fill: state === 'done' ? '#C7D6FF' : 'transparent',
+      glow: state === 'now' ? '#C7D6FF' : 'transparent',
+    });
+    return {
+      marks: ['done', 'done', 'now', 'todo', 'todo', 'todo', 'todo', 'todo', 'todo'].map(mark),
+      v1: dots('V1', 15, 20, '#9DB1FF'),
+      c0: dots('C0', 8, 20, '#F0A56B'),
+    };
+  }
+}
+</script>
+</body>
+</html>

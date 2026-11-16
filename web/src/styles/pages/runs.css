@@ -1,6 +1,17 @@
-/* Runs list: the PR rail, the filter bar's health chips, the rows (health, run, PR, samples, ops, uploaded) and
-   the first-run checklist of a project without runs. */
+/* Runs list (docs/specs/18 2.3): the PR rail, the filter bar's health chips, the rows (the star strip, run, PR,
+   samples, ops, uploaded) and the first-run checklist of a project without runs. */
 @layer pages {
+/* the PR rail: the sidebar's width (--w-nav, so page titles share one edge), no panel, a hairline on its right only */
+@media (width > 720px) {
+  .runs-page.page-split {
+    grid-template-columns: var(--w-nav) minmax(0, 1fr);
+  }
+}
+.runs-rail {
+  align-self: stretch;
+  padding-right: var(--s-12);
+  border-right: 1px solid var(--border);
+}
 /* the PR rail: the number, then its commits and last run on a second line */
 .pr-facet {
   display: flex;
@@ -17,10 +28,19 @@
   padding-bottom: var(--s-6);
 }
 
-/* the filter bar: the query leaves room for the scenario, condition and health chips on one row */
+/* the filter row: the query, the scenario and the condition share what the row leaves beside the health chips, so
+   More filters and Clear stay on it at 1440 (each grows up to its own width), as on Interventions */
 .runs-filters .filter-bar-query {
-  flex: 1 1 160px;
+  flex: 1 1 120px;
   max-width: 280px;
+}
+.runs-filters .filter-bar-row > select {
+  flex: 1 1 100px;
+  min-width: 0;
+}
+.runs-filters .filter-bar-row > .health-chips {
+  flex: none;
+  flex-wrap: nowrap;
 }
 .health-chips {
   display: inline-flex;
@@ -28,7 +48,7 @@
   align-items: center;
   gap: var(--s-4);
 }
-.health-chip .health-icon {
+.health-chip .level-star {
   flex: none;
 }
 .health-chip .filter-chip-label {
@@ -66,21 +86,29 @@
   align-items: center;
   gap: var(--s-4) var(--s-8);
 }
+/* rows at least 48px on wide screens; the strip's column is 132px (Home's rows give it the same) */
+@media (width > 720px) {
+  .runs-table tbody td {
+    height: 48px;
+  }
+}
 .runs-table .cell-health {
-  width: 1%;
-  white-space: nowrap;
+  width: 132px;
+  box-sizing: border-box;
 }
-.run-health {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-8);
-  min-height: var(--lh-13);
+.runs-table td.cell-health {
+  padding-top: var(--s-12);
 }
-.run-health .health-counts {
-  font-size: var(--text-12);
-  font-variant-numeric: tabular-nums;
+/* the empty marks slot after the status takes no room until it holds a mark */
+.run-marks:empty {
+  display: none;
 }
-/* the health glyph's own slot shows on phones only, where the Health column is hidden */
+/* phones: the strip, with its count, under the name */
+.run-row-strip {
+  display: none;
+  margin-top: var(--s-4);
+}
+/* the level star's own slot shows on phones only, where the Health column is hidden */
 .run-row-lead {
   display: none;
 }
@@ -116,7 +144,7 @@
 @media (max-width: 720px) {
   .run-row-main {
     display: grid;
-    grid-template-columns: 16px minmax(0, 1fr);
+    grid-template-columns: var(--star-1) minmax(0, 1fr);
     column-gap: var(--s-8);
     align-items: start;
   }
@@ -125,6 +153,9 @@
     align-items: center;
     justify-content: center;
     min-height: var(--lh-14);
+  }
+  .run-row-strip {
+    display: block;
   }
   .runs-table .cell-uploaded {
     max-width: none;
@@ -135,18 +166,25 @@
   }
 }
 
-/* a project without runs: how to upload the first one */
+/* a project without runs: the label "No runs yet" over its drawing, then how to upload the first one */
+.runs-empty-label {
+  align-items: flex-start;
+  padding: var(--s-16) 0;
+  text-align: left;
+}
+.runs-empty-label > .empty-state-icon {
+  margin: 0 0 var(--s-8);
+}
 .first-run {
   padding: var(--s-24);
 }
-.first-run-title {
-  margin: 0;
-  font-size: var(--text-16);
-  line-height: var(--lh-16);
-  font-weight: 600;
+@media (max-width: 720px) {
+  .runs-empty .first-run {
+    padding: var(--s-16);
+  }
 }
 .first-run-lead {
-  margin: var(--s-4) 0 var(--s-16);
+  margin: 0 0 var(--s-16);
 }
 .first-run-steps {
   margin: 0;
@@ -186,8 +224,27 @@
 .first-run-steps .step-title {
   font-weight: 600;
 }
-.first-run-steps .command {
+/* a command and its copy button on one row at every width: the code shrinks and scrolls sideways inside itself,
+   the button keeps its size at the right (`.first-run` first, so these win over Home's own first-run rules) */
+.first-run .first-run-steps .command {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
   max-width: 100%;
+}
+.first-run .first-run-steps .command code {
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.first-run .first-run-steps .command .nowrap {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.first-run .first-run-steps .command > :not(code) {
+  flex: none;
 }
 .first-run-apps {
   display: flex;

@@ -1,7 +1,9 @@
 """Secret scanner shared by the CLI (before upload) and the server (on every received blob).
 
 Scanning is by content, not by file name: a zip (an Inspect `.eval` log) is scanned member by member
-after decompression, anything else as raw bytes. Results name the pattern, never the matched text.
+after decompression, an image as raw bytes and then the decompressed text of its metadata
+(`cosmos.images.metadata_text`), anything else as raw bytes. Pixels are not text: a key visible in a
+screenshot is not found. Results name the pattern, never the matched text.
 Pure standard library plus the zstd codec for zip members; it imports nothing from the server.
 """
 
@@ -13,6 +15,8 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
+
+from cosmos.images import TextTooLarge, metadata_text, sniff
 
 if sys.version_info < (3, 14):  # stdlib zipfile reads zstd members from 3.14 on
     import zipfile_zstd  # noqa: F401  (patches zipfile; a dependency of the pinned inspect-ai)
@@ -34,6 +38,12 @@ def starts_word(prefix: bytes) -> bytes:
     return literal + rb"(?:" + rb"|".join(cases) + rb")"
 
 
+PAYLOAD = 512
+"""The longest payload read before the dot of a signed token (`cos_up_`, `cosf_`)."""
+
+ENDS_WORD = rb"(?![A-Za-z0-9_-])"
+"""After a token: not followed by a letter, digit, `_` or `-`, as it would be inside a base64url blob."""
+
 # Every pattern starts with a literal, so each compiles to a fast prefix search (40x faster than one
 # alternation); "starts a word" checks (`starts_word`) therefore sit after the literal, not before it.
 # Listed most specific first: when two patterns match at the same position the first names the hit.
@@ -44,8 +54,10 @@ SECRET_PATTERNS: dict[str, bytes] = {
     "AKIA…": rb"AKIA[0-9A-Z]{16}",
     "ghp_": rb"ghp_",
     "github_pat_": rb"github_pat_",
-    "gho_/ghs_/ghu_/ghr_": rb"gh[osur]_[A-Za-z0-9]{30,}",
-    "hf_": starts_word(b"hf_") + rb"[A-Za-z0-9]{30,}",
+    # These two are whole words: base64url blobs (OpenAI's encrypted reasoning, which Inspect logs keep as a
+    # reasoning signature) hold `ghs_` or `-hf_` and a long alphanumeric run often enough.
+    "gho_/ghs_/ghu_/ghr_": starts_word(b"gh") + rb"[osur]_[A-Za-z0-9]{30,}" + ENDS_WORD,
+    "hf_": starts_word(b"hf_") + rb"[A-Za-z0-9]{30,}" + ENDS_WORD,
     "AIza…": rb"AIza[0-9A-Za-z_-]{35}",
     "css_": starts_word(b"css_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
     "PRIVATE KEY": rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",
@@ -53,13 +65,18 @@ SECRET_PATTERNS: dict[str, bytes] = {
     "coa_": starts_word(b"coa_") + rb"[a-z0-9]{40}",
     "cor_": starts_word(b"cor_") + rb"[a-z0-9]{40}",
     # cosmos's API tokens `cos_<prefix8>_<secret32>` (auth.create_api_token) and the CI upload tokens
-    # `cos_up_<payload>.<mac>`, both base64url (github_app.oidc.UPLOAD_TOKEN_PREFIX).
-    "cos_": starts_word(b"cos_") + rb"(?:[a-z0-9]{8}_[a-z0-9]{32}|up_[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})",
+    # `cos_up_<payload>.<mac>`, both base64url (github_app.oidc.UPLOAD_TOKEN_PREFIX). A payload is under a
+    # hundred characters, and the run before the dot is bounded (`PAYLOAD`): unbounded, each prefix in a file
+    # of nothing but prefixes is read to the file's end, which is quadratic and holds the process for minutes.
+    "cos_": starts_word(b"cos_")
+    + rb"(?:[a-z0-9]{8}_[a-z0-9]{32}|up_[A-Za-z0-9_-]{16,%d}\.[A-Za-z0-9_-]{16,})" % PAYLOAD,
     # agent tokens `cosa_<prefix8>_<secret32>` and webhook signing secrets `cosw_` (cosmos.agents.service).
     "cosa_": starts_word(b"cosa_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
     "cosw_": starts_word(b"cosw_") + rb"[a-z0-9]{40}",
     # live run keys `cosk_<prefix8>_<secret32>` (cosmos.live_runs, docs/specs/21-live-runs.md).
     "cosk_": starts_word(b"cosk_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
+    # frame tokens `cosf_<payload>.<mac>`, base64url with a 22-character MAC (docs/specs/16-reports.md, 4.2).
+    "cosf_": starts_word(b"cosf_") + rb"[A-Za-z0-9_-]{8,%d}\.[A-Za-z0-9_-]{22}" % PAYLOAD,
 }
 _COMPILED = [(label, re.compile(pattern)) for label, pattern in SECRET_PATTERNS.items()]
 
@@ -70,6 +87,10 @@ OVERLAP = 256
 
 class TooLarge(Exception):
     """A zip expands to more than the allowed number of bytes."""
+
+
+class MetadataTooLarge(TooLarge):
+    """An image's compressed metadata text expands to more than `cosmos.images` reads (8 MB in all)."""
 
 
 @dataclass(frozen=True)
@@ -186,9 +207,13 @@ def stream_labels(fh: BinaryIO) -> set[str]:
 
 def scan_all(fh: BinaryIO) -> list[Hit]:
     """Every pattern in a seekable binary file, read as `scan_file` reads a path: a zip member by member after
-    decompression (each hit names its member), anything else as raw bytes. One `Hit` per pattern and member,
-    in reading order. Memory stays at about two chunks whatever the size, so a blob store's file object (an
-    S3 blob read by ranges) is scanned without a local copy."""
+    decompression (each hit names its member), an image as raw bytes and then its metadata text, anything else
+    as raw bytes. One `Hit` per pattern and member, in reading order. Memory stays at about two chunks whatever
+    the size, so a blob store's file object (an S3 blob read by ranges) is scanned without a local copy.
+
+    Unlike `scan_file`, a readable zip is read as a zip even when it starts as an image: checking every zip's
+    start would read it twice. Such a polyglot was scanned as an image when it was uploaded (`scan_file`), and
+    the upload's validation refuses it as an image."""
     hits: list[Hit] = []
     fh.seek(0)
     if zipfile.is_zipfile(fh):
@@ -197,8 +222,10 @@ def scan_all(fh: BinaryIO) -> list[Hit]:
             return list(dict.fromkeys(hits))
         except (zipfile.BadZipFile, NotImplementedError, EOFError, OSError):
             pass  # as scan_file: not a readable zip after all, so the raw bytes too (with what it found)
-    fh.seek(0)
+    image = is_image(fh)  # the zip check above read the end: this reads the start, as the raw scan does next
     hits += [Hit(label) for label in sorted(stream_labels(fh))]
+    if image:
+        hits += [Hit(label) for label in sorted(_metadata_labels(fh))]
     return list(dict.fromkeys(hits))
 
 
@@ -223,16 +250,50 @@ def zip_declared_size(path: Path) -> int:
 def scan_file(path: Path, *, max_unzipped: int | None = None) -> Hit | None:
     """Scan a file by content: zip members decompressed (bounded by `max_unzipped`), else raw bytes.
 
-    Raises TooLarge when a zip declares or actually expands to more than `max_unzipped` bytes.
+    Raises TooLarge when a zip declares or actually expands to more than `max_unzipped` bytes, and
+    MetadataTooLarge when an image's metadata text expands to more than `cosmos.images` reads.
     """
+    with path.open("rb") as fh:
+        image = is_image(fh)
+        if image:
+            label = scan_stream(fh) or next(iter(sorted(_metadata_labels(fh, first=True))), None)
+            if label:
+                return Hit(label)
+    # An image that also reads as a zip is still read as one (members decompressed, size bounded): a log
+    # that starts with an image signature is parsed as a log, so its members must be scanned.
     if zipfile.is_zipfile(path):
         try:
             return _scan_zip(path, max_unzipped)
         except (zipfile.BadZipFile, NotImplementedError, EOFError, OSError):
             pass  # not a readable zip after all (or an unknown codec): fall back to the raw bytes
+    if image:
+        return None  # its raw bytes are scanned above
     with path.open("rb") as fh:
         label = scan_stream(fh)
     return Hit(label) if label else None
+
+
+def is_image(fh: BinaryIO) -> bool:
+    """Whether a seekable file starts with a PNG, JPEG or WebP signature; leaves it at the start. An image is
+    scanned as one even when it also reads as a zip (a polyglot, which `cosmos.images` refuses)."""
+    fh.seek(0)
+    found = sniff(fh.read(12)) is not None
+    fh.seek(0)
+    return found
+
+
+def _metadata_labels(fh: BinaryIO, *, first: bool = False) -> set[str]:
+    """The patterns in an image's decompressed metadata text (with `first`, stop at the first piece that hits).
+    Raises MetadataTooLarge past `cosmos.images`' limits."""
+    found: set[str] = set()
+    try:
+        for text in metadata_text(fh):
+            found |= labels_in(text)
+            if first and found:
+                break
+    except TextTooLarge as exc:
+        raise MetadataTooLarge(str(exc)) from None
+    return found
 
 
 def _scan_zip(path: Path, limit: int | None) -> Hit | None:

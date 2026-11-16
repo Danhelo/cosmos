@@ -54,13 +54,31 @@ STATIC_TITLES = {
 """Pages whose title names nothing stored, as the web app titles them (`useDocumentTitle` with the page's
 crumbs): the account settings (`/settings` opens Notifications) and site admin sections name their shell."""
 PROJECT_PAGES = {
-    "": "Runs",
+    "": "",
+    "runs": "Runs",
+    "studies": "Studies",
+    "agents": "Agents",
     "interventions": "Interventions",
     "search": "Search",
     "highlights": "Highlights",
     "settings": "Settings",
 }
-"""`/p/<project>/<page>`."""
+"""`/p/<project>/<page>`: "" is the project's Home, titled with the project's name alone."""
+RUNS_KEYS = (
+    "pr",
+    "sha",
+    "scenario",
+    "condition",
+    "adapter",
+    "status",
+    "health",
+    "has_rejected",
+    "pinned",
+    "tag",
+    "q",
+    "offset",
+)
+"""Query keys of the runs list: Home with any of them redirects to the runs list (web `lib/projects.ts`)."""
 SETTINGS_SECTIONS = {
     "": "General",
     "general": "General",
@@ -126,6 +144,10 @@ def page_title(
         page = PROJECT_PAGES.get(parts[2] if len(parts) > 2 else "")
         if opened is None or page is None:
             return None
+        if page == "" and any(key in query for key in RUNS_KEYS):
+            page = "Runs"
+        if page == "":
+            return opened.project.name
         if page == "Search" and query.get("q", "").strip():
             page = f"Search: {query['q'].strip()}"
         if page == "Settings":

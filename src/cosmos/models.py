@@ -40,10 +40,10 @@ TOKEN_SCOPES = ("full", "upload")
 RUN_STATUSES = ("running", "uploading", "queued", "parsing", "ready", "failed")
 LIVE_SAMPLE_STATES = ("running", "done", "error", "dropped")
 SAMPLE_LIVE_STATES = ("running", "done", "error")
-FILE_KINDS = ("eval", "results", "findings", "report", "manifest", "other")
+FILE_KINDS = ("eval", "results", "findings", "report", "manifest", "other", "image", "markdown")
 MESSAGE_KINDS = ("chat", "channel", "agent")
 AUDITOR_TURN_KINDS = ("auditor", "seat")
-COMMENT_TARGETS = ("run", "sample", "branch", "message", "range")
+COMMENT_TARGETS = ("run", "sample", "branch", "message", "range", "study", "claim", "ask", "block")
 SHARE_TARGETS = ("run", "sample", "branch", "range")
 JOB_STATUSES = ("queued", "running", "done", "failed")
 OAUTH_CLIENT_KINDS = ("cimd", "dcr")
@@ -64,7 +64,13 @@ NOTIFICATION_KINDS = (
 NOTIFICATION_CHANNELS = ("web", "email")
 AGENT_RUNNERS = ("bridge", "hosted", "external")
 AGENT_PROVIDERS = ("anthropic", "openai", "openrouter", "openai_compatible")
-MENTION_STATUSES = ("pending", "delivered", "working", "answered", "acked", "failed", "expired")
+MENTION_STATUSES = ("pending", "delivered", "working", "answered", "acked", "failed", "expired", "stopped")
+THREAD_STATUSES = ("open", "resolved")
+THREAD_MARKS = ("resolved", "reopened")
+AGENT_STEP_KINDS = ("read", "write", "think", "tool", "note")
+AGENT_STEP_SOURCES = ("runner", "cosmos")
+AGENT_STEP_STATUSES = ("running", "done", "failed", "stopped")
+ASK_CONTEXTS = ("project", "run", "sample", "branch", "message", "range", "study", "claim", "block")
 
 # Text search configuration of `messages.tsv`; query it with websearch_to_tsquery('english', q).
 TSV_CONFIG = "english"
@@ -239,6 +245,20 @@ class ProjectMember(Base):
     project: Mapped[Project] = relationship()
 
 
+class ProjectVisit(Base):
+    """When a person last opened a project, and the start of their "since you were here" (`since`). Written
+    only for session callers by `cosmos.visits.record` (spec 14 §4.2)."""
+
+    __tablename__ = "project_visits"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class ProjectRoleOverride(Base):
     """The role a project admin set for someone whose access comes from a repo link (or, for v1 roles
     the migration kept, from ALLOWED_LOGINS). It wins over the role the project's settings derive, and it
@@ -384,8 +404,9 @@ class Study(Base):
 
 class Claim(Base):
     """One of an L2 study's claims (spec 12 §12.2), from its audit run's `study/claims.json`: rebuilt by
-    `cosmos.claims.refresh_claims` whenever a run of the study is loaded, in place by `idx`, so people's
-    answers stay with it."""
+    `cosmos.claims.refresh_claims` whenever a run of the study is loaded, in place by `idx`. People's answers
+    stay with it only while its `kind`, `text` and `fields` read the same: a refresh that changes any of them
+    deletes its answers first."""
 
     __tablename__ = "claims"
     __table_args__ = (UniqueConstraint("study_id", "idx"),)
@@ -427,6 +448,33 @@ class ClaimReview(Base):
     created_at: Mapped[datetime] = _created()
 
 
+class StudyReveal(Base):
+    """A member has seen a study's conclusions (spec 17 §4.1): by answering every claim, by choosing to, or
+    for a reason a later feature records (`via`)."""
+
+    __tablename__ = "study_reveals"
+
+    study_id: Mapped[int] = mapped_column(ForeignKey("studies.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    revealed_at: Mapped[datetime] = _created()
+    via: Mapped[str] = mapped_column(Text)
+
+
+class StudyBlind(Base):
+    """A member started blind review of a study (spec 17 §4.1): from then until they have seen it, its
+    conclusions are veiled for them. A member with no row sees them at once."""
+
+    __tablename__ = "study_blinds"
+
+    study_id: Mapped[int] = mapped_column(ForeignKey("studies.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    started_at: Mapped[datetime] = _created()
+
+
 class Blob(Base):
     """A stored file, deduplicated by sha256.
 
@@ -434,6 +482,11 @@ class Blob(Base):
     """
 
     __tablename__ = "blobs"
+    __table_args__ = (
+        CheckConstraint(
+            "image_type IS NULL OR image_type IN ('png', 'jpeg', 'webp')", name="ck_blobs_image_type"
+        ),
+    )
 
     sha256: Mapped[str] = mapped_column(Text, primary_key=True)
     size: Mapped[int] = mapped_column(BigInteger)
@@ -442,6 +495,10 @@ class Blob(Base):
     created_at: Mapped[datetime] = _created()
     scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     """When the stored bytes passed the secret scan (NULL: received before scanning covered all files)."""
+    image_type: Mapped[str | None] = mapped_column(Text)
+    """`png`, `jpeg` or `webp` once a run file's blob is validated as an image (spec 16 §4.1); else NULL."""
+    image_width: Mapped[int | None] = mapped_column(Integer)
+    image_height: Mapped[int | None] = mapped_column(Integer)
 
 
 class RunFile(Base):
@@ -791,9 +848,89 @@ class Comment(Base):
     code points of `body` (`cosmos.agents.mentions`)."""
     parent_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"), index=True)
     """The comment this one answers (an agent's reply to its mention). Threads stay flat per target."""
+    study_id: Mapped[int | None] = mapped_column(ForeignKey("studies.id", ondelete="CASCADE"), index=True)
+    """The study of a `study` or `claim` comment, or of a block comment on a study's document (spec 15 §4.2)."""
+    ask_id: Mapped[int | None] = mapped_column(ForeignKey("asks.id", ondelete="SET NULL"), index=True)
+    """The ask an `ask` comment belongs to (spec 15 §4.5)."""
+    anchor: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    """A block comment's `{doc, key, kind, heading, excerpt}`, written when it is created (spec 16 §4.7); NULL
+    for every other target."""
 
     author: Mapped[User | None] = relationship()
     author_agent: Mapped[Agent | None] = relationship()
+
+
+class ThreadState(Base):
+    """A thread's status (spec 15 §4.2): a row exists once the thread on a target was first resolved."""
+
+    __tablename__ = "thread_states"
+    __table_args__ = (UniqueConstraint("project_id", "target_type", "target_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    target_type: Mapped[str] = mapped_column(_enum("comment_target", COMMENT_TARGETS))
+    target_id: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(_enum("thread_status", THREAD_STATUSES), server_default="open")
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = _created()
+
+
+class ThreadMark(Base):
+    """A thread resolved or reopened, by whom and with which comment: the marks in the thread's history."""
+
+    __tablename__ = "thread_marks"
+    __table_args__ = (
+        Index("ix_thread_marks_project_id_target_type_target_id", "project_id", "target_type", "target_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    target_type: Mapped[str] = mapped_column(_enum("comment_target", COMMENT_TARGETS))
+    target_id: Mapped[str] = mapped_column(Text)
+    action: Mapped[str] = mapped_column(_enum("thread_mark", THREAD_MARKS))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
+
+
+class LiveStream(Base):
+    """One stream of the live feed (spec 15 §4.7), by `kind` and `key`. The scope columns have no foreign
+    keys: rows are short-lived, and a later kind may scope by ids of tables not known yet."""
+
+    __tablename__ = "live_streams"
+    __table_args__ = (UniqueConstraint("kind", "key"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(Text)
+    key: Mapped[str] = mapped_column(Text)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[int | None] = mapped_column(Integer)
+    sample_id: Mapped[int | None] = mapped_column(Integer)
+    study_id: Mapped[int | None] = mapped_column(Integer)
+    ask_id: Mapped[int | None] = mapped_column(Integer)
+    private_user_id: Mapped[int | None] = mapped_column(Integer)
+    seq: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    floor: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+
+
+class LiveEvent(Base):
+    """One event of a live stream, numbered by `seq` within it; the payload is opaque JSON."""
+
+    __tablename__ = "live_events"
+
+    stream_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("live_streams.id", ondelete="CASCADE"), primary_key=True
+    )
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    writer: Mapped[str] = mapped_column(Text, server_default="server")
+    data: Mapped[Any] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
 
 
 class Agent(Base):
@@ -802,7 +939,17 @@ class Agent(Base):
     or `external` (anything that reads the inbox)."""
 
     __tablename__ = "agents"
-    __table_args__ = (UniqueConstraint("project_id", "handle"),)
+    __table_args__ = (
+        # a handle names one agent of a project at a time: a deleted agent keeps its handle for what it
+        # wrote, and a new agent may take it
+        Index(
+            "uq_agents_live_handle",
+            "project_id",
+            "handle",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
@@ -826,6 +973,10 @@ class Agent(Base):
     tokens meanwhile); a disable whose author was deleted counts as an admin's."""
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     """Its last call with an agent token (online = in the last 2 minutes)."""
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """When its owner or a project admin deleted it. The row stays for what it wrote (its comments, answers
+    with their traces, pages, highlights and tags keep its name), disabled for good and without its tokens, key,
+    webhook and settings; it is in no list, and its handle is free."""
 
     owner: Mapped[User] = relationship(foreign_keys=[owner_id])
     disabled_by: Mapped[User | None] = relationship(foreign_keys=[disabled_by_id])
@@ -881,6 +1032,17 @@ class Mention(Base):
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     answered_comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"))
     note: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    input_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    output_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    stopped_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    again_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("mentions.id", ondelete="SET NULL"), index=True
+    )
+    """The mention this one asks again (spec 15 §4.3)."""
+    reads: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """Distinct targets read, by kind (`runs`, `samples`, ...), kept current as cosmos records steps."""
 
     agent: Mapped[Agent] = relationship()
     comment: Mapped[Comment] = relationship(foreign_keys=[comment_id])
@@ -908,6 +1070,59 @@ class AgentUsage(Base):
     replies: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     input_tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     output_tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+
+
+class AgentStep(Base):
+    """One step of an agent's work on a mention (spec 15 §4.3), numbered by `idx` from 1; `key` makes a
+    runner's retried request idempotent."""
+
+    __tablename__ = "agent_steps"
+    __table_args__ = (UniqueConstraint("mention_id", "key"), UniqueConstraint("mention_id", "idx"))
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    mention_id: Mapped[int] = mapped_column(ForeignKey("mentions.id", ondelete="CASCADE"))
+    idx: Mapped[int] = mapped_column(Integer)
+    key: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(_enum("agent_step_kind", AGENT_STEP_KINDS))
+    source: Mapped[str] = mapped_column(_enum("agent_step_source", AGENT_STEP_SOURCES))
+    label: Mapped[str] = mapped_column(Text)
+    target: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(_enum("agent_step_status", AGENT_STEP_STATUSES))
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Ask(Base):
+    """A person's private conversation with an agent about one place (spec 15 §4.5); its comments carry
+    `ask_id`. Moving it into a thread sets the `moved_*` columns."""
+
+    __tablename__ = "asks"
+    __table_args__ = (
+        Index(
+            "ix_asks_user_id_project_id_context_type_context_id",
+            "user_id",
+            "project_id",
+            "context_type",
+            "context_id",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), index=True)
+    context_type: Mapped[str] = mapped_column(_enum("ask_context", ASK_CONTEXTS))
+    context_id: Mapped[str] = mapped_column(Text)
+    context_url: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _created()
+    moved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    moved_target_type: Mapped[str | None] = mapped_column(_enum("comment_target", COMMENT_TARGETS))
+    moved_target_id: Mapped[str | None] = mapped_column(Text)
 
 
 class OAuthClient(Base):
@@ -1243,6 +1458,61 @@ class Tag(Base):
 
     author: Mapped[User | None] = relationship()
     author_agent: Mapped[Agent | None] = relationship()
+
+
+class ReportDoc(Base):
+    """The cache of one document of the reports (spec 16 §4.4): a run's Markdown file or a page, parsed into
+    blocks, keyed by its document key (`study:…`, `run:…`, `page:…`)."""
+
+    __tablename__ = "report_docs"
+    __table_args__ = (
+        CheckConstraint("(run_id IS NULL) <> (page_id IS NULL)", name="ck_report_docs_one_source"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    doc_key: Mapped[str] = mapped_column(Text, unique=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    """The run holding the file."""
+    study_id: Mapped[int | None] = mapped_column(ForeignKey("studies.id", ondelete="CASCADE"), index=True)
+    """A study's document."""
+    page_id: Mapped[int | None] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"), index=True)
+    source_sha256: Mapped[str] = mapped_column(Text)
+    """The file's sha256, or the page's `sha256(title + body)`."""
+    study_version: Mapped[str] = mapped_column(Text)
+    """`none` outside a study."""
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class Page(Base):
+    """A Markdown page on a study or a run (spec 16 §4.8), written by a person or an agent. Edited in place:
+    each save adds 1 to `version`, with no history."""
+
+    __tablename__ = "pages"
+    __table_args__ = (
+        CheckConstraint("(study_id IS NULL) <> (run_id IS NULL)", name="ck_pages_one_target"),
+        CheckConstraint("author_id IS NULL OR author_agent_id IS NULL", name="ck_pages_one_author"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    study_id: Mapped[int | None] = mapped_column(ForeignKey("studies.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    author_agent_id: Mapped[int | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"))
+    edited_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    """Who saved it last, when not the author."""
+    via: Mapped[str | None] = mapped_column(Text)
+    """The app that saved it for its author, as `comments.via`."""
+    version: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _created()
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AnnotationImport(Base):

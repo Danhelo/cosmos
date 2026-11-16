@@ -140,13 +140,16 @@ export function recordError(kind: "error" | "rejection", reason: unknown, ring: 
   ring.push({ kind, ...describe(reason) });
 }
 
+/** A share link's read without its token (`/api/shared/…/samples/12`): a report must not carry it. */
+const SHARE_TOKEN = /^(\/api\/shared\/)[^/?#]+/;
+
 /** Keep a failed API call: its method, path and status (null when it got no answer) and the error text. */
 export function recordApiError(method: string, path: string, error: unknown, ring: ErrorRing = clientErrors): void {
   const status = (error as { status?: unknown } | null)?.status;
   ring.push({
     kind: "api",
     method,
-    path,
+    path: path.replace(SHARE_TOKEN, "$1…"),
     status: typeof status === "number" ? status : null,
     message: error instanceof Error ? error.message : String(error),
   });

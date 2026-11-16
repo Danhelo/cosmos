@@ -36,24 +36,24 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from cosmos import jobs
+from cosmos import filetypes, jobs
 from cosmos.api.deps import BlobStoreDep
 from cosmos.auth import SettingsDep, utcnow
 from cosmos.config import Settings
 from cosmos.db import DbSession
 from cosmos.github_app.checks import queue_check
 from cosmos.github_app.oidc import CiCaller, UploadCaller, check_ci_run, ci_upload, issue_upload_token
+from cosmos.images import LABELS, ImageError, validate
 from cosmos.live_runs import adopt, mark_adopted
 from cosmos.logfiles import read_whole
 from cosmos.models import Blob, Commit, Project, Run, RunFile
 from cosmos.projects import Caller, effective_quota, has_role, usage_bytes
-from cosmos.scan import Hit, TooLarge, scan_file, scan_text, secret_like_name
+from cosmos.scan import Hit, MetadataTooLarge, TooLarge, scan_file, scan_text, secret_like_name
 from cosmos.storage import BlobStore, blob_key
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
 
-ALLOWED_SUFFIXES = (".eval", ".json", ".html")
-CONTENT_TYPES = {".eval": "application/zip", ".json": "application/json", ".html": "text/html"}
+ALLOWED_SUFFIXES = filetypes.UPLOAD_SUFFIXES
 STALLED_AFTER = timedelta(hours=1)
 """An `uploading` run that has received nothing for this long is shown as stalled."""
 
@@ -73,9 +73,17 @@ class UploadCreate(BaseModel):
 
 
 def check_path(path: str) -> str:
-    """Validate an uploaded relative path; returns the normalised POSIX path or raises 400."""
+    """Validate an uploaded relative path; returns the normalised POSIX path or raises 400. A path that holds
+    a secret is 422 naming the pattern, never the path."""
+    if label := scan_text(path):
+        raise HTTPException(422, f"a file's path contains a secret matching pattern {label}; refusing upload")
     pure = PurePosixPath(path)
-    if "\\" in path or pure.is_absolute() or any(part in ("", ".", "..") for part in path.split("/")):
+    if (
+        "\\" in path
+        or "\x00" in path
+        or pure.is_absolute()
+        or any(part in ("", ".", "..") for part in path.split("/"))
+    ):
         raise HTTPException(400, f"invalid path {path!r}")
     name = pure.name.lower()
     if pure.suffix.lower() not in ALLOWED_SUFFIXES:
@@ -93,6 +101,10 @@ def file_kind(path: str) -> str:
         return "eval"
     if name.endswith(".html"):
         return "report"
+    if filetypes.is_image(name):
+        return "image"
+    if filetypes.is_markdown(name):
+        return "markdown"
     if name.startswith("results"):
         return "results"
     if "findings" in name:
@@ -187,9 +199,12 @@ def upload_project(caller: Caller, manifest: dict[str, Any]) -> Project:
 
 
 def scan_for_secrets(path: Path, settings: Settings) -> Hit | None:
-    """The first secret in the file (zip members decompressed), or None; 413 for an oversized log."""
+    """The first secret in the file (zip members decompressed, an image's metadata text too), or None; 413 for
+    an oversized log or an image whose metadata text expands too far."""
     try:
         return scan_file(path, max_unzipped=settings.max_log_bytes)
+    except MetadataTooLarge as exc:
+        raise HTTPException(413, f"an image's {exc}; refusing upload") from None
     except TooLarge as exc:
         raise HTTPException(
             413, f"the log {exc}; this server parses logs up to {settings.max_log_mb} MB uncompressed"
@@ -220,6 +235,53 @@ def scan_stored_blobs(db: Session, store: BlobStore, settings: Settings, run: Ru
         done.add(blob.sha256)
 
 
+def check_limits(files: dict[str, FileEntry]) -> None:
+    """413 for an image over 10 MB or a Markdown file over 1 MB; 422 for more than 400 images or 50 Markdown
+    files in one run (`cosmos.filetypes`). The CLI leaves these out before it announces, so it never meets them."""
+    images = markdown = 0
+    for path, entry in files.items():
+        if filetypes.is_image(path):
+            images += 1
+            if entry.size > filetypes.MAX_IMAGE_BYTES:
+                raise HTTPException(
+                    413, f"{path}: an image over {filetypes.MAX_IMAGE_BYTES // filetypes.MB} MB"
+                )
+        elif filetypes.is_markdown(path):
+            markdown += 1
+            if entry.size > filetypes.MAX_MARKDOWN_BYTES:
+                raise HTTPException(
+                    413, f"{path}: a Markdown file over {filetypes.MAX_MARKDOWN_BYTES // filetypes.MB} MB"
+                )
+    if images > filetypes.MAX_IMAGES:
+        raise HTTPException(422, f"{images} images; a run takes at most {filetypes.MAX_IMAGES}")
+    if markdown > filetypes.MAX_MARKDOWN:
+        raise HTTPException(422, f"{markdown} Markdown files; a run takes at most {filetypes.MAX_MARKDOWN}")
+
+
+def validate_images(db: Session, store: BlobStore, run: Run) -> None:
+    """Validate the run's image files whose blob is not validated yet (`cosmos.images`), reading each from the
+    store, and record its type, width and height, and the sniffed media type, on the blob; 422 naming the path
+    for one that fails. A blob is deduplicated by sha256, so it may first have arrived under another name (an
+    `.html`), and a blob validated as one image type is refused under another type's suffix."""
+    rows = db.execute(
+        select(RunFile.path, Blob)
+        .join(Blob, Blob.sha256 == RunFile.sha256)
+        .where(RunFile.run_id == run.id, RunFile.kind == "image")
+        .order_by(RunFile.path)
+    ).all()
+    for path, blob in rows:
+        suffix = filetypes.suffix(path)
+        try:
+            if blob.image_type is None:
+                info = validate(store.get_bytes(blob.storage_key), suffix)
+                blob.image_type, blob.image_width, blob.image_height = info.type, info.width, info.height
+                blob.content_type = filetypes.IMAGE_TYPES[info.type]
+            elif filetypes.IMAGE_SUFFIXES[suffix] != blob.image_type:
+                raise ImageError(LABELS[blob.image_type], f"suffix says {suffix}")
+        except ImageError as exc:
+            raise HTTPException(422, f"{path}: {exc}") from None
+
+
 def _int_or_none(value: Any, field: str) -> int | None:
     if value in (None, ""):
         return None
@@ -227,6 +289,22 @@ def _int_or_none(value: Any, field: str) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         raise HTTPException(400, f"manifest.{field} must be an integer") from None
+
+
+def _holds_nul(manifest: dict[str, Any]) -> bool:
+    """Whether a NUL is in any key or string of the manifest (a Postgres text or jsonb value cannot hold one)."""
+    stack: list[Any] = [manifest]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str):
+            if "\x00" in value:
+                return True
+        elif isinstance(value, dict):
+            stack.extend(value.keys())
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+    return False
 
 
 def _str_or_none(value: Any) -> str | None:
@@ -373,6 +451,8 @@ def create_upload(
     db: DbSession,
     settings: SettingsDep,
 ) -> dict:
+    if _holds_nul(body.manifest):
+        raise HTTPException(400, "manifest: holds a NUL character")
     project = upload_project(caller, body.manifest)
     manifest, source = body.manifest, {"via": "cli"}
     if isinstance(caller, CiCaller):
@@ -393,13 +473,14 @@ def create_upload(
                 "uncompressed, and a .json file is read whole",
             )
         files[path] = entry
+    check_limits(files)
 
     sizes: dict[str, int] = {}
     content_types: dict[str, str | None] = {}
     for path, entry in files.items():
         if sizes.setdefault(entry.sha256, entry.size) != entry.size:
             raise HTTPException(400, f"{path}: same sha256 announced with different sizes")
-        content_types.setdefault(entry.sha256, CONTENT_TYPES.get(PurePosixPath(path).suffix.lower()))
+        content_types.setdefault(entry.sha256, filetypes.CONTENT_TYPES.get(filetypes.suffix(path)))
 
     check_quota(db, settings, project, sizes, adopting=Run.slug == live_slug if live_slug else None)
     commit = upsert_commit(db, manifest, project.id, verified=isinstance(caller, CiCaller))
@@ -552,6 +633,7 @@ def finish_upload(
         if missing:
             raise HTTPException(409, f"{len(missing)} blob(s) still missing")
         scan_stored_blobs(db, store, settings, run)
+        validate_images(db, store, run)
         run.status = "queued"
         jobs.enqueue(db, jobs.PARSE, run.id)
         db.commit()
