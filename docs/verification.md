@@ -1077,10 +1077,18 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   input flag on shifts is erratic.
 - Live runs (v2, spec 21, packages 21-A, 21-B and 21-C): the server side, the provisional parse, the Inspect
   plugin and `cosmos live` are built. The live pages (21-D) are not, so a live run shows as a `running` run
-  whose samples fill in as their events are parsed, and `announce` is an empty seam. Steering, the runner,
-  hypotheses and watches (specs 22 to 24) are not built. The per-key rate limit is per process (as the user
-  limit is). `smoke_stack.py`'s live checks, the plugin and `cosmos
-  live` have been run against a local stack only, never against a deployed server.
+  whose samples fill in as their events are parsed, and `announce` is an empty seam: nothing of a live run is
+  written to the live feed (spec 15 §4.7) yet, so an open page learns of new samples by asking again.
+  Steering, the runner, hypotheses and watches (specs 22 to 24) are not built. The per-key rate limit is per
+  process (as the user limit is). `smoke_stack.py`'s live checks, the plugin and `cosmos live` have been run
+  against a local stack only, never against a deployed server.
+- Live runs and the redesign (merged 2026-11-16): after the merge three reviewers looked for a live run
+  reaching an app or a share link through the redesign's pages, each finding proven by a failing test. Ten
+  were found and fixed (`tests/test_live_runs_redesign.py`): an ask about a live run handed to its agent and
+  pushed, reports and pages of a hidden run served to apps, a document's refs naming it, an ask moved into a
+  message thread of a live sample, held mentions using up the inbox's limit, Home's order. Not changed: a
+  write-up's checks are emptied for every reader while any run of its study is being parsed, a hidden adopted
+  live run included, so an app can tell that some run of the study is parsing.
 - Live runs, the provisional parse (v2, spec 21 §5.1, 21-B): checked on the fixture logs' events dumped as the
   plugin dumps them (`tests/test_live_parse.py`) and by the plugin's own runs in `tests/test_inspect_plugin.py`,
   but there is no recorded stream fixture (`tests/fixtures/live`). A provisional sample lacks what needs the

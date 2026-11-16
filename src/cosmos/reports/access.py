@@ -33,8 +33,11 @@ VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
 
 
 def reaches_report_file(db: Session, caller: Caller, run: Run, kind: str) -> bool:
-    """Whether the caller reaches a report file of kind `kind` of `run` (False for any other kind)."""
+    """Whether the caller reaches a report file of kind `kind` of `run` (False for any other kind, and for a
+    live run hidden from the caller: spec 20, rule R15)."""
     if kind not in REPORT_KINDS or run.deleted_at is not None or not caller.can(run.project_id):
+        return False
+    if caller.hides(run):
         return False
     share = caller.share
     if share is None:
@@ -51,12 +54,13 @@ def reaches_report_file(db: Session, caller: Caller, run: Run, kind: str) -> boo
 
 
 def reaches_page(db: Session, caller: Caller, page: Page) -> bool:
-    """Whether the caller reaches the page, deleted or not (a deleted page's route answers 410 itself)."""
+    """Whether the caller reaches the page, deleted or not (a deleted page's route answers 410 itself). A page
+    on a live run hidden from the caller is not reached (spec 20, rule R15)."""
     if not caller.can(page.project_id):
         return False
     if page.run_id is not None:
         run = db.get(Run, page.run_id)
-        if run is None or run.deleted_at is not None:
+        if run is None or run.deleted_at is not None or caller.hides(run):
             return False
     share = caller.share
     if share is None:

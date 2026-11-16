@@ -506,7 +506,8 @@ def move(
     stream hears of each moved comment. The mentions in the moved bodies stay text; their steps and states
     come along. A block thread takes its anchor as a new block comment does (spec 16 §4.7: 422 on a deleted
     page, an unknown block, or a document at its bound of threads). 409 while its agent is at work, once
-    moved, and while it is held from its asker (`veiled`). Commits; returns `{thread}`."""
+    moved, while it is held from its asker (`veiled`), and for a message or range thread on a live sample
+    (spec 21 §5.4, as a new comment there). Commits; returns `{thread}`."""
     from cosmos.api.comments import ASK_REFUSED, _block_anchor, resolve_target
 
     ask = own(db, caller, ask_id, lock=True)
@@ -521,7 +522,7 @@ def move(
         raise HTTPException(422, ASK_REFUSED)
     if NUL in target_id:
         raise HTTPException(404, "thread not found")
-    target = resolve_target(db, target_type, target_id.strip(), caller)
+    target = resolve_target(db, target_type, target_id.strip(), caller, anchoring=True)
     if target.project_id != ask.project_id:
         raise HTTPException(404, "thread not found")
     anchor = _block_anchor(db, target_type, target.id)

@@ -26,7 +26,7 @@ from cosmos.api.uploads import stalled_uploads
 from cosmos.auth import utcnow
 from cosmos.ingest.load import MAX_SUMMARY_FINDINGS
 from cosmos.models import Agent, Claim, ClaimReview, Highlight, ProjectMember, ProjectRepo, Run, Sample, Study
-from cosmos.projects import effective_quota, usage_bytes
+from cosmos.projects import LIVE_UNTIL_READY, effective_quota, usage_bytes
 from cosmos.reports.service import has_writeup
 from cosmos.studies import _data, _shown_audit, blind_state, has_seen, study_runs, study_summary, timeline
 
@@ -172,9 +172,9 @@ def get_home(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDep)
     user_id = caller.user.id
     since = visits.since_at(visits.find(db, user_id, project.id), utcnow())
     live = Run.project_id == project.id, Run.deleted_at.is_(None)
-    runs, total = page_runs(
-        db, select(Run).where(*live).order_by(Run.created_at.desc(), Run.id.desc()), HOME_RUNS, 0
-    )
+    # a run that is live until it is ready heads the list (spec 21 §1), then the newest
+    newest = case((LIVE_UNTIL_READY, 0), else_=1), Run.created_at.desc(), Run.id.desc()
+    runs, total = page_runs(db, select(Run).where(*live).order_by(*newest), HOME_RUNS, 0)
     new = {"runs": 0, "studies": 0}
     if since is not None:
         new["runs"] = _count(db, Run.id, *live, Run.created_at > since)

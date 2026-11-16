@@ -824,7 +824,7 @@ def _live_refs(
     db: Session, project_id: int, keys: Iterable[str], reader: Reader
 ) -> dict[str, dict[str, Any]]:
     """`run`, `sample` and `message` refs of the document's project, at most `MAX_LIVE_REFS`. A share link sees
-    only those of its own run."""
+    only those of its own run, and nobody those of a live run hidden from them (spec 20, rule R15)."""
     from cosmos.api.runs import held_health, withheld_warnings  # it imports the reports: not at the top
 
     out: dict[str, dict[str, Any]] = {}
@@ -835,7 +835,7 @@ def _live_refs(
             run = db.scalar(
                 select(Run).where(Run.slug == rest, Run.project_id == project_id, Run.deleted_at.is_(None))
             )
-            if run is None or (share is not None and run.id != share.run_id):
+            if run is None or reader.caller.hides(run) or (share is not None and run.id != share.run_id):
                 continue
             health = run_health_summary(run)
             # the level the reader reads on the run's own page: without the warnings held back from them
@@ -857,7 +857,12 @@ def _live_refs(
             sample = db.scalar(
                 select(Sample)
                 .join(Run, Run.id == Sample.run_id)
-                .where(Sample.id == sample_id, Run.project_id == project_id, Run.deleted_at.is_(None))
+                .where(
+                    Sample.id == sample_id,
+                    Run.project_id == project_id,
+                    Run.deleted_at.is_(None),
+                    reader.caller.shown_runs(),
+                )
                 .options(load_only(Sample.id, Sample.run_id, Sample.scenario, Sample.condition, Sample.epoch))
             )
             if sample is None or (share is not None and sample.run_id != share.run_id):

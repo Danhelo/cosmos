@@ -53,7 +53,7 @@ to the feature set and asked for the security to be worked through first; spec 2
 | Forking mid-sample, the auditor's seat | Outline only until agreed in ma-auto-evals | [25](25-forks-auditor-seat.md) |
 | Signed requests | In the first release of steering: a passkey signs each request in the browser, the machine checks it against keys trusted there; GitHub stays the login | [26](26-signed-requests.md) |
 | The setup walkthrough | Spec 26 says what it must contain; the redesign owns how it looks | [26](26-signed-requests.md) |
-| Sandboxing the auditor's code | A precondition, since John's review of 2026-11-15 (rule R18): text from cosmos (a note, a free-text answer, a text launch parameter) reaches an auditor only when its code runs in a sandbox. Controls (stop, pause, resume, answers by choice, budget up to the local cap) ship first | [20](20-live-steering-security.md), [22](22-steering.md), [23](23-runner-launches.md) |
+| Sandboxing the auditor's code | A precondition, since John's review of 2026-11-15 (rule R18): text from cosmos (a note, a free-text answer, a text launch parameter) reaches a program only when every place it runs model-written code is sandboxed, or when the program itself declares that it runs none; the machine checks, and no setting or recipe file can assert it. Controls (stop, pause, resume, answers by choice, the owner's budget raise up to the local maximum, launches without text) ship first | [20](20-live-steering-security.md), [22](22-steering.md), [23](23-runner-launches.md) |
 | Writing to the auditor on the machine | A local command appends to the mailbox with no server in the path; it lets ma-auto-evals' side be built and tested first | [22](22-steering.md) |
 
 ## Decisions taken on 2026-11-06 (specs 11 to 13)
@@ -209,14 +209,16 @@ redesign 15 (live stream) ──> 21 live runs ──> 22 steering ──┐
 
 20 is rules and is read with each of the others. 21's and 26's server and client packages are built (the
 branch `claude/live-runs`); their pages can be built now that the redesign is on `main` (2026-11-16). 22
-and 23 are independent of each other and both need 26.
+and 23 are independent of each other, except that 23's `l2-followup` recipe waits for 22-S, and both need
+26.
 
 Steering ships in two releases (spec 22 §9). The first is the controls: stop, pause and resume, answers by
 choice, the budget. The second adds text (notes, free-text answers, text launch parameters) and waits for
 the sandbox of the auditor's code, which rule R18 makes a precondition. So within 22 the order is: 22-C
 first (ma-auto-evals' mailbox reader and the local command, which need no cosmos package and can be built
 and tested alone), 22-A, 22-B and 22-D for the controls, then 22-S (the sandbox), then 22-E (the text
-half of the web). In 23, the `l2-followup` recipe waits for 22-S in the same way.
+half of the web). In 23, the `l2-followup` recipe waits for 22-S and its check command in the same way,
+and 24's "Hand to the auditor" waits for 22-E.
 
 22-C, 22-S, 23-D and 25 change ma-auto-evals and need its maintainers. John offered in review to build
 22-C's reader and local command and has taken up 22-S.

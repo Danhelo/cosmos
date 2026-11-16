@@ -62,8 +62,8 @@ def announce(
     """Tell open pages that a live run or one of its samples changed (spec 21 §3.3: `run_live` with the run's
     status and counts, `sample_live` with ids and counts only, never transcript text).
 
-    Does nothing yet: it will call the live stream's `cosmos.live.emit` (redesign spec 15) once that lands.
-    Until then the pages poll."""
+    Does nothing yet: it will call the live feed's `cosmos.live.emit` (spec 15 §4.7) when the live pages
+    (21-D) register their kinds and their readers. Until then the pages poll."""
 
 
 def batch_stored(db: Session, settings: Settings, live_sample: LiveSample) -> None:

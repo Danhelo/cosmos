@@ -300,7 +300,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   per run, counted toward the project's quota) and `/end`. The upload of its files continues it with
   `manifest.live_run`, and does not pay quota for the run's own events, which its files replace. The worker marks a quiet run stalled and, after `COSMOS_LIVE_KEEP_DAYS`, closes it as
   `partial` with a health warning. Agents, MCP clients and share links do not see a live run until it is ready
-  unless the project's `live.visible_to_agents` is on. Runs carry `live` and `partial`, samples `live_state`,
+  unless the project's `live.visible_to_agents` is on: not its page, its reports and pages, a document's
+  links to it, nor an ask about it, which waits for the run as a mention in its threads does. Home lists
+  live runs first. Runs carry `live` and `partial`, samples `live_state`,
   and branch messages take `after=`. The scanner recognises run keys. The live pages come later.
 - **Live runs, the provisional parse** ([spec 21](docs/specs/21-live-runs.md) §5.1, package 21-B): the worker
   parses a live sample from the events received so far (a `live_parse` job per run, at most one every

@@ -104,6 +104,15 @@ All of spec 20 applies. The points that are specific:
 - The text of an injected or rewritten message is seen by target models, not by a program with tools on
   the owner's machine, so it is less dangerous than a note to L2. It still spends the owner's money and is
   recorded with the person's name (R11).
+- An `ops` document carries free text (the content of an injected or rewritten message), so it is a
+  text-bearing request and rule R18 decides where it may travel. The build spec must say which case
+  holds. In a simulated-tools scenario (the only kind this outline covers) no model that reads the text
+  can run code on the machine, and the program may report `{"kind": "none-needed", "network": false}`
+  (spec 22 §5), as long as the auditor that shares the run is not one whose own code runs unsandboxed.
+  Where a target's tools are real, or the same process hosts an L2 auditor with `run_python`, the text
+  waits for the sandbox like a note. The fork recipe's `ops` file is a `text` parameter of spec 23 under
+  the same rule: the recipe names a `sandbox_check`, which the program answers in the checkout the fork
+  will run in (spec 23 §2), so a fork of an older commit is held to what that commit's program does.
 - "Branch from here" is a launch (R4, R6, R7, R17): recipes, typed parameters, the owner's signature.
 - The seat is steering (R8, R17): owner and stewards only, named on the machine, each answer signed.
 
@@ -115,3 +124,5 @@ All of spec 20 applies. The points that are specific:
 3. Whether a human-seated condition is a new `condition` name in the experiments (so results never mix it
    with `l1`), which this outline assumes.
 4. A decision on showing the seat's card to stewards other than the one who is answering.
+5. The R18 classification above, written into the build spec with its test: an `ops` document that came
+   through cosmos is refused on a machine whose program reported no sandbox and needs one.

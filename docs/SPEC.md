@@ -3558,7 +3558,7 @@ relays progress lines as before. `cosmos agent run` has no new options.
 | POST `/api/asks` | member, not a CI bot user, not a share link | `{project, agent (handle), context_type, context_id, context_url, body (1–20,000)}` | 201 `{ask: Ask, comments: [Comment]}`; 422 an unknown or switched-off agent, a body or URL that looks like a secret, a `context_url` that is not an in-app path (≤ 500, one leading `/`); 409 `{detail: "shown after you see the study", reason: "veiled"}`; 404 a context the caller cannot open |
 | GET `/api/asks/{id}` | its asker | | `{ask, comments}` with `mention_states` and `turn`; 409 `reason: "veiled"` while it is held (The veil, below) |
 | POST `/api/asks/{id}/messages` | its asker | `{body}` | 201 `Comment`; 409 while its mention is open, once moved, or `reason: "veiled"` |
-| POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on in the ask's project, not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved, or `reason: "veiled"`; into a block, the anchor is taken as a new block comment takes it: 422 `the page was deleted`, `no such block` or `this document already has 500 threads` |
+| POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on in the ask's project, not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved, `reason: "veiled"`, or a `message` or `range` target on a live sample (spec 21 §5.4); into a block, the anchor is taken as a new block comment takes it: 422 `the page was deleted`, `no such block` or `this document already has 500 threads` |
 | DELETE `/api/asks/{id}` | its asker | | 204: stops an open mention, deletes the notifications about its comments, then its comments, mentions and steps; 409 once moved |
 
 `Ask`: `{id, project, agent: {handle, display_name, avatar_url, runner, owner, deleted}, context: {type, id, url, label},
@@ -4820,7 +4820,8 @@ nothing here carries a claim outcome, a verdict, a recount or another person's a
 - **`GET /api/projects/{slug}/home`** → `{since, new: {runs, studies}, study: HomeStudy | null, runs:
   [RunSummary + {new}], runs_total, project: {repos, members, bytes, quota_bytes, created_at}}`. Writes nothing;
   `since` is what the rule would give for now (null on a first visit, when `new` counts are 0). `runs`: the 5
-  newest non-deleted runs (`created_at DESC, id DESC`, pinned runs not put first), each the `RunSummary` of
+  newest non-deleted runs (`created_at DESC, id DESC`, pinned runs not put first; runs that are live until
+  ready come before all others, spec 21 §1), each the `RunSummary` of
   `GET /api/runs` plus `new` (`created_at > since`); `runs_total` counts them all. `project`: linked
   repositories, members, `bytes` and the quota that applies (null when unlimited), `created_at`.
   `HomeStudy`, the project's newest study: `slug`, `name`, `created_at`, `experiment_count`, `spent_usd`,
@@ -5203,8 +5204,8 @@ This section is the server side: the store, the run key, the endpoints, adoption
 who sees a live run. The provisional parse (21-B) is "v2: Live runs, the provisional parse", the Inspect
 plugin and the `cosmos live` commands (21-C) are "The Inspect plugin and the CLI (21-C)" below. The pages
 (21-D) are not built yet: the app shows a live run as any run, with the `running` status. `cosmos.live_runs`
-holds the logic and two seams: `announce(db, kind, *, run, sample=None, data=None)` (the live stream of spec
-15, still empty) and `batch_stored(db, settings, live_sample)` (which queues the provisional parse).
+holds the logic and two seams: `announce(db, kind, *, run, sample=None, data=None)` (it will write to the
+live feed of spec 15 §4.7, `cosmos.live.emit`, when the pages are built; empty until then) and `batch_stored(db, settings, live_sample)` (which queues the provisional parse).
 
 ### Database (`0033_live_runs`)
 
@@ -5288,6 +5289,18 @@ vocabulary's `tagged` and highlight counts, a study's runs and `experiment_count
 usage). A share link never opens it, whatever the setting (spec 20 is stricter than spec 21
 here). An agent mentioned in a thread of such a run is not told: the mention stays `pending`, out of
 the inbox and unpushed (no webhook, no hosted reply), until the run is ready (parsed, or closed as partial).
+The same holds for an ask (spec 15) about such a run, about a sample, branch, message or range of it, or
+about a block of its documents (a report file of the run, a page on it): its
+comments carry no run, so the hold reads the ask's context (`mentions.ask_run`), and the asker sees the agent
+as pending until the run is ready. Mentions that wait do not use up the inbox's limit: `GET /api/agent/inbox`,
+`/api/agent/events` and the MCP inbox tool read on past them.
+
+What the redesign added follows the same rule. A hidden run's reports are not found (`GET
+/api/runs/{slug}/reports*`, frames, the MCP `list_reports` and `get_report`: 404 or "not found", never an
+empty shelf), a page on it is not found for an app (`GET /api/pages/{id}`, MCP `update_page`), a block
+thread in its documents is not reached, and a document on another run resolves no `run`, `sample` or
+`message` ref to it (the ref is left out, as for a run that does not exist). Home (`GET
+/api/projects/{slug}/home`) is for members and puts runs that are live until ready first.
 
 ### Quota
 
@@ -5319,6 +5332,8 @@ and `COSMOS_LIVE_RATE_PER_MINUTE` (120). The scanner recognises run keys (`cosk_
 
 ### Fixtures and checks
 
+`tests/test_live_runs_redesign.py`: asks about a live run held and released, the inbox's limit, an ask moved
+into a message thread of a live sample, reports, pages and refs for apps, Home's order.
 `tests/test_live_runs.py`: opening, the key and its rate limit, samples, events (idempotence, caps, the scan,
 the quota), end, adoption and its refusals, `after`, R15 for members, apps, hosted agents, the toggle and share
 links, the sweep (pinned runs too) and the migration's round trip. `tests/test_steering_rules.py`: one test for each rule
@@ -5561,7 +5576,8 @@ on it, and `forget_events` clears `live_state`.
 - R15 holds for provisional samples as for their run: agent tokens, hosted agents, MCP callers and share links
   get 404 for the sample, its messages, events and timelines, and no search hits, unless the project's
   `live.visible_to_agents` is on (share links: never).
-- **Anchors** (spec 21 §5.4): `POST /api/comments` on a `message` or `range` target, `POST /api/tags` on a
+- **Anchors** (spec 21 §5.4): `POST /api/comments` on a `message` or `range` target, `POST
+  /api/asks/{id}/move` into one, `POST /api/tags` on a
   `message` and `POST /api/highlights` (and the MCP tools that do the same) answer 409 ("… opens after the
   sample ends; comment on the sample for now") while the sample's `live_state` is set and its run is not
   `ready`; `POST /api/runs/{slug}/annotations` reports a comment or tag record on a message of such a sample
