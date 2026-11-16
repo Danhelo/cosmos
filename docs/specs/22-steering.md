@@ -240,6 +240,13 @@ decimal strings.
 - A line sent on the machine (§5.1) has `"via": "local"`, `"author": {"local": "<os user>"}`, an `id` and
   the two times its sender made, and no `seq`. Its lifetime is the same 15 minutes.
 - `payload` is the kind's payload of §3, nothing more.
+- `author.login` of a line from cosmos is a GitHub login (letters, digits and hyphens, 39 characters at
+  most) and nothing else: it is shown to the auditor with a note, so it must not be able to carry words.
+  A line whose login has another shape is `malformed`.
+- Clocks may differ by two minutes. A line whose `sent_at` is further ahead of the program's clock than
+  that is not applied (`expired`), so a line stamped in the future cannot wait in a directory for a later
+  run; nor is one whose `expires_at` is not after its `sent_at`. A lifetime longer than 15 minutes plus
+  those two is `malformed`. Digits in times, amounts and keys are ASCII digits.
 
 **`outbox.jsonl`**, appended by the program:
 
@@ -247,7 +254,8 @@ decimal strings.
 {"schema": "cosmos.steer/1", "type": "ack", "id": "<uuid>", "state": "applied", "at_step": 14}
 {"schema": "cosmos.steer/1", "type": "ack", "id": "<uuid>", "state": "refused", "reason": "expired"}
 {"schema": "cosmos.steer/1", "type": "ask", "ask_key": "ask-3", "text": "...", "choices": ["Approve", "Skip"],
- "allow_text": false, "default_choice": "Skip", "cost": {"usd": "4.10"}, "timeout_s": 300}
+ "allow_text": false, "default_choice": "Skip", "cost": {"usd": "4.10"}, "timeout_s": 300,
+ "asked_at": "2026-11-16T09:11:00Z"}
 {"schema": "cosmos.steer/1", "type": "ask_closed", "ask_key": "ask-3", "state": "answered"}
 {"schema": "cosmos.steer/1", "type": "say", "say_key": "say-2", "in_reply_to": "<request id>", "text": "..."}
 ```
@@ -255,11 +263,14 @@ decimal strings.
 - `ack`: one for every inbox line the program has read, applied or not. `at_step` (an integer: the
   number of the auditor's tool call during or after which it was applied, the `[call N]` of L2's trace)
   only when `applied`; `reason` (one of `expired`, `before start`, `malformed`, `not implemented`, `no
-  sandbox`, `closed`, `not offered`, `not a raise`, `over the maximum`) only when `refused`. The ack of a
+  sandbox`, `closed`, `not offered`, `not a raise`, `over the maximum`, `ended`) only when `refused`.
+  `ended` is for a line the program read but can no longer apply because it has ended or is concluding:
+  a note that arrived with the auditor's last turn, and every line still unapplied when the program
+  finishes. The ack of a
   line sent on the machine also carries `"via": "local"`, `"kind"`, `"payload"` and `"author"`, copied from
   the line, so the plugin can report it (§4.2).
 - `ask`: `ask_key` is made by the program and unique in the run; `default_choice`, `cost` and `timeout_s`
-  may be `null`. `ask_closed.state` is `answered`, `timed_out` or `withdrawn`. `say.in_reply_to` is the
+  may be `null`; `asked_at` is when the program wrote the question, so a reader can show the time left. `ask_closed.state` is `answered`, `timed_out` or `withdrawn`. `say.in_reply_to` is the
   `id` of the note it answers, or `null`.
 
 **Reading and writing.**
