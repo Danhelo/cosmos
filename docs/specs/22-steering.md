@@ -392,6 +392,13 @@ mailbox; the per-epoch subprocesses do not.
   also ships a check command that exits 0 only when that sandbox starts on this machine (spec 23 §2's
   `sandbox_check`). With `COSMOS_REQUIRE_SANDBOX=1` in its environment (spec 23 sets it for a launch with
   a text parameter) the audit refuses to start unless it will report a sandbox.
+  As built (ma-auto-evals PR 57): `run_python` and the check of a written scenario run in the sandbox
+  (bubblewrap on Linux, `sandbox-exec` on macOS; no Docker backend yet); the import of a written scenario
+  and the per-epoch subprocess do not. So an audit reports a sandbox only when it has one, its brief does
+  not allow written scenarios, and it has none to import (an analysis-only audit imports those of the
+  audit it reads). The mailbox must lie outside every path a sandboxed run reads, the interpreter's
+  directories included, or the audit does not start. Sandboxing the epoch needs a proxy for the
+  provider, and is open.
 - **Tests**: scripted (`--fake`) audits with a mailbox, driven by the local command: a note is delivered
   at the next step and recorded; an expired line, a line older than the audit and a malformed line are
   acked and not applied, also after a restart; a line with a key outside its kind's schema is refused;
@@ -477,8 +484,8 @@ and at 390 px, and the mock (a scripted audit that answers a note).
 
 | # | Package | Depends on | Size |
 | --- | --- | --- | --- |
-| 22-C | ma-auto-evals: mailbox reader, `program.json`, the local command, controls, `ask_researcher`, the `l2_steer` record and its entry in AGENTS.md's contract | the file format of §5 only: no cosmos package | M |
-| 22-S | ma-auto-evals: the sandbox for every place model-written code runs (§6), its check command, reported in `program.json` (John and Sarah) | none | M |
+| 22-C | ma-auto-evals: mailbox reader, `program.json`, the local command, controls, `ask_researcher`, the `l2_steer` record and its entry in AGENTS.md's contract. Built: [ma-auto-evals PR 56](https://github.com/wlanderson0/ma-auto-evals/pull/56) | the file format of §5 only: no cosmos package | M |
+| 22-S | ma-auto-evals: the sandbox for `run_python` and the scenario check (§6, "As built"), its check command, reported in `program.json`. Built: [ma-auto-evals PR 57](https://github.com/wlanderson0/ma-auto-evals/pull/57), stacked on 22-C | none | M |
 | 22-A | Migration, the declaration, request and ask endpoints, long poll, notifications, live events, the parser's `l2_steer` adapter | 21-A, 26-A, 15 | M |
 | 22-B | Plugin: mailbox, declaration from `program.json`, long poll, signature check, the R18 check, acks | 21-C, 22-A, 26-B | M |
 | 22-D | Web, controls: controls, question card with choices, request states, steered mark, "controls only", blind-review dialog | 22-A, 26-C, redesign 15 and 17 | M |
