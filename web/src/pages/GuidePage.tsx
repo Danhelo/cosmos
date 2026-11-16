@@ -6,7 +6,8 @@ import { ButtonLink, Kbd, PageHeader } from "../components/ui";
 import { useCurrentProject, useDocumentTitle, useMe } from "../hooks";
 import { INSTALL_CLI } from "../lib/agents";
 import { actionStep, GUIDE_AGENTS_PATH, GUIDE_CRUMB, shotSize, shotSrc, uploadCommands, type GuideShot } from "../lib/guide";
-import { projectPath, roleIn } from "../lib/projects";
+import { chord } from "../lib/palette";
+import { roleIn, runsPath } from "../lib/projects";
 import { settingsPath } from "../lib/shell";
 
 const CI_DOCS = "https://github.com/Danhelo/cosmos/blob/main/docs/ci-upload.md";
@@ -139,20 +140,21 @@ export function GuidePage() {
 
       <GuideStep id="find" n={2} title="Find your way">
         <p>
-          The switcher next to the cosmos mark lists your projects; inside one, the header has its pages (Runs, Highlights, Interventions, Settings) and the
-          message search (<Kbd>/</Kbd>).
+          The sidebar on the left holds everything: the project switcher at the top, Search or ask (<Kbd>{chord("K")}</Kbd>), the project&apos;s places (Home, Studies, Runs,
+          Interventions, Highlights, Agents), your pinned runs, and at the bottom your Inbox and your account menu. On a phone they are under Menu.
         </p>
-        <Shot name="switcher" alt="The project switcher open under the header, listing your projects with their roles and a New project item." />
+        <Shot name="switcher" alt="The sidebar with the project switcher open, listing your projects with their roles and a New project item." />
         <p>
           <strong>Runs</strong> lists the project&apos;s runs, newest first, with their health (clean, notice or dirty), pull request and commit. Filter by name,
-          health, scenario and condition; the rail at the left keeps one pull request.{project ? <> Open <Link to={projectPath(project)}>your runs</Link>.</> : null}
+          health, scenario and condition; the rail at the left keeps one pull request.{project ? <> Open <Link to={runsPath(project)}>your runs</Link>.</> : null}
         </p>
-        <Shot name="runs" alt="The runs list: a pull request rail, a filter bar with health chips, and rows with a health bar, the run's name, PR, commit, samples and ops." />
+        <Shot name="runs" alt="The runs list: a pull request rail, a filter bar with health chips, and rows with their health stars, the run's name, PR, commit, samples and ops." />
         <p>
-          A <strong>run</strong> shows its health panel and the grid: one cell per scenario and condition (or task and model), one chip per sample. A chip opens
-          its sample.
+          A <strong>run</strong> counts its samples by health at the top, says how it compares with its baseline, and draws the grid: one row per scenario,
+          one column per condition (or task and model), one star per sample. A star opens its sample; the arrow keys move between stars and Enter opens one.
+          Beside the grid, Needs a look lists the flagged samples and the run&apos;s findings; Details in the side panel (<Kbd>{chord("J")}</Kbd>) holds the rest.
         </p>
-        <Shot name="run" alt="A run page: the header with Compare and Share, the health bar, the Samples tab and the grid of sample chips." />
+        <Shot name="run" alt="A run page: the counted header, the baseline line, the Samples tab with the grid of sample stars, and Needs a look beside it." />
         <p>
           A <strong>sample</strong> has up to five tabs, in this order (<Kbd>1</Kbd> to <Kbd>5</Kbd> switch between them):
         </p>
@@ -176,7 +178,7 @@ export function GuidePage() {
             </tbody>
           </table>
         </div>
-        <Shot name="sample" alt="A sample page: its title, the outcome strip with health, scores and ops, the five tabs, the transcript and the Notes rail." />
+        <Shot name="sample" alt="A sample page: its place in the run, its title, the outcome line with health, scores and ops, and the tabs above the transcript." />
       </GuideStep>
 
       <GuideStep id="triage" n={3} title="Read and triage">
@@ -187,12 +189,13 @@ export function GuidePage() {
         </p>
         <Shot name="keys" alt="The keyboard shortcuts dialog, grouped into Transcript, Samples, Go to and Help." />
         <p>
-          The transcript&apos;s toolbar picks the branch and the view and shows or hides auditor events and replayed ops. Search finds text across the
+          The bar above the transcript picks what to read and shows or hides auditor events and replayed ops, and the branch path under it moves between
+          branches. Search finds text across the
           project&apos;s transcripts, and Interventions lists the auditor&apos;s ops across runs, each with its own filters.
         </p>
         <p>
-          <strong>Compare…</strong> on a run sets it against its baseline (Compare runs: what got better or worse, cell by cell) or picks two samples of its
-          grid; <strong>Compare with…</strong> on a sample puts two transcripts side by side.
+          A run&apos;s baseline line links to <strong>Compare runs</strong>: what got better or worse against its baseline, cell by cell. In the run&apos;s ⋯,{" "}
+          <strong>Compare two samples…</strong> picks two stars of its grid; in a sample&apos;s ⋯, <strong>Compare with…</strong> puts two transcripts side by side.
         </p>
         <Shot name="compare" alt="Compare runs: the verdict against the baseline run and the table of cells that changed." />
       </GuideStep>
@@ -200,7 +203,8 @@ export function GuidePage() {
       <GuideStep id="discuss" n={4} title="Highlight, comment and mention">
         <p>
           Comment on a run, a sample, a branch or one message (<Kbd>c</Kbd> on the focused one); Shift and click a second message number to select a range and
-          comment on that. Comments sit in the Notes rail beside the transcript (on a phone, behind Notes).
+          comment on that. Threads open in the side panel&apos;s Threads tab (<Kbd>{chord("J")}</Kbd>; on a phone, the panel button), and a message with a
+          thread shows its count beside it.
         </p>
         <p>
           Type <Kbd>@</Kbd> in a comment to mention someone in the project or one of its agents; the arrows and Enter pick one. A person is notified; an agent
@@ -211,7 +215,7 @@ export function GuidePage() {
           what is new for you (mentions, replies, your runs once they are ready, regressions), <Link to="/inbox">Inbox</Link> lists it all, and{" "}
           <Link to="/settings/notifications">Notifications</Link> chooses what also comes by email.
         </p>
-        <Shot name="comments" alt="The Notes rail: comments on the sample and on a branch, one mentioning a person, and an agent's progress line under a mention." />
+        <Shot name="comments" alt="The side panel's Threads tab: threads on the sample, a branch and messages, one mentioning you, an agent answering, and Highlights here." />
       </GuideStep>
 
       <GuideStep id="share" n={5} title="Share a link">

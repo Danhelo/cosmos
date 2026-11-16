@@ -1,6 +1,6 @@
 // Typed client for the cosmos HTTP API (docs/SPEC.md "HTTP API").
 import { recordApiError } from "./lib/feedback";
-import { noteRunProject, noteRunUnread, noteSampleProject } from "./lib/scope";
+import { noteRunProject, noteRunUnread, noteSampleProject, noteStudyProject } from "./lib/scope";
 
 export type RunStatus = "uploading" | "queued" | "parsing" | "ready" | "failed";
 /** A member's role in one project. */
@@ -165,6 +165,8 @@ export interface ProjectSettings {
   notify_webhook_url?: string | null;
   /** `on_run_ready`: the agent asked to check each new run (auto-triage), by handle. */
   agents?: { on_run_ready: string | null };
+  /** Uploaded HTML pages run their scripts in a sandboxed frame (spec 16 §4.9); absent reads as on. */
+  reports?: ReportSettings;
 }
 
 export interface SharingSettings {
@@ -327,7 +329,17 @@ export interface StudySummary {
   budget_usd: number | null;
   /** How many claims `claims.json` holds; null without a readable one. */
   claim_count: number | null;
+  /** The brief's first paragraph (front matter skipped, at most 300 characters), or null (spec 17 §4.2). */
+  question?: string | null;
+  /** Whether the study's conclusions show to the caller (spec 17 §4.1); true on a share link. */
+  seen?: boolean;
+  /** The caller's blind review of the study (RULINGS, sixth round). */
+  blind?: StudyBlind;
 }
+
+/** A member's blind review of a study: `none` (never started: everything shows), `open` (started and not seen:
+ * the veil holds), `closed` (started and seen). Sent beside `seen` wherever `seen` is sent. */
+export type StudyBlind = "none" | "open" | "closed";
 
 /** A variant L2 proposed in one launch. `warned` ran with warnings; `rejected` never ran. */
 export interface StudyVariant {
@@ -392,6 +404,40 @@ export interface StudyDetail extends StudySummary {
   warnings: Partial<Record<StudySection, string>>;
   /** Problems with single rows of a file that was read (a claim, a proposed variant), by section. */
   row_warnings?: Partial<Record<StudySection, string[]>>;
+  question: string | null;
+  /** The claims the caller has answered; 0 on a share link. */
+  claims_answered: number;
+  seen: boolean;
+  blind: StudyBlind;
+  /** When the caller first saw the study (an answer that completed every claim, or a reveal); null before. */
+  revealed_at: string | null;
+  /** Counts only, sent whether or not the caller has seen the study (spec 16 fills them). */
+  has_writeup: boolean;
+  /** The number of items on the study's shelf. */
+  reports: number;
+  /** The judge audits of the study's experiment runs, newest first, without results; [] on a share link. */
+  judge_audits: StudyJudgeAudit[];
+}
+
+/** `StudyDetail.judge_audits`: one audit; its results load from `GET /api/runs/{run}/judge-audits`. */
+export interface StudyJudgeAudit {
+  id: number;
+  /** The experiment run's slug. */
+  run: string;
+  experiment: string | null;
+  scorer: string;
+  field: string;
+  count_as: string | null;
+}
+
+/** `POST /api/studies/{slug}/reveal`: the caller's reveal, the first one kept. */
+export interface StudyReveal {
+  seen: true;
+  blind?: StudyBlind;
+  /** null when nothing was revealed (blind review never started and no earlier reveal). */
+  revealed_at: string | null;
+  /** Why: `answered` (every claim) or `chose` (a Show button) today; an open set. null as `revealed_at`. */
+  via: string | null;
 }
 
 export type ClaimKind = "difference" | "no_difference" | "rate" | "existence" | "other";
@@ -422,6 +468,14 @@ export interface CitationTarget {
   /** A post's author label (`agent:dave`). */
   author?: string | null;
   sample?: number;
+  /** A post's branch, its message's seq on it and its channel. */
+  branch?: string;
+  seq?: number;
+  channel?: string | null;
+  /** A post with a checkable quote: whether the quote is in the post. */
+  quote_found?: boolean;
+  /** A post with a checkable quote: earlier posts by another author with the same words, oldest first. */
+  earlier?: { post: number | null; seq: number; author: string | null; channel: string | null; url: string }[];
 }
 
 export interface Citation {
@@ -464,8 +518,8 @@ export interface ClaimRecount {
   holds?: boolean | null;
   /** Whether that matches L2's verdict; null when cosmos could not recount it. Left out like `p`. */
   agrees?: boolean | null;
-  /** Why it could not be recounted. */
-  reason: string | null;
+  /** Why it could not be recounted; left out like `p` (it places the claim in a group). */
+  reason?: string | null;
 }
 
 export type ClaimPeople = Record<ClaimJudgement, number>;
@@ -486,6 +540,125 @@ export interface Claim {
   people?: ClaimPeople;
   /** The caller's latest answer; `first` is their first answer's id (a change's `revision_of`). */
   mine: { id: number; judgement: ClaimJudgement; blind: boolean; first: number } | null;
+  /** The verdict, reasons, people and the recount's outcome are left out: not answered while reviewing blind (spec 17). */
+  veiled: boolean;
+}
+
+/** `GET /api/studies/{slug}/review` (spec 17 §4.3): the caller's unanswered claims, from an allowlist; nothing
+ * in it says how a claim came out. */
+export interface ReviewQueue {
+  study: { slug: string; name: string; project: string };
+  /** Claims in the study. */
+  total: number;
+  /** The idx the caller has answered, in the order of their first answers. */
+  answered: number[];
+  seen: boolean;
+  blind: StudyBlind;
+  /** The caller's unanswered claims, by idx. */
+  claims: ReviewClaim[];
+}
+
+export interface ReviewClaim {
+  idx: number;
+  kind: ClaimKind;
+  text: string;
+  fields: {
+    a?: string;
+    b?: string;
+    target?: string;
+    direction?: string;
+    variant?: string;
+    k?: number;
+    n?: number;
+    basis?: { call?: number | null; scorer?: string | null; field?: string | null; rounds?: number | null };
+  };
+  citations: ReviewCitation[];
+  evidence: RunsEvidence | QuoteEvidence | { shape: "citations" };
+}
+
+export interface ReviewCitation {
+  ref: { call: number } | { variant: string; epoch: number; post: number; quote?: string };
+  text: string;
+  resolved: ReviewTarget | null;
+  /** Why it could not be resolved. */
+  reason?: string;
+}
+
+export interface ReviewTarget {
+  kind: "post" | "call" | "cells";
+  label: string;
+  /** Posts only: the run frame at the post. */
+  url?: string;
+  author?: string | null;
+  /** Scores calls: their cells, with no link. */
+  cells?: { variant: string; k: number; n: number }[];
+  quote_found?: boolean;
+}
+
+/** One run of a side: `hit` is whether it counts toward k (null: no value). */
+export interface EvidenceRun {
+  sample: number;
+  run: { slug: string; name: string | null };
+  epoch: number;
+  value: number | boolean | string | null;
+  hit: boolean | null;
+}
+
+export interface RunsEvidence {
+  shape: "runs";
+  measure: string;
+  target: string;
+  /** One side for a rate, two (a, b) for a comparison. */
+  sides: { variant: string; count_as: string | null; runs: EvidenceRun[] }[];
+}
+
+/** A post of the quote evidence: `marks` are [start, end) spans in UTF-16 units of `content` as sent; `cut`
+ * says whether text was left out before and after it. */
+export interface EvidencePost {
+  seq: number;
+  post: number | null;
+  author: string | null;
+  channel: string | null;
+  content: string;
+  cut: [boolean, boolean];
+  marks: [number, number][];
+  url: string;
+}
+
+export interface QuoteEvidence {
+  shape: "quote";
+  posts: {
+    /** Index into the claim's citations. */
+    citation: number;
+    sample: number;
+    run: { slug: string; name: string | null };
+    variant: string;
+    epoch: number;
+    branch: string;
+    seq: number;
+    post: number;
+    author: string | null;
+    channel: string | null;
+    quote: string;
+    quote_found: boolean;
+    marks: [number, number][];
+    content: string;
+    cut: [boolean, boolean];
+    context: EvidencePost[];
+    earlier: EvidencePost[];
+  }[];
+}
+
+/** `GET /api/studies/{slug}/review/samples/{id}`: an experiment sample for the run frame, and its facts. */
+export interface ReviewSample {
+  sample: SampleDetail;
+  facts: {
+    variant: string;
+    epoch: number;
+    run: { slug: string; name: string | null };
+    /** With `?claim=`: that claim's recount measure and target, read on this sample. */
+    value: { measure: string; target: string; value: number | boolean | string | null; hit: boolean | null } | null;
+  };
 }
 
 /** Reviewer accuracy from first blind answers on recounted claims. */
@@ -700,8 +873,11 @@ export interface Panel {
 
 export interface RunFile {
   path: string;
-  kind: "eval" | "results" | "findings" | "report" | "manifest" | "other";
+  kind: "eval" | "results" | "findings" | "report" | "manifest" | "other" | "image" | "markdown";
   size: number;
+  /** A result file of a study's audit run for a member reviewing the study blind: listed, its content 409
+   * (spec 17 §4.2). Absent reads as false. */
+  veiled?: boolean;
 }
 
 /** A sample's headline score on the run grid: the first declared scorer that scored it (else the first by
@@ -1158,6 +1334,9 @@ export interface ToolCall {
   [key: string]: unknown;
 }
 
+/** One message by its place (`GET …/messages/{seq}`): `content` is cut to 4,000 characters, `truncated` says so. */
+export type MessageAt = Message & { truncated: boolean };
+
 export interface Message {
   id: number;
   seq: number;
@@ -1315,6 +1494,8 @@ export type CommentAuthor =
       /** The login of the person who runs it. */
       owner: string | null;
       disabled: boolean;
+      /** The agent was deleted: what it wrote keeps its name, and its handle may name another agent now. */
+      deleted?: boolean;
     }
   | { kind: "system"; login: "cosmos"; avatar_url: null };
 
@@ -1327,13 +1508,15 @@ export interface MentionRef {
   end: number;
 }
 
-export type MentionStatus = "pending" | "delivered" | "working" | "answered" | "acked" | "failed" | "expired";
+export type MentionStatus = "pending" | "delivered" | "working" | "answered" | "acked" | "failed" | "expired" | "stopped";
 
 /** An agent a comment mentioned, and how far it got. */
 export interface MentionState {
   id: number;
   handle: string;
   display_name: string;
+  /** Its agent was deleted since (the handle may name another agent now). */
+  deleted?: boolean;
   status: MentionStatus;
   /** The agent's latest progress line, while it works. */
   progress: string | null;
@@ -1348,8 +1531,9 @@ export interface MentionState {
 export interface Comment {
   id: number;
   author: CommentAuthor;
-  /** `range`: messages `<from>` to `<to>` of a branch, `target_id` `<sample id>:<branch key>:<from>-<to>`. */
-  target_type: "run" | "sample" | "branch" | "message" | "range";
+  /** `range`: messages `<from>` to `<to>` of a branch, `target_id` `<sample id>:<branch key>:<from>-<to>`; `study`,
+   * `claim` (`<study slug>:<idx>`), spec 16's `block` and the private `ask` are spec 15's (§4.1). */
+  target_type: "run" | "sample" | "branch" | "message" | "range" | "study" | "claim" | "block" | "ask";
   target_id: string;
   run_slug: string | null;
   project?: string;
@@ -1458,9 +1642,10 @@ export interface MentionRow {
   created_at: string;
   delivered_at: string | null;
   answer_id: number | null;
-  /** `body` is null once the comment was deleted. */
-  comment: { id: number; author: CommentAuthor; body: string | null; deleted: boolean };
-  thread: { target_type: Comment["target_type"]; target_id: string; url: string };
+  /** `body` is null once the comment was deleted; `author` and `body` are null on someone else's private ask. */
+  comment: { id: number; author: CommentAuthor | null; body: string | null; deleted: boolean };
+  /** `target_id` and `url` are null on someone else's private ask; `url` is null on a veiled thread. */
+  thread: { target_type: Comment["target_type"]; target_id: string | null; url: string | null };
 }
 
 /** Who the comment box offers after `@`. */
@@ -1878,6 +2063,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The error's JSON body, when it had one (a deleted page's 410 names its `target`). */
+    readonly body?: unknown,
   ) {
     super(message);
     this.name = "ApiError";
@@ -1903,23 +2090,45 @@ export function loginUrl(next: string): string {
 
 const MOCK = import.meta.env.VITE_MOCK === "1";
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** Blind review starts on their way (`POST …/blind`), in this tab. */
+const blindStarts = new Set<Promise<unknown>>();
+/** The longest a read waits for them. */
+const START_WAIT_MS = 4000;
+
+/** Holds `start` as on its way until it settles. A read sent meanwhile waits for it (`request`), so a page opened
+ * in that moment (Back from a review page whose start has not landed) reads the study as the start leaves it,
+ * never as shown a moment before the server veils it. */
+function whileStarting<T>(start: Promise<T>): Promise<T> {
+  blindStarts.add(start);
+  const done = () => void blindStarts.delete(start);
+  start.then(done, done);
+  return start;
+}
+
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  // a failed start changes nothing on the server, and one that hangs holds a read no longer than START_WAIT_MS:
+  // the read goes on either way
+  if (method === "GET" && blindStarts.size) {
+    await Promise.race([Promise.allSettled([...blindStarts]), new Promise((resolve) => setTimeout(resolve, START_WAIT_MS))]);
+  }
   try {
-    return await send<T>(method, path, body);
+    return await send<T>(method, path, body, signal);
   } catch (error) {
-    // The last few failures go with a feedback report (method, path and status).
+    // The last few failures go with a feedback report (method, path and status); a load the page left is none.
+    if (signal?.aborted) throw error;
     if (!(error instanceof ApiError && error.status === 401)) recordApiError(method, path, error);
     throw error;
   }
 }
 
-async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function send<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   if (MOCK) {
     const { mockRequest } = await import("./mock/server");
-    return mockRequest<T>(method, path, body);
+    return mockRequest<T>(method, path, body, signal);
   }
   const res = await fetch(path, {
     method,
+    signal,
     credentials: "same-origin",
     headers: body === undefined ? { Accept: "application/json" } : { Accept: "application/json", "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -1931,19 +2140,20 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<T>
   }
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;
+    let data: { detail?: unknown } | undefined;
     try {
-      const data = (await res.json()) as { detail?: unknown };
+      data = (await res.json()) as { detail?: unknown };
       if (typeof data.detail === "string") detail = data.detail;
     } catch {
       // non-JSON error body
     }
-    throw new ApiError(res.status, detail);
+    throw new ApiError(res.status, detail, data);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
 
-const get = <T>(path: string, query?: Query) => request<T>("GET", withQuery(path, query));
+const get = <T>(path: string, query?: Query, signal?: AbortSignal) => request<T>("GET", withQuery(path, query), undefined, signal);
 const enc = encodeURIComponent;
 
 /** Note the project of what was read (`lib/scope.ts`, the header's scope on run and sample pages): `seen` with
@@ -2018,9 +2228,24 @@ export const api = {
     request<ProjectDetail>("POST", `/api/project-requests/${id}/approve`, body),
   declineRequest: (id: number, note?: string) => request<ProjectRequest>("POST", `/api/project-requests/${id}/decline`, { note }),
 
-  studies: (project: string) => get<{ items: StudySummary[] }>(`/api/projects/${enc(project)}/studies`),
-  study: (slug: string, blind = false) => get<StudyDetail>(`/api/studies/${enc(slug)}`, blind ? { blind: 1 } : {}),
-  claims: (slug: string, blind = false) => get<{ items: Claim[] }>(`/api/studies/${enc(slug)}/claims`, blind ? { blind: 1 } : {}),
+  studies: (project: string) =>
+    noting(get<{ items: StudySummary[] }>(`/api/projects/${enc(project)}/studies`), (list) => {
+      for (const st of list.items) noteStudyProject(st.slug, st.project);
+    }),
+  study: (slug: string, blind = false) =>
+    noting(get<StudyDetail>(`/api/studies/${enc(slug)}`, blind ? { blind: 1 } : {}), (st) => noteStudyProject(st.slug, st.project), () => noteStudyProject(slug, null)),
+  claims: (slug: string, blind = false) => get<{ items: Claim[]; seen?: boolean; blind?: StudyBlind }>(`/api/studies/${enc(slug)}/claims`, blind ? { blind: 1 } : {}),
+  /** Records that the caller has seen the study (spec 17 §4.3); a second call keeps the first. Writes nothing
+   * while the caller has not started blind review. */
+  revealStudy: (slug: string) => request<StudyReveal>("POST", `/api/studies/${enc(slug)}/reveal`),
+  /** Starts the caller's blind review of the study (RULINGS, sixth round); writes nothing after a reveal, with
+   * every claim answered or without claims. */
+  startBlind: (slug: string) => whileStarting(request<{ seen: boolean; blind: StudyBlind }>("POST", `/api/studies/${enc(slug)}/blind`)),
+  /** Blind review's claims (spec 17 §4.3). */
+  studyReview: (slug: string) => get<ReviewQueue>(`/api/studies/${enc(slug)}/review`),
+  /** The run frame's sample and its facts; `claim` adds that claim's value on it. */
+  studyReviewSample: (slug: string, sample: number | string, claim?: number | null) =>
+    get<ReviewSample>(`/api/studies/${enc(slug)}/review/samples/${enc(String(sample))}`, claim != null ? { claim } : {}),
   reviewClaim: (slug: string, idx: number, body: { judgement: ClaimJudgement; blind: boolean; ms_to_answer?: number; revision_of?: number }) =>
     request<Claim>("POST", `/api/studies/${enc(slug)}/claims/${idx}/reviews`, body),
   claimAccuracy: (slug: string) => get<ClaimAccuracy | null>(`/api/studies/${enc(slug)}/accuracy`),
@@ -2071,17 +2296,28 @@ export const api = {
         else if (!missing) noteRunUnread(slug);
       },
     ),
-  pin: (slug: string, pinned: boolean) => request<RunSummary>(pinned ? "POST" : "DELETE", `/api/runs/${enc(slug)}/pin`),
+  /** Pin or unpin a run; once done, every pin control's change reaches the sidebar (`cosmos:pins-changed`). */
+  pin: (slug: string, pinned: boolean) =>
+    request<RunSummary>(pinned ? "POST" : "DELETE", `/api/runs/${enc(slug)}/pin`).then((run) => {
+      window.dispatchEvent(new Event("cosmos:pins-changed"));
+      return run;
+    }),
   fileUrl: (slug: string, path: string) => `/api/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
 
-  sample: (id: number | string) =>
+  sample: (id: number | string, signal?: AbortSignal) =>
     noting(
-      get<SampleDetail>(`/api/samples/${id}`),
+      get<SampleDetail>(`/api/samples/${id}`, undefined, signal),
       (s) => noteSampleProject(id, s.project ?? null),
-      () => noteSampleProject(id, null),
+      // a read the page left says nothing about the sample
+      () => {
+        if (!signal?.aborted) noteSampleProject(id, null);
+      },
     ),
   messages: (id: number | string, branch: string, query: Query) =>
     get<Page<Message>>(`/api/samples/${id}/branches/${enc(branch)}/messages`, query),
+  /** One message by its place in the transcript `kind` names (the evidence peek). */
+  message: (id: number | string, branch: string, seq: number, kind: MessageKind | null, signal?: AbortSignal) =>
+    get<MessageAt>(`/api/samples/${id}/branches/${enc(branch)}/messages/${seq}`, { kind }, signal),
   events: (id: number | string, branch: string, includeReplayed = false) =>
     get<BranchEvents>(`/api/samples/${id}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
   timelines: (id: number | string) => get<{ items: Timeline[] }>(`/api/samples/${id}/timelines`),
@@ -2150,6 +2386,8 @@ export const api = {
     body: { display_name?: string; description?: string; model_label?: string; settings?: Partial<AgentSettings>; disabled?: boolean },
   ) => request<ProjectAgent & { webhook_secret?: string }>("PATCH", `/api/projects/${enc(slug)}/agents/${enc(handle)}`, body),
   disableAgent: (slug: string, handle: string) => request<void>("DELETE", `/api/projects/${enc(slug)}/agents/${enc(handle)}`),
+  /** For good: it leaves every list and its handle is free; what it wrote stays under its name. */
+  deleteAgent: (slug: string, handle: string) => request<void>("POST", `/api/projects/${enc(slug)}/agents/${enc(handle)}/delete`),
   newAgentToken: (slug: string, handle: string) =>
     request<{ id: number; prefix: string; created_at: string; token: string }>("POST", `/api/projects/${enc(slug)}/agents/${enc(handle)}/tokens`),
   revokeAgentToken: (slug: string, handle: string, id: number) =>
@@ -2204,6 +2442,64 @@ export const api = {
   adminUsers: () => get<{ items: AdminUser[] }>("/api/admin/users"),
   patchUser: (id: number, body: { role?: SiteRole; disabled?: boolean }) =>
     request<AdminUser>("PATCH", `/api/admin/users/${id}`, body),
+
+  // --- the shell and Home (spec 14 §4.2) ---
+  /** Record a visit (sessions only; a token caller writes nothing). */
+  visit: (project: string) => request<void>("POST", `/api/projects/${enc(project)}/visit`),
+  home: (project: string) => get<ProjectHome>(`/api/projects/${enc(project)}/home`),
+  shell: (project: string) => get<ShellData>(`/api/projects/${enc(project)}/shell`),
+  /** Names and titles matching `q` (2 to 200 characters); `run` ranks that run's samples first. */
+  find: (project: string, q: string, run?: string) => get<FindResult>(`/api/projects/${enc(project)}/find`, { q, run }),
+
+  // --- threads, agent steps, asks and the live stream (spec 15 §4) ---
+  /** One scope; `status` is `open` unless given; `limit` and `offset` page the project scope only. */
+  threads: (query: ThreadQuery) => get<ThreadPage>("/api/threads", query),
+  /** Idempotent; 422 when the thread has no live comment. */
+  resolveThread: (target: ThreadRef) => request<ThreadState>("POST", "/api/threads/resolve", target),
+  reopenThread: (target: ThreadRef) => request<ThreadState>("POST", "/api/threads/reopen", target),
+  /** The mention's steps in `idx` order. */
+  mentionSteps: (id: number) => get<MentionSteps>(`/api/mentions/${id}/steps`),
+  /** 409 once the mention has finished. */
+  stopMention: (id: number) => request<MentionState>("POST", `/api/mentions/${id}/stop`),
+  /** A new mention of the same agent on the same comment (`again_of` is `id`); 409 while one is open. */
+  askAgain: (id: number) => request<MentionState>("POST", `/api/mentions/${id}/again`),
+  /** The caller's own asks in the project, newest first; with a context, only that context's. */
+  asks: (query: AskQuery) => get<{ items: AskSummary[] }>("/api/asks", query),
+  /** 409 with `reason: "veiled"` for a study the caller reviews blind. */
+  createAsk: (body: AskCreate) => request<AskConversation>("POST", "/api/asks", body),
+  /** 409 with `reason: "veiled"` while it is held from its asker (its study reviewed blind). */
+  ask: (id: number) => get<AskConversation>(`/api/asks/${id}`),
+  /** 409 while the agent's turn is open, once moved, and with `reason: "veiled"` while held. */
+  askFollowUp: (id: number, body: string) => request<Comment>("POST", `/api/asks/${id}/messages`, { body }),
+  /** Into a thread of the ask's project; 409 while a mention is open, once moved, or with `reason: "veiled"` while held. */
+  moveAsk: (id: number, target: ThreadRef) =>
+    request<{ thread: { target_type: ThreadTargetType; target_id: string; url: string } }>("POST", `/api/asks/${id}/move`, target),
+  deleteAsk: (id: number) => request<void>("DELETE", `/api/asks/${id}`),
+  /** A stream's events after `after`; `reset` says the events before it were swept (reload what is shown). */
+  liveRead: (kind: string, key: string, after = 0, limit?: number) => get<LiveRead>(`/api/live/${enc(kind)}/${enc(key)}`, { after, limit }),
+  /** The `EventSource` URL for one to three scopes (sessions only; 503 when live updates are off). */
+  liveUrl: (scopes: LiveScopes) => withQuery("/api/live", scopes),
+  /** A share link's comments with the state of each of their threads (never veiled, no live stream). */
+  sharedComments: (token: string, query: Query) => get<SharedComments>(`/api/shared/${enc(token)}/comments`, query),
+
+  // --- reports: shelves, report views, frames and pages (spec 16 §4.2, §4.3, §4.7, §4.8) ---
+  /** A run's shelf ("Made by this run"), ordered by the server; `limit` 1 to 500. */
+  runReports: (slug: string, limit?: number) => reportReader(null).runReports(slug, limit),
+  /** A study's shelf ("Made by this audit"): its current audit run's reports and the pages on the study. */
+  studyReports: (slug: string, limit?: number) => reportReader(null).studyReports(slug, limit),
+  /** One `markdown`, `image` or `report` file of a run; `{kind, study, veiled: true}` while the caller reviews its study blind. */
+  runReport: (slug: string, path: string) => reportReader(null).runReport(slug, path),
+  /** The study's write-up; 404 without one, 409 `veiled` while the caller reviews the study blind. */
+  studyWriteup: (slug: string) => reportReader(null).studyWriteup(slug),
+  /** A frame URL for an HTML report (8 hours, never refreshed); 409 `veiled` as above. */
+  frameUrl: (slug: string, path: string) => reportReader(null).frameUrl(slug, path),
+  /** A page by a person or an agent; 410 (with `target` in the error's body) once deleted. */
+  page: (id: number | string) => reportReader(null).page(id),
+  createPage: (body: PageCreate) => request<PageDoc>("POST", "/api/pages", body),
+  patchPage: (id: number, body: { title?: string; body?: string }) => request<PageDoc>("PATCH", `/api/pages/${id}`, body),
+  deletePage: (id: number) => request<void>("DELETE", `/api/pages/${id}`),
+  /** Every block comment of a document (`study:…`, `run:…`, `page:…`), each with the anchor it lands on now. */
+  docComments: (doc: string) => get<{ items: (Comment & { block: string | null })[] }>("/api/comments", { doc }),
 };
 
 /** What the run and sample pages read: the API as a member (`api`), or what a share link shows. */
@@ -2212,8 +2508,9 @@ export interface Reader {
   results: (slug: string, query: Query) => Promise<Results>;
   runSamples: (slug: string, query: Query) => Promise<Page<SampleSummary>>;
   fileUrl: (slug: string, path: string) => string;
-  sample: (id: number | string) => Promise<SampleDetail>;
+  sample: (id: number | string, signal?: AbortSignal) => Promise<SampleDetail>;
   messages: (id: number | string, branch: string, query: Query) => Promise<Page<Message>>;
+  message: (id: number | string, branch: string, seq: number, kind: MessageKind | null, signal?: AbortSignal) => Promise<MessageAt>;
   events: (id: number | string, branch: string, includeReplayed?: boolean) => Promise<BranchEvents>;
   timelines: (id: number | string) => Promise<{ items: Timeline[] }>;
   storeValue: (id: number | string, key: string) => Promise<unknown>;
@@ -2231,8 +2528,9 @@ export function sharedReader(token: string): Reader {
     results: (slug, query) => get<Results>(`${base}/runs/${enc(slug)}/results`, query),
     runSamples: (slug, query) => get<Page<SampleSummary>>(`${base}/runs/${enc(slug)}/samples`, query),
     fileUrl: (slug, path) => `${base}/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
-    sample: (id) => get<SampleDetail>(`${base}/samples/${id}`),
+    sample: (id, signal) => get<SampleDetail>(`${base}/samples/${id}`, undefined, signal),
     messages: (id, branch, query) => get<Page<Message>>(`${base}/samples/${id}/branches/${enc(branch)}/messages`, query),
+    message: (id, branch, seq, kind, signal) => get<MessageAt>(`${base}/samples/${id}/branches/${enc(branch)}/messages/${seq}`, { kind }, signal),
     events: (id, branch, includeReplayed = false) =>
       get<BranchEvents>(`${base}/samples/${id}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
     timelines: (id) => get<{ items: Timeline[] }>(`${base}/samples/${id}/timelines`),
@@ -2258,6 +2556,32 @@ export function blindReader(audit: number | string, position: number | string): 
     fileUrl: () => "",
     sample: () => get<JudgeAuditItem>(base).then((item) => item.sample),
     messages: (_id, branch, query) => get<Page<Message>>(`${base}/branches/${enc(branch)}/messages`, query),
+    message: none,
+    events: (_id, branch, includeReplayed = false) => get<BranchEvents>(`${base}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
+    timelines: () => Promise.resolve({ items: [] }),
+    storeValue: none,
+    diff: none,
+    comments: () => Promise.resolve({ items: [] }),
+    study: none,
+    claims: none,
+  };
+}
+
+/**
+ * The blind review run frame's reads (`/api/studies/{slug}/review/samples/{id}/...`, spec 17 §4.3): an
+ * experiment sample of the study and its branches. Nothing else answers: no comments, tags, store or diff.
+ */
+export function reviewReader(slug: string, sample: number | string): Reader {
+  const base = `/api/studies/${enc(slug)}/review/samples/${enc(String(sample))}`;
+  const none = () => Promise.reject(new ApiError(404, "not in a blind frame"));
+  return {
+    run: none,
+    results: none,
+    runSamples: none,
+    fileUrl: () => "",
+    sample: () => get<ReviewSample>(base).then((r) => r.sample),
+    messages: (_id, branch, query) => get<Page<Message>>(`${base}/branches/${enc(branch)}/messages`, query),
+    message: none,
     events: (_id, branch, includeReplayed = false) => get<BranchEvents>(`${base}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
     timelines: () => Promise.resolve({ items: [] }),
     storeValue: none,
@@ -2291,4 +2615,625 @@ export async function allMessages(
   for (let offset = limit; offset < first.total; offset += limit) offsets.push(offset);
   const rest = await Promise.all(offsets.map((offset) => reader.messages(id, branch, { kind, agent, offset, limit })));
   return { items: [...first.items, ...rest.flatMap((page) => page.items)], total: first.total };
+}
+
+// --- the shell and Home (spec 14 §4.2) ------------------------------------------------------------
+
+/** The studies list's fields for Home's states (spec 14 §4.2); spec 17 adds `question` and `seen`. */
+export interface StudySummary {
+  /** The status of the audit run `audit` names; null when none is uploaded. */
+  audit_status?: RunStatus | null;
+  /** The audit run's `manifest.finished_at`, when it parses. */
+  ended_at?: string | null;
+  ready_at?: string | null;
+  /** The claims the caller has answered. */
+  claims_answered?: number;
+}
+
+/** The project's newest study, as Home's card shows it. Nothing in it is veiled: no outcome, no verdict, nobody
+ * else's answers. */
+export interface HomeStudy {
+  slug: string;
+  name: string;
+  created_at: string;
+  experiment_count: number;
+  spent_usd: number | null;
+  budget_usd: number | null;
+  /** The study's audit run, or null when none is uploaded. */
+  audit: { slug: string; status: RunStatus; stalled: boolean } | null;
+  ended_at: string | null;
+  ready_at: string | null;
+  launches: { total: number; rejected: number };
+  auditor_calls: number | null;
+  /** The auditor's rationales of launched and warned variants, in timeline order, at most 4. */
+  tested: { id: string; text: string }[];
+  /** How many more such variants there are. */
+  more: number;
+  claims: { total: number; answered_by_you: number };
+  /** Per claim, in claim order: answered by the caller. */
+  marks: boolean[];
+  /** Spec 17's `has_seen`: the conclusions show to the caller (no blind review open). */
+  seen: boolean;
+  blind: StudyBlind;
+  has_writeup: boolean;
+  new: boolean;
+}
+
+export interface ProjectHome {
+  /** The start of "since you were here"; null on a first visit. */
+  since: string | null;
+  new: { runs: number; studies: number };
+  study: HomeStudy | null;
+  /** The 5 newest runs. */
+  runs: (RunSummary & { new: boolean })[];
+  runs_total: number;
+  project: { repos: number; members: number; bytes: number; quota_bytes: number | null; created_at: string };
+}
+
+/** Spec 15's agent activity (`satelliteState` in lib/agents.ts maps it to a satellite). */
+export type AgentActivity = "working" | "ready" | "away" | "needs_key" | "off";
+
+export interface ShellAgent {
+  handle: string;
+  display_name: string;
+  avatar_url: string | null;
+  activity: AgentActivity | null;
+}
+
+export interface ShellPinned {
+  slug: string;
+  name: string | null;
+  status: RunStatus;
+  /** `health.level`; null while the run is not ready. */
+  level: HealthLevel | null;
+}
+
+/** What the sidebar counts and lists for a project. */
+export interface ShellData {
+  counts: { studies: number; runs: number; agents: number };
+  /** Agents switched on, by display name. */
+  agents: ShellAgent[];
+  /** Pinned runs, newest first, at most 5. */
+  pinned: ShellPinned[];
+  pinned_total: number;
+}
+
+/** The palette's server rows: names and titles that match (spec 14 §4.2). */
+export interface FindResult {
+  studies: { slug: string; name: string; url: string }[];
+  runs: { slug: string; name: string | null; status: RunStatus; samples: number; url: string }[];
+  samples: { id: number; run: string; run_name: string | null; scenario: string; condition: string; epoch: number; sample_id: string; url: string }[];
+  findings: { run: string; run_name: string | null; index: number; title: string; url: string }[];
+  highlights: { id: number; quote: string; sample: number; branch_key: string; seq_from: number; seq_to: number; message_kind: MessageKind; agent: string | null }[];
+}
+
+// --- threads, agent steps, asks and the live stream (spec 15 §4) -----------------------------------------
+
+/** What a comment is on (`Comment.target_type`). */
+export type ThreadTargetType = Comment["target_type"];
+
+/** A thread is every comment with the same target. */
+export interface ThreadRef {
+  target_type: ThreadTargetType;
+  target_id: string;
+}
+
+/** `GET /api/threads`: exactly one scope. */
+export type ThreadQuery = (
+  | { project: string; limit?: number; offset?: number }
+  | { run: string }
+  | { sample: number | string }
+  | { study: string }
+  /** Spec 16's document key: that document's block threads. */
+  | { doc: string }
+  | { target_type: ThreadTargetType; target_id: string }
+) & { status?: "open" | "resolved" | "all" };
+
+export type ThreadStatus = "open" | "resolved";
+
+/** Where a thread sits: sample targets (`author` and `revision` of the branch's message `seq`; null when compacted),
+ * study and claim targets, or spec 16's block anchor. Null for a run. */
+export type ThreadAnchor =
+  | { sample: number; branch: string | null; seq: number | null; seq_to: number | null; author: string | null; revision: number | null }
+  | { study: string; claim: number | null }
+  | { doc: string; key: string; kind: string; heading: string | null; excerpt: string };
+
+/** An agent mention still open in a thread. */
+export interface ThreadLive {
+  mention_id: number;
+  handle: string;
+  display_name: string;
+  status: MentionStatus;
+}
+
+/** One row of `GET /api/threads`. The order of `items` is the server's; the client keeps it. */
+export interface ThreadSummary {
+  target_type: ThreadTargetType;
+  target_id: string;
+  url: string;
+  label: string;
+  project: string;
+  run_slug: string | null;
+  sample_id: number | null;
+  study_slug: string | null;
+  anchor: ThreadAnchor | null;
+  status: ThreadStatus;
+  resolved_at: string | null;
+  resolved_by: { login: string } | null;
+  /** Live comments. */
+  comments: number;
+  /** `body` is at most 280 characters of the raw body. */
+  first: { id: number; author: CommentAuthor; body: string; created_at: string };
+  last_at: string;
+  /** At most 5, newest first. */
+  participants: CommentAuthor[];
+  live: ThreadLive[];
+  mentions_me: boolean;
+  /** A block thread: the anchor it re-attaches to now (null for an orphan); null for every other target. */
+  block: string | null;
+}
+
+export interface ThreadPage {
+  items: ThreadSummary[];
+  total: number;
+  counts: { open: number; resolved: number };
+  /** A page scope past 500 threads: these are the 500 with the newest `last_at`. */
+  truncated: boolean;
+}
+
+export interface ThreadMark {
+  action: "resolved" | "reopened";
+  by: { login: string } | null;
+  /** The comment that reopened it ("Reopened by a reply"). */
+  comment_id: number | null;
+  at: string;
+}
+
+export interface ThreadState {
+  target_type: ThreadTargetType;
+  target_id: string;
+  status: ThreadStatus;
+  resolved_at: string | null;
+  resolved_by: { login: string } | null;
+  marks: ThreadMark[];
+}
+
+export type StepKind = "read" | "write" | "think" | "tool" | "note";
+export type StepStatus = "running" | "done" | "failed" | "stopped";
+
+/** What a read or write step was on (`type` as the comment targets, or `messages`, `search`, `highlights`, …). */
+export interface StepTarget {
+  type: string;
+  id?: string;
+  label: string;
+  url?: string | null;
+  /** `messages`: how many. */
+  count?: number;
+}
+
+/** One step of an agent's turn. `read` and `write` are recorded by cosmos; runners post the rest. */
+export interface Step {
+  key: string;
+  idx: number;
+  kind: StepKind;
+  source: "runner" | "cosmos";
+  label: string;
+  target: StepTarget | null;
+  status: StepStatus;
+  started_at: string;
+  finished_at: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+}
+
+/** Distinct targets a turn read, by type; zero counts are left out. */
+export type MentionReads = Partial<Record<"runs" | "samples" | "branches" | "messages" | "studies" | "claims" | "highlights" | "comments" | "searches", number>>;
+
+/** Spec 15's fields on a mention's state (§4.3); a server without them sends none. */
+export interface MentionState {
+  /** The newest running step, else the newest step. */
+  step?: Step | null;
+  steps?: number;
+  reads?: MentionReads;
+  /** The first step, else the delivery. */
+  started_at?: string | null;
+  finished_at?: string | null;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  attempts?: number;
+  stopped_by?: { login: string } | null;
+  /** The mention this one asks again. */
+  again_of?: number | null;
+  /** In a private ask. */
+  private?: boolean;
+  can_stop?: boolean;
+  can_again?: boolean;
+}
+
+/** On an agent's comment that answers a mention. */
+export interface CommentTurn {
+  mention_id: number;
+  started_at: string | null;
+  finished_at: string | null;
+  steps: number;
+  reads: MentionReads;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  attempts: number;
+}
+
+/** Spec 15's fields on a comment (§4.1, §4.3). */
+export interface Comment {
+  study_slug?: string | null;
+  thread_status?: ThreadStatus;
+  turn?: CommentTurn | null;
+}
+
+export interface MentionSteps {
+  mention: MentionState;
+  items: Step[];
+}
+
+/** A thread as an agent's activity shows it. */
+export interface AgentThreadLink {
+  target_type: ThreadTargetType;
+  target_id: string;
+  url: string;
+  label: string;
+}
+
+/** What an agent is doing now: `thread` and `step` are null for someone else's private ask and a hidden thread. */
+export interface AgentNow {
+  mention_id: number;
+  private: boolean;
+  thread: AgentThreadLink | null;
+  step: Step | null;
+  since: string;
+}
+
+/** Spec 15's fields on an agent (§4.3). */
+export interface ProjectAgent {
+  activity?: AgentActivity;
+  now?: AgentNow | null;
+  /** The newest answer on a thread the caller may see; never an ask. */
+  last_answer?: { comment_id: number; at: string; thread: AgentThreadLink } | null;
+  /** The runner of its newest reply ("Claude Code"). */
+  via?: string | null;
+}
+
+/** Spec 15's fields on a mention row (§4.3). Someone else's private ask has `comment.body` and `comment.author`
+ * null and `thread` `{target_type: "ask", target_id: null, url: null}`; a veiled thread has `hidden`, `comment.body`
+ * and `thread.url` null. */
+export interface MentionRow {
+  private?: boolean;
+  hidden?: boolean;
+  reads?: MentionReads;
+  steps?: number;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  stopped_by?: { login: string } | null;
+}
+
+/** What an ask is about (the nine `ask_context` values). */
+export type AskContextType = "project" | "run" | "sample" | "branch" | "message" | "range" | "study" | "claim" | "block";
+
+export interface Ask {
+  id: number;
+  project: string;
+  agent: { handle: string; display_name: string; avatar_url: string | null; runner: AgentRunner; owner: string | null; deleted?: boolean };
+  context: { type: AskContextType; id: string; url: string; label: string };
+  created_at: string;
+  updated_at: string;
+  moved: { target_type: ThreadTargetType; target_id: string; url: string; at: string } | null;
+}
+
+export interface AskSummary extends Ask {
+  /** `body` is at most 140 characters. */
+  first: { body: string; created_at: string };
+  /** A mention in it is open. */
+  open: boolean;
+}
+
+/** An ask and its comments (with `mention_states` and `turn`). */
+export interface AskConversation {
+  ask: Ask;
+  comments: Comment[];
+}
+
+export type AskQuery = { project: string; context_type?: AskContextType; context_id?: string };
+
+export interface AskCreate {
+  project: string;
+  /** The agent's handle. */
+  agent: string;
+  context_type: AskContextType;
+  context_id: string;
+  /** An in-app path, shown back to the asker only. */
+  context_url: string;
+  body: string;
+}
+
+/** `GET /api/live/{kind}/{key}`: `data` is the kind's own JSON. */
+export interface LiveRead {
+  stream: { kind: string; key: string; seq: number };
+  events: { seq: number; at: string; data: unknown }[];
+  reset: boolean;
+}
+
+/** The scopes of `GET /api/live` (one to three). */
+export type LiveScopes = { project?: string; run?: string; sample?: number | string; study?: string; ask?: number };
+
+/** `data` of the kinds spec 15 registers: `thread` and `ask` streams. */
+export type ThreadStreamEvent =
+  | { type: "comment"; id: number; action: "posted" | "edited" | "deleted" | "moved" }
+  | { type: "state"; status: ThreadStatus }
+  | { type: "mention"; id: number; status: MentionStatus };
+
+/** `data` of a `mention` stream. */
+export type MentionStreamEvent =
+  | { type: "step"; step: Step }
+  | {
+      type: "status";
+      status: MentionStatus;
+      note: string | null;
+      stopped_by: { login: string } | null;
+      finished_at: string | null;
+      input_tokens: number | null;
+      output_tokens: number | null;
+    };
+
+/** `data` of a `project` stream (a thread on a study carries no ids). */
+export type ProjectStreamEvent = { type: "agent"; handle: string } | { type: "thread"; target_type?: ThreadTargetType; target_id?: string };
+
+/** `GET /api/shared/{token}/comments`: one thread state per target in `items`. */
+export interface SharedComments {
+  items: Comment[];
+  threads: { target_type: ThreadTargetType; target_id: string; status: ThreadStatus; resolved_at: string | null }[];
+}
+
+// --- reports: shelves, report views, frames and pages (spec 16 §4.3, §4.8) --------------------------------
+
+/** `ProjectSettings.reports` (spec 16 §4.9). */
+export interface ReportSettings {
+  scripts: boolean;
+}
+
+/** Who made a report: the auditor and the harness for an audit run's files, else the uploader, a person or an
+ * agent (a page). */
+export type ReportAuthor =
+  | { kind: "auditor" }
+  | { kind: "harness" }
+  | { kind: "uploader"; login: string | null }
+  | { kind: "user"; login: string; avatar_url: string | null }
+  | { kind: "agent"; handle: string; display_name: string; owner: string | null };
+
+export type ReportKind = "writeup" | "markdown" | "image" | "html" | "page";
+
+/** One item of a shelf. Veiled (a study the caller reviews blind): kind, title, label, the links, author and
+ * times only; every other field null. */
+export interface ReportItem {
+  kind: ReportKind;
+  title: string;
+  /** The shelf label of spec 16 §2.1, exactly. */
+  label: string;
+  run: string | null;
+  path: string | null;
+  page_id: number | null;
+  /** The SPA route it opens, without `/s/{token}`. */
+  url: string;
+  file_url: string | null;
+  author: ReportAuthor;
+  size: number | null;
+  created_at: string;
+  updated_at: string | null;
+  counts: { figures: number; tables: number } | null;
+  /** Images only; never a counted rate. */
+  figure: { twin: boolean } | null;
+  image: { width: number; height: number } | null;
+  scripts: boolean | null;
+  threads: { open: number; total: number } | null;
+  veiled: boolean;
+}
+
+export interface ReportShelf {
+  items: ReportItem[];
+  total: number;
+}
+
+/** Set for a file of a study's audit run. `url`: the write-up route that replaces this one (spec 16 §2.2). */
+export interface StudyLink {
+  slug: string;
+  name: string;
+  seen: boolean;
+  blind: StudyBlind;
+  url: string | null;
+}
+
+export interface CellCount {
+  variant: string;
+  k: number;
+  n: number;
+  incomplete: number;
+  /** The 95% Wilson interval. */
+  low: number;
+  high: number;
+  url: string;
+}
+
+export interface FigureTwin {
+  path: string;
+  image_url: string;
+  a: string;
+  b: string;
+  measure: string;
+  call: { seq: number; url: string } | null;
+  drawable: boolean;
+  reason: { code: "rounds" | "adoption" | "counts" | "scorer" | "no_runs"; rounds?: number; target?: string; scorer?: string; variant?: string } | null;
+  targets: { name: string; a: CellCount; b: CellCount }[];
+  differs: { target: string; side: "a" | "b"; variant: string; image: { k: number; n: number }; logs: { k: number; n: number } }[];
+}
+
+export type ReportCheck =
+  | {
+      kind: "number";
+      status: "same" | "differs";
+      match: string;
+      logs: { k: number; n: number; incomplete: number };
+      target: string;
+      variant: string;
+      measure: string;
+      url: string;
+    }
+  | {
+      kind: "quote";
+      status: "found" | "missing";
+      match: string;
+      place: { author: string; variant: string; epoch: number; post: number; url: string } | null;
+      earlier: { author: string; post: number; url: string }[];
+    };
+
+export type BlockKind = "heading" | "paragraph" | "list" | "table" | "code" | "quote" | "rule" | "image" | "figure" | "unfurl";
+
+export interface Block {
+  /** Its anchor: the page's fragment is `#b-{id}`. */
+  id: string;
+  kind: BlockKind;
+  level: number | null;
+  /** `harness`: before writeup.json's body line, never rendered. */
+  part: "harness" | "body";
+  /** The block's Markdown, exactly as in the file. */
+  source: string;
+  lines: [number, number];
+  heading: string | null;
+  /** Code points of `source`; `ref` is a key of the document's `refs`, `check` an index in `checks`. */
+  spans: ({ start: number; end: number; kind: "ref"; ref: string } | { start: number; end: number; kind: "number"; check: number })[];
+  /** In-app link hrefs → a key of `refs`. */
+  links: Record<string, string>;
+  checks: ReportCheck[];
+  image: { path: string; url: string; file_url: string; width: number; height: number; alt: string } | null;
+  figure: FigureTwin | null;
+  unfurl: string | null;
+  threads: { open: number; total: number };
+}
+
+export type ReportRef =
+  | { kind: "call"; seq: number; label: string; url: string; cells: { variant: string; target: string; k: number; n: number; url: string }[] }
+  | { kind: "claim"; idx: number; claim_kind: string; target: string | null; text: string; outcome: "holds" | "fails" | "none"; url: string }
+  | { kind: "post"; author: string; variant: string; epoch: number; post: number; sample: number; url: string; content: string }
+  | {
+      kind: "run";
+      slug: string;
+      name: string | null;
+      status: string;
+      samples: number;
+      health: { level: string; samples: { clean: number; notice: number; dirty: number } } | null;
+      url: string;
+    }
+  | { kind: "sample"; id: number; scenario: string; condition: string; epoch: number; title: string; url: string }
+  | { kind: "message"; sample: number; branch: string; seq: number; author: string; content: string; url: string };
+
+export interface ReportDoc {
+  /** The document key (spec 16 §4.7): `study:{slug}:{path}`, `run:{slug}:{path}` or `page:{id}`. */
+  key: string;
+  source: { run: { slug: string; name: string | null }; path: string; sha256: string; size: number } | { page: number };
+  title: string | null;
+  author: ReportAuthor;
+  created_at: string;
+  updated_at: string | null;
+  final: boolean | null;
+  facts: { name: string; value: string }[] | null;
+  blocks: Block[];
+  total_blocks: number;
+  refs: Record<string, ReportRef>;
+  summary: { numbers: { checked: number; differ: number }; quotes: { checked: number; missing: number }; figures: { twins: number; differ: number } };
+  /** The study's runs still parsing (the checks wait for them). */
+  pending: number;
+  orphans: { comment_target_id: string; excerpt: string; heading: string | null; kind: BlockKind }[];
+  warnings: string[];
+  computed_at: string;
+}
+
+export type ReportView =
+  | { kind: "markdown" | "image" | "html"; study: StudyLink; veiled: true }
+  | { kind: "markdown"; study: StudyLink | null; veiled?: false; doc: ReportDoc }
+  | {
+      kind: "image";
+      study: StudyLink | null;
+      veiled?: false;
+      path: string;
+      file_url: string;
+      type: string;
+      width: number;
+      height: number;
+      size: number;
+      author: ReportAuthor;
+      created_at: string;
+      alt: string | null;
+      twin: FigureTwin | null;
+      block: Block;
+      threads: { open: number; total: number };
+    }
+  | { kind: "html"; study: StudyLink | null; veiled?: false; path: string; file_url: string; size: number; author: ReportAuthor; created_at: string; scripts: boolean };
+
+/** `GET /api/runs/{slug}/frame`: where the frame loads from, and whether it runs scripts. */
+export interface FrameUrl {
+  url: string;
+  expires_at: string;
+  scripts: boolean;
+}
+
+/** A page by a person or an agent (spec 16 §4.8). While `seen` is false its `doc` is null and `can_edit` false. */
+export interface PageDoc {
+  id: number;
+  project: string;
+  title: string;
+  target: { kind: "study" | "run"; slug: string; name: string | null };
+  author: ReportAuthor;
+  edited_by: { login: string } | null;
+  via: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  can_edit: boolean;
+  can_delete: boolean;
+  seen: boolean;
+  blind: StudyBlind;
+  doc: ReportDoc | null;
+}
+
+/** `POST /api/pages`: exactly one of `study` and `run`. */
+export type PageCreate = ({ study: string; run?: never } | { run: string; study?: never }) & { title: string; body: string };
+
+/** The 410 body of a deleted page. */
+export interface PageGone {
+  detail: string;
+  target: PageDoc["target"];
+}
+
+/** The report reads as a member (`token` null) or through a share link (`/api/shared/{token}/...`, read-only). */
+export interface ReportReader {
+  runReports: (slug: string, limit?: number) => Promise<ReportShelf>;
+  studyReports: (slug: string, limit?: number) => Promise<ReportShelf>;
+  runReport: (slug: string, path: string) => Promise<ReportView>;
+  studyWriteup: (slug: string) => Promise<ReportDoc>;
+  frameUrl: (slug: string, path: string) => Promise<FrameUrl>;
+  page: (id: number | string) => Promise<PageDoc>;
+}
+
+import { isFilePath, isSlug } from "./lib/reports";
+
+export function reportReader(token: string | null): ReportReader {
+  const base = token ? `/api/shared/${enc(token)}` : "/api";
+  const filePath = (path: string) => path.split("/").map(enc).join("/");
+  // a slug, path or id from the address that names no run, study, file or page is never sent: a `..` segment
+  // would resolve to another API path, whose answer the view would show as the report
+  const none = <T>(what: string) => Promise.reject<T>(new ApiError(404, `${what} not found`));
+  return {
+    runReports: (slug, limit) => (isSlug(slug) ? get<ReportShelf>(`${base}/runs/${enc(slug)}/reports`, { limit }) : none("run")),
+    studyReports: (slug, limit) => (isSlug(slug) ? get<ReportShelf>(`${base}/studies/${enc(slug)}/reports`, { limit }) : none("study")),
+    runReport: (slug, path) => (isSlug(slug) && isFilePath(path) ? get<ReportView>(`${base}/runs/${enc(slug)}/reports/${filePath(path)}`) : none("report")),
+    studyWriteup: (slug) => (isSlug(slug) ? get<ReportDoc>(`${base}/studies/${enc(slug)}/writeup`) : none("study")),
+    frameUrl: (slug, path) => (isSlug(slug) && isFilePath(path) ? get<FrameUrl>(`${base}/runs/${enc(slug)}/frame`, { path }) : none("report")),
+    page: (id) => (/^\d+$/.test(String(id)) ? get<PageDoc>(`${base}/pages/${enc(String(id))}`) : none("page")),
+  };
 }

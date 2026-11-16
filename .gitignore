@@ -11,3 +11,5 @@ web/dist/
 .ruff_cache/
 /data/
 /dist/
+# Screenshots the browser checks write when run alone against the mock build
+/*-mock/

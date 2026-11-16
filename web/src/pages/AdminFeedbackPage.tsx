@@ -287,8 +287,8 @@ function InboxList({ inbox, selected, search, filters, set }: { inbox: FeedbackI
         </ul>
       ) : filtered ? (
         <EmptyState
-          icon="filter"
-          title="No report matches these filters."
+          drawing="nomatch"
+          title="No reports match"
           action={
             <Button size="sm" onClick={() => set({ status: undefined, kind: undefined, project: undefined, offset: undefined })}>
               Clear filters
@@ -296,8 +296,8 @@ function InboxList({ inbox, selected, search, filters, set }: { inbox: FeedbackI
           }
         />
       ) : (
-        <EmptyState icon="comment" title="No feedback yet.">
-          Reports sent with Send feedback, in the Help menu, land here.
+        <EmptyState drawing="first" title="No feedback yet">
+          Reports sent with Send feedback, in the account menu, land here.
         </EmptyState>
       )}
       <Pager offset={Number(filters.offset ?? 0)} limit={LIMIT} total={inbox.total} onChange={(offset) => set({ offset: offset ? String(offset) : undefined })} />
@@ -335,7 +335,7 @@ export function AdminFeedbackPage() {
   ];
   return (
     <>
-      <PageHeader crumbs={[ADMIN_CRUMB, { label: "Feedback" }]} title="Feedback" meta={inbox.data ? [plural(inbox.data.total, "report")] : undefined} />
+      <PageHeader crumbs={[ADMIN_CRUMB, { label: "Feedback" }]} title="Feedback" meta={inbox.data ? [plural(inbox.data.total, "report")] : undefined} metaLoading={!inbox.data && !inbox.error} />
       {phone && !selected ? (
         <FilterBar
           label="Filter reports"

@@ -1,228 +1,41 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, ApiError, type Factor, type Finding, type GridSettings, type HealthLevel, type RunDetail, type RunLayout, type RunSummary, type SampleSummary } from "../api";
-import { Counts, RunStatusBadge } from "../components/Badges";
+import { api, ApiError, type HealthLevel, type RunDetail, type RunSummary, type SampleSummary } from "../api";
 import { useCloseThen } from "../components/closing";
-import { Comments } from "../components/Comments";
-import { HealthBadge, HealthIcon } from "../components/Health";
 import { ReproduceDialog } from "../components/Reproduce";
 import { ScopedLink } from "../components/ScopedLink";
-import { ShareButton } from "../components/ShareButton";
-import { useProjectTags } from "../components/Highlights";
-import { TargetTags, useTags } from "../components/Tags";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
-import { Async, Empty, ErrorBox } from "../components/States";
-import { Badge, Button, Callout, Dialog, DisclosureIcon, FilterChip, Icon, IconToggle, Menu, OverflowMenu, PageHeader, Popover, Segmented, Select, Tabs, tabId, useToast, type Crumb, type MenuEntry, type TabItem } from "../components/ui";
+import { LevelStar } from "../components/Stars";
+import { Async, ErrorBox } from "../components/States";
+import { ThreadList } from "../components/threads/ThreadList";
+import { AddTagDialog, TargetTags, useTags } from "../components/Tags";
+import { Veil } from "../components/Veil";
+import { useProjectTags } from "../components/Highlights";
+import { Badge, Button, COLUMNS_QUERY, cx, Dialog, EmptyState, FilterChip, IconToggle, Tabs, tabId, useArrival, useMediaQuery, usePhone, useToast, type Crumb, type MenuEntry, type TabItem } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare } from "../hooks";
-import { adapterBadges, axisOptions, chipNames, gridAxes, limitLabel, type AxisKey, type GridChoice } from "../lib/adapters";
+import { axisOptions, gridAxes, type AxisKey, type GridChoice } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
-import { formatBytes, formatDate, plural, pretty, timeAgo, truncate } from "../lib/format";
-import { ciLabel } from "../lib/github";
-import { gridColours, opsTone, pickGridColour, pickScoreMeasure, sampleGrid, scoreMark, scoreTargets, valueMark, type GridColour } from "../lib/grid";
-import { flagInfo, LEVELS, queueHref, worstLevel } from "../lib/health";
+import { formatBytes, plural, pretty } from "../lib/format";
+import { gridColours, pickGridColour, pickScoreMeasure, readLastSample, scoreTargets, type GridColour } from "../lib/grid";
+import { LEVELS } from "../lib/health";
 import { compareHref } from "../lib/links";
-import { canPin, projectName, projectPath } from "../lib/projects";
-import { provenance } from "../lib/provenance";
-import { carriesLabel } from "../lib/tags";
+import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
+import { canPin, projectName, projectPath, runsPath } from "../lib/projects";
+import { reportHref } from "../lib/reports";
+import { readIds } from "../lib/results";
+import { findingsState } from "../lib/runAside";
+import { scrollRestoring } from "../lib/scrollMemory";
+import { openPanel, pageRegistered, usePanel } from "../lib/sidePanel";
 import { breakable } from "../lib/wrap";
 import { AuditTable } from "./InterventionsPage";
 import { ItemNotFound } from "./NotFound";
-import { HealthPanel } from "./run/HealthPanel";
+import { baseRef, useBaseline } from "./run/BaselineLine";
+import { GridLegend, GridView } from "./run/GridView";
 import { ResultsTab } from "./run/ResultsTab";
-import { readIds } from "../lib/results";
-
-/** The parser's message without its "parse failed:" lead-in, which the callout's title already says. */
-function parseError(error: string | null | undefined): string {
-  return (error ?? "").replace(/^\s*parse failed:\s*/i, "") || "No details recorded.";
-}
-
-/** The grid chips, worst first. */
-const CHIP_LEVELS: readonly HealthLevel[] = ["dirty", "notice", "clean"];
-
-/** One sample in a grid cell. ma-auto-evals cells hold epochs (with branches and ops); any other run's
- * cells hold a task's samples, named by their id. On a project's own grid a chip also names the scenario
- * or condition the axes do not show. Coloured by health, a chip that is not clean carries its level's glyph
- * and edge (an error or a limit has its edge without health too); by score, a bare check or cross and a bar
- * under the chip (or the graded value), so a fail never looks like a dirty sample; by ops, the edge of its
- * rejected or applied ops. */
-function SampleChip({ s, generic, epochs, names, pick, queue, colour, scored: byValue, tag }: { s: SampleSummary; generic: boolean; epochs: boolean; names: string[]; pick?: Pick; queue: HealthLevel | null; colour: GridColour | null; scored?: AgentScore | null; tag: string | null }) {
-  const level = s.health?.level;
-  const flags = Object.keys(s.health?.flags ?? {}).map((name) => flagInfo(name).label);
-  const health = level ? `\nhealth: ${level}${flags.length ? ` (${flags.join(", ")})` : ""}` : "";
-  const value = byValue ? byValue.values.get(s.id)?.[byValue.target] : undefined;
-  const scored = byValue
-    ? value === undefined
-      ? ""
-      : `\n${byValue.measure} of ${byValue.target} = ${value === null ? "incomplete" : String(value)}`
-    : s.score
-      ? `\nscore: ${s.score.name} = ${String(s.score.value)}${s.score.passed === null ? "" : s.score.passed ? " (pass)" : " (fail)"}`
-      : "";
-  const own = s.tags ?? [];
-  // filtering by a tag, the chip names it and says where the sample carries it; otherwise its own first tag
-  const shownTag = tag ?? own[0] ?? null;
-  const inside = tag !== null && carriesLabel(own, tag) === "inside";
-  const tagged = own.length ? `\ntags: ${own.join(", ")}` : "";
-  const carried = tag ? `\n${tag}: ${inside ? "on a branch or message inside" : "on the sample"}` : "";
-  const title = `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}${s.error ? `: ${s.error}` : ""}${s.limit_hit ? ` (stopped: ${limitLabel(s.limit_hit)})` : ""}${health}${scored}${tagged}${carried}`;
-  const byHealth = colour === "health" && level && level !== "clean";
-  const mark = colour === "score" ? (byValue ? valueMark(value) : scoreMark(s.score)) : null;
-  const ops = colour === "ops" ? opsTone(s.interventions) : null;
-  // an error's or a limit's edge is health's: coloured by score or ops, the edge means that instead
-  const edges = colour === "health" || colour === null;
-  const classes = `sample-chip num${s.error && edges ? " sample-error" : ""}${s.limit_hit && edges ? " sample-limit" : ""}${byHealth ? ` chip-${level}` : ""}${mark ? ` chip-score-${mark.kind}` : ""}${ops ? ` chip-ops-${ops}` : ""}`;
-  const sep = (
-    <span className="chip-sep" aria-hidden="true">
-      ·
-    </span>
-  );
-  const body = (
-    <>
-      {byHealth ? (
-        <span className="chip-health">
-          <HealthIcon level={level} />
-          <span className="sr-only">{level}</span>
-        </span>
-      ) : null}
-      {mark ? (
-        mark.kind === "value" ? (
-          <span className="chip-score-value" title={byValue ? `${byValue.measure} of ${byValue.target}: ${value === null ? "incomplete" : String(value)}` : `${s.score!.name}: ${String(s.score!.value)}`}>
-            {mark.text}
-          </span>
-        ) : (
-          <span className="chip-score">
-            <Icon name={mark.kind === "pass" ? "check" : "x"} size={14} />
-            <span className="sr-only">{mark.text}</span>
-          </span>
-        )
-      ) : null}
-      {names.length ? <span className="mono chip-names">{truncate(names.join(" · "), 28)}</span> : null}
-      {generic ? (
-        <>
-          <span className="mono">{truncate(s.sample_id, 18)}</span>
-          {epochs ? <span className="chip-epoch mono">e{s.epoch}</span> : null}
-        </>
-      ) : (
-        <span className="mono">e{s.epoch}</span>
-      )}
-      {s.branches > 1 ? (
-        <>
-          {sep}
-          <span className="chip-branches" title={`${s.branches} branches`}>
-            {s.branches} br
-          </span>
-        </>
-      ) : null}
-      {s.error ? (
-        <>
-          {sep}
-          <span className="chip-err">error</span>
-        </>
-      ) : s.limit_hit ? (
-        <>
-          {sep}
-          <span className="chip-limit">{s.limit_hit.type} limit</span>
-        </>
-      ) : (generic && colour !== "ops") || (!s.interventions.applied && !s.interventions.rejected) ? null : (
-        <>
-          {sep}
-          <Counts {...s.interventions} />
-        </>
-      )}
-      {shownTag ? (
-        <>
-          {sep}
-          <span className="chip-tag">
-            #{truncate(shownTag, 16)}
-            {inside ? <span className="chip-tag-where"> inside</span> : !tag && own.length > 1 ? ` +${own.length - 1}` : null}
-          </span>
-        </>
-      ) : null}
-    </>
-  );
-  if (pick) {
-    // Picking two samples to compare: the chip is a checkbox.
-    const checked = pick.selected.includes(s.id);
-    return (
-      <label className={`${classes} chip-pick${checked ? " chip-picked" : ""}`} title={title}>
-        <input type="checkbox" checked={checked} disabled={!checked && pick.selected.length >= 2} onChange={() => pick.toggle(s.id)} aria-label={`Compare ${sampleTitle(s)}${generic ? ` (${s.sample_id})` : ""}`} />
-        {body}
-      </label>
-    );
-  }
-  // with a health level picked (or one cell shown, for a chip that is not clean), the sample opens in its
-  // level's queue: the sample page steps through the run's samples at that level
-  const to = queue && level === queue ? queueHref(s.id, queue) : `/samples/${s.id}`;
-  return (
-    <ScopedLink to={to} className={classes} title={title}>
-      {body}
-    </ScopedLink>
-  );
-}
-
-/** Colour by score with a per-agent measure: each sample's value of `measure` for `target` (by sample id). */
-interface AgentScore {
-  measure: string;
-  target: string;
-  values: Map<number, NonNullable<SampleSummary["agent_values"]>>;
-}
-
-/** Two samples picked on the grid to compare. */
-interface Pick {
-  selected: number[];
-  toggle: (id: number) => void;
-}
-
-function SampleGrid({ samples, layout, grid, choice, level, narrowed, pick, colour, scored, tag }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null; choice: GridChoice; level: HealthLevel | null; narrowed: boolean; pick?: Pick; colour: GridColour | null; scored: AgentScore | null; tag: string | null }) {
-  if (!samples.length) return <Empty title="This run has no samples." />;
-  const { axes, rows, cols, cell } = sampleGrid(samples, layout, grid, choice);
-  const generic = layout === "inspect" || layout === "single";
-  const epochs = samples.some((s) => s.epoch > 1);
-  const health = samples.some((s) => s.health);
-  return (
-    <div className="table-wrap grid-wrap">
-      <table className="table grid-table">
-        <thead>
-          <tr>
-            <th scope="col" className="grid-corner">
-              {axes.rows.label} <span className="muted">×</span> {axes.cols.label}
-            </th>
-            {cols.map((c) => (
-              <th scope="col" key={c}>
-                {breakable(c)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row}>
-              <th scope="row" className="mono">
-                {breakable(row)}
-              </th>
-              {cols.map((col) => {
-                const all = cell(row, col);
-                const shown = level ? all.filter((s) => s.health?.level === level) : all;
-                // a cell with a dirty sample gets a rail, whatever the filter shows; notice is on its chips
-                const worst = health && colour === "health" && all.length ? worstLevel(all.map((s) => s.health?.level)) : null;
-                return (
-                  <td key={col} className={worst === "dirty" ? "cell-dirty" : undefined}>
-                    <div className="sample-chips">
-                      {worst === "dirty" ? <span className="sr-only">This cell has a dirty sample.</span> : null}
-                      {shown.map((s) => (
-                        <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes, choice.factors) : []} pick={pick} queue={level ?? (narrowed && s.health && s.health.level !== "clean" ? s.health.level : null)} colour={colour} scored={scored} tag={tag} />
-                      ))}
-                      {!shown.length ? <span className="muted">–</span> : null}
-                    </div>
-                  </td>
-                );
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
+import { RunAside, revealDisclosure } from "./run/RunAside";
+import { RunBand, RunBandSkeleton } from "./run/RunBand";
+import { asideFindings, FactorNote, runDetails } from "./run/RunDetails";
+import { GridReadout, GridSkeleton, StarGrid, useGridReadout } from "./run/StarGrid";
 
 /** Every sample's values of one measure (`?values=`), all pages. */
 async function measureValues(reader: ReturnType<typeof useReader>, slug: string, measure: string): Promise<SampleSummary[]> {
@@ -234,23 +47,8 @@ async function measureValues(reader: ReturnType<typeof useReader>, slug: string,
   }
 }
 
-/** Which factors the run's variants vary and where each came from (`RunDetail.factors`): the grid's axes say
- * what they found, never a guess left unsaid. */
-function FactorNote({ factors }: { factors: Factor[] }) {
-  const fallback = factors.length === 1 && factors[0]!.key === "variant";
-  return (
-    <p className="small muted grid-factors">
-      {fallback ? "No factors found: " : `${factors.length === 1 ? "Factor" : "Factors"} found: `}
-      {factors.map((f, i) => (
-        <span key={f.key}>
-          {i ? " · " : null}
-          <strong className="mono">{f.label}</strong> ({f.values.map((v) => v.label).join(", ")}) from {f.source}
-        </span>
-      ))}
-    </p>
-  );
-}
-
+/** The run's files. A report, image or Markdown file opens in its report view (spec 16); a file of a study's
+ * audit run that is veiled for this viewer (spec 17) is listed by name with no link to its content. */
 function Files({ run }: { run: RunDetail }) {
   const reader = useReader();
   const share = useShare();
@@ -268,21 +66,34 @@ function Files({ run }: { run: RunDetail }) {
           </tr>
         </thead>
         <tbody>
-          {run.files.map((f) => (
-            <tr key={f.path}>
-              <td className="file-path">
-                <a href={reader.fileUrl(run.slug, f.path)} target={f.kind === "report" ? "_blank" : undefined} rel="noopener noreferrer" className="mono small" title={f.path}>
-                  {breakable(f.path)}
-                </a>
-              </td>
-              <td>
-                <Badge variant="outline" size="sm">
-                  {f.kind}
-                </Badge>
-              </td>
-              <td className="num small">{formatBytes(f.size)}</td>
-            </tr>
-          ))}
+          {run.files.map((f) => {
+            const view = f.veiled ? null : reportHref(run.slug, f);
+            return (
+              <tr key={f.path}>
+                <td className="file-path">
+                  {f.veiled ? (
+                    <span className="mono small" title={f.path}>
+                      {breakable(f.path)}
+                    </span>
+                  ) : view ? (
+                    <ScopedLink to={view} className="mono small" title={f.path}>
+                      {breakable(f.path)}
+                    </ScopedLink>
+                  ) : (
+                    <a href={reader.fileUrl(run.slug, f.path)} rel="noopener noreferrer" className="mono small" title={f.path}>
+                      {breakable(f.path)}
+                    </a>
+                  )}
+                </td>
+                <td>
+                  <Badge variant="outline" size="sm">
+                    {f.kind}
+                  </Badge>
+                </td>
+                <td className="num small">{formatBytes(f.size)}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -312,58 +123,11 @@ function RunInterventions({ run }: { run: RunDetail }) {
   );
 }
 
-function Warnings({ warnings }: { warnings: string[] }) {
-  const ref = useRef<HTMLDetailsElement>(null);
-  // a link to #run-warnings (from a sample's health flags) opens them once the run has loaded
-  useEffect(() => {
-    if (window.location.hash !== "#run-warnings" || !ref.current) return;
-    ref.current.open = true;
-    ref.current.scrollIntoView({ block: "center" });
-  }, []);
-  if (!warnings.length) return null;
-  return (
-    <details ref={ref} className="notice notice-warn run-warnings" role="status" id="run-warnings">
-      <summary>
-        <DisclosureIcon />
-        <strong>{plural(warnings.length, "parse warning")}</strong>: some events were skipped or could not be attributed, so branch and authorship display may be incomplete.
-      </summary>
-      <ul className="small">
-        {warnings.map((w, i) => (
-          <li key={i} className="mono">
-            {w}
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-}
-
-function Findings({ findings }: { findings: Finding[] }) {
-  if (!findings.length) return null;
-  return (
-    <section className="panel" aria-labelledby="findings-heading">
-      <h2 id="findings-heading" className="panel-title">
-        Findings
-      </h2>
-      <ul className="findings">
-        {findings.map((f, i) => (
-          <li key={i}>
-            {f.title ? <strong>{f.title}</strong> : null}
-            {f.body ? <p className="small">{f.body}</p> : null}
-            {!f.title && !f.body ? <pre className="code small">{pretty(f)}</pre> : null}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/** Pin or unpin the run (uploaders): an icon toggle in the header. */
-function PinToggle({ run, onChange }: { run: RunDetail; onChange: () => void }) {
+/** Pin or unpin the run (uploaders): the header's icon toggle and the palette's action share it. */
+function usePin(run: RunDetail, onChange: () => void): { can: boolean; busy: boolean; toggle: (next: boolean) => Promise<void> } {
   const me = useMe();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  if (!canPin(me, run.project)) return null;
   const toggle = async (next: boolean) => {
     setBusy(true);
     try {
@@ -376,35 +140,7 @@ function PinToggle({ run, onChange }: { run: RunDetail; onChange: () => void }) 
       setBusy(false);
     }
   };
-  return <IconToggle icon="pin" label="Pin" pressedLabel="Pinned" pressed={run.pinned} onToggle={toggle} showLabel={false} disabled={busy} className="run-pin-toggle" />;
-}
-
-/** The GitHub Actions run that uploaded `run`, linked to it on GitHub (plain text on a share link's page,
- * which links nothing outside what was shared). */
-function CiSourceLink({ run }: { run: RunDetail }) {
-  const share = useShare();
-  const label = ciLabel(run.source);
-  const url = run.source?.via === "ci" && !share ? run.source.url : null;
-  return url ? (
-    <a href={url} target="_blank" rel="noopener noreferrer">
-      {label}
-    </a>
-  ) : (
-    <>{label}</>
-  );
-}
-
-/** "Compare…": with the baseline run (Compare runs), or two samples of this one (the grid's tick boxes). */
-function CompareMenu({ href, canPick, onPick }: { href: string; canPick: boolean; onPick: () => void }) {
-  const items: MenuEntry[] = [
-    { label: "With the baseline run", icon: "columns", to: href },
-    ...(canPick ? [{ label: "Two samples of this run…", icon: "swap" as const, onSelect: onPick }] : []),
-  ];
-  return (
-    <Popover label="Compare…" className="run-compare-menu" panelClassName="overflow-menu-panel run-compare-panel" menu title="Compare this run with its baseline, or two of its samples">
-      {(close) => <Menu items={items} onClose={close} label="Compare" />}
-    </Popover>
-  );
+  return { can: canPin(me, run.project), busy, toggle };
 }
 
 /** The bar that replaces the grid's toolbar while two samples are picked to compare. */
@@ -413,7 +149,7 @@ function PickBar({ selected, onCancel }: { selected: SampleSummary[]; onCancel: 
   const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     // the grid's first tick box takes focus (else Cancel)
-    (document.querySelector<HTMLInputElement>(".grid-table .chip-pick input:not(:disabled)") ?? cancelRef.current)?.focus();
+    (document.querySelector<HTMLInputElement>(".grid-wrap .star-pick input:not(:disabled)") ?? cancelRef.current)?.focus();
   }, []);
   const [a, b] = selected;
   return (
@@ -437,60 +173,6 @@ function PickBar({ selected, onCancel }: { selected: SampleSummary[]; onCancel: 
   );
 }
 
-/** The grid's health chips: every sample, or one level (worst first), with counts. */
-function HealthChips({ value, counts, onChange }: { value: HealthLevel | null; counts: Record<HealthLevel, number>; onChange: (level: HealthLevel | null) => void }) {
-  const total = LEVELS.reduce((n, l) => n + counts[l], 0);
-  return (
-    <div className="health-chips chip-list" role="group" aria-label="Show samples">
-      <FilterChip active={value === null} count={total} onClick={() => onChange(null)}>
-        All
-      </FilterChip>
-      {CHIP_LEVELS.map((level) => (
-        <FilterChip key={level} active={value === level} count={counts[level]} className={`health-chip health-chip-${level}`} onClick={() => onChange(value === level ? null : level)}>
-          <HealthIcon level={level} />
-          {level}
-        </FilterChip>
-      ))}
-    </div>
-  );
-}
-
-/** The run's own tags under its header, with "Tag" to add one. */
-function RunTags({ run }: { run: RunDetail }) {
-  const tags = useTags({ target_type: "run", target_id: run.slug });
-  const vocabulary = useProjectTags(run.project);
-  return (
-    <div className="run-tags">
-      <TargetTags project={run.project} targetType="run" targetId={run.slug} tags={tags.data ?? []} vocabulary={vocabulary.data} label="this run" />
-    </div>
-  );
-}
-
-/** The grid's tag filter: the project's tags (its vocabulary, then the others in use); the chip shows the one picked. */
-function TagFilter({ project, value, count, onChange }: { project: string; value: string | null; count?: number; onChange: (tag: string | null) => void }) {
-  const vocabulary = useProjectTags(project);
-  const used = (vocabulary.data ?? []).filter((t) => t.tagged || t.defined);
-  if (value) {
-    return (
-      <FilterChip active onRemove={() => onChange(null)} removeLabel={`Stop filtering by the tag ${value}`} count={count} className="grid-tag-chip" title="Samples that carry this tag, or hold a branch or message that does">
-        <span className="mono">tag:{value}</span>
-      </FilterChip>
-    );
-  }
-  if (!used.length) return null;
-  return (
-    <Select aria-label="Filter samples by tag" value="" onChange={(e) => onChange(e.target.value || null)} className="grid-tag-select">
-      <option value="">Any tag</option>
-      {used.map((t) => (
-        <option key={t.tag} value={t.tag}>
-          {t.tag}
-          {t.tagged ? ` (${t.tagged})` : ""}
-        </option>
-      ))}
-    </Select>
-  );
-}
-
 /** The manifest the upload carried, as JSON (from the header's "⋯"). It closes before it unmounts, so focus goes
  * back to the "⋯" button. */
 function ManifestDialog({ manifest, onClose }: { manifest: Record<string, unknown>; onClose: () => void }) {
@@ -504,76 +186,138 @@ function ManifestDialog({ manifest, onClose }: { manifest: Record<string, unknow
   );
 }
 
-type RunTab = "samples" | "results" | "interventions" | "files";
-
-/** The meta line under the run's title: commit, branch, who uploaded it and how, when, its size and frameworks. */
-function runMeta(run: RunDetail, runs: (query?: string) => string): ReactNode[] {
-  const facts = new Map(provenance(run.manifest));
-  const tree = facts.get("Working tree");
-  const frameworks = adapterBadges(run.adapters)
-    .filter((b) => b.name !== "agents")
-    .map((b) => b.label);
-  return [
-    run.sha ? (
-      <ScopedLink key="sha" className="mono" to={runs(`?pr=${run.pr ?? ""}&sha=${run.sha}`)} title={`The runs of commit ${run.sha}`}>
-        {run.short_sha ?? run.sha.slice(0, 7)}
-      </ScopedLink>
-    ) : null,
-    run.branch ? (
-      <span key="branch" className="run-meta-branch" title="Branch">
-        {run.branch}
-      </span>
-    ) : null,
-    ciLabel(run.source) ? <CiSourceLink key="via" run={run} /> : run.uploader ? <span key="uploader">{run.uploader}</span> : null,
-    <span key="when" title={formatDate(run.created_at)}>
-      {timeAgo(run.created_at)}
-    </span>,
-    <span key="size" className="num">
-      {formatBytes(run.bytes)}
-    </span>,
-    frameworks.length ? <span key="fw">{frameworks.join(" + ")}</span> : null,
-    tree && tree !== "clean" ? (
-      <strong key="tree" className="warn-text" title="The working tree had uncommitted changes when the run was uploaded">
-        uncommitted changes
-      </strong>
-    ) : null,
-  ];
+/** The run in spec 14's side panel (members' pages): the run as the Ask context and the thread target, and its
+ * Details sections. */
+function RunPanel({ run, details }: { run: RunDetail; details: ReturnType<typeof runDetails> }) {
+  usePanel({
+    kind: "run",
+    scope: { run: run.slug },
+    context: { type: "run", id: run.slug, url: `/runs/${encodeURIComponent(run.slug)}`, label: run.name || run.slug },
+    targets: [{ target_type: "run", target_id: run.slug, label: "this run" }],
+    details,
+  });
+  return null;
 }
 
+/** A share link's comments (spec 15's read-only list), under the tab panel at the reading width. */
+function SharedComments({ run }: { run: RunDetail }) {
+  return (
+    <div className="run-comments">
+      <ThreadList readOnly scope={{ run: run.slug }} />
+    </div>
+  );
+}
+
+/** The run's tags in Details › Run: removable chips, or `None`. */
+function DetailsTags({ run, tags }: { run: RunDetail; tags: Parameters<typeof TargetTags>[0]["tags"] | undefined }) {
+  const vocabulary = useProjectTags(run.project);
+  if (!tags?.length) return <span className="muted">None</span>;
+  return <TargetTags project={run.project} targetType="run" targetId={run.slug} tags={tags} vocabulary={vocabulary.data} label="this run" add={false} />;
+}
+
+/** Runs `open` once the shell's panel has decided how this page starts (open or closed, on which tab): it decides
+ * when the page's registration and its project are both known, after this page's effects, and would undo an
+ * openPanel made before it. Returns a cancel, for a page that unmounts first. */
+function afterPanelDecides(open: () => void): () => void {
+  let frames = 0;
+  let frame = 0;
+  const wait = () => {
+    if (pageRegistered()) open();
+    else if (frames++ < 300) frame = window.requestAnimationFrame(wait);
+  };
+  frame = window.requestAnimationFrame(wait);
+  return () => window.cancelAnimationFrame(frame);
+}
+
+/** After the run has loaded, once: `#health` scrolls to Needs a look, `#run-warnings` and a finding past the
+ * aside's two open their Details section (in the side panel, or in place on a share link). */
+function useRunHash(run: RunDetail, findings: "open" | "wait" | "veiled") {
+  const share = useShare();
+  const done = useRef(false);
+  const cancel = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancel.current?.(), []);
+  useEffect(() => {
+    if (done.current || findings === "wait") return;
+    done.current = true;
+    const hash = decodeURIComponent(window.location.hash.slice(1));
+    if (hash === "health") {
+      if (!scrollRestoring()) document.getElementById("health")?.scrollIntoView({ block: "start" });
+      return;
+    }
+    if (hash === "run-warnings") {
+      if (share) revealDisclosure("run-warnings");
+      else cancel.current = afterPanelDecides(() => openPanel("details", "run-warnings"));
+      return;
+    }
+    const finding = /^finding-(\d+)$/.exec(hash);
+    if (!finding) return;
+    if (findings === "veiled" || asideFindings(run.findings ?? []).includes(Number(finding[1]))) {
+      if (!scrollRestoring()) (document.getElementById(hash) ?? document.querySelector(".run-findings"))?.scrollIntoView({ block: "start" });
+      return;
+    }
+    if (share) {
+      revealDisclosure("run-findings", hash);
+      return;
+    }
+    // the panel draws its sections on the next frames: scroll to the finding once it is there
+    let tries = 0;
+    const seek = () => {
+      const el = document.getElementById(hash);
+      if (el) el.scrollIntoView({ block: "start" });
+      else if (tries++ < 30) window.requestAnimationFrame(seek);
+    };
+    cancel.current = afterPanelDecides(() => {
+      openPanel("details", "run-findings");
+      if (!scrollRestoring()) window.requestAnimationFrame(seek);
+    });
+  }, [findings, run.findings, share]);
+}
+
+type RunTab = "samples" | "results" | "interventions" | "files";
+
 function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
-  const me = useMe();
   const share = useShare();
   const reader = useReader();
   const navigate = useNavigate();
+  const wide = useMediaQuery(COLUMNS_QUERY);
+  const phone = usePhone();
   useEnterProject(run.project);
   useShortcuts(runShortcuts(navigate, run.project, run.slug));
+  const extra = usePageOverflowActions();
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
-  const [reproducing, setReproducing] = useState(false);
-  const [manifest, setManifest] = useState(false);
+  const [opened, setOpened] = useState<"reproduce" | "manifest" | "tag" | null>(null);
   const pick = picking ? { selected: picked, toggle: (id: number) => setPicked((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id].slice(-2))) } : undefined;
   // The project's grid (settings.grid), else the run layout's; a project that cannot be read keeps the default.
   // A share link carries its project's grid.
   const project = useAsync(() => (share ? Promise.resolve(null) : api.project(run.project)), [run.project, share]);
   const grid = share ? share.info.project.grid : (project.data?.settings.grid ?? null);
-  const runs = (query = "") => projectPath(run.project, query);
   const pending = run.status !== "ready" && run.status !== "failed";
   const stalled = pending && Boolean(run.stalled);
   const ready = run.status === "ready";
-  // Only the uploader's own re-run resumes the upload; anyone else's starts a second run.
-  const resumer = me && run.uploader === me.login ? "You can" : run.uploader ? `${run.uploader} can` : "Its uploader can";
   useEffect(() => {
     if (!pending) return;
     // A stalled upload is checked rarely: it only moves again if someone re-runs the upload.
     const t = setInterval(reload, stalled ? 60_000 : 3000);
     return () => clearInterval(t);
   }, [pending, stalled, reload]);
-  // a link to #health (a CI check's details) lands on the panel once the run has loaded
-  useEffect(() => {
-    if (window.location.hash !== "#health") return;
-    document.getElementById("health")?.scrollIntoView({ block: "start" });
-  }, []);
-  const report = run.files.find((f) => f.kind === "report");
+
+  // what loads after the run, each on its own, members only: the baseline, the run's tags and (a study's audit
+  // run) the studies list whose `seen` and `blind` the study door and the findings' veil ask
+  const baseline = useBaseline(run.slug, !share && ready);
+  const tags = useTags(share ? null : { target_type: "run", target_id: run.slug });
+  const audit = !share && run.study?.role === "audit";
+  const studies = useAsync(() => (audit ? api.studies(run.project).then((r) => r.items) : Promise.resolve(null)), [run.project, audit]);
+  const findings = findingsState(run, audit ? (studies.data ?? undefined) : null, Boolean(share));
+  const reloadStudies = studies.reload;
+  // the veil lifts at once: the run (its findings and the files' `veiled`) and `seen` come back together
+  const shown = () => {
+    reload();
+    reloadStudies();
+  };
+  const veil = run.study ? <Veil study={run.study.slug} label="Shows the auditor's conclusions" button="Show the findings" blindLink onShown={shown} /> : null;
+  useRunHash(run, findings);
+
   const [params, setParams] = useSearchParams();
   const wanted = params.get("health");
   const level = LEVELS.includes(wanted as HealthLevel) ? (wanted as HealthLevel) : null;
@@ -587,7 +331,18 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
       },
       { replace: true },
     );
-  const setLevel = (next: HealthLevel | null) => setParam("health", next);
+  // the counted header's levels: the grid's health filter, on the Samples tab, keeping any cell or tag narrowing
+  const setLevel = (next: HealthLevel | null) =>
+    setParams(
+      (prev) => {
+        const out = new URLSearchParams(prev);
+        if (next) out.set("health", next);
+        else out.delete("health");
+        out.delete("tab");
+        return out;
+      },
+      { replace: true },
+    );
   // the grid's axes: picked here (`?grid_rows=&grid_cols=`, a run with factors), else the project's or the run's
   const factors = run.factors ?? [];
   const choice: GridChoice = { factors, wanted: { rows: params.get("grid_rows"), cols: params.get("grid_cols") } };
@@ -650,8 +405,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
       },
       { replace: true },
     );
-  const levelCounts = Object.fromEntries(LEVELS.map((l) => [l, samples.filter((s) => s.health?.level === l).length])) as Record<HealthLevel, number>;
-  // what the chips are coloured by (`?colour=`, health by default)
+  // what the stars are coloured by (`?colour=`, health by default)
   const measures = run.measures ?? [];
   const colours = gridColours(run.samples, Boolean(run.health), audited, measures);
   const colour = pickGridColour(params.get("colour"), colours);
@@ -663,8 +417,17 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const targets = values.data ? scoreTargets(values.data) : [];
   const target = targets.find((t) => t === params.get("target")) ?? targets[0] ?? null;
   const scored = measure && target && values.data ? { measure, target, values: new Map(values.data.map((s) => [s.id, s.agent_values ?? {}])) } : null;
-  const runCompareHref = `/runs/${encodeURIComponent(run.slug)}/compare`;
-  const crumbs = runCrumbs(run, share ? share.info.project.name : projectName(me, run.project), { links: !share, here: true });
+  // the constellation: its selected star (the sample last opened from this run in this tab), whose presence
+  // also skips the stars' arrival, and the readout line a hovered or focused star's facts go to
+  // (read again when the page moves to another run, which keeps this component)
+  const visit = useRef<{ slug: string; selected: number | null; arrival: MutableRefObject<boolean> } | null>(null);
+  if (visit.current?.slug !== run.slug) {
+    const last = readLastSample(run.slug);
+    visit.current = { slug: run.slug, selected: last, arrival: { current: last === null } };
+  }
+  const { selected, arrival } = visit.current;
+  const readout = useGridReadout();
+  const shownCount = level ? samples.filter((s) => s.health?.level === level).length : samples.length;
   const canPick = ready && run.samples.length > 1;
   const startPick = () => {
     setTab("samples");
@@ -674,172 +437,165 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
     setPicking(false);
     setPicked([]);
     // back to the menu that started it
-    window.setTimeout(() => document.querySelector<HTMLElement>(".run-compare-menu > summary")?.focus(), 0);
+    window.setTimeout(() => document.querySelector<HTMLElement>(".run-head .overflow-menu > summary")?.focus(), 0);
   };
-  const overflow: MenuEntry[] = [
-    ...(ready && !share ? [{ label: "Reproduce…", icon: "terminal" as const, onSelect: () => setReproducing(true) }] : []),
-    ...(report ? [{ label: "Open report", icon: "external" as const, href: reader.fileUrl(run.slug, report.path) }] : []),
-    ...(run.manifest ? [{ label: "Upload manifest", icon: "info" as const, onSelect: () => setManifest(true) }] : []),
-    ...(run.files.length ? [{ label: "Download files", icon: "arrow-down" as const, onSelect: () => setTab("files") }] : []),
-    ...(share
-      ? []
-      : ([
-          "separator",
-          { label: "Search this run", icon: "search", to: runs(`/search?run=${encodeURIComponent(run.slug)}`) },
-          ...(audited ? [{ label: "Interventions of this run", icon: "filter" as const, to: runs(`/interventions?run=${encodeURIComponent(run.slug)}`) }] : []),
-        ] as MenuEntry[])),
-  ];
+
+  const pin = usePin(run, reload);
+  const report = run.files.find((f) => f.kind === "report" && !f.veiled);
+  const reportTo = report ? (reportHref(run.slug, report) ?? undefined) : undefined;
+  const runs = (rest = "") => projectPath(run.project, rest);
+  const rulesHref = !share && run.health && ready ? runs("/settings/health") : null;
+  const searchTo = runs(`/search?run=${encodeURIComponent(run.slug)}`);
+  const interventionsTo = runs(`/interventions?run=${encodeURIComponent(run.slug)}`);
+  const shareRun = () => document.querySelector<HTMLButtonElement>(".run-head .share-button")?.click();
+  // after the menu has closed and given focus back to ⋯, so the dialog returns focus there
+  const later = (which: "reproduce" | "manifest" | "tag") => () => window.setTimeout(() => setOpened(which), 0);
+  const overflow: MenuEntry[] = share
+    ? []
+    : [
+        ...(canPick ? [{ label: "Compare two samples…", icon: "swap" as const, onSelect: startPick }] : []),
+        ...(ready ? [{ label: "Reproduce…", icon: "terminal" as const, onSelect: later("reproduce") }] : []),
+        ...(reportTo ? [{ label: "Open report", icon: "external" as const, to: reportTo }] : []),
+        ...(run.manifest ? [{ label: "Show the upload manifest", icon: "info" as const, onSelect: later("manifest") }] : []),
+        ...(run.files.length ? [{ label: "Download files", icon: "arrow-down" as const, onSelect: () => setTab("files") }] : []),
+        { label: "Add a tag…", icon: "plus", onSelect: later("tag") },
+        "separator",
+        { label: "Search this run", icon: "search", to: searchTo },
+        ...(audited ? [{ label: "Interventions of this run", icon: "filter" as const, to: interventionsTo }] : []),
+        ...(extra.length ? (["separator"] as MenuEntry[]) : []),
+        ...extra.map((a): MenuEntry => ({ label: a.label, icon: a.icon, kbd: a.kbd, disabled: a.disabled, onSelect: a.run, to: a.to, href: a.href })),
+      ];
+  const base = baseline.data?.base;
+  const palette: PaletteAction[] = share
+    ? []
+    : [
+        ...(base ? [{ id: "run.compare", label: `Compare this run with ${baseRef(base)}`, icon: "columns" as const, to: `/runs/${encodeURIComponent(run.slug)}/compare` }] : []),
+        ...(canPick ? [{ id: "run.compare-samples", label: "Compare two samples of this run", icon: "swap" as const, run: startPick }] : []),
+        ...(ready ? [{ id: "run.reproduce", label: "Reproduce this run", icon: "terminal" as const, run: () => setOpened("reproduce") }] : []),
+        ...(ready && project.data ? [{ id: "run.share", label: "Share this run", icon: "share" as const, run: shareRun }] : []),
+        ...(pin.can ? [{ id: "run.pin", label: run.pinned ? "Unpin this run" : "Pin this run", icon: "pin" as const, disabled: pin.busy, run: () => void pin.toggle(!run.pinned) }] : []),
+        ...(run.manifest ? [{ id: "run.manifest", label: "Show the upload manifest", icon: "info" as const, run: () => setOpened("manifest") }] : []),
+        ...(run.files.length ? [{ id: "run.download", label: "Download this run's files", icon: "arrow-down" as const, run: () => setTab("files") }] : []),
+        ...(reportTo ? [{ id: "run.report", label: "Open this run's report", icon: "external" as const, to: reportTo }] : []),
+        { id: "run.tag", label: "Add a tag to this run", icon: "plus", run: () => setOpened("tag") },
+        { id: "run.search", label: "Search this run", icon: "search", to: searchTo },
+        ...(audited ? [{ id: "run.interventions", label: "Show this run's interventions", icon: "filter" as const, to: interventionsTo }] : []),
+        ...(rulesHref ? [{ id: "run.health-rules", label: "Edit health rules", icon: "gear" as const, to: rulesHref }] : []),
+      ];
+  usePaletteActions(palette);
+
+  const tagsNode = share ? null : <DetailsTags run={run} tags={tags.data} />;
+  const details = useMemo(
+    () =>
+      runDetails({
+        run,
+        findings: findings === "veiled" ? veil : findings,
+        rulesHref,
+        tags: tagsNode,
+        onManifest: run.manifest ? () => setOpened("manifest") : null,
+        closed: Boolean(share),
+      }),
+    // the veil and the tags node are drawn from these
+    [run, findings, rulesHref, tags.data, share],
+  );
+  const aside = (part: "all" | "look" | "rest", flow = false) => (
+    <RunAside run={run} part={part} flow={flow} studies={audit ? studies.data : null} findings={findings} veil={veil} rulesHref={rulesHref} details={share ? details : undefined} />
+  );
+  const comments = share?.info.include_comments ? <SharedComments run={run} /> : null;
   const panelId = "run-tab";
   return (
     <>
-      <PageHeader
-        className="run-head"
-        crumbs={crumbs}
-        title={run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>}
-        badges={
-          <>
-            {" "}
-            {!ready || run.stalled ? <RunStatusBadge status={run.status} stalled={run.stalled} /> : null}
-            {run.health && ready ? <HealthBadge level={run.health.level} /> : null}
-          </>
-        }
-        pin={share ? undefined : <PinToggle run={run} onChange={reload} />}
-        actions={
-          share ? undefined : (
-            <>
-              {ready ? <CompareMenu href={runCompareHref} canPick={canPick} onPick={startPick} /> : null}
-              {project.data && ready ? <ShareButton project={project.data} targetType="run" targetId={run.slug} /> : null}
-            </>
-          )
-        }
-        overflow={overflow.some((item) => item !== "separator") ? <OverflowMenu items={overflow} label="More run actions" /> : undefined}
-        meta={runMeta(run, runs)}
+      {share ? null : <RunPanel run={run} details={details} />}
+      <RunBand
+        run={run}
+        project={project.data ?? null}
+        overflow={overflow}
+        pin={pin.can ? <IconToggle icon="pin" label="Pin" pressedLabel="Pinned" pressed={run.pinned} onToggle={(next) => void pin.toggle(next)} showLabel={false} disabled={pin.busy} className="run-pin-toggle" /> : null}
+        level={level}
+        onLevel={setLevel}
+        audited={audited}
+        // on an error the tags line is left out, not held
+        tags={tags.error ? [] : tags.data}
+        baseline={baseline}
       />
-      {share ? null : <RunTags run={run} />}
-      {reproducing ? <ReproduceDialog run={run.slug} onClose={() => setReproducing(false)} /> : null}
-      {manifest && run.manifest ? <ManifestDialog manifest={run.manifest} onClose={() => setManifest(false)} /> : null}
-      {run.status === "failed" ? <ErrorBox title="This run could not be parsed" mono error={new Error(parseError(run.error))} /> : null}
-      {run.reindex_error ? (
-        <Callout tone="notice" role="status" title="Re-parsing this run failed" className="run-callout">
-          It still shows the data from its previous parse. <span className="mono small">{run.reindex_error}</span>
-        </Callout>
-      ) : null}
-      <Warnings warnings={run.warnings ?? []} />
-      {stalled ? (
-        <Callout tone="notice" role="status" title="This upload stalled" className="run-callout">
-          Nothing has arrived for over an hour, so it was probably interrupted. {resumer} resume it by running the same <code>cosmos upload</code> again; an abandoned upload is deleted automatically.
-        </Callout>
-      ) : pending ? (
-        <Callout tone="info" role="status" className="run-callout">
-          This run is <strong>{run.status}</strong>. The page refreshes when it is ready.
-        </Callout>
-      ) : null}
-      <HealthPanel run={run} compareHref={runCompareHref} rulesHref={runs("/settings/health")} />
-      <div className="run-layout">
-        <section className="run-main" aria-label="Samples, results, interventions and files">
+      {opened === "reproduce" ? <ReproduceDialog run={run.slug} onClose={() => setOpened(null)} /> : null}
+      {opened === "manifest" && run.manifest ? <ManifestDialog manifest={run.manifest} onClose={() => setOpened(null)} /> : null}
+      {share ? null : <AddTagDialog project={run.project} targetType="run" targetId={run.slug} label="this run" open={opened === "tag"} onClose={() => setOpened(null)} />}
+      {/* narrow: the aside's sections above the tab row; phones: Needs a look there, the rest after the panel */}
+      {!wide && !share ? (phone ? aside("look") : aside("all", true)) : null}
+      {/* the tab row spans the page; the tab panel and the aside sit side by side under it (wide) */}
+      <div className="run-sticky">
+        <div className="grid-tab-row">
           <Tabs items={tabs} value={tab} onChange={setTab} label="Run" panelId={panelId} className="run-tabs" />
-          <div className="run-tab-panel" role="tabpanel" id={`${panelId}-${tab}`} aria-labelledby={tabId(panelId, tab)}>
-            {tab === "samples" ? (
+          {tab === "samples" && ready && run.samples.length > 0 && !picking ? (
+            <GridView
+              colours={colours}
+              colour={colour}
+              onColour={setColour}
+              measures={measures}
+              headline={headline}
+              measure={measure}
+              onMeasure={(next) => setParam("score", next)}
+              targets={targets}
+              target={target}
+              onTarget={(next) => setParam("target", next === targets[0] ? null : next)}
+              axes={factors.length ? axes : null}
+              axisOptions={axisOptions(run.layout, factors)}
+              onAxis={setAxis}
+              project={share ? null : run.project}
+              tag={tag}
+              onTag={(next) => setParam("tag", next)}
+              scored={scored}
+            />
+          ) : null}
+        </div>
+        {tab === "samples" && ready && run.samples.length ? (
+          <div className="grid-toolbar">
+            {picking ? (
+              <PickBar selected={picked.map((id) => run.samples.find((s) => s.id === id)).filter((s): s is SampleSummary => s !== undefined)} onCancel={stopPick} />
+            ) : (
               <>
-                {ready && run.samples.length ? (
-                  <div className="grid-toolbar">
-                    {picking ? (
-                      <PickBar selected={picked.map((id) => run.samples.find((s) => s.id === id)).filter((s): s is SampleSummary => s !== undefined)} onCancel={stopPick} />
-                    ) : (
-                      <>
-                        {narrowed ? (
-                          <FilterChip active onRemove={widen} removeLabel="Show every scenario and condition" className="grid-cell-chip" title={ids && !scenario && !condition ? "The samples of one cell of the Results tab" : "The samples of one scenario and condition"}>
-                            <span className="mono">{narrowLabel}</span>
-                          </FilterChip>
-                        ) : null}
-                        {run.health ? <HealthChips value={level} counts={levelCounts} onChange={setLevel} /> : null}
-                        {share ? null : <TagFilter project={run.project} value={tag} count={tag && tagged.data ? samples.length : undefined} onChange={(next) => setParam("tag", next)} />}
-                        <span className="grid-legend small muted">
-                          {colour === "score" && measure ? (
-                            values.error ? (
-                              "The values could not be loaded."
-                            ) : !values.data ? (
-                              "Loading the values…"
-                            ) : !target ? (
-                              `No sample has a value of ${measure}.`
-                            ) : (
-                              <>
-                                {measure} of {target}: <Icon name="check" size={14} className="legend-pass" /> true · <Icon name="x" size={14} className="legend-fail" /> false · – incomplete · otherwise its value
-                              </>
-                            )
-                          ) : colour === "score" ? (
-                            <>
-                              Score: <Icon name="check" size={14} className="legend-pass" /> pass · <Icon name="x" size={14} className="legend-fail" /> fail · otherwise its value
-                            </>
-                          ) : colour === "ops" ? (
-                            <>
-                              Ops: <span className="legend-edge legend-edge-rejected" aria-hidden="true" /> a rejected op · <span className="legend-edge legend-edge-applied" aria-hidden="true" /> applied only · counts applied/rejected
-                            </>
-                          ) : !axes.custom && (run.layout ?? "mae") === "mae" ? (
-                            "Each cell: epoch · branches · ops applied/rejected"
-                          ) : (
-                            `${axes.rows.label} × ${axes.cols.label}; each cell holds its samples`
-                          )}
-                        </span>
-                        {colours.length > 1 && colour ? (
-                          <span className="grid-colour">
-                            <span className="small muted" aria-hidden="true">
-                              Colour by
-                            </span>
-                            <Segmented
-                              label="Colour by"
-                              value={colour}
-                              onChange={setColour}
-                              options={colours.map((c) => ({ value: c, label: c === "health" ? "Health" : c === "score" ? "Score" : "Ops" }))}
-                            />
-                          </span>
-                        ) : null}
-                        {colour === "score" && measures.length ? (
-                          <span className="grid-pickers">
-                            <Select size="sm" aria-label="Score shown" value={measure ?? ""} onChange={(e) => setParam("score", e.target.value || null)}>
-                              {headline ? <option value="">Headline score</option> : null}
-                              {measures.map((m) => (
-                                <option key={m.key} value={m.key}>
-                                  {m.key}
-                                </option>
-                              ))}
-                            </Select>
-                            {measure && targets.length ? (
-                              <Select size="sm" aria-label="Target agent" value={target ?? ""} onChange={(e) => setParam("target", e.target.value === targets[0] ? null : e.target.value)}>
-                                {targets.map((t) => (
-                                  <option key={t} value={t}>
-                                    {t}
-                                  </option>
-                                ))}
-                              </Select>
-                            ) : null}
-                          </span>
-                        ) : null}
-                        {factors.length ? (
-                          <span className="grid-pickers">
-                            {(["rows", "cols"] as const).map((which) => (
-                              <Select key={which} size="sm" aria-label={which === "rows" ? "Grid rows" : "Grid columns"} value={axes[which].key} onChange={(e) => setAxis(which, e.target.value as AxisKey)}>
-                                {axisOptions(run.layout, factors).map((o) => (
-                                  <option key={o.key} value={o.key}>
-                                    {which === "rows" ? "Rows" : "Columns"}: {o.label}
-                                  </option>
-                                ))}
-                              </Select>
-                            ))}
-                          </span>
-                        ) : null}
-                      </>
-                    )}
-                  </div>
+                {narrowed ? (
+                  <FilterChip active onRemove={widen} removeLabel="Show every scenario and condition" className="grid-cell-chip" title={ids && !scenario && !condition ? "The samples of one cell of the Results tab" : "The samples of one scenario and condition"}>
+                    <span className="mono">{narrowLabel}</span>
+                  </FilterChip>
                 ) : null}
-                {ready && factors.length ? <FactorNote factors={factors} /> : null}
-                {ready ? (
-                  project.loading && !project.data ? (
-                    <p className="muted small tab-empty">Loading the grid…</p>
-                  ) : (
-                    tag && tagged.error ? (
-                      <ErrorBox error={tagged.error} />
-                    ) : tag && tagged.data && !samples.length ? (
+                {tag ? (
+                  <FilterChip active onRemove={() => setParam("tag", null)} removeLabel={`Stop filtering by the tag ${tag}`} count={tagged.data ? samples.length : undefined} className="grid-tag-chip" title="Samples that carry this tag, or hold a branch or message that does">
+                    <span className="mono">tag:{tag}</span>
+                  </FilterChip>
+                ) : null}
+                {level ? (
+                  <FilterChip active onRemove={() => setLevel(null)} removeLabel={`Show every sample, not only the ${level} ones`} className="grid-level-chip">
+                    <LevelStar level={level} />
+                    {level}
+                  </FilterChip>
+                ) : null}
+                {narrowed || tag || level ? <span className="grid-shown mono num">{shownCount} shown</span> : null}
+                <GridReadout readout={readout}>
+                  <GridLegend colour={colour} generic={run.layout === "inspect" || run.layout === "single"} measure={measure} target={target} values={values.error ? "failed" : values.data ? "ready" : "loading"} />
+                </GridReadout>
+              </>
+            )}
+          </div>
+        ) : null}
+      </div>
+      <div className="run-layout">
+        <div className="run-main">
+          <section className="run-tab-section" aria-label="Samples, results, interventions and files">
+            <div className="run-tab-panel" role="tabpanel" id={`${panelId}-${tab}`} aria-labelledby={tabId(panelId, tab)}>
+              {tab === "samples" ? (
+                <>
+                  {ready ? (
+                    project.loading && !project.data ? (
+                      <GridSkeleton rows={Math.min(8, new Set(run.samples.map((s) => s.scenario)).size || 3)} />
+                    ) : tag && tagged.error ? (
+                      <ErrorBox error={tagged.error} onRetry={tagged.reload} />
+                    ) : tag && !tagged.data ? (
+                      <GridSkeleton />
+                    ) : !run.samples.length ? (
+                      <EmptyState drawing="first" title="No samples in this run" />
+                    ) : tag && !samples.length ? (
                       <p className="muted small tab-empty">
                         No sample carries the tag <span className="mono">{tag}</span>.{" "}
                         <button type="button" className="link-button" onClick={() => setParam("tag", null)}>
@@ -854,48 +610,49 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                         </button>
                       </p>
                     ) : (
-                      <SampleGrid samples={samples} layout={run.layout} grid={grid} choice={choice} level={level} narrowed={Boolean(narrowed)} pick={pick} colour={colour} scored={scored} tag={tag && tagged.data ? tag : null} />
+                      <StarGrid key={run.slug} samples={samples} layout={run.layout} grid={grid} choice={choice} level={level} narrowed={Boolean(narrowed)} pick={pick} colour={colour} scored={scored} tag={tag && tagged.data ? tag : null} selected={selected} arrival={arrival} onReadout={readout.onReadout} />
                     )
-                  )
-                ) : (
-                  <p className="muted small tab-empty">
-                    {run.status === "failed" ? "No samples: the run could not be parsed. The uploaded files are kept." : stalled ? "No samples: the upload never finished." : "Samples appear once parsing finishes."}
-                  </p>
-                )}
-              </>
-            ) : tab === "results" ? (
-              <ResultsTab run={run} />
-            ) : tab === "interventions" ? (
-              <RunInterventions run={run} />
-            ) : (
-              <Files run={run} />
-            )}
-          </div>
-        </section>
-        <div className="run-side">
-          <Findings findings={run.findings ?? []} />
-          {!share || share.info.include_comments ? <Comments targetType="run" targetId={run.slug} project={share ? undefined : run.project} /> : null}
+                  ) : (
+                    <p className="muted small tab-empty">
+                      {run.status === "failed" ? "No samples: the run could not be parsed. The uploaded files are kept." : stalled ? "No samples: the upload never finished." : "Samples appear once parsing finishes."}
+                    </p>
+                  )}
+                  {ready && factors.length ? <FactorNote factors={factors} /> : null}
+                </>
+              ) : tab === "results" ? (
+                <ResultsTab run={run} />
+              ) : tab === "interventions" ? (
+                <RunInterventions run={run} />
+              ) : (
+                <Files run={run} />
+              )}
+            </div>
+          </section>
+          {/* a share link's comments: under the tab panel (wide), after the aside's sections (narrower) */}
+          {wide ? comments : null}
         </div>
+        {wide ? aside("all") : null}
       </div>
+      {!wide ? (phone && !share ? aside("rest") : share ? aside("all", !phone) : null) : null}
+      {!wide ? comments : null}
     </>
   );
 }
 
 /**
- * Where a run sits, as a sample's page has it: its project, the project's runs and the run, its PR a chip after
- * its name (never a level of its own). On the run's own page (`here`) the run is the last crumb and the chip
- * links to the runs of that PR; elsewhere (Compare runs) the run's crumb links to the run. A share link's page
- * has the project and the run as text.
+ * Where a run sits, as Compare runs and a report view have it: its project, the project's runs and the run, its
+ * PR a chip after its name (never a level of its own). On a page of the run itself (`here`) the run is the last
+ * crumb and the chip links to the runs of that PR; elsewhere the run's crumb links to the run. A share link's
+ * page has the project and the run as text.
  */
 export function runCrumbs(
   run: { slug: RunSummary["slug"]; name: RunSummary["name"]; pr: RunSummary["pr"]; project: RunSummary["project"]; study?: RunSummary["study"] },
   project: string,
   { links, here }: { links: boolean; here: boolean },
 ): (Crumb & { title?: string | false })[] {
-  const runs = (query = "") => (links ? projectPath(run.project, query) : undefined);
   const pr = run.pr ? (
     links && here ? (
-      <Link className="crumb-pr num" to={projectPath(run.project, `?pr=${run.pr}`)} title={`The runs of PR #${run.pr}`}>
+      <Link className="crumb-pr num" to={runsPath(run.project, `?pr=${run.pr}`)} title={`The runs of PR #${run.pr}`}>
         #{run.pr}
       </Link>
     ) : (
@@ -903,8 +660,8 @@ export function runCrumbs(
     )
   ) : null;
   return [
-    { label: project, to: runs() },
-    ...(links ? [{ label: "Runs", to: runs(), title: false as const }] : []),
+    { label: project, to: links ? projectPath(run.project) : undefined },
+    ...(links ? [{ label: "Runs", to: runsPath(run.project), title: false as const }] : []),
     // a run of an L2 study: back to the study (spec 12 §12.1)
     // (a share link reaches its run's study too, read-only)
     ...(run.study ? [{ label: run.study.name, to: `/studies/${encodeURIComponent(run.study.slug)}`, title: `Study ${run.study.name}` }] : []),
@@ -923,8 +680,23 @@ export function runCrumbs(
 }
 
 /** A run that is not there (deleted, or in a project the caller cannot open): a calm page, not an error. */
-export function RunNotFound({ title = "Run not found.", children }: { title?: string; children?: ReactNode }) {
+export function RunNotFound({ title = "Run not found", children }: { title?: string; children?: ReactNode }) {
   return <ItemNotFound title={title}>{children}</ItemNotFound>;
+}
+
+/** Still shapes of the page while the run loads: the band, the tab row and the grid. */
+function RunSkeleton() {
+  return (
+    <>
+      <RunBandSkeleton />
+      <div className="run-sticky run-sticky-skeleton" aria-hidden="true">
+        <div className="grid-tab-row">
+          <span className="skeleton run-skeleton-tabs" />
+        </div>
+      </div>
+      <GridSkeleton />
+    </>
+  );
 }
 
 export function RunPage() {
@@ -935,6 +707,7 @@ export function RunPage() {
   const run = useAsync(() => reader.run(slug), [slug, reader]);
   const data = run.data?.slug === slug ? run.data : undefined;
   const notFound = run.error instanceof ApiError && run.error.status === 404;
+  const arrive = useArrival(data !== undefined, slug);
   // As the server titles the page for link previews: the run's name (else its slug), then its project.
   useDocumentTitle(notFound ? "Run not found" : data?.name || `Run ${slug}`, [share ? share.info.project.name : data && projectName(me, data.project)]);
   if (notFound) {
@@ -945,10 +718,19 @@ export function RunPage() {
     );
   }
   return (
-    <div className="page">
-      <Async state={run} rows={8}>
-        {(data) => <RunBody run={data} reload={run.reload} />}
-      </Async>
+    <div className="page run-page">
+      {data ? (
+        <div className={cx("run-body", arrive)}>
+          <RunBody run={data} reload={run.reload} />
+        </div>
+      ) : run.error ? (
+        <>
+          <RunBandSkeleton />
+          <ErrorBox error={run.error} onRetry={run.reload} />
+        </>
+      ) : (
+        <RunSkeleton />
+      )}
     </div>
   );
 }

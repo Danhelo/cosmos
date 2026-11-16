@@ -1,36 +1,50 @@
-// The app shell (docs/SPEC.md "v2: Projects › Frontend routes"): which pages belong to one project, which
-// get the focused shell, the sections of the account, site admin and project settings shells, what waits for
-// a site admin, and document titles built from a page's crumbs. Pure.
+// The app shell (docs/SPEC.md "v2: Projects › Frontend routes", docs/specs/14 §5.3): which pages belong to one
+// project, which frame a page gets, the sidebar's places, the sections of the account, site admin and project
+// settings shells, what waits for a site admin, and document titles built from a page's crumbs. Pure except the
+// sidebar mode's load and save, which touch localStorage inside try/catch.
 import type { Me } from "../api";
 import { isSiteAdmin, projectFromPath, projectPath, roleIn } from "./projects";
 import { scopeKey } from "./scope";
 
-/** Pages about one project: its own pages (`/p/<slug>/...`) and its runs' and samples' pages. Everywhere else
- * (home, inbox, account settings, site admin, transcript compare) the shell shows "All projects". */
+/** Pages about one project: its own pages (`/p/<slug>/...`), its runs', samples' and studies' pages and their
+ * report views and pages.
+ * Everywhere else (the projects page, inbox, account settings, site admin, transcript compare) the sidebar
+ * shows the current project with no place marked, or "Projects". */
 export function inProjectScope(pathname: string): boolean {
-  return /^\/(p|runs|samples)\/./.test(pathname);
+  return /^\/(p|runs|samples|studies|pages)\/./.test(pathname);
 }
 
 export interface ShellScope {
-  /** The project the header shows (its switcher, pages and search); undefined: "All projects". */
+  /** The project the sidebar shows (its switcher, places and pinned runs); undefined: "Projects". */
   project?: string;
-  /** Not known yet (a run's or sample's page still loading): a placeholder, never another project's header. */
+  /** Not known yet (a run's, sample's or study's page still loading): placeholders, never another project's
+   * places. */
   pending: boolean;
+  /** Outside any project's scope, the project the sidebar keeps (the inbox, settings, the guide and transcript
+   * compare): the current project, with no place marked, so opening the Inbox does not take the places away. */
+  sticky?: string;
 }
 
+/** Pages whose sidebar keeps the current project's places (none marked). */
+const STICKY = /^\/(inbox|compare)\/?$|^\/(settings|guide)(\/|$)/;
+
 /**
- * The project of the page in view, for the header: the one `/p/<slug>/...` names when the caller is in it;
- * on a run's or sample's page the one it belongs to (`known`, from `lib/scope.ts`: undefined until the page
- * has read it, null when it could not); nothing elsewhere. Never the project opened last.
+ * The project of the page in view, for the sidebar: the one `/p/<slug>/...` names when the caller is in it;
+ * on a run's, sample's or study's page the one it belongs to (`known`, from `lib/scope.ts`: undefined until the
+ * page has read it, null when it could not); on the inbox, settings, the guide and `/compare` the `current`
+ * project (`useCurrentProject()`) as `sticky`; nothing elsewhere.
  */
-export function shellScope(pathname: string, me: Me | undefined, known: string | null | undefined): ShellScope {
-  if (!inProjectScope(pathname)) return { pending: false };
+export function shellScope(pathname: string, me: Me | undefined, known: string | null | undefined, current?: string): ShellScope {
+  if (!inProjectScope(pathname)) {
+    return STICKY.test(pathname) && current && roleIn(me, current) ? { pending: false, sticky: current } : { pending: false };
+  }
   if (!me) return { pending: true };
   if (pathname.startsWith("/p/")) {
     const slug = projectFromPath(pathname);
     return { project: roleIn(me, slug) ? slug : undefined, pending: false };
   }
-  // an address under /runs or /samples that is no run's or sample's page (the not-found page)
+  // an address under /runs, /samples or /studies that is no run's, sample's or study's page (the not-found page,
+  // a study's review pages)
   if (!scopeKey(pathname)) return { pending: false };
   if (known === undefined) return { pending: true };
   return { project: known && roleIn(me, known) ? known : undefined, pending: false };
@@ -38,13 +52,125 @@ export function shellScope(pathname: string, me: Me | undefined, known: string |
 
 const FOCUSED_PATHS = new Set(["/oauth/consent", "/projects/new"]);
 
+/** Which frame a page has: the app's (sidebar, side panel), the focused one (the brand, the theme and the
+ * person's menu around one centred column) or the review layout (no sidebar, no panel, no agents: blind review
+ * and the judge audit's item, spec 17 draws their header). */
+export type ShellLayout = "app" | "focused" | "review";
+
+const REVIEW_PATHS = [/^\/studies\/[^/]+\/review(\/samples\/[^/]+)?\/?$/, /^\/p\/[^/]+\/review\/[^/]+\/[^/]+\/?$/];
+
+export function shellLayout(pathname: string, me: Me | undefined): ShellLayout {
+  if (REVIEW_PATHS.some((re) => re.test(pathname))) return "review";
+  if (FOCUSED_PATHS.has(pathname) || (pathname === "/" && !!me && !me.projects.length)) return "focused";
+  return "app";
+}
+
 /**
- * Pages in the focused shell (the brand, the theme and the person's menu around one centred column): an app
- * asking for access, a project request, and the welcome page of someone who is in no project yet. `/setup`
- * has a focused shell of its own (it works before anyone can sign in).
+ * Pages in the focused shell: an app asking for access, a project request, and the welcome page of someone who
+ * is in no project yet. `/setup` has a focused shell of its own (it works before anyone can sign in).
  */
 export function isFocusedPage(pathname: string, me: Me | undefined): boolean {
-  return FOCUSED_PATHS.has(pathname) || (pathname === "/" && !!me && !me.projects.length);
+  return shellLayout(pathname, me) === "focused";
+}
+
+/** Reading pages (a sample, transcript compare, a report and a page): the sidebar starts as the rail and the sky
+ * stays still. `/pages/new` and a page's editor are not. */
+export function isReadingPage(pathname: string): boolean {
+  return /^\/samples\/[^/]+\/?$|^\/compare\/?$|^\/runs\/[^/]+\/reports(\/|$)/.test(pathname) || (/^\/pages\/[^/]+\/?$/.test(pathname) && !/^\/pages\/new\/?$/.test(pathname));
+}
+
+/** The sidebar's places, the same six in every project. */
+export type PlaceId = "home" | "studies" | "runs" | "interventions" | "highlights" | "agents";
+
+export interface Place {
+  id: PlaceId;
+  label: string;
+  icon: "home" | "flask" | "grid" | "swap" | "highlighter" | "orbit";
+  to: string;
+  /** Shown at the right when given (studies and agents hide 0). */
+  count?: number;
+}
+
+/** What the places count (`/shell`'s `counts`); unknown while it loads or when it failed. */
+export interface PlaceCounts {
+  studies: number;
+  runs: number;
+  agents: number;
+}
+
+export function places(slug: string, counts?: PlaceCounts): Place[] {
+  return [
+    { id: "home", label: "Home", icon: "home", to: projectPath(slug) },
+    { id: "studies", label: "Studies", icon: "flask", to: projectPath(slug, "/studies"), count: counts?.studies || undefined },
+    { id: "runs", label: "Runs", icon: "grid", to: projectPath(slug, "/runs"), count: counts?.runs },
+    { id: "interventions", label: "Interventions", icon: "swap", to: projectPath(slug, "/interventions") },
+    { id: "highlights", label: "Highlights", icon: "highlighter", to: projectPath(slug, "/highlights") },
+    { id: "agents", label: "Agents", icon: "orbit", to: projectPath(slug, "/agents"), count: counts?.agents || undefined },
+  ];
+}
+
+/** The place `pathname` is in, in a project's scope: Runs also on a run's and a sample's page and on a judge
+ * audit's page, Studies on a study's page, and on a report view or a page the place of its run or study.
+ * Undefined on a project page that is no place (settings, search) and outside a project's scope. */
+export function activePlace(pathname: string): PlaceId | undefined {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  // a report view and a page: the place of the run or study they belong to (lib/scope.ts)
+  if (/^\/(runs\/[^/]+\/reports|pages)\//.test(path)) {
+    const parent = scopeKey(pathname);
+    return parent?.startsWith("study:") ? "studies" : parent?.startsWith("run:") ? "runs" : undefined;
+  }
+  if (/^\/(runs|samples)\//.test(path)) return "runs";
+  if (/^\/studies\/[^/]+$/.test(path)) return "studies";
+  const rest = /^\/p\/[^/]+(\/.*)?$/.exec(path);
+  if (!rest) return undefined;
+  const sub = rest[1] ?? "";
+  if (sub === "") return "home";
+  if (sub === "/studies") return "studies";
+  if (sub === "/runs" || /^\/review\/[^/]+$/.test(sub)) return "runs";
+  if (sub === "/interventions") return "interventions";
+  if (sub === "/highlights") return "highlights";
+  if (sub === "/agents" || sub.startsWith("/agents/")) return "agents";
+  return undefined;
+}
+
+/** The sidebar's choice above 1100px, per kind of page (`cosmos.sidebar`): the rail or the wide sidebar. */
+export type SidebarMode = "rail" | "wide";
+export interface SidebarModes {
+  reading: SidebarMode;
+  other: SidebarMode;
+}
+const SIDEBAR_KEY = "cosmos.sidebar";
+export const SIDEBAR_DEFAULTS: SidebarModes = { reading: "rail", other: "wide" };
+
+/** The stored choice, read field by field (anything missing or unreadable is the default). */
+export function parseSidebarModes(text: string | null): SidebarModes {
+  let stored: unknown = null;
+  try {
+    stored = text ? JSON.parse(text) : null;
+  } catch {
+    stored = null;
+  }
+  const pick = (key: keyof SidebarModes): SidebarMode => {
+    const value = stored && typeof stored === "object" ? (stored as Record<string, unknown>)[key] : undefined;
+    return value === "rail" || value === "wide" ? value : SIDEBAR_DEFAULTS[key];
+  };
+  return { reading: pick("reading"), other: pick("other") };
+}
+
+export function loadSidebarModes(): SidebarModes {
+  try {
+    return parseSidebarModes(window.localStorage.getItem(SIDEBAR_KEY));
+  } catch {
+    return SIDEBAR_DEFAULTS;
+  }
+}
+
+export function saveSidebarModes(modes: SidebarModes): void {
+  try {
+    window.localStorage.setItem(SIDEBAR_KEY, JSON.stringify(modes));
+  } catch {
+    // storage blocked: the choice lasts for this page only
+  }
 }
 
 export interface Attention {
@@ -141,11 +267,12 @@ export function settingsPath(slug: string, tab: SettingsTab): string {
  * another path that opens General (`/settings/general`, an unknown section), so General stays marked there. */
 export function settingsSections(slug: string, counts: { repos?: number } = {}, general?: string): Section[] {
   return SETTINGS_SECTIONS.map((s) => ({
-    to: settingsPath(slug, s.id),
+    // Agents is a place of its own (the sidebar's): its entry here goes there and stays marked on its old path
+    to: s.id === "agents" ? projectPath(slug, "/agents") : settingsPath(slug, s.id),
     label: s.label,
     group: s.group,
     end: s.id === "general" ? true : undefined,
-    also: s.id === "general" && general ? [general] : undefined,
+    also: s.id === "general" && general ? [general] : s.id === "agents" ? [settingsPath(slug, "agents")] : undefined,
     count: s.id === "repos" ? counts.repos : undefined,
   }));
 }

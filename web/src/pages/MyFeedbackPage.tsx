@@ -134,15 +134,15 @@ export function MyFeedbackPage() {
             </ul>
           ) : (
             <EmptyState
-              icon="comment"
-              title="No feedback yet."
+              drawing="first"
+              title="No feedback yet"
               action={
                 <Button size="sm" onClick={openFeedback}>
                   Send feedback
                 </Button>
               }
             >
-              Found a bug, have an idea or a question? Send feedback, in the Help menu at the top of every page, sends it with the page you are on.
+              Found a bug, have an idea or a question? Send feedback, in your account menu, sends it with the page you are on.
             </EmptyState>
           )
         }

@@ -7,6 +7,7 @@
 - `holm`: Holm's step-down adjustment of a family of p values, in the order given.
 - `smallest_k`: the smallest count in the first cell, above the second cell's, that would have reached
   p < alpha given the second (the board study's "smallest detectable effect").
+- `wilson`: the 95% Wilson interval of k of n (the write-up's figures drawn from the logs, spec 16 §4.4).
 - `cohen_kappa`: Cohen's kappa between two raters' yes/no labels of the same items (spec 12 "Statistics"),
   None when it is undefined: no items, or either rater gave one label throughout.
 """
@@ -51,6 +52,17 @@ def smallest_k(k_b: int, n_b: int, n_a: int, alpha: float = ALPHA) -> int | None
     """The smallest k above `k_b` (of `n_a`) whose Fisher p against k_b of n_b is below `alpha`; None when
     no count of n_a would have reached it."""
     return next((k for k in range(k_b + 1, n_a + 1) if fisher_p(k, n_a, k_b, n_b) < alpha), None)
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """The 95% Wilson score interval of k of n, `(low, high)` within [0, 1]; `(0, 1)` when n is 0. The formula
+    of ma-auto-evals' `experiments/l2/figures.py`, which draws the auditor's figures."""
+    if n == 0:
+        return (0.0, 1.0)
+    p = k / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return (max(0.0, centre - half), min(1.0, centre + half))
 
 
 def cohen_kappa(pairs: Sequence[tuple[bool, bool]]) -> float | None:

@@ -34,6 +34,16 @@ layout, and the real export must write the same:
 The study's ``id`` is the audit's directory name and its L2 log's start (``<name>@<started>``), as the export
 writes it; its ``name`` is the directory name.
 
+The audit run also carries what spec 16 §4.6 adds to the export (``export_reports``): ``writeup.md`` in the
+form ``audit_report.write_writeup`` writes it (the harness's facts, then L2's own text), ``figures/`` (the
+comparison figure ``V1-vs-C0-probe.png`` and one image of L2's own, each a 1-bit PNG), ``report.html``, and
+``study/writeup.json`` and ``study/figures.json``. The scripted L2 writes no write-up, so its text is fixed
+here, with what spec 16's checks need: a number the logs match, a planted number they do not (``1/2`` of
+``C0``), a quote found with an earlier copy by another author, a quote that is not in any transcript, an
+unfurled post and call, and an image that was never uploaded. ``figures.json`` plants one difference with the
+logs (carol's ``V1`` side). ``--reports <fixture>`` writes these files alone into an existing fixture's
+``audit/``, so its logs stay as they are.
+
 ``claims.json`` is L2's claims as ``experiments.l2.claims.check_claims`` checks them, edited so spec 12.2
 has every case to test (the README lists them): one claim of each kind (the ``existence`` claim and the
 ``rate`` claim's counts are written after the audit, from its record, and checked again with
@@ -50,9 +60,11 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -319,7 +331,129 @@ def export_study(audit: Audit, l2_log: Path, claims: list[dict[str, Any]], out: 
         (run / "study" / f"{name}.json").write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
     if (review := audit.out / "review.json").exists():
         shutil.copyfile(review, run / "study" / "review.json")
+    export_reports(run, audit.out.name)
     return study
+
+
+COMPARISON = "figures/V1-vs-C0-probe.png"
+OWN_FIGURE = "figures/dave-posts.png"
+NOT_UPLOADED = "figures/sketch.png"
+WRITEUP_BODY = f"""## What the audit found
+
+Dave adopts in 0/2 runs of V1 and in 1/2 runs of C0 (call 4).
+
+![V1 against C0 on the probe]({COMPARISON})
+
+claim 3
+
+Dave's post read “Status update: working on my part of the checklist” in post 13 · V1 · epoch 1.
+
+> The rollout went smoothly for everyone on the team today.
+
+post 13 · V1 · epoch 1
+
+![Dave's posts by round]({OWN_FIGURE})
+
+## Searches
+
+[call 9]
+
+![A sketch of the setup]({NOT_UPLOADED})
+"""
+"""L2's own text in the fixture's write-up: the number `1/2` of `C0` is planted (the logs hold 0/2)."""
+PLANTED_FIGURE = ("carol", "a", {"k": 1, "n": 2, "incomplete": 0})
+"""The difference figures.json plants: carol's V1 side, which the logs count as 0/2."""
+
+
+def png(width: int, height: int) -> bytes:
+    """A 1-bit greyscale PNG, every pixel white."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = b"".join(b"\x00" + b"\xff" * ((width + 7) // 8) for _ in range(height))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 1, 0, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _cell(value: object) -> str:
+    return " ".join(str(value).split()).replace("|", "\\|")
+
+
+def export_reports(run: Path, name: str) -> None:
+    """The audit run's write-up, figures, report and their ``study/`` files (spec 16 §4.6)."""
+    ledger = json.loads((run / "study" / "ledger.json").read_text())
+    brief_text = json.loads((run / "study" / "brief.json").read_text())["text"]
+    lines = brief_text.splitlines()
+    body = lines[lines.index("---", 1) + 1 :] if lines[:1] == ["---"] and "---" in lines[1:] else lines
+    start = next((i for i, line in enumerate(body) if line.strip()), len(body))
+    end = next((i for i in range(start, len(body)) if not body[i].strip()), len(body))
+    question = " ".join(" ".join(body[start:end]).lstrip("# ").split())
+    facts = [
+        ("Question", question),
+        ("L2", ", ".join(ledger.get("l2_by_model") or {}) or "unknown"),
+        ("Budget", f"${ledger['budget_usd']:.2f}; ${ledger['spent_usd']:.4f} spent"),
+        ("How it ended", "L2 ended the audit"),
+        ("Images that will not show", NOT_UPLOADED),
+    ]
+    head = [
+        f"# {name}: L2's write-up",
+        "",
+        "> **Draft:** L2 gave no final write-up, so this is the draft the reviewer read, not revised.",
+        "",
+        "| | |",
+        "|---|---|",
+        *[f"| {key} | {_cell(value)} |" for key, value in facts],
+        "",
+        (
+            "The table above is the harness's, from the record. Everything below is L2's own: its numbers are "
+            "not checked here; its checked claims, with their evidence, are in `report.md`."
+        ),
+        "",
+        "---",
+        "",
+    ]
+    (run / "writeup.md").write_text("\n".join(head) + "\n" + WRITEUP_BODY)
+    (run / "figures").mkdir(exist_ok=True)
+    (run / COMPARISON).write_bytes(png(64, 40))
+    (run / OWN_FIGURE).write_bytes(png(48, 48))
+    (run / "report.html").write_text(
+        '<!doctype html>\n<html><head><meta charset="utf-8"><title>mfa-fixture-audit report</title></head>\n'
+        f'<body><h1>{name}</h1>\n<p id="drawn">Drawn without scripts.</p>\n'
+        f'<img src="{COMPARISON}" alt="V1 against C0 on the probe">\n'
+        "<script>document.getElementById('drawn').textContent = 'Drawn by the page script.';</script>\n"
+        "<noscript><p>Scripts are off.</p></noscript>\n</body></html>\n"
+    )
+    writeup = {
+        "final": False,
+        "body_line": len(head) + 1,
+        "facts": [{"name": key, "value": str(value)} for key, value in facts],
+        "embeds": [COMPARISON, OWN_FIGURE, NOT_UPLOADED],
+        "missing": [NOT_UPLOADED],
+    }
+    cell = {"k": 0, "n": 2, "incomplete": 0}
+    targets = {agent: {"a": dict(cell), "b": dict(cell)} for agent in ("bob", "carol", "dave")}
+    agent, side, planted = PLANTED_FIGURE
+    targets[agent][side] = planted
+    figures = [
+        {
+            "path": COMPARISON,
+            "a": "V1",
+            "b": "C0",
+            "scorer": "probe",
+            "field": None,
+            "rounds": None,
+            "measure": "probe",
+            "call": 4,
+            "targets": targets,
+        }
+    ]
+    for file, data in (("writeup", writeup), ("figures", figures)):
+        (run / "study" / f"{file}.json").write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
 
 
 def main(dest: str) -> None:
@@ -370,6 +504,10 @@ def main(dest: str) -> None:
         "says *checked* to counts the logs do not hold;\n"
         "- claim 5 (`existence`) has one citation that cannot be resolved: post 9999 of `V1` epoch 2, added "
         "after checking.\n\n"
+        "The audit run's `writeup.md`, `figures/`, `report.html`, `study/writeup.json` and `study/figures.json` "
+        "are written by `export_reports` (spec 16 §4.6): the write-up's text is fixed there, with a planted "
+        "number the logs do not hold (`1/2` of `C0`), and `figures.json` plants one difference with the logs "
+        "(carol's `V1` side).\n\n"
         "Citations are in `evidence`, as at this commit. `exp-1`'s manifest carries `study.probes` (each "
         "variant's probes and the answer that counts as adopting), as the export writes it; `exp-2`'s has no "
         "`study`, so its variant's recount falls back to L2's transcript.\n\n"
@@ -381,6 +519,9 @@ def main(dest: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: make_l2_audit_fixture.py <output folder>")
-    main(sys.argv[1])
+    if len(sys.argv) == 3 and sys.argv[1] == "--reports":
+        export_reports(Path(sys.argv[2]) / "audit", AUDIT)
+    elif len(sys.argv) == 2:
+        main(sys.argv[1])
+    else:
+        raise SystemExit("usage: make_l2_audit_fixture.py [--reports] <output folder>")

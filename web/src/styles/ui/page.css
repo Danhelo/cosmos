@@ -85,6 +85,20 @@
   max-width: 100%;
   margin-left: auto;
 }
+/* the side panel's toggle (PageHeader aside): at the row's end, one row gap apart from the actions. The
+   actions before it take the line's free space and keep their buttons at its right, so the toggle stays at
+   the end of the row whether it shares the actions' line or wraps onto one of its own */
+.page-header-title > .head-aside {
+  order: 1;
+  flex: none;
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+.page-header-title > .head-actions:has(+ .head-aside) {
+  flex-grow: 1;
+  justify-content: flex-end;
+}
 .page-header-title > .page-header-meta {
   order: 2;
   flex-basis: 100%;
@@ -121,8 +135,18 @@
   .page-header-title > .page-header-meta {
     order: 0;
   }
-  .page-header-compact .page-header-title > .head-actions {
+  .page-header-title > .head-aside {
+    order: 0;
+  }
+  .page-header-title > .head-actions:has(+ .head-aside) {
+    justify-content: flex-start;
+  }
+  .page-header-compact .page-header-title > .head-actions,
+  .page-header-compact .page-header-title > .head-aside {
     order: 1;
+  }
+  .page-header-compact .page-header-title > .head-actions:has(+ .head-aside) {
+    justify-content: flex-end;
   }
   .page-header-compact .page-header-title > .page-header-meta {
     order: 2;
@@ -391,6 +415,11 @@
 /* one section of values with counts, then the saved searches with their bell and remove buttons */
 .facet-section {
   min-width: 0;
+}
+/* rows of 30px, 1px apart, as the list's buttons */
+.facet-skeleton {
+  gap: calc(var(--s-16) + 1px);
+  padding: var(--s-8);
 }
 .facet-section > .side-heading ~ .side-heading {
   margin-top: var(--s-16);

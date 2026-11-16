@@ -8,8 +8,10 @@ Adds a bridge agent to the first project, @-mentions it in the rollback run's th
 runs the real CLI (`cosmos agent run --once`) for each case: `--exec` with this script as the agent (it reads
 the mention on stdin, calls `get_run` on `/mcp` with the token the bridge put in its environment, and prints
 its answer), `--acp` with the fake ACP agent of the tests, then a failing command, a reply that looks like a
-secret, an empty answer, a timeout and the hourly cap; last, a listening bridge (no `--once`) stopped with
-SIGTERM mid-answer, whose mention the next run answers. Each mention's end state is checked through the REST
+secret, an empty answer, a timeout and the hourly cap; then a listening bridge (no `--once`) stopped with
+SIGTERM mid-answer, whose mention the next run answers, and one whose mention a person stops (spec 15 §4.10).
+The `--exec` answer's steps are checked (spec 15 §4.9): the bridge's own note, a step the command wrote, and
+the read cosmos recorded for the `get_run` call the command made with the `X-Cosmos-Mention` header. Each mention's end state is checked through the REST
 API, and the bridge's own output must never contain the token. Side effects on the stack: two users, the
 agent (disabled at the end) and its comments. Exits 1 if any check fails.
 """
@@ -62,10 +64,13 @@ def answer() -> int:
     """The `--exec` agent: the mention on stdin, the token and MCP URL in the environment."""
     item = json.load(sys.stdin)
     print("Calling get_run", file=sys.stderr, flush=True)
+    step = {"key": "check-1", "kind": "tool", "label": "Look things up", "status": "done", "input_tokens": 7}
+    print(json.dumps({"step": step}), file=sys.stderr, flush=True)
     mcp_url, token = os.environ.get("COSMOS_MCP_URL", ""), os.environ.get("COSMOS_AGENT_TOKEN", "")
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
     body["params"] = {"name": "get_run", "arguments": {"run": item["run"]}}
-    r = httpx.post(mcp_url, json=body, headers=MCP_HEADERS | {"Authorization": f"Bearer {token}"}, timeout=30)
+    headers = MCP_HEADERS | {"Authorization": f"Bearer {token}", "X-Cosmos-Mention": str(item["id"])}
+    r = httpx.post(mcp_url, json=body, headers=headers, timeout=30)
     run = r.json()["result"]["structuredContent"]["run"]
     print("Writing the answer", file=sys.stderr, flush=True)
     print(f"Run {run['slug']} is {run['status']} with {run['samples']} samples.")
@@ -138,6 +143,25 @@ def main() -> int:
         "the agent's reply used get_run over MCP and answers in the thread",
         reply,
     )
+    steps = asker.get(f"/api/mentions/{state.get('id')}/steps").json().get("items", [])
+    labels = [(s["source"], s["kind"], s["label"]) for s in steps]
+    check(
+        ("runner", "note", "Waking agent_bridge_check.py") in labels
+        and ("runner", "tool", "Look things up") in labels
+        and ("runner", "note", "Writing the answer") in labels
+        and all(s["status"] == "done" for s in steps),
+        "the bridge posts its note, the command's step and its stderr lines as steps",
+        labels,
+    )
+    read = next((s for s in steps if s["source"] == "cosmos"), None)
+    check(
+        read is not None
+        and read["kind"] == "read"
+        and (read.get("target") or {}).get("type") == "run"
+        and (read.get("target") or {}).get("id") == run,
+        "cosmos records the get_run call sent with X-Cosmos-Mention as a read of the run",
+        labels,
+    )
 
     # --acp: the fake ACP agent of the tests
     with tempfile.TemporaryDirectory() as tmp:
@@ -166,6 +190,11 @@ def main() -> int:
             and servers[0].get("url") == f"{check.url}/mcp"
             and headers.get("Authorization", "").startswith("Bearer cosa_"),
             "session/new gets the cosmos MCP server with the agent token as its bearer header",
+        )
+        check(
+            headers.get("X-Cosmos-Mention") == str(state.get("id")),
+            "session/new names the mention in the X-Cosmos-Mention header",
+            headers.get("X-Cosmos-Mention"),
         )
         check(token not in seen.get("prompt", "x" + token), "the prompt does not carry the token")
         picked = {
@@ -242,6 +271,37 @@ def main() -> int:
     check(
         state.get("status") == "answered" and reply is not None,
         "the next run answers the mention the stopped bridge left",
+        state,
+    )
+
+    # a person stops the mention a listening bridge is answering
+    asked = ask(f"@{handle} stop me")
+    argv, env = command("--exec", "--", sys.executable, str(SUPPORT / "answer_exec.py"), "sleep")
+    listening = subprocess.Popen(
+        argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=ROOT
+    )
+    for _ in range(60):
+        state = thread(asked)[0]
+        if state.get("status") == "working":
+            break
+        time.sleep(0.5)
+    stopped = asker.post(f"/api/mentions/{state.get('id')}/stop")
+    check(stopped.status_code == 200, "the asker stops the mention", stopped.text[:200])
+    time.sleep(3)  # the bridge hears the stop event and stops the command
+    listening.send_signal(signal.SIGTERM)
+    out, err = listening.communicate(timeout=90)
+    check(token not in out + err, "the bridge prints no token (stopped)")
+    check(
+        f"mention {state.get('id')}: stopped by e2e-bridge-asker in " in out,
+        "the bridge says who stopped the mention",
+        (out[-300:], err[-300:]),
+    )
+    state, reply = thread(asked)
+    check(
+        state.get("status") == "stopped"
+        and (state.get("stopped_by") or {}).get("login") == "e2e-bridge-asker"
+        and reply is None,
+        "a stopped mention stays stopped, with no reply",
         state,
     )
 

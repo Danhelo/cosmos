@@ -20,7 +20,7 @@
 .timeline-lane {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-10);
+  border-radius: var(--r-14);
   padding: var(--s-8) var(--s-12);
   min-width: 0;
 }
@@ -79,10 +79,7 @@
   color: var(--fg-muted);
 }
 .timeline-toggle:hover {
-  background: var(--surface-2);
-}
-.timeline-toggle:focus-visible {
-  outline: 2px solid var(--focus);
+  background: var(--surface-hover);
 }
 @media (hover: none) {
   .timeline-toggle {
@@ -286,7 +283,7 @@
   gap: var(--s-4);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-10);
+  border-radius: var(--r-14);
   padding: var(--s-8) var(--s-12);
   min-width: 0;
 }

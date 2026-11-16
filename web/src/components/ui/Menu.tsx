@@ -2,6 +2,7 @@ import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { cx } from "./cx";
 import { Icon, type IconName } from "./Icon";
+import { Kbd } from "./Kbd";
 import { Popover } from "./Popover";
 
 export type MenuItem = {
@@ -77,7 +78,7 @@ export function Menu({ items, onClose, label, className }: { items: MenuEntry[];
           <>
             {item.icon ? <Icon name={item.icon} size={14} /> : null}
             <span className="menu-label">{item.label}</span>
-            {item.kbd ? <kbd className="menu-kbd">{item.kbd}</kbd> : null}
+            {item.kbd ? <Kbd className="menu-kbd">{item.kbd}</Kbd> : null}
           </>
         );
         const cls = cx("menu-item", item.danger && "menu-item-danger");

@@ -1,0 +1,181 @@
+/* The side panel (docs/specs/14 §2.7): its frame, tabs, drawer and sheet, and the Details tab. Wide screens: the
+   app grid's third column, --w-panel wide, beside main (nothing covers it); full width covers main, not the
+   sidebar. 721 to 1100px: a drawer from the right over a scrim. Phones: the kit's Sheet at full height. The
+   slide in and out is motion.css's (M11). */
+@layer shell {
+.side-panel {
+  grid-column: 3;
+  grid-row: 1;
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  /* the person's width (ColumnHandle) between 360 and 960, main keeping 480 of text beside it; never under the
+     default, so a narrow window keeps today's panel */
+  width: clamp(var(--w-panel-min), var(--col-panel, var(--w-panel)), max(var(--w-panel), min(var(--w-reading), calc(100vw - var(--app-nav-w, 0px) - var(--w-read-min) - 2 * var(--s-20) - var(--s-16)))));
+  height: 100dvh;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+}
+.side-panel[data-full] {
+  position: fixed;
+  inset: 0 0 0 var(--app-nav-w);
+  z-index: var(--z-topbar);
+  width: auto;
+  height: auto;
+}
+.side-panel[data-mode="drawer"] {
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: var(--z-popover);
+  width: min(var(--w-panel), 100vw);
+  height: auto;
+  box-shadow: var(--shadow-overlay);
+}
+.side-panel[data-mode="drawer"][data-full] {
+  left: var(--w-rail-nav);
+  width: auto;
+}
+.side-panel-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-popover);
+  background: var(--scrim);
+}
+/* reading mode hides the panel and keeps it mounted: it shows again as it was, a draft in its composer too */
+.app[data-reading-mode] .side-panel,
+.app[data-reading-mode] .side-panel-scrim {
+  display: none;
+}
+
+.side-panel-frame {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* the header row: the tabs on the hairline (the first tab's label lines up with the body), the two buttons at
+   the right */
+.side-panel-head {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-8);
+  height: 48px;
+  padding: 0 var(--s-8) 0 var(--s-4);
+  border-bottom: 1px solid var(--border);
+}
+.side-panel-head .tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0 0 -1px;
+  border-bottom: 0;
+  --tabs-bg: var(--surface);
+}
+/* the buttons sit on the tabs' line: a box as high as a tab, at the bottom of the row */
+.side-panel-tools {
+  flex: none;
+  align-self: flex-end;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: var(--h-lg);
+}
+.side-panel-tools .btn {
+  color: var(--fg-2);
+}
+.side-panel-tools .btn:hover {
+  color: var(--fg);
+}
+.side-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--s-16);
+}
+.side-panel-body > :first-child {
+  margin-top: 0;
+}
+/* full width keeps the reading measure */
+.side-panel[data-full] .side-panel-body > * {
+  max-width: var(--w-reading);
+  margin-inline: auto;
+}
+
+/* phones: the kit's sheet at full height, its title kept for the dialog's name but not drawn: the tab row, with
+   "Close the panel", is the sheet's head; the frame scrolls its own body under the tabs */
+dialog.panel-sheet .dialog-head {
+  display: none;
+}
+dialog.panel-sheet {
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+}
+dialog.panel-sheet .dialog-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+dialog.panel-sheet .dialog-body > div {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* ------------------------------------------------------------------ the Details tab */
+
+.side-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.side-block > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+  min-height: 28px;
+  cursor: pointer;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.side-block > summary:hover {
+  color: var(--fg);
+}
+.side-block-body {
+  padding: var(--s-4) 0 0;
+  min-width: 0;
+}
+.side-block-body > :last-child {
+  margin-bottom: 0;
+}
+.side-panel dl.facts,
+.panel-sheet dl.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s-6) var(--s-16);
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.side-panel dl.facts > div,
+.panel-sheet dl.facts > div {
+  display: contents;
+}
+.side-panel dl.facts dt,
+.panel-sheet dl.facts dt {
+  color: var(--fg-muted);
+}
+.side-panel dl.facts dd,
+.panel-sheet dl.facts dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+}

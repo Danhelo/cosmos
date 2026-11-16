@@ -80,7 +80,8 @@ use a virtualised list.
 
 Nothing readable without login. Roles: viewer (read, comment), uploader (+ upload, pin), admin (+ users,
 tokens, deletes). Tokens shown once, stored hashed, revocable. Transcript text always rendered as escaped
-text; stored HTML reports served in a sandboxed iframe with strict CSP. Deletes are admin-only and soft for
+text; comments and agent answers as the safe Markdown subset (spec 15); stored HTML reports served in a sandboxed iframe with strict CSP, from the cookie-less frames endpoint
+(`/api/frames/`, `sandbox allow-scripts` and `default-src 'none'`: no network, an opaque origin). Deletes are admin-only and soft for
 30 days.
 
 ## Storage and retention
@@ -117,3 +118,4 @@ Agreed with Daniel in the thread "Brainstorm Cosmos next features"; they take ef
 | Repository | Private, could later move into ma-auto-evals | Public on GitHub (MIT), with the upload action inside it ([10](specs/10-distribution.md)) |
 | New projects | One instance, one repo | Teams request a project and a site admin (Daniel or another host admin) approves it ([01](specs/01-projects.md)) |
 | Agents | None | Any agent reads cosmos over MCP; agents are project members you @-mention in comments, run by their owners with their own credentials ([04](specs/04-mcp-server.md), [05](specs/05-agents.md)) |
+| Formatting | Text only | A safe Markdown subset for comments, agent answers and write-ups; transcripts stay text ([15](specs/15-threads-agents.md)) |

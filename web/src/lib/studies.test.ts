@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { RunSummary, StudyLaunch } from "../api";
-import { callLinks, experimentSpend, groupByStudy, launchLabel, launchTone, ledgerRows, spendLine, studyRole, usd, variantHref, variantTone } from "./studies";
+import type { RunSummary, StudyDetail, StudyLaunch, StudyVariant } from "../api";
+import { callLinks, experimentSpend, groupByStudy, launchLabel, launchState, launchTone, ledgerRows, spendLine, STUDY_TABS, studyRole, usd, variantHref, variantTone } from "./studies";
 
 const run = (slug: string, study: RunSummary["study"] = null) => ({ slug, study }) as RunSummary;
 const S = { slug: "st", name: "audit", role: "experiment" as const, experiment: "exp-1" };
@@ -60,5 +60,32 @@ describe("studies", () => {
     ]);
     expect(studyRole(audit)).toBe("audit run");
     expect(studyRole(S)).toBe("exp-1");
+  });
+
+  it("states a launch for the aside: rejected, launched with a warning, launched, or its status", () => {
+    const v = (status: StudyVariant["status"], extra: Partial<StudyVariant> = {}): StudyVariant => ({ id: "V1", status, rationale: null, problems: [], warnings: [], epochs_done: 2, scenario: null, ...extra });
+    const state = (status: string | null, variants: StudyVariant[]) => {
+      const s = launchState({ status, variants });
+      return [s.label, s.tone, s.note];
+    };
+    for (const status of ["rejected", "refused", "failed", "error"]) expect(state(status, [v("launched")])).toEqual(["rejected", "danger", null]);
+    expect(state("ran", [v("rejected", { problems: ["variant V 2: id may only use letters"] }), v("rejected", { problems: ["second"] })])).toEqual(["rejected", "danger", "rejected: variant V 2: id may only use letters"]);
+    expect(state("ran", [v("launched"), v("warned", { warnings: ["the probe may not see a change"] })])).toEqual(["launched with a warning", "notice", "warned: the probe may not see a change"]);
+    expect(state("ran", [v("launched")])).toEqual(["launched", "ok", null]);
+    expect(state("needs_confirmation", [v("proposed")])).toEqual(["needs confirmation", "notice", null]);
+    expect(state(null, [])).toEqual(["unknown", "notice", null]);
+  });
+
+  it("lists the study's tabs in order, Write-up only with a write-up or reports, Transcript not on share links", () => {
+    const study = { has_writeup: false, reports: 0, claim_count: 9, experiments: [{}, {}, {}] } as unknown as StudyDetail;
+    const shown = (s: StudyDetail, share = false) => STUDY_TABS.filter((t) => t.shown(s, share)).map((t) => t.key);
+    expect(STUDY_TABS.map((t) => t.key)).toEqual(["writeup", "claims", "search", "ledger", "transcript", "brief"]);
+    expect(shown(study)).toEqual(["claims", "search", "ledger", "transcript", "brief"]);
+    expect(shown(study, true)).toEqual(["claims", "search", "ledger", "brief"]);
+    const writeup = STUDY_TABS[0]!;
+    expect([shown({ ...study, has_writeup: true })[0], writeup.label({ ...study, has_writeup: true })]).toEqual(["writeup", "Write-up"]);
+    expect([shown({ ...study, reports: 2 })[0], writeup.label({ ...study, reports: 2 })]).toEqual(["writeup", "Reports"]);
+    expect(STUDY_TABS.map((t) => t.count?.(study))).toEqual([undefined, 9, 3, undefined, undefined, undefined]);
+    expect(STUDY_TABS[1]!.count!({ ...study, claim_count: null })).toBeUndefined();
   });
 });

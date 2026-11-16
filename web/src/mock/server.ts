@@ -40,6 +40,7 @@ import {
   type ShareLink,
   type ShareLinkCreate,
 } from "../api";
+import { hasChannelPosts } from "../lib/adapters";
 import { handleProblem } from "../lib/agents";
 import { rowStatus } from "../lib/diff";
 import { defaultBranch } from "../lib/tree";
@@ -49,9 +50,10 @@ import * as l2 from "./l2";
 import { judgeAudits } from "./judgeAudits";
 import { autoBaseline, checkRules, compare, gradedScorers, primaryScore, runHealth, rulesJson, sampleFlags, scoreValues, transcriptPairs, weigh, type Point } from "./health";
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
-import { claimAccuracy, reviewClaim, setReviewBlind, studies, studyClaims, studyDetail, studyRuns } from "./studies";
+import { claimAccuracy, isReviewSample, revealStudy, reviewClaim, reviewSample, setReviewBlind, startBlind, startBlindLate, studies, studyClaims, studyDetail, studyReview, studyRunFile, studyRuns } from "./studies";
 import * as rx from "./researcher";
 import * as tg from "./tags";
+import { extraStudyDetail, findIn, homeOf, shellOf, studyList } from "./home";
 
 /** The highlights export as a file, made in the browser (mock mode has no server to download from). */
 export const mockExport = rx.exportHighlights;
@@ -59,6 +61,10 @@ export const mockExport = rx.exportHighlights;
 type Handler = (match: RegExpMatchArray, query: URLSearchParams, body: unknown) => unknown;
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** The most of a message's content that one message by its place gives (`GET …/messages/{seq}`). */
+const MESSAGE_CHARS = 4000;
+/** `?mock_missing=1`: every message read by its place is a 404 (the peek's failed card). */
+const MISSING = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mock_missing") === "1";
 
 function page<T>(items: T[], query: URLSearchParams, defaultLimit = 50) {
   const offset = Number(query.get("offset") ?? 0);
@@ -165,12 +171,12 @@ function withHealth(run: RunSummary): RunSummary {
   return { ...run, health: health ? { level: health.level, samples: health.samples } : null, tags: tg.namesOn("run", run.slug) };
 }
 
-/** The samples as the comparison reads them; the baseline run's l1 spread scores are lower than the head's. */
+/** The samples as the comparison reads them (the rich run against its baseline: the two regressions of spec 18's
+ * baseline line, a dirty rate and off-seat ops). */
 function points(run: RunDetail): Point[] {
   return run.samples.map((s) => {
     const detail = fx.mockSample(s.id)?.detail;
     const values = scoreValues(detail?.scores ?? {});
-    if (run.slug === fx.BASELINE_RUN && s.condition === "l1" && "score.spread" in values) values["score.spread"] = 0.375;
     for (const [name, value] of Object.entries(detail?.metrics ?? {})) values[`metric.${name}`] = value;
     if (s.adapters?.some((a) => a.name === "orbit_audit")) {
       values["interventions.applied"] = s.interventions.applied;
@@ -667,6 +673,9 @@ function sharedInfo(link: ShareLink): SharedInfo {
 
 /** Whether a shared read stays inside the link's target (the server checks it in its access layer). */
 function sharedReaches(link: ShareLink, rest: string): boolean {
+  // a report, a frame, the study's shelf and write-up, a page (spec 16 §7): only through a whole-run link
+  const report = rp.sharedReportReach(rest, { run: link.run_slug, files: link.include_files, comments: link.include_comments });
+  if (report !== undefined) return link.target_type === "run" && report;
   const [sample, branch] = link.target_id.split(":");
   const run = rest.match(/^\/runs\/([^/]+)(\/files\/.*|\/results|\/samples)?$/);
   if (run) return link.target_type === "run" && decodeURIComponent(run[1]!) === link.run_slug && (!run[2] || run[2] === "/results" || run[2] === "/samples" || link.include_files);
@@ -690,6 +699,10 @@ function sharedReaches(link: ShareLink, rest: string): boolean {
 /** Trim a shared answer as the server does: no files or store unless included, one branch for a branch link. */
 function sharedAnswer(link: ShareLink, rest: string, answer: unknown): unknown {
   if (/^\/runs\/[^/]+$/.test(rest) && !link.include_files) return { ...(answer as RunDetail), files: [] };
+  // a share link is never veiled (spec 17): its files, the study and its claims as everyone sees them
+  if (/^\/runs\/[^/]+$/.test(rest)) return { ...(answer as RunDetail), files: (answer as RunDetail).files.map((f) => ({ ...f, veiled: false })) };
+  const sharedStudy = rest.match(/^\/studies\/([^/]+)$/);
+  if (sharedStudy) return studyDetail(decodeURIComponent(sharedStudy[1]!), false, true) ?? answer;
   if (/^\/runs\/[^/]+\/results$/.test(rest)) return { ...(answer as Results), checks: null };
   if (/^\/samples\/\d+$/.test(rest)) {
     const detail = answer as SampleDetail;
@@ -701,13 +714,15 @@ function sharedAnswer(link: ShareLink, rest: string, answer: unknown): unknown {
       store_keys: branch || !link.include_files ? [] : detail.store_keys,
     };
   }
-  if (/^\/studies\/[^/]+\/claims$/.test(rest)) {
-    return { items: (answer as { items: Claim[] }).items.map(({ people: _p, ...c }) => ({ ...c, mine: null })) };
+  const sharedClaims = rest.match(/^\/studies\/([^/]+)\/claims$/);
+  if (sharedClaims) {
+    const all = studyClaims(decodeURIComponent(sharedClaims[1]!), false, true) ?? (answer as { items: Claim[] });
+    return { items: all.items.map(({ people: _p, ...c }) => ({ ...c, mine: null })), seen: true, blind: "none" };
   }
   if (rest === "/comments") {
     const branch = link.target_type === "branch" ? link.target_id : null;
     const items = (answer as { items: Comment[] }).items.filter((c) => !branch || c.target_id === branch || c.target_id.startsWith(`${branch}:`));
-    return { items: items.map((c) => ({ ...c, author: { ...c.author, avatar_url: null } })) };
+    return { items: items.map((c) => ({ ...c, author: { ...c.author, avatar_url: null } })), threads: sharedThreads(items) };
   }
   return answer;
 }
@@ -772,7 +787,8 @@ function findMentions(slug: string | undefined, body: string): MentionRef[] {
 function simulateAgent(comment: Comment, state: MentionState) {
   const agent = fx.agents.find((a) => a.handle === state.handle)!;
   const row = fx.mentions.find((r) => r.id === state.id);
-  const step = (ms: number, apply: () => void) => setTimeout(apply, ms);
+  // an agent deleted meanwhile does nothing more
+  const step = (ms: number, apply: () => void) => setTimeout(() => (state.deleted ? undefined : apply()), ms);
   step(1500, () => {
     state.status = "working";
     state.progress = agent.runner === "hosted" ? "Calling get_run" : "Waking Claude Code";
@@ -929,6 +945,18 @@ const routes: [string, RegExp, Handler][] = [
     (m) => {
       const agent = agentOf(m[1]!, m[2]!);
       if (!agent.disabled_at) Object.assign(agent, { disabled_at: now(), disabled_by: fx.ME, can_enable: true, status: "disabled", open_mentions: 0 });
+    },
+  ],
+  [
+    // for good: out of every list (mock/threads.ts marks what it wrote, which keeps its name)
+    "POST",
+    /^\/api\/projects\/([^/]+)\/agents\/([^/]+)\/delete$/,
+    (m) => {
+      const agent = agentOf(m[1]!, m[2]!);
+      const row = fx.projects.find((p) => p.slug === agent.project);
+      if (row?.settings.agents?.on_run_ready === agent.handle) row.settings.agents.on_run_ready = null;
+      fx.agents.splice(fx.agents.indexOf(agent), 1);
+      for (let i = fx.mentions.length - 1; i >= 0; i--) if (fx.mentions[i]!.agent === agent.handle) fx.mentions.splice(i, 1);
     },
   ],
   [
@@ -1236,7 +1264,7 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/samples\/(\d+)$/,
     (m) => {
       const detail = fx.mockSample(Number(m[1]))?.detail ?? notFound("sample");
-      return { ...detail, health: sampleHealth(detail, detail.project), score: sampleScore(detail.id) };
+      return { ...detail, health: sampleHealth(detail, detail.project), score: sampleScore(detail.id), tags: tg.namesOn("sample", String(detail.id)) };
     },
   ],
   [
@@ -1249,6 +1277,20 @@ const routes: [string, RegExp, Handler][] = [
       const items =
         kind === "agent" ? (branch.agent ?? []) : kind === "chat" ? branch.chat : kind === "channel" ? branch.channel : [...branch.channel, ...branch.chat];
       return page(agent ? items.filter((msg) => msg.agent === agent) : items, q, 500);
+    },
+  ],
+  [
+    "GET",
+    /^\/api\/samples\/(\d+)\/branches\/([^/]+)\/messages\/(\d+)$/,
+    (m, q) => {
+      // one message by its place, as the server gives it: in the transcript `kind` names (without it, the one
+      // the sample page opens on), its content cut at 4,000 characters
+      const sample = fx.mockSample(Number(m[1])) ?? notFound("sample");
+      const branch = sample.branches.find((b) => b.summary.key === decodeURIComponent(m[2]!)) ?? notFound("branch");
+      const kind = q.get("kind") ?? (hasChannelPosts(sample.detail) ? "channel" : "chat");
+      const items = kind === "agent" ? (branch.agent ?? []) : kind === "chat" ? branch.chat : branch.channel;
+      const found = (MISSING ? undefined : items.find((msg) => msg.seq === Number(m[3]))) ?? notFound(`message ${m[3]}`);
+      return { ...found, content: found.content.slice(0, MESSAGE_CHARS), truncated: found.content.length > MESSAGE_CHARS };
     },
   ],
   [
@@ -1502,6 +1544,140 @@ const routes: [string, RegExp, Handler][] = [
   ],
 ];
 
+// Spec 14 (the shell, Home, Search or ask): `/home`, `/shell`, `/find`, `POST /visit` and the studies list's four
+// new fields, ahead of the routes above.
+function projectRuns(slug: string): RunSummary[] {
+  return fx.runs.filter((r) => r.project === slug).map(withHealth);
+}
+
+routes.unshift(
+  [
+    "GET",
+    /^\/api\/projects\/([^/]+)\/home$/,
+    (m) => {
+      const p = project(m[1]!);
+      const runs = projectRuns(p.slug);
+      const meta = { repos: p.repos.length, members: fx.members[p.slug]?.length ?? 0, bytes: runs.reduce((sum, r) => sum + r.bytes, 0), quota_bytes: fx.effectiveQuota(p), created_at: p.created_at };
+      return homeOf(p.slug, runs, meta);
+    },
+  ],
+  ["GET", /^\/api\/projects\/([^/]+)\/shell$/, (m) => shellOf(project(m[1]!).slug, projectRuns(project(m[1]!).slug))],
+  [
+    "GET",
+    /^\/api\/projects\/([^/]+)\/find$/,
+    (m, q) => {
+      const p = project(m[1]!);
+      const text = q.get("q") ?? "";
+      if (text.length > 200) fail(422, "q: at most 200 characters");
+      return findIn(p.slug, text, q.get("run"), projectRuns(p.slug));
+    },
+  ],
+  [
+    "POST",
+    /^\/api\/projects\/([^/]+)\/visit$/,
+    (m) => {
+      project(m[1]!);
+      return undefined;
+    },
+  ],
+  ["GET", /^\/api\/projects\/([^/]+)\/studies$/, (m) => ({ items: studyList(project(m[1]!).slug) })],
+  ["GET", /^\/api\/studies\/([^/]+)$/, (m, q) => extraStudyDetail(m[1]!) ?? studyDetail(m[1]!, q.get("blind") === "1") ?? notFound("study")],
+  ["GET", /^\/api\/studies\/([^/]+)\/claims$/, (m, q) => (extraStudyDetail(m[1]!) ? { items: [] } : (studyClaims(m[1]!, q.get("blind") === "1") ?? notFound("study")))],
+);
+
+// Spec 17 (the veil and blind review): the reveal, the start of blind review, blind review's claims, the run frame's reads (sample 101
+// stands in for the study's experiment samples; their branches read as the sample's own) and a study run's files,
+// whose veiled ones answer 409 until the mock viewer has seen the study.
+routes.unshift(
+  ["POST", /^\/api\/studies\/([^/]+)\/reveal$/, (m) => revealStudy(decodeURIComponent(m[1]!)) ?? notFound("study")],
+  ["POST", /^\/api\/studies\/([^/]+)\/blind$/, (m) => startBlind(decodeURIComponent(m[1]!)) ?? notFound("study")],
+  ["GET", /^\/api\/studies\/([^/]+)\/review$/, (m) => studyReview(decodeURIComponent(m[1]!)) ?? notFound("study")],
+  ["GET", /^\/api\/studies\/([^/]+)\/review\/samples\/(\d+)$/, (m, q) => reviewSample(decodeURIComponent(m[1]!), Number(m[2]), q.get("claim") ? Number(q.get("claim")) : null, fx.mockSample(Number(m[2]))?.detail) ?? notFound("sample")],
+  [
+    "GET",
+    /^\/api\/studies\/([^/]+)\/review\/samples\/(\d+)(\/branches\/[^/]+\/(?:messages|events))$/,
+    (m, q) => {
+      if (!isReviewSample(decodeURIComponent(m[1]!), Number(m[2]))) notFound("sample");
+      return dispatch("GET", new URL(`/api/samples/${m[2]}${m[3]}?${q.toString()}`, "http://mock.local"));
+    },
+  ],
+  [
+    "GET",
+    /^\/api\/runs\/([^/]+)\/files\/(.+)$/,
+    (m) => {
+      const file = studyRunFile(decodeURIComponent(m[1]!), m[2]!.split("/").map(decodeURIComponent).join("/")) ?? notFound("file");
+      if (file.veiled) fail(409, "shown after you see the study");
+      return { path: file.path };
+    },
+  ],
+);
+
+// Spec 15 (threads, agent traces, asks, the live stream): ./threads answers its routes, and adds its fields to the
+// comments, agents, mention rows and shell of the routes above, ahead of them.
+import { sharedThreads, threadRoutes } from "./threads";
+
+routes.unshift(...threadRoutes([...routes]));
+
+// Spec 16 (reports): ./reports answers the shelves, report views, frames, the write-up and pages, ahead of the
+// routes above; `/api/comments?doc=` lists a document's block comments and leaves every other query to them.
+import * as rp from "./reports";
+
+const beforeReports = [...routes];
+const reportLimit = (q: URLSearchParams) => {
+  const raw = q.get("limit");
+  if (raw === null) return undefined;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 500) fail(422, "limit: 1 to 500");
+  return n;
+};
+const filePathOf = (m: RegExpMatchArray) => m[2]!.split("/").map(decodeURIComponent).join("/");
+
+routes.unshift(
+  ["GET", /^\/api\/runs\/([^/]+)\/reports$/, (m, q) => rp.runShelf(decodeURIComponent(m[1]!), reportLimit(q)) ?? notFound("run")],
+  ["GET", /^\/api\/studies\/([^/]+)\/reports$/, (m, q) => rp.studyShelf(decodeURIComponent(m[1]!), reportLimit(q)) ?? notFound("study")],
+  ["GET", /^\/api\/runs\/([^/]+)\/reports\/(.+)$/, (m) => rp.reportView(decodeURIComponent(m[1]!), filePathOf(m)) ?? notFound("report")],
+  [
+    "GET",
+    /^\/api\/studies\/([^/]+)\/writeup$/,
+    (m) => {
+      startBlindLate();
+      return rp.studyWriteup(decodeURIComponent(m[1]!)) ?? notFound("study");
+    },
+  ],
+  [
+    "GET",
+    /^\/api\/runs\/([^/]+)\/frame$/,
+    (m, q) => {
+      startBlindLate();
+      return rp.frameUrl(decodeURIComponent(m[1]!), q.get("path") ?? "") ?? notFound("report");
+    },
+  ],
+  ["POST", /^\/api\/pages$/, (_m, _q, body) => rp.createPage(body as Parameters<typeof rp.createPage>[0])],
+  ["GET", /^\/api\/pages\/(\d+)$/, (m) => rp.page(Number(m[1])) ?? notFound("page")],
+  ["PATCH", /^\/api\/pages\/(\d+)$/, (m, _q, body) => rp.patchPage(Number(m[1]), body as { title?: string; body?: string }) ?? notFound("page")],
+  [
+    "DELETE",
+    /^\/api\/pages\/(\d+)$/,
+    (m) => {
+      if (!rp.deletePage(Number(m[1]))) notFound("page");
+      return undefined;
+    },
+  ],
+  [
+    "GET",
+    /^\/api\/comments$/,
+    (m, q, body) => {
+      const doc = q.get("doc");
+      if (doc) return rp.docComments(doc);
+      for (const [verbs, pattern, handler] of beforeReports) {
+        const match = verbs.split("|").includes("GET") ? "/api/comments".match(pattern) : null;
+        if (match) return handler(match, q, body);
+      }
+      return notFound(m[0]);
+    },
+  ],
+);
+
 function dispatch(method: string, parsed: URL, body?: unknown): unknown {
   for (const [verbs, pattern, handler] of routes) {
     if (!verbs.split("|").includes(method)) continue;
@@ -1511,8 +1687,12 @@ function dispatch(method: string, parsed: URL, body?: unknown): unknown {
   throw new ApiError(404, `mock: no route for ${method} ${parsed.pathname}`);
 }
 
-export async function mockRequest<T>(method: string, url: string, body?: unknown): Promise<T> {
-  await delay(120 + Math.random() * 120);
+/** `?mock_slow=1`: every request waits 800 ms, so a route load passes 300 ms and the brand star turns. */
+const SLOW = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mock_slow") === "1";
+
+export async function mockRequest<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  await delay(SLOW ? 800 : 120 + Math.random() * 120);
+  if (signal?.aborted) throw new DOMException("The request was aborted", "AbortError");
   const parsed = new URL(url, "http://mock.local");
   // What a share link shows: the private route's answer, kept to the link's target.
   const shared = parsed.pathname.match(/^\/api\/shared\/([^/]+)(\/.*)?$/);

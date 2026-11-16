@@ -42,7 +42,8 @@ function TableView({ table }: { table: PanelTable }) {
   );
 }
 
-function PanelBody({ panel }: { panel: Panel }) {
+/** A framework panel's facts and tables, or its JSON when cosmos does not know its shape. */
+export function PanelBody({ panel }: { panel: Panel }) {
   const view = panelView(panel);
   if (!view) return <JsonTree value={panel.data} />;
   return (
@@ -81,16 +82,11 @@ export function PanelBlocks({ panels, wide }: { panels: Panel[]; wide: boolean }
   );
 }
 
-export function MetricsBlock({ metrics, wide }: { metrics: SampleDetail["metrics"]; wide: boolean }) {
-  const groups = metricGroups(metrics);
-  if (!groups.length) return null;
+/** The sample's metrics, grouped by the adapter that derived them. */
+export function MetricsBody({ metrics }: { metrics: SampleDetail["metrics"] }) {
   return (
-    <details open={wide} key={`metrics-${wide}`} className="side-block">
-      <summary>
-        <DisclosureIcon />
-        Metrics
-      </summary>
-      {groups.map(([group, rows]) => (
+    <>
+      {metricGroups(metrics).map(([group, rows]) => (
         <div key={group} className="metric-group">
           {group ? <p className="metric-group-name">{adapterLabel(group)}</p> : null}
           <ul className="kv-list">
@@ -103,6 +99,19 @@ export function MetricsBlock({ metrics, wide }: { metrics: SampleDetail["metrics
           </ul>
         </div>
       ))}
+    </>
+  );
+}
+
+export function MetricsBlock({ metrics, wide }: { metrics: SampleDetail["metrics"]; wide: boolean }) {
+  if (!metricGroups(metrics).length) return null;
+  return (
+    <details open={wide} key={`metrics-${wide}`} className="side-block">
+      <summary>
+        <DisclosureIcon />
+        Metrics
+      </summary>
+      <MetricsBody metrics={metrics} />
     </details>
   );
 }
@@ -110,11 +119,10 @@ export function MetricsBlock({ metrics, wide }: { metrics: SampleDetail["metrics
 type Loaded = { state: "loading" } | { state: "done"; value: unknown } | { state: "error"; error: Error };
 
 /** The sample's Inspect store: its keys, each value fetched from the log on demand. */
-export function StoreBlock({ sample }: { sample: SampleDetail }) {
+export function StoreBody({ sample }: { sample: SampleDetail }) {
   const keys = sample.store_keys ?? [];
   const reader = useReader();
   const [values, setValues] = useState<Record<string, Loaded>>({});
-  if (!keys.length) return null;
   const load = async (key: string) => {
     setValues((v) => ({ ...v, [key]: { state: "loading" } }));
     try {
@@ -131,30 +139,39 @@ export function StoreBlock({ sample }: { sample: SampleDetail }) {
       return next;
     });
   return (
+    <ul className="store-keys">
+      {keys.map((key) => {
+        const loaded = values[key];
+        return (
+          <li key={key}>
+            <button type="button" className="store-key" aria-expanded={Boolean(loaded)} onClick={() => (loaded ? hide(key) : load(key))}>
+              <DisclosureIcon /> <span className="mono">{key}</span>
+            </button>
+            {loaded?.state === "loading" ? <p className="muted small">Reading the log…</p> : null}
+            {loaded?.state === "error" ? <ErrorBox error={loaded.error} title="Couldn't read this value." onRetry={() => load(key)} /> : null}
+            {loaded?.state === "done" ? (
+              <div className="store-value">
+                <JsonTree value={loaded.value} />
+              </div>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** The store as a block of the share rail's Details. */
+export function StoreBlock({ sample }: { sample: SampleDetail }) {
+  const keys = sample.store_keys ?? [];
+  if (!keys.length) return null;
+  return (
     <details className="side-block store-block">
       <summary>
         <DisclosureIcon />
         Store ({keys.length})
       </summary>
-      <ul className="store-keys">
-        {keys.map((key) => {
-          const loaded = values[key];
-          return (
-            <li key={key}>
-              <button type="button" className="store-key" aria-expanded={Boolean(loaded)} onClick={() => (loaded ? hide(key) : load(key))}>
-                <DisclosureIcon /> <span className="mono">{key}</span>
-              </button>
-              {loaded?.state === "loading" ? <p className="muted small">Reading the log…</p> : null}
-              {loaded?.state === "error" ? <ErrorBox error={loaded.error} title="Couldn't read this value." onRetry={() => load(key)} /> : null}
-              {loaded?.state === "done" ? (
-                <div className="store-value">
-                  <JsonTree value={loaded.value} />
-                </div>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
+      <StoreBody sample={sample} />
     </details>
   );
 }

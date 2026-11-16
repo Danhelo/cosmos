@@ -1,19 +1,19 @@
 {
   "upload": {
-    "width": 976,
-    "height": 424
+    "width": 590,
+    "height": 398
   },
   "switcher": {
     "width": 348,
-    "height": 323
+    "height": 372
   },
   "runs": {
-    "width": 1280,
+    "width": 1054,
     "height": 440
   },
   "run": {
-    "width": 1264,
-    "height": 616
+    "width": 1038,
+    "height": 620
   },
   "sample": {
     "width": 1280,
@@ -24,23 +24,23 @@
     "height": 640
   },
   "compare": {
-    "width": 1264,
+    "width": 1038,
     "height": 520
   },
   "comments": {
-    "width": 336,
+    "width": 456,
     "height": 560
   },
   "share": {
     "width": 560,
-    "height": 473
+    "height": 474
   },
   "connect": {
-    "width": 984,
+    "width": 798,
     "height": 560
   },
   "agents": {
-    "width": 976,
+    "width": 1070,
     "height": 560
   }
 }

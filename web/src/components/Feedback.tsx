@@ -1,5 +1,5 @@
 // The feedback dialog (docs/specs/07-feedback.md): a bug, an idea or a question from any page, with the page
-// details shown, part by part, before they are sent. The header's Help menu opens it.
+// details shown, part by part, before they are sent. The account menu opens it.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { ApiError, api, type FeedbackContext as ReportContext, type FeedbackKind } from "../api";
@@ -18,7 +18,8 @@ import {
   type Environment,
 } from "../lib/feedback";
 import { formatBytes } from "../lib/format";
-import { Button, Dialog, Icon, type IconName } from "./ui";
+import { chord } from "../lib/palette";
+import { Button, Dialog, Icon, type IconName, Kbd } from "./ui";
 
 /** Dispatched on `window` after a report is sent, so a page listing reports can reload. */
 export const FEEDBACK_SENT = "cosmos:feedback-sent";
@@ -229,7 +230,9 @@ function FeedbackDialog({ open, opened, onClose }: { open: boolean; opened: numb
             {error}
           </span>
         ) : (
-          <span className="fb-hint">Ctrl+Enter sends</span>
+          <span className="fb-hint">
+            <Kbd>{chord("Enter")}</Kbd> sends
+          </span>
         )
       }
       footer={
@@ -343,7 +346,7 @@ function FeedbackDialog({ open, opened, onClose }: { open: boolean; opened: numb
   );
 }
 
-/** Puts the feedback dialog on the page and gives every component a way to open it (the Help menu, My
+/** Puts the feedback dialog on the page and gives every component a way to open it (the account menu, My
  * feedback). Closing it puts focus back on what opened it (the kit's Dialog does that). */
 export function FeedbackProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);

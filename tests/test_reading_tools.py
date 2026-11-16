@@ -486,7 +486,12 @@ def test_logged_in_browsers_get_the_page_title(world: World, caplog: pytest.LogC
         "release_team / l1 / epoch 1 vs release_team / plain / epoch 1 · default · cosmos"
     )
     assert head(world.vera, "/compare")[0] == "Compare transcripts · cosmos"
-    assert head(world.vera, "/p/default")[0] == "Runs · default · cosmos"
+    # spec 14: the project opens Home, titled with the project alone; a runs filter on it is the runs list
+    assert head(world.vera, "/p/default")[0] == "default · cosmos"
+    assert head(world.vera, "/p/default/runs")[0] == "Runs · default · cosmos"
+    assert head(world.vera, "/p/default?pr=12")[0] == "Runs · default · cosmos"
+    assert head(world.vera, "/p/default/studies")[0] == "Studies · default · cosmos"
+    assert head(world.vera, "/p/default/agents")[0] == "Agents · default · cosmos"
     assert head(world.vera, "/p/default/search?q=ship+it")[0] == "Search: ship it · default · cosmos"
     assert head(world.vera, "/p/default/search")[0] == "Search · default · cosmos"
     assert head(world.vera, "/p/default/settings/members")[0] == "Members · Settings · default · cosmos"
@@ -525,7 +530,7 @@ def test_logged_in_browsers_get_the_page_title(world: World, caplog: pytest.LogC
     assert head(world.vera, f"/runs/{world.other}/compare")[0] == "cosmos run"
     assert head(world.vera, "/p/other")[0] == "cosmos"
     assert head(world.olga, f"/samples/{l1}")[0] == "cosmos run"
-    assert head(world.olga, "/p/other")[0] == "Runs · Other &lt;team&gt; · cosmos"
+    assert head(world.olga, "/p/other")[0] == "Other &lt;team&gt; · cosmos"
     assert head(world.olga, f"/runs/{world.other}")[0] == "secret other run · Other &lt;team&gt; · cosmos"
     # assets are still files, and index.html is never served as a file
     assert world.anon.get("/index.html").text.count("<title>cosmos</title>") == 1

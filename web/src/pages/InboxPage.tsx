@@ -154,8 +154,8 @@ export function InboxPage() {
               </>
             ) : filtered ? (
               <EmptyState
-                icon="filter"
-                title={unreadOnly && !kind ? "Nothing unread." : "Nothing here."}
+                drawing={unreadOnly && !kind ? "clear" : "nomatch"}
+                title={unreadOnly && !kind ? "Nothing unread" : "Nothing here"}
                 action={
                   <Button size="sm" onClick={() => set({ unread: undefined, kind: undefined, offset: undefined })}>
                     Show everything
@@ -163,9 +163,7 @@ export function InboxPage() {
                 }
               />
             ) : (
-              <EmptyState icon="bell" title="Your inbox is empty.">
-                Mentions (@you in a comment), replies to threads you wrote in, your runs finishing and confirmed highlights land here.
-              </EmptyState>
+              <EmptyState drawing="clear" title="Clear sky" />
             )}
             {kind || offset ? null : <AdminSection />}
           </>

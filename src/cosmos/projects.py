@@ -102,6 +102,16 @@ class AgentProjectSettings(BaseModel):
     """The handle of an agent of the project that cosmos mentions on every run that becomes ready."""
 
 
+class ReportSettings(BaseModel):
+    """`settings.reports` (docs/specs/16-reports.md, 4.9): how uploaded HTML reports are shown."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scripts: bool = True
+    """Uploaded pages run their scripts, in a sandboxed frame with no network. Off: the frame and the files
+    endpoint serve them under a CSP that runs no script (read on every request)."""
+
+
 class ProjectSettings(BaseModel):
     """`projects.settings`. Later specs add their own keys; unknown keys are refused so typos show."""
 
@@ -129,6 +139,8 @@ class ProjectSettings(BaseModel):
     (docs/specs/08-researcher-ux.md "Notifications"); shown to project admins only."""
     agents: AgentProjectSettings = Field(default_factory=AgentProjectSettings)
     """Auto-triage: the agent mentioned when a run is ready."""
+    reports: ReportSettings = Field(default_factory=ReportSettings)
+    """Uploaded HTML reports; replaced as a whole by a PATCH, like `sharing`."""
 
 
 def project_settings(project: Project) -> ProjectSettings:

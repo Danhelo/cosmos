@@ -1,12 +1,13 @@
 /* Tabs (underline, as links or buttons) and the segmented control.
 
-   Tabs: 36 high, 13/500 --fg-2; the active one --fg with a 2px --accent-fg underline; counts are a neutral
-   small badge. On overflow the strip scrolls sideways behind an edge fade (Tabs sets data-overflow); a strip
-   without the component's script (the old .tabs markup) gets CSS-only shades at its cut-off edges. Phones
-   tighten the tabs so five fit at 390.
+   Tabs: 36 high, 13/500 --fg-2; the active one --fg with a 2px --accent-fg underline (the kit's Tabs slide a
+   marker in its place, M9); counts are a neutral small badge. On overflow the strip scrolls sideways behind an
+   edge fade (Tabs sets data-overflow); a strip without the component's script (the old .tabs markup) gets
+   CSS-only shades at its cut-off edges. Phones tighten the tabs so five fit at 390.
    Segmented: only for view modes that exclude each other; a track with the active segment raised on it. */
 @layer ui {
 .tabs {
+  position: relative;
   display: flex;
   gap: var(--s-4);
   margin-bottom: var(--s-16);
@@ -75,6 +76,29 @@
 .tabs a.active {
   color: var(--fg);
   border-bottom-color: var(--accent-fg);
+}
+/* the kit's Tabs: a marker under the active tab that slides to the new one (M9). useSlidingMarker writes
+   --marker-pos (a length) and --marker-size (the tab's width as a number of pixels: the 1px marker is scaled
+   to it) and sets data-marker="ready" after the first placement, so the first one does not slide; from then
+   the marker stands for the active tab's underline. */
+.tabs-marker {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 2px;
+  background: var(--accent);
+  transform-origin: left;
+  transform: translateX(var(--marker-pos, 0px)) scaleX(var(--marker-size, 0));
+  pointer-events: none;
+  visibility: hidden;
+}
+.tabs[data-marker="ready"] > .tabs-marker {
+  visibility: visible;
+  transition: transform var(--dur-180) var(--ease);
+}
+.tabs[data-marker="ready"] > .active {
+  border-bottom-color: transparent;
 }
 .tabs button:focus-visible,
 .tabs a:focus-visible {

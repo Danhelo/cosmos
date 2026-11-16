@@ -1,0 +1,706 @@
+/* Blind review in the review layout (docs/specs/17 §2.9 to §2.11): the header with its progress marks, one claim
+   with its evidence (dots, quote cards or citations), the answers and the lock line, the results at the end of a
+   pass, and the run frame. The sky stays still beside the claim (data-reading). */
+@layer pages {
+/* ------------------------------------------------------------------ the header */
+
+.review-head {
+  padding: var(--s-16) var(--s-32);
+  border-bottom: 1px solid var(--border);
+}
+.review-head-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-16);
+}
+.review-brand {
+  display: inline-flex;
+  flex: none;
+}
+.review-head-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.review-head-name {
+  font-weight: 600;
+}
+.review-head-study {
+  color: var(--fg-muted);
+}
+.review-head-end {
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+  margin-left: auto;
+}
+.review-progress {
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.review-marks {
+  display: flex;
+  gap: var(--s-8);
+}
+/* one claim: a small circle; answered is filled, the current one is the selected star (a static halo) */
+.review-mark {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+}
+.review-mark-done {
+  border-color: var(--accent-fg);
+  background: var(--accent-fg);
+}
+.review-mark-current {
+  border-color: var(--accent-fg);
+  box-shadow: var(--glow-star);
+}
+.review-leave {
+  height: var(--h-touch-sm);
+}
+.review-head-marks {
+  margin-top: var(--s-12);
+}
+/* the run frame: the bar's ends line up with the page under it (.page: --w-wide, centred, --s-20 at the sides) */
+.review-head-frame {
+  padding: var(--s-16) var(--s-20);
+}
+.review-head-frame > * {
+  max-width: calc(var(--w-wide) - 2 * var(--s-20));
+  margin-right: auto;
+  margin-left: auto;
+}
+@media (width <= 720px) {
+  .review-head {
+    padding: var(--s-12) var(--s-16);
+  }
+  .review-head-bar {
+    gap: var(--s-12);
+  }
+  .review-head-title {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ the claim */
+
+.review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-32);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  padding: var(--s-48) var(--s-32);
+}
+.review-claim {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-32);
+  min-width: 0;
+}
+.review-claim-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+.review-kind {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.review-words {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: var(--text-40);
+  font-weight: 400;
+  line-height: var(--lh-40);
+  overflow-wrap: anywhere;
+}
+/* focused by script when the claim arrives, so a reader's place moves with it; not a control: no ring */
+.review-words:focus {
+  outline: none;
+}
+.review-words-long {
+  font-size: var(--text-32);
+  line-height: var(--lh-32);
+}
+.review-words-empty {
+  font-family: var(--font);
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  color: var(--fg-muted);
+}
+.review-skeleton-words {
+  max-width: 640px;
+}
+
+/* ------------------------------------------------------------------ the evidence */
+
+.review-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+  min-width: 0;
+}
+.evidence-runs,
+.evidence-citations {
+  padding: var(--s-24);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-14);
+}
+.evidence-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-8) var(--s-12);
+}
+.evidence-title {
+  margin: 0;
+  font-size: var(--text-14);
+  font-weight: 600;
+  line-height: var(--lh-14);
+}
+.evidence-legend {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+/* the rows share their columns (subgrid): both sides' dots start and wrap at the same place whatever their
+   counts say, twenty to a line where there is room; the variant and the count sit on the dots' first line */
+.evidence-rows {
+  display: grid;
+  grid-template-columns: minmax(28px, max-content) minmax(0, calc(20 * var(--dot-size) + 19 * var(--s-8))) minmax(min-content, 1fr);
+  gap: var(--s-12) var(--s-16);
+  --dot-size: 20px;
+}
+.evidence-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: start;
+  --dot: var(--side-a);
+}
+.evidence-row-b {
+  --dot: var(--side-b);
+}
+.evidence-variant {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.evidence-variant,
+.evidence-count {
+  line-height: var(--dot-size);
+}
+.evidence-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+}
+/* a run: its side's colour as the edge, filled where it counts; dashed where it has no value */
+.evidence-dot {
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  width: var(--dot-size);
+  height: var(--dot-size);
+  border: 1.5px solid var(--dot);
+  border-radius: 50%;
+}
+.evidence-dot-hit {
+  background: var(--dot);
+}
+.evidence-dot-none {
+  border-style: dashed;
+  border-color: var(--fg-muted);
+}
+/* its pieces on one line on a phone; on wider screens each on a line of its own, as the dots' lines are spaced, and
+   the · between them, at a line's end, is not shown (it stays in the text) */
+.evidence-count {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-8);
+  justify-self: end;
+  font-size: var(--text-13);
+  color: var(--fg-muted);
+  text-align: right;
+}
+.evidence-count-part {
+  white-space: nowrap;
+}
+@media (width > 720px) {
+  .evidence-count {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .evidence-count-sep {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+/* the hovered or focused dot's facts; one line tall when empty, so nothing moves */
+.evidence-facts {
+  min-height: var(--lh-13);
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+.evidence-cited {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8) var(--s-12);
+  padding-top: var(--s-16);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.evidence-quote > .evidence-cited {
+  padding-top: 0;
+  border-top: 0;
+}
+.evidence-cited-label {
+  color: var(--fg-muted);
+}
+.evidence-citations .claim-citations {
+  margin: 0;
+  padding: 0;
+}
+@media (hover: none) {
+  .evidence-rows {
+    --dot-size: 24px;
+  }
+}
+@media (width <= 720px) {
+  .evidence-runs,
+  .evidence-citations {
+    padding: var(--s-16);
+  }
+  /* the variant and its count on one line, the dots under them */
+  .evidence-rows {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s-12);
+  }
+  .evidence-row {
+    row-gap: var(--s-8);
+  }
+  .evidence-dots {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+/* the quoted posts in their transcript, and the same words earlier */
+.quote-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+  padding: var(--s-20);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-14);
+}
+.quote-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-8) var(--s-16);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.quote-context,
+.quote-earlier-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.quote-post {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-4);
+  padding-left: var(--s-12);
+  border-left: 2px solid transparent;
+  color: var(--fg-2);
+}
+.quote-post-cited {
+  border-left-color: var(--accent-fg);
+  color: var(--fg);
+}
+.quote-post-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-8);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
+}
+.quote-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.quote-text mark {
+  color: inherit;
+  background: var(--accent-soft);
+  border-radius: var(--r-3);
+}
+.quote-clamp-4,
+.quote-clamp-2 {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+}
+.quote-clamp-4 {
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+.quote-clamp-2 {
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.quote-more {
+  margin-left: calc(-1 * var(--s-6));
+}
+.quote-missing {
+  margin: 0;
+  color: var(--notice-fg);
+}
+.quote-earlier {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+  padding-top: var(--s-16);
+  border-top: 1px solid var(--border);
+}
+.quote-earlier-title {
+  margin: 0;
+  font-weight: 600;
+}
+.quote-earlier-more,
+.quote-earlier-none {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-muted);
+}
+
+/* ------------------------------------------------------------------ the answers and the lock line */
+
+.review-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+.review-ask-question {
+  margin: 0;
+  font-weight: 600;
+}
+.review-answers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-12);
+}
+/* the kit's secondary button at the page's size: 48px, the label at the left and its key at the right */
+.review-answers .review-choice {
+  justify-content: space-between;
+  gap: var(--s-8);
+  height: var(--s-48);
+  padding: 0 var(--s-16);
+  background: var(--surface);
+  border-color: var(--border-strong);
+  border-radius: var(--r-6);
+  font-size: var(--text-16);
+  font-weight: 500;
+  line-height: var(--lh-16);
+}
+.review-error {
+  margin: 0;
+}
+.review-lock {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--s-8) var(--s-16);
+  padding: var(--s-16) var(--s-20);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-14);
+  color: var(--fg-2);
+}
+.review-lock-icon {
+  /* centred on the first line (20px line, 16px icon) */
+  margin-top: var(--s-2);
+  color: var(--fg-muted);
+}
+.review-lock-seen .review-lock-icon {
+  color: var(--notice-fg);
+}
+.review-lock-text {
+  margin: 0;
+}
+/* on the text's first line (20px); the key's box fits inside it */
+.review-lock-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  min-height: var(--lh-14);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.review-set-aside {
+  align-self: center;
+}
+@media (width <= 720px) {
+  .review {
+    gap: var(--s-24);
+    padding: var(--s-24) var(--s-16);
+  }
+  .review-claim {
+    gap: var(--s-24);
+  }
+  .review-words {
+    font-size: var(--text-32);
+    line-height: var(--lh-32);
+  }
+  .review-words-long {
+    font-size: var(--text-24);
+    line-height: var(--lh-24);
+  }
+  /* the question and the answers stay under the thumb while the evidence scrolls */
+  .review-ask {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin: 0 calc(-1 * var(--s-16));
+    padding: var(--s-12) var(--s-16);
+    background: var(--surface-raised);
+    border-top: 1px solid var(--border);
+  }
+  .review-answers {
+    gap: var(--s-8);
+  }
+  .review-lock {
+    gap: var(--s-8) var(--s-12);
+    padding: var(--s-16);
+  }
+  .review-lock-hint,
+  .review-set-aside {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .review-answers .review-choice {
+    justify-content: center;
+    padding: 0 var(--s-8);
+  }
+  html:has(.review-ask) {
+    --toast-lift: calc(var(--s-48) + 96px);
+  }
+}
+/* three in a row at phone width leave no room for the keys */
+@media (width <= 480px) {
+  .review-kbd {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ the results */
+
+.review-results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-24);
+}
+.review-results-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.review-results-title {
+  margin: 0;
+  font-size: var(--text-24);
+  font-weight: 600;
+  line-height: var(--lh-24);
+}
+.review-results-title:focus {
+  outline: none;
+}
+.review-results-count {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-2);
+}
+.review-results-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.review-results-group .claims-group-title {
+  margin: 0;
+  font-size: var(--text-13);
+  font-weight: 500;
+  line-height: var(--lh-13);
+}
+.review-group-fails {
+  color: var(--danger-fg);
+}
+.review-group-none {
+  color: var(--notice-fg);
+}
+.review-group-holds {
+  color: var(--ok-fg);
+}
+/* while the answers load: a result's height for each answered claim, so the actions under them stay put */
+.review-results-skeleton .skeleton {
+  height: 101px;
+  border-radius: var(--r-14);
+}
+@media (width <= 720px) {
+  .review-results-skeleton .skeleton {
+    height: 239px;
+  }
+}
+.review-result-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.review-result {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s-8) var(--s-12);
+  padding: var(--s-12) var(--s-20);
+  border: 1px solid var(--border);
+  border-radius: var(--r-14);
+  color: var(--fg);
+  text-decoration: none;
+}
+.review-result:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+.review-result-idx {
+  padding-top: var(--s-4);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
+}
+.review-result-text {
+  font-family: var(--serif);
+  font-size: var(--text-20);
+  line-height: var(--lh-20);
+  overflow-wrap: anywhere;
+}
+.review-result-empty {
+  font-family: var(--font);
+  font-size: var(--text-14);
+  color: var(--fg-muted);
+}
+.review-result-cells {
+  display: grid;
+  grid-column: 2;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-12);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-2);
+}
+.review-result-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-4);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.review-result-label {
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.review-results-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+}
+@media (width <= 720px) {
+  .review-result {
+    padding: var(--s-12);
+  }
+  .review-result-cells {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-8);
+  }
+}
+
+/* ------------------------------------------------------------------ the run frame */
+
+.review-frame-facts {
+  margin: 0 0 var(--s-12);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+.review-frame-claim {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  padding: var(--s-16);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-14);
+}
+.review-frame > .review-frame-claim {
+  margin-bottom: var(--s-16);
+}
+.review-frame-idx {
+  margin: 0;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
+}
+.review-frame-words {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: var(--text-20);
+  line-height: var(--lh-20);
+  overflow-wrap: anywhere;
+}
+.review-frame-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+  margin-top: var(--s-4);
+}
+}

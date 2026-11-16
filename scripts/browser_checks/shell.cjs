@@ -1,46 +1,57 @@
-// UI refresh checks for the shell, lists, run, settings, admin and account pages (package B): the topbar and
-// project strip heights on phones, header actions, the h1 edge, list rows above the fold. browser_check.cjs
-// calls run() once per configuration.
+// UI refresh checks for the shell, lists, run, settings, admin and account pages (package B; the shell as spec 14
+// redrew it): the sidebar, the rail and the phone bar, header actions, the h1 edge, list rows above the fold.
+// browser_check.cjs calls run() once per configuration.
 //
-// B1 (the shell): the header's scope (a project's switcher, pages and search only on that project's pages and
-// only when the caller is in it; "All projects" elsewhere and on a project or run that is not there), the
-// phone topbar (at most 56px, no Help: its items are in the avatar menu) and project strip (at most 44px, its
-// open page fully in view), no sideways scroll with the switcher, Help, avatar menu or bell open, the avatar
-// menu as one menu whose arrow keys reach Sign out, touch targets of 40px in the topbar (32px for the run page's
-// actions) on touch screens, the Help menu (the key overlay and the feedback dialog open from it, Esc closes
-// them and focus goes back to Help), where the key overlay says feedback is sent from, the site admin's
-// attention row and dot, the focused shell's one theme control, the settings sections as a select on phones
-// (General marked on any address that opens it), `/setup` sending a signed-in site admin to Site admin ›
-// Server once the server is claimed, Site admin › GitHub App as a status page, the run's crumbs (its PR a
-// chip, not a level) and its calm not-found page; at 1280, page titles that start at only two x positions, and at 768 and 1024 a topbar whose parts
-// never overlap, every project page in view; wherever the search is a button (phones, 768, 1024), `/` opening
-// the field with the caret in it and Escape going back to the button.
+// B1 (the shell, spec 14 §2): the sidebar's scope (a project's six places with the open one marked, none on
+// settings and search; the current project's places with none marked on the inbox and account settings;
+// "Projects" only on `/`, the site admin's pages, a project the caller is not in and a run that is not there),
+// the phone bar (at most 56px, no project strip; Menu opens the sheet with the places and the open one marked;
+// its search opens the palette and Esc gives focus back), no sideways scroll with the switcher, the account menu,
+// the Inbox's panel or the Menu sheet open (the account menu and the Inbox's panel opening upward), the account
+// menu as one menu whose arrow keys reach Sign out, touch targets of 44px in the phone bar and the Menu sheet
+// (32px for the run page's actions) on touch screens, the account menu's Keyboard shortcuts and Send feedback
+// (Esc closes them and focus goes back to the account menu; on a phone Send feedback is in Menu), where the key
+// overlay says feedback is sent from, the site admin's attention row and dot, the focused shell's one theme
+// control and no sidebar, the settings sections as a select on phones (General marked on any address that opens
+// it), `/setup` sending a signed-in site admin to Site admin › Server once the server is claimed, Site admin ›
+// GitHub App as a status page, the run's crumbs (its PR a chip, not a level) and its calm not-found page; Home
+// (its title, the study card's doors and shelf column, the runs) and Studies; at 1280, `main` at the sidebar's
+// 216px edge and page titles that start at only two x positions in it; at 768 and 1024 the 56px rail, its toggle
+// opening the sidebar over the page (Esc closes it, focus back on the toggle); `/` opening the palette where a
+// page has no search box of its own, and focusing the search page's box.
 //
 // Final review: the first Tab on a fresh load reaches the skip link (shown, its shadow only then), and a
 // switch of data-theme to the other theme draws no text in its background's colour and loads nothing.
 //
-// B2 (the pages) and B3 (the score): the run page's header (at most three actions and one overflow; Compare…
-// and ⋯ open on screen, ⋯ › Reproduce… and Upload manifest open their dialogs, Escape gives focus back),
-// `#health` landing on the Health panel with its heading below the top bar and its samples opening in their
-// level's queue, Colour by (score chips with a pass or a fail and no health glyph, the parameter kept and
-// dropped), Compare runs' cell links (desktop; once per cell), the event search moving to the interventions
-// page, a new API token shown once (focus on its Copy, then on the name after Done) and revoked through the
-// confirmation (Escape keeps it); at 1280, Clear never alone on a row of the runs and interventions filter
-// bars; on phones, the first run's row above 420px with "Filters (n)" after the title opening a sheet without
-// sideways scroll, on the run page the Health panel above 300px and the first grid row above 1000px, and the
-// grid never wider than its panel in any Colour by mode.
+// B2 (the pages) and B3 (the score): the run page as spec 18 drew it: its crumbs (`Runs /`, the PR a chip after the
+// name), its header (at most three actions and one ⋯; ⋯ opens on screen with Compare two samples…, Reproduce… and
+// Add a tag… and no trailing separator, ⋯ › Reproduce… and Show the upload manifest open their dialogs, Escape gives
+// focus back), `#health` landing on Needs a look with its heading below the top bar and its samples opening in
+// their level's queue, `#run-warnings` and `#finding-2` opening their Details section in the side panel, Colour by
+// in the grid view panel (stars with a pass or a fail mark and no health mark, the parameter kept and dropped), the
+// constellation (one tab stop, arrow keys, Enter, the selected star on the way back, the row dim, the arrival once,
+// a clean star in starlight), the baseline line (regressed, no baseline, absent on a share link, one height), the
+// aside (the thread card's pick, the study door, the findings' veil and the Files tab's links shown, while
+// reviewing blind and once closed), Compare runs' cell links (desktop; once per cell), the event search moving to the interventions page, a
+// new API token shown once (focus on its Copy, then on the name after Done) and revoked through the confirmation
+// (Escape keeps it); at 1280, Clear never alone on a row of the runs and interventions filter bars; on phones, the
+// first run's row above 420px with "Filters (n)" after the title opening a sheet without sideways scroll, on the
+// run page Needs a look above 300px and the first grid row above 1000px, and the grid never wider than its panel
+// in any Colour by mode. `--run` runs the run page's checks alone against the mock build.
 //
 // The guide: Getting started (/guide) and Connect an agent (/guide/agents) open in the guide shell with their
 // title, never scroll sideways, show each screenshot in the theme on screen (loaded, the other theme's hidden,
-// swapped when data-theme flips, never drawn wider than it is) and give the MCP URL as this origin's /mcp with a copy button; the Help menu
-// (the avatar menu on phones) links to Getting started; the welcome callout shows on the runs page until
-// Dismiss, stays dismissed after a reload, and on a phone keeps the first run's row above 420px. These checks
-// also run alone against the mock build: `node scripts/browser_checks/shell.cjs --guide [--dist DIR] [--out DIR]`.
-// Alone, they also check the mock-only states: MCP off (`?mock_mcp=off`) and a newcomer in no project.
+// swapped when data-theme flips, never drawn wider than it is) and give the MCP URL as this origin's /mcp with a copy button; the account menu
+// (the Menu sheet on phones) links to Getting started; the welcome callout shows at the end of Home and on the
+// projects page until Dismiss, stays dismissed after a reload. These checks also run alone against the mock build:
+// `node scripts/browser_checks/shell.cjs --guide [--dist DIR] [--out DIR]`. Alone, they also check the mock-only
+// states: MCP off (`?mock_mcp=off`) and a newcomer in no project. `--shell` runs spec 14's shell checks alone
+// against the mock build the same way.
 "use strict";
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { checkContext } = require("./theme.cjs");
 
 /**
  * @param {import("playwright").Page} page signed in, on the configuration's viewport and colour scheme
@@ -53,7 +64,7 @@ async function run(page, cfg, ctx, only) {
     scope,
     missing,
     menus,
-    helpMenu,
+    accountHelp,
     overlayFeedback,
     attention,
     focusedShell,
@@ -64,12 +75,23 @@ async function run(page, cfg, ctx, only) {
     runHeader,
     healthAnchor,
     colourBy,
+    detailsAnchors,
+    starGrid,
+    baselineLine,
+    runAside,
+    placeOnBack,
+    placeHeld,
+    placeStudy,
+    lateVeil,
+    placeShared,
     eventSearch,
     tokenOnce,
     skipLink,
     themeSwitch,
+    homePage,
+    studiesPage,
     ...GUIDE_CHECKS,
-    ...(phone ? [phoneTopbar, settingsSelect, touchTargets, runsFold, runFold, gridFits] : [titleEdge, tabletTopbar, compareCells, filterRow]),
+    ...(phone ? [phoneTopbar, threadsPhone, settingsSelect, touchTargets, runsFold, runFold, gridFits] : [titleEdge, tabletRail, compareCells, filterRow]),
   ];
   for (const check of checks) {
     const t0 = Date.now();
@@ -77,7 +99,7 @@ async function run(page, cfg, ctx, only) {
       await check(page, cfg, ctx);
     } catch (err) {
       ctx.problems.push(`shell.cjs ${check.name}@${cfg.name}: ${err.message.split("\n")[0]}`);
-      await page.screenshot({ path: path.join(ctx.out, `shell-${check.name}-failure-${cfg.name}.png`) }).catch(() => undefined);
+      await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-${check.name}-failure-${cfg.name}.png`) }).catch(() => undefined);
     }
     ctx.timings[`shell.${check.name}@${cfg.name}`] = Date.now() - t0;
   }
@@ -95,51 +117,91 @@ async function sideways(page) {
   return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 }
 
+/** ⌘K on Apple platforms, Ctrl+K elsewhere: opens the palette; resolves once its input has focus. */
+async function openPaletteByKey(page) {
+  const mod = await page.evaluate(() => (/Mac|iPhone|iPad|iPod/.test(navigator.userAgentData?.platform ?? navigator.platform) ? "Meta" : "Control"));
+  await page.keyboard.press(`${mod}+k`);
+  await page.locator("dialog.palette[open] .palette-input").waitFor({ timeout: 5000 });
+  await page.waitForFunction(() => document.activeElement?.classList.contains("palette-input"), null, { timeout: 5000 });
+}
+
 async function onScreen(page, locator, what) {
   const box = await locator.boundingBox();
   const width = page.viewportSize().width;
   if (!box || box.x < -0.5 || box.x + box.width > width + 0.5) throw new Error(`${what} leaves the screen: ${JSON.stringify(box)}`);
 }
 
-/** The switcher's label, whether the header has the project's pages and its search. */
+/** The six places of a project, in the sidebar's order (spec 14 §2.1). */
+const PLACES = ["Home", "Studies", "Runs", "Interventions", "Highlights", "Agents"];
+
+/** What the shell shows for the page: the switcher's label, the places (from the sidebar or the rail; on a phone
+ * from the Menu sheet, opened and closed again), which of them is marked, Search or ask, and Pinned. */
 async function header(page) {
-  return {
-    label: (await page.locator(".switcher > summary").getAttribute("aria-label")) ?? "",
-    pages: await page.locator("header.topbar .topbar-nav, .project-strip").count(),
-    search: await page.locator("header.topbar .header-search").count(),
-  };
+  const phone = (await page.locator("header.topbar-phone").count()) > 0;
+  if (phone) {
+    await page.locator("header.topbar-phone").getByRole("button", { name: "Menu", exact: true }).click();
+    await page.locator("dialog.menu-sheet[open] .menu-sheet-item").first().waitFor({ timeout: 10000 });
+  }
+  const found = await page.evaluate((phoneBar) => {
+    const items = phoneBar
+      ? [...document.querySelectorAll("dialog.menu-sheet[open] .menu-sheet-list")].slice(0, 1).flatMap((ul) => [...ul.querySelectorAll(":scope > li > .menu-sheet-item")])
+      : [...document.querySelectorAll("nav.app-nav .app-nav-list a.app-nav-item")];
+    const label = (a) => (a.querySelector(".app-nav-label, .menu-sheet-label")?.textContent ?? a.getAttribute("aria-label") ?? "").trim();
+    return {
+      label: document.querySelector(".switcher > summary")?.getAttribute("aria-label") ?? "",
+      places: items.map(label).filter((name) => name !== "Project settings"),
+      active: items.filter((a) => a.getAttribute("aria-current") === "page").map(label),
+      search: document.querySelectorAll("nav.app-nav .app-search, header.topbar-phone button[aria-label='Search or ask']").length,
+      pinned: document.querySelectorAll("nav.app-nav .app-pinned, dialog.menu-sheet[open] [aria-label='Pinned runs']").length,
+    };
+  }, phone);
+  if (phone) {
+    await page.keyboard.press("Escape");
+    await page.locator("dialog.menu-sheet[open]").waitFor({ state: "detached", timeout: 5000 }).catch(() => undefined);
+  }
+  return found;
 }
 
-// A project's pages carry its switcher, pages and search; the others say "All projects"; the search page
-// has no second search in the header.
+// spec 14 §2.1: a project's pages show its six places with the one open marked (none on settings and search,
+// which are no place); `/` and the site admin's pages show "Projects" only; the inbox and account settings keep
+// the current project's places with none marked; Search or ask is on every page of the app shell.
 async function scope(page, cfg, ctx) {
   const p = `/p/${ctx.ids.project}`;
-  for (const url of [p, `/runs/${ctx.ids.roll}`, `${p}/settings/members`]) {
+  for (const [url, active] of [
+    [p, "Home"],
+    [`${p}/runs`, "Runs"],
+    [`/runs/${ctx.ids.roll}`, "Runs"],
+    [`${p}/studies`, "Studies"],
+    [`${p}/settings/members`, null],
+    [`${p}/search`, null],
+    ["/inbox", null],
+    ["/settings/tokens", null],
+  ]) {
     await open(page, ctx, url);
     const h = await header(page);
-    if (h.label.startsWith("All projects") || !h.pages || !h.search) throw new Error(`${url}: the header is not the project's (${JSON.stringify(h)})`);
+    if (h.places.join() !== PLACES.join() || !h.search) throw new Error(`${url}: the sidebar is not the project's (${JSON.stringify(h)})`);
+    if (h.active.join() !== (active ?? "")) throw new Error(`${url}: the sidebar marks ${JSON.stringify(h.active)}, not ${active ?? "none"}`);
+    if (h.label.startsWith("Projects")) throw new Error(`${url}: the switcher reads "${h.label}"`);
   }
-  await open(page, ctx, `${p}/search`);
-  if ((await header(page)).search) throw new Error("the search page has a second search box in the header");
-  for (const url of ["/", "/inbox", "/settings/tokens", "/admin"]) {
+  for (const url of ["/", "/admin"]) {
     await open(page, ctx, url);
     const h = await header(page);
-    if (!h.label.startsWith("All projects") || h.pages || h.search) throw new Error(`${url}: the header shows a project (${JSON.stringify(h)})`);
+    if (!h.label.startsWith("Projects") || h.places.join() !== "Projects" || h.pinned) throw new Error(`${url}: the sidebar shows a project (${JSON.stringify(h)})`);
   }
 }
 
-// A project the caller is not in and a run that is not there: "All projects", no project's pages or search
-// (the header never claims the project opened last). On a page of its own, so their 404s are not the tour's.
+// A project the caller is not in and a run that is not there: "Projects" only and no Pinned (the sidebar never
+// claims the project opened last). On a page of its own, so their 404s are not the tour's.
 async function missing(page, cfg, ctx) {
   const other = await page.context().newPage();
   try {
     for (const [url, title] of [
-      ["/p/no-such-project", "Project not found."],
-      ["/runs/no-such-run", "Run not found."],
+      ["/p/no-such-project", "Project not found"],
+      ["/runs/no-such-run", "Run not found"],
     ]) {
       await open(other, ctx, url, "main .empty-title");
       const h = await header(other);
-      if (!h.label.startsWith("All projects") || h.pages || h.search) throw new Error(`${url}: the header shows a project (${JSON.stringify(h)})`);
+      if (!h.label.startsWith("Projects") || h.places.join() !== "Projects" || h.pinned) throw new Error(`${url}: the sidebar shows a project (${JSON.stringify(h)})`);
       const shown = (await other.locator("main .empty-title").first().textContent())?.trim();
       if (shown !== title) throw new Error(`${url} says "${shown}", not "${title}"`);
       if (await other.locator("main .error-box").count()) throw new Error(`${url} shows an error box`);
@@ -149,16 +211,18 @@ async function missing(page, cfg, ctx) {
   }
 }
 
-// The switcher, Help, the avatar menu and the bell: each opens on screen, without sideways scroll.
+// The switcher, the account menu and the Inbox's bell panel: each opens on screen, without sideways scroll; the
+// account menu and the bell panel open upward from the sidebar's foot. Phones: the switcher, the bell and the
+// Menu sheet.
 async function menus(page, cfg, ctx) {
-  await open(page, ctx, `/p/${ctx.ids.project}`, "table.table tbody tr, main .empty-title");
-  const phone = cfg.viewport.width < 720;
-  if (phone && (await page.locator(".help-menu").count())) throw new Error("the phone topbar has the Help button");
-  for (const [what, summary, panel] of [
-    ["the switcher", ".switcher > summary", ".switcher-menu"],
-    ...(phone ? [] : [["the Help menu", ".help-menu > summary", ".help-menu .menu"]]),
-    ["the avatar menu", ".user-menu > summary", ".user-menu .menu"],
-    ["the bell", ".bell > summary", ".bell-menu"],
+  await open(page, ctx, `/p/${ctx.ids.project}`);
+  const phone = cfg.viewport.width <= 720;
+  const root = phone ? "header.topbar-phone" : "nav.app-nav";
+  if (await page.locator(".help-menu").count()) throw new Error("the shell still has the Help menu");
+  for (const [what, summary, panel, up] of [
+    ["the switcher", `${root} .switcher > summary`, ".switcher-menu", false],
+    ...(phone ? [] : [["the account menu", `${root} .user-menu > summary`, ".user-menu .menu", true]]),
+    ["the bell", `${root} .bell > summary`, `${root} .bell-menu`, !phone],
   ]) {
     await page.locator(summary).click();
     const box = page.locator(panel).first();
@@ -167,24 +231,37 @@ async function menus(page, cfg, ctx) {
     await onScreen(page, box, what);
     const wide = await sideways(page);
     if (wide > 0) throw new Error(`${what} open scrolls the page sideways by ${wide}px`);
-    await page.screenshot({ path: path.join(ctx.out, `shell-${what.replace(/^the /, "").replace(/ /g, "-")}-${cfg.name}.png`) });
-    if (what === "the avatar menu") {
+    if (up) {
+      const [opened, button] = [await box.boundingBox(), await page.locator(summary).boundingBox()];
+      if (!opened || opened.y < -0.5 || opened.y + opened.height > button.y + 0.5) throw new Error(`${what} does not open upward on screen: ${JSON.stringify({ opened, button })}`);
+    }
+    await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-${what.replace(/^the /, "").replace(/ /g, "-")}-${cfg.name}.png`) });
+    if (what === "the account menu") {
       // one menu: the arrow keys go from its first item down to Sign out
       const lists = await page.locator(".user-menu [role=menu]").count();
-      if (lists !== 1) throw new Error(`the avatar menu has ${lists} menus, not one`);
+      if (lists !== 1) throw new Error(`the account menu has ${lists} menus, not one`);
       await box.locator("[role=menuitem]").first().focus();
       const seen = [];
-      for (let i = 0; i < 12 && !seen.includes("Sign out"); i++) {
+      for (let i = 0; i < 16 && !seen.includes("Sign out"); i++) {
         seen.push(await page.evaluate(() => document.activeElement?.textContent?.trim() ?? ""));
         await page.keyboard.press("ArrowDown");
       }
-      if (!seen.includes("Sign out")) throw new Error(`the avatar menu's arrow keys never reach Sign out: ${seen.join(" > ")}`);
-      // on a phone it has Help's feedback and docs
-      if (phone && !(await box.getByRole("menuitem", { name: "Send feedback" }).count())) throw new Error("the phone's avatar menu has no Send feedback");
+      if (!seen.includes("Sign out")) throw new Error(`the account menu's arrow keys never reach Sign out: ${seen.join(" > ")}`);
     }
     // Esc closes it; failing that, its button does
     await page.keyboard.press("Escape");
     if (await page.locator(`${summary.replace(" > summary", "")}[open]`).count()) await page.locator(summary).click();
+  }
+  if (phone) {
+    await page.locator(root).getByRole("button", { name: "Menu", exact: true }).click();
+    const sheet = page.locator("dialog.menu-sheet[open]");
+    await sheet.locator(".menu-sheet-item").first().waitFor({ timeout: 10000 });
+    await onScreen(page, sheet, "the Menu sheet");
+    const wide = await sideways(page);
+    if (wide > 0) throw new Error(`the Menu sheet open scrolls the page sideways by ${wide}px`);
+    await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-menu-sheet-${cfg.name}.png`) });
+    await page.keyboard.press("Escape");
+    await sheet.waitFor({ state: "detached", timeout: 5000 });
   }
 }
 
@@ -193,81 +270,88 @@ async function focusOn(page, menu) {
   return page.evaluate((sel) => document.activeElement?.closest(sel) !== null && document.activeElement?.tagName === "SUMMARY", menu);
 }
 
-// Help: Keyboard shortcuts opens the key overlay and Send feedback the feedback dialog; Esc closes each and
-// focus goes back to Help. The feedback dialog is the kit's: radius 10 (its top corners on a phone's sheet).
-// On a phone Send feedback is in the avatar menu, and focus goes back to the avatar.
-async function helpMenu(page, cfg, ctx) {
-  await open(page, ctx, `/p/${ctx.ids.project}`, "table.table tbody tr, main .empty-title");
-  const menu = cfg.viewport.width < 720 ? ".user-menu" : ".help-menu";
+/** Opens an item of the account menu (wide) or of the phone bar's Menu sheet. */
+async function accountItem(page, cfg, item) {
+  if (cfg.viewport.width < 720) {
+    await page.locator("header.topbar-phone").getByRole("button", { name: "Menu", exact: true }).click();
+    await page.locator("dialog.menu-sheet[open]").getByRole(item === "Getting started" ? "link" : "button", { name: item }).click();
+  } else {
+    await page.locator(".user-menu > summary").click();
+    await page.locator(".user-menu .menu").getByRole("menuitem", { name: item }).click();
+  }
+}
+
+// The account menu (spec 14 §2.5): Keyboard shortcuts opens the key overlay and Send feedback the feedback
+// dialog; Esc closes each and focus goes back to the account menu's button. The feedback dialog is the kit's:
+// radius 10 (its top corners on a phone's sheet). On a phone Send feedback is in the Menu sheet, and no item
+// offers Keyboard shortcuts.
+async function accountHelp(page, cfg, ctx) {
+  await open(page, ctx, `/p/${ctx.ids.project}`);
+  const phone = cfg.viewport.width < 720;
   for (const [item, dialog] of [
-    ...(menu === ".help-menu" ? [["Keyboard shortcuts", "dialog.keys-dialog[open]"]] : []),
+    ...(phone ? [] : [["Keyboard shortcuts", "dialog.keys-dialog[open]"]]),
     ["Send feedback", "dialog.fb-dialog[open]"],
   ]) {
-    await page.locator(`${menu} > summary`).click();
-    await page.locator(`${menu} .menu`).getByRole("menuitem", { name: item }).click();
+    await accountItem(page, cfg, item);
     const opened = page.locator(dialog);
     await opened.waitFor({ timeout: 10000 });
     if (item === "Send feedback") {
       const radius = await opened.evaluate((el) => getComputedStyle(el).borderTopLeftRadius);
       if (radius !== "10px") throw new Error(`the feedback dialog's corner is ${radius}, not 10px`);
-      await page.screenshot({ path: path.join(ctx.out, `shell-help-feedback-${cfg.name}.png`) });
+      await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-help-feedback-${cfg.name}.png`) });
     }
     await page.keyboard.press("Escape");
     await page.waitForFunction((sel) => !document.querySelector(sel), dialog, { timeout: 5000 }).catch(() => undefined);
     if (await page.locator(dialog).count()) throw new Error(`Esc leaves ${item} open`);
-    if (!(await focusOn(page, menu))) throw new Error(`after ${item} focus is not back on ${menu}`);
-    if (await page.locator(`${menu}[open]`).count()) throw new Error(`${menu} stays open after ${item}`);
+    if (phone) continue;
+    if (!(await focusOn(page, ".user-menu"))) throw new Error(`after ${item} focus is not back on the account menu`);
+    if (await page.locator(".user-menu[open]").count()) throw new Error(`the account menu stays open after ${item}`);
+  }
+  if (phone) {
+    await page.locator("header.topbar-phone").getByRole("button", { name: "Menu", exact: true }).click();
+    const sheet = page.locator("dialog.menu-sheet[open]");
+    await sheet.locator(".menu-sheet-item").first().waitFor({ timeout: 10000 });
+    if (await sheet.getByText("Keyboard shortcuts").count()) throw new Error("the phone's Menu sheet offers Keyboard shortcuts");
+    await page.keyboard.press("Escape");
   }
 }
 
-// The key overlay says where feedback is sent from: Send feedback in the Help (?) menu, not the header's old
-// Feedback button. The overlay's text is the reading package's (Shortcuts.tsx); once its build has
-// openShortcutHelp() (the overlay opens on the `cosmos:shortcut-help` event) the wording must be the new one,
-// before that a stale pointer is printed as a note.
+// The key overlay says where feedback is sent from: Send feedback in the account menu (on a phone, in Menu).
 async function overlayFeedback(page, cfg, ctx) {
   if (cfg.viewport.width < 720) return;
-  await open(page, ctx, `/p/${ctx.ids.project}`, "table.table tbody tr, main .empty-title");
-  await page.evaluate(() => window.dispatchEvent(new Event("cosmos:shortcut-help")));
-  const current = await page
-    .locator("dialog.keys-dialog[open]")
-    .waitFor({ timeout: 1500 })
-    .then(() => true)
-    .catch(() => false);
-  if (!current) {
-    await page.locator(".help-menu > summary").click();
-    await page.locator(".help-menu .menu").getByRole("menuitem", { name: "Keyboard shortcuts" }).click();
-  }
+  await open(page, ctx, `/p/${ctx.ids.project}`);
+  await accountItem(page, cfg, "Keyboard shortcuts");
   const keys = page.locator("dialog.keys-dialog[open]");
   await keys.waitFor({ timeout: 10000 });
   const text = await keys.innerText();
   await page.keyboard.press("Escape");
-  const right = /Send feedback/.test(text) && /Help/.test(text) && !/Feedback button in the header/.test(text);
-  if (right) return;
-  const what = `the key overlay points to "${(text.match(/[^.]*Feedback[^.]*\./) ?? [""])[0].trim()}", not Send feedback in the Help (?) menu`;
-  if (current) throw new Error(what);
-  console.log(`shell.cjs note@${cfg.name}: ${what} (Shortcuts.tsx, the reading package's)`);
+  if (!/Send feedback in your account menu/.test(text) || /Help \(\?\) menu|Feedback button in the header/.test(text)) {
+    throw new Error(`the key overlay points to "${(text.match(/[^.]*[Ff]eedback[^.]*\./) ?? [""])[0].trim()}", not Send feedback in the account menu`);
+  }
 }
 
-// What waits for a site admin: the avatar's dot, Site admin's count in the avatar menu and the bell's row.
+// What waits for a site admin: the avatar's dot (the account menu's; a phone has none), Site admin's count in the
+// account menu and the bell's row.
 async function attention(page, cfg, ctx) {
   const me = await (await page.context().request.get(`${ctx.base}/api/me`)).json();
   if (me.site_role !== "site_admin") return;
   const waiting = (me.pending_requests ?? 0) + (me.new_feedback ?? 0);
   await open(page, ctx, "/inbox");
   const dot = await page.locator(".user-menu > summary .attention-dot").count();
-  if (Boolean(dot) !== waiting > 0) throw new Error(`the avatar's dot is ${dot ? "shown" : "missing"} with ${waiting} waiting`);
+  if (cfg.viewport.width >= 720 && Boolean(dot) !== waiting > 0) throw new Error(`the avatar's dot is ${dot ? "shown" : "missing"} with ${waiting} waiting`);
   await page.locator(".bell > summary").click();
   await page.locator(".bell-menu").waitFor({ timeout: 10000 });
   const row = await page.locator(".bell-menu .bell-attention").count();
   if (Boolean(row) !== waiting > 0) throw new Error(`the bell's "Needs attention" row is ${row ? "shown" : "missing"} with ${waiting} waiting`);
-  if (row) await page.screenshot({ path: path.join(ctx.out, `shell-bell-admin-${cfg.name}.png`) });
+  if (row) await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-bell-admin-${cfg.name}.png`) });
   await page.keyboard.press("Escape");
 }
 
 // The focused shell (a project request; an app asking for access): one theme control, and the person's menu
-// with who they are and Sign out only (no site admin, no theme, no attention dot).
+// with who they are and Sign out only (no site admin, no theme, no attention dot); no sidebar.
 async function focusedShell(page, cfg, ctx) {
   await open(page, ctx, "/projects/new", "main form, main h1");
+  if (await page.locator("nav.app-nav, header.topbar-phone").count()) throw new Error("the focused shell has the app's sidebar or phone bar");
   if ((await page.locator("header.topbar .theme-toggle").count()) !== 1) throw new Error("the focused shell has no theme button");
   if (await page.locator(".user-menu > summary .attention-dot").count()) throw new Error("the focused shell's avatar has the attention dot");
   await page.locator(".user-menu > summary").click();
@@ -282,7 +366,7 @@ async function focusedShell(page, cfg, ctx) {
 // (and only then has its shadow: off screen the shadow bled into the top bar).
 async function skipLink(page, cfg, ctx) {
   for (const url of [`/p/${ctx.ids.project}`, "/settings/tokens", "/inbox"]) {
-    await open(page, ctx, url, "main h1, main .empty-title, table.table tbody tr");
+    await open(page, ctx, url, "main h1");
     const hidden = await page.locator(".skip-link").first().evaluate((el) => getComputedStyle(el).boxShadow);
     if (hidden !== "none") throw new Error(`${url}: the hidden skip link casts a shadow (${hidden})`);
     // a fresh load: focus is on nothing yet
@@ -299,11 +383,17 @@ async function skipLink(page, cfg, ctx) {
 }
 
 // Plan 7.2's theme check: after switching data-theme to the other theme, no text is drawn in the colour of the
-// background under it, and the switch loads nothing (the themes are tokens, never separate assets).
+// background under it, and the switch loads nothing (the themes are tokens, never separate assets). On Home, on
+// project settings, and on Home with the palette open.
 async function themeSwitch(page, cfg, ctx) {
   const other = cfg.colorScheme === "dark" ? "light" : "dark";
-  for (const url of [`/p/${ctx.ids.project}`, `/p/${ctx.ids.project}/settings`]) {
+  for (const [url, palette] of [
+    [`/p/${ctx.ids.project}`, false],
+    [`/p/${ctx.ids.project}/settings`, false],
+    [`/p/${ctx.ids.project}`, true],
+  ]) {
     await open(page, ctx, url, "main h1");
+    if (palette) await openPaletteByKey(page);
     const loaded = [];
     // the API polls on its own (the bell, a run that is parsing): only assets count
     const onRequest = (req) => {
@@ -331,10 +421,11 @@ async function themeSwitch(page, cfg, ctx) {
         }
         return bad.slice(0, 5);
       });
-      if (same.length) throw new Error(`${url} in ${other}: text in its background's colour: ${same.join("; ")}`);
+      if (same.length) throw new Error(`${url}${palette ? " with the palette" : ""} in ${other}: text in its background's colour: ${same.join("; ")}`);
       if (loaded.length) throw new Error(`${url}: switching to ${other} loaded ${loaded.slice(0, 3).join(", ")}`);
     } finally {
       page.off("request", onRequest);
+      if (palette) await page.keyboard.press("Escape").catch(() => undefined);
       await page
         .evaluate((theme) => (theme === null ? document.documentElement.removeAttribute("data-theme") : document.documentElement.setAttribute("data-theme", theme)), before)
         .catch(() => undefined);
@@ -392,10 +483,14 @@ async function githubApp(page, cfg, ctx) {
 // The run's crumbs end at the run, its PR a chip (as on a sample's page), with no "PR #n" level of their own.
 async function runCrumbs(page, cfg, ctx) {
   await open(page, ctx, `/runs/${ctx.ids.roll}`);
-  const crumbs = (await page.locator("main .page-head .crumbs").first().innerText()).replace(/\s+/g, " ").trim();
+  // spec 18: `Runs /` then the name as the h1 (a study's run has its study between them); the PR is a chip after
+  // the name, never a level
+  const crumbs = (await page.locator("main .run-crumbs").first().innerText()).replace(/\s+/g, " ").trim();
   if (/PR #\d+/.test(crumbs)) throw new Error(`the run's crumbs have a PR level: ${crumbs}`);
-  const levels = crumbs.split("›").map((t) => t.trim());
-  if (levels.length !== 3 || levels[1] !== "Runs") throw new Error(`the run's crumbs are ${JSON.stringify(levels)}`);
+  const levels = crumbs.split("/").map((t) => t.trim()).filter(Boolean);
+  if (levels.length !== 1 || levels[0] !== "Runs") throw new Error(`the run's crumbs are ${JSON.stringify(levels)}`);
+  const pr = await (await page.context().request.get(`${ctx.base}/api/runs/${ctx.ids.roll}`)).json().then((r) => r.pr).catch(() => null);
+  if (pr && !(await page.locator(".run-head .run-pr", { hasText: `PR #${pr}` }).count())) throw new Error(`the run's PR #${pr} is not a chip after its name`);
 }
 
 // Once the server is claimed, /setup takes a signed-in site admin to Site admin › Server, the same steps.
@@ -408,56 +503,57 @@ async function setupRedirect(page, cfg, ctx) {
   if (!(await page.locator(".section-nav").count())) throw new Error("/admin/server is not in the site admin shell");
 }
 
-// Phones: the topbar is at most 56px and, on a project's pages, the strip at most 44px with its open page in view.
+// Phones (spec 14 §2.3): one bar at most 56px (48px by the spec) and no project strip; Menu opens the sheet with
+// the six places and the open one marked; the bar's search opens the palette, and Esc gives focus back to it.
 async function phoneTopbar(page, cfg, ctx) {
   const p = `/p/${ctx.ids.project}`;
-  for (const url of [p, `${p}/interventions`, `${p}/settings/agents`, `/runs/${ctx.ids.roll}`]) {
+  for (const [url, active] of [
+    [p, "Home"],
+    [`${p}/interventions`, "Interventions"],
+    [`${p}/runs`, "Runs"],
+    [`${p}/agents`, "Agents"],
+    [`/runs/${ctx.ids.roll}`, "Runs"],
+  ]) {
     await open(page, ctx, url);
-    const bar = await page.locator("header.topbar").boundingBox();
-    if (!bar || bar.height > 56) throw new Error(`${url}: the topbar is ${bar?.height}px tall`);
-    const strip = page.locator(".project-strip");
-    const box = await strip.boundingBox();
-    if (!box || box.height > 44) throw new Error(`${url}: the project strip is ${box?.height}px tall`);
-    const active = await strip.locator("a[aria-current=page], a.active").first().boundingBox();
-    if (!active || active.x < box.x - 0.5 || active.x + active.width > box.x + box.width + 0.5) {
-      throw new Error(`${url}: the strip's open page is not fully in view (${JSON.stringify(active)} in ${JSON.stringify(box)})`);
-    }
+    const bar = await page.locator("header.topbar-phone").boundingBox();
+    if (!bar || bar.height > 56) throw new Error(`${url}: the phone bar is ${bar?.height}px tall`);
+    if (await page.locator(".project-strip, nav.app-nav").count()) throw new Error(`${url}: a phone shows the project strip or the sidebar`);
+    const h = await header(page);
+    if (h.places.join() !== PLACES.join() || h.active.join() !== active) throw new Error(`${url}: the Menu sheet lists ${JSON.stringify(h)}`);
     const wide = await sideways(page);
     if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
   }
-  // the search opens over the topbar and closes back to its button
   await open(page, ctx, p);
-  await page.locator(".search-toggle").click();
-  await page.waitForFunction(() => document.activeElement?.id === "global-search", null, { timeout: 5000 });
-  await page.screenshot({ path: path.join(ctx.out, `shell-search-${cfg.name}.png`) });
+  const search = page.locator("header.topbar-phone").getByRole("button", { name: "Search or ask" });
+  await search.click();
+  await page.locator("dialog.palette[open] .palette-input").waitFor({ timeout: 5000 });
+  await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-search-${cfg.name}.png`) });
   await page.keyboard.press("Escape");
-  await page.waitForFunction(() => document.activeElement?.classList.contains("search-toggle"), null, { timeout: 5000 });
-  await page.screenshot({ path: path.join(ctx.out, `shell-strip-${cfg.name}.png`) });
-  // a phone or tablet with a keyboard: / opens it too
-  await slashOpensSearch(page, ctx, `${p}/interventions`, `${cfg.viewport.width}px`);
+  await page.locator("dialog.palette").waitFor({ state: "detached", timeout: 5000 });
+  if (!(await focusedOn(page, "header.topbar-phone button[aria-label='Search or ask']"))) throw new Error("closing the palette does not give focus back to the phone bar's search");
+  await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-phone-bar-${cfg.name}.png`) });
+  // a phone or tablet with a keyboard: / opens the palette too
+  await slashOpensPalette(page, ctx, `${p}/interventions`, `${cfg.viewport.width}px`);
 }
 
-// Where the search is a button (up to 1100px): `/` opens the field over the row with the caret in it; Escape
-// puts it away and focus goes back to the button, and Tab from there goes on along the row.
-async function slashOpensSearch(page, ctx, url, where) {
+// `/` on a page without a search box of its own opens the palette with the caret in its input, and Esc gives focus
+// back to the page; on the search page it focuses the page's own box instead.
+async function slashOpensPalette(page, ctx, url, where) {
   await open(page, ctx, url);
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press("/");
-  const state = () =>
-    page.evaluate(() => {
-      const el = document.activeElement;
-      return { id: el?.id || el?.tagName, shown: el?.id === "global-search" && el.checkVisibility() && el.getBoundingClientRect().width > 1, open: !!document.querySelector(".header-search-open") };
-    });
-  await page.waitForFunction(() => document.activeElement?.id === "global-search" && document.querySelector(".header-search-open"), null, { timeout: 5000 }).catch(() => undefined);
-  const found = await state();
-  if (found.id !== "global-search" || !found.shown || !found.open) throw new Error(`${url} at ${where}: / leaves ${JSON.stringify(found)}, not the open search field`);
+  await page.waitForFunction(() => document.activeElement?.classList.contains("palette-input"), null, { timeout: 5000 }).catch(() => undefined);
+  const found = await page.evaluate(() => ({ input: !!document.activeElement?.classList.contains("palette-input"), open: !!document.querySelector("dialog.palette[open]") }));
+  if (!found.input || !found.open) throw new Error(`${url} at ${where}: / leaves ${JSON.stringify(found)}, not the open palette`);
   await page.keyboard.press("Escape");
-  await page.waitForFunction(() => document.activeElement?.classList.contains("search-toggle"), null, { timeout: 5000 }).catch(() => undefined);
-  const back = await page.evaluate(() => ({ toggle: !!document.activeElement?.classList.contains("search-toggle"), open: !!document.querySelector(".header-search-open") }));
-  if (!back.toggle || back.open) throw new Error(`${url} at ${where}: Escape leaves ${JSON.stringify(back)}, not the search button with the field put away`);
-  await page.keyboard.press("Tab");
-  const next = await page.evaluate(() => ({ id: document.activeElement?.id, open: !!document.querySelector(".header-search-open") }));
-  if (next.id === "global-search" || next.open) throw new Error(`${url} at ${where}: Tab from the search button opens the search again`);
+  await page.locator("dialog.palette").waitFor({ state: "detached", timeout: 5000 }).catch(() => undefined);
+  if (await page.locator("dialog.palette").count()) throw new Error(`${url} at ${where}: Escape leaves the palette open`);
+  const search = `/p/${ctx.ids.project}/search`;
+  await open(page, ctx, search);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("/");
+  if (!(await focusedOn(page, "main [data-shortcut='search']"))) throw new Error(`${search} at ${where}: / does not focus the page's own search box`);
+  if (await page.locator("dialog.palette").count()) throw new Error(`${search} at ${where}: / opens the palette over the page's own search box`);
 }
 
 // Phones: the settings sections are a select, and picking one opens it.
@@ -473,21 +569,28 @@ async function settingsSelect(page, cfg, ctx) {
   await page.locator("section[aria-labelledby=members-heading]").waitFor({ timeout: 10000 });
 }
 
-// Touch screens (hover: none): the topbar's buttons are at least 40px tall.
+// Touch screens (hover: none): the phone bar's controls and the Menu sheet's items are at least 44px tall.
 async function touchTargets(page, cfg, ctx) {
   if (!cfg.hasTouch) return;
   // asked after the page loads: a full-page screenshot turns touch emulation off until the next navigation
   await open(page, ctx, `/p/${ctx.ids.project}`);
   if (!(await page.evaluate(() => matchMedia("(hover: none)").matches))) throw new Error("(hover: none) does not match on a touch configuration");
-  // the brand mark is the link home, not one of the row's buttons
-  const small = await page.$$eval("header.topbar summary, header.topbar button, header.topbar a", (els) =>
+  // the brand mark is the link home, not one of the bar's buttons
+  const small = await page.$$eval("header.topbar-phone summary, header.topbar-phone button, header.topbar-phone a", (els) =>
     els
       // a closed menu's items still have boxes in Chromium (its <details> content is only content-hidden)
-      .filter((el) => !el.closest(".brand") && el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 0)
+      .filter((el) => !el.closest(".brand, .menu, .switcher-menu, .bell-menu") && el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 0)
       .map((el) => ({ what: el.getAttribute("aria-label") || el.textContent.trim().slice(0, 24) || el.className, h: Math.round(el.getBoundingClientRect().height) }))
-      .filter((t) => t.h < 40),
+      .filter((t) => t.h < 44),
   );
-  if (small.length) throw new Error(`topbar controls under 40px on a touch screen: ${JSON.stringify(small)}`);
+  if (small.length) throw new Error(`phone bar controls under 44px on a touch screen: ${JSON.stringify(small)}`);
+  await page.locator("header.topbar-phone").getByRole("button", { name: "Menu", exact: true }).click();
+  await page.locator("dialog.menu-sheet[open] .menu-sheet-item").first().waitFor({ timeout: 10000 });
+  const smallItems = await page.$$eval("dialog.menu-sheet[open] .menu-sheet-item", (els) =>
+    els.map((el) => ({ what: el.textContent.trim().slice(0, 24), h: Math.round(el.getBoundingClientRect().height) })).filter((t) => t.h < 44),
+  );
+  await page.keyboard.press("Escape");
+  if (smallItems.length) throw new Error(`Menu sheet items under 44px on a touch screen: ${JSON.stringify(smallItems)}`);
   // the run page's actions and its manifest's disclosure (where the run has one) reach --h-touch-sm (32px)
   await open(page, ctx, `/runs/${ctx.ids.roll}`);
   const run = await page.$$eval(".page-head .head-actions :is(a[href], button, summary), .manifest > summary", (els) =>
@@ -500,12 +603,42 @@ async function touchTargets(page, cfg, ctx) {
   if (smallRun.length) throw new Error(`run page controls under 32px on a touch screen: ${JSON.stringify(smallRun)}`);
 }
 
-// 1280: page titles start at only two x positions, with and without a left nav.
+// Phones (spec 15 §2.15): the Threads tab, a thread with an agent's turn, the Ask tab and the Agents pages never
+// scroll sideways; the composer's send button is --h-touch-sm (32px) and its textarea 16px (no zoom on focus),
+// in view at the bottom of the sheet.
+async function threadsPhone(page, cfg, ctx) {
+  const p = `/p/${ctx.ids.project}`;
+  const s = ctx.ids.rollSample;
+  const pages = [
+    [`/runs/${ctx.ids.roll}?panel=threads`, ".threads-tab"],
+    [`/samples/${s}?panel=threads&thread=${encodeURIComponent(`sample:${s}`)}`, ".thread-view form.composer"],
+    [`/runs/${ctx.ids.roll}?panel=ask`, ".ask-tab"],
+    [`${p}/agents`, ".agents-page .agent-card"],
+    [`${p}/agents/${ctx.ids.agentHandle}`, ".agent-page"],
+    [`${p}/agents/new?runner=bridge`, "form[aria-labelledby=new-agent-heading]"],
+  ];
+  for (const [url, selector] of pages) {
+    await open(page, ctx, url, selector);
+    const wide = await sideways(page);
+    if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
+    if (!url.includes("thread=")) continue;
+    const send = await page.locator(".thread-view .composer-send").boundingBox();
+    if (!send || Math.round(send.height) < 32) throw new Error(`${url}: the send button is ${send?.height}px tall`);
+    if (send.y + send.height > page.viewportSize().height + 0.5) throw new Error(`${url}: the send button is below the screen`);
+    const font = await page.locator(".thread-view form.composer textarea").evaluate((el) => getComputedStyle(el).fontSize);
+    if (font !== "16px") throw new Error(`${url}: the composer's text is ${font} (a phone zooms in under 16px)`);
+  }
+}
+
+// 1280: `main` starts at the wide sidebar's edge (216px), and page titles (or the crumbs on their row) start at only
+// two x positions within it, with and without a left nav.
 async function titleEdge(page, cfg, ctx) {
   const p = `/p/${ctx.ids.project}`;
   const urls = [
     "/",
     p,
+    `${p}/runs`,
+    `${p}/studies`,
     `${p}/interventions`,
     `${p}/search`,
     `${p}/settings`,
@@ -526,16 +659,40 @@ async function titleEdge(page, cfg, ctx) {
   const edges = new Map();
   for (const url of urls) {
     await open(page, ctx, url, "main h1");
-    const box = await page.locator("main h1").first().boundingBox();
-    const x = Math.round(box.x);
+    // a title row starts at its crumbs when they share the h1's row (the run page's "Runs / name")
+    const at = await page.evaluate(() => {
+      const h1 = document.querySelector("main h1").getBoundingClientRect();
+      const crumbs = [...document.querySelectorAll("main .crumbs")].map((el) => el.getBoundingClientRect()).filter((r) => r.width && r.top < h1.bottom && r.bottom > h1.top);
+      return { main: Math.round(document.querySelector("main#main").getBoundingClientRect().left), h1: Math.round(Math.min(h1.left, ...crumbs.map((r) => r.left))) };
+    });
+    if (at.main !== 216) throw new Error(`${url}: main starts at ${at.main}px, not at the 216px sidebar's edge`);
+    const x = at.h1 - at.main;
     edges.set(x, [...(edges.get(x) ?? []), url]);
   }
-  if (edges.size > 2) throw new Error(`page titles start at ${edges.size} x positions: ${JSON.stringify(Object.fromEntries(edges))}`);
+  if (edges.size > 2) throw new Error(`page titles start at ${edges.size} x positions in main: ${JSON.stringify(Object.fromEntries(edges))}`);
 }
 
-// 768 and 1024 (a tablet, a small laptop window; desktop configurations only): one clean topbar row whose
-// parts never overlap, every project page fully in view, no sideways scroll, and `/` opening the search.
-async function tabletTopbar(page, cfg, ctx) {
+/** The mock build's `mock` badge (spec 14's MockBadge): in the sidebar, in the rail at tablet widths and in the
+ * phone bar, on screen; a stack shows none. */
+async function mockBadge(page, cfg, ctx) {
+  const saved = page.viewportSize();
+  const where = cfg.viewport.width < 720 ? [[saved.width, "header.topbar-phone"]] : [[saved.width, "nav.app-nav"], [900, "nav.app-nav.app-nav-rail"]];
+  try {
+    for (const [width, holder] of where) {
+      if (width !== page.viewportSize().width) await page.setViewportSize({ width, height: saved.height });
+      await open(page, ctx, `/p/${ctx.ids.project}`);
+      const shown = await page.locator(`${holder} .mock-badge`).evaluateAll((els) => els.filter((el) => el.getClientRects().length > 0 && el.textContent.trim() === "mock").length);
+      if (ctx.mock ? shown !== 1 : shown !== 0) throw new Error(`at ${width}px ${holder} shows ${shown} mock badges`);
+    }
+  } finally {
+    if (page.viewportSize().width !== saved.width) await page.setViewportSize(saved);
+  }
+}
+
+// 768 and 1024 (a tablet, a small laptop window; desktop configurations only), spec 14 §2.2: the rail is 56px and
+// `main` starts at its edge; the rail's toggle opens the wide sidebar over the page, Esc closes it and focus goes
+// back to the toggle; no sideways scroll, and `/` opens the palette.
+async function tabletRail(page, cfg, ctx) {
   const saved = page.viewportSize();
   const p = `/p/${ctx.ids.project}`;
   try {
@@ -543,30 +700,136 @@ async function tabletTopbar(page, cfg, ctx) {
       await page.setViewportSize({ width, height: saved.height });
       for (const url of [p, `${p}/settings/members`, `/runs/${ctx.ids.roll}`]) {
         await open(page, ctx, url);
-        const found = await page.evaluate(() => {
-          const bar = document.querySelector("header.topbar");
-          const parts = [...bar.children].filter((el) => !el.classList.contains("push") && el.checkVisibility() && el.getBoundingClientRect().width > 0);
-          const boxes = parts.map((el) => ({ what: el.className.split(" ").find(Boolean) ?? el.tagName, box: el.getBoundingClientRect() }));
-          const overlaps = [];
-          for (let i = 0; i < boxes.length; i++)
-            for (let j = i + 1; j < boxes.length; j++)
-              if (boxes[i].box.right > boxes[j].box.left + 0.5 && boxes[j].box.right > boxes[i].box.left + 0.5) overlaps.push(`${boxes[i].what} and ${boxes[j].what}`);
-          const nav = document.querySelector("header.topbar .topbar-nav");
-          const n = nav?.getBoundingClientRect();
-          const cut = nav ? [...nav.querySelectorAll("a")].filter((a) => a.getBoundingClientRect().left < n.left - 0.5 || a.getBoundingClientRect().right > n.right + 0.5).map((a) => a.textContent) : ["(no project pages)"];
-          return { overlaps, cut, height: bar.getBoundingClientRect().height, wide: document.documentElement.scrollWidth - innerWidth };
-        });
-        if (found.overlaps.length) throw new Error(`${url} at ${width}px: ${found.overlaps.join(", ")} overlap`);
-        if (found.cut.length) throw new Error(`${url} at ${width}px: ${found.cut.join(", ")} not fully in view`);
-        if (found.height > 56) throw new Error(`${url} at ${width}px: the topbar is ${found.height}px tall`);
+        const found = await page.evaluate(() => ({
+          rail: document.querySelector("nav.app-nav.app-nav-rail")?.getBoundingClientRect().width ?? null,
+          main: document.querySelector("main#main").getBoundingClientRect().left,
+          wide: document.documentElement.scrollWidth - innerWidth,
+        }));
+        if (found.rail !== 56) throw new Error(`${url} at ${width}px: the rail is ${found.rail}px wide`);
+        if (Math.round(found.main) !== 56) throw new Error(`${url} at ${width}px: main starts at ${found.main}px`);
         if (found.wide > 0) throw new Error(`${url} at ${width}px scrolls sideways by ${found.wide}px`);
       }
-      await page.screenshot({ path: path.join(ctx.out, `shell-topbar-${width}-${cfg.name}.png`), clip: { x: 0, y: 0, width, height: 64 } });
-      await slashOpensSearch(page, ctx, `${p}/settings/members`, `${width}px`);
+      const toggle = page.locator("nav.app-nav-rail .app-nav-toggle");
+      await toggle.click();
+      const overlay = page.locator("nav.app-nav-overlay");
+      await overlay.waitFor({ timeout: 5000 });
+      const box = await overlay.boundingBox();
+      if (!box || Math.round(box.width) !== 216 || box.x < -0.5) throw new Error(`at ${width}px the overlay sidebar is ${JSON.stringify(box)}`);
+      const listed = (await overlay.locator(".app-nav-list a.app-nav-item .app-nav-label").allInnerTexts()).map((t) => t.trim());
+      if (listed.join() !== PLACES.join()) throw new Error(`at ${width}px the overlay sidebar does not list the project's places`);
+      await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-overlay-${width}-${cfg.name}.png`) });
+      await page.keyboard.press("Escape");
+      await overlay.waitFor({ state: "detached", timeout: 5000 });
+      if (!(await focusedOn(page, "nav.app-nav-rail .app-nav-toggle"))) throw new Error(`at ${width}px closing the overlay sidebar does not give focus back to the toggle`);
+      await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-rail-${width}-${cfg.name}.png`) });
+      await slashOpensPalette(page, ctx, `${p}/settings/members`, `${width}px`);
     }
   } finally {
     await page.setViewportSize(saved);
   }
+}
+
+/** An API answer on a stack; null against the mock build, whose API answers inside the page only (the checks then
+ * use `ctx.facts`, what the mock's data says). */
+async function apiJson(page, ctx, url) {
+  if (ctx.mock) return null;
+  const r = await page.context().request.get(`${ctx.base}${url}`);
+  if (!r.ok()) throw new Error(`${url} -> ${r.status()}`);
+  return r.json();
+}
+
+// Home (spec 14 §2.8): the header's three titles, the newest study's card (its doors: exactly one primary, "Review
+// them blind" while the viewer may still review the study blind (`blind` not "closed" and a claim unanswered),
+// else "See the claims", and second "Read the write-up" when the
+// study has one, else "Open the study"; the shelf column "Made by this audit" exactly when the server lists items
+// for it), the five newest runs with "All {n}", the document title; no sideways scroll.
+async function homePage(page, cfg, ctx) {
+  const p = `/p/${ctx.ids.project}`;
+  await open(page, ctx, p, "main .home-runs");
+  const home = await apiJson(page, ctx, `/api/projects/${encodeURIComponent(ctx.ids.project)}/home`);
+  const study = home ? home.study : ctx.facts.study;
+  const h1 = (await page.locator("main h1").first().innerText()).trim();
+  if (!["New since you were here", "Nothing new since you were here", "Latest"].includes(h1)) throw new Error(`Home's title is "${h1}"`);
+  const name = await page.evaluate(() => document.querySelector(".switcher > summary")?.getAttribute("title") ?? "");
+  if ((await page.title()) !== `${name} · cosmos`) throw new Error(`Home's document title is "${await page.title()}", not "${name} · cosmos"`);
+  if (!study) {
+    if (await page.locator("main .home-study").count()) throw new Error("Home draws a study card for a project with no study");
+  } else {
+    const card = page.locator("main section.home-study");
+    await card.waitFor({ timeout: 10000 });
+    const doors = await card.locator(".home-doors a").evaluateAll((els) => els.map((a) => ({ label: a.textContent.trim(), primary: a.classList.contains("btn-primary") })));
+    const primary = doors.filter((d) => d.primary);
+    if (study.audit && study.audit.status === "ready" && study.claims.total > 0) {
+      if (primary.length !== 1 || doors[0] !== primary[0]) throw new Error(`the study card's doors are ${JSON.stringify(doors)}: not one primary, first`);
+      const blind = study.blind ?? "none";
+      const first = blind !== "closed" && study.claims.answered_by_you < study.claims.total ? "Review them blind" : "See the claims";
+      const second = study.has_writeup ? "Read the write-up" : "Open the study";
+      if (doors.map((d) => d.label).join() !== [first, second].join()) throw new Error(`the study card's doors read ${JSON.stringify(doors.map((d) => d.label))}, not ${first} and ${second}`);
+    } else if (primary.length) {
+      throw new Error(`a study whose audit is not ready has a primary door: ${JSON.stringify(doors)}`);
+    }
+    // the shelf column: the server's items for the study, or no column at all
+    const shelf = home ? await apiJson(page, ctx, `/api/studies/${encodeURIComponent(study.slug)}/reports?limit=5`) : null;
+    const items = shelf ? shelf.items.length : ctx.facts.shelf;
+    await page.waitForTimeout(300);
+    const column = card.locator(".home-study-shelf");
+    if (items) {
+      await column.locator(".reports-shelf-heading").waitFor({ timeout: 10000 });
+      const heading = (await column.locator(".reports-shelf-heading").textContent()).trim();
+      if (heading !== "Made by this audit") throw new Error(`the study card's shelf is headed "${heading}"`);
+      // a column beside the main part when the card has room (760px of main width; the side panel, open by
+      // default above 1100px, takes some), else under the doors
+      const [box, main, side] = [await card.boundingBox(), await card.locator(".home-study-main").boundingBox(), await column.boundingBox()];
+      if (!box || !main || !side) throw new Error("the study card's shelf or main part is not drawn");
+      if (box.width >= 760 && side.x < main.x + main.width - 1) throw new Error(`the study card's shelf is not a column beside its main part (card ${Math.round(box.width)}px wide)`);
+      if (box.width < 740 && side.y < main.y + main.height - 1) throw new Error(`the study card's shelf is not under its main part (card ${Math.round(box.width)}px wide)`);
+      // above 1100px with the side panel closed the card has its full width: the shelf is a column
+      const toggle = page.locator("main .panel-toggle[aria-expanded='true']");
+      if (cfg.viewport.width > 1100 && (await toggle.count())) {
+        await toggle.click();
+        await page.locator("aside.side-panel").waitFor({ state: "detached", timeout: 5000 });
+        try {
+          const [wide, side2] = [await card.locator(".home-study-main").boundingBox(), await column.boundingBox()];
+          if (!wide || !side2 || side2.x < wide.x + wide.width - 1) throw new Error("with the side panel closed the study card's shelf is not a column beside its main part");
+        } finally {
+          await page.evaluate(() => {
+            try {
+              localStorage.removeItem("cosmos.panel.home");
+            } catch {
+              // no storage: nothing was kept
+            }
+          });
+        }
+      }
+    } else if (await column.count()) {
+      throw new Error("the study card draws a shelf with no items");
+    }
+  }
+  const runs = page.locator("main section.home-runs");
+  if ((await runs.locator("h2").first().innerText()).trim() !== "Runs") throw new Error("Home's runs are not headed Runs");
+  const shown = await runs.locator("a.home-run").count();
+  if (shown < 1 || shown > 5) throw new Error(`Home lists ${shown} runs`);
+  const all = (await runs.getByRole("link", { name: /^All \d+$/ }).innerText()).trim();
+  if (home && all !== `All ${home.runs_total}`) throw new Error(`Home's runs link reads "${all}", not "All ${home.runs_total}"`);
+  const wide = await sideways(page);
+  if (wide > 0) throw new Error(`Home scrolls sideways by ${wide}px`);
+  await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-home-${cfg.name}.png`), fullPage: true });
+}
+
+// Studies (spec 14 §2.9): "Studies" with "{n} studies", the table on wide screens (no column with an outcome) or
+// cards on a phone, newest first; the document title "Studies · {project} · cosmos".
+async function studiesPage(page, cfg, ctx) {
+  const p = `/p/${ctx.ids.project}`;
+  await open(page, ctx, `${p}/studies`, "main .studies-table, main .studies-card, main .empty-title");
+  const name = await page.evaluate(() => document.querySelector(".switcher > summary")?.getAttribute("title") ?? "");
+  if ((await page.title()) !== `Studies · ${name} · cosmos`) throw new Error(`the studies page's document title is "${await page.title()}"`);
+  if ((await page.locator("main h1").first().innerText()).trim() !== "Studies") throw new Error("the studies page is not titled Studies");
+  if (cfg.viewport.width > 720 && (await page.locator("main .studies-table").count())) {
+    const heads = (await page.locator("main .studies-table thead th").allInnerTexts()).map((t) => t.trim());
+    if (heads.join() !== ["Study", "Experiments", "Claims", "Answered by you", "Spent", "Ended"].join()) throw new Error(`the studies table's columns are ${heads.join(", ")}`);
+  }
+  const wide = await sideways(page);
+  if (wide > 0) throw new Error(`the studies page scrolls sideways by ${wide}px`);
 }
 
 /** The document y of an element's top (the page is at the top after open()). */
@@ -580,28 +843,30 @@ async function focusedOn(page, selector) {
   return page.evaluate((sel) => !!document.activeElement?.matches(sel), selector);
 }
 
-// The run page's header: at most three actions (the pin, Compare…, Share) and one ⋯; Compare… and ⋯ open on
-// screen without sideways scroll, ⋯ › Reproduce… opens the kit dialog, and Escape gives focus back each time.
+// The run page's header (spec 18 §2.1): at most three actions (the pin and Share) and one ⋯; ⋯ opens on screen
+// without sideways scroll with Compare two samples…, Reproduce… and Add a tag… and no trailing separator,
+// ⋯ › Reproduce… opens the kit dialog, and Escape gives focus back each time.
 async function runHeader(page, cfg, ctx) {
-  await open(page, ctx, `/runs/${ctx.ids.roll}`, ".grid-table .sample-chip");
+  await open(page, ctx, `/runs/${ctx.ids.roll}`, ".grid-table .sample-star");
   const found = await page.$$eval(".run-head .head-actions :is(a[href], button, summary)", (els) => {
     const shown = els.filter((el) => !el.closest(".popover-panel, dialog") && el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 0);
     return { overflow: shown.filter((el) => el.closest(".overflow-menu")).length, actions: shown.filter((el) => !el.closest(".overflow-menu")).map((el) => el.getAttribute("aria-label") || el.textContent.trim().slice(0, 24)) };
   });
   if (found.actions.length > 3 || found.overflow !== 1) throw new Error(`the run's header shows ${JSON.stringify(found)}, not at most three actions and one ⋯`);
-  for (const [summary, panel] of [
-    [".run-compare-menu > summary", ".run-compare-panel [role=menuitem]"],
-    [".run-head .overflow-menu > summary", ".overflow-menu-panel [role=menuitem]"],
-  ]) {
-    await page.locator(summary).click();
-    const item = page.locator(panel).first();
-    await item.waitFor({ timeout: 5000 });
-    await onScreen(page, item, `${summary}'s menu`);
-    const wide = await sideways(page);
-    if (wide > 0) throw new Error(`the run page scrolls sideways by ${wide}px with ${summary} open`);
-    await page.keyboard.press("Escape");
-    if (!(await focusedOn(page, summary))) throw new Error(`Escape does not give focus back to ${summary}`);
+  const summary = ".run-head .overflow-menu > summary";
+  await page.locator(summary).click();
+  const item = page.locator(".overflow-menu-panel [role=menuitem]").first();
+  await item.waitFor({ timeout: 5000 });
+  await onScreen(page, item, "⋯'s menu");
+  const wide0 = await sideways(page);
+  if (wide0 > 0) throw new Error(`the run page scrolls sideways by ${wide0}px with ⋯ open`);
+  const entries = await page.$$eval(".overflow-menu-panel :is([role=menuitem], [role=separator])", (els) => els.map((el) => (el.getAttribute("role") === "separator" ? "|" : el.textContent.trim())));
+  for (const want of ["Compare two samples…", "Reproduce…", "Add a tag…"]) {
+    if (!entries.includes(want)) throw new Error(`the run's ⋯ lists ${JSON.stringify(entries)}, without ${want}`);
   }
+  if (entries.at(-1) === "|") throw new Error(`the run's ⋯ ends in a separator: ${JSON.stringify(entries)}`);
+  await page.keyboard.press("Escape");
+  if (!(await focusedOn(page, summary))) throw new Error("Escape does not give focus back to ⋯");
   await page.locator(".run-head .overflow-menu > summary").click();
   await page.locator(".overflow-menu-panel [role=menuitem]", { hasText: "Reproduce" }).click();
   await page.locator("dialog.repro-dialog[open] .repro-line").first().waitFor({ timeout: 10000 });
@@ -611,52 +876,65 @@ async function runHeader(page, cfg, ctx) {
   await page.locator("dialog.repro-dialog[open]").waitFor({ state: "detached", timeout: 5000 }).catch(() => undefined);
   if (await page.locator("dialog.repro-dialog[open]").count()) throw new Error("Escape does not close Reproduce…");
   if (!(await focusedOn(page, ".run-head .overflow-menu > summary"))) throw new Error("closing Reproduce… does not give focus back to ⋯");
-  // ⋯ › Upload manifest (a run uploaded with one) closes the same way
+  // ⋯ › Show the upload manifest (a run uploaded with one) closes the same way
   await page.locator(".run-head .overflow-menu > summary").click();
-  const manifest = page.locator(".overflow-menu-panel [role=menuitem]", { hasText: "Upload manifest" });
+  const manifest = page.locator(".overflow-menu-panel [role=menuitem]", { hasText: "Show the upload manifest" });
   if (await manifest.count()) {
     await manifest.click();
     await page.locator("dialog.manifest-dialog[open]").waitFor({ timeout: 5000 });
     await page.keyboard.press("Escape");
     await page.locator("dialog.manifest-dialog[open]").waitFor({ state: "detached", timeout: 5000 }).catch(() => undefined);
-    if (!(await focusedOn(page, ".run-head .overflow-menu > summary"))) throw new Error("closing Upload manifest does not give focus back to ⋯");
+    if (!(await focusedOn(page, ".run-head .overflow-menu > summary"))) throw new Error("closing Show the upload manifest does not give focus back to ⋯");
   } else {
     await page.keyboard.press("Escape");
   }
 }
 
-// A CI check's Details link (/runs/<slug>#health) lands on the Health panel, and its flagged samples open in
-// their level's queue (the sample page's triage bar steps through it).
+// A CI check's Details link (/runs/<slug>#health) lands on Needs a look (spec 18 §2.1), and its flagged samples
+// open in their level's queue (the sample page's triage bar steps through it).
 async function healthAnchor(page, cfg, ctx) {
-  await open(page, ctx, `/runs/${ctx.ids.roll}#health`, ".health-panel .flag-row");
+  await open(page, ctx, `/runs/${ctx.ids.roll}#health`, "section#health.needs-look .look-row");
   await page.waitForTimeout(300);
   const top = await page.locator("#health").evaluate((el) => Math.round(el.getBoundingClientRect().top));
-  const heading = await page.locator("#health .health-title").evaluate((el) => Math.round(el.getBoundingClientRect().top));
-  const bar = (await page.locator("header.topbar").boundingBox())?.height ?? 0;
-  if (top < -1 || top > Math.max(bar + 80, cfg.viewport.height / 3)) throw new Error(`#health leaves the Health panel's top at ${top}px`);
-  // the sticky top bar never covers the panel's heading
-  if (heading < bar - 0.5) throw new Error(`#health puts the Health heading at ${heading}px, under the ${bar}px top bar`);
-  const links = await page.locator(".health-panel a.flag-sample").evaluateAll((els) => els.map((a) => a.getAttribute("href") ?? ""));
-  if (!links.length) throw new Error("the Health panel lists no flagged sample");
+  const heading = await page.locator("#health .needs-look-title").evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  // spec 14: no top bar above 720px; on phones the phone bar
+  const bar = (await page.locator("header.topbar-phone").count()) ? ((await page.locator("header.topbar-phone").boundingBox())?.height ?? 0) : 0;
+  // a short page cannot scroll the section higher: then it is on screen with the page scrolled to its end
+  const end = await page.evaluate(() => Math.ceil(window.scrollY + window.innerHeight) >= document.documentElement.scrollHeight - 1);
+  if (top < -1 || (top > Math.max(bar + 80, cfg.viewport.height / 3) && !(end && top < cfg.viewport.height - 80))) throw new Error(`#health leaves Needs a look's top at ${top}px`);
+  // the sticky top bar never covers the section's heading
+  if (heading < bar - 0.5) throw new Error(`#health puts the Needs a look heading at ${heading}px, under the ${bar}px top bar`);
+  const links = await page.locator(".needs-look a.look-sample").evaluateAll((els) => els.map((a) => a.getAttribute("href") ?? ""));
+  if (!links.length) throw new Error("Needs a look lists no flagged sample");
+  // each flagged sample's link names its cell in a title (the link's text is the cell's short form)
+  const untitled = await page.locator(".needs-look a.look-sample:not([title])").count();
+  if (untitled) throw new Error(`${untitled} flagged sample links in Needs a look have no title`);
   const bare = links.filter((href) => !/[?&]queue=health:(notice|dirty|clean)\b/.test(href));
   if (bare.length) throw new Error(`flagged samples without their queue: ${bare.join(", ")}`);
 }
 
-// Colour by: the inspect run (one scorer, C or I) colours its chips by score with a pass or a fail glyph (and the
-// words for screen readers), keeps ?colour=score, and going back to the default drops the parameter.
+/** Opens the run's grid view panel (`.grid-view > summary`) and returns its Colour by group. */
+async function gridView(page) {
+  if (!(await page.locator(".grid-view[open]").count())) await page.locator(".grid-view > summary").click();
+  await page.locator(".grid-view[open] .grid-view-panel .grid-view-body").waitFor({ timeout: 5000 });
+  return page.locator(".grid-view-panel .grid-colour [role=group]");
+}
+
+// Colour by (in the grid view panel, spec 18 §2.1): the inspect run (one scorer, C or I) colours its stars by score
+// with a pass or a fail mark (data-mark, a shape of its own) and the words for screen readers, keeps
+// ?colour=score, and going back to the default drops the parameter.
 async function colourBy(page, cfg, ctx) {
-  await open(page, ctx, `/runs/${ctx.ids.inspect}`, ".grid-table .sample-chip");
-  const group = page.locator(".grid-colour [role=group]");
-  if (!(await group.count())) throw new Error("the inspect run's grid offers no Colour by");
+  await open(page, ctx, `/runs/${ctx.ids.inspect}`, ".grid-table .sample-star");
+  let group = await gridView(page);
+  if (!(await group.count())) throw new Error("the inspect run's grid view offers no Colour by");
   await group.getByRole("button", { name: "Score" }).click();
   await page.waitForURL(/[?&]colour=score\b/, { timeout: 5000 });
-  const marks = await page.$$eval(".grid-table .sample-chip", (els) =>
-    els.map((el) => ({ pass: el.classList.contains("chip-score-pass"), fail: el.classList.contains("chip-score-fail"), said: el.querySelector(".sr-only")?.textContent ?? "" })),
-  );
-  if (!marks.length || marks.some((m) => !m.pass && !m.fail)) throw new Error(`score chips: ${JSON.stringify(marks.slice(0, 4))}`);
-  // a pass or a fail has marks of its own: the health glyphs (circle-check, triangle, octagon-x) mean health only
-  if (await page.locator(".grid-table .sample-chip .health-icon").count()) throw new Error("a chip coloured by score draws a health glyph");
-  if (marks.some((m) => !/passed|failed/.test(m.said))) throw new Error("a score chip does not say passed or failed to screen readers");
+  const marks = await page.$$eval(".grid-table .sample-star", (els) => els.map((el) => ({ mark: el.dataset.mark, said: el.getAttribute("aria-label") ?? "" })));
+  if (!marks.length || marks.some((m) => m.mark !== "pass" && m.mark !== "fail")) throw new Error(`stars coloured by score: ${JSON.stringify(marks.slice(0, 4))}`);
+  // a pass or a fail has a shape of its own: the health marks (clean, notice, dirty) mean health only
+  if (await page.locator(".grid-table .sample-star :is([data-mark=clean], [data-mark=notice], [data-mark=dirty])").count()) throw new Error("a star coloured by score has a health mark");
+  if (marks.some((m) => !/\((pass|fail)\)/.test(m.said))) throw new Error(`a score star's name does not say (pass) or (fail): ${marks[0].said}`);
+  group = await gridView(page);
   if ((await group.getByRole("button", { name: "Score" }).getAttribute("aria-pressed")) !== "true") throw new Error("Score is not marked as chosen");
   const wide = await sideways(page);
   if (wide > 0) throw new Error(`the run page scrolls sideways by ${wide}px when coloured by score`);
@@ -737,7 +1015,7 @@ async function tokenOnce(page, cfg, ctx) {
 // Phones: the first run's row starts above 420px, and "Filters (n)" sits after the page title and opens its
 // sheet without sideways scroll; Escape gives focus back to it.
 async function runsFold(page, cfg, ctx) {
-  await open(page, ctx, `/p/${ctx.ids.project}`, "table.runs-table tbody tr");
+  await open(page, ctx, `/p/${ctx.ids.project}/runs`, "table.runs-table tbody tr");
   const top = await topOf(page.locator("table.runs-table tbody tr"));
   if (top > 420) throw new Error(`the first run's row starts at ${top}px`);
   const button = page.locator("main .filter-bar-open");
@@ -752,23 +1030,28 @@ async function runsFold(page, cfg, ctx) {
   if (!(await focusedOn(page, "main .filter-bar-open"))) throw new Error("closing the filters sheet does not give focus back to Filters");
 }
 
-// Phones: on the run page the Health panel starts above 300px and the first grid row above 1000px.
+// Phones: on the run page Needs a look starts above 300px and the first grid row (the stacked grid's first h3)
+// above 1000px, with the findings and the shelf present where the run has them.
 async function runFold(page, cfg, ctx) {
-  await open(page, ctx, `/runs/${ctx.ids.roll}`, ".health-panel .flag-row");
-  await page.locator(".grid-table tbody tr").first().waitFor({ timeout: 10000 });
+  await open(page, ctx, `/runs/${ctx.ids.roll}`, ".needs-look .look-row");
+  await page.locator(".grid-stacked h3").first().waitFor({ timeout: 10000 });
   const health = await topOf(page.locator("#health"));
-  const row = await topOf(page.locator(".grid-table tbody tr"));
-  if (health > 300 || row > 1000) throw new Error(`the Health panel starts at ${health}px and the first grid row at ${row}px`);
+  const row = await topOf(page.locator(".grid-stacked h3"));
+  if (health > 300 || row > 1000) throw new Error(`Needs a look starts at ${health}px and the first grid row at ${row}px`);
 }
 
-// Phones: the run grid fits its panel whatever the chips are coloured by (no chip cut at the panel's edge).
+// Phones: the run grid fits its panel whatever the stars are coloured by (no star cut at the panel's edge); each
+// colouring is picked in the grid view panel.
 async function gridFits(page, cfg, ctx) {
   for (const slug of [...new Set([ctx.ids.roll, ctx.ids.mock, ctx.ids.inspect].filter(Boolean))]) {
-    await open(page, ctx, `/runs/${slug}`, ".grid-table .sample-chip");
-    const group = page.locator(".grid-colour [role=group]");
-    const modes = (await group.count()) ? await group.getByRole("button").allInnerTexts() : [""];
+    await open(page, ctx, `/runs/${slug}`, ".grid-table .sample-star");
+    const modes = (await page.locator(".grid-view > summary").count()) && (await (await gridView(page)).count()) ? await (await gridView(page)).getByRole("button").allInnerTexts() : [""];
+    if (await page.locator(".grid-view[open]").count()) await page.keyboard.press("Escape");
     for (const mode of modes) {
-      if (mode) await group.getByRole("button", { name: mode.trim() }).click();
+      if (mode) {
+        await (await gridView(page)).getByRole("button", { name: mode.trim(), exact: true }).click();
+        if (await page.locator(".grid-view[open]").count()) await page.keyboard.press("Escape");
+      }
       await page.waitForTimeout(150);
       const over = await page.locator(".grid-wrap").evaluate((el) => el.scrollWidth - el.clientWidth);
       if (over > 1) throw new Error(`${slug}'s grid${mode ? ` coloured by ${mode.trim()}` : ""} is ${over}px wider than its panel`);
@@ -776,16 +1059,246 @@ async function gridFits(page, cfg, ctx) {
   }
 }
 
+/** The project's ready runs, each with its detail (at most `limit`), read through the app's own API (on the mock,
+ * whose API answers inside the app, the facts the checks need: MOCK_RUNS). */
+async function runDetails(page, ctx, limit = 25) {
+  if (ctx.mock) return MOCK_RUNS;
+  return page.evaluate(
+    async ({ project, limit }) => {
+      const list = await (await fetch(`/api/runs?project=${encodeURIComponent(project)}&status=ready&limit=${limit}`)).json();
+      return Promise.all(list.items.map(async (r) => (await fetch(`/api/runs/${r.slug}`)).json()));
+    },
+    { project: ctx.ids.project, limit },
+  );
+}
+
+// Details anchors (spec 18 §2.1): `#run-warnings` opens the side panel's Details tab with #run-warnings open and in
+// view; `#finding-2` on a run with three findings opens #run-findings with #finding-2 in view. Each where the
+// project has such a run.
+async function detailsAnchors(page, cfg, ctx) {
+  await open(page, ctx, `/runs/${ctx.ids.roll}`, ".grid-table .sample-star, .grid-stacked .sample-star");
+  const runs = (await runDetails(page, ctx)).filter((r) => !r.study);
+  const warned = runs.find((r) => r.warnings?.length);
+  const found = runs.find((r) => (r.findings ?? []).length >= 3);
+  const panelOn = async (id, inner) => {
+    await page.locator(`:is(aside.side-panel, dialog.panel-sheet[open]) [role=tab][aria-selected=true]`, { hasText: "Details" }).waitFor({ timeout: 10000 });
+    await page.locator(`:is(aside.side-panel, dialog.panel-sheet[open]) details#${id}[open]`).waitFor({ timeout: 10000 });
+    await page.locator(`#${inner}`).waitFor({ timeout: 10000 });
+    await page.waitForTimeout(400);
+    const box = await page.locator(`#${inner}`).evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      return { top: Math.round(b.top), bottom: Math.round(b.bottom) };
+    });
+    if (box.bottom <= 0 || box.top >= cfg.viewport.height) throw new Error(`#${inner} is not in view (${JSON.stringify(box)})`);
+  };
+  for (const [run, hash, id, inner] of [
+    [warned, "run-warnings", "run-warnings", "run-warnings"],
+    [found, "finding-2", "run-findings", "finding-2"],
+  ]) {
+    if (!run) {
+      console.log(`shell.cjs note@${cfg.name}: no ready run for #${hash}; not checked`);
+      continue;
+    }
+    await open(page, ctx, `/runs/${run.slug}#${hash}`, ".grid-table .sample-star, .grid-stacked .sample-star");
+    try {
+      await panelOn(id, inner);
+    } catch (err) {
+      throw new Error(`/runs/${run.slug}#${hash}: ${err.message.split("\n")[0]}`);
+    }
+  }
+}
+
+// The constellation (spec 18 §2.1, M3 to M6): one tab stop; ArrowRight moves focus to the next star; Enter opens it;
+// back on the run page the star is a.sample-star.is-selected with focus and its mark has .star-selected; a row
+// header's hover dims every star outside its row to 0.3 or less; the stars arrive (.arrive-star) on a first load and
+// not on the way back; coloured by health a clean star is starlight (--star-clean), never green.
+async function starGrid(page, cfg, ctx) {
+  const other = await page.context().newPage();
+  try {
+    await other.addInitScript(() => {
+      window.__arrived = false;
+      new MutationObserver(() => {
+        if (document.querySelector(".sample-star.arrive-star")) window.__arrived = true;
+      }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    });
+    await open(other, ctx, `/runs/${ctx.ids.roll}`, ".grid-table .sample-star, .grid-stacked .sample-star");
+    if (!(await other.evaluate(() => window.__arrived))) throw new Error("the run's stars do not arrive (.arrive-star) on a first load");
+    const stops = await other.$$eval(".grid-table .sample-star", (els) => els.filter((el) => el.tabIndex === 0).length);
+    if (stops !== 1) throw new Error(`the grid has ${stops} tab stops, not one`);
+    const first = other.locator(".grid-table .sample-star[tabindex='0']");
+    await first.focus();
+    const from = await first.getAttribute("data-star");
+    await other.keyboard.press("ArrowRight");
+    const to = await other.evaluate(() => document.activeElement?.closest(".sample-star")?.getAttribute("data-star") ?? null);
+    if (!to || to === from) throw new Error("ArrowRight does not move focus to the next star");
+    await other.evaluate(() => {
+      window.__arrived = false;
+    });
+    await other.keyboard.press("Enter");
+    await other.waitForURL((url) => url.pathname === `/samples/${to}`, { timeout: 10000 });
+    await other.locator(".vrow[id^=msg-]").first().waitFor({ timeout: 15000 });
+    await other.goBack();
+    await other.locator(".grid-table .sample-star, .grid-stacked .sample-star").first().waitFor({ timeout: 15000 });
+    await other.waitForTimeout(400);
+    const back = await other.evaluate((id) => {
+      const star = document.querySelector(`a.sample-star[data-star="${id}"]`);
+      return { selected: Boolean(star?.classList.contains("is-selected")), focus: document.activeElement === star, mark: Boolean(star?.querySelector(".star-mark.star-selected")), arrived: window.__arrived };
+    }, to);
+    if (!back.selected || !back.focus || !back.mark) throw new Error(`back on the run page the opened star is ${JSON.stringify(back)}`);
+    if (back.arrived) throw new Error("the stars arrive again on the way back from a sample");
+    if (cfg.viewport.width >= 720) {
+      const header = other.locator(".grid-table tbody th[data-dim-row]").first();
+      await header.hover();
+      await other.waitForTimeout(300);
+      const dim = await header.evaluate((th) => {
+        const row = th.closest("tr");
+        const table = th.closest("table");
+        const seen = (el) => {
+          let o = 1;
+          for (let e = el; e && e !== table.parentElement; e = e.parentElement) o *= Number(getComputedStyle(e).opacity);
+          return o;
+        };
+        return [...table.querySelectorAll(".sample-star")].filter((s) => !row.contains(s)).map(seen).filter((o) => o > 0.31).length;
+      });
+      if (dim) throw new Error(`a row header's hover leaves ${dim} stars outside its row brighter than 0.3`);
+      await other.mouse.move(0, 0);
+    }
+    const clean = await other.evaluate(() => {
+      const mark = document.querySelector(".sample-star .star-mark[data-mark=clean]");
+      if (!mark) return null;
+      const probe = document.createElement("span");
+      probe.style.color = "var(--star-clean)";
+      document.body.append(probe);
+      const want = getComputedStyle(probe).color;
+      probe.remove();
+      const s = getComputedStyle(mark);
+      return { want, has: [s.backgroundColor, s.color, s.borderTopColor].includes(want), got: s.backgroundColor };
+    });
+    if (clean && !clean.has) throw new Error(`a clean star is ${clean.got}, not --star-clean (${clean.want})`);
+  } finally {
+    await other.close();
+  }
+}
+
+// The baseline line (spec 18 §2.1): a run that regressed shows `regressions vs` and a.baseline-compare; a run with no
+// baseline shows `No baseline run`; a share link shows no .baseline-line; the line keeps its height from loading
+// to loaded.
+async function baselineLine(page, cfg, ctx) {
+  const other = await page.context().newPage();
+  try {
+    await other.addInitScript(() => {
+      window.__lineHeights = [];
+      new MutationObserver(() => {
+        const line = document.querySelector(".baseline-line");
+        if (line) window.__lineHeights.push(Math.round(line.getBoundingClientRect().height * 10) / 10);
+      }).observe(document, { subtree: true, childList: true, characterData: true });
+    });
+    const runs = await (async () => {
+      await open(other, ctx, `/runs/${ctx.ids.roll}`, ".baseline-line:not([aria-busy])");
+      return runDetails(other, ctx);
+    })();
+    const regressed = ctx.ids.regressed ?? (ctx.mock ? ctx.ids.roll : null);
+    if (regressed) {
+      await open(other, ctx, `/runs/${regressed}`, ".baseline-line:not([aria-busy])");
+      const text = await other.locator(".baseline-line").innerText();
+      if (!/regressions? vs /.test(text) || !(await other.locator(".baseline-line a.baseline-compare").count())) throw new Error(`the regressed run's baseline line reads ${JSON.stringify(text)}`);
+      const heights = await other.evaluate(() => window.__lineHeights);
+      if (new Set(heights).size > 1) throw new Error(`the baseline line changes height from loading to loaded: ${heights.join(", ")}`);
+    } else console.log(`shell.cjs note@${cfg.name}: no run with a regression; its baseline line not checked`);
+    let lone = ctx.mock ? MOCK_NO_BASELINE : null;
+    for (const run of ctx.mock ? [] : runs) {
+      const cmp = await other.evaluate(async (slug) => (await fetch(`/api/runs/${slug}/compare?base=auto`)).json().catch(() => null), run.slug);
+      if (cmp && cmp.base === null) {
+        lone = run.slug;
+        break;
+      }
+    }
+    if (lone) {
+      await open(other, ctx, `/runs/${lone}`, ".baseline-line:not([aria-busy])");
+      const text = await other.locator(".baseline-line").innerText();
+      if (!text.includes("No baseline run")) throw new Error(`/runs/${lone}'s baseline line reads ${JSON.stringify(text)}, not No baseline run`);
+    } else console.log(`shell.cjs note@${cfg.name}: no run without a baseline; No baseline run not checked`);
+    const token = ctx.ids.share?.run?.token ?? (ctx.mock ? MOCK_SHARE_RUN : null);
+    if (token) {
+      await open(other, ctx, `/s/${token}`, "main h1");
+      await other.locator(".grid-table .sample-star, .grid-stacked .sample-star").first().waitFor({ timeout: 15000 });
+      if (await other.locator(".baseline-line").count()) throw new Error("a share link's run page shows a baseline line");
+    }
+  } finally {
+    await other.close();
+  }
+}
+
+// The run's aside (spec 18 §2.1): the newest thread card picks a thread that mentions the viewer over a newer one
+// and opens the panel's Threads tab with thread= in the URL; on a study's audit run the study door while the
+// viewer may still review the study blind, and, in .run-findings, the veil with no finding only while blind review
+// is open, else the finding; on its Files tab study/claims.json has no link while veiled and one otherwise. The
+// mock goes through its three states: shown (the default), blind review open (`?mock_blind=1`) and closed
+// (`?mock_seen=1`).
+async function runAside(page, cfg, ctx) {
+  await open(page, ctx, `/runs/${ctx.ids.roll}`, ".grid-table .sample-star, .grid-stacked .sample-star");
+  const threads = ctx.mock ? MOCK_THREADS : await page.evaluate(async (slug) => (await (await fetch(`/api/threads?run=${slug}&status=open`)).json()).items ?? [], ctx.ids.roll);
+  if (threads.length) {
+    const mention = threads.filter((t) => t.mentions_me).sort((a, b) => (a.last_at < b.last_at ? 1 : -1))[0];
+    const want = mention ?? [...threads].sort((a, b) => (a.last_at < b.last_at ? 1 : -1))[0];
+    const card = page.locator("a.run-thread-card");
+    await card.waitFor({ timeout: 10000 });
+    const href = new URL((await card.getAttribute("href")) ?? "", page.url());
+    const key = `${want.target_type}:${want.target_id}`;
+    if (href.searchParams.get("thread") !== key) throw new Error(`the thread card opens ${href.searchParams.get("thread")}, not ${key}${mention ? " (the thread that mentions the viewer)" : ""}`);
+    await card.click();
+    await page.waitForURL((url) => url.searchParams.get("thread") === key, { timeout: 10000 });
+    await page.locator(":is(aside.side-panel, dialog.panel-sheet[open]) [role=tab][aria-selected=true]", { hasText: "Threads" }).waitFor({ timeout: 10000 });
+  } else console.log(`shell.cjs note@${cfg.name}: the run has no open thread; its card not checked`);
+  // the study's audit run in each state of the viewer's blind review: `door` (they may still review it blind) and
+  // `veiled` (blind review open)
+  const states = ctx.mock
+    ? [
+        { name: "shown", q: "", door: true, veiled: false },
+        { name: "reviewing blind", q: "mock_blind=1", door: true, veiled: true },
+        { name: "closed", q: "mock_seen=1", door: false, veiled: false },
+      ]
+    : await page.evaluate(async (project) => {
+        const items = (await (await fetch(`/api/projects/${encodeURIComponent(project)}/studies`)).json()).items ?? [];
+        const study = items.find((s) => s.name === "mfa-fixture-audit") ?? items[0];
+        if (!study?.audit) return [];
+        const door = (study.blind ?? "none") !== "closed" && (study.claims_answered ?? 0) < (study.claim_count ?? 0);
+        return [{ name: study.blind ?? "none", q: "", door, veiled: study.seen === false }];
+      }, ctx.ids.project);
+  const slug = ctx.mock ? MOCK_AUDIT_RUN : await page.evaluate(async (project) => {
+    const items = (await (await fetch(`/api/projects/${encodeURIComponent(project)}/studies`)).json()).items ?? [];
+    return (items.find((s) => s.name === "mfa-fixture-audit") ?? items[0])?.audit?.slug ?? null;
+  }, ctx.ids.project);
+  if (!slug) return;
+  for (const state of states) {
+    await open(page, ctx, `/runs/${slug}${state.q ? `?${state.q}` : ""}`, ".run-findings");
+    await page.waitForTimeout(300);
+    const aside = await page.evaluate(() => ({ door: document.querySelectorAll(".run-study-door").length, veil: document.querySelectorAll(".run-findings .study-veil").length, findings: document.querySelectorAll(".run-findings .finding").length }));
+    const want = { door: state.door ? 1 : 0, veil: state.veiled ? 1 : 0 };
+    if (aside.door !== want.door || aside.veil !== want.veil || (state.veiled && aside.findings) || (!state.veiled && ctx.mock && !aside.findings)) throw new Error(`the audit run's aside, ${state.name}: ${JSON.stringify(aside)}`);
+    await open(page, ctx, `/runs/${slug}?tab=files${state.q ? `&${state.q}` : ""}`, ".file-table");
+    const claims = page.locator(".file-table tbody tr", { hasText: "claims.json" }).first();
+    if (await claims.count()) {
+      const links = await claims.locator(".file-path a[href]").count();
+      if (state.veiled ? links : !links) throw new Error(`the audit run's study/claims.json has ${links ? "a link" : "no link"}, ${state.name}`);
+    }
+  }
+}
+
 // Desktop: a list page's filter row keeps Clear on the row of its controls (no lone control on a second row).
+// Clear shows only while a filter is set, so each list opens filtered.
 async function filterRow(page, cfg, ctx) {
-  for (const url of [`/p/${ctx.ids.project}`, `/p/${ctx.ids.project}/interventions`]) {
+  for (const url of [`/p/${ctx.ids.project}/runs?health=dirty`, `/p/${ctx.ids.project}/interventions?outcome=rejected`]) {
     await open(page, ctx, url, "main .filter-bar-row");
     const tops = await page.locator("main .filter-bar-row").first().evaluate((row) =>
       [...row.children].filter((el) => el.getBoundingClientRect().width > 0).map((el) => ({ what: el.className || el.tagName, top: Math.round(el.getBoundingClientRect().top), bottom: Math.round(el.getBoundingClientRect().bottom) })),
     );
     const clear = tops.find((t) => /filter-bar-clear/.test(t.what));
     const first = tops[0];
-    if (clear && first && clear.top >= first.bottom) throw new Error(`${url}: Clear wraps to a row of its own (${JSON.stringify(tops)})`);
+    if (!clear) throw new Error(`${url}: a filter is set and the row shows no Clear (${JSON.stringify(tops.map((t) => t.what))})`);
+    // the row may wrap; Clear never ends up alone on a row
+    const alone = first && clear.top >= first.bottom && !tops.some((t) => t !== clear && t.top < clear.bottom && t.bottom > clear.top);
+    if (alone) throw new Error(`${url}: Clear wraps to a row of its own (${JSON.stringify(tops)})`);
   }
 }
 
@@ -852,41 +1365,52 @@ async function guidePages(page, cfg, ctx) {
       if (got !== want) throw new Error(`the MCP URL is ${got}, not ${want}`);
       if (!(await page.locator("main .connect-url button").filter({ hasText: "Copy" }).count())) throw new Error("the MCP URL has no Copy button");
     }
-    await page.screenshot({ path: path.join(ctx.out, `shell-guide${url === "/guide" ? "" : "-agents"}-${cfg.name}.png`), fullPage: true });
+    await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-guide${url === "/guide" ? "" : "-agents"}-${cfg.name}.png`), fullPage: true });
   }
 }
 
-// Help › Getting started (the avatar menu's on a phone) opens /guide.
+// The account menu's Getting started (the Menu sheet's on a phone) opens /guide.
 async function guideLink(page, cfg, ctx) {
-  await open(page, ctx, `/p/${ctx.ids.project}`, "table.table tbody tr, main .empty-title");
-  const menu = cfg.viewport.width < 720 ? ".user-menu" : ".help-menu";
-  await page.locator(`${menu} > summary`).click();
-  await page.locator(`${menu} .menu`).getByRole("menuitem", { name: "Getting started" }).click();
+  await open(page, ctx, `/p/${ctx.ids.project}`);
+  await accountItem(page, cfg, "Getting started");
   await page.waitForURL((u) => u.pathname === "/guide", { timeout: 10000 });
   await page.locator("main .guide-step").first().waitFor({ timeout: 10000 });
 }
 
-// The welcome callout: on the runs page until dismissed, then gone for good (localStorage); on a phone the
-// first run's row stays above 420px while it shows. The stored value is put back afterwards.
+// The welcome callout (spec 14 §2.8): at the end of Home, under the runs, and on the projects page, until
+// dismissed, then gone for good (localStorage); it says it stays in the account menu. The stored value is put
+// back afterwards.
 async function welcomeCallout(page, cfg, ctx) {
   const KEY = "cosmos.guideDismissed";
-  await open(page, ctx, `/p/${ctx.ids.project}`, "table.runs-table tbody tr");
+  const home = `/p/${ctx.ids.project}`;
+  await open(page, ctx, home, "main .home-runs");
   const before = await page.evaluate((key) => localStorage.getItem(key), KEY);
   try {
-    await page.evaluate((key) => localStorage.removeItem(key), KEY);
-    await open(page, ctx, `/p/${ctx.ids.project}`, "table.runs-table tbody tr");
-    const callout = page.locator("main .welcome-callout");
-    if (!(await callout.isVisible())) throw new Error("no welcome callout on a fresh runs page");
-    if (!(await callout.getByRole("link", { name: "Getting started" }).count())) throw new Error("the welcome callout has no Getting started link");
-    if (cfg.viewport.width < 720) {
-      const top = await topOf(page.locator("table.runs-table tbody tr"));
-      if (top > 420) throw new Error(`with the welcome callout the first run's row starts at ${top}px`);
+    for (const [url, ready] of [
+      ["/", "ul.project-grid .project-card"],
+      [home, "main .home-runs"],
+    ]) {
+      await page.evaluate((key) => localStorage.removeItem(key), KEY);
+      await open(page, ctx, url, ready);
+      const callout = page.locator("main .welcome-callout");
+      if (!(await callout.isVisible())) throw new Error(`no welcome callout on ${url} before it is dismissed`);
+      if (!(await callout.getByRole("link", { name: "Getting started" }).count())) throw new Error(`${url}: the welcome callout has no Getting started link`);
+      if (!/It stays in your account menu\./.test(await callout.innerText())) throw new Error(`${url}: the welcome callout does not say it stays in the account menu`);
+      if (url === home) {
+        // never above the study card or the runs: it comes after them
+        const after = await page.evaluate(() => {
+          const note = document.querySelector("main .welcome-callout");
+          return [...document.querySelectorAll("main .home-study, main .home-runs")].every((el) => el.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING);
+        });
+        if (!after) throw new Error("the welcome callout is above Home's study card or runs");
+      }
+      await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `shell-welcome${url === "/" ? "-projects" : ""}-${cfg.name}.png`) });
     }
-    await page.screenshot({ path: path.join(ctx.out, `shell-welcome-${cfg.name}.png`) });
+    const callout = page.locator("main .welcome-callout");
     await callout.getByRole("button", { name: "Dismiss the welcome note" }).click();
     if (await callout.count()) throw new Error("Dismiss leaves the welcome callout");
     if (!(await focusedOn(page, "#main"))) throw new Error("after Dismiss focus is not on the main content");
-    await open(page, ctx, `/p/${ctx.ids.project}`, "table.runs-table tbody tr");
+    await open(page, ctx, home, "main .home-runs");
     if (await page.locator("main .welcome-callout").count()) throw new Error("the welcome callout is back after a reload");
   } finally {
     await page.evaluate(([key, value]) => (value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value)), [KEY, before]).catch(() => undefined);
@@ -930,14 +1454,324 @@ async function guideMockStates(page, cfg, ctx) {
   await page.waitForURL((u) => u.pathname === "/guide", { timeout: 10000 });
 }
 
-// ------------------------------------------------------------------ command line: the guide on a mock build
+// ------------------------------------------------------------------ the place kept on Back (spec 14 §2.8)
+
+/** Two animation frames: ScrollMemory writes a scrolled place on the next frame. */
+const frames = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+/** Waits until nothing is held and nothing is loading. */
+async function restored(page) {
+  await page.waitForFunction(() => !document.documentElement.hasAttribute("data-restoring") && !document.querySelector(".skeleton"), null, { timeout: 15000 });
+}
+
+const topOfSel = (page, sel) => page.evaluate((s) => {
+  const el = document.querySelector(s);
+  return el ? Math.round(el.getBoundingClientRect().top) : null;
+}, sel);
+
+/** Scrolls so `sel` sits at `frac` of the window's height, as far as the page allows; returns its top. */
+async function placeAt(page, sel, frac) {
+  await page.locator(sel).first().waitFor({ timeout: 15000 });
+  await page.evaluate(([s, f]) => {
+    const el = document.querySelector(s);
+    window.scrollTo(0, Math.max(0, el.getBoundingClientRect().top + window.scrollY - window.innerHeight * f));
+  }, [sel, frac]);
+  await frames(page);
+  return topOfSel(page, sel);
+}
+
+const near = (a, b) => a !== null && b !== null && Math.abs(a - b) <= 4;
+
+/** A star late in the run's grid, as a selector. */
+async function lateStar(page) {
+  const stars = await page.$$eval("a[data-star]", (els) => els.map((a) => a.dataset.star));
+  return `a[data-star="${stars[Math.max(0, stars.length - 4)]}"]`;
+}
+
+/** On the run page: Enter on a star and Back give the star its place and the focus; a click gives the place only;
+ * a reload keeps the place; a new path, or page.goto of the same one, starts at the top. */
+async function placeOnBack(page, cfg, ctx) {
+  const run = `/runs/${ctx.ids.roll}`;
+  await open(page, ctx, run, "a[data-star]");
+  const star = await lateStar(page);
+  const saved = await placeAt(page, star, 0.6);
+  await page.focus(star);
+  await page.keyboard.press("Enter");
+  await page.waitForURL((u) => u.pathname.startsWith("/samples/"), { timeout: 15000 });
+  await restored(page);
+  if ((await page.evaluate(() => window.scrollY)) !== 0) throw new Error("a sample opened from a star does not start at the top");
+  await page.goBack();
+  await restored(page);
+  const back = await topOfSel(page, star);
+  if (!near(back, saved)) throw new Error(`Back to the run after Enter on a star: the star is at ${back}, not its ${saved}`);
+  if (!(await page.evaluate((s) => document.activeElement === document.querySelector(s), star))) throw new Error("Back to the run after Enter on a star: the star has no focus");
+
+  // the same with a click: the place, not the focus
+  await page.mouse.click(5, 5);
+  const clicked = await placeAt(page, star, 0.5);
+  await page.click(star);
+  await page.waitForURL((u) => u.pathname.startsWith("/samples/"), { timeout: 15000 });
+  await restored(page);
+  await page.goBack();
+  await restored(page);
+  if (!near(await topOfSel(page, star), clicked)) throw new Error(`Back to the run after a click on a star: the star is at ${await topOfSel(page, star)}, not its ${clicked}`);
+  const focus = await page.evaluate(() => (document.activeElement === document.body ? "body" : document.activeElement?.tagName));
+  if (focus !== "body") throw new Error(`Back to the run after a click: the focus is on ${focus}, not the body`);
+
+  // a reload keeps the place; Back to a run left at its very end returns to the end
+  await placeAt(page, star, 0.3);
+  const y = await page.evaluate(() => window.scrollY);
+  await page.reload();
+  await restored(page);
+  if (!near(await page.evaluate(() => window.scrollY), y)) throw new Error(`a reload of the scrolled run page is at ${await page.evaluate(() => window.scrollY)}, not ${y}`);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await frames(page);
+  const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+  // a link in view at the end, opened without scrolling to it
+  await page.evaluate(() => {
+    const away = (a) => new URL(a.href).pathname !== location.pathname;
+    const shown = [...document.querySelectorAll('#main a[href^="/"]')].filter((a) => away(a) && a.getBoundingClientRect().top > 0 && a.getBoundingClientRect().bottom < innerHeight);
+    shown.at(-1).focus({ preventScroll: true });
+  });
+  await page.keyboard.press("Enter");
+  await page.waitForURL((u) => u.pathname !== run, { timeout: 15000 });
+  await restored(page);
+  await page.goBack();
+  await restored(page);
+  const atEnd = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight - window.scrollY);
+  if (atEnd > 4) throw new Error(`Back to a run left at its end (${end}) stops ${Math.round(atEnd)}px short of it`);
+
+  // a new path starts at the top, and so does page.goto of the same URL
+  const sample = await page.evaluate((s) => document.querySelector(s).getAttribute("href"), star);
+  await open(page, ctx, sample, "[id^=msg-]");
+  await page.evaluate(() => window.scrollTo(0, 600));
+  await frames(page);
+  await page.locator(`#main a[href="${run}"]`).first().waitFor({ timeout: 15000 });
+  await page.evaluate((h) => document.querySelector(`#main a[href="${h}"]`).click(), run);
+  await page.waitForURL((u) => u.pathname === run, { timeout: 15000 });
+  await restored(page);
+  if ((await page.evaluate(() => window.scrollY)) !== 0) throw new Error(`a link from a scrolled sample opens the run at ${await page.evaluate(() => window.scrollY)}, not the top`);
+  await placeAt(page, star, 0.3);
+  await open(page, ctx, run, "a[data-star]");
+  await restored(page);
+  if ((await page.evaluate(() => window.scrollY)) !== 0) throw new Error(`page.goto of the run it shows lands at ${await page.evaluate(() => window.scrollY)}, not the top`);
+}
+
+/** On the mock, with slow answers (`?mock_slow=1`): the hold keeps the sidebar in view, a wheel during the hold
+ * ends it for good, and a scroll from the page's own script does not lose the place. */
+async function placeHeld(page, cfg, ctx) {
+  if (!ctx.mock) return;
+  const run = `/runs/${ctx.ids.roll}?mock_slow=1`;
+  const leave = async (star) => {
+    await page.click(star);
+    await page.waitForURL((u) => u.pathname.startsWith("/samples/"), { timeout: 15000 });
+    await restored(page);
+  };
+  await open(page, ctx, run, "a[data-star]");
+  const star = await lateStar(page);
+
+  // a scroll from page script during the hold: the place and, after the keyboard, the focus still come back
+  const saved = await placeAt(page, star, 0.6);
+  await page.focus(star);
+  await page.keyboard.press("Enter");
+  await page.waitForURL((u) => u.pathname.startsWith("/samples/"), { timeout: 15000 });
+  await restored(page);
+  await page.goBack();
+  await page.waitForFunction(() => document.documentElement.getAttribute("data-restoring") === "hold", null, { timeout: 15000 });
+  if (cfg.viewport.width > 720) {
+    const nav = await page.evaluate(() => {
+      const r = document.querySelector(".app-nav")?.getBoundingClientRect();
+      return r ? r.top <= 0 && r.bottom >= 1 && r.width > 0 : true;
+    });
+    if (!nav) throw new Error("during a held restore the sidebar leaves the window");
+  }
+  await page.evaluate(() => window.scrollBy(0, 268));
+  await restored(page);
+  if (!near(await topOfSel(page, star), saved)) throw new Error(`a script's scroll during the hold loses the place: the star at ${await topOfSel(page, star)}, not ${saved}`);
+  if (!(await page.evaluate((s) => document.activeElement === document.querySelector(s), star))) throw new Error("a script's scroll during the hold loses the star's focus");
+
+  // the person's wheel during the hold: the restore stops at once and never jumps late
+  const wanted = await page.evaluate(() => window.scrollY);
+  await leave(star);
+  await page.goBack();
+  await page.waitForFunction(() => document.documentElement.hasAttribute("data-restoring"), null, { timeout: 15000 }).catch(() => undefined);
+  await page.mouse.move(cfg.viewport.width / 2, cfg.viewport.height / 2);
+  await page.mouse.wheel(0, -150);
+  await page.waitForTimeout(600); // the wheel's own scroll ends; nothing may be held after it
+  if (await page.evaluate(() => document.documentElement.hasAttribute("data-restoring"))) throw new Error("a wheel during a held restore leaves data-restoring");
+  const y1 = await page.evaluate(() => window.scrollY);
+  await page.waitForTimeout(1500); // a late jump would show by now
+  const y2 = await page.evaluate(() => window.scrollY);
+  if (y1 === wanted || y1 !== y2) throw new Error(`a wheel during a held restore: at ${y1} then ${y2} (the saved place ${wanted})`);
+}
+
+/** The study: a citation on the Claims tab by keyboard and Back; a #b- landing scrolled further, out and Back. */
+async function placeStudy(page, cfg, ctx) {
+  if (!ctx.mock) return;
+  const study = "/studies/st4dy7ab";
+  await open(page, ctx, `${study}?tab=claims`, ".claims-group-title");
+  const show = page.getByRole("button", { name: "Show the verdicts", exact: true });
+  if (await show.count()) await show.first().click();
+  await page.locator('#main a[href^="/samples/"]').first().waitFor({ timeout: 15000 });
+  const cite = await page.$eval('#main a[href^="/samples/"]', (a) => a.getAttribute("href"));
+  const sel = `#main a[href="${cite}"]`;
+  const saved = await placeAt(page, sel, 0.6);
+  await page.focus(sel);
+  await page.keyboard.press("Enter");
+  await page.waitForURL((u) => u.pathname.startsWith("/samples/"), { timeout: 15000 });
+  await restored(page);
+  await page.goBack();
+  await restored(page);
+  if (!near(await topOfSel(page, sel), saved)) throw new Error(`Back to the Claims tab: the citation is at ${await topOfSel(page, sel)}, not its ${saved}`);
+  if (!(await page.evaluate((s) => document.activeElement === document.querySelector(s), sel))) throw new Error("Back to the Claims tab after Enter on a citation: the citation has no focus");
+
+  // a #b- link lands a third down; scrolled 300px further, a report and Back come back to the scrolled place
+  await open(page, ctx, `${study}?tab=writeup`, ".writeup-row");
+  const report = "/runs/a7u2d1ts/reports/report.html";
+  const link = await page.$$eval('#main a[href*="#b-"]', (as) => as.map((a) => a.getAttribute("href"))[0]);
+  const id = link.split("#")[1];
+  await page.evaluate((h) => document.querySelector(`#main a[href="${h}"]`).click(), link);
+  await page.waitForFunction((i) => {
+    const el = document.getElementById(i);
+    return el && Math.abs(el.getBoundingClientRect().top - innerHeight / 3) < 40;
+  }, id, { timeout: 15000 }).catch(() => undefined);
+  const landed = await topOfSel(page, `#${id}`);
+  if (landed === null || Math.abs(landed - cfg.viewport.height / 3) >= 40) throw new Error(`a #b- link puts ${id} at ${landed}, not a third of the way down`);
+  const landedY = await page.evaluate(() => window.scrollY);
+  await page.evaluate(() => window.scrollBy(0, 300));
+  await frames(page);
+  // the place is the rows in view: the landing's selected block loses its controls on the way back, so the page
+  // above them is shorter by their height and scrollY alone would not say where the reader is
+  const inView = () => page.evaluate(() => {
+    const row = [...document.querySelectorAll(".writeup-row[id^='b-']")].find((r) => r.getBoundingClientRect().top >= 0);
+    return row ? { id: row.id, top: Math.round(row.getBoundingClientRect().top) } : null;
+  });
+  const further = await inView();
+  await page.evaluate((h) => document.querySelector(`#main a[href="${h}"]`).click(), report);
+  await page.waitForURL((u) => u.pathname === report, { timeout: 15000 });
+  await restored(page);
+  await page.goBack();
+  await restored(page);
+  const back = further ? await topOfSel(page, `#${further.id}`) : null;
+  if (!further || !near(back, further.top) || Math.abs((await page.evaluate(() => window.scrollY)) - landedY) < 100) throw new Error(`Back to the write-up after a #b- landing puts ${further?.id} at ${back}, not where it was left (${further?.top})`);
+}
+
+/**
+ * Blind review that began after the page read the study (spec 17 §2.4).
+ *
+ * From another tab (`?mock_blind=late`: the mock starts it just before the write-up or a frame is read): the
+ * write-up answers "veiled" to a page that read the study as shown, and the tab draws the veil, never an error;
+ * Show the write-up then shows it. An audit run's HTML report does the same through its frame.
+ *
+ * From this tab: the review page opened by its address starts blind review once its first read is back. Left
+ * before that (40ms into an 800ms read), it starts nothing and the write-up shows. Left while the start is on
+ * its way (900ms: the read is back, the start lands at 1600), the study page's reads wait for the start, so
+ * every tab meets the veil; and the same once it has landed (1900ms).
+ */
+async function lateVeil(page, cfg, ctx) {
+  if (!ctx.mock) return;
+  const study = "/studies/st4dy7ab";
+  const shows = () =>
+    page.evaluate(() => ({ error: !!document.querySelector("#main .error-box"), veil: !!document.querySelector("#main .study-veil"), text: !!document.querySelector("#main .writeup-row") }));
+  const settled = async () => {
+    await page.locator("#main .study-veil, #main .writeup-row, #main .error-box").first().waitFor({ timeout: 15000 });
+    await page.waitForFunction(() => !document.querySelector("#main .skeleton"), null, { timeout: 15000 });
+    await page.waitForTimeout(400);
+  };
+
+  await page.goto(`${ctx.base}${study}?tab=writeup&mock_blind=late`);
+  await settled();
+  const late = await shows();
+  if (late.error || !late.veil || late.text) throw new Error(`a write-up veiled after the study was read shows ${late.error ? "an error" : late.text ? "the write-up" : "no veil"}, not the veil`);
+  await page.getByRole("button", { name: "Show the write-up", exact: true }).click();
+  await page.locator("#main .writeup-row").first().waitFor({ timeout: 15000 });
+  if ((await shows()).veil) throw new Error("Show the write-up on a late veil leaves the veil");
+
+  await page.goto(`${ctx.base}/runs/a7u2d1ts/reports/report.html?mock_blind=late`);
+  await page.locator("#main .study-veil, #main .error-box, #main iframe.report-frame").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(600);
+  const frame = await page.evaluate(() => ({ error: !!document.querySelector("#main .error-box"), veil: !!document.querySelector("#main .study-veil"), frame: !!document.querySelector("#main iframe.report-frame") }));
+  if (frame.error || !frame.veil || frame.frame) throw new Error(`an HTML report veiled after its view was read shows ${frame.error ? "an error" : frame.frame ? "the frame" : "no veil"}, not the veil`);
+
+  for (const [wait, want] of [[40, "text"], [900, "veil"], [1900, "veil"]]) {
+    await open(page, ctx, `${study}?tab=writeup&mock_slow=1`, ".writeup-row");
+    await page.evaluate(() => {
+      window.history.pushState({}, "", "/studies/st4dy7ab/review");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await page.waitForTimeout(wait);
+    await page.goBack();
+    await settled();
+    await page.waitForTimeout(2000);
+    const seen = await shows();
+    if (seen.error || !seen[want] || seen[want === "veil" ? "text" : "veil"]) {
+      throw new Error(`Back from the review page after ${wait}ms: the Write-up tab shows ${JSON.stringify(seen)}, not ${want === "veil" ? "the veil" : "the write-up"} alone`);
+    }
+    if (want !== "veil") continue;
+    // the other tabs read with the start too: no verdict on the Claims tab
+    await page.getByRole("tab", { name: /^Claims/ }).click();
+    await page.locator("#main .claim-row, #main .claims-group-title").first().waitFor({ timeout: 15000 });
+    if (!(await page.locator("#main .study-veil").count())) throw new Error(`Back from the review page after ${wait}ms: the Claims tab shows no veil`);
+  }
+}
+
+/** A share link's run: Enter on a star and Back give the star its place and the focus. */
+async function placeShared(page, cfg, ctx) {
+  if (!ctx.mock) return;
+  await open(page, ctx, `/s/${MOCK_SHARE_RUN}`, "a[data-star]");
+  const star = await lateStar(page);
+  const saved = await placeAt(page, star, 0.6);
+  await page.focus(star);
+  await page.keyboard.press("Enter");
+  await page.waitForURL((u) => u.pathname.includes("/samples/"), { timeout: 15000 });
+  await restored(page);
+  await page.goBack();
+  await restored(page);
+  if (!near(await topOfSel(page, star), saved)) throw new Error(`Back to a share link's run: the star is at ${await topOfSel(page, star)}, not its ${saved}`);
+  if (!(await page.evaluate((s) => document.activeElement === document.querySelector(s), star))) throw new Error("Back to a share link's run after Enter on a star: the star has no focus");
+}
+
+// ------------------------------------------------------------------ command line: the mock build
+
+/** The shell's checks of spec 14 that also run alone against the mock build (`--shell`), at one configuration. */
+function shellMockChecks(phone) {
+  return [scope, missing, menus, accountHelp, overlayFeedback, focusedShell, skipLink, themeSwitch, homePage, studiesPage, guideLink, welcomeCallout, mockBadge, ...(phone ? [phoneTopbar, touchTargets] : [titleEdge, tabletRail])];
+}
+
+/** The run page's checks of spec 18 that also run alone against the mock build (`--run`), at one configuration: the
+ * mock has the states they read (three findings, a run with parse warnings, one without a baseline, a thread that
+ * mentions the viewer, the study's audit run shown, with `?mock_blind=1` and with `?mock_seen=1`). */
+function runMockChecks(phone) {
+  return [runCrumbs, runHeader, healthAnchor, colourBy, detailsAnchors, starGrid, baselineLine, runAside, placeOnBack, placeHeld, placeStudy, lateVeil, placeShared, ...(phone ? [runFold, gridFits] : [compareCells])];
+}
+
+/** What the mock's data says (web/src/mock/home.ts): ma-auto-evals' newest study, shown and never reviewed blind, with a write-up
+ * and items on its shelf; Orbit dev, a project with no run. */
+const MOCK_IDS = { project: "ma-auto-evals", roll: "k7q2m4xa", empty: "orbit-dev", inspect: "i5n3pq7t", regressed: "k7q2m4xa" };
+/** The mock's share link to the rich run and its study's audit run (web/src/mock: fixtures.ts, studies.ts). */
+const MOCK_SHARE_RUN = "css_demo0003_0123456789abcdefghijklmnopqrstuv";
+const MOCK_AUDIT_RUN = "a7u2d1ts";
+/** What runDetails needs of the mock's runs: the one with parse warnings and the rich run's three findings. */
+const MOCK_RUNS = [
+  { slug: "a9d4k1ze", warnings: ["malformed orbit_audit_intervention record"], findings: [] },
+  { slug: "k7q2m4xa", warnings: [], findings: [{}, {}, {}] },
+];
+const MOCK_NO_BASELINE = "n0b4s3ln";
+/** The rich run's open threads as the run aside reads them: the one that mentions the viewer is older (shared.test.ts). */
+const MOCK_THREADS = [
+  { target_type: "message", target_id: "101:branch-2:9", mentions_me: true, last_at: "1" },
+  { target_type: "run", target_id: "k7q2m4xa", mentions_me: false, last_at: "2" },
+];
+const MOCK_FACTS = { study: { slug: "st4dy7ab", audit: { status: "ready" }, claims: { total: 9, answered_by_you: 0 }, seen: true, blind: "none", has_writeup: true }, shelf: 5 };
 
 async function main(argv) {
   const arg = (key, fallback) => {
     const i = argv.indexOf(`--${key}`);
     return i >= 0 ? argv[i + 1] : fallback;
   };
-  if (!argv.includes("--guide")) throw new Error("only the guide's checks run alone: pass --guide");
+  const shell = argv.includes("--shell");
+  const runPage = argv.includes("--run");
+  if (!argv.includes("--guide") && !shell && !runPage) throw new Error("only the guide's, the shell's and the run page's checks run alone: pass --guide, --shell or --run");
   const { mockDist, serve } = require("./mock.cjs");
   const dist = mockDist(arg("dist"));
   if (!dist) throw new Error("no mock build: run `npm run build:mock` in web/, or pass --dist DIR");
@@ -954,15 +1788,20 @@ async function main(argv) {
       { name: "dark-1280", viewport: { width: 1280, height: 800 }, colorScheme: "dark" },
       { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
       { name: "dark-390", viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true },
-    ]) {
-      const context = await browser.newContext(options);
+    ].filter((c) => !arg("configs") || arg("configs").split(",").includes(c.name))) {
+      const context = await checkContext(browser, options);
       const page = await context.newPage();
       page.on("pageerror", (err) => problems.push(`${name}: page error: ${err.message}`));
       const found = [];
-      await run(page, { name, ...options }, { base, out, ids: { project: "ma-auto-evals" }, timings: {}, problems: found }, [...GUIDE_CHECKS, guideMockStates]);
+      // --only placeStudy,lateVeil runs those checks of the chosen list alone (while working on one)
+      const only = arg("only")?.split(",");
+      const all = runPage ? runMockChecks(options.viewport.width < 720) : shell ? shellMockChecks(options.viewport.width < 720) : [...GUIDE_CHECKS, guideMockStates];
+      const checks = only ? all.filter((c) => only.includes(c.name)) : all;
+      if (only && !checks.length) throw new Error(`--only ${only.join(",")}: no check of that name in this list`);
+      await run(page, { name, ...options }, { base, out, ids: MOCK_IDS, facts: MOCK_FACTS, mock: true, timings: {}, problems: found }, checks);
       await context.close();
       problems.push(...found);
-      console.log(`shell.cjs --guide@${name}: ${found.length ? `${found.length} problem(s)` : "ok"}`);
+      console.log(`shell.cjs ${runPage ? "--run" : shell ? "--shell" : "--guide"}@${name}: ${found.length ? `${found.length} problem(s)` : "ok"}`);
     }
   } finally {
     await browser.close();

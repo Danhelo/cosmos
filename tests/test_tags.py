@@ -26,6 +26,7 @@ from cosmos import annotations
 from cosmos.api.app import create_app
 from cosmos.config import Settings
 from cosmos.models import Agent, AnnotationImport, Comment, Message, ProjectTag, Sample, Tag, User
+from cosmos.threads import with_thread
 from cosmos.worker import run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -248,10 +249,10 @@ def test_untag_and_permissions(world: World):
     ok(call(world.app, world.agent_token, "tag", target={"type": "run", "id": world.run}, tags=["shared"]))
     assert ok(
         call(world.app, world.agent_token, "untag", target={"type": "run", "id": world.run}, tag="shared")
-    ) == {"removed": 1, "url": f"http://testserver/runs/{world.run}"}
+    ) == {"removed": 1, "url": with_thread(f"http://testserver/runs/{world.run}", "run", world.run)}
     assert ok(
         call(world.app, world.agent_token, "untag", target={"type": "run", "id": world.run}, tag="shared")
-    ) == {"removed": 0, "url": f"http://testserver/runs/{world.run}"}
+    ) == {"removed": 0, "url": with_thread(f"http://testserver/runs/{world.run}", "run", world.run)}
     left = world.vera.get("/api/tags", params={"target_type": "run", "target_id": world.run}).json()["items"]
     assert [(t["tag"], t["author"]["login"]) for t in left] == [("shared", "otto")]
     # what is not a tag or a target

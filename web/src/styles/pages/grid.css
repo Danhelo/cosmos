@@ -1,0 +1,370 @@
+/* The run's constellation grid (docs/specs/18): the tab row's grid view button and its panel, the toolbar's
+   readout, the table of stars in its two densities, the stacked list on phones, the group dim, the selected
+   star's tile, pick mode and the still skeleton. The marks themselves are pages/stars.css. */
+@layer pages {
+  /* ---------------------------------------------------------------- the tab row and the grid view */
+
+  /* the tabs and, at the row's right end, the grid view button; the strip's hairline runs the full row */
+  .grid-tab-row {
+    display: flex;
+    align-items: center;
+    gap: var(--s-12);
+    margin-bottom: var(--s-12);
+    border-bottom: 1px solid var(--border);
+  }
+  .grid-tab-row .run-tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin-bottom: -1px;
+  }
+  .grid-view {
+    flex: none;
+  }
+  .grid-view > summary {
+    height: var(--h-md);
+    color: var(--fg-2);
+    font-weight: 400;
+  }
+  .grid-view-static {
+    display: inline-flex;
+    align-items: center;
+    height: var(--h-md);
+    font-size: var(--text-12);
+    line-height: var(--lh-12);
+    color: var(--fg-muted);
+  }
+  .grid-view-panel {
+    width: min(320px, calc(100vw - var(--s-24)));
+  }
+  .grid-view-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-12);
+  }
+  .grid-view-row {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--s-4);
+    margin: 0;
+  }
+  .grid-view-row .segmented {
+    align-self: flex-start;
+  }
+
+  /* ---------------------------------------------------------------- the toolbar and its readout */
+
+  .grid-toolbar {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: var(--s-8);
+    min-height: var(--h-touch-sm);
+  }
+  .grid-toolbar > .filter-chip-removable,
+  .grid-toolbar > .health-chips {
+    flex: none;
+  }
+  .grid-level-chip .filter-chip-label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-6);
+  }
+  .grid-shown {
+    flex: none;
+    font-size: var(--text-12);
+    color: var(--fg-muted);
+  }
+  /* one line that fills the row and never moves the layout: the legend at rest, a star's facts in its place */
+  .grid-legend {
+    flex: 1 1 0;
+    min-width: 0;
+    margin-left: 0;
+    overflow: hidden;
+    font-size: var(--text-12);
+    line-height: var(--lh-12);
+    color: var(--fg-muted);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  /* phones: the chips wrap rather than widen the page, and the readout keeps room for a few words */
+  @media (max-width: 720px) {
+    .grid-toolbar {
+      flex-wrap: wrap;
+    }
+    .grid-legend {
+      flex: 1 1 160px;
+    }
+  }
+  .grid-legend-rest,
+  .grid-legend-star {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .grid-legend.is-reading .grid-legend-rest,
+  .grid-legend:not(.is-reading) .grid-legend-star {
+    display: none;
+  }
+  .grid-legend-star {
+    color: var(--fg-2);
+  }
+  .grid-legend .star-mark {
+    margin: 0 var(--s-2);
+    vertical-align: -1px;
+  }
+
+  /* ---------------------------------------------------------------- the table */
+
+  /* the table scrolls inside its column when it is wider, never the page */
+  .grid-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .grid-table {
+    border-collapse: collapse;
+    min-width: 100%;
+  }
+  .grid-table th,
+  .grid-table td {
+    padding: 0;
+    text-align: left;
+    vertical-align: middle;
+  }
+  .grid-table thead th {
+    padding: 0 var(--s-8) var(--s-8);
+    font-family: var(--mono);
+    font-size: var(--text-12);
+    line-height: var(--lh-12);
+    font-weight: 400;
+    color: var(--fg-muted);
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+  .grid-table thead th.grid-corner {
+    padding-left: 0;
+    font-family: inherit;
+    white-space: nowrap;
+  }
+  /* hairlines: one above each row and one left of each cell, none around the table */
+  .grid-table tbody th,
+  .grid-table tbody td {
+    border-top: 1px solid var(--border);
+  }
+  .grid-table tbody td {
+    min-width: 0;
+    border-left: 1px solid var(--border);
+  }
+  .grid-table tbody th[scope="row"] {
+    padding: var(--s-8) var(--s-16) var(--s-8) 0;
+    font-size: var(--text-13);
+    line-height: var(--lh-13);
+    font-weight: 400;
+    color: var(--fg);
+    white-space: normal;
+    overflow-wrap: break-word;
+    max-width: 200px;
+  }
+  /* a row with a dirty sample: a small dirty diamond before its name (the cell says so in words) */
+  .grid-worst {
+    --star-box: 6px;
+    margin-right: var(--s-6);
+    vertical-align: 1px;
+  }
+  .grid-stars {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .grid-none {
+    font-size: var(--text-12);
+  }
+
+  /* ---------------------------------------------------------------- a star */
+
+  .sample-star {
+    position: relative;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: var(--fg-2);
+    text-decoration: none;
+    transition: background-color var(--dur-120) var(--ease), opacity var(--dur-120) var(--ease);
+  }
+  .sample-star:hover {
+    text-decoration: none;
+  }
+  .sample-star .star-mark {
+    opacity: 0.85;
+    transition: opacity var(--dur-120) var(--ease);
+  }
+  .sample-star:is(:hover, :focus-visible, :focus-within, .is-selected) .star-mark {
+    opacity: 1;
+  }
+
+  /* labelled (the board): a tile 72 high, at least 56 wide, sharing its cell; the mark above the caption */
+  .grid-labelled .grid-table tbody td {
+    min-width: 80px;
+    padding: var(--s-8);
+  }
+  .grid-labelled .grid-stars {
+    flex-wrap: nowrap;
+    gap: var(--s-6);
+    min-height: 72px;
+  }
+  .grid-labelled .sample-star {
+    flex: 1 1 0;
+    min-width: 56px;
+    height: 72px;
+    gap: var(--s-6);
+    padding: 0 var(--s-8);
+    border-radius: var(--r-10);
+  }
+  .grid-labelled .sample-star:is(:hover, :focus-visible, :focus-within) {
+    background: var(--surface-hover);
+  }
+  .star-label {
+    font-size: var(--text-12);
+    line-height: var(--lh-12);
+    color: var(--fg-2);
+    white-space: nowrap;
+  }
+  .star-extra {
+    color: var(--fg-muted);
+  }
+
+  /* compact: a 24 px round target per star, mark only, wrapping in its cell */
+  .grid-compact .grid-table tbody td {
+    padding: var(--s-6) var(--s-8);
+  }
+  .grid-compact .grid-stars {
+    gap: var(--s-4);
+  }
+  .grid-compact .sample-star {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+  }
+  .grid-compact .sample-star .star-mark {
+    margin: 0;
+  }
+
+  /* keyboard focus: the starlight ring, round on a compact star, the tile's radius on a labelled one */
+  .sample-star:focus-visible,
+  .star-pick:has(input:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  /* the selected star's tile; its halo is motion.css's (.star-selected) */
+  .sample-star.is-selected {
+    background: var(--surface-selected);
+  }
+
+  /* M5: a row or column header's hover dims every star outside it; nothing moves */
+  .grid-dim .sample-star {
+    opacity: 0.3;
+  }
+  .grid-dim .grid-lit .sample-star {
+    opacity: 1;
+  }
+
+  /* ---------------------------------------------------------------- pick mode */
+
+  .star-pick {
+    cursor: pointer;
+    user-select: none;
+  }
+  /* the tick box covers its star: the star is what is seen and pressed */
+  .star-pick input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: inherit;
+  }
+  .star-pick:has(input:disabled) {
+    cursor: not-allowed;
+  }
+  .star-picked {
+    box-shadow: 0 0 0 1.5px var(--accent);
+  }
+
+  /* ---------------------------------------------------------------- phones: one line per cell */
+
+  .grid-stacked {
+    display: flex;
+    flex-direction: column;
+  }
+  .grid-stacked-row h3 {
+    margin: 0;
+    padding: var(--s-12) 0 var(--s-6);
+    border-top: 1px solid var(--border);
+    font-size: var(--text-13);
+    line-height: var(--lh-13);
+    font-weight: 500;
+    overflow-wrap: break-word;
+  }
+  .grid-stacked-row ul {
+    margin: 0 0 var(--s-6);
+    padding: 0;
+    list-style: none;
+  }
+  .grid-stacked-row li {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s-8);
+    padding: var(--s-2) 0;
+  }
+  .grid-stacked-col {
+    flex: none;
+    width: 96px;
+    padding-top: var(--s-4);
+    font-size: var(--text-12);
+    line-height: var(--lh-12);
+    color: var(--fg-muted);
+    overflow-wrap: break-word;
+  }
+  .grid-stacked .grid-stars {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  /* ---------------------------------------------------------------- loading: still dim discs */
+
+  /* under the head row's 24px, rows of the grid's 89px; phones keep three short rows */
+  .grid-skeleton {
+    display: flex;
+    flex-direction: column;
+    padding: var(--s-24) 0 0;
+  }
+  .grid-skeleton-row {
+    display: flex;
+    align-items: center;
+    gap: var(--s-32);
+    height: 89px;
+    padding-left: var(--s-8);
+  }
+  @media (max-width: 720px) {
+    .grid-skeleton {
+      gap: var(--s-24);
+      padding: var(--s-16) 0;
+    }
+    .grid-skeleton-row {
+      height: auto;
+    }
+  }
+  .grid-skeleton-star {
+    width: var(--star-2);
+    height: var(--star-2);
+    border-radius: 50%;
+    background: var(--surface-3);
+  }
+
+  /* the factor note under the grid */
+  .grid-factors {
+    margin: var(--s-12) 0 0;
+  }
+}

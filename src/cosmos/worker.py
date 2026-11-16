@@ -32,7 +32,8 @@ from sqlalchemy import Select, delete, exists, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from cosmos import jobs, notifications, saved_searches, site_secrets
+from cosmos import jobs, live, notifications, saved_searches, site_secrets
+from cosmos import threads as _threads  # noqa: F401  (registers the live kinds `live.sweep` clears)
 from cosmos.agents import notify as agent_notify
 from cosmos.api.uploads import idle_since
 from cosmos.auth import utcnow
@@ -49,6 +50,7 @@ from cosmos.ingest.parse import ParsedRun, parse_run_dir
 from cosmos.logfiles import read_whole
 from cosmos.logs import quiet_http_clients
 from cosmos.models import Blob, Commit, Feedback, Job, Project, Run, RunFile, Sample
+from cosmos.reports.service import recompute_study
 from cosmos.scan import TooLarge, scan_file, zip_declared_size
 from cosmos.sharing import revoke_run_links
 from cosmos.storage import BlobStore, fetch_blob, make_blob_store
@@ -228,6 +230,10 @@ def process_job(
                 after_run(db, settings, run)
         return False
     jobs.finish(db, job.id)
+    if run.study_id is not None:
+        # a study's write-up and pages are checked against its runs: in their own transaction, after the
+        # parse committed, so a slow write-up never holds the run's lock (spec 16 §4.4)
+        recompute_study(db, store, run.study_id, settings.public_url if settings is not None else None)
     if settings is not None and first_ready:
         after_run(db, settings, run)
         _on_run_ready(db, settings, run)
@@ -405,6 +411,9 @@ def run_worker(
             if last_upload_sweep is None or now - last_upload_sweep >= UPLOAD_SWEEP_EVERY:
                 with sessions() as db:
                     remove_stale_uploads(db, settings.stale_upload_hours, now)
+                with sessions() as db:
+                    live.sweep(db, now)  # the live feed's old events (spec 15 §4.7)
+                    db.commit()
                 last_upload_sweep = now
             if settings.mail_enabled and (last_mail is None or now - last_mail >= MAIL_EVERY):
                 with sessions() as db:

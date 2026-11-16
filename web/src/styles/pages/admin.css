@@ -73,8 +73,9 @@
   border-radius: var(--r-full);
   clip-path: inset(0 round var(--r-full));
 }
+/* a quiet fill: the sizes compare, nothing here asks for a look */
 .bytes-bar rect {
-  fill: var(--accent);
+  fill: var(--fg-muted);
 }
 @media (max-width: 720px) {
   .bytes-list li {
@@ -217,6 +218,29 @@
 .decided {
   margin-top: var(--s-16);
 }
+/* while the requests load: a card's height per waiting request, then the decided line */
+.request-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+.request-skeleton-cards {
+  flex-direction: column;
+  padding: 0;
+}
+.request-skeleton-cards .skeleton {
+  flex: none;
+  height: 229px;
+  border-radius: var(--r-10);
+}
+.request-skeleton-decided {
+  justify-content: center;
+  height: 26px;
+  padding: 0;
+}
+.request-skeleton-decided .skeleton {
+  width: 160px;
+}
 .decided > summary {
   padding: var(--s-4) 0;
   cursor: pointer;
@@ -254,8 +278,13 @@
   .project-cell .project-avatar {
     display: none;
   }
+  /* a name or slug never breaks at its hyphens ("ma-auto-/evals"); a longer one scrolls the table instead */
+  .project-cell strong,
+  .project-cell .mono {
+    white-space: nowrap;
+  }
   .usage-cell {
-    min-width: 96px;
+    min-width: 72px;
   }
 }
 
@@ -283,7 +312,7 @@
   max-height: calc(100vh - var(--topbar-h) - var(--s-24));
   overflow: auto;
   min-width: 0;
-  border-radius: var(--r-6);
+  border-radius: var(--r-14);
 }
 .fb-list {
   list-style: none;
@@ -301,7 +330,7 @@
   padding: var(--s-12);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--r-6);
+  border-radius: var(--r-14);
   color: var(--fg);
 }
 .fb-row:hover {

@@ -1,7 +1,47 @@
 /* Element defaults, focus, code and the small utilities (.muted, .small, .num, .sr-only, .show-sm, ...). */
 
-/* IBM Plex Mono 400 and 500, latin subset, self-hosted (SIL Open Font License: assets/fonts/OFL.txt). Font
-   faces sit outside the layers: they are not cascaded. The Medium face also answers 600 and 700, so mono text
+/* The fonts are self-hosted, latin subset, under the SIL Open Font License (assets/fonts: OFL-Geist.txt,
+   OFL-InstrumentSerif.txt, OFL.txt for Plex). Font faces sit outside the layers: they are not cascaded.
+
+   Geist 400, 500 and 600 is the UI's sans (--font); the 600 face also answers 700, so a bold is never
+   synthesized. Instrument Serif 400 (and its italic) is the display serif (--serif). */
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/geist-sans-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../assets/fonts/geist-sans-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 600 700;
+  font-display: swap;
+  src: url("../assets/fonts/geist-sans-latin-600-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Instrument Serif";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/instrument-serif-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Instrument Serif";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/instrument-serif-latin-400-italic.woff2") format("woff2");
+}
+
+/* IBM Plex Mono 400 and 500. The Medium face also answers 600 and 700, so mono text
    in a bold context (a title, <strong>) uses the real Medium cut and is never emboldened by the browser. */
 @font-face {
   font-family: "IBM Plex Mono";
@@ -37,9 +77,60 @@ body {
   color: var(--fg);
   /* unitless, so smaller text keeps its own proportion: 20px at 14px */
   font: var(--text-14) / 1.43 var(--font);
+  /* tabular figures by default: every counted number lines up (authored text resets them, below) */
+  font-variant-numeric: tabular-nums;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* The night sky (dark only, none in light) on fixed layers behind the page: the two faint glows (--sky-glow)
+   everywhere, the still stars (--sky-stars) only in an open layout, which sets data-sky="open" on the root
+   (lib/sky.ts): stars never sit behind text or data. Not on body itself: body keeps a solid background-color,
+   and no element that holds text gets an image (contrast.cjs reads the background colour behind text). */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--sky-glow);
+}
+:root[data-sky="open"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--sky-stars);
+}
+/* at 1100px and under a centred column (blind review's spans 80% and more) reaches the margins, so a star would
+   land beside text: the glows only */
+@media (max-width: 1100px) {
+  :root[data-sky="open"] body::after {
+    display: none;
+  }
+}
+
+/* thin scrollbars in the hairline colour, on the page and the kit's scroll containers (strips that hide theirs
+   keep doing so in their own, later, layer) */
+:root,
+.dialog-body,
+.popover-panel,
+.table-wrap,
+.code {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+::selection {
+  background: var(--selection);
+  color: var(--fg);
+}
+/* the toast is an inverted surface */
+.toast ::selection {
+  background: var(--bg);
+  color: var(--fg);
 }
 
 a {
@@ -154,7 +245,7 @@ textarea:focus-visible {
   outline-offset: -1px;
   border-color: var(--focus);
 }
-/* disabled: the tokens alone (--fg-muted on --surface-2, 4.96:1 light, 5.5 dark); opacity 1 undoes the
+/* disabled: the tokens alone (--fg-muted on --surface-2, 5.1:1 light, 5.9 dark); opacity 1 undoes the
    browser's own fade of a disabled select (Chromium's 0.7, which takes its text under 3:1) */
 input:disabled,
 select:disabled,
@@ -239,7 +330,7 @@ input[type="radio"]:disabled:checked::before {
 .small {
   font-size: var(--text-12);
 }
-/* tabular figures: counts, sizes, deltas, revisions and times line up */
+/* tabular figures: the default on body since spec 19; kept as an alias that many files and checks use */
 .num {
   font-variant-numeric: tabular-nums;
 }
@@ -286,6 +377,10 @@ input[type="radio"]:disabled:checked::before {
     display: inline;
   }
 }
+/* shown on paper only (print.css) */
+.print-only {
+  display: none;
+}
 .block {
   display: block;
 }
@@ -307,5 +402,42 @@ kbd {
   color: var(--fg);
   font: 500 var(--text-11) / var(--lh-11) var(--mono);
   text-align: center;
+}
+
+/* ------------------------------------------------------------------ authored text (serif means somebody wrote this) */
+
+/* Authored display: a claim, a finding, an agent answer's lead, a write-up heading. Sizes --text-20, 24, 32 or
+   40 only, never bold, never on a control, a label, a count or anything cosmos computed. */
+.serif {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-synthesis: none;
+  text-wrap: balance;
+  line-height: 1.2;
+}
+/* Authored body: comments, agent answers (14 in threads and panels), the write-up (.prose-lg, 16) */
+.prose {
+  max-width: 68ch;
+  font-size: var(--text-14);
+  line-height: var(--lh-prose-14);
+  text-wrap: pretty;
+}
+.prose > * {
+  margin-block: 0;
+}
+.prose > * + * {
+  margin-top: var(--s-12);
+}
+.prose-lg {
+  font-size: var(--text-16);
+  line-height: var(--lh-prose);
+}
+.prose-lg > * + * {
+  margin-top: var(--s-16);
+}
+/* authored text keeps its proportional figures */
+.prose,
+.serif {
+  font-variant-numeric: normal;
 }
 }

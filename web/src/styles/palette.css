@@ -1,0 +1,212 @@
+/* The command palette (docs/specs/14 §2.6): its own modal <dialog>, 600px wide with its top edge at 12vh, the
+   input row, the list of groups and rows, and the keyboard footer; a full-height sheet at 720px and under. Its
+   rise (and the sheet's slide) and the backdrop's fade are motion.css's; the backdrop is the kit's --scrim. */
+@layer shell {
+dialog.palette {
+  inset: 12vh 0 auto;
+  width: min(600px, calc(100vw - var(--s-32)));
+  max-width: none;
+  max-height: none;
+  margin: 0 auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-10);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow-overlay);
+  overflow: hidden;
+}
+.palette-frame {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* the input row: 54px, the search icon, the input and "esc" */
+.palette-search {
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+  flex: none;
+  height: 54px;
+  padding: 0 var(--s-16);
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+.palette-search .icon {
+  flex: none;
+}
+.palette-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+}
+/* the dialog's own edge says where the field is; the caret says it has focus */
+.palette-input:focus,
+.palette-input:focus-visible {
+  outline: none;
+}
+.palette-input::placeholder {
+  color: var(--fg-muted);
+  opacity: 1;
+}
+.palette-esc {
+  flex: none;
+  color: var(--fg-muted);
+}
+
+/* the list: groups and 40px rows, at most 60vh, scrolling */
+.palette-list {
+  list-style: none;
+  margin: 0;
+  padding: var(--s-6) var(--s-8) var(--s-8);
+  max-height: 60vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.palette-head {
+  padding: var(--s-12) var(--s-8) var(--s-4);
+  color: var(--fg-muted);
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.palette-head:first-child {
+  padding-top: var(--s-6);
+}
+.palette-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+  height: 40px;
+  padding: 0 var(--s-8);
+  border-radius: var(--r-6);
+  color: var(--fg);
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  cursor: pointer;
+}
+.palette-row[aria-selected="true"] {
+  background: var(--surface-selected);
+}
+.palette-row[aria-disabled="true"] {
+  color: var(--fg-muted);
+  cursor: default;
+}
+.palette-still {
+  color: var(--fg-muted);
+  cursor: default;
+}
+.palette-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--fg-muted);
+}
+.palette-row[aria-selected="true"] .palette-icon {
+  color: var(--fg-2);
+}
+/* the Ask row's agent: a project agent, in the aurora */
+.palette-icon .avatar-fallback.palette-agent {
+  background: var(--aurora-soft);
+  color: var(--fg);
+}
+/* the label and the secondary text: the label keeps its width up to the whole room, the secondary text gives way
+   first and the label then ends in an ellipsis */
+.palette-text {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-12);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.palette-label {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-secondary {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.palette-kind {
+  flex: none;
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+
+/* the footer: the keys, and "? all shortcuts" at the right */
+.palette-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s-16);
+  flex: none;
+  height: 38px;
+  padding: 0 var(--s-16);
+  border-top: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.palette-help {
+  margin-left: auto;
+  padding: 0 var(--s-4);
+  border: 0;
+  border-radius: var(--r-4);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.palette-help:hover {
+  color: var(--fg);
+}
+
+/* touch screens have no keys to show */
+@media (hover: none) {
+  .palette-esc,
+  .palette-foot {
+    display: none;
+  }
+}
+
+/* phones: a sheet at full width and height */
+@media (max-width: 720px) {
+  dialog.palette {
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+  .palette-frame {
+    height: 100%;
+  }
+  .palette-list {
+    flex: 1 1 auto;
+    max-height: none;
+  }
+}
+}

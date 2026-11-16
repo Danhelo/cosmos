@@ -2,12 +2,14 @@ import { useMemo, type ReactElement } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError, type SharedInfo } from "../api";
 import { Brand, ThemeToggle } from "../components/Layout";
+import { ReadingKeys, useReadingMode } from "../components/ReadingMode";
 import { ShortcutsProvider } from "../components/Shortcuts";
 import { Loading } from "../components/States";
 import { Button, ButtonLink, buttonClass, Callout, EmptyState, ToastProvider } from "../components/ui";
 import { ShareContext, useAsync, useDocumentTitle, useShare, type Share } from "../hooks";
 import { formatDate } from "../lib/format";
 import { inShareScope, landingPath, sharedWhat } from "../lib/share";
+import { ReportPage } from "./ReportPage";
 import { RunPage } from "./RunPage";
 import { SamplePage } from "./SamplePage";
 import { StudyPage } from "./StudyPage";
@@ -18,8 +20,9 @@ const GONE = "This link is no longer available";
 function SharedLayout() {
   const share = useShare();
   const info = share?.info;
+  const { shown: readingMode } = useReadingMode();
   return (
-    <div className="app app-shared">
+    <div className="app app-shared" data-reading-mode={readingMode ? "" : undefined}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -46,8 +49,9 @@ function SharedLayout() {
       </header>
       <main id="main" className="main" tabIndex={-1}>
         {info ? <SharedBanner info={info} /> : null}
-        {/* reading keys only: j / k, Shift+J / K, Esc, n / p, [ / ], 1-5, c (threads with comments), y and ? */}
+        {/* reading keys only: j / k, Shift+J / K, Esc, n / p, [ / ], 1-5, c (threads with comments), y, f and ? */}
         <ShortcutsProvider shared>
+          <ReadingKeys />
           <Outlet />
         </ShortcutsProvider>
       </main>
@@ -95,10 +99,10 @@ function SharedGone({ error, retry }: { error: Error; retry: () => void }) {
       {busy ? (
         <EmptyState
           variant="page"
-          icon="link"
+          drawing="away"
           heading="h1"
           className="shared-gone"
-          title="Too many requests through share links."
+          title="Too many requests through share links"
           action={
             <Button size="sm" onClick={retry}>
               Try again
@@ -110,7 +114,7 @@ function SharedGone({ error, retry }: { error: Error; retry: () => void }) {
       ) : (
         <EmptyState
           variant="page"
-          icon="link"
+          drawing="away"
           heading="h1"
           className="shared-gone"
           title={GONE}
@@ -135,9 +139,9 @@ function OutsideLink() {
     <div className="page page-reading">
       <EmptyState
         variant="page"
-        icon="link"
+        drawing="away"
         heading="h1"
-        title="This page is not part of the shared link."
+        title="This page is not part of the shared link"
         action={
           <ButtonLink to="/" size="sm">
             Open what was shared
@@ -194,6 +198,8 @@ export function SharedApp({ token }: { token: string }) {
             <Route path="runs/:slug" element={<InScope page={<RunPage />} />} />
             <Route path="samples/:id" element={<InScope page={<SamplePage />} />} />
             <Route path="studies/:slug" element={<InScope page={<StudyPage />} />} />
+            <Route path="runs/:slug/reports/*" element={<InScope page={<ReportPage />} />} />
+            <Route path="pages/:id" element={<InScope page={<ReportPage mode="page" />} />} />
             <Route path="*" element={<OutsideLink />} />
           </Route>
         </Routes>

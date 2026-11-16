@@ -1,6 +1,8 @@
 /// <reference types="vitest/config" />
 import { execSync } from "node:child_process";
-import { defineConfig } from "vite";
+import { rmSync } from "node:fs";
+import { resolve } from "node:path";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
 const backend = process.env.COSMOS_BACKEND ?? "http://localhost:8000";
@@ -16,8 +18,24 @@ function appVersion(): string {
   }
 }
 
+/** Vite copies all of public/ into the build; the mock's report and images (public/mock/) go only into the
+ * mock build. */
+function withoutMockFiles(): Plugin {
+  let outDir = "";
+  return {
+    name: "cosmos-without-mock-files",
+    apply: "build",
+    configResolved(config) {
+      outDir = resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      if (process.env.VITE_MOCK !== "1") rmSync(resolve(outDir, "mock"), { recursive: true, force: true });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), withoutMockFiles()],
   define: {
     "import.meta.env.VITE_COSMOS_VERSION": JSON.stringify(appVersion()),
   },

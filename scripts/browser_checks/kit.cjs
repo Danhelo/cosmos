@@ -21,7 +21,10 @@
 //   nav's phone select (current item, counts) and alert count, PageHeader's actions on the title's row with
 //   the meta line under it (under the meta line on phones, unless the header is compact), a table in a flush
 //   panel edge to edge, and contrast.cjs's audit with zero failures on the page, in every dialog and on the
-//   toasts. It saves kit-<config>.png. Without a mock build these are skipped, with a note.
+//   toasts, and the Motion section (spec 19 §6.3: the tab marker under the selected tab after ArrowRight, the six
+//   drawings, a sheet that Escape closes at once with focus back on phones, a CopyButton that keeps its box,
+//   placeholders that differ from --bg, --surface and --surface-2). Its contexts run under reduced motion
+//   (checkContext). It saves kit-<config>.png. Without a mock build these are skipped, with a note.
 //
 // Without a server: `node scripts/browser_checks/kit.cjs [--dist web/dist-mock] [--out DIR] [--configs ...]`
 // runs the gallery checks alone and exits 1 on a problem.
@@ -30,6 +33,7 @@
 const path = require("node:path");
 const { audit, lines, selfTest } = require("./contrast.cjs");
 const { mockDist, serve } = require("./mock.cjs");
+const { checkContext } = require("./theme.cjs");
 
 const READY = "main .devkit-icons li";
 
@@ -57,7 +61,7 @@ async function run(page, cfg, ctx) {
   const server = await serve(dist);
   const origin = `http://127.0.0.1:${server.address().port}`;
   const { name, ...options } = cfg;
-  const context = await page.context().browser().newContext(options);
+  const context = await checkContext(page.context().browser(), options);
   try {
     await gallery(context, origin, cfg, ctx, problem);
   } finally {
@@ -194,7 +198,7 @@ async function gallery(context, origin, cfg, ctx, problem) {
   // contrast: zero failures on the gallery
   const failures = await audit(page, "main");
   check(failures.length === 0, `contrast: ${failures.length} failure(s): ${lines("/dev/kit", failures).slice(0, 8).join("; ")}`);
-  await page.screenshot({ path: path.join(ctx.out, `kit-${cfg.name}.png`), fullPage: true });
+  await page.screenshot({ animations: "disabled", path: path.join(ctx.out, `kit-${cfg.name}.png`), fullPage: true });
   // a full-page screenshot turns a phone's touch emulation off until the next load ((hover: none) and
   // (pointer: coarse) stop matching), and the checks below need it
   await page.reload();
@@ -429,7 +433,7 @@ async function gallery(context, origin, cfg, ctx, problem) {
   await page.waitForFunction(() => !document.querySelector("dialog[open]") && document.querySelector("body > .toasts .toast"), null, { timeout: 3000 }).catch(() => undefined);
   const relaid = await page.evaluate(() => {
     const t = document.querySelector("body > .toasts .toast");
-    return t ? { cls: t.className, entering: t.getAnimations().some((a) => a.animationName === "toast-in") } : null;
+    return t ? { cls: t.className, entering: t.getAnimations().some((a) => a.animationName === "rise-in") } : null;
   });
   check(relaid && /\btoast-moved\b/.test(relaid.cls) && !relaid.entering, `a toast that moves out of a closing dialog enters again (${JSON.stringify(relaid)})`);
 
@@ -446,6 +450,178 @@ async function gallery(context, origin, cfg, ctx, problem) {
   check(stack.length >= 2 && new Set(stack.map((t) => t.h)).size === 1, `toasts with and without an action differ in height: ${JSON.stringify(stack)}`);
   if (touch) check(stack.every((t) => t.h >= 40), `on a touch screen a toast is under 40px tall: ${JSON.stringify(stack)}`);
   if (phone) check(stack.every((t) => t.left === 16 && t.w === cfg.viewport.width - 32), `on a phone the toasts are not one full-width stack inside the gutters: ${JSON.stringify(stack)}`);
+
+  await page.reload();
+  await page.locator(READY).first().waitFor({ timeout: 20000 });
+  await motionSection(page, cfg, check);
+  await comforts(page, cfg, check);
+}
+
+/** The value of a colour token, as computed. */
+const tokenColour = (page, name) => page.evaluate((n) => {
+  const probe = document.createElement("span");
+  probe.style.color = `var(${n})`;
+  document.body.append(probe);
+  const c = getComputedStyle(probe).color;
+  probe.remove();
+  return c;
+}, name);
+
+/**
+ * The comforts' kit (RULINGS seventh round): the Column handle specimen (a separator with its value; focused from
+ * the keyboard, its 2px line in --focus and no outline) over 1100px, and the Peek section: a card on hover and on
+ * keyboard focus with role tooltip, closed by Escape, inside the 12px gutters with a mouse at 390 and at 1440 with
+ * its paragraph pushed to the right edge, and a post's text cut at six lines.
+ */
+async function comforts(page, cfg, check) {
+  const HANDLE = ".devkit-resize .column-handle";
+  if (cfg.viewport.width > 1100) {
+    const h = await page.locator(HANDLE).evaluate((el) => ({ role: el.getAttribute("role"), now: el.getAttribute("aria-valuenow") }));
+    check(h.role === "separator" && /^\d+$/.test(h.now ?? ""), `the Column handle specimen is ${h.role} with aria-valuenow ${h.now}`);
+    await page.evaluate((sel) => document.querySelector(sel).closest("section").querySelector("a, button, [tabindex='0']:not(.column-handle)")?.focus(), HANDLE);
+    let reached = false;
+    for (let i = 0; i < 40 && !reached; i += 1) {
+      reached = await page.evaluate((sel) => document.activeElement === document.querySelector(sel), HANDLE);
+      if (!reached) await page.keyboard.press("Tab");
+    }
+    if (!reached) {
+      await page.locator(HANDLE).evaluate((el) => el.closest("section").scrollIntoView());
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      reached = await page.evaluate((sel) => document.activeElement === document.querySelector(sel), HANDLE);
+    }
+    check(reached, "Tab does not reach the Column handle specimen");
+    if (reached) {
+      const focusColour = await tokenColour(page, "--focus");
+      await page.waitForFunction(([sel, c]) => getComputedStyle(document.querySelector(sel), "::after").backgroundColor === c, [HANDLE, focusColour], { timeout: 5000 }).catch(() => undefined);
+      const look = await page.locator(HANDLE).evaluate((el) => ({ after: getComputedStyle(el, "::after").backgroundColor, width: getComputedStyle(el, "::after").width, outline: getComputedStyle(el).outlineStyle }));
+      check(look.after === focusColour && look.width === "2px" && look.outline === "none", `the focused Column handle shows ${JSON.stringify(look)}, not a 2px line in --focus (${focusColour}) and no outline`);
+    }
+  }
+
+  // the Peek section, in a context of its own with a mouse (no peek on touch)
+  const { name, viewport, isMobile, hasTouch, ...options } = cfg;
+  const widths = viewport.width > 1100 ? [1440] : [390];
+  for (const width of widths) {
+    const context = await checkContext(page.context().browser(), { ...options, viewport: { width, height: 900 } });
+    try {
+      const p = await context.newPage();
+      await p.goto(`${page.url().split("/dev/kit")[0]}/dev/kit`);
+      await p.locator(READY).first().waitFor({ timeout: 20000 });
+      const section = p.locator("section[aria-label='Peek']");
+      const flush = section.locator("p.devkit-flush");
+      if (width === 1440) await flush.evaluate((el) => el.style.setProperty("text-align", "right"));
+      await section.scrollIntoViewIfNeeded();
+      const card = () => p.evaluate(() => {
+        const c = document.querySelector(".peek");
+        if (!c) return null;
+        const r = c.getBoundingClientRect();
+        const text = c.querySelector(".unfurl-post-text");
+        return { role: c.getAttribute("role"), left: r.left, right: r.right, top: r.top, bottom: r.bottom, vw: document.documentElement.clientWidth, vh: innerHeight, clamp: text ? getComputedStyle(text).webkitLineClamp : null, cut: text ? text.scrollHeight > text.clientHeight + 1 : null };
+      });
+      // hover: the post's chip
+      const post = section.locator("a.cite-chip").first();
+      await p.mouse.move(1, 1);
+      const b = await post.boundingBox();
+      await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await p.waitForSelector(".peek", { timeout: 15000 }).catch(() => undefined);
+      const c = await card();
+      check(c && c.role === "tooltip", `at ${width} with a mouse: hovering the Peek specimen's chip shows ${c ? `role ${c.role}` : "no card"}`);
+      if (c) {
+        check(c.left >= 12 - 0.5 && c.right <= c.vw - 12 + 0.5 && c.top >= 12 - 0.5 && c.bottom <= c.vh - 12 + 0.5, `at ${width}: the Peek card leaves the 12px gutters (${Math.round(c.left)}..${Math.round(c.right)} of ${c.vw})`);
+        check(c.clamp === "6" && c.cut, `at ${width}: the post's card does not cut its text at six lines (clamp ${c.clamp}, cut ${c.cut})`);
+      }
+      await p.keyboard.press("Escape");
+      await p.waitForFunction(() => !document.querySelector(".peek"), null, { timeout: 15000 }).catch(() => undefined);
+      check(!(await card()), `at ${width}: Escape leaves the Peek card open`);
+      // keyboard focus
+      await p.mouse.move(1, 1);
+      await section.locator("a.num-link").first().focus();
+      await p.waitForSelector(".peek", { timeout: 15000 }).catch(() => undefined);
+      const f = await card();
+      check(f && f.role === "tooltip", `at ${width}: a focused number in the Peek specimen shows ${f ? `role ${f.role}` : "no card"}`);
+      await p.keyboard.press("Escape");
+      await p.waitForFunction(() => !document.querySelector(".peek"), null, { timeout: 15000 }).catch(() => undefined);
+      check(!(await card()), `at ${width}: Escape leaves a focused number's card open`);
+    } finally {
+      await context.close();
+    }
+  }
+}
+
+/** One pixel of the viewport at (x, y), as [r, g, b]: a 1x1 PNG's only pixel is its filtered bytes as they are. */
+async function pixel(page, x, y) {
+  const png = await page.screenshot({ animations: "disabled", clip: { x: Math.round(x), y: Math.round(y), width: 1, height: 1 } });
+  const chunks = [];
+  for (let at = 8; at < png.length; ) {
+    const length = png.readUInt32BE(at);
+    if (png.toString("latin1", at + 4, at + 8) === "IDAT") chunks.push(png.subarray(at + 8, at + 8 + length));
+    at += length + 12;
+  }
+  const row = require("node:zlib").inflateSync(Buffer.concat(chunks));
+  return [row[1], row[2], row[3]];
+}
+
+/**
+ * The dev kit's Motion section (spec 19 §6.3), under reduced motion: the tab marker under the selected tab after
+ * ArrowRight, the six drawings as hidden SVGs in the empty-state box, a sheet that Escape closes in the same
+ * frame with focus back (phones), a CopyButton that keeps its box on success, and placeholders that read on
+ * --bg, --surface and --surface-2.
+ */
+async function motionSection(page, cfg, check) {
+  const section = "main section.devkit-section[aria-label='Motion']";
+  if (!(await page.locator(section).count())) return check(false, "the dev kit has no Motion section");
+  await page.locator(`${section} [role=tablist]`).scrollIntoViewIfNeeded();
+  await page.focus(`${section} [role=tab][aria-selected=true]`);
+  await page.keyboard.press("ArrowRight");
+  const marker = await page.evaluate((sel) => {
+    const tab = document.querySelector(`${sel} [role=tab][aria-selected=true]`)?.getBoundingClientRect();
+    const mark = document.querySelector(`${sel} .tabs-marker`)?.getBoundingClientRect();
+    return tab && mark ? { tab: { left: tab.left, width: tab.width }, marker: { left: mark.left, width: mark.width } } : null;
+  }, section);
+  check(!!marker && Math.abs(marker.tab.left - marker.marker.left) <= 1 && Math.abs(marker.tab.width - marker.marker.width) <= 1, `Motion: the tab marker is not under the selected tab after ArrowRight (${JSON.stringify(marker)})`);
+
+  const drawings = await page.$$eval(`${section} .devkit-drawings li`, (items) => items.map((li) => !!li.querySelector(".empty-state-icon > svg[aria-hidden=true]")));
+  check(drawings.length === 6 && drawings.every(Boolean), `Motion: want six drawings, each an svg[aria-hidden=true] in .empty-state-icon (${JSON.stringify(drawings)})`);
+
+  if (cfg.viewport.width <= 720) {
+    const trigger = page.locator(`${section} button:has-text('Open sheet')`).first();
+    await trigger.click();
+    await page.locator("dialog[open]").first().waitFor({ timeout: 5000 });
+    await page.keyboard.press("Escape");
+    // no wait: a modal surface closes in the frame of the key, focus back on its trigger
+    const shut = await page.evaluate(() => ({ open: !!document.querySelector("dialog[open]"), focus: document.activeElement?.textContent?.trim() }));
+    check(!shut.open && shut.focus === "Open sheet", `Motion: Escape on the sheet does not close it at once with focus on its trigger (${JSON.stringify(shut)})`);
+  }
+
+  const copy = page.locator(`${section} button:has(.copy-stack)`).first();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin }).catch(() => undefined);
+  const before = await copy.boundingBox();
+  await copy.click();
+  const copied = await page.locator(`${section} .copy-stack > span:not([aria-hidden])`, { hasText: "Copied" }).first().waitFor({ timeout: 3000 }).then(
+    () => true,
+    () => false,
+  );
+  const after = await copy.boundingBox();
+  check(copied, "Motion: the CopyButton does not show Copied");
+  check(!!before && !!after && before.width === after.width && before.height === after.height, `Motion: the CopyButton's box changes on success (${JSON.stringify({ before, after })})`);
+
+  await page.waitForFunction((sel) => !document.querySelector(`${sel} .devkit-grounds .skeleton-wait`), section, { timeout: 3000 }).catch(() => undefined);
+  for (const ground of ["bg", "surface", "surface-2"]) {
+    const box = page.locator(`${section} .devkit-ground-${ground}`).first();
+    await box.scrollIntoViewIfNeeded();
+    const at = await box.evaluate((el) => {
+      const bar = el.querySelector(".skeleton")?.getBoundingClientRect();
+      const group = el.querySelector(".skeleton-group")?.getBoundingClientRect();
+      return bar && group ? { bar: [bar.left + bar.width / 2, bar.top + bar.height / 2], ground: [group.left + 2, group.bottom + 6] } : null;
+    });
+    if (!at) {
+      check(false, `Motion: no placeholder on --${ground}`);
+      continue;
+    }
+    const [bar, around] = [await pixel(page, ...at.bar), await pixel(page, ...at.ground)];
+    check(bar.some((v, i) => v !== around[i]), `Motion: a placeholder on --${ground} is the colour of its ground (${bar} on ${around})`);
+  }
 }
 
 const CONFIGS = [
@@ -473,7 +649,7 @@ async function main(argv) {
   try {
     for (const cfg of CONFIGS.filter((c) => names.includes(c.name))) {
       const { name, ...options } = cfg;
-      const context = await browser.newContext(options);
+      const context = await checkContext(browser, options);
       try {
         await gallery(context, origin, cfg, { out, problems }, (msg) => problems.push(`kit.cjs@${name}: ${msg}`));
       } catch (err) {

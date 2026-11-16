@@ -1,6 +1,6 @@
-// The header's bell (docs/specs/08-researcher-ux.md "Notifications"): the unread count, and a drop-down of
-// the latest notifications with a way to the inbox and the settings. It asks again every minute, when the
-// window gets focus and when the menu opens.
+// The bell (docs/specs/08-researcher-ux.md "Notifications", docs/specs/14 §2.1): the sidebar's Inbox row (the
+// rail's bell, the phone bar's) with the unread count, and a panel of the latest notifications with a way to the
+// inbox and the settings. It asks again every minute, when the window gets focus and when the panel opens.
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api, type AppNotification, type NotificationPage } from "../api";
@@ -8,7 +8,7 @@ import { useDismiss, useMe } from "../hooks";
 import { timeAgo } from "../lib/format";
 import { countLabel, describe } from "../lib/notifications";
 import { adminAttention, attentionParts, type Attention } from "../lib/shell";
-import { Badge, Button, Icon } from "./ui";
+import { Badge, Button, cx, Icon } from "./ui";
 
 const POLL_MS = 60_000;
 const SHOWN = 8;
@@ -102,9 +102,15 @@ export function useOpenNotification(onRead?: () => void) {
   );
 }
 
-export function Bell() {
+/**
+ * The bell: `row`, the sidebar's Inbox row (the bell, "Inbox" and an unread pill) with its panel opening upward;
+ * `rail`, the rail's bell with a dot while anything is unread (the panel opens up and to the right); `phone`, the
+ * phone bar's bell with its count (the panel under the bar).
+ */
+export function Bell({ variant = "row" }: { variant?: "row" | "rail" | "phone" }) {
   const ref = useDismiss<HTMLDetailsElement>();
   const location = useLocation();
+  const onInbox = location.pathname === "/inbox";
   const [page, setPage] = useState<NotificationPage>();
   const load = useCallback(() => api.notifications({ limit: SHOWN }).then(setPage, () => undefined), []);
   useEffect(() => {
@@ -137,17 +143,25 @@ export function Bell() {
     await load();
     setRefocus(true);
   };
+  const name = unread ? `Inbox, ${unread} unread` : "Inbox";
   return (
-    <details className="bell" ref={ref} onToggle={(e) => (e.currentTarget as HTMLDetailsElement).open && load()}>
-      <summary className="bell-button" aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"} title="Notifications">
+    <details className={cx("bell", `bell-${variant}`)} ref={ref} data-current={onInbox ? "" : undefined} onToggle={(e) => (e.currentTarget as HTMLDetailsElement).open && load()}>
+      <summary className="bell-button" aria-label={name} title="Inbox">
         <BellIcon />
-        {unread ? (
+        {variant === "row" ? (
+          <span className="bell-label" aria-hidden="true">
+            Inbox
+          </span>
+        ) : null}
+        {!unread ? null : variant === "rail" ? (
+          <span className="bell-dot" aria-hidden="true" />
+        ) : (
           <span className="count-badge bell-count" aria-hidden="true">
             {countLabel(unread)}
           </span>
-        ) : null}
+        )}
       </summary>
-      <div className="menu bell-menu">
+      <div className={cx("menu", "bell-menu", variant !== "phone" && "bell-up")}>
         <NeedsAttention />
         <div className="bell-head">
           <strong>Notifications</strong>
@@ -173,13 +187,11 @@ export function Bell() {
           </ul>
         ) : (
           <div className="bell-empty">
-            <BellIcon />
-            <p>Nothing yet.</p>
-            <p className="muted small">Mentions, replies to your threads and your runs finishing show up here.</p>
+            <p>Clear sky</p>
           </div>
         )}
         <div className="bell-foot">
-          <Link to="/inbox">
+          <Link to="/inbox" aria-current={onInbox ? "page" : undefined}>
             {page && page.total > page.items.length ? `See all ${page.total}` : "Open the inbox"}
           </Link>
           <Link to="/settings/notifications" className="bell-settings">
