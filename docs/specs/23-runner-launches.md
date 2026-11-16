@@ -1,9 +1,10 @@
 # 23 The runner: launching runs from cosmos
 
-Status: proposed 2026-11-12 · Depends on: [20](20-live-steering-security.md) (rules), [21](21-live-runs.md)
+Status: proposed 2026-11-12, revised 2026-11-16 after review (a free-text parameter needs the program's
+sandbox, rule R18) · Depends on: [20](20-live-steering-security.md) (rules), [21](21-live-runs.md)
 (a launched run is a live run), [26](26-signed-requests.md) (a launch is signed by the runner's owner),
 [08](08-researcher-ux.md) (compare, reproduce), spec 15 of the redesign
-(threads, Inbox) · Migration: `0035_runners`
+(threads, Inbox) · Migration: `0036_runners`
 
 ## Goal
 
@@ -22,7 +23,10 @@ started there. The new run streams back live and is linked to what it came from.
 - **Launching**: the palette and the overflow menu of a run, sample or study offer the recipes that fit
   that page ("Re-run with a change", "Ask a follow-up", "Judge again"). The dialog is built from the
   recipe's declared parameters: a select for an enum, a number field with its range, a text field with its
-  limit. It shows the runner and its owner, the commit that will run, and the cost ceiling. One primary
+  limit. A recipe with a text field is offered only by a runner whose machine can sandbox what a model
+  writes (§2, "Recipes that take text"); elsewhere it is not on the menu at all, and the Runners section
+  says "no text recipes · they need the auditor's sandbox" next to that runner. The dialog shows the
+  runner and its owner, the commit that will run, and the cost ceiling. One primary
   button: "Launch on <owner>'s runner", or "Ask <owner> to launch" when the runner is someone else's.
 - **Waiting for a yes**: someone else's request is an Inbox item for the runner's owner with the exact
   parameters, Approve and Decline. A runner in terminal-confirm mode shows the same on the machine and the
@@ -77,9 +81,55 @@ epochs     = { type = "int", min = 1, max = 5, default = 1 }
   for programs without one it is what the dialog shows as "ceiling not enforced by the program".
 - The runner advertises to cosmos only labels, parameter declarations and caps, never `argv`.
 
-Recipes ma-auto-evals would ship: `rerun` (above), `l2-followup` (`experiments.l2.audit --question
-{question:text} --budget {budget} --history {parent.audit}`), `rejudge` (Inspect's score command over the
-parent's logs with `{judge:model}`), and later `fork` (spec 25).
+### Recipes that take text
+
+A `text` parameter is the one parameter whose value a person (or an agent's proposal) writes freely, and
+it is written in a page the server sends. Rule R18 of spec 20 applies to it as it does to a note: a
+changed server or an injected script can change the text the owner signs, so the text may only reach a
+program that cannot turn it into code on the owner's machine. A recipe with a `text` parameter therefore
+says what its program does with code a model writes, and the runner holds it to that:
+
+```toml
+[recipes.l2-followup]
+label = "Ask a follow-up"
+applies_to = ["study"]
+argv = ["uv", "run", "python", "-m", "experiments.l2.audit",
+        "--question", "{question}", "--budget", "{budget}", "--history", "{history}"]
+model_code = "sandboxed"       # required with a text parameter: "sandboxed" or "none"
+sandbox_check = ["uv", "run", "python", "-m", "experiments.l2.sandbox", "--check"]
+
+[recipes.l2-followup.params]
+question = { type = "text", max = 2000 }
+budget   = { type = "float", min = 0.5, max = 5.0, default = 2.0 }
+history  = { type = "enum", from = "parent.audit" }
+```
+
+- `model_code = "sandboxed"`: the program runs model-written code, and only inside the sandbox of spec 20
+  (R18: no network, no read access outside the audit's sources, one writable scratch directory, no
+  fallback to running outside). `sandbox_check` is required with it: a fixed argv with no placeholders
+  that exits 0 only when that sandbox starts on this machine. The runner runs it when it starts and again
+  before each launch of the recipe, in the checkout the launch will run in. The names of the module and
+  its flag are ma-auto-evals' to choose (package 22-S); the contract is the exit code.
+- `model_code = "none"`: no model in the program can run code, write files or reach the network on the
+  machine (the text only becomes part of a prompt for models whose tools are simulated). It is a
+  statement in a committed, reviewed file, like `argv` itself; `cosmos runner check` prints it beside
+  the recipe so a reviewer sees the claim.
+- A recipe with a `text` parameter and no `model_code` is not loaded: `cosmos runner` names it and
+  starts without it, and `cosmos runner check` exits 1.
+- A `sandboxed` recipe whose check fails at start is not advertised, so cosmos never offers it; the
+  runner prints one line saying so. One whose check fails before a launch is acked `refused` with the
+  reason `no sandbox`, whatever the server stored and whoever signed.
+- The runner starts a `sandboxed` recipe with `COSMOS_REQUIRE_SANDBOX=1` in its environment. A program
+  that honours it refuses to start when its sandbox is missing (spec 22 §6), so the check and the run
+  cannot disagree for long: the check covers a checkout too old to know the variable, the variable covers
+  a sandbox that broke after the check.
+- No setting on the server, in the project or in `[runner]` turns this off (R18 is a precondition, not a
+  default). A recipe with no `text` parameter is not affected: its values are enums, numbers and words
+  checked against patterns, and it needs neither key.
+
+Recipes ma-auto-evals would ship: `rerun` (above), `rejudge` (Inspect's score command over the parent's
+logs with `{judge:model}`), `l2-followup` (above) once the sandbox of package 22-S is on `main`, and later
+`fork` (spec 25). Until then a follow-up audit is started on the machine, as today.
 
 ## 3. How a launch travels
 
@@ -93,11 +143,12 @@ parent's logs with `{judge:model}`), and later `fork` (spec 25).
    launch reaches `approved` only with the owner's signature on it.
 4. The runner long-polls `GET /api/runners/me/launches` with its token. It verifies the owner's signature
    against the keys trusted on the machine (spec 26 §5.2; a runner whose owner has no trusted key does not
-   start), validates everything again against its own file (R2), checks its caps, the commit rule (§5)
-   and, in terminal mode, asks for a keypress. It acks `running` or `refused` with a reason.
+   start), validates everything again against its own file (R2), checks its caps, the commit rule (§5),
+   for a recipe with a text parameter the sandbox check (§2; R18) and, in terminal mode, asks for a
+   keypress, showing the text in full. It acks `running` or `refused` with a reason.
 5. It runs the argv in the checkout (or a fresh worktree), with `COSMOS_STREAM=1` and
-   `COSMOS_LAUNCH=<id>` set. The plugin opens the live run with `manifest.launch = <id>`, which links the
-   new run to the launch and its parent.
+   `COSMOS_LAUNCH=<id>` set, and `COSMOS_REQUIRE_SANDBOX=1` for a `sandboxed` recipe. The plugin opens
+   the live run with `manifest.launch = <id>`, which links the new run to the launch and its parent.
 6. On exit the runner runs `cosmos upload` for the run folder the recipe names (`out = "logs/…/{launch}"`),
    and acks `done` or `failed` with the exit code. Output is not sent to cosmos; the last 20 lines of
    stderr are, after the secret scan, on failure.
@@ -106,7 +157,7 @@ parent's logs with `{judge:model}`), and later `fork` (spec 25).
 
 ## 4. Contract
 
-### 4.1 Database (`0035_runners`)
+### 4.1 Database (`0036_runners`)
 
 - `runners(id, project_id → projects ON DELETE CASCADE, owner_id → users ON DELETE CASCADE, name text,
   prefix, token_hash, declared jsonb, last_seen_at, revoked_at, created_at)`.
@@ -149,7 +200,9 @@ parent's logs with `{judge:model}`), and later `fork` (spec 25).
 
 `cosmos runner [--config PATH] [--confirm terminal] [--once] [--dry-run]`, `cosmos runner --register`,
 `cosmos runner check` (validates the file and prints each recipe's argv with example values, so a reviewer
-sees exactly what can run). Client-side only: no server dependency (`tests/test_distribution.py`).
+sees exactly what can run; for a recipe with a text parameter it prints `model_code`, runs the
+`sandbox_check` and exits 1 when the key is missing or the check fails). Client-side only: no server
+dependency (`tests/test_distribution.py`).
 
 ## 5. Which code runs
 
@@ -170,16 +223,25 @@ runner runs nothing the owner's trusted key did not sign; cancel is unsigned whe
 owner asks, since it only ends work), R5 (sessions only; agents
 propose), R7 (§5), R9 (text parameters and the stderr tail scanned), R10 (`cosr_` tokens: hash stored,
 bound to user and project, revocable, in `scan.py`), R13 (caps per launch, per day, concurrency), R14
-(states, expiry) and R16 (`launches.enabled`, and a runner must be started by a person).
+(states, expiry), R16 (`launches.enabled`, and a runner must be started by a person) and R18 (a text
+parameter only where the program's model-written code is sandboxed or there is none; checked on the
+machine, §2).
 
 Specific to this spec:
 
 - **`from = "parent.…"` values are uploaded text.** They are candidates for an enum, checked against a
   strict pattern on the runner, and can only land as one argv element after a flag the recipe fixed. A
   scenario name that is not a real scenario makes the program fail; it cannot make it do something else.
-- **`text` parameters reach a model** (a follow-up question becomes L2's brief). That is the same trust as
-  a note in spec 22: only the owner's own launches run without a second look, and the dialog shows the
-  text that will be sent.
+- **`text` parameters reach a model** (a follow-up question becomes L2's brief), so they are text-bearing
+  requests in the words of spec 20 and wait for the sandbox exactly as a note does (R18, §2 "Recipes that
+  take text"). The owner's signature does not replace that: the signature proves which key signed a hash,
+  not that the page showed the owner the text that was hashed (T12). With the sandbox in place the rest is
+  as for a note in spec 22: only the owner's own launches run without a second look, the dialog shows the
+  text that will be sent, and the runner prints it before the program starts.
+- **What the server advertises is not what decides.** A runner that fails its sandbox check does not
+  advertise its text recipes, and `POST /api/launches` answers 422 for a recipe the runner did not
+  advertise; but a server that stored and delivered such a launch anyway gets `refused: no sandbox` from
+  the runner, which checks its own file and its own machine (R2).
 - **The runner's token cannot read anything** but its own launches, and cannot upload: uploads use the
   person's upload token as today.
 - **Revocation**: revoking a runner refuses its next poll and cancels its `requested` and `approved`
@@ -193,7 +255,11 @@ Specific to this spec:
 each token type refused on the session endpoints, expiry, revoke, lineage), `tests/test_runner_cli.py` (the
 runner against the test server with a recipe that runs a scripted `mockllm` eval: validation of each
 parameter type, refusal of a value starting with `-`, of an unknown recipe, of a commit off the allowed
-branches, of a dirty tree; caps; terminal confirm; cancel; the stderr tail scan), a browser check of the
+branches, of a dirty tree; caps; terminal confirm; cancel; the stderr tail scan; and R18: a text recipe
+without `model_code` is not loaded and fails `runner check`, one whose `sandbox_check` exits non-zero is
+not advertised, a correctly signed launch of it that the test server delivers anyway is acked `refused`
+with `no sandbox` and its argv never runs, a `sandboxed` recipe's process sees `COSMOS_REQUIRE_SANDBOX=1`,
+and a recipe with no text parameter runs with neither key), a browser check of the
 launch dialog and the Inbox approval in both themes, and the mock (a scripted runner).
 
 ## 8. Work packages
@@ -203,7 +269,7 @@ launch dialog and the Inbox approval in both themes, and the mock (a scripted ru
 | 23-A | Migration, runner and launch endpoints, long poll, notifications, lineage | 21-A, 26-A | M |
 | 23-B | `cosmos runner`: config, signature check, validation, worktrees, caps, confirm, upload | 23-A, 21-C, 26-B | L |
 | 23-C | Web: Runners section, launch dialog from declarations ("Sign and launch"), Inbox approval, lineage, compare-with-parent | 23-A, 26-C, redesign 14, 15, 18 | M |
-| 23-D | ma-auto-evals: `cosmos-runner.toml` with `rerun`, `l2-followup`, `rejudge`; docs | 23-B | S |
+| 23-D | ma-auto-evals: `cosmos-runner.toml` with `rerun` and `rejudge`; docs. `l2-followup` is added when 22-S (the sandbox and its check command) is on `main` | 23-B; 22-S for `l2-followup` | S |
 | 23-E | Agent proposals: endpoint, MCP-side tool for hosted and bridge agents, proposal card | 23-C, spec 05 | S |
 
 ## 9. Out of scope

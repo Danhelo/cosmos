@@ -1,9 +1,10 @@
 # 26 Signed requests: passkeys, trusted keys and the setup walkthrough
 
 Status: proposed 2026-11-12; Daniel decided the same day that signing ships with the first release of
-steering · Depends on: [20](20-live-steering-security.md) (rule R17), [22](22-steering.md) and
+steering; revised 2026-11-16 after review (a signature does not replace the sandbox: rule R18) · Depends
+on: [20](20-live-steering-security.md) (rules R17 and R18), [22](22-steering.md) and
 [23](23-runner-launches.md) (what is signed), specs 14, 15 and 17 of the redesign (account settings, the
-composer, the focused "review" layout) · Migration: `0033_passkeys`
+composer, the focused "review" layout) · Migration: `0034_passkeys`
 
 ## Goal
 
@@ -28,10 +29,13 @@ It stops:
 It does not stop:
 
 - **A server that serves altered page code.** The passkey prompt names the site, not the text. Page code
-  that has been tampered with could change a note between what the person typed and what they sign. The
-  defences are outside the browser: the machine prints every applied request in the terminal, every
-  applied request is in the run's log (rule R11), launches can require a keypress on the machine (R4), and
-  the auditor's code execution should be sandboxed (§9).
+  that has been tampered with, or a script injected into the page, could change a note between what the
+  person typed and what they sign. Nothing in the browser can close this, so the rule is on the machine:
+  a request that carries text (a note, a free-text answer, a launch with a text parameter) is accepted
+  only where the auditor's code runs in a sandbox (rule R18, §9), so that an altered text can mislead an
+  audit and no more. The signature is still required for it. The other defences show an altered text
+  afterwards: the machine prints every applied request in the terminal, every applied request is in the
+  run's log (rule R11), and launches can require a keypress on the machine (R4).
 - A person approving with their own key something they should not.
 - A compromised browser or machine.
 - A server that withholds, delays (within the lifetime) or reorders requests.
@@ -69,7 +73,7 @@ and the page opens on the first one that is not.
 | 2 | Create the key | one button; the browser's own passkey sheet does the rest | cosmos holds the new public key |
 | 3 | Its fingerprint | the fingerprint in mono (`K7QM-2XPA-9RTD-HW4C`), a copy control, and one fixed line: "This is the public half. Your machine will ask you to compare it." | shown |
 | 4 | Trust it on your machine | one command with a copy control: `cosmos keys trust` and, under it, what the terminal will print (the same fingerprint) | a machine reports the key as trusted (§4.3; informational) or the person presses "I did this" |
-| 5 | Switch steering on for the project | the project's current setting; for an admin a switch, for others the admins' names; one fixed line: "The auditor runs code on the owner's machine without a sandbox." (spec 20) | `steering.enabled` (and, for launching, `launches.enabled`) |
+| 5 | Switch steering on for the project | the project's current setting; for an admin a switch, for others the admins' names; one fixed line: "Notes reach the auditor only when its code runs in a sandbox. Controls work without one." (spec 20, R18) | `steering.enabled` (and, for launching, `launches.enabled`) |
 | 6 | Start a run that accepts requests | the command for their project with the two variables, copyable: `COSMOS_STREAM=1 COSMOS_STEER=1 …`; for launching: `cosmos runner` | a live run or a runner of theirs declares this key |
 
 - Steps 5 and 6 can be skipped ("Later"); the page then ends on a still summary of what is set up.
@@ -110,6 +114,8 @@ Fixed labels, each with the one action that fixes it:
 | The key is not trusted by this run's machine | before sending: "<machine> does not trust this key yet" | the `cosmos keys trust` command |
 | The machine refused the signature | `refused: signature did not match`, in the danger colour, with "Tell your admin: this should not happen" | none |
 | The request expired before delivery | `expired` | "Send again" (signs again) |
+| The run's program reported no sandbox (R18) | "To the auditor" and the free-text answer field are absent; Details: `controls only · notes need the auditor's sandbox` | none in cosmos; the owner can write from the machine (spec 22 §5.1) |
+| A text request reached a machine with no sandbox anyway | `refused: no sandbox`, in the danger colour, with "Tell your admin: this should not happen" | none |
 
 ### 2.5 Where keys are listed
 
@@ -121,7 +127,7 @@ Fixed labels, each with the one action that fixes it:
 
 ## 3. Keys in cosmos
 
-### 3.1 Database (`0033_passkeys`)
+### 3.1 Database (`0034_passkeys`)
 
 `user_passkeys(id, user_id → users ON DELETE CASCADE, credential_id bytea unique, public_key bytea (SPKI
 DER), alg integer, name text, fingerprint text, backup_eligible bool, created_at, last_used_at null,
@@ -216,6 +222,12 @@ a trusted key is left out with one warning line. An owner without a trusted key 
 for the run with one line that names the command. The declaration is fixed for the life of the run or the
 runner process.
 
+The keys travel in the same declaration as the kinds. For a run that is `PUT /api/live-runs/{slug}/steer`
+(spec 22 §4.2), which the plugin sends once, when the program has written its `program.json`: it carries
+`text: true` only when the program reported a sandbox (R18), and the browser offers to sign a text-bearing
+request only against a declaration that says so. For a runner it is `PUT /api/runners/me`, where a text
+recipe is listed only when its sandbox check passed (spec 23 §2).
+
 ## 5. What is signed
 
 ### 5.1 The envelope
@@ -257,18 +269,22 @@ The plugin or runner, for each request it receives:
 6. checks `author` is the owner or a declared steward (for a launch: the runner's owner), `expires_at` is
    in the future and at most the allowed lifetime after `created_at`, and `id` has not been seen in this
    run or runner process (ids are kept until they expire);
-7. only then applies the declaration's other limits (kinds, caps) as specs 22 and 23 say.
+7. only then applies the declaration's other limits (kinds, caps) as specs 22 and 23 say, and R18: a
+   text-bearing request is refused with `no sandbox` unless the program's own `program.json` (for a
+   runner: the recipe's `model_code` and its sandbox check) says the text cannot become code on the
+   machine. This check reads only what is on the machine, never the declaration cosmos stored.
 
 Any failure refuses the request with a fixed reason (`signature did not match`, `key not trusted`,
-`expired`, `replayed`), prints one line in the terminal, and never falls back to accepting it unsigned.
+`expired`, `replayed`, `no sandbox`), prints one line in the terminal, and never falls back to accepting it unsigned.
 The signature counter is ignored (synced passkeys do not keep one).
 
 ### 5.3 Verification on the server (a courtesy)
 
 `POST /api/runs/{slug}/requests`, `POST /api/launches` and `POST /api/launches/{id}/approve` run the same
 checks against `user_passkeys` and the stored declaration, and refuse early with the same reasons, so a
-person learns at once that a key is unknown or not declared. A request the server accepts can still be
-refused by the machine; the machine's answer is the one shown.
+person learns at once that a key is unknown or not declared, and answer 409 for a text-bearing request
+to a run that did not declare `text: true`. A request the server accepts can still be refused by the
+machine; the machine's answer is the one shown.
 
 ### 5.4 Unsigned kinds
 
@@ -314,21 +330,30 @@ travels to a machine is signed, including `answer`.
   separation, file mode, `untrust`.
 - Web: `passkeys.test.ts` (vectors, fingerprint), a browser check of the walkthrough's steps and of
   "Sign and send" in both themes at 1280 and 390 using Chromium's virtual authenticator.
-- Rule tests of spec 20 gain R17.
+- Rule tests of spec 20 gain R17 and R18: a correctly signed note, with every check of steps 1 to 6
+  passing, is still refused at step 7 on a machine whose program reported no sandbox.
 
-## 9. Sandboxing the auditor's code (ma-auto-evals; recommended whatever else is built)
+## 9. Sandboxing the auditor's code (ma-auto-evals; the precondition for text from cosmos)
 
-Signing narrows who can reach the auditor; it does not change what the auditor can do. L2's `run_python`
-runs model-written code with `python -I` as the researcher's user, with API keys blanked from its
-environment and nothing else held back (`experiments/l2/workspace.py`): it can read the home directory,
-reach the network and write anywhere the user can. That is a risk today, with no cosmos involved, because
-the auditor reads transcripts written by the models it audits.
+Signing narrows who can reach the auditor; it does not change what the auditor can do, and it does not
+prove that the person saw the text they signed (§1). L2's `run_python` runs model-written code with
+`python -I` as the researcher's user, with API keys blanked from its environment and nothing else held
+back (`experiments/l2/workspace.py`): it can read the home directory (a `.env` file, SSH keys), reach the
+network and write anywhere the user can. That is a risk today, with no cosmos involved, because the
+auditor reads transcripts written by the models it audits. With cosmos in the path it would make a note
+that a changed page altered the same as running code on the owner's machine.
 
-Recommended, to Sarah and John: run `run_python` and the scenario checks of `write_scenario` in a sandbox
-with no network, a read-only view of the audit's sources and a writable scratch directory only (Inspect's
-sandbox environments, or `bwrap`/`sandbox-exec` where there is no Docker), and say in the audit's report
-which was used. Until then spec 22 keeps steering to the owner and named stewards, and the project's
-steering setting and step 5 of the walkthrough carry the fixed line of spec 20.
+So the sandbox is a precondition, not a recommendation (rule R18 of spec 20; asked for by John in review,
+2026-11-15): `run_python` and the scenario checks of `write_scenario` run with no network, a read-only
+view of the audit's sources and a writable scratch directory only (Inspect's sandbox environments, or
+`bwrap` / `sandbox-exec` where there is no Docker), the tool is refused when the sandbox cannot start, and
+the audit's report says which was used. That is package 22-S, in ma-auto-evals, with John and Sarah.
+
+Until an audit runs so, signing covers the controls only: `pause`, `resume`, a choice-only `answer` and
+`budget` are signed and accepted, `stop` stays unsigned, and no text-bearing request is offered, sent or
+accepted. The project's steering setting and step 5 of the walkthrough carry the fixed line of spec 20.
+Nothing in this spec's packages waits for the sandbox: keys, the trust file, the envelope and its
+verification are the same for a control and for a note.
 
 ## 10. Work packages
 
