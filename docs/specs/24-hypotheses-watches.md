@@ -24,8 +24,7 @@ Two small things that give the two-way work a home.
   its thread, and "Test this" (the launch dialog of spec 23 pre-filled, when a runner offers a fitting
   recipe) or "Hand to the auditor" (a note of spec 22, offered only when the audit is live and its run
   accepts notes: rule R18 of spec 20, the auditor's code runs in a sandbox). On a live audit that takes
-  controls only, the action is absent and the hypothesis keeps its row; the owner can still send it from
-  the machine with the local command of spec 22 §5.1.
+  controls only, the action is absent and the hypothesis keeps its row.
 - **Project**: the same list across studies, reached from the palette ("Hypotheses") and from Home's study
   card as a count. No new sidebar entry.
 - **Adding one**: the palette ("New hypothesis") or the tab's one button. A statement (≤ 500 characters)
@@ -55,7 +54,7 @@ Two small things that give the two-way work a home.
 
 Database (`0037_hypotheses`):
 
-- `hypotheses(id, project_id → projects ON DELETE CASCADE, study_id → studies null ON DELETE SET NULL,
+- `hypotheses(id integer, project_id → projects ON DELETE CASCADE, study_id → studies null ON DELETE SET NULL,
   key text null, text text, author_id → users null, author_kind enum (person, auditor), status enum
   hypothesis_status default 'open', status_by → users null, status_ref jsonb null, created_at, updated_at)`,
   unique `(study_id, key)` where `key` is not null.
@@ -83,6 +82,9 @@ agent may suggest a hypothesis as a proposal in a thread; a person adds it.
 ### 1.4 Security and integrity
 
 - Statements, like comments, are untrusted text: scanned for secrets, rendered as text.
+- A statement handed to the auditor is text from cosmos (R18), whoever wrote it: it travels as a signed
+  note, only to a run that declared `text: true`, and the page offers no way to copy it into the local
+  command of spec 22 §5.1. Text copied from a cosmos page into that command is still text from cosmos.
 - Predictions before reveal are private to their author on every path (lists, MCP, exports, share links,
   the live stream), admins included, the way asks are private in spec 15. A test covers each path.
 - Blind review (spec 12) is unchanged: the hypotheses tab does not show claim verdicts to a person who is
@@ -131,7 +133,8 @@ rows that parse added, for the watches whose scope covers the run. Notification 
 ## Tests
 
 `tests/test_hypotheses.py` (roles, status needs a reference, import from a study export is idempotent,
-prediction privacy on every path, reveal, lock after reveal, blind-review gating), `tests/test_watches.py`
+prediction privacy on every path, reveal, lock after reveal, blind-review gating, "Hand to the auditor"
+refused with 409 on a run that takes no text), `tests/test_watches.py`
 (matching on live and final parses, whole words, speaker filter, one notification per sample, limits,
 access loss), browser checks of the tab and the palette actions in both themes, and the mock.
 
@@ -140,7 +143,7 @@ access loss), browser checks of the tab and the palette actions in both themes, 
 | # | Package | Depends on | Size |
 | --- | --- | --- | --- |
 | 24-A | Hypotheses: migration, API, import, MCP read tools | 12 | M |
-| 24-B | Hypotheses: study tab, project list, predictions, links to launch and note | 24-A, 22-D, 23-C, redesign 17 | M |
+| 24-B | Hypotheses: study tab, project list, predictions, links to launch and note | 24-A, 22-D, 23-C, redesign 17; 22-E for "Hand to the auditor" | M |
 | 24-C | Watches: migration, API, match job, notifications, palette and settings | 21-B | M |
 
 ## Open questions
