@@ -307,9 +307,9 @@ only) and R16 (off unless switched on) of spec 20. Also:
 
 ## 10. Deploy notes
 
-Migration `0033` (it revises `0032_agents_deleted`, the last of the redesign). New variables in `config.py`, `deploy/.env.example`, the compose `environment:` list,
-`docs/self-hosting.md` and `docs/deploy-helos.md`. The proxy must pass request bodies up to 4 MB on
-`/api/live-runs/`. No reindex.
+Migration `0033` (it revises `0032_agents_deleted`, the last of the redesign). New variables in
+`config.py`, `deploy/.env.example`, the compose `environment:` list, `docs/self-hosting.md` and
+`docs/deploy-helos.md`. The proxy must pass request bodies up to 4 MB on `/api/live-runs/`. No reindex.
 
 ## 11. Out of scope
 

@@ -47,7 +47,7 @@ It does not stop:
 
 The redesign owns how these look (it proposed the shape below); this spec fixes what they must contain.
 
-Names on the redesign branch (`claude/project-thread-c42a5f`), as its specs give them:
+Names in the redesign (on `main` since 2026-11-16), as its specs give them:
 
 - the focused page: spec 14's review layout (`shellLayout === "review"`, chosen from the path in
   `Layout.tsx`; 14 §2.12), with the progress marks of spec 17's review header;
