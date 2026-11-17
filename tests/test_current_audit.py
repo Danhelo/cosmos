@@ -11,16 +11,24 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import conftest
+import pytest
 from conftest import start_blind
 from sqlalchemy import func, select
 from test_studies import EXP1, EXP2, copy_audit, parse_all
 
-from cosmos import jobs
+from cosmos import filetypes, jobs
 from cosmos.claims import StudyContext, load_study, refresh_claims, resolve_ref
 from cosmos.models import Claim, ClaimReview, Run, Sample, Study
 from cosmos.studies import current_audit, link_study
 
 T0 = datetime(2026, 11, 1, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def every_suffix(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`upload_run` sends the write-up and the figures too, as today's CLI does: no `writeup` warning."""
+    monkeypatch.setattr(conftest, "UPLOAD_SUFFIXES", filetypes.UPLOAD_SUFFIXES)
 
 
 def run(id: int, status: str = "ready", ready: int | None = 0, role: str | None = "audit", **fields) -> Run:

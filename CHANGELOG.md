@@ -470,6 +470,12 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   before it, no letter, digit, `_` or `-` after it). OpenAI's encrypted reasoning, which Inspect logs keep as a
   reasoning signature, is base64url and sometimes holds `-hf_` or `ghs_` followed by a long alphanumeric run, so
   uploads of runs on OpenAI reasoning models were refused.
+- Links to a tool call: a tool call's "Copy link" (beside its id) copies a `#call-<id>` link that opens the
+  transcript at the message making that call, in the same view (an agent's own conversation too).
+- A study whose audit run lacks its write-up says so. A `cosmos` CLI installed before the reports
+  feature skipped `writeup.md` and the figures without a word, so the study page showed `report.html` and no
+  write-up. The Write-up tab now names the files the audit's `study/writeup.json` and `study/figures.json`
+  expect and the run does not hold, and says to upgrade the CLI and upload the audit run again.
 
 ### Deploy notes
 

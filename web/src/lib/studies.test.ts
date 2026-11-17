@@ -76,7 +76,7 @@ describe("studies", () => {
     expect(state(null, [])).toEqual(["unknown", "notice", null]);
   });
 
-  it("lists the study's tabs in order, Write-up only with a write-up or reports, Transcript not on share links", () => {
+  it("lists the study's tabs in order, Write-up only with a write-up, reports or a missing write-up, Transcript not on share links", () => {
     const study = { has_writeup: false, reports: 0, claim_count: 9, experiments: [{}, {}, {}] } as unknown as StudyDetail;
     const shown = (s: StudyDetail, share = false) => STUDY_TABS.filter((t) => t.shown(s, share)).map((t) => t.key);
     expect(STUDY_TABS.map((t) => t.key)).toEqual(["writeup", "claims", "search", "ledger", "transcript", "brief"]);
@@ -85,6 +85,8 @@ describe("studies", () => {
     const writeup = STUDY_TABS[0]!;
     expect([shown({ ...study, has_writeup: true })[0], writeup.label({ ...study, has_writeup: true })]).toEqual(["writeup", "Write-up"]);
     expect([shown({ ...study, reports: 2 })[0], writeup.label({ ...study, reports: 2 })]).toEqual(["writeup", "Reports"]);
+    // a write-up the audit names but the run lacks: the tab is there to say so
+    expect(shown({ ...study, warnings: { writeup: "writeup.md named by the audit's study files is not in this audit run." } })[0]).toBe("writeup");
     expect(STUDY_TABS.map((t) => t.count?.(study))).toEqual([undefined, 9, 3, undefined, undefined, undefined]);
     expect(STUDY_TABS[1]!.count!({ ...study, claim_count: null })).toBeUndefined();
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extendRange, inRange, isSpan, parseRangeHash, parseRangeId, rangeHash, rangeLabel, seqsInRange } from "./ranges";
+import { callAnchor, callHash, callSeq, extendRange, inRange, isSpan, parseCallHash, parseRangeHash, parseRangeId, rangeHash, rangeLabel, seqsInRange } from "./ranges";
 import { parseMessageHash } from "./revisions";
 
 describe("parseRangeHash", () => {
@@ -51,3 +51,26 @@ describe("range helpers", () => {
     expect(parseRangeId("a-b")).toBeNull();
   });
 });
+
+describe("tool call links", () => {
+  it("round-trips a call id through the hash, escaped", () => {
+    expect(callHash("toolu_01AbC")).toBe("#call-toolu_01AbC");
+    expect(parseCallHash(callHash("call 1/2#x"))).toBe("call 1/2#x");
+    expect(parseCallHash("#call-")).toBeNull();
+    expect(parseCallHash("#msg-3")).toBeNull();
+    expect(parseCallHash("#call-%E0%A4%A")).toBeNull(); // malformed escape
+    expect(parseMessageHash("#call-toolu_01AbC")).toBeNull(); // not a message link
+    expect(callAnchor("toolu_01AbC")).toBe("call-toolu_01AbC");
+  });
+
+  it("finds the message that makes the call", () => {
+    const messages = [
+      { seq: 1, tool_calls: [] },
+      { seq: 2, tool_calls: [{ id: "a" }, { id: "b" }] },
+      { seq: 3, tool_calls: [{ function: "no_id" }] },
+    ];
+    expect(callSeq(messages, "b")).toBe(2);
+    expect(callSeq(messages, "c")).toBeNull();
+  });
+});
+

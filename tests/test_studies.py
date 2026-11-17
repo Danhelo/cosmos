@@ -199,7 +199,8 @@ def test_the_audit_and_its_experiments_make_one_study_in_either_order(
 
     assert uploader_client.post(f"/api/studies/{study.slug}/reveal").status_code == 200
     detail = uploader_client.get(f"/api/studies/{study.slug}").json()
-    assert detail["warnings"] == {} and detail["checks_tried"] == 0
+    # `upload_run` sends no .md or images: only the write-up's warning (test_an_audit_run_without_its_writeup_says_so)
+    assert list(detail["warnings"]) == ["writeup"] and detail["checks_tried"] == 0
     assert detail["conclusions"].startswith("Scripted L2") and detail["review"] is None
     assert detail["audit_sample"] is not None and detail["ledger"]["budget_usd"] == 1.0
     timeline = detail["experiments"]
@@ -434,3 +435,19 @@ def test_the_list_carries_the_audit_and_the_callers_answers(viewer_client, db, m
         None,
         0,
     )
+
+
+def test_an_audit_run_without_its_writeup_says_so(uploader_client, upload_run, engine, settings, tmp_path):
+    """An older CLI uploads logs, JSON and HTML only (as `upload_run` does by default): the audit's
+    `study/writeup.json` names `writeup.md` and its figures, which never arrived, and the study says which."""
+    from test_claims import load_study  # test_claims imports this module
+
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    detail = uploader_client.get(f"/api/studies/{slug}").json()
+    assert detail["has_writeup"] is False and detail["reports"] == 1  # report.html only
+    warning = detail["warnings"]["writeup"]
+    assert warning.startswith(
+        "writeup.md, figures/V1-vs-C0-probe.png, figures/dave-posts.png named by the audit's study files are not"
+    )
+    assert "figures/sketch.png" not in warning  # embedded, but never a file in the audit
+    assert "uv tool upgrade cosmos-evals" in warning

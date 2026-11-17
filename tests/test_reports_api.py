@@ -75,6 +75,7 @@ def test_the_shelves_in_order_with_their_labels(uploader_client, study):
     assert ok(uploader_client, f"/api/studies/{slug}/reports", limit=1) == {"items": items[:1], "total": 4}
     detail = uploader_client.get(f"/api/studies/{slug}").json()
     assert detail["has_writeup"] is True and detail["reports"] == 4
+    assert "writeup" not in detail["warnings"]
 
 
 def test_the_writeup_checks_numbers_quotes_and_the_figure(uploader_client, study):

@@ -572,6 +572,8 @@ function StudyBody({ study, initialClaims, seen, blind: blindReview, onReload }:
         {tab === "writeup" ? (
           // spec 16's write-up, behind the Write-up veil while reviewing blind (spec 17 §2.4); it fetches nothing then
           <>
+            {/* the write-up or figures the audit's study files name but the run lacks (an older CLI skipped them) */}
+            <SectionWarning warning={study.warnings.writeup} />
             {!seen || veiledLate ? (
               <Veil study={slug} label="Shows the auditor's conclusions" button={study.has_writeup || !study.reports ? "Show the write-up" : "Show the reports"} blindLink onShown={onUnveiled} />
             ) : null}

@@ -2,6 +2,8 @@
 // messages 12 to 18 (both included). Seqs run on from the channel posts into the model chat, so a range means
 // the same messages in either view.
 
+import type { Message } from "../api";
+
 /** Messages `from` to `to` of one branch, `from <= to`; a single message has `from === to`. */
 export interface MessageRange {
   from: number;
@@ -57,3 +59,34 @@ export function parseRangeId(value: string): MessageRange | null {
 export function seqsInRange(seqs: number[], range: MessageRange): number[] {
   return seqs.filter((seq) => inRange(range, seq));
 }
+
+// Tool call links: `#call-<id>` is the message that makes tool call <id> (its id as the log has it), and the call in
+// it. The transcript turns it into that message's `#msg-<seq>` and scrolls to the call.
+const CALL = /^#call-(.{1,300})$/;
+
+/** The hash of a tool call's link. */
+export function callHash(id: string): string {
+  return `#call-${encodeURIComponent(id)}`;
+}
+
+/** The tool call id a `#call-<id>` link names; null for anything else. */
+export function parseCallHash(hash: string): string | null {
+  const m = CALL.exec(hash);
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]!);
+  } catch {
+    return null;
+  }
+}
+
+/** The element id of a tool call in the transcript. */
+export function callAnchor(id: string): string {
+  return `call-${id}`;
+}
+
+/** The seq of the message that makes tool call `id`, else null. */
+export function callSeq(messages: readonly Pick<Message, "seq" | "tool_calls">[], id: string): number | null {
+  return messages.find((m) => m.tool_calls.some((c) => c.id !== undefined && c.id !== null && String(c.id) === id))?.seq ?? null;
+}
+

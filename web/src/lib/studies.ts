@@ -57,7 +57,7 @@ export interface StudyTabDef {
 
 /** The study page's tabs, in order; `?tab=` names them by `key`, and Claims is the default. */
 export const STUDY_TABS: StudyTabDef[] = [
-  { key: "writeup", label: (s) => (s.has_writeup || !s.reports ? "Write-up" : "Reports"), shown: (s) => s.has_writeup || s.reports > 0 },
+  { key: "writeup", label: (s) => (s.has_writeup || !s.reports ? "Write-up" : "Reports"), shown: (s) => s.has_writeup || s.reports > 0 || Boolean(s.warnings?.writeup) },
   { key: "claims", label: () => "Claims", count: (s) => s.claim_count ?? undefined, shown: () => true },
   { key: "search", label: () => "Search", count: (s) => s.experiments.length, shown: () => true },
   { key: "ledger", label: () => "Ledger", shown: () => true },

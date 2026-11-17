@@ -507,6 +507,8 @@ def study_detail(
         warnings = {name: "The audit run has not been uploaded yet." for name in SECTIONS if name != "review"}
     elif audit.status != "ready":
         warnings = {name: f"The audit run is {audit.status}." for name in SECTIONS if name != "review"}
+    elif (missing := reports_service.left_out_warning(db, audit)) is not None:
+        warnings["writeup"] = missing
     detail: dict[str, Any] = {
         **study_summary(db, study, runs),
         "brief": study.brief,
