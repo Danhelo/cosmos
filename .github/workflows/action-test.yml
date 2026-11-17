@@ -4,8 +4,10 @@ name: Action test
 # with an upload-scope token, check the run gets parsed, and check the action skips without credentials.
 # OIDC needs a real audience on a reachable server; its checks are the unit tests of the GitHub App.
 
+# push runs only on main: a pull request's own run tests its branch (see ci.yml).
 on:
   push:
+    branches: [main]
     paths:
       - "action/**"
       - "src/cosmos/cli.py"
