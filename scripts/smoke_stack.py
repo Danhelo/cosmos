@@ -4606,7 +4606,7 @@ PAGE = {
     "id", "project", "title", "target", "author", "edited_by", "via", "version", "created_at", "updated_at",
     "can_edit", "can_delete", "seen", "blind", "doc",
 }  # fmt: skip
-FRAME_URL = {"url", "expires_at", "scripts"}
+FRAME_URL = {"url", "expires_at", "scripts", "reader"}
 VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
 REPORT_CSP = (
     "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
@@ -4835,6 +4835,15 @@ def check_reports(
         == "camera=(), microphone=(), geolocation=(), usb=(), payment=()",
         "the frame's headers and CSP, without a cookie",
         dict(r.headers),
+    )
+    smoke.check(frame.get("reader") is True and b"data-cosmos" not in r.content, "a bare page, as uploaded")
+    r = anon.get(url, params={"theme": "light"})
+    smoke.check(
+        r.status_code == 200
+        and b'<style data-cosmos="reader">:root { color-scheme: light;' in r.content
+        and r.headers.get("content-security-policy") == FRAME_CSP.format(images=images),
+        "a bare page in the reader style, under the same CSP",
+        r.text[:200],
     )
     r = anon.get(f"/api/frames/{token}/figures/a.png")
     smoke.check(

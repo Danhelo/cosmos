@@ -54,7 +54,7 @@ describe("mock reports (spec 16)", () => {
     expect(doc.blocks.filter((b) => b.part === "harness").map((b) => b.kind)).toEqual(["heading", "quote", "table", "paragraph", "rule"]);
     for (const block of doc.blocks) for (const span of block.spans) expect(Array.from(block.source).slice(span.start, span.end).join("")).not.toBe("");
     const frame = await mockRequest<FrameUrl>("GET", `/api/runs/${AUDIT_RUN}/frame?path=report.html`);
-    expect(frame).toMatchObject({ url: "/mock/report.html", scripts: true });
+    expect(frame).toMatchObject({ url: "/mock/l2-report.html", scripts: true, reader: true });
     resetStudyMock();
   });
 

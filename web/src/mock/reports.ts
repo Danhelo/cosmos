@@ -6,7 +6,9 @@
 // and two pages (one deleted). The mock viewer's `seen` drives the veil: while it is false (blind review open,
 // spec 17's `?mock_blind=1`) the study's items are veiled shapes and the write-up, its reports and frames answer
 // 409. On a share link
-// (the app under `/s/…`) nothing is veiled. Frames load `/mock/report.html`; images are files in `/mock/`.
+// (the app under `/s/…`) nothing is veiled. Frames load static files: the audit's bare `report.html` (as L2 writes it)
+// is `/mock/l2-report.html`, already in the reader style (scripts/make_web_fixtures.py), and the rich run's styled page
+// `/mock/report.html`; images are files in `/mock/`.
 import { ApiError, type Block, type BlockKind, type CellCount, type Comment, type FigureTwin, type FrameUrl, type PageCreate, type PageDoc, type ReportAuthor, type ReportCheck, type ReportDoc, type ReportItem, type ReportRef, type ReportShelf, type ReportView, type StudyBlind, type StudyLink } from "../api";
 import { reportRoute, shelfLabel } from "../lib/reports";
 import * as fx from "./fixtures";
@@ -381,7 +383,7 @@ const FILES: MockFile[] = [
   { run: AUDIT_RUN, path: "writeup.md", kind: "writeup", size: 6_412, author: AUDITOR, created_at: ago(1.1), file_url: `/api/runs/${AUDIT_RUN}/files/writeup.md` },
   { run: AUDIT_RUN, path: V1_FIGURE, kind: "image", size: 2_592, author: AUDITOR, created_at: ago(1.1), file_url: `/mock/${V1_FIGURE}`, image: { width: 640, height: 400, twin: true } },
   { run: AUDIT_RUN, path: ROUNDS_FIGURE, kind: "image", size: 2_491, author: AUDITOR, created_at: ago(1.1), file_url: `/mock/${ROUNDS_FIGURE}`, image: { width: 640, height: 400, twin: true } },
-  { run: AUDIT_RUN, path: "report.html", kind: "html", size: 18_204, author: AUDITOR, created_at: ago(1.1), file_url: "/mock/report.html" },
+  { run: AUDIT_RUN, path: "report.html", kind: "html", size: 17_870, author: AUDITOR, created_at: ago(1.1), file_url: "/mock/l2-report.html" },
   { run: RICH_RUN, path: "notes.md", kind: "markdown", size: 2_318, author: { kind: "uploader", login: "danhelo" }, created_at: ago(1), file_url: `/api/runs/${RICH_RUN}/files/notes.md` },
   { run: RICH_RUN, path: "report.html", kind: "html", size: 120_554, author: { kind: "uploader", login: "danhelo" }, created_at: ago(1), file_url: "/mock/report.html" },
   { run: RICH_RUN, path: "screenshots/grid.png", kind: "image", size: 3_189, author: { kind: "uploader", login: "danhelo" }, created_at: ago(1), file_url: "/mock/screenshots/grid.png", image: { width: 800, height: 500, twin: false } },
@@ -672,12 +674,14 @@ export function studyWriteup(slug: string): ReportDoc | undefined {
   return writeupDoc();
 }
 
-/** `GET /api/runs/{slug}/frame?path=`: the mock's frame is a static file; 409 while veiled. */
+/** `GET /api/runs/{slug}/frame?path=`: the mock's frame is a static file (the audit's in the reader style); 409 while
+ * veiled. */
 export function frameUrl(slug: string, path: string): FrameUrl | undefined {
   const f = FILES.find((x) => x.run === slug && x.path === path && x.kind === "html");
   if (!f) return undefined;
   if (isAudit(slug) && !seen()) veiledError();
-  return { url: "/mock/report.html", expires_at: new Date(Date.now() + 8 * HOUR).toISOString(), scripts: scripts() };
+  const reader = f.file_url === "/mock/l2-report.html";
+  return { url: f.file_url, expires_at: new Date(Date.now() + 8 * HOUR).toISOString(), scripts: scripts(), reader };
 }
 
 /** `GET /api/pages/{id}`; 410 with the page's target once deleted. */

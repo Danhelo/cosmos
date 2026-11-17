@@ -19,6 +19,7 @@ import {
 } from "../lib/feedback";
 import { formatBytes } from "../lib/format";
 import { chord } from "../lib/palette";
+import { resolvedTheme } from "../lib/theme";
 import { Button, Dialog, Icon, type IconName, Kbd } from "./ui";
 
 /** Dispatched on `window` after a report is sent, so a page listing reports can reload. */
@@ -37,12 +38,6 @@ export function KindIcon({ kind, size = 14 }: { kind: FeedbackKind; size?: 14 | 
   return <Icon name={KIND_ICON[kind]} size={size} className="kind-icon" />;
 }
 
-function currentTheme(): string {
-  const chosen = document.documentElement.dataset.theme;
-  if (chosen === "light" || chosen === "dark") return chosen;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
 function environment(serverVersion: string | undefined): Environment {
   return {
     appVersion: VERSION,
@@ -50,7 +45,7 @@ function environment(serverVersion: string | undefined): Environment {
     userAgent: navigator.userAgent,
     viewport: { width: window.innerWidth, height: window.innerHeight },
     pixelRatio: window.devicePixelRatio,
-    theme: currentTheme(),
+    theme: resolvedTheme(),
     errors: clientErrors.list(),
   };
 }
