@@ -52,7 +52,7 @@ cosmos = "cosmos.cli:app"
 
 [dependency-groups]
 # `uv sync` installs the default groups, so development, CI and the e2e harness get the server too.
-dev = ["cosmos-evals[server]", "pytest>=8", "ruff>=0.5", "respx>=0.21", "inspect-swarm==0.2.1"]
+dev = ["cosmos-evals[server]", "pytest>=8", "pytest-xdist>=3.6", "ruff>=0.5", "respx>=0.21", "inspect-swarm==0.2.1"]
 
 [build-system]
 requires = ["hatchling"]

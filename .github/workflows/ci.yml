@@ -1,7 +1,10 @@
 name: CI
 
+# Once per commit: a branch with a pull request is tested by its pull_request run, so push runs only on main
+# (a push to a PR branch would otherwise run the same commit twice, under a different ref).
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -49,7 +52,8 @@ jobs:
       - name: Lint
         run: uv run --locked ruff check src tests scripts
       - name: Tests
-        run: uv run --locked pytest -q --tb=short --durations=10
+        # -n auto: one pytest worker per core, each with its own database (tests/conftest.py).
+        run: uv run --locked pytest -q --tb=short --durations=10 -n auto
 
   cli:
     name: CLI package (without the server extra)

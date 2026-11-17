@@ -3,7 +3,10 @@
 Database
     pg_url          (session) URL of a migrated throwaway Postgres: `COSMOS_TEST_DATABASE_URL` if set, else a
                     cluster started with initdb/pg_ctl from `PG_BIN` (default: newest /usr/lib/postgresql/*/bin)
-                    on a free port in a temp dir. DB tests are skipped when neither is available.
+                    on a free port in a temp dir. DB tests are skipped when neither is available. Under
+                    `pytest -n` (xdist) each worker gets its own: a cluster of its own, or a database
+                    `<name>_<worker>` on the server `COSMOS_TEST_DATABASE_URL` names (made, and dropped at the
+                    end). A test that makes a scratch database gives it a name no other test uses.
     engine          (session) SQLAlchemy engine for `pg_url`.
     db              a Session for direct ORM access; all tables are truncated after the test, and the first
                     project (`DEFAULT_PROJECT`, "default", id 1) is created again, as the migration does.
@@ -75,7 +78,7 @@ import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from github_fake import FakeGitHub
-from sqlalchemy import Engine, create_engine, select, text
+from sqlalchemy import Engine, create_engine, make_url, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
@@ -179,6 +182,10 @@ def pg_url() -> Iterator[str]:
     """URL of a migrated, throwaway Postgres database (see module docstring)."""
     url = os.environ.get("COSMOS_TEST_DATABASE_URL")
     cluster: _TempCluster | None = None
+    worker_db: str | None = None
+    if url and (worker := os.environ.get("PYTEST_XDIST_WORKER")):
+        # pytest -n: every worker gets a database of its own on the shared server.
+        url, worker_db = _worker_database(url, worker), worker
     if not url:
         bin_dir = _pg_bin()
         if bin_dir is None:
@@ -196,6 +203,33 @@ def pg_url() -> Iterator[str]:
     finally:
         if cluster is not None:
             cluster.stop()
+        if worker_db is not None:
+            _drop_database(url)
+
+
+def _admin_engine(url: str) -> Engine:
+    """An AUTOCOMMIT engine on the server's `postgres` database, for CREATE and DROP DATABASE."""
+    return create_engine(
+        make_url(url).set(database="postgres"), poolclass=NullPool, isolation_level="AUTOCOMMIT"
+    )
+
+
+def _worker_database(url: str, worker: str) -> str:
+    """A fresh database `<name>_<worker>` next to the one `url` names, and its URL."""
+    worker_url = make_url(url).set(database=f"{make_url(url).database}_{worker}")
+    admin = _admin_engine(url)
+    with admin.connect() as conn:
+        conn.execute(text(f'DROP DATABASE IF EXISTS "{worker_url.database}" WITH (FORCE)'))
+        conn.execute(text(f'CREATE DATABASE "{worker_url.database}"'))
+    admin.dispose()
+    return worker_url.render_as_string(hide_password=False)
+
+
+def _drop_database(url: str) -> None:
+    admin = _admin_engine(url)
+    with admin.connect() as conn:
+        conn.execute(text(f'DROP DATABASE IF EXISTS "{make_url(url).database}" WITH (FORCE)'))
+    admin.dispose()
 
 
 @pytest.fixture(scope="session")
