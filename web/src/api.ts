@@ -3175,11 +3175,13 @@ export type ReportView =
     }
   | { kind: "html"; study: StudyLink | null; veiled?: false; path: string; file_url: string; size: number; author: ReportAuthor; created_at: string; scripts: boolean };
 
-/** `GET /api/runs/{slug}/frame`: where the frame loads from, and whether it runs scripts. */
+/** `GET /api/runs/{slug}/frame`: where the frame loads from, whether it runs scripts, and whether the page brings
+ * no styles of its own, so the frame shows it in cosmos's reader style (`?theme=` on the URL). */
 export interface FrameUrl {
   url: string;
   expires_at: string;
   scripts: boolean;
+  reader: boolean;
 }
 
 /** A page by a person or an agent (spec 16 §4.8). While `seen` is false its `doc` is null and `can_edit` false. */

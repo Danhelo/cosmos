@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, reportReader, type Me, type PageDoc, type ReportAuthor, type ReportDoc, type ReportItem } from "../api";
-import { checksLine, editorState, fileByline, fileState, figureReasonLabel, isFilePath, isSlug, monoTitle, reportHref, reportRoute, shelfCut, shelfLabel, shelfThumb, type LabelFacts } from "./reports";
+import { checksLine, editorState, fileByline, fileState, figureReasonLabel, frameSrc, isFilePath, isSlug, monoTitle, reportHref, reportRoute, shelfCut, shelfLabel, shelfThumb, type LabelFacts } from "./reports";
 import { knownProject, noteParent, notePage, noteRunProject, noteStudyReport, resetScope, scopeKey, subscribeScope } from "./scope";
 import { activePlace, shellScope } from "./shell";
 
@@ -298,5 +298,15 @@ describe("reportReader", () => {
     );
     expect(calls).toEqual([]);
     expect(statuses.every((s) => s === 404)).toBe(true);
+  });
+});
+
+describe("frameSrc", () => {
+  const url = { url: "/api/frames/cosf_x.y/report.html", expires_at: "", scripts: true };
+  it("asks for a bare page in the theme the app shows, and leaves a styled page as it was uploaded", () => {
+    expect(frameSrc({ ...url, reader: true }, "dark")).toBe("/api/frames/cosf_x.y/report.html?theme=dark");
+    expect(frameSrc({ ...url, reader: true }, "light")).toBe("/api/frames/cosf_x.y/report.html?theme=light");
+    expect(frameSrc({ ...url, url: "/mock/l2-report.html?v=1", reader: true }, "light")).toBe("/mock/l2-report.html?v=1&theme=light");
+    expect(frameSrc({ ...url, reader: false }, "dark")).toBe(url.url);
   });
 });

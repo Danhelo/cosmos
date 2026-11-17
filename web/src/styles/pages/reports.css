@@ -259,7 +259,7 @@
 
   /* ------------------------------------------------------------------ the HTML frame */
 
-  /* the box is there at once (nothing jumps); the page inside keeps its own colours on the paper */
+  /* the box is there at once (nothing jumps); a page with styles of its own keeps its colours on the paper */
   .report-frame-box {
     position: relative;
     height: calc(100dvh - var(--report-frame-top));
@@ -276,6 +276,10 @@
     height: 100%;
     border: 0;
     background: var(--report-paper);
+  }
+  /* a page in the reader style is drawn in the app's own colours: no paper behind it */
+  .report-frame-reader .report-frame {
+    background: var(--surface);
   }
   .report-frame-loading {
     position: absolute;

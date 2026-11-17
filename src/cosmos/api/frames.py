@@ -9,6 +9,8 @@ under the frame CSP, or an `image` of the same run (the report's own figures, re
 Everything else is a 404. A file of a study's audit run that the member has not seen answers spec 17's 409,
 both here and when minting (`reports.access.veiled_run_file`); a share link is never veiled. The project's
 `reports.scripts` is read on every request, and every request counts toward a rate limit (`_token_caller`).
+Asked for a `theme`, it serves a report that brings no styles of its own in cosmos's reader style
+(`cosmos.reports.reader`); the frame URL answer says whether the report is such a page (`reader`).
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from __future__ import annotations
 import math
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -32,9 +34,10 @@ from cosmos.auth import count_request, ensure_access
 from cosmos.config import Settings
 from cosmos.models import Blob, Run, RunFile, ShareLink, User
 from cosmos.projects import Caller, load_caller, project_settings
-from cosmos.reports import frames
+from cosmos.reports import frames, reader
 from cosmos.reports.access import VEILED, note_seen, reaches_report_file, veiled_run_file
 from cosmos.sharing import open_row
+from cosmos.storage import BlobStore
 
 router = APIRouter(tags=["frames"])
 shared_router = APIRouter(prefix="/api/shared/{token}", tags=["frames"])
@@ -70,15 +73,24 @@ EXPIRED_PAGE = page_style.page("Link expired", "<p>Open the page again from cosm
 
 
 def frame_url(
-    db: Session, settings: Settings, caller: Caller, slug: str, path: str, link: ShareLink | None = None
+    db: Session,
+    settings: Settings,
+    store: BlobStore,
+    caller: Caller,
+    slug: str,
+    path: str,
+    link: ShareLink | None = None,
 ) -> dict | Response:
-    """`{url, expires_at, scripts}` for a `report` file of the run that the caller reaches; 404 otherwise
-    (the same for a run the caller cannot open, so slugs do not leak); 409 while the file is veiled."""
+    """`{url, expires_at, scripts, reader}` for a `report` file of the run that the caller reaches; 404
+    otherwise (the same for a run the caller cannot open, so slugs do not leak); 409 while the file is veiled.
+    `reader` is true when the report brings no styles of its own, so the frame shows it in the reader style
+    (`reader.is_bare`)."""
     if "\x00" in slug or "\x00" in path:  # names no run or file, and a Postgres text value cannot hold it
         raise HTTPException(404, "report not found")
     row = db.execute(
-        select(Run, RunFile.kind)
+        select(Run, RunFile.kind, Blob)
         .join(RunFile, RunFile.run_id == Run.id)
+        .join(Blob, Blob.sha256 == RunFile.sha256)
         .where(Run.slug == slug, RunFile.path == path)
         .options(joinedload(Run.project))
     ).first()
@@ -101,22 +113,30 @@ def frame_url(
         "url": f"/api/frames/{token}/{quote(path)}",
         "expires_at": frame.expires_at,
         "scripts": project_settings(run.project).reports.scripts,
+        "reader": _bare(store, row[2]),
     }
+
+
+def _bare(store: BlobStore, blob: Blob) -> bool:
+    """Whether the report brings no styles of its own (`reader.is_bare`), unread past `reader.MAX_BYTES`."""
+    if blob.storage_key is None or blob.size > reader.MAX_BYTES:
+        return False
+    return reader.is_bare(store.get_bytes(blob.storage_key))
 
 
 @router.get("/api/runs/{slug}/frame", response_model=None)
 def run_frame(
-    slug: str, path: FramePath, caller: CallerDep, db: DbSession, settings: SettingsDep
+    slug: str, path: FramePath, caller: CallerDep, db: DbSession, settings: SettingsDep, store: BlobStoreDep
 ) -> dict | Response:
-    return frame_url(db, settings, caller, slug, path)
+    return frame_url(db, settings, store, caller, slug, path)
 
 
 @shared_router.get("/runs/{slug}/frame", response_model=None)
 def shared_run_frame(
-    slug: str, path: FramePath, link: SharedLink, db: DbSession, settings: SettingsDep
+    slug: str, path: FramePath, link: SharedLink, db: DbSession, settings: SettingsDep, store: BlobStoreDep
 ) -> dict | Response:
     """The same, for a link with `include_files` that reaches the file (`reaches_report_file`)."""
-    return frame_url(db, settings, link.caller, slug, path, link.link)
+    return frame_url(db, settings, store, link.caller, slug, path, link.link)
 
 
 # --- the frames endpoint ----------------------------------------------------------------------
@@ -175,8 +195,16 @@ def _safe(path: str) -> bool:
 
 @router.get("/api/frames/{token}/{path:path}")
 def frame_file(
-    token: str, path: str, request: Request, db: DbSession, settings: SettingsDep, store: BlobStoreDep
+    token: str,
+    path: str,
+    request: Request,
+    db: DbSession,
+    settings: SettingsDep,
+    store: BlobStoreDep,
+    theme: Literal["dark", "light"] | None = None,
 ) -> Response:
+    """The report or image; with `theme`, a report that brings no styles of its own in the reader style for
+    that theme (`reader.dress`)."""
     frame = frames.read(settings.secret_key, token)
     if frame is None:
         raise HTTPException(404, NOT_FOUND)
@@ -207,6 +235,11 @@ def frame_file(
     images = f"{request.url.scheme}://{request.url.netloc}/api/frames/{token}/"
     csp = FRAME_CSP if project_settings(run.project).reports.scripts else FRAME_CSP_STATIC
     response = file_response(db, store, path, kind, blob, report_csp=csp.format(images=images))
+    if kind == "report" and theme is not None and blob.size <= reader.MAX_BYTES and blob.storage_key:
+        # file_response checked the blob (scanned, stored); the page is read whole only to dress it
+        page = reader.dress(store.get_bytes(blob.storage_key), theme)
+        headers = {k: v for k, v in response.headers.items() if k not in ("content-length", "content-type")}
+        response = Response(page, media_type=response.media_type, headers=headers)
     if "cross-origin-resource-policy" in response.headers:
         # an opaque origin is never same-origin: the header would block the report's own images
         del response.headers["cross-origin-resource-policy"]

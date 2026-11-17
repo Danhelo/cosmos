@@ -18,6 +18,10 @@ them), `RunDetail.measures`, and the API's results table for the
 defaults and for post_judge by opening x model. Sample ids are 701 on, in the parser's order.
 `web/src/lib/results.test.ts` and the mock (`web/src/mock/l2.ts`, which counts the same way) read it.
 
+`web/public/mock/l2-report.html` is the audit run's `report.html` of `tests/fixtures/l2-audit/exp-1` (bare HTML, as
+L2 writes it) as the frames endpoint serves it with `?theme=`: in the reader style (`cosmos.reports.reader`),
+both themes, with a one-line script that picks the one the URL asks for, since the mock serves static files.
+
 `tests/test_web_fixtures.py` fails when a file is not what this writes.
 """
 
@@ -31,10 +35,12 @@ from typing import Any
 from cosmos.ingest.factors import apply_factors
 from cosmos.ingest.output import ParsedIntervention, ParsedMessage, ParsedSample
 from cosmos.ingest.parse import parse_run_dir
+from cosmos.reports import reader
 from cosmos.results import measures, results
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "web" / "src" / "lib" / "fixtures"
+MOCK_REPORT = ROOT / "web" / "public" / "mock" / "l2-report.html"
 
 
 def message_json(message: ParsedMessage, row_id: int) -> dict[str, Any]:
@@ -157,12 +163,26 @@ def fixtures() -> dict[str, str]:
     }
 
 
+def mock_report() -> str:
+    """The mock's bare L2 report in the reader style, the theme picked from `?theme=` (dark when none)."""
+    page = (ROOT / "tests" / "fixtures" / "l2-audit" / "exp-1" / "report.html").read_bytes()
+    dressed = reader.dress(page, "dark").decode()
+    light = reader.style("light").split("}", 1)[0].replace(":root {", ':root[data-theme="light"] {', 1) + "}"
+    shim = (
+        f"<style>{light}</style><script>if (/[?&]theme=light\\b/.test(location.search)) "
+        "document.documentElement.dataset.theme = 'light';</script>"
+    )
+    return dressed.replace('<style data-cosmos="reader">', shim + '<style data-cosmos="reader">', 1)
+
+
 def main() -> None:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else OUT
     out.mkdir(parents=True, exist_ok=True)
     for name, text in fixtures().items():
         (out / name).write_text(text, encoding="utf-8")
         print(out / name)
+    MOCK_REPORT.write_text(mock_report(), encoding="utf-8")
+    print(MOCK_REPORT)
 
 
 if __name__ == "__main__":

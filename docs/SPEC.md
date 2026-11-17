@@ -1862,7 +1862,7 @@ This changes design.md's v1 "no public share links".
 | GET `/api/shared/{token}/comments` | anyone | `?run=`, `?sample=` or `?target_type=&target_id=` | `{items:[Comment], threads:[{target_type, target_id, status, resolved_at}]}` with `include_comments`, avatars null |
 | GET `/api/shared/{token}/runs/{slug}/reports`, `/api/shared/{token}/studies/{slug}/reports` | anyone | `?limit=` | the shelf, as the private reads ("Redesign: Reports"), with `include_files` |
 | GET `/api/shared/{token}/runs/{slug}/reports/{path}`, `/api/shared/{token}/studies/{slug}/writeup` | anyone | `?raw=1` on a report | `ReportView`, the file, or `ReportDoc`, with `include_files`; never veiled |
-| GET `/api/shared/{token}/runs/{slug}/frame?path=` | anyone | | `{url, expires_at, scripts}`, with `include_files` |
+| GET `/api/shared/{token}/runs/{slug}/frame?path=` | anyone | | `{url, expires_at, scripts, reader}`, with `include_files` |
 | GET `/api/shared/{token}/pages/{id}` | anyone | | `Page`, with `include_comments` |
 
 - `ShareLink {id, project, target_type, target_id, run_slug, run_name, sample ({id, scenario, condition,
@@ -4956,9 +4956,9 @@ study yet is held by its manifest's `study`). Share links and agent tokens pass 
 
 | Method + path | Who | Response |
 | --- | --- | --- |
-| GET `/api/runs/{slug}/frame?path=` | anyone who can open the run | 200 `{url, expires_at, scripts: bool}`; 404 when the path is not a `report` file the caller reaches; 409 (the veil) |
+| GET `/api/runs/{slug}/frame?path=` | anyone who can open the run | 200 `{url, expires_at, scripts: bool, reader: bool}`; 404 when the path is not a `report` file the caller reaches; 409 (the veil) |
 | GET `/api/shared/{token}/runs/{slug}/frame?path=` | a link with `include_files` that reaches the file | the same; never veiled |
-| GET `/api/frames/{frame token}/{path}` | anyone holding the frame token | the report under the frame CSP, or an `image` of the same run |
+| GET `/api/frames/{frame token}/{path}?theme=` | anyone holding the frame token | the report under the frame CSP (with `theme=dark` or `light`, a bare report in the reader style), or an `image` of the same run |
 
 - **Frame token** `cosf_{payload}.{mac}` (base64url): run id, project id, user id or 0, share link id or 0 and
   the expiry; MAC HMAC-SHA256 with a key derived from `COSMOS_SECRET_KEY`, cut to 22 characters. It lives 8
@@ -4988,6 +4988,17 @@ study yet is held by its manifest's `study`). Share links and agent tokens pass 
   Images under `/api/frames/` carry `Cache-Control: private, no-store` and no `Cross-Origin-Resource-Policy` (an
   opaque origin is never same-origin). The SPA frames the URL as `<iframe sandbox="allow-scripts">` (`sandbox=""`
   with scripts off) and never listens for its messages.
+- **The reader style**: a report that brings no styles of its own (no `<style>`, no stylesheet `<link>`, no
+  `style` attribute on an element; comments and inline `<svg>` do not count), at most 4 MB, is bare HTML such
+  as L2's `report.html`, which a browser would show in its defaults. The frame URL answer says so (`reader:
+  true`). Asked with `?theme=dark` or `?theme=light` (anything else is 422), `/api/frames/` serves such a page
+  with a viewport `<meta>` and `<style data-cosmos="reader">` put first in its `<head>` (else after `<html>`,
+  else after the doctype, else first): the app's colours for that theme (`--surface`, `--surface-2`,
+  `--border`, `--border-strong`, `--fg`, `--fg-2`, `--fg-muted`, `--accent-fg`, `--selection` from
+  `tokens.css`), a 78ch measure, serif `h1`, rules under table rows and tables that scroll sideways, boxed code,
+  images that fit (`cosmos.reports.reader`). Nothing is fetched (system faces), the CSP and headers are the
+  same, and the page's own text is untouched. Without `theme`, and for any page with a style of its own, the
+  page is served as uploaded; the files endpoint and `Download` always serve it as uploaded.
 - **The scripts switch**: `ProjectSettings.reports = {scripts: bool = true}`, changed by project admins through
   `PATCH /api/projects/{slug}` (replaced as a whole, like `sharing`) and shown to every member. In project
   settings, General: the checkbox `Uploaded pages run their scripts`.

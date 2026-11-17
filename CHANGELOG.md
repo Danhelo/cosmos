@@ -296,6 +296,11 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 
 ### Changed
 
+- **Uploaded HTML pages that bring no styles of their own** ([spec 16 §4.2](docs/specs/16-reports.md)), such as
+  L2's `report.html`, show in a reader style in the app's theme (night or daylight), with a readable measure,
+  ruled tables that scroll sideways, boxed code and images that fit, instead of the browser's defaults on white
+  paper. The frame URL answer gains `reader`, and `/api/frames/` takes `?theme=dark|light`. Pages with styles of
+  their own, the files endpoint and `Download` are unchanged. No migration or reindex.
 - The web app has a new look, the "night sky": an ink ground with a faint starfield, a starlight primary
   button, softer corners and Geist as its typeface (self-hosted, with Instrument Serif for display type). It
   starts dark until someone picks a theme in the account menu (Auto and Light stay there), and the server's own

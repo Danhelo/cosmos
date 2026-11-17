@@ -1,14 +1,17 @@
 // The HTML frame view (docs/specs/16 §2.5): an uploaded page inside cosmos, in a sandboxed frame. The frame's
 // `sandbox` and `src` come only from the server's frame URL answer (a cookie-less, token-addressed path with its
 // own CSP); nothing of the page is put into the app's own DOM, and the app never listens for its messages. The
-// URL is minted when the view mounts and never refreshed: reloading the cosmos page mints a new one.
+// URL is minted when the view mounts and never refreshed: reloading the cosmos page mints a new one. A page that
+// brings no styles of its own (`reader`) is asked for in the theme the app shows (`?theme=`), so the server dresses
+// it in the reader style and the frame sits on the surface instead of white paper; a theme change reloads it.
 import { useEffect, useState, type ReactNode } from "react";
 import { reportReader, type FrameUrl, type ReportView } from "../../api";
 import { useShare } from "../../hooks";
 import { veiledAnswer } from "../../lib/blind";
 import { formatBytes } from "../../lib/format";
 import { usePaletteActions, type PaletteAction } from "../../lib/palette";
-import { fileByline, fileName } from "../../lib/reports";
+import { fileByline, fileName, frameSrc } from "../../lib/reports";
+import { resolvedTheme, watchTheme, type ResolvedTheme } from "../../lib/theme";
 import { breakable } from "../../lib/wrap";
 import { isAppPath } from "../../lib/writeup";
 import { PrintedTime } from "../Print";
@@ -61,6 +64,8 @@ export function FrameReport({
   const [tick, setTick] = useState(0);
   const [frame, setFrame] = useState<{ url?: FrameUrl; error?: Error }>({});
   const [loaded, setLoaded] = useState(false);
+  const [theme, setTheme] = useState<ResolvedTheme>(resolvedTheme);
+  useEffect(() => watchTheme(setTheme), []);
 
   useEffect(() => {
     let live = true;
@@ -91,11 +96,14 @@ export function FrameReport({
 
   const name = fileName(view.path);
   const url = frame.url;
+  const src = url ? frameSrc(url, theme) : null;
+  // a theme change loads the page again: the box waits for it as it did at first
+  useEffect(() => setLoaded(false), [src]);
   const scripts = url ? url.scripts : view.scripts;
   const fileUrl = isAppPath(view.file_url) ? view.file_url : null;
 
   const actions: PaletteAction[] = [
-    ...(url ? [{ id: "report.open", label: "Open in a new tab", icon: "external" as const, run: () => openApart(url.url) }] : []),
+    ...(src ? [{ id: "report.open", label: "Open in a new tab", icon: "external" as const, run: () => openApart(src) }] : []),
     ...(fileUrl ? [{ id: "report.download", label: "Download", run: () => download(fileUrl, name) }] : []),
     ...(settingsHref ? [{ id: "report.settings", label: "Change in settings", icon: "gear" as const, to: settingsHref }] : []),
   ];
@@ -117,8 +125,8 @@ export function FrameReport({
         ]}
         actions={
           <>
-            {url ? (
-              <a className={buttonClass()} href={url.url} target="_blank" rel="noopener noreferrer">
+            {src ? (
+              <a className={buttonClass()} href={src} target="_blank" rel="noopener noreferrer">
                 Open in a new tab
               </a>
             ) : (
@@ -139,13 +147,13 @@ export function FrameReport({
       {frame.error && !waiting ? (
         <ErrorBox error={frame.error} onRetry={() => setTick((t) => t + 1)} />
       ) : (
-        <div className="report-frame-box">
-          {url ? (
+        <div className={url?.reader ? "report-frame-box report-frame-reader" : "report-frame-box"}>
+          {url && src ? (
             <iframe
-              key={url.url}
+              key={src}
               className="report-frame"
               sandbox={url.scripts ? "allow-scripts" : ""}
-              src={url.url}
+              src={src}
               title={`${view.path}, uploaded page`}
               referrerPolicy="no-referrer"
               onLoad={() => setLoaded(true)}
