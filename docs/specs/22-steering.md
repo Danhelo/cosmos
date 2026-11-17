@@ -374,7 +374,8 @@ mailbox; the per-epoch subprocesses do not.
   `budget` raises the ledger's total to `usd`, refused when `usd` is not above the current total or is
   above the maximum. The raise counts from the next experiment (one that is running keeps the budget it
   was launched with), and L2's own token backstop, which is set once from the brief's budget today, is
-  raised with it, or the raise would stop at the old budget's tokens.
+  raised with it, or the raise would stop at the old budget's tokens. Closing turns L2 used past the
+  old total (ma-auto-evals' "an audit is always ended") are not counted against the new one.
 - **Asking.** A new tool `ask_researcher(question, choices, default, timeout_s, allow_text=False,
   cost_usd=None)` writes an `ask` with a key it makes (`ask-<n>`), waits for an `answer` or the timeout
   (bounded by the brief; default 5 minutes; the default choice applies on timeout), writes `ask_closed`
