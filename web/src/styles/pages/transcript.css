@@ -765,6 +765,11 @@ a.branch-node-link:hover {
   margin-left: var(--s-8);
   font-family: var(--font);
 }
+.tool-call-copy {
+  margin-left: var(--s-4);
+  font-family: var(--font);
+  vertical-align: middle;
+}
 .msg-call-text {
   max-width: 68ch;
   margin-top: var(--s-4);

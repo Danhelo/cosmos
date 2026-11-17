@@ -386,7 +386,7 @@ export interface StudyLedger {
   [key: string]: unknown;
 }
 
-export type StudySection = "claims" | "ledger" | "brief" | "decisions" | "proposed" | "launches" | "review";
+export type StudySection = "claims" | "ledger" | "brief" | "decisions" | "proposed" | "launches" | "review" | "writeup";
 
 export interface StudyDetail extends StudySummary {
   brief: string | null;

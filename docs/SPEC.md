@@ -2950,6 +2950,10 @@ The sample page (`/samples/:id`, and a shared sample under `/s/<token>`):
 
 The reading tools:
 
+- Tool call links (`lib/ranges.ts`): each tool call with an id has a "Copy link" beside its id, which copies the
+  message's link with `#call-<id>` (the id URL-encoded) in place of `#msg-<seq>`: the same page, view, branch
+  and agent. Opened, the transcript finds the message in the current view that makes that call, turns the hash
+  into its `#msg-<seq>` and scrolls the call into view; a call the view does not have leaves the page at its top.
 - Range links (`lib/ranges.ts`): `#msg-12-18` on a transcript selects messages 12 to 18 in either view (seqs
   run on from the channel posts into the model chat), scrolls to 12 and bands the range in the gutter;
   `#msg-12` is still one message. Shift-click on a message's `#` link extends the selection from the message
@@ -4144,7 +4148,10 @@ is `exp-<n>` and whose value looks like a run slug.
   run's sample id once it is ready, for the transcript), `experiments` (the search timeline, below), `ledger`
   (`ledger.json` as given), `conclusions`, `review`, `checks_tried` (spec 11's `result_checks` across the
   study's live runs) and `warnings` (`{section: message}`: the parse's, or for every section "The audit run has
-  not been uploaded yet." / "The audit run is <status>."), and `row_warnings` (`{section: [message]}`: problems
+  not been uploaded yet." / "The audit run is <status>."; and `writeup` when the current audit run lacks a file
+  its `study/writeup.json` or `study/figures.json` names: the write-up, an image it embeds that was a file, or a
+  comparison figure, at most three named, with how to send them again, since a CLI older than the reports
+  feature skipped `.md` and image files without a word), and `row_warnings` (`{section: [message]}`: problems
   with single rows of a file that was read, a claim or a proposed variant; see "v2: L2 claims"). With `blind=1`
   and claims the caller has not answered, `conclusions` and `review` are left out. 404 when the caller cannot
   open the study's project. A share link for a whole run reaches that run's study, read-only ("v2: L2 claims").
