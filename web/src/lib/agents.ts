@@ -1,4 +1,4 @@
-import type { AgentActivity, AgentHighlightTotals, AgentProvider, AgentRunner, AgentSettings, AgentTemplate, CommentAuthor, MentionStatus, ProjectAgent } from "../api";
+import type { AgentActivity, AgentHighlightTotals, AgentProvider, AgentRunner, AgentSettings, AgentTemplate, CommentAuthor, Mentionable, MentionStatus, ProjectAgent, WhoCanMention } from "../api";
 import type { SatelliteState } from "../components/ui/Satellite";
 import { timeAgo } from "./format";
 
@@ -126,6 +126,32 @@ export const LIMITS: { key: keyof AgentSettings; label: string; min: number; max
   { key: "daily_replies", label: "Replies a day", min: 1, max: 10000, hosted: true },
   { key: "daily_tokens", label: "Tokens a day", min: 1000, max: 1_000_000_000, hosted: true },
 ];
+
+/** The choices of `settings.who_can_mention`, narrowest first, worded for the agent's owner (`mine`) or for
+ * someone else. */
+export const WHO_CAN_MENTION: { id: WhoCanMention; label: (owner: string, mine: boolean) => string }[] = [
+  { id: "owner", label: (owner, mine) => (mine ? "Only me" : `Only ${owner}`) },
+  { id: "listed", label: (owner, mine) => (mine ? "Me and the people I list" : `${owner} and the people listed`) },
+  { id: "project", label: () => "Anyone in the project" },
+];
+
+/** The GitHub logins of a "wlanderson0, @octocat" field, as the server stores them: lower-cased, without
+ * `@`, each once, sorted. */
+export function splitLogins(text: string): string[] {
+  const logins = text
+    .split(/[\s,]+/)
+    .map((login) => login.replace(/^@/, "").toLowerCase())
+    .filter(Boolean);
+  return [...new Set(logins)].sort();
+}
+
+/** What the comment box says of an agent that answers only chosen people, or null when anyone wakes it:
+ * "answers only danhelo" when the caller is not among them, "answers chosen people" when they are. */
+export function mentionLimitText(item: Extract<Mentionable, { kind: "agent" }>): string | null {
+  if (item.who_can_mention === "project") return null;
+  if (!item.can_mention) return item.who_can_mention === "owner" ? `answers only ${item.owner}` : `answers only people ${item.owner} chose`;
+  return item.who_can_mention === "owner" ? "answers only you" : "answers chosen people";
+}
 
 /** The path of a cosmos URL the API gave (a thread's page), for an in-app link. Always one `/` first: a
  * router link takes "<scheme>:" and "//" as another site's address, and a URL's path can start with either. */

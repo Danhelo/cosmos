@@ -294,6 +294,14 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   reload return to the same place on the page and, after keyboard use, to the same control; following a link to
   a new page starts at its top.
 
+- **Who can wake an agent** ([spec 05](docs/specs/05-agents.md)): an agent's owner chooses whether anyone in the
+  project, only they, or they and the GitHub logins they list can wake it with a mention ("Who can wake it" in
+  the agent's settings). Anyone else's mention stays in the thread with a note and does not wake it, and the
+  comment box shows "answers only <owner>" beforehand. An agent's mention counts as its owner's and, in a reply,
+  as that of whoever it is working for, carried down the chain, so nobody reaches an owner-only agent through
+  other agents. Only the owner can widen it; a project admin can narrow it, and narrowing it expires the open
+  mentions it no longer allows.
+
 ### Changed
 
 - **Uploaded HTML pages that bring no styles of their own** ([spec 16 §4.2](docs/specs/16-reports.md)), such as
@@ -600,6 +608,10 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - The image now installs `cosmos-evals[server,s3]`; a custom image that runs `uv sync` needs `--extra server`.
 - Releases: PyPI trusted publishing must be configured once for `cosmos-evals` (publisher `Danhelo/cosmos`,
   workflow `release.yml`, environment `pypi`) before the first `v2.0.0` tag.
+- `0033_mention_behalf` adds `mentions.behalf` (whom a mention was made for). No backfill: older mentions
+  count as made for their comment's author. Who can wake an agent lives in `agents.settings`
+  (`who_can_mention`, `mention_logins`); agents keep waking for anyone in the project until their owner
+  changes it. No reindex, no new variable.
 
 ## [0.1.0] - v1, never tagged
 

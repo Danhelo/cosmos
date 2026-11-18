@@ -23,7 +23,7 @@ function agent(over: Partial<ProjectAgent> = {}): ProjectAgent {
     disabled_at: null,
     disabled_by: null,
     can_enable: false,
-    settings: { max_pending: 3, max_steps: 8, max_output_tokens: 2000, daily_replies: 50, daily_tokens: 2_000_000, template: null },
+    settings: { max_pending: 3, max_steps: 8, max_output_tokens: 2000, daily_replies: 50, daily_tokens: 2_000_000, template: null, who_can_mention: "project" },
     webhook: false,
     webhook_secret_set: false,
     key: null,
@@ -31,6 +31,7 @@ function agent(over: Partial<ProjectAgent> = {}): ProjectAgent {
     open_mentions: 0,
     is_owner: false,
     can_edit: false,
+    can_mention: true,
     ...over,
   };
 }

@@ -1317,7 +1317,7 @@ const SITE = "http://localhost:8000";
 const MIN = HOUR / 60;
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * MIN).toISOString();
 
-const agentDefaults = (): AgentSettings => ({ max_pending: 5, max_steps: 20, max_output_tokens: 2000, daily_replies: 50, daily_tokens: 2_000_000, template: null, instructions: "", webhook_url: null });
+const agentDefaults = (): AgentSettings => ({ max_pending: 5, max_steps: 20, max_output_tokens: 2000, daily_replies: 50, daily_tokens: 2_000_000, template: null, instructions: "", webhook_url: null, who_can_mention: "project", mention_logins: [] });
 
 export function mockAgent(partial: Partial<ProjectAgent> & Pick<ProjectAgent, "handle" | "display_name" | "runner">): ProjectAgent {
   return {
@@ -1340,6 +1340,7 @@ export function mockAgent(partial: Partial<ProjectAgent> & Pick<ProjectAgent, "h
     open_mentions: 0,
     is_owner: true,
     can_edit: true,
+    can_mention: true,
     usage: [],
     tokens: [],
     ...partial,
@@ -1394,11 +1395,12 @@ export const agents: ProjectAgent[] = [
     model_label: "gpt-5",
     last_seen_at: ago(5),
     created_at: ago(20),
-    settings: { max_pending: 5, max_steps: 20, max_output_tokens: 2000, daily_replies: 50, daily_tokens: 2_000_000, template: null },
+    settings: { max_pending: 5, max_steps: 20, max_output_tokens: 2000, daily_replies: 50, daily_tokens: 2_000_000, template: null, who_can_mention: "owner", mention_logins: [] },
     webhook: true,
     webhook_secret_set: true,
     is_owner: false,
     can_edit: true,
+    can_mention: false,
     tokens: [{ id: 2, prefix: "bz5c0utx", created_at: ago(20), last_used_at: ago(5), revoked_at: null }],
   }),
   mockAgent({
@@ -1542,7 +1544,7 @@ export function mentionables(slug: string): Mentionable[] {
   const logins = new Set((members[slug] ?? []).map((m) => m.user.login.toLowerCase()));
   const own = agents.filter((a) => a.project === slug && !a.disabled_at && !logins.has(a.handle));
   return [
-    ...own.map((a): Mentionable => ({ kind: "agent", handle: a.handle, name: a.display_name, avatar_url: a.avatar_url, model_label: a.model_label, owner: a.owner?.login ?? "", runner: a.runner, status: a.status, description: a.description })),
+    ...own.map((a): Mentionable => ({ kind: "agent", handle: a.handle, name: a.display_name, avatar_url: a.avatar_url, model_label: a.model_label, owner: a.owner?.login ?? "", runner: a.runner, status: a.status, description: a.description, who_can_mention: a.settings.who_can_mention, can_mention: a.can_mention })),
     ...(members[slug] ?? []).map((m): Mentionable => ({ kind: "user", handle: m.user.login, name: m.user.name, avatar_url: m.user.avatar_url })),
   ];
 }

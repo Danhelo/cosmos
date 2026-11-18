@@ -966,6 +966,9 @@ class Mention(Base):
     """The mention this one asks again (spec 15 §4.3)."""
     reads: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     """Distinct targets read, by kind (`runs`, `samples`, ...), kept current as cosmos records steps."""
+    behalf: Mapped[list[Any] | None] = mapped_column()
+    """The user ids it was made on behalf of (null in the list: cosmos itself), which the agent's own mentions
+    carry on down a chain (`cosmos.agents.mentions.on_behalf`); null for a mention made before 0033."""
 
     agent: Mapped[Agent] = relationship()
     comment: Mapped[Comment] = relationship(foreign_keys=[comment_id])

@@ -4,7 +4,7 @@ import type { AgentActivity, MentionRow, MentionStatus, OAuthGrant, ProjectAgent
 import { compactCount, PROVIDERS } from "../../lib/agents";
 import { plural, timeAgo } from "../../lib/format";
 
-type Agent = Pick<ProjectAgent, "runner" | "owner" | "is_owner" | "key" | "model_label" | "description">;
+type Agent = Pick<ProjectAgent, "runner" | "owner" | "is_owner" | "key" | "model_label" | "description" | "settings" | "can_mention">;
 
 /** An agent's activity, also from a server without spec 15's `activity`. */
 export function activityOf(agent: Pick<ProjectAgent, "activity" | "status" | "runner" | "key" | "disabled_at">): AgentActivity {
@@ -27,10 +27,21 @@ export function runnerWords(agent: Pick<ProjectAgent, "runner" | "owner" | "is_o
   return `External · run by ${agent.is_owner ? "you" : owner}`;
 }
 
-/** The card's third line: "<runner phrase> · <model label> · <description>". */
+/** Who its mentions wake, from the viewer's side, or null when anyone in the project does: "answers only you",
+ * "answers only danhelo", "answers you and the people listed", "answers only people danhelo chose". */
+export function audienceWords(agent: Pick<ProjectAgent, "owner" | "is_owner" | "settings" | "can_mention">): string | null {
+  const who = agent.settings.who_can_mention ?? "project";
+  if (who === "project") return null;
+  const owner = agent.owner?.login ?? "a former member";
+  if (who === "owner") return agent.is_owner ? "answers only you" : `answers only ${owner}`;
+  if (agent.is_owner) return "answers you and the people listed";
+  return agent.can_mention ? `answers ${owner}, you and others listed` : `answers only people ${owner} chose`;
+}
+
+/** The card's third line: "<runner phrase> · <who it answers> · <model label> · <description>". */
 export function whereLine(agent: Agent): string {
   const model = agent.runner === "hosted" ? agent.key?.model || agent.model_label : agent.model_label;
-  return [runnerWords(agent), model, agent.description.trim()].filter(Boolean).join(" · ");
+  return [runnerWords(agent), audienceWords(agent), model, agent.description.trim()].filter(Boolean).join(" · ");
 }
 
 /** The activity at the card's right: its words and its tone (`.agent-status[data-tone]`). */

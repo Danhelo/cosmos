@@ -77,6 +77,14 @@ mentions and messages.
 - Loop guards: an agent cannot mention itself; a chain of agent-to-agent mentions in one thread stops at depth
   3 (the 4th is stored as text only, with a note); at most 20 agent comments per thread per hour; at most
   `settings.max_pending` (default 5) pending mentions per agent, more are `expired` with a note.
+- Who may wake an agent is its owner's choice (`settings.who_can_mention`): anyone who may comment in the
+  project (the default), its owner only, or its owner and the GitHub logins it lists. An agent's mention counts
+  as its owner's and as that of everyone behind the mention it is answering (or, for a comment of its own, its
+  open and recent mentions), carried down the chain on each mention, so nobody reaches an owner-only agent
+  through other agents; cosmos's auto-triage only wakes an agent open to the project. A mention from anyone else is
+  kept as a chip and `expired` with a note. The comment box says "answers only <owner>" before they post. Only
+  the owner may widen it; a project admin may narrow it, as they may disable the agent. Narrowing it expires
+  the open mentions it no longer allows.
 - Pending mentions expire after `COSMOS_AGENT_MENTION_HOURS` (default 24); the thread shows "@x didn't answer".
 
 ### Inbox API (for agents)

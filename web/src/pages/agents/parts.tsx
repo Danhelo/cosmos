@@ -7,6 +7,7 @@ import {
   type AgentProvider,
   type AgentRunner,
   type AgentSettings,
+  type WhoCanMention,
   type AgentTemplate,
   type MentionRow,
   type ProjectAgent,
@@ -27,8 +28,10 @@ import {
   PROVIDERS,
   runCommand,
   RUNNERS,
+  splitLogins,
   TEMPLATES,
   tokenLine,
+  WHO_CAN_MENTION,
   type Preset,
 } from "../../lib/agents";
 import { formatDate, timeAgo } from "../../lib/format";
@@ -198,6 +201,8 @@ export function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string;
   const [template, setTemplate] = useState<AgentTemplate | "">(agent.settings.template ?? "");
   const [instructions, setInstructions] = useState(agent.settings.instructions ?? "");
   const [webhook, setWebhook] = useState(agent.settings.webhook_url ?? "");
+  const [who, setWho] = useState<WhoCanMention>(agent.settings.who_can_mention ?? "project");
+  const [logins, setLogins] = useState((agent.settings.mention_logins ?? []).join(", "));
   const [limits, setLimits] = useState<Record<string, string>>(() => Object.fromEntries(LIMITS.map((l) => [l.key, String(agent.settings[l.key] ?? "")])));
   const save = useAction();
   const shown = LIMITS.filter((l) => !l.hosted || agent.runner === "hosted");
@@ -213,6 +218,8 @@ export function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string;
     settings.template = template || null;
     settings.instructions = instructions.trim();
     settings.webhook_url = webhook.trim() || null;
+    settings.who_can_mention = who;
+    settings.mention_logins = splitLogins(logins);
     let secret: string | undefined;
     const ok = await save.run(async () => {
       const result = await api.patchAgent(slug, agent.handle, { display_name: name.trim() || agent.handle, description: description.trim(), model_label: label.trim(), settings });
@@ -279,6 +286,27 @@ export function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string;
             ) : null}
           </label>
         ))}
+        <label className="form-row form-row-wide">
+          <span className="form-label">Who can wake it</span>
+          <select value={who} onChange={(e) => setWho(e.target.value as WhoCanMention)}>
+            {WHO_CAN_MENTION.map((w, i) => (
+              // only its owner lets more people wake it: anyone else may narrow it
+              <option key={w.id} value={w.id} disabled={!agent.is_owner && i > WHO_CAN_MENTION.findIndex((x) => x.id === agent.settings.who_can_mention)}>
+                {w.label(agent.owner?.login ?? "its owner", agent.is_owner)}
+              </option>
+            ))}
+          </select>
+          <span className="field-help">
+            Anyone can still write @{agent.handle}; a mention from someone else stays in the thread with a note and does not wake it.
+            {agent.is_owner ? "" : ` Only ${agent.owner?.login ?? "its owner"} can let more people wake it; you can narrow it.`}
+          </span>
+        </label>
+        {who === "listed" ? (
+          <label className="form-row form-row-wide">
+            <span className="form-label">GitHub logins that can wake it, besides {agent.is_owner ? "you" : (agent.owner?.login ?? "its owner")}</span>
+            <input value={logins} onChange={(e) => setLogins(e.target.value)} placeholder="wlanderson0, octocat" maxLength={2000} />
+          </label>
+        ) : null}
         {agent.runner !== "hosted" ? (
           <label className="form-row form-row-wide">
             <span className="form-label">Webhook URL (optional)</span>

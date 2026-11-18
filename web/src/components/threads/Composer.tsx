@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type SyntheticEvent } from "react";
 import { api, type AskContextType, type AskConversation, type Comment, type Mentionable } from "../../api";
+import { mentionLimitText } from "../../lib/agents";
 import { applyMention, filterMentionables, mentionQuery, type MentionQuery } from "../../lib/mentions";
 import type { AskContext, ThreadTarget } from "../../lib/sidePanel";
 import { chord } from "../../lib/palette";
@@ -96,6 +97,7 @@ function useMentionables(project: string | undefined, wanted: boolean): Mentiona
 }
 
 function MentionOption({ item }: { item: Mentionable }) {
+  const limit = item.kind === "agent" ? mentionLimitText(item) : null;
   return (
     <>
       {item.kind === "agent" ? <Avatar kind="agent" handle={item.handle} src={item.avatar_url} away={item.status !== "online"} /> : <Avatar kind="user" login={item.handle} src={item.avatar_url} />}
@@ -110,6 +112,7 @@ function MentionOption({ item }: { item: Mentionable }) {
               <span className="status-dot" aria-hidden="true" />
             </span>
             {item.status} · {item.model_label ? `${item.model_label} · ` : ""}run by {item.owner}
+            {limit ? ` · ${limit}` : ""}
           </span>
         ) : null}
       </span>

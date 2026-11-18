@@ -12,6 +12,8 @@ const agent = (handle: string, name = handle): Mentionable => ({
   runner: "bridge",
   status: "online",
   description: "",
+  who_can_mention: "project",
+  can_mention: true,
 });
 const user = (handle: string, name: string | null = null): Mentionable => ({ kind: "user", handle, name, avatar_url: null });
 
