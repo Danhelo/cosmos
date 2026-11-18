@@ -3152,6 +3152,9 @@ export interface ReportDoc {
   created_at: string;
   updated_at: string | null;
   final: boolean | null;
+  /** The audit's question as markdown (writeup.json's `question`), shown above the facts; null for a document
+   * without one, and for an audit written before it had one (its facts then carry it as `Question`). */
+  question: string | null;
   facts: { name: string; value: string }[] | null;
   blocks: Block[];
   total_blocks: number;

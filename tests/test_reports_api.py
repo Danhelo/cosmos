@@ -83,6 +83,7 @@ def test_the_writeup_checks_numbers_quotes_and_the_figure(uploader_client, study
     doc = ok(uploader_client, f"/api/studies/{slug}/writeup")
     assert doc["key"] == f"study:{slug}:{WRITEUP}" and doc["title"] == "What the audit found"
     assert doc["final"] is False and doc["author"] == {"kind": "auditor"} and doc["pending"] == 0
+    assert doc["question"] is None  # the fixture's audit predates it: its facts carry the question
     assert doc["source"]["run"]["slug"] == audit and doc["source"]["path"] == WRITEUP
     blocks = doc["blocks"]
     harness = [b for b in blocks if b["part"] == "harness"]

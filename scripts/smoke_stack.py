@@ -4614,8 +4614,8 @@ REPORT_ITEM = {
     "updated_at", "counts", "figure", "image", "scripts", "threads", "veiled",
 }  # fmt: skip
 REPORT_DOC = {
-    "key", "source", "title", "author", "created_at", "updated_at", "final", "facts", "blocks", "total_blocks",
-    "refs", "summary", "pending", "orphans", "warnings", "computed_at",
+    "key", "source", "title", "author", "created_at", "updated_at", "final", "question", "facts", "blocks",
+    "total_blocks", "refs", "summary", "pending", "orphans", "warnings", "computed_at",
 }  # fmt: skip
 REPORT_BLOCK = {
     "id", "kind", "level", "part", "source", "lines", "heading", "spans", "links", "checks", "image", "figure",

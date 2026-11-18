@@ -4089,7 +4089,7 @@ layout and stands in for the export until it lands):
   objects) and, when there is one, `review.json`;
 - since spec 16 (all optional, so older audits still load): `writeup.md` at its root, the images under
   `figures/` and any other image the write-up embeds (at their paths in the audit), `report.html` (the audit's
-  `report.md`), `study/writeup.json` (`{final, body_line, facts, embeds, missing}`) and `study/figures.json`
+  `report.md`), `study/writeup.json` (`{final, body_line, question, facts, embeds, missing}`) and `study/figures.json`
   (per comparison figure: `path`, `a`, `b`, `scorer`, `field`, `rounds`, `measure`, `call`, `targets`); a
   malformed one is a warning naming it. A study's claims, write-up, shelf, name and brief all come from its
   **current audit run**: the newest ready run with `study_role = audit` (by `ready_at`, then id;
@@ -5048,14 +5048,17 @@ write-up's order, then by path), HTML (`report.html` first), then pages (newest 
 shelf's text exactly (`by the auditor · 2 figures, 1 table`, `uploaded · image`, `{author} · page`). Figure
 items never carry a counted rate. `StudyLink {slug, name, seen, blind, url}` sets `url` to the write-up route a
 client redirects to (the write-up and the images it embeds). `ReportDoc {key, source, title, author,
-created_at, updated_at, final, facts, blocks, total_blocks, refs, summary, pending, orphans, warnings,
+created_at, updated_at, final, question, facts, blocks, total_blocks, refs, summary, pending, orphans, warnings,
 computed_at}`; each `Block {id, kind, level, part: harness|body, source, lines, heading, spans, links, checks,
 image, figure, unfurl, threads}`.
 
 How a document is read (`cosmos.reports`, pure but for `service.py`):
 - **Blocks** follow spec 15's block grammar; a paragraph that is only an image is an `image` block (`figure` with a
   twin), one that is only a recognised reference an `unfurl` block. With `writeup.json`, the blocks before
-  `body_line` are `part: "harness"`, never checked and not rendered (the byline and `Audit facts` replace them).
+  `body_line` are `part: "harness"`, never checked and not rendered (the byline, the `Question` and `Audit facts` replace them).
+  `question` is `writeup.json`'s (the audit's question as markdown, at most 100,000 characters), or null for a
+  document without one and for an audit written before ma-auto-evals gave it its own section (whose facts carry
+  it as `Question`).
   At most 5,000 blocks per document (the rest are counted in `total_blocks`). Each block keeps the first 300
   characters of its nearest heading (`blocks.MAX_HEADING`), and an uploaded document's title (its first
   heading) the first 200 (`threads.MAX_TITLE`), so one long heading over thousands of blocks stays small.

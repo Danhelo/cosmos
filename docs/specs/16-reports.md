@@ -212,8 +212,10 @@ the study write-up, another uploaded `.md`, or a page. The article carries `clas
   `{n} runs still parsing`, and no margin notes show.
 
 **Audit facts.** With `writeup.json`, the harness's part of `writeup.md` (its `# {name}: L2's write-up`
-heading, the `> **Draft:**` quote, the facts table, the sentence about the table and the `---`: every block
-before `body_line`) is **not rendered**. In its place, under the byline: the label `Audit facts` with the
+heading, the `> **Draft:**` quote, the `## Question` section, the facts table, the sentence about the table and
+the `---`: every block before `body_line`) is **not rendered**. In its place, under the byline: when
+`writeup.json` has a `question`, the label `Question` and the question as spec 15's Markdown (its paragraphs and
+lists kept; older audits have none and carry it as the `Question` fact); then the label `Audit facts` with the
 byline `from the audit harness` (`--text-13`, `--fg-muted`), then a compact two-column `.table` of
 `writeup.json`'s `facts` (sans `--text-13`, never serif: the harness is not a person). Facts are not checked;
 `Images that will not show` stays as given. Those blocks stay in the API's `blocks` (`part: "harness"`) only so
