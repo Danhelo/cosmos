@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MentionRow, ProjectAgent } from "../../api";
-import { activityOf, grantLine, mentionForm, mentionTone, runnerWords, sortAgents, statusWords, switchedOffLine, todayLine, whereLine } from "./lines";
+import { activityOf, audienceWords, grantLine, mentionForm, mentionTone, runnerWords, sortAgents, statusWords, switchedOffLine, todayLine, whereLine } from "./lines";
 
 const NOW = new Date("2026-11-12T12:00:00Z");
 const ago = (h: number) => new Date(NOW.getTime() - h * 3600_000).toISOString();
@@ -21,7 +21,7 @@ function agent(over: Partial<ProjectAgent> = {}): ProjectAgent {
     disabled_at: null,
     disabled_by: null,
     can_enable: false,
-    settings: { max_pending: 3, max_steps: 8, max_output_tokens: 2000, daily_replies: 50, daily_tokens: 2_000_000, template: null },
+    settings: { max_pending: 3, max_steps: 8, max_output_tokens: 2000, daily_replies: 50, daily_tokens: 2_000_000, template: null, who_can_mention: "project" },
     webhook: false,
     webhook_secret_set: false,
     key: null,
@@ -29,6 +29,7 @@ function agent(over: Partial<ProjectAgent> = {}): ProjectAgent {
     open_mentions: 0,
     is_owner: false,
     can_edit: false,
+    can_mention: true,
     ...over,
   };
 }
@@ -53,6 +54,26 @@ describe("runner words and the where line", () => {
     expect(whereLine(agent())).toBe("On danhelo's machine");
     const key = { provider: "anthropic" as const, model: "claude-sonnet-4-5", base_url: null, created_at: ago(1), last_used_at: null };
     expect(whereLine(agent({ runner: "hosted", key, model_label: "" }))).toBe("Hosted here with danhelo's Anthropic key · claude-sonnet-4-5");
+  });
+});
+
+describe("who an agent answers", () => {
+  const limited = (who: "owner" | "listed", over: Partial<ProjectAgent> = {}) => agent({ settings: { ...agent().settings, who_can_mention: who }, ...over });
+
+  it("says nothing when anyone in the project wakes it", () => {
+    expect(audienceWords(agent())).toBeNull();
+  });
+
+  it("names who it answers, from the viewer's side", () => {
+    expect(audienceWords(limited("owner", { is_owner: true }))).toBe("answers only you");
+    expect(audienceWords(limited("owner", { can_mention: false }))).toBe("answers only danhelo");
+    expect(audienceWords(limited("listed", { is_owner: true }))).toBe("answers you and the people listed");
+    expect(audienceWords(limited("listed"))).toBe("answers danhelo, you and others listed");
+    expect(audienceWords(limited("listed", { can_mention: false }))).toBe("answers only people danhelo chose");
+  });
+
+  it("joins the where line", () => {
+    expect(whereLine(limited("owner", { model_label: "claude-opus-4-1", can_mention: false }))).toBe("On danhelo's machine · answers only danhelo · claude-opus-4-1");
   });
 });
 

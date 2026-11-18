@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ProjectAgent, Step } from "../api";
-import { activityLabel, answeredLine, compactCount, defaultAskAgent, handleProblem, highlightTotalsLine, inboxCurl, localPath, mcpConfig, nowLine, PRESETS, rememberAskAgent, runCommand, runnerLabel, runnerPhrase, satelliteState, seenLine, statusText, tokenLine, turnSatellite, turnWhere, waitLabel } from "./agents";
+import type { Mentionable, ProjectAgent, Step } from "../api";
+import { activityLabel, answeredLine, compactCount, defaultAskAgent, handleProblem, highlightTotalsLine, inboxCurl, localPath, mcpConfig, mentionLimitText, nowLine, PRESETS, rememberAskAgent, runCommand, runnerLabel, runnerPhrase, satelliteState, seenLine, splitLogins, statusText, tokenLine, turnSatellite, turnWhere, waitLabel } from "./agents";
 
 const ORIGIN = "https://cosmos.example.org";
 
@@ -209,5 +209,42 @@ describe("agents in threads (spec 15 §2.3, §2.6, §2.10)", () => {
     });
     expect(() => rememberAskAgent("p", "x")).not.toThrow();
     expect(defaultAskAgent("p", [{ handle: "x", display_name: "", status: "online", activity: "ready" }])?.handle).toBe("x");
+  });
+});
+
+describe("splitLogins", () => {
+  it("reads logins as the server stores them", () => {
+    expect(splitLogins(" @Octocat, wlanderson0\n octocat,,")).toEqual(["octocat", "wlanderson0"]);
+    expect(splitLogins("")).toEqual([]);
+  });
+});
+
+describe("mentionLimitText", () => {
+  const agent = (who: "project" | "owner" | "listed", can: boolean): Extract<Mentionable, { kind: "agent" }> => ({
+    kind: "agent",
+    handle: "urania",
+    name: "Urania",
+    avatar_url: null,
+    model_label: "",
+    owner: "danhelo",
+    runner: "external",
+    status: "online",
+    description: "",
+    who_can_mention: who,
+    can_mention: can,
+  });
+
+  it("says nothing of an agent anyone wakes", () => {
+    expect(mentionLimitText(agent("project", true))).toBeNull();
+  });
+
+  it("tells someone it will not wake for them who it answers", () => {
+    expect(mentionLimitText(agent("owner", false))).toBe("answers only danhelo");
+    expect(mentionLimitText(agent("listed", false))).toBe("answers only people danhelo chose");
+  });
+
+  it("tells those it answers that it is limited", () => {
+    expect(mentionLimitText(agent("owner", true))).toBe("answers only you");
+    expect(mentionLimitText(agent("listed", true))).toBe("answers chosen people");
   });
 });

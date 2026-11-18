@@ -1562,7 +1562,13 @@ export interface AgentSettings {
   /** Its owner and the project's admins only. */
   instructions?: string;
   webhook_url?: string | null;
+  /** Whose mentions wake it: anyone in the project, its owner only, or its owner and `mention_logins`. */
+  who_can_mention: WhoCanMention;
+  /** With `listed`, the GitHub logins besides its owner's (lower-cased, sorted). Its owner and the project's admins only. */
+  mention_logins?: string[];
 }
+
+export type WhoCanMention = "project" | "owner" | "listed";
 
 export interface AgentUsage {
   replies: number;
@@ -1606,6 +1612,8 @@ export interface ProjectAgent {
   open_mentions: number;
   is_owner: boolean;
   can_edit: boolean;
+  /** The caller's mention would wake it (its `who_can_mention`). */
+  can_mention: boolean;
   /** One agent: 14 days of use. */
   usage?: (AgentUsage & { day: string })[];
   /** One agent: what became of its highlight proposals, totals only (no per-member numbers). */
@@ -1660,6 +1668,9 @@ export type Mentionable =
       runner: AgentRunner;
       status: ProjectAgent["status"];
       description: string;
+      who_can_mention: WhoCanMention;
+      /** The caller's mention would wake it. */
+      can_mention: boolean;
     }
   | { kind: "user"; handle: string; name: string | null; avatar_url: string | null };
 

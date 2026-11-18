@@ -19,8 +19,8 @@ import { MoveDialog } from "./MoveDialog";
 
 const WAIT = "Wait for the answer, or stop it";
 
-/** Switched on: the agents the picker offers. */
-const switchedOn = (a: ProjectAgent) => a.status !== "disabled" && a.activity !== "off";
+/** Switched on, and the viewer's question would wake it (its owner's `who_can_mention`): the agents the picker offers. */
+const switchedOn = (a: ProjectAgent) => a.status !== "disabled" && a.activity !== "off" && a.can_mention !== false;
 
 /** The earlier conversations here, as the More menu's second level; its first item takes focus. */
 function EarlierMenu({ items, onClose, onOpen }: { items: { id: number; label: string }[]; onClose: () => void; onOpen: (id: number) => void }) {

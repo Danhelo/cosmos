@@ -31,7 +31,7 @@ from cosmos.api.deps import CallerDep, DbSession, SettingsDep
 from cosmos.api.shapes import SEQ, comment_json, get_branch, get_run, get_sample, parse_sample_id
 from cosmos.auth import utcnow
 from cosmos.config import Settings
-from cosmos.models import Agent, Ask, Claim, Comment, Project, Run, Study
+from cosmos.models import Agent, Ask, Claim, Comment, Mention, Project, Run, Study
 from cosmos.projects import Caller
 from cosmos.scan import scan_text
 
@@ -486,6 +486,7 @@ def add_comment(
     agent: Agent | None = None,
     parent_id: int | None = None,
     answering_depth: int | None = None,
+    answering: Mention | None = None,
     commit: bool = True,
     veil: bool | None = None,
     ask: Ask | None = None,
@@ -498,6 +499,7 @@ def add_comment(
     those who wrote in its thread are told of a reply (`notifications.comment_posted`), each person once.
     `answering_depth` is the chain depth of the mention an agent answers (`cosmos.agents.inbox.reply`, which
     tells the person it answers itself), so the agents its reply mentions sit one deeper; None works it out.
+    `answering` is that mention: the agents its reply mentions are woken on behalf of whom it was made for.
     A new comment reopens a resolved thread. `veil` (default: when no agent posts; an agent answers where it
     was asked) makes a veiled study-bound thread 404. A comment in a private ask (`ask`) comes only from the asks
     API and `inbox.reply` (`_ask_comment`).
@@ -553,7 +555,7 @@ def add_comment(
     db.flush()
     db.refresh(comment)  # loads the author for the notifications
     reopened = threads.reopen_by_reply(db, comment)
-    mentions.create_mentions(db, comment, found, author=agent, depth=depth)
+    mentions.create_mentions(db, comment, found, author=agent, depth=depth, answering=answering)
     url, where = _thread_link(db, settings, target_type, normalised, target.study)
     told = mentions.notify_people(db, comment, found, url, where)
     if agent is not None and answering_depth is not None and parent is not None and parent.author_id:

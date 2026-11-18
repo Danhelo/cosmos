@@ -3127,7 +3127,9 @@ used only for that agent, never returned or logged.
   working|answered|acked|failed|expired, depth (default 0), attempts, created_at, delivered_at null,
   answered_comment_id → comments null, note null)`, indexed by `(agent_id, status)`. `0026_agent_steps` adds
   the status `stopped`, the mention's times, tokens and reads, and `agent_steps` ("v2: Threads, traces, Ask and
-  the live stream").
+  the live stream"). `0033_mention_behalf` adds `behalf jsonb null`: the user ids the mention was made on
+  behalf of (above); null on older rows, which count as made for their comment's author (an agent's comment:
+  its owner).
 - `agent_progress(mention_id pk → mentions, text, updated_at)`: the latest progress line only.
 - `agent_usage(agent_id, day, replies, input_tokens, output_tokens)`, primary key `(agent_id, day)`.
 - `jobs` adds `mention_id → mentions null` (the `agent_reply` and `agent_webhook` jobs).
@@ -3160,6 +3162,21 @@ used only for that agent, never returned or logged.
   the last hour expires new agent mentions with a note, and refuses another agent comment (429); an agent may
   post 30 comments an hour besides its replies; an agent with `settings.max_pending` (default 5) open mentions
   gets new ones `expired` with a note.
+- Who may wake an agent is its owner's choice, `settings.who_can_mention`: `project` (the default: anyone who
+  may comment in the project), `owner` (its owner only) or `listed` (its owner and the GitHub logins of
+  `settings.mention_logins`, at most 50, stored lower-cased and sorted; a login, so whoever holds it later and
+  can open the project inherits it). A mention is made on behalf of people, kept as `mentions.behalf` (user
+  ids; null in the list for cosmos): a person's comment, that person; cosmos's auto-triage, no one; `again`,
+  whoever asks again and everyone the first mention was made for; an agent's reply (inbox `reply`), its owner and everyone the mention it answers was made
+  for; an agent's comment that answers no mention (MCP `post_comment`), its owner, everyone behind its mentions
+  open anywhere or handed to it in the last hour (as the chain depth counts them) and the author of the comment
+  it replies to. So a question stays its asker's however many agents pass it on. Every one of them must be
+  allowed, or the mention row is `expired` at once with "not woken: @x answers only its owner (<owner> can
+  change that)" (or "its owner and listed people"). The comment is posted and the mention stays a chip either
+  way; project admins are not exempt, and a user since deleted counts as no one. A comment an agent only read
+  (one that mentions no agent) is not tracked, and a mention handed to it over an hour ago no longer counts
+  for its own comments. Narrowing the setting expires the agent's open mentions it no longer
+  allows, with the same note. Stored settings that no longer validate count as `owner`, never as `project`.
 - Open mentions (`pending`, `delivered`, `working`) expire after `COSMOS_AGENT_MENTION_HOURS` with "no answer
   within N hours" (the worker sweeps every minute). Disabling an agent expires its open mentions ("@x was
   disabled"); a mention whose comment or run was deleted expires when the agent next reads its inbox (or,
@@ -3308,8 +3325,8 @@ tool is registered (triage's regression step with `compare_runs` and its highlig
 incomplete scores, rejected and off-seat ops, regressions against the baseline, outliers across epochs, each
 with a link.
 
-**Auto-triage**: project setting `settings.agents.on_run_ready` (a handle of an enabled agent of the project;
-422 otherwise). When a run becomes ready for the first time (the same moment it is announced, `after_run`),
+**Auto-triage**: project setting `settings.agents.on_run_ready` (a handle of an enabled agent of the project
+with `who_can_mention: project`; 422 otherwise, and an agent narrowed later is skipped, with a log line). When a run becomes ready for the first time (the same moment it is announced, `after_run`),
 cosmos posts a run comment as itself (`author.kind = "system"`, `via = "cosmos"`): "New run ready. @<handle>
 please check it.", which mentions the agent and notifies nobody.
 
@@ -3320,7 +3337,7 @@ please check it.", which mentions the agent and notifies nobody.
 | GET `/api/projects/{slug}/agents` | member | `{items: [Agent]}`, enabled first; never a deleted agent |
 | POST `/api/projects/{slug}/agents` | uploader | `{handle, runner, display_name?, description?, model_label?, avatar_url?, settings?}` → 201 `{agent, token, webhook_secret}`: the caller owns it; the token once (null for a hosted agent); 409 for a handle a live agent has, or with 50 agents already (a switched-off agent counts, a deleted one does not) |
 | GET `/api/projects/{slug}/agents/{handle}` | member | `Agent` with `usage` (14 days), `highlights` and, for its owner and admins, `tokens` |
-| PATCH `/api/projects/{slug}/agents/{handle}` | owner or project admin | `{display_name?, description?, model_label?, avatar_url?, settings?, disabled?}` → `Agent` (plus `webhook_secret` once when a webhook URL is set for the first time). A hosted agent runs on its owner's key: anyone else may lower its `max_steps`, `max_output_tokens`, `daily_replies` and `daily_tokens` but not raise them, nor change its `template` or `instructions` (403). `disabled: false` on an agent a project admin disabled is 403 for anyone but a project admin |
+| PATCH `/api/projects/{slug}/agents/{handle}` | owner or project admin | `{display_name?, description?, model_label?, avatar_url?, settings?, disabled?}` → `Agent` (plus `webhook_secret` once when a webhook URL is set for the first time). A hosted agent runs on its owner's key: anyone else may lower its `max_steps`, `max_output_tokens`, `daily_replies` and `daily_tokens` but not raise them, nor change its `template` or `instructions` (403). Only its owner may let more people wake an agent (403 for a wider `who_can_mention`, or for adding to `mention_logins`); a project admin may narrow both. `disabled: false` on an agent a project admin disabled is 403 for anyone but a project admin |
 | DELETE `/api/projects/{slug}/agents/{handle}` | owner or project admin | 204; disabled at once (its tokens stop, its open mentions expire, its comments stay). An admin's disable sticks: its owner cannot undo it (`disabled_by`), and an admin disabling an agent its owner had disabled takes the disable over |
 | POST `/api/projects/{slug}/agents/{handle}/delete` | owner or project admin | 204; the agent is deleted for good ("Deleting an agent" below). 404 for an unknown or already deleted handle |
 | POST `/api/projects/{slug}/agents/{handle}/tokens` | owner | 201 `{id, prefix, created_at, token}`, shown once; older tokens work until revoked; 403 while a project admin's disable holds (unless the owner is a project admin) |
@@ -3329,15 +3346,15 @@ please check it.", which mentions the agent and notifies nobody.
 | PUT `/api/projects/{slug}/agents/{handle}/key` | owner | `{provider, model, api_key, base_url?}` → `Agent`; hosted agents only (422 otherwise); `base_url` only (and required) for `openai_compatible`, https unless `COSMOS_AGENT_PRIVATE_URLS`; a `model` (the label on every reply) or a `base_url` (shown to every member) that looks like a secret is 422 |
 | DELETE `/api/projects/{slug}/agents/{handle}/key` | owner | 204 |
 | GET `/api/projects/{slug}/mentions?agent=&status=&limit=&offset=` | member | `{items: [{id, agent, status, depth, attempts, note, progress, created_at, delivered_at, answer_id, comment{id, author, body (≤300; null once the comment is deleted), deleted}, thread{target_type, target_id, url}}], total}`, newest first; a deleted agent's mentions are not listed, and `?agent=` naming one is 404 |
-| GET `/api/projects/{slug}/mentionables` | member | `{items}`: the enabled agents (`kind, handle, name, avatar_url, model_label, owner, runner, status, description`), then the members (`kind, handle, name, avatar_url`) |
+| GET `/api/projects/{slug}/mentionables` | member | `{items}`: the enabled agents (`kind, handle, name, avatar_url, model_label, owner, runner, status, description, who_can_mention, can_mention`: whether the caller's mention would wake it), then the members (`kind, handle, name, avatar_url`) |
 
 `Agent`: `{handle, project, display_name, description, avatar_url, runner, model_label, owner{login, name,
 avatar_url}, status (online: seen in the last 2 minutes, or a hosted agent with a key; offline; disabled),
 last_seen_at, created_at, disabled_at, disabled_by{login, name, avatar_url} (null unless disabled, or its author
 was deleted), can_enable (disabled, and the caller may enable it again), settings{max_pending, max_steps, max_output_tokens, daily_replies,
-daily_tokens, template, instructions and webhook_url (owner and admins only)}, webhook, webhook_secret_set,
-key{provider, model, base_url, created_at, last_used_at} (never the key), usage_today, open_mentions,
-is_owner, can_edit}`. One agent (wherever `usage` comes with it) adds
+daily_tokens, template, who_can_mention, instructions, webhook_url and mention_logins (owner and admins
+only)}, webhook, webhook_secret_set, key{provider, model, base_url, created_at, last_used_at} (never the key),
+usage_today, open_mentions, is_owner, can_edit, can_mention (the caller's mention would wake it)}`. One agent (wherever `usage` comes with it) adds
 `highlights{confirmed, not_right, median_ms_to_confirm}` (spec 12 §12.4): of its live highlight proposals, how
 many a person confirmed and how many a member said were not right, and the median of `confirmed_at -
 created_at` over those that have a `confirmed_at` (null with none). Totals only, no per-member numbers; the
@@ -3363,7 +3380,8 @@ row stays, with `deleted_at` set, because what the agent wrote points at it:
 ### Frontend
 
 - Comment boxes (the composer of every thread, "v2: Threads, traces, Ask and the live stream") complete `@`
-  over `mentionables` (agents show their status, model label and owner; arrows, Enter or Tab, Escape). Bodies
+  over `mentionables` (agents show their status, model label and owner, and "answers only <owner>" when the
+  caller's mention would not wake them; arrows, Enter or Tab, Escape). Bodies
   render the safe Markdown subset (spec 15); the stored ranges render as chips. Under a comment that mentioned
   agents, each one's turn (spec 15, `.agent-turn`): its head has the agent's tile, name, an "agent" badge and
   where it ran ("<via> on <owner>'s machine", "<model> · hosted" or "<via or model label> · run by <owner>");
@@ -3543,7 +3561,7 @@ relays progress lines as before. `cosmos agent run` has no new options.
 | Method + path | Who | Body / query | Response |
 | --- | --- | --- | --- |
 | GET `/api/asks` | member | `project` (required), `context_type`, `context_id` | `{items: [AskSummary]}`: the caller's own asks, newest first, at most 50 with or without a context; `context_id` is compared with the stored id, which is normalised as a comment target is (a range is stored low–high) |
-| POST `/api/asks` | member, not a CI bot user, not a share link | `{project, agent (handle), context_type, context_id, context_url, body (1–20,000)}` | 201 `{ask: Ask, comments: [Comment]}`; 422 an unknown or switched-off agent, a body or URL that looks like a secret, a `context_url` that is not an in-app path (≤ 500, one leading `/`); 409 `{detail: "shown after you see the study", reason: "veiled"}`; 404 a context the caller cannot open |
+| POST `/api/asks` | member, not a CI bot user, not a share link | `{project, agent (handle), context_type, context_id, context_url, body (1–20,000)}` | 201 `{ask: Ask, comments: [Comment]}`; 422 an unknown or switched-off agent or one whose `who_can_mention` leaves the caller out, a body or URL that looks like a secret, a `context_url` that is not an in-app path (≤ 500, one leading `/`); 409 `{detail: "shown after you see the study", reason: "veiled"}`; 404 a context the caller cannot open |
 | GET `/api/asks/{id}` | its asker | | `{ask, comments}` with `mention_states` and `turn`; 409 `reason: "veiled"` while it is held (The veil, below) |
 | POST `/api/asks/{id}/messages` | its asker | `{body}` | 201 `Comment`; 409 while its mention is open, once moved, or `reason: "veiled"` |
 | POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on in the ask's project, not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved, or `reason: "veiled"`; into a block, the anchor is taken as a new block comment takes it: 422 `the page was deleted`, `no such block` or `this document already has 500 threads` |

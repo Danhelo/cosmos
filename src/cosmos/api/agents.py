@@ -49,6 +49,7 @@ from cosmos.agents.service import (
     handle_problem,
     https_problem,
     lookup_agent_token,
+    may_mention,
     merge_settings,
     new_webhook_secret,
     status,
@@ -238,9 +239,27 @@ def _settings(settings: Settings, caller: Caller, agent: Agent, changes: dict[st
         and (problem := https_problem(settings, prefs.webhook_url))
     ):
         raise HTTPException(422, f"settings.webhook_url: {problem}")
-    if agent.runner == "hosted" and agent.owner_id != caller.user.id:
-        _keep_owner_limits(agent, agent_settings(agent), prefs)
+    if agent.owner_id != caller.user.id:
+        _keep_owner_audience(agent, agent_settings(agent), prefs)
+        if agent.runner == "hosted":
+            _keep_owner_limits(agent, agent_settings(agent), prefs)
     return prefs
+
+
+def _keep_owner_audience(agent: Agent, before: AgentSettings, after: AgentSettings) -> None:
+    """403 when someone other than its owner lets more people wake the agent (a project admin may narrow it):
+    it answers on its owner's plan or key."""
+    widths = {"owner": 0, "listed": 1, "project": 2}
+    # a login added while it is not `listed` would count once its owner picks `listed`
+    wider = widths[after.who_can_mention] > widths[before.who_can_mention] or not set(
+        after.mention_logins
+    ) <= set(before.mention_logins)
+    if wider:
+        raise HTTPException(
+            403,
+            f"settings.who_can_mention: only the owner of @{agent.handle} ({agent.owner.login}) can let "
+            "more people wake it, as it answers on their plan or key",
+        )
 
 
 def _keep_owner_limits(agent: Agent, before: AgentSettings, after: AgentSettings) -> None:
@@ -370,6 +389,7 @@ def patch_agent(
         prefs = _settings(settings, caller, agent, body.settings)
         agent.settings = prefs.model_dump(exclude_defaults=True)
         secret = _webhook_secret(settings, agent, prefs)
+        mentions.expire_unwelcome(db, agent)  # those it was waking for people it no longer answers
     if body.disabled is True:
         _disable(db, caller, agent)
     elif body.disabled is False:
@@ -612,7 +632,8 @@ def list_mentions(
 def mentionables(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
     """Who the comment box offers after `@`: the project's enabled agents (with their model label, owner and
     status; not one whose handle is the login of someone who can open the project now), then its members.
-    Anyone else who can open the project is mentioned by typing their login."""
+    Anyone else who can open the project is mentioned by typing their login. An agent's `can_mention` says
+    whether the caller's mention would wake it (its owner's `who_can_mention`)."""
     project = caller.project(slug)
     agents = list(
         db.scalars(
@@ -644,6 +665,8 @@ def mentionables(slug: str, caller: CallerDep, db: DbSession, settings: Settings
             "runner": a.runner,
             "status": status(a, keys.get(a.id)),
             "description": a.description,
+            "who_can_mention": agent_settings(a).who_can_mention,
+            "can_mention": caller.share is None and may_mention(a, caller.user),
         }
         for a in agents
     ]

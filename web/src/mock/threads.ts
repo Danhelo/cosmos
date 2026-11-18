@@ -832,9 +832,17 @@ function stop(id: string): MentionState {
 function again(id: string): MentionState {
   const { state, comment } = shownState(id);
   if (OPEN.includes(state.status) || allStates().some(({ state: s }) => s.again_of === state.id && OPEN.includes(s.status))) fail(409, "the mention is still open");
-  if (agentNamed(state.handle).disabled_at) fail(422, `@${state.handle} is switched off`);
+  const agent = agentNamed(state.handle);
+  if (agent.disabled_at) fail(422, `@${state.handle} is switched off`);
   const fresh: MentionState = { id: nextMention++, handle: state.handle, display_name: state.display_name, status: "pending", progress: null, progress_at: null, note: null, answer_id: null, created_at: now(), again_of: state.id };
   comment.mention_states = [...(comment.mention_states ?? []), fresh];
+  if (!agent.can_mention) {
+    // as the server: asking again counts as whoever asks, and it does not wake for them
+    const who = agent.settings.who_can_mention === "owner" ? "its owner" : "its owner and listed people";
+    Object.assign(fresh, { status: "expired", note: `not woken: @${agent.handle} answers only ${who} (${agent.owner?.login} can change that)`, finished_at: now() });
+    fx.mentions.unshift(row(fresh, comment, { private: comment.target_type === "ask" }));
+    return shapeState(fresh, comment);
+  }
   fx.mentions.unshift(row(fresh, comment, { private: comment.target_type === "ask" }));
   script(fresh, comment, MOCK_PLAN, MOCK_ANSWER);
   return shapeState(fresh, comment);
@@ -969,6 +977,7 @@ function createAsk(body: AskCreate) {
   const agent = fx.agents.find((a) => a.project === body.project && a.handle === body.agent?.replace(/^@/, ""));
   if (!agent) fail(422, `@${body.agent} is not an agent of this project`);
   if (agent.disabled_at) fail(422, `@${agent.handle} is switched off`);
+  if (!agent.can_mention) fail(422, `agent: @${agent.handle} answers only the people its owner (${agent.owner?.login}) chose`);
   if (!CONTEXTS.includes(body.context_type)) fail(422, `context_type: one of ${CONTEXTS.join(", ")}`);
   const url = body.context_url ?? "";
   if (!url.startsWith("/") || url.startsWith("//") || url.includes("\\") || url.length > 500) fail(422, "context_url: an in-app path");
