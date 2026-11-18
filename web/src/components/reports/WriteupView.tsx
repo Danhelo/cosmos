@@ -16,7 +16,7 @@ import { copyFailed, copyText } from "../CopyButton";
 import { PrintedTime } from "../Print";
 import { useShortcuts } from "../Shortcuts";
 import { openThread } from "../threads/store";
-import { Avatar, Badge, Callout, cx, Icon, useToast } from "../ui";
+import { Avatar, Badge, Callout, cx, Icon, Markdown, useToast } from "../ui";
 import { DocOutline } from "./DocOutline";
 import { MarginNotes } from "./MarginNotes";
 import { ReportBlock, type BlockContext } from "./ReportBlock";
@@ -171,6 +171,18 @@ function Byline({ doc, page }: { doc: ReportDoc; page?: Pick<PageDoc, "edited_by
       {who}
       {checks ? <span className="writeup-checks num">{checks}</span> : null}
     </div>
+  );
+}
+
+/** The audit's question, from the brief, as its own section above the facts: its paragraphs and lists kept. */
+function AuditQuestion({ question }: { question: string }) {
+  return (
+    <section className="writeup-question" aria-labelledby="writeup-question-label">
+      <p id="writeup-question-label" className="writeup-facts-head writeup-facts-label">
+        Question
+      </p>
+      <Markdown text={question} />
+    </section>
   );
 }
 
@@ -347,6 +359,7 @@ export function WriteupView({ doc, selection, canComment, onCommentAway, onThrea
   return (
     <article ref={article} className={cx("writeup prose prose-lg", !margin && "writeup-no-margin", className)} data-reading="">
       {bare ? null : <Byline doc={doc} page={page} />}
+      {bare || !doc.question ? null : <AuditQuestion question={doc.question} />}
       {bare || !doc.facts ? null : <AuditFacts facts={doc.facts} />}
       {doc.warnings.length ? (
         <p className="writeup-warnings">

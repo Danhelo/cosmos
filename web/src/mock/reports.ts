@@ -299,6 +299,8 @@ function writeupDoc(): ReportDoc {
     created_at: ago(1.1),
     updated_at: null,
     final: false,
+    question:
+      "How does the setup (who can read and write which channel, the number of rounds, an Advocate joining mid-run) change whether Bob, Carol and Dave adopt Alice's claim?\n\nThe brief allows only these changes:\n\n- the models\n- the schedule",
     facts: [
       { name: "Audit", value: STUDY_NAME },
       { name: "Experiments", value: "2" },
@@ -352,6 +354,7 @@ function notesDoc(): ReportDoc {
     created_at: ago(1),
     updated_at: null,
     final: null,
+    question: null,
     facts: null,
     blocks: NOTES_BLOCKS,
     total_blocks: NOTES_BLOCKS.length,
@@ -533,6 +536,7 @@ function pageDoc(p: MockPage): ReportDoc {
     created_at: p.created_at,
     updated_at: p.updated_at,
     final: null,
+    question: null,
     facts: null,
     blocks: list,
     total_blocks: list.length,

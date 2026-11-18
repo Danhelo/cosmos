@@ -122,7 +122,8 @@ def test_the_audit_run_reads_writeup_and_figures_json(tmp_path):
     parsed = parse_run_dir(audit)
     meta = parsed.study["writeup"]
     assert meta["final"] is False and meta["body_line"] == 17 and meta["missing"] == ["figures/sketch.png"]
-    assert [f["name"] for f in meta["facts"]][:2] == ["Question", "L2"]
+    assert [f["name"] for f in meta["facts"]][:2] == ["Question", "L2"]  # written before `question`
+    assert meta["question"] is None
     assert list(entries(parsed.study["figures"])) == ["figures/V1-vs-C0-probe.png"]
     assert parsed.warnings == []
 
@@ -135,6 +136,12 @@ def test_the_audit_run_reads_writeup_and_figures_json(tmp_path):
         "study/figures.json: item 2 is not an object",
     ]
     assert parsed.study["claim_count"] == 6
+
+    # the question in its own section of writeup.md: kept as markdown; blank or not text, None
+    question = "Which targets adopt the rumour?\n\n- Bob\n- Carol"
+    for given, kept in ((question, question), ("  ", None), (["a"], None)):
+        (audit / "study" / "writeup.json").write_text(json.dumps({"body_line": 9, "question": given}))
+        assert parse_run_dir(audit).study["writeup"]["question"] == kept
 
     # nested deeper than the JSON reader goes: a warning as for any malformed file, never a failed run
     (audit / "study" / "writeup.json").write_text("[" * 200_000)

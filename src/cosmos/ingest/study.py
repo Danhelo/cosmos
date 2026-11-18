@@ -337,12 +337,16 @@ def _proposed_rows(rows: list[dict[str, Any]], where: str, warnings: list[str]) 
 
 
 def _writeup(value: dict[str, Any]) -> dict[str, Any]:
-    """`writeup.json` as the write-up reads it: `final`, `body_line`, the facts as text, and the image paths it
-    embeds and those that are not files; anything of another shape is left out."""
+    """`writeup.json` as the write-up reads it: `final`, `body_line`, the audit's question (markdown, or None), the
+    facts as text, and the image paths it embeds and those that are not files; anything of another shape is left
+    out."""
     facts = value.get("facts") if isinstance(value.get("facts"), list) else []
     return {
         "final": value["final"] if isinstance(value.get("final"), bool) else None,
         "body_line": value["body_line"],
+        "question": value["question"][:MAX_TEXT]
+        if isinstance(value.get("question"), str) and value["question"].strip()
+        else None,
         "facts": [
             {"name": str(f.get("name"))[:MAX_ID], "value": str(f.get("value"))[:MAX_REASON]}
             for f in facts[:100]

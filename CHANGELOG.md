@@ -304,6 +304,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 
 ### Changed
 
+- An L2 write-up shows the audit's question as its own section above `Audit facts`, as Markdown with its
+  paragraphs and lists, instead of one long row of the facts table, when the audit's `study/writeup.json` has a
+  `question` (ma-auto-evals writes it from now on). Older audits show as before. No migration or reindex.
 - **Uploaded HTML pages that bring no styles of their own** ([spec 16 §4.2](docs/specs/16-reports.md)), such as
   L2's `report.html`, show in a reader style in the app's theme (night or daylight), with a readable measure,
   ruled tables that scroll sideways, boxed code and images that fit, instead of the browser's defaults on white
