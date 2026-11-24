@@ -14,7 +14,7 @@ import { AgentTurn, firstMessageCitation } from "./AgentTurn";
 import { CommentItem, SystemMark, When } from "./CommentItem";
 import { Composer, threadDestination } from "./Composer";
 import { DrawnCheck, ResolveButton } from "./ResolveButton";
-import { takeCompose } from "./store";
+import { getDraft, setDraft, takeCompose } from "./store";
 
 /** Over this many comments, the newest show and a button brings the earlier ones (§2.4 item 3). */
 const SHOWN = 50;
@@ -135,6 +135,7 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
   const [highlight, setHighlight] = useState<HighlightDraft | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLHeadingElement>(null);
+  const composeRef = useRef<HTMLDivElement>(null);
   const reloadList = useRef(onChanged);
   reloadList.current = onChanged;
 
@@ -246,6 +247,22 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
   const listed = items.filter((c) => !answers.has(c.id));
   const hidden = earlier ? 0 : Math.max(0, listed.length - SHOWN);
 
+  // an answer's "Reply": the reply box, its draft starting with the agent's handle (a reply wakes only the agents
+  // it mentions), takes focus with the caret at the end
+  const replyToAgent = (handle: string) => {
+    const draft = getDraft(key);
+    const mention = new RegExp(`(^|\\s)@${handle}(?![\\w-])`);
+    const text = mention.test(draft) ? draft : `@${handle} ${draft.trimStart()}`;
+    setDraft(key, text);
+    window.requestAnimationFrame(() => {
+      const box = composeRef.current?.querySelector("textarea");
+      if (!box) return;
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+      box.scrollIntoView({ block: "nearest" });
+    });
+  };
+
   // comments and turns in posting order, marks among them by time
   const entries: { at: string; node: ReactNode }[] = [];
   listed.slice(hidden).forEach((c, i, list) => {
@@ -290,6 +307,7 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
                 onDeleted={() => reloadList.current?.()}
                 onCitation={onCitation}
                 onHighlight={draft && project ? () => setHighlight(draft) : undefined}
+                onReply={readOnly || share ? undefined : replyToAgent}
               />
             );
           })}
@@ -386,7 +404,7 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
             </button>
           ) : null}
           {readOnly ? null : (
-            <div className="thread-compose">
+            <div ref={composeRef} className="thread-compose">
               <Composer
                 destination={threadDestination(target, isNew, project)}
                 draftKey={key}

@@ -162,8 +162,11 @@ boolean}`): the Threads tab shows it, and spec 16 puts it in a write-up's rail (
    - Marks (`.thread-mark`), one muted line each, among the comments in time order: "Resolved by <login> ·
      <time>" with a drawn check; "Reopened by <login> · <time>"; "Reopened by a reply · <time>".
    - Long threads: over 50 comments, the newest 50 show and a button above them reads "Show <n> earlier".
-4. A comment taller than 24 rendered lines (an agent's answer: 40) is cut at a line with no fade, and a
-   button "Show all" follows; "Show less" folds it again.
+4. A comment taller than 24 rendered lines (an agent's answer: 40) is cut at a line, its last three lines
+   fading out (a mask, so on any surface), and a text button "Show more" with a chevron follows under the
+   text at its left edge (`aria-expanded`). Open, the whole text shows and the same button under it reads
+   "Show less", chevron up; it folds the text again and, when the text's top is above the panel's top,
+   scrolls the text's top back into view (a jump under reduced motion).
 5. New comments from others arrive live (4.7). If the viewer has scrolled up, a button "New replies" shows
    at the bottom of the thread and scrolls down. Nothing scrolls by itself while the viewer reads.
 6. The composer (2.8) at the bottom. On a resolved thread it is still there: replying reopens.
@@ -245,7 +248,10 @@ agent in Slack, and keeps question and answer together when others commented mea
 5. **Footer** (`--text-12`; text buttons):
    - open (`pending`, `delivered`, `working`): "Stop" for whoever may (4.10). It asks nothing; the line then
      reads "Stopped by <you>";
-   - finished: "Ask again"; on an answer, "Save as a highlight" before it (2.11). Right aligned, Plex,
+   - finished: "Ask again"; on an answer, "Save as a highlight" before it (2.11), and in a thread a first
+     button "Reply": it puts `@<handle> ` at the start of the thread's reply box (unless the draft already
+     mentions the agent) and focuses it with the caret at the end, since a reply wakes only the agents it
+     mentions. Not on a share link, an ask (its composer already asks a follow-up) or a deleted agent. Right aligned, Plex,
      `--fg-muted`: "<n> tokens" when known.
    - an error from Stop or Ask again (409, 422, 429): one line under the footer, `role="alert"`, reading the
      server's `detail`.
