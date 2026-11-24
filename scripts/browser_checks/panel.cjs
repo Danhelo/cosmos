@@ -901,6 +901,7 @@ async function deletedAgent(page, cfg, ctx) {
     if (!/· deleted\b/.test(head)) throw new Error(`a deleted agent's turn reads "${head}"`);
     if (!(await turn.locator(".trace-toggle").count())) throw new Error("a deleted agent's answer lost its trace");
     if (await turn.getByRole("button", { name: "Ask again" }).count()) throw new Error("a deleted agent's turn offers Ask again");
+    if (await turn.getByRole("button", { name: "Reply" }).count()) throw new Error("a deleted agent's turn offers Reply");
     const composer = page.locator(`${PANEL} .thread-view form.composer textarea`);
     await composer.fill("@ve");
     await page.waitForTimeout(500);

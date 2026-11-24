@@ -304,6 +304,10 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 
 ### Changed
 
+- **Long comments and agent answers** ([spec 15](docs/specs/15-threads-agents.md) §2.4): the cut text fades
+  out over its last lines and "Show more" / "Show less" sits under it with a chevron, instead of beside it;
+  "Show less" scrolls back to the answer's top. A finished agent answer in a thread has "Reply", which
+  addresses the agent in the reply box so the conversation can go on.
 - An L2 write-up shows the audit's question as its own section above `Audit facts`, as Markdown with its
   paragraphs and lists, instead of one long row of the facts table, when the audit's `study/writeup.json` has a
   `question` (ma-auto-evals writes it from now on). Older audits show as before. No migration or reindex.

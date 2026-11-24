@@ -6,7 +6,7 @@ import type { Citation } from "../../lib/markdown";
 import { turnWhere } from "../../lib/agents";
 import { authorName, canChangeComment } from "../../lib/threads";
 import { copyFailed, copyText } from "../CopyButton";
-import { Avatar, Markdown, OverflowMenu, useConfirm, useToast, type MenuEntry } from "../ui";
+import { Avatar, Icon, Markdown, OverflowMenu, useConfirm, useToast, type MenuEntry } from "../ui";
 import { Composer } from "./Composer";
 
 /** Escape inside an open menu closes the menu only, not the side panel around it (the panel closes on any
@@ -24,30 +24,56 @@ export function When({ at }: { at: string }) {
   );
 }
 
+/** Whether the viewer asked for less motion (a fold's scroll back is then a jump). */
+const still = () => typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 /**
- * A long comment cut at a line with no fade (§2.4 item 4): taller than 24 rendered lines (an agent's answer:
- * 40), it shows that many and "Show all"; "Show less" folds it again.
+ * A long comment cut at a line (§2.4 item 4): taller than 24 rendered lines (an agent's answer: 40), it shows
+ * that many, the last lines fading out, and "Show more" under it; "Show less", at the same place under the
+ * whole text, folds it again and, when the text's top has scrolled out of view, brings it back.
  */
 export function Fold({ lines, children }: { lines: 24 | 40; children: ReactNode }) {
+  const wrap = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const [all, setAll] = useState(false);
+  const folded = useRef(false);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el || all) return;
     setLong(el.scrollHeight > el.clientHeight + 1);
   });
+  // after "Show less": the text's top back in view, when it went above the scroller's top
+  useLayoutEffect(() => {
+    if (all || !folded.current) return;
+    folded.current = false;
+    const el = wrap.current;
+    if (!el) return;
+    const scroller = el.closest(".side-panel-body, .sheet-body");
+    const top = scroller ? scroller.getBoundingClientRect().top : 0;
+    if (el.getBoundingClientRect().top < top) el.scrollIntoView({ block: "start", behavior: still() ? "auto" : "smooth" });
+  }, [all]);
+  const cut = !all || !long;
   return (
-    <>
-      <div ref={box} className={long && all ? "comment-fold" : `comment-fold is-cut lines-${lines}`}>
+    <div ref={wrap} className="comment-fold-wrap">
+      <div ref={box} className={cut ? `comment-fold is-cut lines-${lines}${long ? " is-long" : ""}` : "comment-fold"}>
         {children}
       </div>
       {long ? (
-        <button type="button" className="thread-button comment-fold-toggle" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? "Show less" : "Show all"}
+        <button
+          type="button"
+          className="thread-button comment-fold-toggle"
+          aria-expanded={all}
+          onClick={() => {
+            folded.current = all;
+            setAll(!all);
+          }}
+        >
+          {all ? "Show less" : "Show more"}
+          <Icon name="chevron-down" size={14} />
         </button>
       ) : null}
-    </>
+    </div>
   );
 }
 
