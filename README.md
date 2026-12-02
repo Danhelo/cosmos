@@ -144,7 +144,7 @@ Coding agents: read [`AGENTS.md`](AGENTS.md).
 ```bash
 uv sync                                               # Python 3.11+: the CLI and the server (dev group)
 uv run ruff check . && uv run ruff format --check .
-uv run pytest -q                                      # DB tests start a throwaway Postgres by themselves
+uv run pytest -q -n auto                              # DB tests start a throwaway Postgres per worker
 cd web && npm ci && npm run lint && npm run test && npm run build && npm run build:mock
 ```
 

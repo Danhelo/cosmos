@@ -1,7 +1,10 @@
 name: CI
 
+# Once per commit: a branch with a pull request is tested by its pull_request run, so push runs only on main
+# (a push to a PR branch would otherwise run the same commit twice, under a different ref).
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -46,10 +49,30 @@ jobs:
           enable-cache: true
       - name: Install locked environment
         run: uv sync --locked
+      # A throwaway database needs no crash safety: without the disk syncs, as the local test cluster
+      # (tests/conftest.py), each commit costs no disk flush. All three settings apply on reload.
+      - name: Turn off the test database's disk syncs
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          for setting in "fsync = off" "synchronous_commit = off" "full_page_writes = off"; do
+            docker exec "$PG_CONTAINER" psql -U cosmos -d cosmos_test -qc "ALTER SYSTEM SET $setting"
+          done
+          docker exec "$PG_CONTAINER" psql -U cosmos -d cosmos_test -qc "SELECT pg_reload_conf()"
+          # The reload is asynchronous: wait until a new session sees it.
+          for _ in $(seq 20); do
+            if docker exec "$PG_CONTAINER" psql -U cosmos -d cosmos_test -Atc "SHOW fsync" | grep -qx off; then
+              exit 0
+            fi
+            sleep 0.5
+          done
+          echo "::error::fsync is still on"
+          exit 1
       - name: Lint
         run: uv run --locked ruff check src tests scripts
       - name: Tests
-        run: uv run --locked pytest -q --tb=short --durations=10
+        # -n auto: one pytest worker per core, each with its own database (tests/conftest.py).
+        run: uv run --locked pytest -q --tb=short --durations=10 -n auto
 
   cli:
     name: CLI package (without the server extra)

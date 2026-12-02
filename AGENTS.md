@@ -107,7 +107,8 @@ Python, from the repository root:
 ```bash
 uv sync
 uv run ruff check . && uv run ruff format --check .
-uv run pytest -q
+uv run pytest -q -n auto        # the whole suite, one worker per core
+uv run pytest -q tests/test_x.py  # one file: no -n, a worker's own Postgres takes a few seconds to start
 ```
 
 Web, from `web/`:
@@ -123,9 +124,10 @@ styles only for the measured values it lists). Build pages from the kit (`web/sr
 rule in the stylesheet of what it styles; `scripts/browser_checks/contrast.cjs` fails on any text, field edge or
 status graphic under AA in either theme, at 1280 and 390 px, and runs alone against `dist-mock/`.
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) has four jobs. One runs `uv sync --locked`,
-`ruff check src tests scripts` and `pytest -q` against a Postgres 17 service. One builds the package and
-installs the wheel alone (no server extra) to check the CLI. One runs `npm ci`, `npm run build`,
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs once per commit: on every pull request, and on
+pushes to `main` only (a push to a branch with a pull request is tested by the pull request's run). It has four
+jobs. One runs `uv sync --locked`, `ruff check src tests scripts` and `pytest -q -n auto` against a Postgres 17
+service. One builds the package and installs the wheel alone (no server extra) to check the CLI. One runs `npm ci`, `npm run build`,
 `npm run build:mock` and `npm run test` in `web/`. One builds `deploy/Dockerfile` and validates the compose files. After changing
 `deploy/`, run the same compose check:
 
@@ -167,9 +169,11 @@ scripts must pass `bash -n`; `action-test.yml` runs it against a throwaway serve
 `pytest` needs no setup. [`tests/conftest.py`](tests/conftest.py) uses `COSMOS_TEST_DATABASE_URL` when it is
 set. Otherwise it starts a throwaway cluster with `initdb` and `pg_ctl` from `PG_BIN` (default: the newest
 `/usr/lib/postgresql/*/bin`, else `initdb` on `PATH`) in a temp dir on a free port, as the `postgres` user when
-the tests run as root, and removes it at the end. The schema comes from the real migrations, and the tables
-are truncated after each test that uses the database. Without any Postgres the DB tests are skipped, not
-failed: if pytest reports skips, set `PG_BIN` to a Postgres `bin` directory. The shared fixtures (`client`,
+the tests run as root, and removes it at the end. Under `pytest -n` (pytest-xdist) each worker gets its own
+database: its own cluster, or `<name>_<worker>` on the server `COSMOS_TEST_DATABASE_URL` names, made at the
+start and dropped at the end; so a test that makes a scratch database must give it a name no other test uses.
+The schema comes from the real migrations, and the tables are truncated after each test that uses the
+database. Without any Postgres the DB tests are skipped, not failed: if pytest reports skips, set `PG_BIN` to a Postgres `bin` directory. The shared fixtures (`client`,
 `uploader_client`, `upload_run`, `make_token` and others) are listed at the top of `conftest.py`.
 
 ## Migrations
