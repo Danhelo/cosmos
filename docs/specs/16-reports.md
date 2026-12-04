@@ -763,7 +763,7 @@ extends the same check to every path `veiled_file` names; this spec's routes bel
   are refused as in `check_path`.
 - **HTML response headers**: `Content-Type: text/html; charset=utf-8`, `Referrer-Policy: no-referrer`,
   `Cache-Control: private, no-store`, `X-Frame-Options: SAMEORIGIN`, `X-Robots-Tag: noindex`,
-  `Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=()`, and the frame CSP, with
+  `X-DNS-Prefetch-Control: off`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=()`, and the frame CSP, with
   `{base}` the request's own scheme and host (`Host` is already checked against `COSMOS_ALLOWED_HOSTS`) and
   `{token}` the frame token:
 
@@ -1527,8 +1527,11 @@ which have daylight values.
   no directive that stops it. What it could carry out is what it can read: the page's own content, which its
   uploader wrote, its run's images, and the frame URL, a token that opens only that run's report and images for
   at most 8 hours, and only while its minting user still has the project or its link still opens. Frame
-  responses send `Referrer-Policy: no-referrer`. The project switch turns scripts off for teams that want no
-  running code at all.
+  responses send `Referrer-Policy: no-referrer` and `X-DNS-Prefetch-Control: off`. A script can also reach a
+  server of its choosing through WebRTC, which CSP does not govern either. So "no network" holds for the
+  page's own requests (fetch, XHR, WebSocket, images, styles, fonts, scripts, forms, pop-ups), not for leaving
+  the frame. The project switch turns scripts off for teams that want no running code at all (a clicked link
+  can still take a static page's frame elsewhere).
 - **No message channel.** The app never listens to messages from a frame; the frame's height is the layout's.
 - **Images.** Validated structurally before they are stored as images; type from the bytes, never from the
   name; trailing data refused (no polyglots); animated images refused; dimensions capped; served with
