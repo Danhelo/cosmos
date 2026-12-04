@@ -447,9 +447,14 @@ def test_debounce_never_leaves_the_tail_unparsed(
     assert claimed is not None
     send(client, run, items[60:])  # the claimed job may or may not see these
     assert len(_jobs(db, slug, "queued")) == 1
-    monkeypatch.setattr(live_parse, "parse_one", lambda db, run_id, live_id, results: False)  # sees nothing
-    live_parse.process_live_parse(db, settings, claimed)
+    seen: list[int] = []
+    monkeypatch.setattr(  # sees nothing
+        live_parse, "parse_one", lambda db, run_id, live_id, **_: seen.append(live_id) or False
+    )
+    assert live_parse.process_live_parse(db, settings, claimed)  # the job ran, and failed nothing
     monkeypatch.undo()
+    assert seen == [_live(db, slug).id] and _live(db, slug).parsed_seq == 50
+    assert db.get(Job, claimed.id).status == "done"
     _due_now(db, slug)
     run_worker(settings, once=True)
     assert _live(db, slug).parsed_seq == len(items)
