@@ -2,15 +2,22 @@ name: Release
 
 # A version tag (vX.Y.Z, matching __version__ in src/cosmos/__init__.py) publishes a release:
 #
-#   check      the tag, __version__ and CHANGELOG.md agree; nothing is published unless they do
-#   image      the multi-arch server image to GHCR
+#   check      the tag, __version__ and CHANGELOG.md agree; nothing is published unless they do. Says whether
+#              the tag is a stable release (vX.Y.Z) and the newest of its major version
+#   tests      every CI job (ci.yml) on the tagged commit: lint, the tests on each Python, the CLI wheel, the
+#              web app, the end-to-end and browser checks, the image build
 #   build      the cosmos-evals sdist and wheel (with the built web app), checked in a clean venv
-#   pypi       publishes them to PyPI with trusted publishing (no API token): the PyPI project trusts this
-#              workflow in the `pypi` environment. Only this job can mint the OIDC token, and it runs no
-#              build or third-party package code
+#   image      the multi-arch server image to GHCR, once the checks and the build passed
+#   pypi       publishes the sdist and wheel to PyPI with trusted publishing (no API token) and PEP 740
+#              attestations, once the image is out: the PyPI project trusts this workflow in the `pypi`
+#              environment. Only this job can mint the OIDC token, and it runs no build or project code
 #   major-tag  moves the major tag (v2) to the release, so `uses: Danhelo/cosmos/action@v2` gets it
 #
-# Tags are pushed by the maintainer; the workflow only ever moves the major tag.
+# Image tags: X.Y.Z always; X.Y, X (ghcr.io/danhelo/cosmos:2) and latest only for a stable release that is the
+# newest of its major version, so a pre-release (v2.1.0rc1) or a backport (v2.0.5 after v2.1.0) moves none of
+# them. Run by hand (workflow_dispatch) it is a dry run: the checks, and the image built but not pushed.
+#
+# Tags are pushed by the maintainer; the workflow only ever moves the major tag. docs/releasing.md has the steps.
 
 on:
   push:
@@ -33,16 +40,23 @@ jobs:
     name: Check the tag, the version and the changelog agree
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+      newest: ${{ steps.check.outputs.newest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Check
+        id: check
         env:
           TAG: ${{ github.ref_name }}
         run: |
           if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
-            echo "$GITHUB_REF is not a version tag: only the image is built (tagged by commit)"
+            echo "$GITHUB_REF is not a version tag: a dry run (the checks, and the image built, not pushed)"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "newest=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/cosmos/__init__.py)"
@@ -54,62 +68,26 @@ jobs:
             echo "::error::CHANGELOG.md has no '## [$version]' section"
             exit 1
           fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+          # Stable (vX.Y.Z, no pre-release part) and the newest stable tag of its major version: only such a
+          # release moves the X.Y, X and latest image tags and the vX git tag.
+          newest=false
+          if [[ "$TAG" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+$ ]]; then
+            major="v${BASH_REMATCH[1]}"
+            top="$(git tag --list "$major.*.*" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+            if [ "$top" = "$TAG" ]; then newest=true; fi
+          fi
+          echo "newest=$newest" >> "$GITHUB_OUTPUT"
+          echo "$TAG: stable and newest of its major version: $newest"
 
-  image:
-    name: Build and push multi-arch image
+  tests:
+    name: CI on the tagged commit
     needs: [check]
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        with:
-          platforms: arm64
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha,format=short
-          flavor: |
-            latest=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
-          labels: |
-            org.opencontainers.image.title=cosmos
-            org.opencontainers.image.description=Self-hosted sharing platform for ma-auto-evals eval runs
-      - name: Build and push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: deploy/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          provenance: mode=max
-          sbom: true
-          # the app version feedback reports carry
-          build-args: |
-            VITE_COSMOS_VERSION=${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+    uses: ./.github/workflows/ci.yml
 
   build:
     name: Build the cosmos-evals sdist and wheel
-    needs: [check]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, tests]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -119,9 +97,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
+          # a release builds from a clean npm ci, never from a cache another run wrote
+          package-manager-cache: false
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           python-version: "3.12"
+          enable-cache: false
       - name: Build the web app into the package
         run: |
           (cd web && npm ci --no-audit --no-fund && npm run build)
@@ -140,10 +121,12 @@ jobs:
             echo "::error::the base wheel pulled in the server dependencies"
             exit 1
           fi
-          if ! unzip -l dist/*.whl | grep -q "cosmos/web/index.html"; then
-            echo "::error::the wheel has no web app"
-            exit 1
-          fi
+          for path in cosmos/web/index.html cosmos/web/licenses/OFL-IBMPlexMono.txt THIRD_PARTY_NOTICES.md; do
+            if ! unzip -l dist/*.whl | grep -q "$path"; then
+              echo "::error::the wheel has no $path"
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -151,10 +134,63 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  image:
+    name: Build and push multi-arch image
+    needs: [check, tests, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        if: needs.check.outputs.release == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          # __version__ is PEP 440 (2.0.0, 2.1.0rc1), so the tags are read as PEP 440 versions
+          tags: |
+            type=pep440,pattern={{version}}
+            type=pep440,pattern={{major}}.{{minor}},enable=${{ needs.check.outputs.newest == 'true' }}
+            type=pep440,pattern={{major}},enable=${{ needs.check.outputs.newest == 'true' }}
+            type=sha,format=short,enable=${{ needs.check.outputs.release != 'true' }}
+          flavor: |
+            latest=${{ needs.check.outputs.newest == 'true' }}
+          labels: |
+            org.opencontainers.image.title=cosmos
+            org.opencontainers.image.description=Self-hosted server for sharing and reviewing Inspect eval runs
+            org.opencontainers.image.licenses=MIT
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ needs.check.outputs.release == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+          # the app version feedback reports carry
+          build-args: |
+            VITE_COSMOS_VERSION=${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+
   pypi:
     name: Publish cosmos-evals to PyPI
-    needs: [build]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, build, image]
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
@@ -167,40 +203,32 @@ jobs:
         with:
           name: dist
           path: dist/
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-        with:
-          enable-cache: false
+      # Trusted publishing with PEP 740 attestations (the action's default): each file is signed by this
+      # workflow's identity, which PyPI shows on the release.
       - name: Publish
-        run: uv publish --trusted-publishing always dist/*
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
 
   major-tag:
     name: Move the major tag
-    needs: [image, pypi]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, image, pypi]
+    if: needs.check.outputs.newest == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
+      # The token stays in the checkout's git config only for the push below; nothing else runs here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked]
       - name: Point the major tag at this release
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          # Stable releases only (no pre-releases), and only the newest release of the major version, so
-          # a backport release does not move v2 back.
-          if ! [[ "$TAG" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+$ ]]; then
-            echo "$TAG is a pre-release: the major tag stays where it is"
-            exit 0
-          fi
+          # check said this is a stable release and the newest of its major version (so a backport release
+          # does not move v2 back, and a pre-release never moves it)
+          [[ "$TAG" =~ ^v([0-9]+)\. ]]
           major="v${BASH_REMATCH[1]}"
-          newest="$(git tag --list "$major.*.*" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
-          if [ "$newest" != "$TAG" ]; then
-            echo "$newest is newer than $TAG: $major stays where it is"
-            exit 0
-          fi
           git tag --force "$major" "$GITHUB_SHA"
           git push --force origin "refs/tags/$major"
           echo "$major now points at $TAG"

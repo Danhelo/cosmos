@@ -299,7 +299,7 @@ def test_old_cli_warns_once_when_the_server_wants_a_newer_one(
         result = runner.invoke(cli.app, ["login", "--url", SERVER, "--token", TOKEN])
     assert result.exit_code == 0, result.output
     assert result.stderr.count("older than the server supports (2.0.0 or newer)") == 1
-    assert "uv tool upgrade cosmos-evals" in result.stderr
+    assert cli.upgrade_hint() in result.stderr
 
 
 def test_current_cli_does_not_warn(runner: CliRunner) -> None:
@@ -615,7 +615,7 @@ def _workflows() -> dict[str, dict]:
 def test_every_workflow_pins_its_actions_and_keeps_expressions_out_of_shell() -> None:
     """Third-party actions by full commit SHA; inputs reach shell through env only; each job least-privilege."""
     for name, workflow in _workflows().items():
-        if "workflow_call" not in workflow[True]:  # a reusable workflow's caller grants its permissions
+        if set(workflow[True]) != {"workflow_call"}:  # only a reusable workflow's caller grants its permissions
             assert workflow["permissions"] == {"contents": "read"}, name
         for job_name, job in workflow["jobs"].items():
             for step in job.get("steps", []):
@@ -623,7 +623,8 @@ def test_every_workflow_pins_its_actions_and_keeps_expressions_out_of_shell() ->
                 uses = step.get("uses", "")
                 if uses and not uses.startswith("./"):
                     assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", uses), f"{name}: {uses}"
-            assert "timeout-minutes" in job, f"{name}: {job_name}"
+            if "uses" not in job:  # a called workflow's jobs set their own
+                assert "timeout-minutes" in job, f"{name}: {job_name}"
 
 
 def test_ci_runs_once_per_commit_and_tests_every_python() -> None:
@@ -688,22 +689,51 @@ def test_release_publishes_with_trusted_publishing_and_moves_the_major_tag() -> 
     jobs = workflow["jobs"]
     assert jobs["pypi"]["permissions"] == {"id-token": "write"}
     assert jobs["pypi"]["environment"]["name"] == "pypi"
-    assert "uv publish --trusted-publishing always" in _runs(jobs["pypi"])
+    # PyPA's action publishes with trusted publishing and PEP 740 attestations (its defaults).
+    publish = jobs["pypi"]["steps"][-1]
+    assert publish["uses"].split("@")[0] == "pypa/gh-action-pypi-publish"
+    assert publish["with"] == {"packages-dir": "dist/"}
     assert "secrets." not in json.dumps(jobs["pypi"])  # no stored PyPI token
-    assert jobs["major-tag"]["needs"] == ["image", "pypi"]
+    assert jobs["major-tag"]["needs"] == ["check", "image", "pypi"]
+    assert jobs["major-tag"]["if"] == "needs.check.outputs.newest == 'true'"
     assert jobs["major-tag"]["permissions"] == {"contents": "write"}
     # Everything else in the workflow stays read-only.
     assert workflow["permissions"] == {"contents": "read"}
 
 
-def test_release_publishes_nothing_when_the_tag_and_version_differ() -> None:
-    """The tag check gates the image and the package alike, so a forgotten version bump publishes neither."""
+def test_release_publishes_nothing_until_every_check_passed() -> None:
+    """The tag check and the whole of CI gate the image and the package alike: a forgotten version bump or a
+    red check publishes neither, and the package goes out only once the image did."""
     jobs = _yaml(".github/workflows/release.yml")["jobs"]
     check = _runs(jobs["check"])
     assert "__version__" in check and "CHANGELOG.md" in check and "exit 1" in check
-    assert jobs["image"]["needs"] == ["check"]
-    assert jobs["build"]["needs"] == ["check"]
-    assert jobs["pypi"]["needs"] == ["build"]
+    assert jobs["tests"]["uses"] == "./.github/workflows/ci.yml"
+    assert "workflow_call" in _yaml(".github/workflows/ci.yml")[True]
+    assert jobs["build"]["needs"] == ["check", "tests"]
+    assert jobs["image"]["needs"] == ["check", "tests", "build"]
+    assert jobs["pypi"]["needs"] == ["check", "build", "image"]
+    assert jobs["pypi"]["if"] == "needs.check.outputs.release == 'true'"
+
+
+def test_release_image_tags() -> None:
+    """X.Y.Z always; X.Y, X and latest only for the newest stable release of its major version; nothing pushed
+    by a run by hand, which only builds."""
+    image = _yaml(".github/workflows/release.yml")["jobs"]["image"]
+    steps = {step.get("id") or step.get("name") or step["uses"].split("@")[0]: step for step in image["steps"]}
+    tags = steps["meta"]["with"]["tags"].strip().splitlines()
+    newest = "enable=${{ needs.check.outputs.newest == 'true' }}"
+    assert tags == [
+        "type=pep440,pattern={{version}}",
+        f"type=pep440,pattern={{{{major}}}}.{{{{minor}}}},{newest}",
+        f"type=pep440,pattern={{{{major}}}},{newest}",
+        "type=sha,format=short,enable=${{ needs.check.outputs.release != 'true' }}",
+    ]
+    assert steps["meta"]["with"]["flavor"].strip() == "latest=${{ needs.check.outputs.newest == 'true' }}"
+    assert steps["Build and push"]["with"]["push"] == "${{ needs.check.outputs.release == 'true' }}"
+    assert steps["docker/login-action"]["if"] == "needs.check.outputs.release == 'true'"
+    # Only a stable tag (no pre-release part) can be the newest of its major version.
+    check = _runs(_yaml(".github/workflows/release.yml")["jobs"]["check"])
+    assert r"^v([0-9]+)\.[0-9]+\.[0-9]+$" in check and "sort -V" in check
 
 
 def test_only_the_publish_step_can_mint_the_pypi_token() -> None:
@@ -718,15 +748,23 @@ def test_only_the_publish_step_can_mint_the_pypi_token() -> None:
     publish = jobs["pypi"]["steps"]
     assert [step.get("uses", "").split("@")[0] for step in publish] == [
         "actions/download-artifact",
-        "astral-sh/setup-uv",
-        "",
+        "pypa/gh-action-pypi-publish",
     ]
-    assert _runs(jobs["pypi"]).strip() == "uv publish --trusted-publishing always dist/*"
-    assert not any(step.get("uses", "").startswith("actions/checkout") for step in publish)
+    assert not any("run" in step for step in publish)
     for job in jobs.values():
-        for step in job["steps"]:
+        for step in job.get("steps", []):
             if "uses" in step:
                 assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", step["uses"]), step["uses"]
+
+
+def test_the_upload_workflow_installs_the_newest_release_by_default() -> None:
+    install = next(
+        step
+        for step in _yaml(".github/workflows/upload.yml")["jobs"]["upload"]["steps"]
+        if step.get("name") == "Install the cosmos CLI"
+    )["run"]
+    assert "git ls-remote --tags --refs" in install and "sort -V" in install
+    assert 'COSMOS_REF="${COSMOS_REF:-main}"' in install  # before the first release
 
 
 def test_changelog_has_the_current_release() -> None:
