@@ -86,7 +86,10 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
     )
     on = clients["pam"].patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
     assert on.status_code == 200, on.text
-    made = clients["otto"].post("/api/projects/default/agents", json={"handle": "helper", "runner": "bridge"})
+    made = clients["otto"].post(
+        "/api/projects/default/agents",
+        json={"handle": "helper", "runner": "bridge", "settings": {"who_can_mention": "project"}},
+    )
     assert made.status_code == 201, made.text
     with Session(engine) as db:
         study = add_study(db, "drift")

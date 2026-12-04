@@ -28,7 +28,7 @@ export function regressionsText(cmp: Comparison): { lead: string; metric: string
 
 /** The comparison with the automatic baseline, asked for once the run has loaded (members, ready runs). */
 export function useBaseline(slug: string, wanted: boolean): AsyncState<Comparison | null> {
-  return useAsync(() => (wanted ? api.compare(slug, "auto") : Promise.resolve(null)), [slug, wanted]);
+  return useAsync(() => (wanted ? api.compare(slug, "auto") : Promise.resolve(null)), [slug, wanted], { keepPrevious: true });
 }
 
 /** That comparison in one line, in its state. */

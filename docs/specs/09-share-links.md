@@ -1,6 +1,6 @@
 # 09 Share links
 
-Status: proposed · Depends on: [01](01-projects.md) · Migration: `0011_share_links`
+Status: built (in 2.0.0; contract in [SPEC.md](../SPEC.md)) · Depends on: [01](01-projects.md) · Migration: `0011_share_links`
 
 ## Goal
 

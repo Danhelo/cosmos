@@ -741,7 +741,10 @@ def test_a_failed_live_parse_job_records_the_errors_type_only(
     monkeypatch.setattr(live_parse, "parse_changed", broken)
     job = jobs.enqueue(db, jobs.LIVE_PARSE)
     db.commit()
-    claimed = SimpleNamespace(id=job.id, run_id=1)
+    held = jobs.claim(db, [jobs.LIVE_PARSE])
+    assert held is not None and held.id == job.id
+    # held under the worker's claim (`jobs.fail` acts on nothing else), as if about a run, so it parses
+    claimed = SimpleNamespace(id=held.id, run_id=1, attempts=held.attempts, started_at=held.started_at)
     assert live_parse.process_live_parse(db, settings, claimed) is False  # type: ignore[arg-type]
     db.expire_all()
     failed = db.get(Job, job.id)

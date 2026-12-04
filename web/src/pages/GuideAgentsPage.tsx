@@ -172,8 +172,9 @@ export function GuideAgentsPage() {
         </p>
         <h3 className="guide-subtitle">On your machine</h3>
         <p>
-          The cosmos CLI wakes an agent CLI you already use, with that CLI&apos;s own login, for each mention, in an empty temporary folder. Put the token in
-          the environment, then start the one you use:
+          The cosmos CLI wakes an agent CLI you already use, with that CLI&apos;s own login, for each mention, in an empty temporary folder. It runs on your
+          machine, so a new one answers only you, and auto-triage does not wake it, until you change that in its settings. Put the token in the
+          environment, then start the one you use:
         </p>
         {mcpOff ? (
           <Callout tone="notice" title="With MCP off, only your own command works here." className="guide-bridge-mcp-off">

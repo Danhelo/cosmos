@@ -443,6 +443,7 @@ OTHER_PAGES = {
     "/admin/feedback/7": "Feedback #7 · Site admin",
     "/guide": "Getting started · Guide",
     "/guide/agents": "Connect an agent · Guide",
+    "/guide/glossary": "Glossary · Guide",
 }
 """Pages the other v2 specs and the UI refresh added, titled as the web app titles them: the page, then the
 levels it sits in (logged out: "cosmos")."""
@@ -462,6 +463,7 @@ def test_logged_out_link_previews_say_only_cosmos_run(world: World):
             "og:title": "cosmos run",
             "og:site_name": "testserver",
             "og:type": "website",
+            "og:image": "http://testserver/og.png",  # the brand card (web/public/og.png), never the page
         }, path
     assert head(world.anon, f"/runs/{world.rollback}/compare")[0] == "cosmos run"
     for path in ("/", "/p/default", "/p/other/interventions", "/settings/tokens", *OTHER_PAGES):

@@ -51,6 +51,7 @@ from cosmos.agents.service import (
     agent_settings,
     find_agent,
     mention_refusal,
+    triage_refusal,
     utcnow,
 )
 from cosmos.config import Settings
@@ -648,8 +649,8 @@ def on_run_ready(db: Session, settings: Settings, run: Run) -> Comment | None:
     if agent is None or agent.disabled_at is not None:
         log.info("run %s: auto-triage agent @%s is missing or disabled", run.slug, handle)
         return None
-    if mention_refusal(agent, [None]) is not None:
-        log.info("run %s: auto-triage agent @%s answers only the people its owner chose", run.slug, handle)
+    if (refusal := triage_refusal(agent)) is not None:
+        log.info("run %s: auto-triage: %s", run.slug, refusal)
         return None
     body = f"New run ready. @{agent.handle} please check it."
     found = resolve(db, settings, run.project_id, body)

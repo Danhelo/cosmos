@@ -39,7 +39,7 @@ const TEST_KEYS = [
 let nextId = 1;
 const keys: MockKey[] = [
   { id: nextId++, login: fx.ME.login, name: "MacBook · Safari", ...TEST_KEYS[0]!, backup_eligible: true, created_at: ago(240), last_used_at: ago(3), revoked: false },
-  { id: nextId++, login: "wlanderson0", name: "Pixel · Chrome", ...TEST_KEYS[2]!, backup_eligible: true, created_at: ago(120), last_used_at: null, revoked: false },
+  { id: nextId++, login: "ben-okafor", name: "Pixel · Chrome", ...TEST_KEYS[2]!, backup_eligible: true, created_at: ago(120), last_used_at: null, revoked: false },
 ];
 
 const shown = ({ id, name, fingerprint, backup_eligible, created_at, last_used_at }: MockKey): Passkey => ({ id, name, fingerprint, backup_eligible, created_at, last_used_at });

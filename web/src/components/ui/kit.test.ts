@@ -289,7 +289,7 @@ describe("Avatar (the agent tile, spec 15 §2.17)", () => {
   });
 
   it("keeps a person round", () => {
-    expect(renderToStaticMarkup(createElement(Avatar, { kind: "user", login: "danhelo", size: 28 }))).toBe('<span class="avatar-fallback avatar-28" aria-hidden="true">D</span>');
+    expect(renderToStaticMarkup(createElement(Avatar, { kind: "user", login: "dana-r", size: 28 }))).toBe('<span class="avatar-fallback avatar-28" aria-hidden="true">D</span>');
   });
 });
 

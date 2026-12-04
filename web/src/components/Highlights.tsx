@@ -71,7 +71,7 @@ export function useProjectTags(project: string | undefined, fresh = 0) {
       );
     }
     return tagCache.get(project)!;
-  }, [project, fresh]);
+  }, [project, fresh], { keepPrevious: true });
 }
 
 /** Forget the cached tags of a project (after its vocabulary or a highlight's tags changed). */

@@ -4,6 +4,8 @@ dynamic = ["version"]
 description = "Share and browse Inspect eval runs: the cosmos upload CLI, and the cosmos server with the `server` extra"
 readme = "README.md"
 license = "MIT"
+# Shipped in the wheel's and sdist's metadata: the licence, and those of what the package and image bundle.
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.11"
 keywords = ["inspect", "evals", "ai-safety", "transcripts"]
 classifiers = [
@@ -34,7 +36,7 @@ server = [
     "pydantic-settings>=2.3",
     "cryptography>=42",
     "python-multipart>=0.0.9",
-    "inspect-ai==0.3.286",
+    "inspect-ai>=0.3.291,<0.4",
     "mcp>=1.20,<2",
     "jsonschema>=4.20",
 ]
@@ -60,7 +62,7 @@ cosmos = "cosmos.inspect_plugin"
 
 [dependency-groups]
 # `uv sync` installs the default groups, so development, CI and the e2e harness get the server too.
-dev = ["cosmos-evals[server]", "pytest>=8", "ruff>=0.5", "respx>=0.21", "inspect-swarm==0.2.1"]
+dev = ["cosmos-evals[server]", "pytest>=8", "pytest-xdist>=3.6", "pytest-timeout>=2.3", "ruff>=0.5", "respx>=0.21", "inspect-swarm==0.4.4"]
 
 [build-system]
 requires = ["hatchling"]
@@ -78,11 +80,33 @@ artifacts = ["/src/cosmos/web/"]
 packages = ["src/cosmos"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src/cosmos", "/README.md", "/LICENSE", "/CHANGELOG.md"]
+include = ["/src/cosmos", "/README.md", "/LICENSE", "/THIRD_PARTY_NOTICES.md", "/CHANGELOG.md"]
 
 [tool.ruff]
 line-length = 110
 target-version = "py311"
 
+[tool.ruff.lint]
+# On top of ruff's defaults: bugbear, pyupgrade, import order and timezone-aware datetimes.
+extend-select = ["B", "UP", "I", "DTZ"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A misspelt marker or an unknown setting here is an error, not a silent no-op.
+addopts = ["--strict-markers", "--strict-config"]
+# pytest-timeout: a test that hangs fails by name after this many seconds instead of stalling the run (the
+# slowest test takes about 25 s, a module's shared setup about 10 s, on a busy machine).
+timeout = 300
+filterwarnings = [
+    # A deprecation our own code or tests trigger fails the run, so it is fixed while the old API still works;
+    # deprecations inside third-party packages stay warnings.
+    "error::DeprecationWarning:cosmos",
+    "error::PendingDeprecationWarning:cosmos",
+    "error::FutureWarning:cosmos",
+    "error::DeprecationWarning:test_",
+    "error::DeprecationWarning:conftest",
+    # Starlette's TestClient asks for httpx2 instead of httpx. httpx2 keeps cookies set by hand next to the
+    # server's instead of replacing them, which changes what the session tests send; move when Starlette
+    # drops httpx.
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated:starlette.exceptions.StarletteDeprecationWarning",
+]

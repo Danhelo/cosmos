@@ -1,6 +1,6 @@
 # 02 GitHub App: narrow login, secretless CI, check runs
 
-Status: proposed · Depends on: [01](01-projects.md) (uses [06](06-health.md) if present) · Migration:
+Status: built (in 2.0.0; contract in [SPEC.md](../SPEC.md)) · Depends on: [01](01-projects.md) (uses [06](06-health.md) if present) · Migration:
 `0007_github_app`
 
 ## Goal
@@ -25,7 +25,7 @@ One App per cosmos server (self-hosters register their own; [10](10-distribution
 
 - **Repository permissions**: Metadata read (mandatory), Checks read and write, Pull requests read and write
   (PR head lookup and the optional comment), Contents read (commit message and default branch; can be dropped if
-  Daniel prefers, then the commit message comes only from the manifest). Issues write is requested only by the
+  the operator prefers; then the commit message comes only from the manifest). Issues write is requested only by the
   feedback forwarding of [07](07-feedback.md), and only matters on the repo named by `COSMOS_FEEDBACK_REPO`.
 - **Account permissions**: none.
 - **Events**: `installation`, `installation_repositories`, `pull_request`, `check_run`, `repository` (renames).
@@ -138,7 +138,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked && uv run python -m experiments.run --mock --out run --pr "${{ github.event.number }}"
       - uses: Danhelo/cosmos/action@v2        # see 10-distribution
-        with: { run-dir: run, url: https://cosmos.danhelo.com, project: ma-auto-evals }
+        with: { run-dir: run, url: https://cosmos.example.org, project: ma-auto-evals }
 ```
 
 `upload.yml` keeps working with `COSMOS_TOKEN` for servers without the App.
@@ -160,8 +160,8 @@ jobs:
 
 ## Deploy notes
 
-Register the App for cosmos.danhelo.com (Daniel, under his account or an org), install it on
-`wlanderson0/ma-auto-evals` (William has to approve the install as repo owner), set the new variables, then
+Register the App for the server (under the operator's account or an organisation), install it on the linked
+repositories (an owner of each repository's organisation approves the install), set the new variables, then
 switch `COSMOS_GITHUB_AUTH=app`. Everyone signs in again once. After that, ma-auto-evals adds the workflow above.
 
 ## Out of scope
@@ -171,6 +171,6 @@ evals in CI.
 
 ## Open questions
 
-- Decided 2026-10-29: the App belongs to Daniel's account (transferable to an organisation later). Site admins,
+- Decided 2026-10-29: the App belongs to the operator's account (transferable to an organisation later). Site admins,
   not the App owner, decide which teams get projects ([01](01-projects.md)).
 - Keep Contents read? Default: yes, for commit messages and default branches.

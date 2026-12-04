@@ -482,6 +482,22 @@ def test_spa_index_has_no_inline_scripts():
     assert scripts and all("src=" in attrs and not body.strip() for attrs, body in scripts)
 
 
+def test_spa_index_describes_cosmos_to_previews_and_without_javascript():
+    """A pasted link and a home screen show what cosmos is (the brand card and icon are in web/public, and
+    the server adds og:image), and a browser without JavaScript says it needs it."""
+    web = Path(__file__).resolve().parents[1] / "web"
+    index = (web / "index.html").read_text()
+    assert '<meta name="description" content="cosmos is a place to share and read Inspect eval logs' in index
+    assert '<meta property="og:description"' in index
+    assert '<meta name="twitter:card" content="summary_large_image" />' in index
+    assert '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />' in index
+    assert "<noscript>cosmos is a web app and needs JavaScript." in index
+    for name, size in (("og.png", (1200, 630)), ("apple-touch-icon.png", (180, 180))):
+        png = (web / "public" / name).read_bytes()
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        assert (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")) == size, name
+
+
 def test_api_schema_needs_login_and_has_no_cdn_doc_pages(client: TestClient, viewer_client: TestClient):
     assert client.get("/api/docs").status_code == 404
     assert client.get("/api/openapi.json").status_code == 401
@@ -596,9 +612,10 @@ def test_reregistered_login_does_not_inherit_the_old_account(make_app, settings,
         old = db.scalar(select(User).where(User.login == "dana"))
         old.role = "site_admin"
         db.commit()
-        # the original account renamed itself; someone else registered "dana"
+        # the original account renamed itself; someone else registered "dana", which ALLOWED_LOGINS lists
+        # for the account first seen with it, not for them
         assert _github_login(client, "dana", 2).status_code == 302
-        assert client.get("/api/me").json()["role"] == "uploader"
+        assert client.get("/api/me").json()["role"] is None
     db.refresh(old)
     assert old.login == "dana~1" and old.role == "site_admin"
     new = db.scalar(select(User).where(User.login == "dana"))
@@ -643,7 +660,7 @@ def test_secret_key_required_outside_local_dev_login(fields):
         Settings(_env_file=None, secret_key="", **{**base, **fields})
     dev = Settings(_env_file=None, secret_key="", **base)
     assert dev.secret_key and dev.dev_login_enabled
-    assert Settings(_env_file=None, secret_key="k", public_url="HTTPS://Cosmos.Example/").public_url == (
+    assert Settings(_env_file=None, secret_key="k" * 32, public_url="HTTPS://Cosmos.Example/").public_url == (
         "https://cosmos.example"
     )
 
@@ -692,3 +709,40 @@ def test_signed_out_page_and_html_login_fallback(make_app, settings, make_user):
         html = client.get("/auth/login", params={"next": "/runs/x"}, headers={"accept": "text/html"})
         assert html.status_code == 503 and "next=%2Fruns%2Fx" in html.text
         assert client.get("/auth/login").json()["detail"].startswith("GitHub login is not configured")
+
+
+def test_sign_in_page_is_the_front_door(client: TestClient):
+    """A signed-out browser lands here: what cosmos is, this server, GitHub sign-in carrying `next`, dev
+    login only because it is on, and the README."""
+    page = client.get("/auth/sign-in", params={"next": "/runs/x?tab=1"})
+    assert page.status_code == 200
+    assert page.headers["cache-control"] == "no-store"
+    assert "<h1>Sign in to cosmos</h1>" in page.text and "Inspect eval logs" in page.text
+    assert "<strong>testserver</strong>" in page.text
+    assert (
+        'class="button button-primary" href="/auth/login?next=%2Fruns%2Fx%3Ftab%3D1">Sign in with GitHub'
+        in (page.text)
+    )
+    assert "/auth/dev-login?login=dev&amp;next=%2Fruns%2Fx%3Ftab%3D1" in page.text
+    assert 'href="https://github.com/Danhelo/cosmos#readme"' in page.text
+    assert "//evil.example" not in client.get("/auth/sign-in", params={"next": "//evil.example"}).text
+
+
+def test_sign_in_page_hides_dev_login_when_it_is_off(make_app, settings: Settings):
+    with TestClient(make_app(settings.model_copy(update={"dev_login": False}))) as client:
+        page = client.get("/auth/sign-in")
+    assert page.status_code == 200 and "Sign in with GitHub" in page.text
+    assert "dev-login" not in page.text
+
+
+def test_sign_in_page_sends_a_signed_in_browser_on(client: TestClient):
+    dev_login(client, "ada")
+    response = client.get("/auth/sign-in", params={"next": "/runs/x"}, follow_redirects=False)
+    assert response.status_code == 302 and response.headers["location"] == "/runs/x"
+
+
+def test_sign_in_page_without_any_sign_in_hands_over_to_login(make_app, settings: Settings):
+    custom = settings.model_copy(update={"github_client_id": "", "dev_login": False})
+    with TestClient(make_app(custom)) as client:
+        response = client.get("/auth/sign-in", params={"next": "/runs/x"}, follow_redirects=False)
+    assert response.status_code == 302 and response.headers["location"] == "/auth/login?next=%2Fruns%2Fx"

@@ -266,15 +266,39 @@ def resolve_host(host: str) -> list[str]:
     return sorted({info[4][0] for info in infos})
 
 
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
+"""The well-known NAT64 prefix: a host with NAT64 routing reaches the IPv4 address in the last 32 bits."""
+IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
+"""The deprecated IPv4-compatible addresses `::a.b.c.d` (`::` and `::1` among them)."""
+IPV4_TRANSLATED = ipaddress.ip_network("::ffff:0:0:0/96")
+"""SIIT's IPv4-translated addresses `::ffff:0:a.b.c.d` (RFC 6145): a translator reaches the IPv4 address."""
+GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
+"""The only IPv6 block handed out as global unicast; anything outside it (site-local `fec0::/10`, unique
+local, link-local, multicast, reserved) is never a public host."""
+
+
 def is_public(address: str) -> bool:
-    """Whether `address` is a public unicast address (not private, loopback, link-local, shared, ...)."""
+    """Whether `address` is a public unicast address: allowed, not merely not refused. An IPv6 address that
+    carries an IPv4 one (mapped, IPv4-translated, NAT64, IPv4-compatible, 6to4, Teredo) is judged by the IPv4
+    address it reaches; any other IPv6 address must be global unicast (in `2000::/3`) and global by IANA's
+    registry. An IPv4 address must be global by IANA's registry (not private, loopback, link-local, shared,
+    reserved, ...) and not multicast."""
     try:
         ip = ipaddress.ip_address(address.split("%", 1)[0])
     except ValueError:
         return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return ip.is_global and not ip.is_multicast
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif ip in NAT64 or ip in IPV4_COMPATIBLE or ip in IPV4_TRANSLATED:
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        elif ip.sixtofour is not None:
+            ip = ip.sixtofour
+        elif ip.teredo is not None:
+            ip = ip.teredo[1]
+        elif ip not in GLOBAL_UNICAST or ip.is_site_local:
+            return False
+    return ip.is_global and not ip.is_multicast and not ip.is_reserved
 
 
 def public_addresses(host: str, resolve: Callable[[str], list[str]]) -> list[str]:
@@ -813,6 +837,25 @@ def check_authorization(
         state=state,
         expires=int(time.time()) + REQUEST_TTL,
     )
+
+
+UNUSED_CLIENT_AFTER = timedelta(days=1)
+"""A client never used this long after it registered (or its metadata document was first fetched) is deleted:
+registration is anonymous, and an authorization code lives 10 minutes."""
+
+
+def purge_unused_clients(db: Session, now: datetime) -> int:
+    """Delete clients that never got a token and have no grant, UNUSED_CLIENT_AFTER after they appeared; their
+    codes go with them. Returns how many."""
+    has_grant = select(OAuthGrant.id).where(OAuthGrant.client_id == OAuthClient.id).exists()
+    result = db.execute(
+        delete(OAuthClient).where(
+            OAuthClient.last_used_at.is_(None),
+            OAuthClient.created_at < now - UNUSED_CLIENT_AFTER,
+            ~has_grant,
+        )
+    )
+    return result.rowcount or 0
 
 
 def has_approved(db: Session, client: OAuthClient, user_id: int) -> bool:

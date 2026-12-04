@@ -184,9 +184,10 @@ export function PinnedRuns({ project, shell, onNavigate }: { project: string; sh
   if (!shell?.pinned.length) return null;
   return (
     <section className="app-pinned" aria-label="Pinned runs">
-      <h2 className="app-pinned-label" aria-hidden="true">
+      {/* a label, not a heading: the sidebar comes before the page's h1 */}
+      <p className="app-pinned-label" aria-hidden="true">
         Pinned
-      </h2>
+      </p>
       <ul className="app-pinned-list">
         {shell.pinned.slice(0, PINNED_SHOWN).map((run) => (
           <li key={run.slug}>

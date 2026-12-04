@@ -59,8 +59,14 @@ FRAME_CSP_STATIC = (
     "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data: {images}; font-src data:; "
     "form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
 )
+# What these headers and the CSP above guarantee for an uploaded page: no request of its own to another server
+# (fetch, XHR, WebSocket, images, styles, fonts, scripts), no form, no pop-up, no navigation of the app around
+# it, and an opaque origin with no cookie or API access. What no header can stop: the page navigating its own
+# frame elsewhere (a clicked link, or a script setting `location`), which CSP has no directive for, and WebRTC.
+# A frame token in the URL it leaves with serves only this run's report and images, for TTL_SECONDS.
 FRAME_HEADERS = {
     "Referrer-Policy": "no-referrer",
+    "X-DNS-Prefetch-Control": "off",
     "Cache-Control": "private, no-store",
     "X-Robots-Tag": "noindex",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), usb=(), payment=()",

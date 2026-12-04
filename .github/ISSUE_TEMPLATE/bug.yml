@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in cosmos (the server, the web app, the CLI or the upload action) does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Security problems go through a private advisory instead (see SECURITY.md).
+        Never paste tokens, keys, session cookies or private transcripts; describe them instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Error messages and log lines help.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The smallest steps, command or run folder that shows it.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`cosmos --version` for the CLI; `version` from the server's `/healthz` for the server."
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      options:
+        - Server or worker
+        - Web app
+        - CLI
+        - Upload action or workflow
+        - Docker image or deployment
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: How the server is deployed (image, compose, checkout), the browser, the OS, and the Inspect version of the logs, as far as they matter.

@@ -4,7 +4,7 @@ Status: proposed 2026-11-12; Daniel decided the same day that signing ships with
 steering; revised 2026-11-16 after review (a signature does not replace the sandbox: rule R18) · Depends
 on: [20](20-live-steering-security.md) (rules R17 and R18), [22](22-steering.md) and
 [23](23-runner-launches.md) (what is signed), specs 14, 15 and 17 of the redesign (account settings, the
-composer, the focused "review" layout) · Migration: `0035_passkeys`
+composer, the focused "review" layout) · Migration: `0037_passkeys`
 
 Partly built in cosmos 2.0.0. Built so far: the passkey server (26-A: enrolment, listing, the verification
 helper and the vectors), behind `COSMOS_PASSKEYS`, off by default, and the trust file with `cosmos keys`
@@ -143,7 +143,7 @@ Fixed labels, each with the one action that fixes it:
 
 ## 3. Keys in cosmos
 
-### 3.1 Database (`0035_passkeys`)
+### 3.1 Database (`0037_passkeys`)
 
 `user_passkeys(id, user_id → users ON DELETE CASCADE, credential_id bytea unique, public_key bytea (SPKI
 DER), alg integer, name text, fingerprint text, backup_eligible bool, created_at, last_used_at null,

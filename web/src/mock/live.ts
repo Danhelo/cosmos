@@ -10,7 +10,7 @@
 // closing message, so its final transcript is longer than any provisional one.
 import type { Message, RunDetail, RunFile, RunLive, RunSummary, SampleDetail, SampleLiveState, SampleSummary, Timeline } from "../api";
 
-const MAIN = "ma-auto-evals";
+const MAIN = "evals-lab";
 const HOUR = 3600_000;
 const START = Date.now();
 const ago = (hours: number, from = START) => new Date(from - hours * HOUR).toISOString();
@@ -153,7 +153,7 @@ function summary(over: Partial<RunSummary> & Pick<RunSummary, "slug" | "status" 
     sha: "7d41aa0e93b8c2f1d0e9a8b7c6d5e4f3a2b1c0d9",
     short_sha: "7d41aa0",
     branch: "auditor-rollback-v2",
-    uploader: "danhelo",
+    uploader: "ada-park",
     ready_at: null,
     pinned: false,
     scenarios: [],
@@ -247,7 +247,7 @@ export const stalledRun: RunSummary = summary({
   scenarios: ["kestrel_naming"],
   conditions: ["baseline", "l1"],
   bytes: 0,
-  uploader: "wlanderson0",
+  uploader: "ben-okafor",
   live: liveState({
     opened_at: ago(3),
     last_event_at: ago(2.2),
@@ -269,7 +269,7 @@ export const partialRun: RunSummary = summary({
   scenarios: ["compute_quota"],
   conditions: ["baseline", "l1"],
   bytes: 0,
-  uploader: "wlanderson0",
+  uploader: "ben-okafor",
   live: liveState({
     opened_at: ago(9 * 24),
     last_event_at: ago(8.5 * 24),

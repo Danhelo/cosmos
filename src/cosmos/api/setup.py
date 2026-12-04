@@ -34,7 +34,7 @@ from cosmos.db import DbSession
 from cosmos.github import GitHubError
 from cosmos.models import Run, SiteSecret
 from cosmos.projects import Caller, load_caller
-from cosmos.storage import BlobStore
+from cosmos.storage import probe
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/setup", tags=["setup"])
@@ -44,7 +44,6 @@ APP_STATE_MAX_AGE = 3600
 """GitHub keeps a manifest flow's code for an hour."""
 OWNER_PATTERN = r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-PROBE_PREFIX = "setup-check"
 
 
 class Claim(BaseModel):
@@ -292,24 +291,8 @@ def storage_check(request: Request, db: DbSession, settings: SettingsDep, store:
     """Write, read back and delete a small file in the blob store."""
     check_same_origin(request, settings)
     _require_authority(request, db, settings)
-    detail = probe(store)
+    detail = probe(store)  # write, read back and delete a small file
     return {**_storage(settings), "ok": detail is None, "detail": detail, "checked_at": utcnow()}
-
-
-def probe(store: BlobStore) -> str | None:
-    """None when the store keeps and returns a file, else what went wrong (no stored content in it)."""
-    key = f"{PROBE_PREFIX}-{secrets.token_hex(8)}"
-    data = secrets.token_bytes(64)
-    try:
-        store.put_bytes(key, data)
-        if store.get_bytes(key) != data:
-            return "the file read back differs from the one written"
-        store.delete(key)
-        if store.exists(key):
-            return "the file could not be deleted"
-    except Exception as exc:  # noqa: BLE001 - any backend error (OSError, botocore) is the answer
-        return f"{exc.__class__.__name__}: {exc}"[:500]
-    return None
 
 
 @router.put("/contact")

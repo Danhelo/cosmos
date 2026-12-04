@@ -39,6 +39,8 @@ from cosmos.models import (
 )
 from cosmos.worker import compact, reindex, run_worker
 
+KEY = "test-secret-key-at-least-32-characters"
+
 API = "https://api.github.com"
 
 
@@ -359,9 +361,14 @@ def test_adding_a_repo_checks_that_the_caller_can_read_it(make_app, settings, ma
                 "full_name": "Org/Open",
                 "id": 77,
                 "default_branch": "trunk",
-                "permissions": {"admin": False},
+                "permissions": {"admin": False, "push": True},
             },
         )
+        router.get(f"{API}/repos/org/readonly").respond(
+            200, json={"full_name": "org/readonly", "private": True, "permissions": {"pull": True}}
+        )
+        reader = client.post("/api/projects/default/repos", json={"full_name": "org/readonly"})
+        assert reader.status_code == 422 and "takes push access" in reader.json()["detail"]
         refused = client.post("/api/projects/default/repos", json={"full_name": "org/secret"})
         assert refused.status_code == 422 and "cannot read org/secret" in refused.json()["detail"]
         router.get(f"{API}/repos/acme/private-evals").respond(404)
@@ -425,16 +432,16 @@ def test_access_is_rechecked_after_access_check_minutes(
 
 def test_access_check_minutes_is_1_to_1440(monkeypatch):
     monkeypatch.delenv("COSMOS_ACCESS_CHECK_MINUTES", raising=False)
-    assert Settings(secret_key="x").access_check_minutes == 60
+    assert Settings(secret_key=KEY).access_check_minutes == 60
     monkeypatch.setenv("COSMOS_ACCESS_CHECK_MINUTES", "1440")
-    assert Settings(secret_key="x").access_check_minutes == 1440
-    assert Settings(secret_key="x", access_check_minutes=1).access_check_minutes == 1
+    assert Settings(secret_key=KEY).access_check_minutes == 1440
+    assert Settings(secret_key=KEY, access_check_minutes=1).access_check_minutes == 1
     for minutes in (0, -1, 1441):
         with pytest.raises(ValidationError):
-            Settings(secret_key="x", access_check_minutes=minutes)
+            Settings(secret_key=KEY, access_check_minutes=minutes)
     monkeypatch.setenv("COSMOS_ACCESS_CHECK_MINUTES", "0")
     with pytest.raises(ValidationError):
-        Settings(secret_key="x")
+        Settings(secret_key=KEY)
 
 
 def test_new_repo_access_is_found_at_the_next_check(make_app, settings, make_user, make_project, db):
@@ -745,7 +752,9 @@ def test_request_repos_must_be_readable(make_app, settings, make_user, make_proj
         client.cookies.set(auth.SESSION_COOKIE, auth.create_session(db, custom, user))
         db.commit()
         router.get(f"{API}/repos/org/x").respond(404)
-        router.get(f"{API}/repos/org/y").respond(200, json={"full_name": "Org/Y"})
+        router.get(f"{API}/repos/org/y").respond(
+            200, json={"full_name": "Org/Y", "permissions": {"push": True}}
+        )
         refused = client.post("/api/project-requests", json=REQUEST)
         assert refused.status_code == 422 and "cannot read org/x" in refused.json()["detail"]
         # a repo they cannot read answers the same whether another project links it or not

@@ -5,6 +5,7 @@
 import type { HomeStudy, InterventionCounts, ProjectHome, RunHealthSummary, RunLive, RunStatus, StudySummary } from "../api";
 import { canReviewBlind } from "./blind";
 import { plural, timeAgo } from "./format";
+import { levelCount } from "./health";
 import { LIVE_LABEL, liveCounts, liveRunState } from "./liveRun";
 import { usd } from "./studies";
 
@@ -136,7 +137,7 @@ export function runNote(run: { status: string; stalled?: boolean; health?: RunHe
     if (live === "partial") parts.push({ text: "partial", tone: "notice" });
     if (run.health && run.health.samples.clean + run.health.samples.notice + run.health.samples.dirty > 0) {
       const { clean, notice, dirty } = run.health.samples;
-      parts.push({ text: dirty > 0 ? `${dirty} dirty` : notice > 0 ? `${notice} with notices` : `${clean} clean`, tone: "fg2" });
+      parts.push({ text: dirty > 0 ? levelCount("dirty", dirty) : notice > 0 ? levelCount("notice", notice) : levelCount("clean", clean), tone: "fg2" });
     }
   }
   const rejected = run.interventions?.rejected ?? 0;

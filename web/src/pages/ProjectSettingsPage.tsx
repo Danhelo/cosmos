@@ -140,7 +140,7 @@ function GeneralTab({ project, admin, onSaved, onDiscard }: { project: ProjectDe
         </fieldset>
         <h2 className="form-section-title">Run grid</h2>
         <p className="muted small form-intro">
-          How a run page groups its samples. By default ma-auto-evals runs show Scenario × Condition and other Inspect runs Task × Model; choose both axes to use one grid for every
+          How a run page groups its samples. By default multi-agent audits (ma-auto-evals runs) show Scenario × Condition and other Inspect runs Task × Model; choose both axes to use one grid for every
           run of the project.
         </p>
         <fieldset disabled={!admin || save.busy} className="form-grid">
@@ -278,7 +278,7 @@ function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin
         Linked repositories <span className="muted small">{plural(project.repos.length, "repository", "repositories")}</span>
       </h2>
       <p className="small muted form-intro">
-        Anyone who can read a linked repository on GitHub can open this project, as <strong>{project.settings.repo_role}</strong>
+        Anyone who can read a linked repository on GitHub (push to it, for a public one) can open this project, as <strong>{project.settings.repo_role}</strong>
         {project.settings.repo_admins_are_admins ? " (repository admins as admin)" : ""}. A role you set for one of them under Members stays theirs. Access is checked when they sign
         in and again every hour.
       </p>
@@ -351,7 +351,7 @@ function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin
       )}
       {admin ? (
         <p className="small muted">
-          You need read access to a repository to link it{project.github_app ? ", and the cosmos GitHub App installed on it" : ""}. A repository can be linked to one project only.
+          You need push access to a repository to link it{project.github_app ? ", and the cosmos GitHub App installed on it" : ""}. A repository can be linked to one project only. Then anyone who can read it on GitHub opens the project (for a public repository, anyone who can push to it).
           {project.github_app?.install_url ? (
             <>
               {" "}
@@ -791,6 +791,7 @@ function SharingTab({ project, admin, onSaved, onDiscard }: { project: ProjectDe
   const links = useAsync(
     () => (uploader ? api.shareLinks({ project: project.slug, status: all ? "all" : "live" }) : Promise.resolve({ items: [] })),
     [project.slug, uploader, all],
+    { keepPrevious: true },
   );
   const parsed = Number(days);
   const daysOk = forever || (Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_SHARE_DAYS);

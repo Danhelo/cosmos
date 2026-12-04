@@ -1,6 +1,6 @@
 import type { MouseEvent } from "react";
 import type { Conclusion, HealthLevel, LevelCounts } from "../api";
-import { CONCLUSION_LABEL, conclusionLevel, LEVEL_HINT, LEVELS, levelCountsText } from "../lib/health";
+import { CONCLUSION_LABEL, conclusionLevel, LEVEL_HINT, LEVEL_LABEL, LEVELS, levelCount, levelCountsText } from "../lib/health";
 
 /** A level's shape, so it never rests on colour alone: a circle with a check, a triangle, an octagon with a cross. */
 export function HealthIcon({ level, size = 12 }: { level: HealthLevel; size?: number }) {
@@ -30,19 +30,19 @@ export function HealthIcon({ level, size = 12 }: { level: HealthLevel; size?: nu
 /** The kit's name for a level's shape (HealthIcon). */
 export const HealthGlyph = HealthIcon;
 
-/** clean / notice / dirty, with its icon and a hint. */
+/** A level (unflagged, warning, problem: LEVEL_LABEL), with its icon and a hint. */
 export function HealthBadge({ level, label, title, large }: { level: HealthLevel; label?: string; title?: string; large?: boolean }) {
   return (
     <span className={`badge health-badge health-${level}${large ? " health-badge-lg" : ""}`} title={title ?? LEVEL_HINT[level]}>
       <HealthIcon level={level} size={large ? 15 : 12} />
-      {label ?? level}
+      {label ?? LEVEL_LABEL[level]}
     </span>
   );
 }
 
 /** A comparison's conclusion (pass / notice / fail) as a badge in the colours of the level it means. */
 export function ConclusionBadge({ conclusion, large }: { conclusion: Conclusion; large?: boolean }) {
-  const hint = conclusion === "fail" ? "A fail rule fired: the head run regressed." : conclusion === "notice" ? "Some rules raised a notice." : "No rule fired.";
+  const hint = conclusion === "fail" ? "A fail rule fired: the head run regressed." : conclusion === "notice" ? "Some rules raised a warning." : "No rule fired.";
   return <HealthBadge level={conclusionLevel(conclusion)} label={CONCLUSION_LABEL[conclusion]} title={hint} large={large} />;
 }
 
@@ -63,16 +63,16 @@ export function HealthBar({ counts, wide, compact }: { counts: LevelCounts; wide
   );
 }
 
-/** The counts that are not zero, worst first: “2 dirty · 1 notice”, or “all clean”. */
+/** The counts that are not zero, worst first: “2 problems · 1 warning”, or “none flagged”. */
 export function HealthCounts({ counts }: { counts: LevelCounts }) {
   const parts = (["dirty", "notice"] as const).filter((level) => counts[level]);
-  if (!parts.length) return <span className="health-counts muted">{counts.clean ? "all clean" : "no samples"}</span>;
+  if (!parts.length) return <span className="health-counts muted">{counts.clean ? "none flagged" : "no samples"}</span>;
   return (
     <span className="health-counts">
       {parts.map((level, i) => (
         <span key={level} className={`health-count-${level}`}>
           {i ? " · " : ""}
-          {counts[level]} {level}
+          {levelCount(level, counts[level])}
         </span>
       ))}
     </span>

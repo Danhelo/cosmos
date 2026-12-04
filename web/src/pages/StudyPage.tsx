@@ -15,13 +15,13 @@ import { ErrorBox } from "../components/States";
 import { ToolCallLinks } from "../components/toolCallLinks";
 import { StudyWriteup } from "../components/reports/StudyWriteup";
 import { Veil } from "../components/Veil";
-import { Badge, ButtonLink, Callout, cx, EmptyState, Markdown, OverflowMenu, PageHeader, Panel, Skeleton, Tabs, tabId, useArrival, useToast, type MenuEntry, type TabItem } from "../components/ui";
+import { Badge, ButtonLink, Callout, cx, DisplayText, EmptyState, Markdown, OverflowMenu, PageHeader, Panel, Skeleton, Tabs, tabId, useArrival, useToast, type MenuEntry, type TabItem } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useReloadMe, useShare } from "../hooks";
 import { blindReviewAction, canReviewBlind } from "../lib/blind";
 import { accuracyLines } from "../lib/claims";
 import { formatDate, pretty } from "../lib/format";
 import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
-import { projectPath } from "../lib/projects";
+import { projectName, projectPath } from "../lib/projects";
 import { scrollRestoring } from "../lib/scrollMemory";
 import { usePanel, type DetailsSection } from "../lib/sidePanel";
 import { callLinks, experimentSpend, launchLabel, launchState, launchTone, ledgerRows, spendLine, STUDY_TABS, usd, variantHref, variantTone, type StudyTabKey } from "../lib/studies";
@@ -31,6 +31,7 @@ import { TranscriptTab } from "./sample/TranscriptTab";
 import { BudgetBar } from "./study/BudgetBar";
 import { ClaimsTab } from "./study/Claims";
 import { judgeAuditLine, type AuditResults } from "./study/StudyAside";
+import { Term } from "../components/Term";
 
 /** Authored headings longer than this drop a size (spec 17 §2). */
 const LONG_TITLE = 160;
@@ -76,7 +77,7 @@ function LaunchRow({ launch, index }: { launch: StudyLaunch; index: number }) {
         {launch.seq !== null ? <span className="study-launch-call mono">call {launch.seq}</span> : null}
         <span className="study-launch-spend study-num">{launch.spend !== null ? usd(launch.spend) : <span className="muted">no spend</span>}</span>
       </div>
-      {launch.reason ? <p className="study-reason">{launch.reason}</p> : <p className="study-reason-none">The auditor gave no reason before the call.</p>}
+      {launch.reason ? <p className="study-reason"><DisplayText text={launch.reason} /></p> : <p className="study-reason-none">The auditor gave no reason before the call.</p>}
       {launch.launch_reason ? <p className="study-launch-why">{launch.launch_reason}</p> : null}
       {launch.variants.length ? (
         <ul className="study-variants">
@@ -97,7 +98,7 @@ function LaunchRow({ launch, index }: { launch: StudyLaunch; index: number }) {
                   </Badge>
                   {v.epochs_done ? <Count n={v.epochs_done} word="epoch" /> : null}
                 </span>
-                {v.rationale ? <span className="study-variant-rationale">{v.rationale}</span> : null}
+                {v.rationale ? <span className="study-variant-rationale"><DisplayText text={v.rationale} /></span> : null}
                 {v.problems.map((p, j) => (
                   <span key={`p${j}`} className="study-variant-note">
                     problem: {p}
@@ -270,7 +271,7 @@ export function Brief({ study, seen, onShown }: { study: StudyDetail; seen: bool
         <>
           {study.conclusions ? (
             <Panel title="The auditor's conclusions" titleId="study-conclusions-title" meta={unchecked}>
-              <div className="study-text study-authored">{study.conclusions}</div>
+              <div className="study-text study-authored"><DisplayText text={study.conclusions} /></div>
             </Panel>
           ) : null}
           {study.review !== undefined && study.review !== null ? (
@@ -540,7 +541,7 @@ function StudyBody({ study, initialClaims, seen, blind: blindReview, onReload }:
                 <span className="mono study-crumb-name">{breakable(study.name)}</span>
                 <span className="study-marks">
                   <Badge variant="outline" size="sm" className="study-audit-badge">
-                    L2 audit
+                    <Term id="l2" />
                   </Badge>
                   {marks}
                 </span>
@@ -548,7 +549,7 @@ function StudyBody({ study, initialClaims, seen, blind: blindReview, onReload }:
             ),
           },
         ]}
-        title={question ?? breakable(study.name)}
+        title={question ? <DisplayText text={question} /> : breakable(study.name)}
         actions={
           reviewable ? (
             <ButtonLink to={reviewPath} variant="primary" onClick={reviewClick}>
@@ -619,8 +620,11 @@ export function StudyPage() {
   const reader = useReader();
   const share = useShare();
   const study = useAsync(() => Promise.all([reader.study(slug), reader.claims(slug)]), [slug, reader]);
+  const me = useMe();
   const notFound = study.error instanceof ApiError && study.error.status === 404;
-  useDocumentTitle(notFound ? "Study not found" : (study.data?.[0].name ?? `Study ${slug}`));
+  const loaded = study.data?.[0];
+  const project = share ? share.info.project.name : loaded ? projectName(me, loaded.project) : undefined;
+  useDocumentTitle(notFound ? "Study not found" : (loaded?.name ?? `Study ${slug}`), project ? [project] : []);
   const arrive = useArrival(study.data !== undefined, slug);
   if (notFound) {
     return (

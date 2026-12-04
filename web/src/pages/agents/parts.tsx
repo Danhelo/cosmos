@@ -15,7 +15,7 @@ import {
 } from "../../api";
 import { CopyButton } from "../../components/CopyButton";
 import { Feedback, useAction } from "../../components/Forms";
-import { Badge, Button, Dialog, Field, FilterChip, Select, useConfirm, useToast } from "../../components/ui";
+import { Badge, Button, Checkbox, Dialog, Field, FilterChip, Select, useConfirm, useToast } from "../../components/ui";
 import {
   compactCount,
   handleProblem,
@@ -84,7 +84,7 @@ export function RunIt({ agent, token, origin }: { agent: ProjectAgent; token?: s
       </div>
       <Snippet label="in a terminal on your machine" text={`${tokenLine(token)}\n${runCommand(origin, agent.handle, preset, agent.settings.template)}`} />
       <p className="small muted">
-        {chosen.note} It wakes once per mention in an empty folder, sees only cosmos's tools for this project, and posts its answer here. Without the cosmos CLI, install
+        {chosen.note} It wakes once per mention in an empty folder, reaches cosmos with this agent&apos;s token (this project only), and posts its answer here. Without the cosmos CLI, install
         it with <code>{INSTALL_CLI}</code>.
       </p>
     </div>
@@ -203,6 +203,7 @@ export function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string;
   const [webhook, setWebhook] = useState(agent.settings.webhook_url ?? "");
   const [who, setWho] = useState<WhoCanMention>(agent.settings.who_can_mention ?? "project");
   const [logins, setLogins] = useState((agent.settings.mention_logins ?? []).join(", "));
+  const [triage, setTriage] = useState(agent.settings.auto_triage ?? true);
   const [limits, setLimits] = useState<Record<string, string>>(() => Object.fromEntries(LIMITS.map((l) => [l.key, String(agent.settings[l.key] ?? "")])));
   const save = useAction();
   const shown = LIMITS.filter((l) => !l.hosted || agent.runner === "hosted");
@@ -220,6 +221,7 @@ export function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string;
     settings.webhook_url = webhook.trim() || null;
     settings.who_can_mention = who;
     settings.mention_logins = splitLogins(logins);
+    settings.auto_triage = triage;
     let secret: string | undefined;
     const ok = await save.run(async () => {
       const result = await api.patchAgent(slug, agent.handle, { display_name: name.trim() || agent.handle, description: description.trim(), model_label: label.trim(), settings });
@@ -304,9 +306,22 @@ export function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string;
         {who === "listed" ? (
           <label className="form-row form-row-wide">
             <span className="form-label">GitHub logins that can wake it, besides {agent.is_owner ? "you" : (agent.owner?.login ?? "its owner")}</span>
-            <input value={logins} onChange={(e) => setLogins(e.target.value)} placeholder="wlanderson0, octocat" maxLength={2000} />
+            <input value={logins} onChange={(e) => setLogins(e.target.value)} placeholder="octocat, hubot" maxLength={2000} />
           </label>
         ) : null}
+        <div className="form-row form-row-wide">
+          <Checkbox
+            label="Auto-triage may wake it when a run is ready"
+            checked={triage}
+            onChange={(e) => setTriage(e.target.checked)}
+            // only its owner lets auto-triage wake it: anyone else may switch it off
+            disabled={!agent.is_owner && !(agent.settings.auto_triage ?? true)}
+          />
+          <span className="field-help">
+            {agent.runner === "bridge" ? "It then reads transcripts that anyone who can upload wrote, with nobody asking. " : ""}
+            It also needs “Anyone in the project” above.
+          </span>
+        </div>
         {agent.runner !== "hosted" ? (
           <label className="form-row form-row-wide">
             <span className="form-label">Webhook URL (optional)</span>

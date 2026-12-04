@@ -4,7 +4,7 @@ The shared motion and detail system of the "night sky" redesign: the motion toke
 and where each is used, reduced motion, the sky, loading and empty states, focus, selection, scrollbars,
 numbers and authored type, the theme switch, the browser check that proves the app is still, and the polish
 bar reviewers hold. Written 2026-11-12 against the brief (`redesign/DESIGN-BRIEF.md`, "Motion and detail"),
-the eight boards, and the cosmos working tree on branch `claude/project-thread-c42a5f` (main@c574579 plus the
+the eight boards, and the cosmos working tree at `main@c574579` (plus the
 uncommitted phase 1: new tokens, self-hosted fonts, the starfield, dark first, `scripts/browser_checks/
 theme.cjs`), and agreed with specs 14 to 18 under `redesign/RULINGS.md`. Where this spec and a board differ, the
 brief wins, then this spec; a ruling wins over both. RULINGS gives this spec the motion and type tokens, the
@@ -903,8 +903,9 @@ to `document.startViewTransition`, and `layout-shift` entries with their time.
    `layout-shift` values without recent input, from settle to rest, is under 0.02 (a gate). The shift between
    the second navigation and settle (placeholder to content) is printed per page and gated too: at most 0.02,
    kept by each page's placeholder taking the space of what replaces it (its skeleton's rows, a held header
-   line, a reserved height; §10.2). A page that cannot keep it without changing how it looks loaded is listed
-   in `motion.cjs`'s `SHIFT_ALLOWED` with its configuration, its number and why, and may not shift more.
+   line, a reserved height; §10.2), by parts that wait for the answer that decides their place, and by the
+   text faces being preloaded, so a face does not swap in under text already drawn. No page is allowed over
+   it.
 3. **Movements** (`no-preference`, `dark-1280` and `light-390`). Proof that the tokens are wired: on the run
    page and on Home, an element with `.arrive` ran `rise-in` for 200 ms after the data landed, once, and an
    ArrowRight to the next tab started no new `rise-in`; opening a menu ran `rise-in` 140 ms on

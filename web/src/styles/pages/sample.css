@@ -97,6 +97,11 @@
   color: var(--fg-muted);
   font-weight: 400;
 }
+@media (max-width: 720px) {
+  .sample-title-id {
+    display: none;
+  }
+}
 /* the factor values (an L2 variant's model and opening), inline after the title */
 .sample-factors {
   display: inline-flex;
@@ -202,10 +207,30 @@
   margin: 0 0 var(--s-12);
 }
 @media (max-width: 720px) {
-  /* the crumbs wrap above the actions; the shell's rule that hides a phone page's crumbs does not apply here:
-     they hold the run and the sample's place in it */
+  /* the crumbs sit above the actions; the shell's rule that hides a phone page's crumbs does not apply here:
+     they hold the run and the sample's place in it, a line each: the run's name keeps to its line (an ellipsis;
+     its title has it whole), so the crumbs' height does not wait on the name's length */
   .shell-body .sample-head .crumbs {
-    display: block;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    white-space: nowrap;
+  }
+  .sample-head .crumbs > * {
+    max-width: 100%;
+  }
+  .sample-head .crumbs > :first-child {
+    display: flex;
+    align-items: baseline;
+    min-width: 0;
+  }
+  .sample-head .crumb-run {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sample-head .crumb-sep {
+    display: none;
   }
   .sample-head .page-header-main {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -213,8 +238,9 @@
   .sample-head .crumbs {
     grid-column: 1 / -1;
   }
-  /* two lines of crumbs, the run's PR badge setting their height */
-  .sample-head-run-pending .crumbs {
+  /* until the run and its order land the crumbs hold the run's slug alone: they keep the two lines the run's
+     name and the sample's place take (the run's PR badge setting the first one's height) */
+  .sample-head-two-crumbs .crumbs {
     min-height: calc(2 * var(--lh-12) + var(--s-4));
   }
   .sample-head .page-header-title > .head-actions {
@@ -465,8 +491,10 @@ a.outcome-count:hover {
   display: none;
   margin-left: var(--s-16);
 }
-/* a finger's target for the line's links */
+/* a finger's target for the line's links; every item of the line is as tall, so a link that lands with a late
+   answer (the answer, the fold's "+n more") does not make its row taller */
 @media (hover: none) {
+  .outcome-item,
   .outcome-flag,
   .outcome-more,
   a.outcome-count,

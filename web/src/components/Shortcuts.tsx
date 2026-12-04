@@ -43,11 +43,6 @@ export function useShortcuts(handlers: ShortcutHandlers, enabled = true): void {
   }, [registry, enabled]);
 }
 
-/** Opens the `?` overlay (for a visible "keyboard shortcuts" hint). */
-export function useShortcutHelp(): () => void {
-  return useContext(ShortcutContext)?.openHelp ?? (() => undefined);
-}
-
 /** `g s` and `g i` within a run: the project's search and interventions, filtered to the run. */
 export function runShortcuts(navigate: (to: string) => void, project: string | undefined, run: string | undefined): ShortcutHandlers {
   if (!project || !run) return {};

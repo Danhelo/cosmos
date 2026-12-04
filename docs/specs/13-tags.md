@@ -1,6 +1,6 @@
 # 13 Tags, and annotations from L2
 
-Status: approved 2026-11-07 · Depends on: [08](08-researcher-ux.md) (the tag vocabulary of highlights),
+Status: built (in 2.0.0; contract in [SPEC.md](../SPEC.md)) · Depends on: [08](08-researcher-ux.md) (the tag vocabulary of highlights),
 [05](05-agents.md) (agents as authors), [04](04-mcp-server.md) (MCP tools) · Migration: `0021_tags`
 
 ## Goal
@@ -48,7 +48,7 @@ them.
 - A target is resolved inside the run by variant and epoch (or scenario, condition and epoch), then branch and
   seq. One that cannot be resolved is reported back with its reason, and the rest are kept.
 - `id` is the record's own id. A repeat import of the same `(run, id)` updates nothing and creates nothing.
-- The author (decided by Daniel, 2026-11-07): `l2` maps to the agent the importing token belongs to (an agent
+- The author (decided 2026-11-07): `l2` maps to the agent the importing token belongs to (an agent
   token, spec 05). A GitHub login maps to a member only when it is the importer's own login. Any other login
   (a member or not) is kept as the importer's comment or tag, with the original author named in the text.
   Nobody can post in another member's name through an import.
@@ -109,7 +109,7 @@ Migration `0021_tags`. No new variables.
 ## Open questions
 
 1. **L2's side.** `annotations.jsonl`, L2's `annotate` and `tag` tools, and posting them from
-   `experiments.l2.share` are Sarah's (L2 spec §6.2, not built yet). The record shape above is cosmos's
+   `experiments.l2.share` are L2's (L2 spec §6.2, not built yet). The record shape above is cosmos's
    proposal; agree it with her before either side builds.
 2. **Tags on highlights and tags on messages.** A highlight's tags stay on the highlight. Should tagging a
    message also offer "save as highlight"? Default: no; they are separate.

@@ -17,12 +17,12 @@ describe("mock passkeys", () => {
     const listed = await mockRequest<{ items: Passkey[] }>("GET", "/api/passkeys");
     expect(listed.items.map((k) => k.id)).toContain(made.id);
     const known = new Map(Object.values(VECTORS.keys).map((k) => [k.public_key, k.fingerprint]));
-    const members = await mockRequest<{ items: MemberPasskey[] }>("GET", "/api/users/danhelo/passkeys?project=ma-auto-evals");
+    const members = await mockRequest<{ items: MemberPasskey[] }>("GET", "/api/users/ada-park/passkeys?project=evals-lab");
     expect(members.items.length).toBeGreaterThan(0);
     for (const key of members.items) expect(known.get(key.public_key)).toBe(key.fingerprint);
     await mockRequest("DELETE", `/api/passkeys/${made.id}`);
     expect((await mockRequest<{ items: Passkey[] }>("GET", "/api/passkeys")).items.map((k) => k.id)).not.toContain(made.id);
-    await expect(mockRequest("GET", "/api/users/mira-k/passkeys?project=ma-auto-evals")).rejects.toMatchObject({ status: 404 });
+    await expect(mockRequest("GET", "/api/users/mira-k/passkeys?project=evals-lab")).rejects.toMatchObject({ status: 404 });
     await expect(mockRequest("POST", "/api/passkeys/trusted", { fingerprints: [], machine: "m" })).rejects.toMatchObject({ status: 401 });
   });
 });

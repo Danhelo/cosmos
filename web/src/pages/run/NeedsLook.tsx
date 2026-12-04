@@ -7,7 +7,7 @@ import { ScopedLink } from "../../components/ScopedLink";
 import { LevelStar } from "../../components/Stars";
 import { EmptyState, usePhone } from "../../components/ui";
 import { plural } from "../../lib/format";
-import { flagInfo, orderFlags, queueHref, severityLevel } from "../../lib/health";
+import { flagInfo, LEVEL_LABEL, orderFlags, queueHref, severityLevel } from "../../lib/health";
 import { openPanel, type PanelTab } from "../../lib/sidePanel";
 import { sampleLabel } from "../../lib/stars";
 
@@ -16,7 +16,7 @@ const PHONE_ROWS = 3;
 
 /** A flagged sample's link title: "scenario / condition: sample id epoch n (level)". */
 export function lookSampleTitle(s: Pick<SampleSummary, "scenario" | "condition" | "sample_id" | "epoch" | "health">): string {
-  return `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch} (${s.health?.level ?? "clean"})`;
+  return `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch} (${LEVEL_LABEL[s.health?.level ?? "clean"]})`;
 }
 
 /** A flag's samples: two links (one on phones), `+n` that lists the rest in place, then `Step through ›`. */
@@ -70,7 +70,7 @@ export function NeedsLook({ run, rulesHref, onWarnings = (tab: PanelTab, id: str
               <span className="look-label" title="Its stream stopped and its files were never uploaded: it keeps what arrived while it was live.">
                 partial
               </span>
-              <span className="look-severity">notice</span>
+              <span className="look-severity">{LEVEL_LABEL.notice}</span>
               <span className="look-count">files never came</span>
             </p>
           </div>,
@@ -86,7 +86,7 @@ export function NeedsLook({ run, rulesHref, onWarnings = (tab: PanelTab, id: str
             <span className="look-label" title={info.hint}>
               {info.label}
             </span>
-            <span className="look-severity">{level}</span>
+            <span className="look-severity">{LEVEL_LABEL[level]}</span>
             <span className="look-count mono">{plural(count, "sample")}</span>
           </p>
           <LookSamples samples={flagged(name)} generic={generic} />
@@ -101,7 +101,7 @@ export function NeedsLook({ run, rulesHref, onWarnings = (tab: PanelTab, id: str
               <span className="look-label" title={flagInfo("parse_warning").hint}>
                 parse warnings
               </span>
-              <span className="look-severity">{severityLevel(warning)}</span>
+              <span className="look-severity">{LEVEL_LABEL[severityLevel(warning)]}</span>
               <span className="look-count mono">{plural(health.warnings, "warning")}</span>
             </p>
             <p className="look-samples">

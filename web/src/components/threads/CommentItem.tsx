@@ -38,6 +38,8 @@ export function Fold({ lines, children }: { lines: 24 | 40; children: ReactNode 
   const [long, setLong] = useState(false);
   const [all, setAll] = useState(false);
   const folded = useRef(false);
+  // measured after every render (the text or the width may have changed); setLong bails out on the same value
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- no deps on purpose, see above
   useLayoutEffect(() => {
     const el = box.current;
     if (!el || all) return;

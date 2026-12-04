@@ -428,18 +428,19 @@ def test_events_call_the_provisional_parse_seam(
     assert sorted(seen) == ["s1", "s2"]
 
 
+# mtime=0: the bodies are the tests' ids, which must be the same in every pytest-xdist worker
 @pytest.mark.parametrize(
     ("body", "status"),
     [
         (b"not gzip", 400),
-        (gzip.compress(b"{not json"), 400),
-        (gzip.compress(b'{"sample": ["a.eval", "s", 1], "seq": 0, "event": {}}'), 400),
-        (gzip.compress(b'{"sample": ["a.eval", "s"], "seq": 1, "event": {}}'), 400),
-        (gzip.compress(b'{"sample": ["a.eval", "s", 1], "seq": 1, "event": "x"}'), 400),
-        (gzip.compress(b'{"sample": ["../a.eval", "s", 1], "seq": 1, "event": {}}'), 400),
-        (gzip.compress(b'{"sample": ["a.eval", "s", 1], "seq": 1, "event": {}, "more": 1}'), 400),
-        (gzip.compress(b"{}")[:-4], 400),
-        (gzip.compress(b"") + b"trailing", 400),
+        (gzip.compress(b"{not json", mtime=0), 400),
+        (gzip.compress(b'{"sample": ["a.eval", "s", 1], "seq": 0, "event": {}}', mtime=0), 400),
+        (gzip.compress(b'{"sample": ["a.eval", "s"], "seq": 1, "event": {}}', mtime=0), 400),
+        (gzip.compress(b'{"sample": ["a.eval", "s", 1], "seq": 1, "event": "x"}', mtime=0), 400),
+        (gzip.compress(b'{"sample": ["../a.eval", "s", 1], "seq": 1, "event": {}}', mtime=0), 400),
+        (gzip.compress(b'{"sample": ["a.eval", "s", 1], "seq": 1, "event": {}, "more": 1}', mtime=0), 400),
+        (gzip.compress(b"{}", mtime=0)[:-4], 400),
+        (gzip.compress(b"", mtime=0) + b"trailing", 400),
     ],
 )
 def test_events_refuse_malformed_batches(
@@ -468,6 +469,20 @@ def test_events_read_every_gzip_member(uploader_client: TestClient, client: Test
         f"/api/live-runs/{run['run_slug']}/events", content=half + half, headers=bearer(run["run_key"])
     )
     assert response.status_code == 413 and "expands" in response.json()["detail"]
+
+
+def test_events_take_more_than_the_default_body_limit(uploader_client: TestClient, client: TestClient):
+    """A batch of events may be 4 MB (spec 21 §3.2), past COSMOS_MAX_REQUEST_MB's 2: the body limit leaves the
+    route to bound its own body (`cosmos.api.body_limit.UNBOUNDED_ROUTES`)."""
+    run = opened(uploader_client)
+    lines = [event(seq, text=os.urandom(30_000).hex()) for seq in range(1, 101)]
+    body = gz(lines)
+    assert 3 * 1024 * 1024 < len(body) < 4 * 1024 * 1024
+    response = client.post(
+        f"/api/live-runs/{run['run_slug']}/events", content=body, headers=bearer(run["run_key"])
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["accepted"] == 100
 
 
 def test_events_body_cap(uploader_client: TestClient, client: TestClient):
@@ -1198,8 +1213,8 @@ def test_an_abandoned_adoption_is_removed_as_any_abandoned_upload(
 
 
 def test_live_runs_migration_round_trip(engine: Engine, pg_url: str):
-    """0034 adds `running`, the live columns and tables; its downgrade fails running runs and takes them away."""
-    name = "cosmos_migration_0034"
+    """0036 adds `running`, the live columns and tables; its downgrade fails running runs and takes them away."""
+    name = "cosmos_migration_0036"
     admin = engine.execution_options(isolation_level="AUTOCOMMIT")
     try:
         with admin.connect() as conn:
@@ -1230,7 +1245,7 @@ def test_live_runs_migration_round_trip(engine: Engine, pg_url: str):
                 ),
                 {"p": project},
             )
-        migrations.downgrade(url, "0033")
+        migrations.downgrade(url, "0035")
         assert state() == (set(), ["uploading", "queued", "parsing", "ready", "failed"])
         with scratch.connect() as conn:
             status, error = conn.execute(text("SELECT status, error FROM runs WHERE slug = 'liverun1'")).one()

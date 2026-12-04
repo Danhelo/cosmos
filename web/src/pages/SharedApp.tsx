@@ -1,18 +1,17 @@
 import { useMemo, type ReactElement } from "react";
-import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError, type SharedInfo } from "../api";
-import { Brand, ThemeToggle } from "../components/Layout";
+import { ThemeToggle } from "../components/AccountMenu";
+import { PageOutlet } from "../components/ErrorBoundary";
 import { ReadingKeys, useReadingMode } from "../components/ReadingMode";
+import { Brand } from "../components/Sidebar";
 import { ShortcutsProvider } from "../components/Shortcuts";
 import { Loading } from "../components/States";
 import { Button, ButtonLink, buttonClass, Callout, EmptyState, ToastProvider } from "../components/ui";
 import { ShareContext, useAsync, useDocumentTitle, useShare, type Share } from "../hooks";
 import { formatDate } from "../lib/format";
 import { inShareScope, landingPath, sharedWhat } from "../lib/share";
-import { ReportPage } from "./ReportPage";
-import { RunPage } from "./RunPage";
-import { SamplePage } from "./SamplePage";
-import { StudyPage } from "./StudyPage";
+import { ReportPage, RunPage, SamplePage, StudyPage } from "./lazy";
 
 const GONE = "This link is no longer available";
 
@@ -52,7 +51,7 @@ function SharedLayout() {
         {/* reading keys only: j / k, Shift+J / K, Esc, n / p, [ / ], 1-5, c (threads with comments), y, f and ? */}
         <ShortcutsProvider shared>
           <ReadingKeys />
-          <Outlet />
+          <PageOutlet />
         </ShortcutsProvider>
       </main>
     </div>

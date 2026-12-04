@@ -135,24 +135,28 @@ describe("paletteGroups", () => {
   it("leaves out an empty group and the Ask row where there is none", () => {
     expect(shape(paletteGroups(input("", { ask: null, recent: [], pageActions: [], appActions: [] }))).map(([label]) => label)).toEqual(["Go to", "Do"]);
   });
-  it("puts everything that matches typed text in one Go to group, by score, after the Ask row", () => {
+  it("puts everything that matches typed text in one Go to group, by score, above the Ask row", () => {
     const groups = paletteGroups(input("s"));
     expect(shape(groups)).toEqual([
-      ["Ask", ["ask"]],
       ["Go to", ["place:studies", "settings", "theme-light", "feedback", "sign-out", "theme-system", "panel", "place:runs", "copy-link"]],
+      ["Ask", ["ask"]],
     ]);
-    expect(paletteGroups(input("comp"))[1]!.rows.map((r) => r.id)).toEqual(["page:compare"]);
+    expect(paletteGroups(input("comp"))[0]!.rows.map((r) => r.id)).toEqual(["page:compare"]);
     expect(groups.find((g) => g.label === "Do")).toBeUndefined();
-    expect(paletteGroups(input("sign"))[1]!.rows[0]).toMatchObject({ id: "sign-out", kind: "action" });
+    expect(paletteGroups(input("sign"))[0]!.rows[0]).toMatchObject({ id: "sign-out", kind: "action" });
     expect(groups.find((g) => g.label === "Recent")).toBeUndefined();
+  });
+  it("puts the Ask row first for text that reads as a question", () => {
+    expect(shape(paletteGroups(input("why did it fail?"))).map(([label]) => label)).toEqual(["Ask", "Go to"]);
   });
   it("matches a project by its slug and keeps equal scores in their order", () => {
     expect(paletteGroups(input("far-a", { ask: null }))[0]!.rows.map((r) => r.id)).toEqual(["project:far-away"]);
     expect(paletteGroups(input("se", { ask: null }))[0]!.rows.map((r) => r.id)).toEqual(["settings", "feedback"]);
   });
   it("quotes the question in the Ask row and takes @handle for it", () => {
-    expect(paletteGroups(input("why does it hold"))[0]!.rows[0]!.label).toBe("Ask Vera: “why does it hold”");
-    const row = paletteGroups(input("@zed why does it hold"))[0]!.rows[0]!;
+    const askOf = (text: string) => paletteGroups(input(text)).find((g) => g.id === "ask")!.rows[0]!;
+    expect(askOf("why does it hold").label).toBe("Ask Vera: “why does it hold”");
+    const row = askOf("@zed why does it hold");
     expect(row.label).toBe("Ask Zed: “why does it hold”");
     expect(row.ask).toEqual({ agent: AGENTS[2], text: "why does it hold" });
   });
@@ -161,7 +165,7 @@ describe("paletteGroups", () => {
     expect(paletteGroups(input("re", { ask: null, server }))[0]!.rows.map((r) => r.id).slice(-1)).toEqual(["run:r1"]);
     expect(paletteGroups(input("r", { ask: null, server }))[0]!.rows.map((r) => r.id)).not.toContain("run:r1");
   });
-  it("shows a still Nothing found under the Ask row when nothing matches", () => {
+  it("shows a still Nothing found under the Ask row when nothing matches (the Ask row leads then)", () => {
     const groups = paletteGroups(input("qqq"));
     expect(shape(groups)).toEqual([
       ["Ask", ["ask"]],
@@ -201,7 +205,7 @@ describe("selection", () => {
     const after = paletteGroups(input("ru", { server: [{ id: "run:r1", label: "Run one", kind: "run" }] }));
     expect(keepSelection(after, "run:r1", "ru")).toBe("run:r1");
     expect(keepSelection(after, "place:runs", "ru")).toBe("place:runs");
-    expect(keepSelection(before, "run:r1", "ru")).toBe("ask");
+    expect(keepSelection(before, "run:r1", "ru")).toBe("place:runs");
   });
   it("moves with wrapping, Home and End, past still and disabled rows", () => {
     const groups = paletteGroups(input("", { ask: null, recent: [], pageActions: [{ id: "off", label: "Off", disabled: true }], appActions: [] }));

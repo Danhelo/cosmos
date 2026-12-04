@@ -4,8 +4,10 @@ name: Action test
 # with an upload-scope token, check the run gets parsed, and check the action skips without credentials.
 # OIDC needs a real audience on a reachable server; its checks are the unit tests of the GitHub App.
 
+# push runs only on main: a pull request's own run tests its branch (see ci.yml).
 on:
   push:
+    branches: [main]
     paths:
       - "action/**"
       - "src/cosmos/cli.py"
@@ -86,7 +88,7 @@ jobs:
 
       - name: Upload with the action
         id: upload
-        uses: ./action
+        uses: ./action # zizmor: ignore[self-repository] -- the action at the commit under test
         with:
           run-dir: tests/fixtures/rollback
           url: ${{ env.SERVER }}
@@ -112,7 +114,7 @@ jobs:
 
       - name: Without a token or OIDC the action skips
         id: skipped
-        uses: ./action
+        uses: ./action # zizmor: ignore[self-repository] -- the action at the commit under test
         with:
           run-dir: tests/fixtures/rollback
           url: ${{ env.SERVER }}

@@ -14,8 +14,8 @@ export function activityOf(agent: Pick<ProjectAgent, "activity" | "status" | "ru
   return agent.status === "online" ? "ready" : "away";
 }
 
-/** Who runs it, from the viewer's side: "On danhelo's machine", "Hosted here with your Anthropic key",
- * "External · run by wlanderson0". */
+/** Who runs it, from the viewer's side: "On ada-park's machine", "Hosted here with your Anthropic key",
+ * "External · run by ben-okafor". */
 export function runnerWords(agent: Pick<ProjectAgent, "runner" | "owner" | "is_owner" | "key">): string {
   const owner = agent.owner?.login ?? "a former member";
   const whose = agent.is_owner ? "your" : `${owner}'s`;
@@ -28,7 +28,7 @@ export function runnerWords(agent: Pick<ProjectAgent, "runner" | "owner" | "is_o
 }
 
 /** Who its mentions wake, from the viewer's side, or null when anyone in the project does: "answers only you",
- * "answers only danhelo", "answers you and the people listed", "answers only people danhelo chose". */
+ * "answers only ada-park", "answers you and the people listed", "answers only people ada-park chose". */
 export function audienceWords(agent: Pick<ProjectAgent, "owner" | "is_owner" | "settings" | "can_mention">): string | null {
   const who = agent.settings.who_can_mention ?? "project";
   if (who === "project") return null;
@@ -60,7 +60,7 @@ export function statusWords(agent: Pick<ProjectAgent, "last_seen_at">, activity:
   }
 }
 
-/** "Switched off · by danhelo · 2d ago". */
+/** "Switched off · by ada-park · 2d ago". */
 export function switchedOffLine(agent: Pick<ProjectAgent, "disabled_at" | "disabled_by">, now?: Date): string {
   return ["Switched off", agent.disabled_by ? `by ${agent.disabled_by.login}` : null, agent.disabled_at ? timeAgo(agent.disabled_at, now) : null].filter(Boolean).join(" · ");
 }

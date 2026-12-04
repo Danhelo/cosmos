@@ -95,6 +95,23 @@ def test_base_package_is_the_cli_and_the_server_is_an_extra() -> None:
     assert "cosmos-evals[server]" in _pyproject()["dependency-groups"]["dev"]
 
 
+def test_the_licences_ship_with_the_package_the_app_and_the_image() -> None:
+    pyproject = _pyproject()
+    assert pyproject["project"]["license-files"] == ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+    assert "/THIRD_PARTY_NOTICES.md" in pyproject["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
+    # Each self-hosted font family has its licence in web/public/, which the build copies into the app (and so
+    # into the wheel and the image), and the notices name it.
+    families = {"geist-sans": "Geist", "ibm-plex-mono": "IBMPlexMono", "instrument-serif": "InstrumentSerif"}
+    notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_text()
+    for font in (ROOT / "web/src/assets/fonts").glob("*.woff2"):
+        family = next((name for prefix, name in families.items() if font.name.startswith(prefix)), None)
+        assert family, f"{font.name}: a font with no licence in web/public/licenses"
+        assert (ROOT / f"web/public/licenses/OFL-{family}.txt").is_file()
+        assert f"licenses/OFL-{family}.txt" in notices
+    dockerfile = (ROOT / "deploy/Dockerfile").read_text()
+    assert "COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/cosmos/" in dockerfile
+
+
 def test_version_is_pep440_and_min_cli_is_a_release() -> None:
     assert re.fullmatch(r"\d+\.\d+\.\d+((a|b|rc)\d+)?(\.dev\d+)?", __version__)
     assert re.fullmatch(r"\d+\.\d+\.\d+", MIN_CLI_VERSION)
@@ -324,7 +341,13 @@ def test_the_spec_lists_every_server_command_and_router() -> None:
     routers = re.search(r"routers: (.*?)\n    deps\.py", spec, re.DOTALL)
     assert routers is not None
     api = Path(cli.__file__).parent / "api"
-    expected = {p.name for p in api.glob("*.py")} - {"__init__.py", "app.py", "deps.py", "shapes.py"}
+    expected = {p.name for p in api.glob("*.py")} - {
+        "__init__.py",
+        "app.py",
+        "body_limit.py",
+        "deps.py",
+        "shapes.py",
+    }
     assert set(re.findall(r"[a-z_]+\.py", routers[1])) == expected
 
 
@@ -365,7 +388,7 @@ def test_old_cli_warns_once_when_the_server_wants_a_newer_one(
         result = runner.invoke(cli.app, ["login", "--url", SERVER, "--token", TOKEN])
     assert result.exit_code == 0, result.output
     assert result.stderr.count("older than the server supports (2.0.0 or newer)") == 1
-    assert "uv tool upgrade cosmos-evals" in result.stderr
+    assert cli.upgrade_hint() in result.stderr
 
 
 def test_current_cli_does_not_warn(runner: CliRunner) -> None:
@@ -519,7 +542,7 @@ def test_doctor_old_cli_and_old_server(runner: CliRunner, monkeypatch: pytest.Mo
     result, _ = _doctor(runner, "--url", SERVER, "--token", TOKEN, health=_health("2.3.0", "2.1.0"))
     assert result.exit_code == 0, result.output
     assert _lines(result)["server"] == (
-        f"warn {SERVER} runs cosmos 2.3.0, which wants CLI 2.1.0 or newer: {cli.UPGRADE_HINT}"
+        f"warn {SERVER} runs cosmos 2.3.0, which wants CLI 2.1.0 or newer: {cli.upgrade_hint()}"
     )
 
     monkeypatch.setattr(cli, "__version__", __version__)
@@ -531,6 +554,59 @@ def test_doctor_old_cli_and_old_server(runner: CliRunner, monkeypatch: pytest.Mo
     lines = _lines(result)
     assert lines["server"].startswith("warn") and "too old to tell its version" in lines["server"]
     assert lines["token"] == "warn the server is too old to say whose token this is"
+
+
+class _Installed:
+    """A stand-in for the cosmos-evals distribution, with the direct_url.json an installer wrote (or none)."""
+
+    def __init__(self, direct_url: str | None) -> None:
+        self.direct_url = direct_url
+
+    def read_text(self, name: str) -> str | None:
+        return self.direct_url if name == "direct_url.json" else None
+
+
+@pytest.mark.parametrize(
+    ("direct_url", "hint"),
+    [
+        (None, cli.UPGRADE_HINT),
+        ("not json", cli.UPGRADE_HINT),
+        (
+            json.dumps(
+                {"url": "https://files.example/cosmos_evals-2.0.0-py3-none-any.whl", "archive_info": {}}
+            ),
+            cli.UPGRADE_HINT,
+        ),
+        (
+            json.dumps(
+                {
+                    "url": "https://github.com/Danhelo/cosmos",
+                    "vcs_info": {"vcs": "git", "requested_revision": "v2.0.0", "commit_id": "0" * 40},
+                }
+            ),
+            'uv tool install --force "cosmos-evals @ git+https://github.com/Danhelo/cosmos", or pip install -U '
+            + '"cosmos-evals @ git+https://github.com/Danhelo/cosmos"',
+        ),
+        (
+            json.dumps({"url": "file:///home/me/cosmos", "dir_info": {"editable": True}}),
+            "update the checkout it runs from (file:///home/me/cosmos)",
+        ),
+    ],
+    ids=["pypi-no-record", "unreadable", "wheel-url", "git", "checkout"],
+)
+def test_upgrade_hint_fits_how_the_cli_was_installed(
+    monkeypatch: pytest.MonkeyPatch, direct_url: str | None, hint: str
+) -> None:
+    monkeypatch.setattr(cli.importlib.metadata, "distribution", lambda name: _Installed(direct_url))
+    assert cli.upgrade_hint() == hint
+
+
+def test_upgrade_hint_without_the_distribution(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(name: str) -> None:
+        raise cli.importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(cli.importlib.metadata, "distribution", missing)
+    assert cli.upgrade_hint() == cli.UPGRADE_HINT
 
 
 def test_doctor_without_url_or_token(runner: CliRunner) -> None:
@@ -618,6 +694,88 @@ def test_action_test_workflow_uses_the_local_action_with_a_token() -> None:
     assert workflow["permissions"] == {"contents": "read"}
 
 
+def _workflows() -> dict[str, dict]:
+    return {
+        path.name: _yaml(f".github/workflows/{path.name}")
+        for path in (ROOT / ".github/workflows").glob("*.yml")
+    }
+
+
+def test_every_workflow_pins_its_actions_and_keeps_expressions_out_of_shell() -> None:
+    """Third-party actions by full commit SHA; inputs reach shell through env only; each job least-privilege."""
+    for name, workflow in _workflows().items():
+        if set(workflow[True]) != {
+            "workflow_call"
+        }:  # only a reusable workflow's caller grants its permissions
+            assert workflow["permissions"] == {"contents": "read"}, name
+        for job_name, job in workflow["jobs"].items():
+            for step in job.get("steps", []):
+                assert "${{" not in step.get("run", ""), f"{name}: {job_name}: {step.get('name')}"
+                uses = step.get("uses", "")
+                if uses and not uses.startswith("./"):
+                    assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", uses), f"{name}: {uses}"
+            if "uses" not in job:  # a called workflow's jobs set their own
+                assert "timeout-minutes" in job, f"{name}: {job_name}"
+
+
+def test_ci_runs_once_per_commit_and_tests_every_python() -> None:
+    ci = _yaml(".github/workflows/ci.yml")
+    assert ci[True]["push"] == {"branches": ["main"]}
+    assert "pull_request" in ci[True]
+    # a newer push cancels a pull request's older run; main's runs always finish
+    assert ci["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    jobs = ci["jobs"]
+    lint = _runs(jobs["lint"])
+    assert "ruff check src tests scripts" in lint and "ruff format --check ." in lint
+    python = jobs["python"]
+    supported = [
+        c.rsplit(" :: ", 1)[1] for c in _pyproject()["project"]["classifiers"] if "Python :: 3." in c
+    ]
+    assert python["strategy"]["matrix"]["python"] == supported == ["3.11", "3.12", "3.13"]
+    assert python["timeout-minutes"] >= 25
+    assert "pytest -q --tb=short --durations=10 -n auto" in _runs(python)
+    assert "COSMOS_TEST_DATABASE_URL" in python["env"]
+    assert "npm run lint" in _runs(jobs["web"])
+    assert "scripts/e2e_checks.sh" in _runs(jobs["e2e"])
+    assert jobs["browser"]["strategy"]["matrix"]["check"] == [
+        "kit",
+        "contrast",
+        "reading",
+        "routes",
+        "motion",
+        "print",
+    ]
+    assert 'scripts/browser_checks/$CHECK.cjs" --dist web/dist-mock' in _runs(jobs["browser"])
+    assert re.fullmatch(r"\d+\.\d+\.\d+", jobs["browser"]["env"]["PLAYWRIGHT_VERSION"])
+
+
+def test_pytest_is_strict_and_times_out() -> None:
+    options = _pyproject()["tool"]["pytest"]["ini_options"]
+    assert {"--strict-markers", "--strict-config"} <= set(options["addopts"])
+    assert options["timeout"] > 0
+    assert "error::DeprecationWarning:cosmos" in options["filterwarnings"]
+    dev = _pyproject()["dependency-groups"]["dev"]
+    assert any(d.startswith("pytest-timeout") for d in dev) and any(d.startswith("pytest-xdist") for d in dev)
+
+
+def test_compat_opens_an_issue_when_the_weekly_run_fails() -> None:
+    compat = _yaml(".github/workflows/compat.yml")
+    assert compat[True]["schedule"]
+    report = compat["jobs"]["report"]
+    assert report["needs"] == ["latest"] and report["permissions"] == {"issues": "write"}
+    assert "failure()" in report["if"] and "schedule" in report["if"]
+    runs = _runs(compat["jobs"]["latest"])
+    for fixture in ("swarm", "swarm-0.3", "swarm-0.4"):
+        assert f"--swarm tests/fixtures/{fixture} " in runs + " "
+
+
+def test_the_server_extra_takes_a_range_of_inspect_releases() -> None:
+    server = _pyproject()["project"]["optional-dependencies"]["server"]
+    [inspect] = [d for d in server if d.startswith("inspect-ai")]
+    assert "==" not in inspect and ">=" in inspect and "<" in inspect
+    assert inspect.split(">=")[1].split(",")[0] in (ROOT / "docs/compatibility.md").read_text()
+
+
 def _runs(job: dict) -> str:
     return "\n".join(step.get("run", "") for step in job["steps"])
 
@@ -629,22 +787,53 @@ def test_release_publishes_with_trusted_publishing_and_moves_the_major_tag() -> 
     jobs = workflow["jobs"]
     assert jobs["pypi"]["permissions"] == {"id-token": "write"}
     assert jobs["pypi"]["environment"]["name"] == "pypi"
-    assert "uv publish --trusted-publishing always" in _runs(jobs["pypi"])
+    # PyPA's action publishes with trusted publishing and PEP 740 attestations (its defaults).
+    publish = jobs["pypi"]["steps"][-1]
+    assert publish["uses"].split("@")[0] == "pypa/gh-action-pypi-publish"
+    assert publish["with"] == {"packages-dir": "dist/"}
     assert "secrets." not in json.dumps(jobs["pypi"])  # no stored PyPI token
-    assert jobs["major-tag"]["needs"] == ["image", "pypi"]
+    assert jobs["major-tag"]["needs"] == ["check", "image", "pypi"]
+    assert jobs["major-tag"]["if"] == "needs.check.outputs.newest == 'true'"
     assert jobs["major-tag"]["permissions"] == {"contents": "write"}
     # Everything else in the workflow stays read-only.
     assert workflow["permissions"] == {"contents": "read"}
 
 
-def test_release_publishes_nothing_when_the_tag_and_version_differ() -> None:
-    """The tag check gates the image and the package alike, so a forgotten version bump publishes neither."""
+def test_release_publishes_nothing_until_every_check_passed() -> None:
+    """The tag check and the whole of CI gate the image and the package alike: a forgotten version bump or a
+    red check publishes neither, and the package goes out only once the image did."""
     jobs = _yaml(".github/workflows/release.yml")["jobs"]
     check = _runs(jobs["check"])
     assert "__version__" in check and "CHANGELOG.md" in check and "exit 1" in check
-    assert jobs["image"]["needs"] == ["check"]
-    assert jobs["build"]["needs"] == ["check"]
-    assert jobs["pypi"]["needs"] == ["build"]
+    assert jobs["tests"]["uses"] == "./.github/workflows/ci.yml"
+    assert "workflow_call" in _yaml(".github/workflows/ci.yml")[True]
+    assert jobs["build"]["needs"] == ["check", "tests"]
+    assert jobs["image"]["needs"] == ["check", "tests", "build"]
+    assert jobs["pypi"]["needs"] == ["check", "build", "image"]
+    assert jobs["pypi"]["if"] == "needs.check.outputs.release == 'true'"
+
+
+def test_release_image_tags() -> None:
+    """X.Y.Z always; X.Y, X and latest only for the newest stable release of its major version; nothing pushed
+    by a run by hand, which only builds."""
+    image = _yaml(".github/workflows/release.yml")["jobs"]["image"]
+    steps = {
+        step.get("id") or step.get("name") or step["uses"].split("@")[0]: step for step in image["steps"]
+    }
+    tags = steps["meta"]["with"]["tags"].strip().splitlines()
+    newest = "enable=${{ needs.check.outputs.newest == 'true' }}"
+    assert tags == [
+        "type=pep440,pattern={{version}}",
+        f"type=pep440,pattern={{{{major}}}}.{{{{minor}}}},{newest}",
+        f"type=pep440,pattern={{{{major}}}},{newest}",
+        "type=sha,format=short,enable=${{ needs.check.outputs.release != 'true' }}",
+    ]
+    assert steps["meta"]["with"]["flavor"].strip() == "latest=${{ needs.check.outputs.newest == 'true' }}"
+    assert steps["Build and push"]["with"]["push"] == "${{ needs.check.outputs.release == 'true' }}"
+    assert steps["docker/login-action"]["if"] == "needs.check.outputs.release == 'true'"
+    # Only a stable tag (no pre-release part) can be the newest of its major version.
+    check = _runs(_yaml(".github/workflows/release.yml")["jobs"]["check"])
+    assert r"^v([0-9]+)\.[0-9]+\.[0-9]+$" in check and "sort -V" in check
 
 
 def test_only_the_publish_step_can_mint_the_pypi_token() -> None:
@@ -659,15 +848,23 @@ def test_only_the_publish_step_can_mint_the_pypi_token() -> None:
     publish = jobs["pypi"]["steps"]
     assert [step.get("uses", "").split("@")[0] for step in publish] == [
         "actions/download-artifact",
-        "astral-sh/setup-uv",
-        "",
+        "pypa/gh-action-pypi-publish",
     ]
-    assert _runs(jobs["pypi"]).strip() == "uv publish --trusted-publishing always dist/*"
-    assert not any(step.get("uses", "").startswith("actions/checkout") for step in publish)
+    assert not any("run" in step for step in publish)
     for job in jobs.values():
-        for step in job["steps"]:
+        for step in job.get("steps", []):
             if "uses" in step:
                 assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", step["uses"]), step["uses"]
+
+
+def test_the_upload_workflow_installs_the_newest_release_by_default() -> None:
+    install = next(
+        step
+        for step in _yaml(".github/workflows/upload.yml")["jobs"]["upload"]["steps"]
+        if step.get("name") == "Install the cosmos CLI"
+    )["run"]
+    assert "git ls-remote --tags --refs" in install and "sort -V" in install
+    assert 'COSMOS_REF="${COSMOS_REF:-main}"' in install  # before the first release
 
 
 def test_changelog_has_the_current_release() -> None:

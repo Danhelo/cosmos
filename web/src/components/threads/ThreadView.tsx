@@ -116,7 +116,7 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
   const current = useCurrentProject().slug;
   const project = summary?.project ?? current;
   const key = threadKey(target);
-  const loaded = useAsync(() => (given ? Promise.resolve({ items: given }) : api.comments({ target_type: target.target_type, target_id: target.target_id })), [key, given]);
+  const loaded = useAsync(() => (given ? Promise.resolve({ items: given }) : api.comments({ target_type: target.target_type, target_id: target.target_id })), [key, given], { keepPrevious: true });
   const items = useMemo(() => [...(loaded.data?.items ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id), [loaded.data]);
   const gone = loaded.error instanceof ApiError && loaded.error.status === 404;
   const isNew = !given && loaded.data !== undefined && items.length === 0;

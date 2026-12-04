@@ -51,6 +51,17 @@ export function plural(n: number, word: string, many = `${word}s`): string {
   return `${n} ${n === 1 ? word : many}`;
 }
 
+/** What the Admin page says under the count of queued jobs: how long the oldest has waited (a dead worker shows
+ * as a wait that grows), how many run, and the failures of the last day. */
+export function queueLine(queue: { queued: number; oldest_queued_seconds: number | null; running: number; failed_last_day: number }): string {
+  const parts = [queue.queued === 1 ? "job queued" : "jobs queued"];
+  const wait = queue.oldest_queued_seconds;
+  if (queue.queued && wait !== null) parts[0] += wait < 120 ? ` (oldest ${wait} s)` : ` (oldest ${Math.round(wait / 60)} min)`;
+  parts.push(`${queue.running} running`);
+  if (queue.failed_last_day) parts.push(`${plural(queue.failed_last_day, "failure")} in the last day`);
+  return parts.join(", ");
+}
+
 /** A projected duration in months, in the coarsest readable unit ("8 months", "12 years", "100+ years"). */
 export function formatMonths(months: number | null): string {
   if (months === null || !Number.isFinite(months)) return "–";

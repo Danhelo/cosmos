@@ -4,7 +4,7 @@ Status: proposed 2026-11-12, revised 2026-11-16 after review (a free-text parame
 sandbox, rule R18) · Depends on: [20](20-live-steering-security.md) (rules), [21](21-live-runs.md)
 (a launched run is a live run), [26](26-signed-requests.md) (a launch is signed by the runner's owner),
 [08](08-researcher-ux.md) (compare, reproduce), spec 15 of the redesign
-(threads, Inbox) · Migration: `0037_runners`
+(threads, Inbox) · Migration: `0039_runners`
 
 Not built in cosmos 2.0.0. Built so far: nothing of this spec; the sandbox and check command that the
 `l2-followup` recipe waits for (22-S) are in ma-auto-evals. Not built: the runner and launch endpoints (23-A),
@@ -185,7 +185,7 @@ parent's findings is a change in ma-auto-evals that Sarah and John would shape.
 
 ## 4. Contract
 
-### 4.1 Database (`0037_runners`)
+### 4.1 Database (`0039_runners`)
 
 - `runners(id, project_id → projects ON DELETE CASCADE, owner_id → users ON DELETE CASCADE, name text,
   prefix, token_hash, declared jsonb, last_seen_at, revoked_at, created_at)`.

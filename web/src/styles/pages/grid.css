@@ -356,6 +356,10 @@
       height: auto;
     }
   }
+  /* phones: the stacked list's rows, a compact star's 24px tall */
+  .grid-skeleton-stacked .grid-stars {
+    min-height: 24px;
+  }
   .grid-skeleton-star {
     width: var(--star-2);
     height: var(--star-2);

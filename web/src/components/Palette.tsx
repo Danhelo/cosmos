@@ -25,6 +25,7 @@ import {
   askAgentKey,
   type PaletteRow,
 } from "../lib/palette";
+import { GUIDE_AGENTS_PATH, GUIDE_GLOSSARY_PATH, GUIDE_PATH } from "../lib/guide";
 import { projectFromPath, projectPath } from "../lib/projects";
 import { isReading, useReading } from "../lib/reading";
 import { readRecent } from "../lib/recent";
@@ -206,10 +207,13 @@ function PaletteDialog({ review, project, askProject, shell, initial }: DialogPr
   }, [review, project, shell]);
 
   const goto: PaletteRow[] = [
-    ...(project ? places(project).map<PaletteRow>((p) => ({ id: `place:${p.id}`, label: p.label, icon: p.icon, kind: "place", to: p.to })) : []),
+    ...(project ? places(project, shell?.counts).map<PaletteRow>((p) => ({ id: `place:${p.id}`, label: p.label, icon: p.icon, kind: "place", to: p.to })) : []),
     { id: "inbox", label: "Inbox", icon: "bell", kind: "place", to: "/inbox" },
     { id: "settings", label: "Settings", icon: "user", kind: "place", to: "/settings/notifications" },
     { id: "my-feedback", label: "My feedback", icon: "clock", kind: "place", to: "/settings/feedback" },
+    { id: "guide", label: "Getting started", keywords: ["guide", "help", "tour", "upload"], icon: "bulb", kind: "place", to: GUIDE_PATH },
+    { id: "guide-agents", label: "Connect an agent", keywords: ["guide", "mcp", "claude", "help"], icon: "terminal", kind: "place", to: GUIDE_AGENTS_PATH },
+    { id: "glossary", label: "Glossary", keywords: ["guide", "help", "terms", "definitions", "words"], icon: "help", kind: "place", to: GUIDE_GLOSSARY_PATH },
     ...(project ? [{ id: "project-settings", label: "Project settings", icon: "gear", kind: "place", to: projectPath(project, "/settings") } satisfies PaletteRow] : []),
     ...(me?.projects ?? []).map<PaletteRow>((p) => ({ id: `project:${p.slug}`, label: p.name, keywords: [p.slug], project: p.slug, kind: "project", to: projectPath(p.slug) })),
   ];

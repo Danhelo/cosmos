@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { CompareCell, Regression, RegressionRule } from "../api";
 import {
+  levelFromParam,
+  levelParam,
+  LEVEL_LABEL,
+  levelCount,
   cellChanged,
   comparisonTitle,
   conclusionLevel,
@@ -60,8 +64,8 @@ describe("levels", () => {
     expect(conclusionLevel("fail")).toBe("dirty");
   });
   it("counts samples by level, leaving out empty levels", () => {
-    expect(levelCountsText({ clean: 16, notice: 0, dirty: 2 })).toBe("18 samples: 16 clean, 2 dirty");
-    expect(levelCountsText({ clean: 1, notice: 0, dirty: 0 })).toBe("1 sample: 1 clean");
+    expect(levelCountsText({ clean: 16, notice: 0, dirty: 2 })).toBe("18 samples: 16 unflagged, 2 problems");
+    expect(levelCountsText({ clean: 1, notice: 0, dirty: 0 })).toBe("1 sample: 1 unflagged");
     expect(levelCountsText({ clean: 0, notice: 0, dirty: 0 })).toBe("0 samples");
   });
 });
@@ -89,7 +93,7 @@ describe("metrics and values", () => {
     expect(metricLabel("score.judge.accuracy")).toBe("judge · accuracy");
     expect(metricLabel("metric.swarm.tokens")).toBe("swarm.tokens");
     expect(metricLabel("interventions.off_seat")).toBe("off-seat ops / sample");
-    expect(metricLabel("dirty_rate")).toBe("dirty rate");
+    expect(metricLabel("dirty_rate")).toBe("problem rate");
   });
   it("formats values: rates as percentages, counts whole, numbers short", () => {
     expect(formatValue("dirty_rate", 1 / 3)).toBe("33.3%");
@@ -143,10 +147,10 @@ describe("comparison", () => {
     expect(deltaTone(cell("score.x", 0.5, 0), undefined)).toBe("neutral");
   });
   it("reads rules as sentences", () => {
-    expect(ruleText(rule({ metric: "dirty_rate", level: "fail" }))).toBe("dirty rate up at all");
+    expect(ruleText(rule({ metric: "dirty_rate", level: "fail" }))).toBe("problem rate up at all");
     expect(ruleText(rule({ threshold: 0.2, relative: true, direction: "down" }))).toBe("any score down by more than 20%");
     expect(ruleText(rule({ metric: "interventions.off_seat" }))).toBe("off-seat ops / sample up at all");
-    expect(ruleText(rule({ metric: "dirty_rate", threshold: 0.1 }))).toBe("dirty rate up by more than 10 pp");
+    expect(ruleText(rule({ metric: "dirty_rate", threshold: 0.1 }))).toBe("problem rate up by more than 10 pp");
     expect(ruleText(rule({ metric: "score.judge", threshold: 0.5, scenario: "mfa_*", condition: "l1" }))).toBe("judge up by more than 0.5 (scenario mfa_*, condition l1)");
   });
   it("matches globs as fnmatch does", () => {
@@ -185,7 +189,28 @@ describe("cellHref", () => {
 
 describe("queueHref", () => {
   it("opens a sample in a health level's queue", () => {
-    expect(queueHref(101, "dirty")).toBe("/samples/101?queue=health:dirty");
-    expect(queueHref(7, "notice")).toBe("/samples/7?queue=health:notice");
+    expect(queueHref(101, "dirty")).toBe("/samples/101?queue=health:problem");
+    expect(queueHref(7, "notice")).toBe("/samples/7?queue=health:warning");
+  });
+});
+
+describe("levels in URLs", () => {
+  it("writes the label and reads the label or the API's word", () => {
+    expect(levelParam("dirty")).toBe("problem");
+    expect(levelFromParam("problem")).toBe("dirty");
+    expect(levelFromParam("warning")).toBe("notice");
+    expect(levelFromParam("unflagged")).toBe("clean");
+    expect(levelFromParam("notice")).toBe("notice");
+    expect(levelFromParam("bad")).toBeUndefined();
+    expect(levelFromParam(null)).toBeUndefined();
+  });
+});
+
+describe("level labels", () => {
+  it("names levels in words that say nothing about a score or git", () => {
+    expect(LEVEL_LABEL).toEqual({ clean: "unflagged", notice: "warning", dirty: "problem" });
+    expect(levelCount("clean", 6)).toBe("6 unflagged");
+    expect(levelCount("notice", 1)).toBe("1 warning");
+    expect(levelCount("dirty", 2)).toBe("2 problems");
   });
 });

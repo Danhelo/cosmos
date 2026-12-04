@@ -112,7 +112,7 @@ function Verdict({ cmp }: { cmp: Comparison }) {
         <p className="verdict-title">{comparisonTitle(cmp)}</p>
         <p className="verdict-sub small">
           {cmp.regressions.length
-            ? [fails ? `${fails} fail` : "", notices ? `${notices} notice` : ""].filter(Boolean).join(" · ") + ` · ${plural(changed, "value")} changed in ${plural(cells, "cell")}`
+            ? [fails ? `${fails} fail` : "", notices ? plural(notices, "warning") : ""].filter(Boolean).join(" · ") + ` · ${plural(changed, "value")} changed in ${plural(cells, "cell")}`
             : `No rule fired · ${plural(changed, "value")} changed in ${plural(cells, "cell")}`}
         </p>
       </div>
@@ -187,7 +187,7 @@ function RegressionList({ cmp }: { cmp: Comparison }) {
           <li key={i} className={`regression regression-${r.level}`}>
             <span className="regression-level">
               <HealthIcon level={r.level === "fail" ? "dirty" : "notice"} />
-              {r.level}
+              {CONCLUSION_LABEL[r.level]}
             </span>
             <span className="regression-what">
               <span className="regression-metric">{metricName(r.metric)}</span>
@@ -210,8 +210,8 @@ function RegressionList({ cmp }: { cmp: Comparison }) {
                 · n {r.n.base} → {r.n.head}
               </span>
               {r.small_sample ? (
-                <span className="small-sample" title="With fewer than 3 samples on a side, a fail rule only raises a notice">
-                  fewer than 3 samples: notice only
+                <span className="small-sample" title="With fewer than 3 samples on a side, a fail rule only raises a warning">
+                  fewer than 3 samples: warning only
                 </span>
               ) : null}
             </span>
@@ -336,7 +336,7 @@ const PICKER_RUNS = 100;
 
 function BaselinePicker({ cmp, base, onChange }: { cmp: Comparison; base: string; onChange: (base: string) => void }) {
   const [query, setQuery] = useState("");
-  const runs = useAsync(() => api.runs({ project: cmp.head.project, status: "ready", q: query || undefined, limit: PICKER_RUNS }), [cmp.head.project, query]);
+  const runs = useAsync(() => api.runs({ project: cmp.head.project, status: "ready", q: query || undefined, limit: PICKER_RUNS }), [cmp.head.project, query], { keepPrevious: true });
   const found = runs.data?.items ?? [];
   const total = runs.data?.total ?? 0;
   const options = found.filter((r) => r.slug !== cmp.head.slug);

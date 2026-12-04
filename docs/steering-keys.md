@@ -8,6 +8,9 @@ commands that change it. The details are in [spec 26](specs/26-signed-requests.m
 passkeys only with `COSMOS_PASSKEYS=true` (off by default, until the web app can enrol a key); while they are
 off, `cosmos keys trust` stops with the server's 404.
 
+Steering a run and launching one from cosmos are not built yet ([spec 22](specs/22-steering.md) and
+[spec 23](specs/23-runner-launches.md)): today the trusted keys are kept ready for them, and nothing checks them.
+
 ## Why you compare a fingerprint
 
 The cosmos server keeps everyone's public keys, and `cosmos keys trust` fetches them from it. But the whole

@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cosmos.agents.service import find_agent, mention_refusal
+from cosmos.agents.service import find_agent, triage_refusal
 from cosmos.api.shapes import MAX_LIMIT
 from cosmos.auth import CallerDep, SettingsDep, SiteAdmin, user_token, utcnow
 from cosmos.config import Settings
@@ -270,9 +270,9 @@ def readable(
     expire); 422 naming the first one they cannot. A dev-login user without a GitHub token is trusted
     (local instances only). With the GitHub App, a repo it is not installed on cannot be read.
 
-    A public repo, which anyone can read, also takes push access unless the user is a site admin: a link
-    decides who opens the project and, with the GitHub App, where the repository's CI uploads, check runs
-    and comments go, so it is not for whoever links the repo first."""
+    Linking also takes push (or admin) access to every repo, public or private, unless the user is a site
+    admin: a link decides who opens the project and, with the GitHub App, where the repository's CI uploads,
+    check runs and comments go, so it is not for whoever can read the repo and links it first."""
     if not repos:
         return {}
     try:
@@ -303,10 +303,8 @@ def readable(
                     "(install it there first)",
                 )
             raise HTTPException(422, f"you cannot read {repo} on GitHub (or it does not exist)")
-        if access.public and not access.push and not site_admin:
-            raise HTTPException(
-                422, f"{access.full_name} is public: linking it takes push access to it on GitHub"
-            )
+        if not (access.push or access.admin or site_admin):
+            raise HTTPException(422, f"linking {access.full_name} takes push access to it on GitHub")
         found[repo] = access
     return found
 
@@ -513,12 +511,8 @@ def patch_project(
                 raise HTTPException(
                     422, f"settings.agents.on_run_ready: @{handle} is not an enabled agent of this project"
                 )
-            if mention_refusal(agent, [None]) is not None:
-                raise HTTPException(
-                    422,
-                    f"settings.agents.on_run_ready: @{handle} answers only the people its owner chose; "
-                    "its owner can open it to the project",
-                )
+            if (refusal := triage_refusal(agent)) is not None:
+                raise HTTPException(422, f"settings.agents.on_run_ready: {refusal}")
         project.settings = prefs.model_dump()
         derives = ("repo_role", "repo_admins_are_admins")
         if any(getattr(prefs, key) != getattr(before, key) for key in derives):

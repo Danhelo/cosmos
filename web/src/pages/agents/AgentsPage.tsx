@@ -1,6 +1,6 @@
 // The Agents place (`/p/:project/agents`, docs/specs/15 §2.12): each project agent as a teammate, auto-triage,
 // the project's recent mentions, and in the aside the ways to add one, the viewer's connected apps and the policy.
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, type ProjectAgent } from "../../api";
 import { PanelToggle } from "../../components/SidePanel";
@@ -56,7 +56,7 @@ function AddAnAgent({ project, uploader, example }: { project: string; uploader:
           </Link>
           <Link to={projectPath(project, "/agents/new?runner=hosted")} className="agent-path">
             <span className="agent-path-title">Host one here</span>
-            <span className="agent-path-text">Cosmos answers for the whole team with an API key you provide.</span>
+            <span className="agent-path-text">cosmos answers for the whole team with an API key you provide.</span>
           </Link>
           <Link to={projectPath(project, "/agents/new?runner=external")} className="agent-path-more">
             Or connect your own program (inbox API, webhook)
@@ -142,7 +142,7 @@ function AgentsOf({ project }: { project: string }) {
   const admin = hasRole(role, "admin");
   const agents = useAsync(() => api.agents(project), [project]);
   const detail = useAsync(() => api.project(project), [project]);
-  const reload = useCallback(() => agents.reload(), [agents.reload]);
+  const reload = agents.reload;
   const arrive = useArrival(agents.data !== undefined, project);
   usePanel({ kind: "list", scope: { project }, context: { type: "project", id: project, url: projectPath(project, "/agents"), label: "this project" } });
 
@@ -215,7 +215,7 @@ function AgentsOf({ project }: { project: string }) {
           <AddAnAgent project={project} uploader={uploader} example={example} />
           <ConnectedApps />
           <p className="agents-policy">
-            You bring the agent and its credentials. Cosmos never stores or proxies a Claude or ChatGPT plan login. <Link to="/guide/agents">More</Link>
+            You bring the agent and its credentials. cosmos never stores or proxies a Claude or ChatGPT plan login. <Link to="/guide/agents">More</Link>
           </p>
         </aside>
       </div>

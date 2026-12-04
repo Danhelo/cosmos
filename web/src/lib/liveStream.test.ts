@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createLiveHub, debounceSignals, ERROR_WINDOW_MS, HELLO_MS, mergeScopes, POLL_MS, type EventSourceLike, type LiveSignal } from "./liveStream";
+import { createLiveHub, debounceSignals, ERROR_WINDOW_MS, HELLO_MS, mergeScopes, POLL_MS, RETRY_MAX_MS, RETRY_MS, type EventSourceLike, type LiveSignal } from "./liveStream";
 
 class FakeSource implements EventSourceLike {
   readyState = 0;
@@ -124,6 +124,60 @@ describe("the live hub", () => {
     expect(hub.mode()).toBe("polling");
   });
 
+  it("tries the stream again after a wait that doubles with each failure, and stays live once it holds", () => {
+    const { hub, sources } = setup();
+    hub.request({ run: "abc" });
+    sources[0]!.fail(2);
+    expect(hub.mode()).toBe("polling");
+    vi.advanceTimersByTime(RETRY_MS - 1);
+    expect(sources).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(sources).toHaveLength(2);
+    expect(hub.mode()).toBe("connecting");
+    // refused again: twice the wait
+    sources[1]!.fail(2);
+    vi.advanceTimersByTime(RETRY_MS * 2 - 1);
+    expect(sources).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(sources).toHaveLength(3);
+    sources[2]!.emit("hello");
+    expect(hub.mode()).toBe("live");
+    // a hello starts the count again: the next failure waits the first wait
+    sources[2]!.fail(2);
+    vi.advanceTimersByTime(RETRY_MS);
+    expect(sources).toHaveLength(4);
+  });
+
+  it("never waits longer than five minutes between tries", () => {
+    const { hub, sources } = setup();
+    hub.request({ run: "abc" });
+    for (let i = 0; i < 8; i++) {
+      sources[sources.length - 1]!.fail(2);
+      const wait = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** i);
+      vi.advanceTimersByTime(wait - 1);
+      expect(sources).toHaveLength(i + 1);
+      vi.advanceTimersByTime(1);
+      expect(sources).toHaveLength(i + 2);
+    }
+  });
+
+  it("tries the stream again at once when the tab shows again or the browser is back online", () => {
+    const { hub, sources } = setup();
+    hub.request({ run: "abc" });
+    sources[0]!.fail(2);
+    hub.retry();
+    expect(sources).toHaveLength(2);
+    sources[1]!.fail(2);
+    hub.setVisible(false);
+    hub.setVisible(true);
+    expect(sources).toHaveLength(3);
+    expect(hub.mode()).toBe("connecting");
+    // only while polling after a failure: a live stream is left alone
+    sources[2]!.emit("hello");
+    hub.retry();
+    expect(sources).toHaveLength(3);
+  });
+
   it("polls when there is no stream to open (mock mode)", () => {
     const { hub, heard, listen } = setup("none");
     listen("mention:4");
@@ -131,6 +185,10 @@ describe("the live hub", () => {
     expect(hub.mode()).toBe("polling");
     vi.advanceTimersByTime(POLL_MS);
     expect(heard["mention:4"]).toEqual([{ type: "reload" }]);
+    // and only polls: there is never a stream to try again
+    vi.advanceTimersByTime(RETRY_MAX_MS * 2);
+    hub.retry();
+    expect(hub.mode()).toBe("polling");
   });
 
   it("closes while the tab is hidden and reconnects when it shows again", () => {

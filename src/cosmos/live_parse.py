@@ -77,27 +77,32 @@ many unzipped bytes it holds (a smaller one waits for nothing more)."""
 
 def process_live_parse(db: Session, settings: Settings, job: Job) -> bool:
     """Run a `live_parse` job (see the module's docstring); returns True on success. A failure is recorded on
-    the job, never on the run: the next batch queues another parse."""
+    the job, never on the run: the next batch queues another parse. The job ends only under the worker's
+    claim (`cosmos.jobs`): one whose lease ran out is left to the worker that holds it now (what this one
+    loaded stays, each sample's load being whole and the next parse reading from its mark)."""
+    claim = jobs.Claim.of(job)
     try:
         parsed = parse_changed(db, settings, job.run_id) if job.run_id is not None else 0
     except Exception as exc:  # noqa: BLE001 - recorded on the job; the next batch queues another parse
         db.rollback()
         # the error's type only: a database error's message holds the statement's parameters, the sender's data
         log.error(
-            "job %d: the provisional parse of run %s failed: %s", job.id, job.run_id, type(exc).__name__
+            "job %d: the provisional parse of run %s failed: %s", claim.id, job.run_id, type(exc).__name__
         )
-        jobs.fail(db, job.id, type(exc).__name__)
+        jobs.fail(db, claim, type(exc).__name__)
         return False
-    jobs.finish(db, job.id)
+    if not jobs.finish(db, claim):
+        log.warning("job %d: lost its lease while parsing live run %s", claim.id, job.run_id)
+        return False
     # one finished job is enough to time the next one by (`queue_parse`); a live run makes many
     db.execute(
         delete(Job).where(
-            Job.kind == jobs.LIVE_PARSE, Job.run_id == job.run_id, Job.status == "done", Job.id < job.id
+            Job.kind == jobs.LIVE_PARSE, Job.run_id == job.run_id, Job.status == "done", Job.id < claim.id
         )
     )
     db.commit()
     if parsed:
-        log.info("job %d: parsed %d live sample(s) of run %s", job.id, parsed, job.run_id)
+        log.info("job %d: parsed %d live sample(s) of run %s", claim.id, parsed, job.run_id)
     return True
 
 

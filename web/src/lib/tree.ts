@@ -62,3 +62,16 @@ export function defaultDiffPair(branches: Pick<BranchSummary, "key" | "index" | 
   const a = sorted.find((x) => x.key === b.parent) ?? sorted[0]!;
   return [a.key, b.key];
 }
+
+/** The branch tree laid out left to right: a node's width and the gap that holds a fork's label. */
+export const TREE_NODE_W = 210;
+export const TREE_GAP_X = 210;
+/** The smallest scale at which the tree's labels stay readable (11px text at 0.85 is about 9px). */
+export const TREE_MIN_SCALE = 0.85;
+
+/** Whether a tree `depth` branches deep fits a pane `width` px wide left to right at a readable scale (with the
+ * canvas's 10% padding on each side); when it does not, the tree is drawn top to bottom, as on a phone. */
+export function treeFitsAcross(width: number, depth: number): boolean {
+  const across = depth * TREE_NODE_W + Math.max(0, depth - 1) * TREE_GAP_X;
+  return width >= across * 1.2 * TREE_MIN_SCALE;
+}

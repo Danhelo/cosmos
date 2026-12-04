@@ -50,7 +50,7 @@ function SidePicker({ label, pick, onChange, runs }: { label: "A" | "B"; pick: S
   const cell = picked ? cellOf(picked) : "";
   const inCell = useMemo(() => samples.filter((s) => cellOf(s) === cell).sort(byEpoch), [samples, cell]);
   const several = new Set(inCell.map((s) => s.sample_id)).size > 1;
-  const detail = useAsync(() => (picked && picked.branches > 1 ? api.sample(picked.id) : Promise.resolve(null)), [picked?.id, picked?.branches]);
+  const detail = useAsync(() => (picked && picked.branches > 1 ? api.sample(picked.id) : Promise.resolve(null)), [picked?.id, picked?.branches], { keepPrevious: true });
   // a run that is not among the latest (a recently viewed sample's) still shows as picked
   const options = pick.run && !runs.some((r) => r.slug === pick.run) ? [{ slug: pick.run, name: null, pr: null }, ...runs] : runs;
   const lower = label.toLowerCase();

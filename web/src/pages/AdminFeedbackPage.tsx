@@ -317,6 +317,7 @@ export function AdminFeedbackPage() {
   const inbox = useAsync(
     () => (admin ? api.feedbackInbox({ status: filters.status, kind: filters.kind, project: filters.project, limit: LIMIT, offset: filters.offset }) : new Promise<never>(() => undefined)),
     [admin, filters.status, filters.kind, filters.project, filters.offset],
+    { keepPrevious: true },
   );
   const { reload } = inbox;
   useEffect(() => {

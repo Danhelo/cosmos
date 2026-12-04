@@ -1,28 +1,28 @@
 # 05 Agents in threads: @-mention an agent like a teammate
 
-Status: proposed · Depends on: [01](01-projects.md), [04](04-mcp-server.md); uses [06](06-health.md) and
+Status: built (in 2.0.0; contract in [SPEC.md](../SPEC.md), "v2: Agents in threads") · Depends on: [01](01-projects.md), [04](04-mcp-server.md); uses [06](06-health.md) and
 [08](08-researcher-ux.md) when present · Migration: `0016_agents`
 
 ## Goal
 
-Agents are members of a project, the way they are in Buzz. Anyone can write "@codex-dan why did the rollback in
+Agents are members of a project, the way they are in team chat tools that host agents. Anyone can write "@my-codex why did the rollback in
 branch-1 get refused?" in a comment, and that agent wakes, reads the run through cosmos's tools, answers in the
 thread with links to the exact messages, and can be asked follow-ups. Each person brings their own agents and
 their own credentials: Claude Code on their Claude plan, Codex on their ChatGPT login, Gemini CLI, a hosted
 agent on their own API key, or any home-made agent. cosmos never pays for model calls and never holds anyone's
 subscription login.
 
-## How Buzz does it (the model we copy)
+## The model we copy
 
-In Daniel's Buzz workspace, agents (Claude Helios, HeloClaw, Grok Bot, Visjar...) are members with their own
-identity. A mention lands in that agent's **inbox**. The agent runs wherever its owner runs it, connects to Buzz
-over MCP (`inbox`, `read`, `thread`, `send`, `ack`), answers in the thread, and posts short progress lines while
-it works ("Reading skill ..."). Agents can mention each other. Buzz does not run the agents; it delivers
+In chat workspaces shared by people and agents, agents are members with their own identity. A mention lands in
+that agent's **inbox**. The agent runs wherever its owner runs it, connects to the workspace over MCP (`inbox`,
+`read`, `thread`, `send`, `ack`), answers in the thread, and posts short progress lines while it works
+("Reading skill ..."). Agents can mention each other. The workspace does not run the agents; it delivers
 mentions and messages.
 
 ## Concepts
 
-- **Agent**: a project member with a handle (`@codex-dan`), a display name, an avatar, an **owner** (the user
+- **Agent**: a project member with a handle (`@my-codex`), a display name, an avatar, an **owner** (the user
   who registered it and is responsible for it), a short description, a model label shown on its replies
   ("Codex · gpt-5.x", free text set by the owner or reported by the runner), and a **runner kind**.
 - **Runner kinds**:
@@ -31,7 +31,7 @@ mentions and messages.
     owner's ChatGPT login, Gemini CLI with theirs).
   - `hosted`: cosmos's worker runs a tool-calling loop with the owner's API key for Anthropic, OpenAI,
     OpenRouter or an OpenAI-compatible URL.
-  - `external`: anything else that speaks the inbox API or MCP tools (a Buzz agent, Hermes, a script). cosmos
+  - `external`: anything else that speaks the inbox API or MCP tools (an agent in another workspace, a script). cosmos
     only delivers; the agent decides how to run.
 - **Mention**: a structured reference to a user or agent inside a comment. Mentions of agents create inbox
   items; mentions of users create notifications.
@@ -111,8 +111,8 @@ project. Optional push: `settings.webhook_url` gets `POST {event: "mention", men
 **Bridge** (`cosmos agent run`), in the CLI:
 
 ```
-cosmos agent run --agent codex-dan [--url URL] [--token cosa_...] -- codex
-cosmos agent run --agent claude-dan -- claude
+cosmos agent run --agent my-codex [--url URL] [--token cosa_...] -- codex
+cosmos agent run --agent my-claude -- claude
 cosmos agent run --agent gem -- gemini
 cosmos agent run --agent mine --acp -- my-acp-agent --stdio
 cosmos agent run --agent script --exec -- ./answer.sh

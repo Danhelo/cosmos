@@ -2,7 +2,8 @@
 
 Fixtures: tests/fixtures/inspect (an eval set: two tasks x two mockllm models, no framework records; from
 scripts/make_inspect_fixtures.py) and tests/fixtures/swarm (a real inspect_swarm 0.2.1 log: three react()
-members on a scripted mockllm model; from scripts/make_swarm_log.py).
+members on a scripted mockllm model; from scripts/make_swarm_log.py), with the same task written by
+inspect_swarm 0.3.0 (tests/fixtures/swarm-0.3) and 0.4.4 (tests/fixtures/swarm-0.4), whose formats differ.
 """
 
 from __future__ import annotations
@@ -37,6 +38,9 @@ FIXTURES = Path(__file__).parent / "fixtures"
 INSPECT = FIXTURES / "inspect"
 SWARM = FIXTURES / "swarm"
 SWARM_LOG = next(SWARM.glob("*.eval"))
+SWARM_03 = FIXTURES / "swarm-0.3"
+SWARM_04 = FIXTURES / "swarm-0.4"
+SWARM_04_LOG = next(SWARM_04.glob("*.eval"))
 MEMBERS = ["react-1", "react-2", "react-3"]
 
 
@@ -297,6 +301,101 @@ def test_limit_hit(swarm_run):
     }
     assert "limit" in slow.limit["reason"].lower()
     assert by_id(swarm_run, "answer").limit is None
+
+
+# ------------------------------------------------------------------ inspect_swarm 0.3 and 0.4 (real logs)
+@pytest.fixture(scope="module", params=[SWARM, SWARM_03, SWARM_04], ids=["0.2", "0.3", "0.4"])
+def any_swarm_run(request):
+    return parse_run_dir(request.param)
+
+
+def test_every_swarm_format_gives_the_same_roster_panels_and_metrics(any_swarm_run):
+    assert any_swarm_run.warnings == []
+    answer = by_id(any_swarm_run, "answer")
+    assert [a["name"] for a in answer.adapters] == ["inspect_swarm", "agents"]
+    assert [m["name"] for m in answer.agents] == MEMBERS
+    statuses = {m["name"]: m["status"] for m in answer.agents}
+    assert statuses == {"react-1": "stopped", "react-2": "submitted", "react-3": "stopped"}
+    assert [m["name"] for m in answer.agents if m["is_answer"]] == ["react-2"]
+    assert all(m["model"] == "mockllm/swarm" for m in answer.agents)
+    ledger = {p["key"]: p["data"] for p in answer.panels}["swarm.ledger"]
+    assert (ledger["answer"], ledger["tokens"]) == ("react-2", 1100)
+    assert answer.metrics["swarm.tokens"] == 1100.0
+    slow = by_id(any_swarm_run, "slow")
+    assert not any(m["is_answer"] for m in slow.agents)
+    assert {p["key"]: p["data"] for p in slow.panels}["swarm.ledger"]["ended_by"] == "sample_limit:token"
+
+
+def test_every_swarm_format_gives_each_member_its_conversation(any_swarm_run):
+    answer = by_id(any_swarm_run, "answer")
+    assert {m.agent for m in answer.agent_messages} == set(MEMBERS)
+    react2 = [m for m in answer.agent_messages if m.agent == "react-2"]
+    assert react2[0].role == "system" and react2[0].content.startswith("You are react-2,")
+    said = [m for m in react2 if m.role == "assistant"]
+    assert [c["function"] for m in said for c in m.tool_calls] == ["shared_memory", "shared_memory", "submit"]
+
+
+def test_swarm_04_keeps_one_swarm_timeline_with_a_lane_per_member():
+    answer = by_id(parse_run_dir(SWARM_04), "answer")
+    assert {"inspect_swarm:result_id", "inspect_swarm:ledger", "inspect_swarm:metrics"} == set(
+        answer.store_keys
+    )
+    [timeline] = answer.timelines
+    assert timeline["name"] == "swarm"
+    lanes = [n for n in timeline["root"]["items"] if n["type"] == "span"]
+    assert [lane["name"] for lane in lanes] == MEMBERS
+    # the swarm's own events (0.4's `swarm` and `communication` types) read as one line each
+    summaries = [
+        (n["event"], n["summary"]) for n in _walk(timeline["root"]) if n.get("source") == "inspect_swarm"
+    ]
+    assert ("communication", "sent on shared_memory") in summaries
+    assert ("swarm", "react-2 submitted") in summaries
+    assert ("swarm", "answer: react-2") in summaries
+    react2 = next(lane for lane in lanes if lane["name"] == "react-2")
+    react2_lines = [n["summary"] for n in _walk(react2) if n.get("source") == "inspect_swarm"]
+    assert react2_lines[:2] == ["sent on shared_memory", "delivered on shared_memory"]
+
+
+def _swarm_04_sample():
+    header = read_eval_log(str(SWARM_04_LOG), header_only=True)
+    sample = read_eval_log_sample(str(SWARM_04_LOG), "answer", 1, resolve_attachments=True)
+    return header, sample
+
+
+def test_swarm_04_result_comes_from_the_record_the_store_names():
+    header, sample = _swarm_04_sample()
+    records = [e for e in sample.events if e.event == "swarm" and e.kind == "result_record"]
+    assert len(records) == 1 and records[0].data["id"] == sample.store["inspect_swarm:result_id"]
+    # an earlier record (a nested swarm's, say) that the store does not name is not the result
+    nested = records[0].model_copy(deep=True)
+    nested.data = {**nested.data, "id": "nested", "final": {**nested.data["final"], "member": "react-1"}}
+    sample.events.insert(sample.events.index(records[0]), nested)
+    warnings: list[str] = []
+    parsed = parse_sample(header, sample, "swarm_quiz", "swarm", SWARM_04_LOG.name, warnings)
+    assert warnings == []
+    assert [m["name"] for m in parsed.agents if m["is_answer"]] == ["react-2"]
+
+
+def test_swarm_04_store_naming_a_missing_record_is_a_warning():
+    header, sample = _swarm_04_sample()
+    sample.store["inspect_swarm:result_id"] = "gone"
+    sample.events = [e for e in sample.events if not (e.event == "swarm" and e.kind == "result_record")]
+    warnings: list[str] = []
+    parsed = parse_sample(header, sample, "swarm_quiz", "swarm", SWARM_04_LOG.name, warnings)
+    assert len(warnings) == 1 and 'result record "gone", which no event holds' in warnings[0]
+    # the final evidence still names the answer, and the ledger still gives the statuses
+    assert [m["name"] for m in parsed.agents if m["is_answer"]] == ["react-2"]
+    assert {m["name"]: m["status"] for m in parsed.agents}["react-2"] == "submitted"
+
+
+def test_swarm_04_unknown_event_kind_is_a_warning():
+    header, sample = _swarm_04_sample()
+    marker = next(e for e in sample.events if e.event == "swarm" and e.kind == "swarm_start")
+    vote = marker.model_copy(update={"kind": "vote", "data": {"version": 1, "ballot": 2}})
+    sample.events.append(vote)
+    warnings: list[str] = []
+    parse_sample(header, sample, "swarm_quiz", "swarm", SWARM_04_LOG.name, warnings)
+    assert len(warnings) == 1 and 'unknown inspect_swarm event: {"kind": "vote"' in warnings[0]
 
 
 @pytest.mark.parametrize(

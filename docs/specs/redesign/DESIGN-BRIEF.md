@@ -1,9 +1,9 @@
 # Cosmos "night sky" redesign: design brief
 
-The brief every spec writer, builder and reviewer of the redesign reads first. It records what the owner
-(Daniel) asked for, what was decided, and the design. The eight design boards are the HTML files next to this
-one in `boards/` (inline styles carry the exact colours, sizes and spacing; `canvas.json` gives their order and
-titles). Where this brief and a board differ, this brief wins.
+The brief every spec writer, builder and reviewer of the redesign read first. It records what the owner
+asked for, what was decided, and the design. The eight design boards it mentions were HTML mock-ups that
+needed a support script not kept in the repository; they were removed once the redesign was built and remain
+in the git history. Where this brief and a board differed, this brief won.
 
 ## What the owner asked for (2026-11-11 and 11-12)
 
@@ -197,11 +197,11 @@ here, but the redesign must leave room for it:
   colour). Counted headers must read correctly while numbers are still rising ("12 of 18 samples").
 - Home's "latest runs" and the run page are where a live run shows; no new navigation entry is needed.
 - That work takes migration numbers from 0032.
-- The live-runs requirements for the shared stream are in `live-stream-notes.md` next to this brief. Spec 15
-  must read it and define the stream so those needs fit without a redesign (other writers than agents,
+- The live-runs requirements for the shared stream were in a separate note, now removed (it is in the git
+  history). Spec 15 had to read it and define the stream so those needs fit without a redesign (other writers than agents,
   writer-sent sequence numbers that make a retried batch safe, opaque payloads, the secret scan on every
   batch, SSE that only says "stream X moved to sequence N"). Spec 15 builds only what agent traces need.
-- Live steering (cosmos PR #18, docs/specs/20 to 25 on branch `claude/project-thread-xbpto5`, specs only, not
+- Live steering (cosmos PR #18, docs/specs/20 to 25 on an unmerged branch, specs only, not
   approved to build): the redesign leaves room, builds none of it. See its
   docs/specs/20-live-steering-security.md, "Fit with the redesign". (a) The thread composer of spec 15 can take
   a second destination later ("To the auditor": violet frame, ⌘/Ctrl+Enter only), so the composer's

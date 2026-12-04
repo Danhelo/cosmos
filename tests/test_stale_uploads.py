@@ -26,6 +26,8 @@ from cosmos.models import Blob, Job, Run, RunFile
 from cosmos.storage import blob_key
 from cosmos.worker import compact, remove_stale_uploads, run_worker
 
+KEY = "test-secret-key-at-least-32-characters"
+
 FIRST, SECOND = b'{"rows": [1]}', b'{"rows": [2]}'
 FILES = {"s/c/results-s-c.json": FIRST, "results.json": SECOND}
 MANIFEST = {"sha": "20c9798", "branch": "feat/x", "pr": 22}
@@ -160,12 +162,12 @@ def test_a_blob_landing_while_the_sweep_runs_keeps_the_run(
 
 def test_stale_upload_hours_setting(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("COSMOS_STALE_UPLOAD_HOURS", "6")
-    assert Settings(secret_key="x").stale_upload_hours == 6
-    assert Settings(secret_key="x", stale_upload_hours=48).stale_upload_hours == 48
-    assert Settings(secret_key="x", stale_upload_hours=24 * 365 * 10).stale_upload_hours == 87_600
+    assert Settings(secret_key=KEY).stale_upload_hours == 6
+    assert Settings(secret_key=KEY, stale_upload_hours=48).stale_upload_hours == 48
+    assert Settings(secret_key=KEY, stale_upload_hours=24 * 365 * 10).stale_upload_hours == 87_600
     for hours in (0, 24 * 365 * 10 + 1, 99_999_999):  # a huge value would overflow `now - hours`
         with pytest.raises(ValidationError):
-            Settings(secret_key="x", stale_upload_hours=hours)
+            Settings(secret_key=KEY, stale_upload_hours=hours)
 
 
 # --- compact and the worker -----------------------------------------------------------------
@@ -279,6 +281,7 @@ def test_rerun_resumes_a_stalled_upload(uploader_client: TestClient, db: Session
         "missing": [sha(SECOND)],
         "url": f"http://testserver/runs/{slug}",
         "resumed": True,
+        "same_as": None,
     }
     # The resume is activity: no longer stalled, and not swept before its first blob lands.
     assert uploader_client.get(f"/api/runs/{slug}").json()["stalled"] is False

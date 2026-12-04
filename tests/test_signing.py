@@ -188,7 +188,8 @@ def test_vectors_cover_every_reason() -> None:
         {"x": ["a" * 1000] * 100},
         {"x": object()},
     ],
-    ids=lambda v: repr(v)[:40],
+    # an object's repr holds its address, which differs between pytest-xdist workers
+    ids=lambda v: "object" if type(v.get("x")) is object else repr(v)[:40],
 )
 def test_canonical_json_refuses(value: Any) -> None:
     with pytest.raises(SigningError):
@@ -262,7 +263,7 @@ def test_envelope_shape() -> None:
     assert env["v"] == 1 and env["target"] == {"runner": 7}
     assert signing.rfc3339(datetime(2026, 1, 2, 3, 4, 5, 999, tzinfo=UTC)) == "2026-01-02T03:04:05Z"
     with pytest.raises(SigningError):
-        signing.rfc3339(datetime(2026, 1, 2))
+        signing.rfc3339(datetime(2026, 1, 2))  # noqa: DTZ001 - naive on purpose
 
 
 # --- fingerprints -----------------------------------------------------------------------------------------

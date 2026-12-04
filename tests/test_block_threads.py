@@ -191,7 +191,7 @@ def test_an_unseen_member_cannot_tell_which_blocks_a_study_document_has(world: W
         (f"{writeup}#paragraph-abcdefgh", f"{writeup}#paragraph-zzzzzzzz"),
     ]
 
-    agent = {"handle": "scribe", "runner": "bridge"}
+    agent = {"handle": "scribe", "runner": "bridge", "settings": {"who_can_mention": "project"}}
     assert world.uli.post("/api/projects/default/agents", json=agent).status_code == 201
 
     def answers(client: TestClient, target_id: str) -> list[tuple[int, str]]:

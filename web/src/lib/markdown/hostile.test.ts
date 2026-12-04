@@ -40,9 +40,11 @@ const ATTRIBUTES = new Set([
   "cx",
   "cy",
   "r",
+  // the router's Link marks in-app links for route discovery (always "true", never taken from the text)
+  "data-discover",
 ]);
 /** Every class the renderer writes: fixed names, never taken from the text. */
-const CLASSES = new Set(["serif", "md-lead", "md-code", "md-code-head", "md-code-info", "md-code-copy", "code", "table-wrap", "md-table", "table", "md-left", "md-center", "md-right", "mention-chip", "mention-agent", "mention-user", "cite-chip", "btn", "btn-ghost", "btn-small", "copy-label", "copy-stack", "icon", "icon-check"]);
+const CLASSES = new Set(["serif", "md-lead", "display-id", "display-num", "md-code", "md-code-head", "md-code-info", "md-code-copy", "code", "table-wrap", "md-table", "table", "md-left", "md-center", "md-right", "mention-chip", "mention-agent", "mention-user", "cite-chip", "btn", "btn-ghost", "btn-small", "copy-label", "copy-stack", "icon", "icon-check"]);
 
 function render(text: string, options: RenderOptions = {}, mentions?: MentionRef[]): string {
   const root = parseMarkdown(text, { origin: ORIGIN, mentions });
@@ -148,7 +150,7 @@ describe("hostile inputs", () => {
     expect(render("see https://cosmos.test//evil.example/login")).toBe("<div><p>see https://cosmos.test//evil.example/login</p></div>");
     expect(render("[x](https://cosmos.test/.//evil.example)")).toBe("<div><p>x</p></div>");
     expect(render("<https://cosmos.test//evil.example>")).toBe("<div><p>&lt;https://cosmos.test//evil.example&gt;</p></div>");
-    expect(render("[x](https://cosmos.test/runs/a)")).toBe('<div><p><a href="/runs/a">x</a></p></div>');
+    expect(render("[x](https://cosmos.test/runs/a)")).toBe('<div><p><a href="/runs/a" data-discover="true">x</a></p></div>');
   });
 
   it("never loads an image", () => {

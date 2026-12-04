@@ -1,8 +1,8 @@
 # 18 Run, sample and list pages
 
 Part of the "night sky" redesign. Written 2026-11-12 against `redesign/DESIGN-BRIEF.md` (the brief wins over a board),
-the boards `Run.dc.html` and `Sample.dc.html`, `docs/ui.md`, `docs/design.md`, and the cosmos working tree on
-`claude/project-thread-c42a5f` (main@c574579 plus the uncommitted phase 1 tokens, fonts, starfield and dark
+the boards `Run.dc.html` and `Sample.dc.html`, `docs/ui.md`, `docs/design.md`, and the cosmos working tree at
+`main@c574579` (plus the uncommitted phase 1 tokens, fonts, starfield and dark
 default). Every "today" in this spec cites the file and line it was read from.
 
 This spec owns the run page, the sample page and its five tabs, the transcript in its blind frame, the runs
@@ -59,7 +59,7 @@ wide (1280, sidebar 216)
 │ 18        11       6        1        23 / 9                                         │
 │ samples   clean    notice   dirty    auditor ops applied / rejected                  │
 │ #tag-a  #tag-b                                                                      │
-│ 20c9798 on auditor-rollback-v2 · danhelo · 24 minutes ago · 1.2 MB · Orbit + orbit_audit │
+│ 20c9798 on auditor-rollback-v2 · ada-park · 24 minutes ago · 1.2 MB · Orbit + orbit_audit │
 │ ● 2 regressions vs main · dirty rate 0 → 0.333 · release_pressure / l1 · +1  Compare with main │
 └──────────────────────────────────────────────────────────────────────────────────────┘
  Samples 18   Results   Interventions 32   Files 13          [Coloured by health ▾]   ← sticky
@@ -748,7 +748,7 @@ The list stays virtualised (`useWindowVirtualizer`, `TranscriptTab.tsx:96-102`).
    `.msg-call-text` is not offered to the highlighter (highlights quote `content` only).
 8. **Thread marker** (`button.msg-comments`, `pages/sample/ThreadMarker.tsx`), only when the message has a
    thread: a 6 px dot (aurora when an agent is answering in it, else starlight) and `Thread · <span
-   class="msg-comments-count">3</span> replies · danhelo, Vera, wlanderson0` (up to three participant names,
+   class="msg-comments-count">3</span> replies · ada-park, lena, ben-okafor` (up to three participant names,
    then `+2`); a resolved thread reads `Resolved thread · …` in `--fg-muted` with a small check (**Seam (15)**:
    `status`, `comments`, `participants` and `live` from the `ThreadSummary`s of
    `GET /api/threads?sample=<id>&status=all`; the dot is aurora while `live` is not empty). It calls
@@ -989,7 +989,7 @@ Spec 14 shows no side panel on share links, so a share link keeps today's rail, 
 ┌ PR rail 216 ┐ Runs                                        18 runs
 │ PULL REQUESTS│ [Name, slug, branch or tag:…] [Scenario ▾] [Condition ▾] [All 18][dirty 2][notice 5][clean 11] [More filters]
 │ All runs     │ ────────────────────────────────────────────────────────────────────────
-│ #24  3 commits · 2h│ ●●●●●●●●●●●○  swarm_quiz (inspect_swarm)           #24 20c9798   18   23/9   danhelo · 12m
+│ #24  3 commits · 2h│ ●●●●●●●●●●●○  swarm_quiz (inspect_swarm)           #24 20c9798   18   23/9   ada-park · 12m
 │ #22  …       │ ○○○◆○○         tag-a · experiment exp-1 · auditor-rollback-v2 · 3 scenarios × 3 conditions · k7q2m4xa
 │ COMMITS IN #24│ …
 └──────────────┘

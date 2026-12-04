@@ -270,9 +270,12 @@ export function queueSteps(order: LevelledSample[], currentId: number, level: st
 /** A triage queue from a sample link's `?queue=health:<level>` (the run's health panel links them): the level,
  * or null for no queue or one this page does not know (ignored). */
 export function healthQueue(param: string | null): "clean" | "notice" | "dirty" | null {
-  const m = /^health:(clean|notice|dirty)$/.exec(param ?? "");
-  return m ? (m[1] as "clean" | "notice" | "dirty") : null;
+  const m = /^health:(clean|notice|dirty|unflagged|warning|problem)$/.exec(param ?? "");
+  return m ? (QUEUE_LEVELS[m[1]!] ?? null) : null;
 }
+
+/** A queue's level by its word in the URL: the label (`warning`) or the API's word (`notice`, older links). */
+const QUEUE_LEVELS: Record<string, "clean" | "notice" | "dirty"> = { clean: "clean", notice: "notice", dirty: "dirty", unflagged: "clean", warning: "notice", problem: "dirty" };
 
 /** The range Shift+J (`delta` 1) or Shift+K (-1) makes: from the anchor to one message past the range's far
  * end (the end away from the anchor), over the given message seqs in order. A single focused message is a

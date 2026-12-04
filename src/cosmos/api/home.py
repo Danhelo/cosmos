@@ -25,7 +25,18 @@ from cosmos.api.runs import held_health, page_runs, run_summaries, withheld_warn
 from cosmos.api.uploads import stalled_uploads
 from cosmos.auth import utcnow
 from cosmos.ingest.load import MAX_SUMMARY_FINDINGS
-from cosmos.models import Agent, Claim, ClaimReview, Highlight, ProjectMember, ProjectRepo, Run, Sample, Study
+from cosmos.models import (
+    Agent,
+    Claim,
+    ClaimReview,
+    Highlight,
+    Intervention,
+    ProjectMember,
+    ProjectRepo,
+    Run,
+    Sample,
+    Study,
+)
 from cosmos.projects import LIVE_UNTIL_READY, effective_quota, usage_bytes
 from cosmos.reports.service import has_writeup
 from cosmos.studies import _data, _shown_audit, blind_state, has_seen, study_runs, study_summary, timeline
@@ -227,6 +238,14 @@ def get_shell(slug: str, caller: CallerDep, db: DbSession) -> dict:
             "studies": _count(db, Study.id, Study.project_id == project.id),
             "runs": _count(db, Run.id, *live),
             "agents": len(agents),
+            # the Interventions place shows only where an audit framework recorded some (orbit_audit)
+            "interventions": db.scalar(
+                select(func.count(Intervention.id))
+                .join(Sample, Sample.id == Intervention.sample_fk)
+                .join(Run, Run.id == Sample.run_id)
+                .where(*live)
+            )
+            or 0,
         },
         "agents": [
             {

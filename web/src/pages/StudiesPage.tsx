@@ -85,7 +85,8 @@ function StudiesOf({ project }: { project: string }) {
         action={<Link to={GUIDE_PATH}>Getting started</Link>}
         className={arrive}
       >
-        A study shows here once an L2 audit's runs are uploaded.
+        A study is an automated audit's question with the runs it launched to answer it, its claims and its write-up, each claim checked against the logs.
+        Studies come from ma-auto-evals' L2 auditor; plain Inspect runs never make one, so this page stays empty for them.
       </EmptyState>
     );
   } else if (phone) {

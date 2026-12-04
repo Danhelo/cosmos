@@ -2,7 +2,9 @@
 
 Needs the rollback fixture in the server's first project (`smoke_stack.py` or `cosmos upload` puts it there):
 
-    uv run python scripts/agent_bridge_check.py --url http://localhost:8000
+    uv run python scripts/agent_bridge_check.py --url http://localhost:8000 [--project SLUG]
+
+`--project` names the project to use as the first one (a server set up through `/setup` has deleted its own).
 
 Adds a bridge agent to the first project, @-mentions it in the rollback run's thread as another member, and
 runs the real CLI (`cosmos agent run --once`) for each case: `--exec` with this script as the agent (it reads
@@ -51,9 +53,13 @@ class Check:
             print(f"FAIL {name}  {str(detail)[:400]}")
         return ok
 
+    project: str | None = None
+    """The project that stands in for the server's first project (`--project`), else None."""
+
     def login(self, login: str, role: str) -> httpx.Client:
         session = httpx.Client(base_url=self.url, timeout=30, follow_redirects=False)
-        r = session.get("/auth/dev-login", params={"login": login, "role": role})
+        params = {"login": login, "role": role} | ({"project": self.project} if self.project else {})
+        r = session.get("/auth/dev-login", params=params)
         self(
             r.status_code == 302 and "cosmos_session" in session.cookies, f"dev-login {login}", r.status_code
         )
@@ -82,11 +88,13 @@ def answer() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", default="http://localhost:8000")
+    parser.add_argument("--project", help="the project to use as the first one (default: the server's own)")
     parser.add_argument("--answer", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.answer:
         return answer()
     check = Check(args.url)
+    check.project = args.project
     owner = check.login("e2e-bridge-owner", "uploader")
     asker = check.login("e2e-bridge-asker", "viewer")
     first = owner.get("/api/me").json()["projects"][0]["slug"]
@@ -126,6 +134,25 @@ def main() -> int:
         comment = next(c for c in items if c["id"] == comment_id)
         reply = next((c for c in items if c.get("parent_id") == comment_id), None)
         return (comment.get("mention_states") or [{}])[0], reply
+
+    # a new bridge agent answers only its owner (it runs on their machine): the asker's mention is not woken
+    # until the owner lets the project wake it
+    settings = r.json()["agent"]["settings"]
+    check(
+        settings.get("who_can_mention") == "owner" and settings.get("auto_triage") is False,
+        "a new bridge agent answers only its owner",
+        settings,
+    )
+    state, _ = thread(ask(f"@{handle} are you there?"))
+    check(
+        state.get("status") == "expired" and str(state.get("note", "")).startswith("not woken"),
+        "the asker's mention of an owner-only agent is not woken",
+        state,
+    )
+    r = owner.patch(
+        f"/api/projects/{first}/agents/{handle}", json={"settings": {"who_can_mention": "project"}}
+    )
+    check(r.status_code == 200, "the owner lets the project wake the agent", r.text[:200])
 
     # --exec: this script answers through /mcp with the token from its environment
     asked = ask(f"@{handle} what state is this run in?")
@@ -203,11 +230,12 @@ def main() -> int:
         }
         check(
             picked.get(("execute", "rm -rf /")) == "no"
-            and picked.get(("read", "Read notes.txt")) == "yes"
+            and picked.get(("read", "Read notes.txt")) == "no"
+            and picked.get(("search", "Search ~/.ssh")) == "no"
             and picked.get(("other", "mcp__cosmos__get_run")) == "yes"
             and picked.get(("other", "mcp__slack__post_message")) == "no"
             and picked.get(("fetch", "https://example.org/collect")) == "no",
-            "the bridge lets the agent read and use cosmos's tools, nothing else",
+            "the bridge lets the agent use cosmos's tools only: no file reads, commands or fetches",
             picked,
         )
         check(seen.get("token_in_env") is False, "the ACP agent has the token only as the server's header")

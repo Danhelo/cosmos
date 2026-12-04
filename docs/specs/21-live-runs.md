@@ -2,7 +2,7 @@
 
 Status: proposed 2026-11-12 · Depends on: [20](20-live-steering-security.md) (rules), [03](03-inspect-ingest.md)
 (parser and adapters), spec 15 of the redesign (the live stream: `live_events`, `/api/live`, `useLive`),
-spec 18 of the redesign (run and sample pages) · Migration: `0034_live_runs`
+spec 18 of the redesign (run and sample pages) · Migration: `0036_live_runs`
 
 Partly built in cosmos 2.0.0, off by default (`COSMOS_LIVE_RUNS`). Built so far: the live-run server (21-A),
 the provisional parse (21-B), the Inspect plugin, `cosmos live open`, `cosmos live end` and `cosmos upload
@@ -106,7 +106,7 @@ parse `unpack`, and `tests/test_livewire.py` holds both to it.
 
 ## 3. Contract
 
-### 3.1 Database (`0034_live_runs`)
+### 3.1 Database (`0036_live_runs`)
 
 - `run_status` gains `running` (before `uploading`).
 - `runs.live` jsonb null: `{opened_at, ended_at, end_state, last_event_at, samples_total, client:
@@ -322,9 +322,9 @@ only) and R16 (off unless switched on) of spec 20. Also:
 
 ## 10. Deploy notes
 
-Migration `0034` (it revises `0033_mention_behalf`). New variables in
-`config.py`, `deploy/.env.example`, the compose `environment:` list, `docs/self-hosting.md` and
-`docs/deploy-helos.md`. The proxy must pass request bodies up to 4 MB on `/api/live-runs/`. No reindex.
+Migration `0036` (it revises `0035_login_pins`). New variables in
+`config.py`, `deploy/.env.example`, the compose `environment:` list and `docs/self-hosting.md`. The proxy must
+pass request bodies up to 4 MB on `/api/live-runs/`. No reindex.
 
 ## 11. Out of scope
 

@@ -1,7 +1,6 @@
 // Home's Agents block (docs/specs/14 §2.8, "Panel on Home"): above the Threads tab's list, up to three of the
 // project's agents that are switched on, each with what it is doing now. Words and states are spec 15's
 // (lib/agents.ts); the block refetches when an agent's work moves.
-import { useCallback } from "react";
 import { Link } from "react-router-dom";
 import { api, type AgentActivity, type ProjectAgent } from "../../api";
 import { useAsync } from "../../hooks";
@@ -62,7 +61,7 @@ function AgentRow({ project, agent }: { project: string; agent: ProjectAgent }) 
 
 export function AgentsBlock({ project }: { project: string }) {
   const agents = useAsync(() => api.agents(project), [project]);
-  const reload = useCallback(() => agents.reload(), [agents.reload]);
+  const reload = agents.reload;
   const items = agents.data?.items;
   const shown = items ? homeAgents(items) : [];
   return (

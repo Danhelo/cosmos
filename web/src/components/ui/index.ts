@@ -35,3 +35,4 @@ export { ToastProvider, useConfirm, useToast, type ToastInput } from "./Toast";
 // Markdown (spec 15)
 export { CitationChip } from "./CitationChip";
 export { Markdown } from "./Markdown";
+export { DisplayText } from "./DisplayText";

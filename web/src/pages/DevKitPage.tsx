@@ -753,7 +753,7 @@ function Kit() {
           title="Delete the project?"
           body="Its runs, comments and highlights go too."
           confirmLabel="Delete"
-          typeToConfirm="orbit-dev"
+          typeToConfirm="playground"
           onCancel={() => setDialog(null)}
           onConfirm={() => setDialog(null)}
         />
@@ -791,7 +791,7 @@ function Kit() {
             Try fewer filters, or another run.
           </EmptyState>
         </Panel>
-        <EmptyState icon="terminal" title="No runs yet" command="cosmos upload logs/live/run --project orbit-dev" variant="page">
+        <EmptyState icon="terminal" title="No runs yet" command="cosmos upload logs/live/run --project playground" variant="page">
           Upload a run folder with the CLI, or link a GitHub repository for Actions uploads.
         </EmptyState>
         <Empty title="Nothing here (the old Empty)">It keeps working until the pages move to EmptyState.</Empty>

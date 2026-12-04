@@ -12,8 +12,12 @@ from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 
-def make_engine(database_url: str) -> Engine:
-    return create_engine(database_url, pool_pre_ping=True, future=True)
+def make_engine(database_url: str, *, pool_size: int = 5, max_overflow: int = 10) -> Engine:
+    """An engine with `pool_size` connections kept open and up to `max_overflow` more under load
+    (COSMOS_DB_POOL_SIZE, COSMOS_DB_MAX_OVERFLOW for the server and the worker)."""
+    return create_engine(
+        database_url, pool_pre_ping=True, future=True, pool_size=pool_size, max_overflow=max_overflow
+    )
 
 
 def make_sessionmaker(engine: Engine) -> sessionmaker[Session]:

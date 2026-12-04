@@ -2,8 +2,10 @@
 // page asks for, while the tab is visible. The server only says that a stream moved ("thread:run:abc" reached
 // seq 12); whoever shows that stream reads what changed through REST. After `hello` (first connect and every
 // reconnect) everything shown reloads. When live updates cannot be had (no `hello` within 10 s, three errors in
-// a minute, the server answers 503, mock mode) the page polls every 4 s instead: every listener is told to
-// reload. Stream kinds are an open set; a stream's name is "<kind>:<key>" as the server sends it.
+// a minute, the server answers 503) the page polls every 4 s instead, every listener told to reload, and tries
+// the stream again after 30 s, then after twice as long each time it fails again (at most 5 minutes), and at
+// once when the tab shows again or the browser comes back online. Without a stream to open (mock mode) it only
+// polls. Stream kinds are an open set; a stream's name is "<kind>:<key>" as the server sends it.
 // A pure hub (testable without a DOM, with any EventSource) and two thin hooks.
 import { useEffect, useRef } from "react";
 import { api, type LiveScopes } from "../api";
@@ -12,6 +14,9 @@ export const POLL_MS = 4000;
 export const HELLO_MS = 10_000;
 export const ERROR_WINDOW_MS = 60_000;
 export const MAX_ERRORS = 3;
+/** The first wait before trying the stream again after falling back to polling; doubled on each failure. */
+export const RETRY_MS = 30_000;
+export const RETRY_MAX_MS = 5 * 60_000;
 const MAX_SCOPES = 3;
 const CLOSED = 2; // EventSource.CLOSED: the browser will not reconnect by itself
 
@@ -39,6 +44,8 @@ export type LiveHub = {
   /** Listens to one stream; reloads reach every listener. */
   subscribe(name: string, listener: (signal: LiveSignal) => void): () => void;
   setVisible(visible: boolean): void;
+  /** Tries the stream again now when polling after a failure (the browser came back online). */
+  retry(): void;
   mode(): LiveMode;
 };
 
@@ -60,7 +67,10 @@ export function createLiveHub(options: LiveHubOptions): LiveHub {
   const listeners = new Map<string, Set<(signal: LiveSignal) => void>>();
   const requests: { scopes: LiveScopes }[] = [];
   let visible = true;
-  let fellBack = false; // once live updates failed, this page polls
+  let unavailable = false; // no stream to open at all (mock mode): this page only polls
+  let failures = 0; // falls back since the last hello: the next wait doubles with each
+  let retryAt: number | null = null; // while falling back: when the stream may be tried again
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let current: string | null = null;
   let source: EventSourceLike | null = null;
   let helloTimer: ReturnType<typeof setTimeout> | null = null;
@@ -80,18 +90,26 @@ export function createLiveHub(options: LiveHubOptions): LiveHub {
     source = null;
     if (helloTimer !== null) clearTimeout(helloTimer);
     if (pollTimer !== null) clearInterval(pollTimer);
-    helloTimer = pollTimer = null;
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    helloTimer = pollTimer = retryTimer = null;
     errors = [];
+  };
+
+  const retryNow = () => {
+    retryAt = null;
+    if (current !== null) connect(current);
   };
 
   const poll = () => {
     disconnect();
     state = "polling";
     pollTimer = setInterval(reloadAll, POLL_MS);
+    if (retryAt !== null) retryTimer = setTimeout(retryNow, Math.max(0, retryAt - Date.now()));
   };
 
   const fallBack = () => {
-    fellBack = true;
+    failures += 1;
+    retryAt = Date.now() + Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (failures - 1));
     poll();
   };
 
@@ -100,11 +118,15 @@ export function createLiveHub(options: LiveHubOptions): LiveHub {
     helloTimer = setTimeout(fallBack, HELLO_MS);
   };
 
-  const connect = (target: string) => {
+  function connect(target: string) {
     disconnect();
-    if (fellBack) return poll();
+    if (unavailable || (retryAt !== null && Date.now() < retryAt)) return poll();
+    retryAt = null;
     const opened = options.open(target);
-    if (opened === null) return fallBack();
+    if (opened === null) {
+      unavailable = true;
+      return poll();
+    }
     source = opened;
     state = "connecting";
     armHello();
@@ -113,6 +135,7 @@ export function createLiveHub(options: LiveHubOptions): LiveHub {
       if (helloTimer !== null) clearTimeout(helloTimer);
       helloTimer = null;
       state = "live";
+      failures = 0;
       reloadAll();
     });
     opened.addEventListener("moved", (event) => {
@@ -134,7 +157,7 @@ export function createLiveHub(options: LiveHubOptions): LiveHub {
       state = "connecting";
       armHello();
     });
-  };
+  }
 
   const settle = () => {
     const wanted = requests.length > 0 && visible ? url(mergeScopes(requests.map((r) => r.scopes))) : null;
@@ -172,7 +195,12 @@ export function createLiveHub(options: LiveHubOptions): LiveHub {
     setVisible(next) {
       if (next === visible) return;
       visible = next;
+      // back on the tab: the stream is tried at once, whatever the wait after a failure
+      if (visible) retryAt = null;
       settle();
+    },
+    retry() {
+      if (state === "polling" && !unavailable) retryNow();
     },
     mode: () => state,
   };
@@ -216,6 +244,7 @@ function hub(): LiveHub {
     made.setVisible(document.visibilityState === "visible");
     document.addEventListener("visibilitychange", () => made.setVisible(document.visibilityState === "visible"));
   }
+  if (typeof window !== "undefined") window.addEventListener("online", () => made.retry());
   shared = made;
   return made;
 }

@@ -1,6 +1,6 @@
 # 08 Researcher experience
 
-Status: proposed · Depends on: [01](01-projects.md); parts use [03](03-inspect-ingest.md) and
+Status: built (in 2.0.0; contract in [SPEC.md](../SPEC.md)) · Depends on: [01](01-projects.md); parts use [03](03-inspect-ingest.md) and
 [06](06-health.md) · Migration: `0013_researcher_ux`
 
 ## Goal

@@ -1117,7 +1117,7 @@ def test_rate_limiter_window():
     for i in range(1000):  # old keys are forgotten
         limiter.hit(f"k{i}")
     now[0] = 200.0
-    for i in range(1000):
+    for _ in range(1000):
         limiter.hit("z")
     assert set(limiter._hits) <= {"z"} | {f"k{i}" for i in range(1000)}
     assert "b" not in limiter._hits

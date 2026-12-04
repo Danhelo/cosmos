@@ -67,7 +67,9 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _mock_server(router: respx.MockRouter, missing: list[str] | None = None) -> dict[str, list]:
+def _mock_server(
+    router: respx.MockRouter, missing: list[str] | None = None, same_as: dict[str, str] | None = None
+) -> dict[str, list]:
     calls: dict[str, list] = {"create": [], "put": [], "finish": []}
 
     def create(request: httpx.Request) -> httpx.Response:
@@ -80,6 +82,7 @@ def _mock_server(router: respx.MockRouter, missing: list[str] | None = None) -> 
                 "run_slug": "abcd2345",
                 "missing": hashes if missing is None else missing,
                 "url": f"{SERVER}/runs/abcd2345",
+                "same_as": same_as,
             },
         )
 
@@ -145,6 +148,27 @@ def test_upload_only_sends_missing_blobs(runner: CliRunner, run_dir: Path) -> No
     assert result.exit_code == 0, result.output
     assert calls["put"] == [only]
     assert "1 of 4 blob(s)" in result.stderr
+
+
+def test_uploading_the_same_files_again_says_so_and_goes_ahead(runner: CliRunner, run_dir: Path) -> None:
+    same = {"slug": "zzzz9999", "url": f"{SERVER}/runs/zzzz9999"}
+    with respx.mock(assert_all_called=False) as router:
+        calls = _mock_server(router, missing=[], same_as=same)
+        result = _upload(runner, run_dir, "--sha", "abc1234")
+    assert result.exit_code == 0, result.output
+    assert f"run zzzz9999 already has exactly these files ({SERVER}/runs/zzzz9999)" in result.stderr
+    assert calls["finish"] == [True]  # a CI job that uploads the same folder twice still works
+
+
+def test_a_folder_without_inspect_logs_is_uploaded_with_a_warning(runner: CliRunner, tmp_path: Path) -> None:
+    folder = tmp_path / "notinspect"
+    folder.mkdir()
+    (folder / "hello.json").write_text('{"hello": "world"}')
+    with respx.mock() as router:
+        _mock_server(router)
+        result = _upload(runner, folder, "--sha", "abc1234")
+    assert result.exit_code == 0, result.output
+    assert "warning: no Inspect logs" in result.stderr and "no samples" in result.stderr
 
 
 def test_options_override_manifest(runner: CliRunner, run_dir: Path) -> None:

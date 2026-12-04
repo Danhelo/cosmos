@@ -13,13 +13,14 @@ import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { adapterLabel, ADAPTER_ORDER, gridLabels } from "../lib/adapters";
 import { activeCount, normalizePr, toggleValue } from "../lib/filters";
 import { plural, timeAgo, truncate } from "../lib/format";
-import { LEVELS, levelCountsText } from "../lib/health";
+import { LEVEL_LABEL, levelCountsText, levelFromParam, levelParam } from "../lib/health";
 import { useLivePoll } from "../components/livePoll";
 import { listPollDelay, liveStrip } from "../lib/liveRun";
 import { groupByStudy, studyRole, type RunGroup } from "../lib/studies";
 import { hasRole, RUNS_KEYS } from "../lib/projects";
 import { carriesLabel, splitTagQuery } from "../lib/tags";
 import { breakable } from "../lib/wrap";
+import { Term } from "../components/Term";
 
 const LIMIT = 50;
 const STATUSES = ["running", "ready", "parsing", "queued", "uploading", "failed"];
@@ -39,7 +40,7 @@ function prLabel(p: PrSummary) {
 }
 
 function CommitList({ project, pr, sha, onSelect }: { project: string; pr: string; sha?: string; onSelect: (sha?: string) => void }) {
-  const commits = useAsync(() => api.commits({ project, pr, limit: 100 }), [project, pr]);
+  const commits = useAsync(() => api.commits({ project, pr, limit: 100 }), [project, pr], { keepPrevious: true });
   return (
     <section className="side-section" aria-labelledby="commits-heading">
       <h2 id="commits-heading" className="side-heading">
@@ -114,7 +115,7 @@ function RunRow({ run, tag, vocabulary }: { run: RunSummary; tag?: string; vocab
             {health ? (
               <>
                 <LevelStar level={health.level} />
-                <span className="sr-only">{health.level}: </span>
+                <span className="sr-only">{LEVEL_LABEL[health.level]}: </span>
               </>
             ) : null}
           </span>
@@ -171,15 +172,8 @@ function RunRow({ run, tag, vocabulary }: { run: RunSummary; tag?: string; vocab
       </td>
       <td className="small cell-uploaded" title={`${run.uploader ?? "unknown"} · ${run.created_at}`}>
         <span className="run-uploaded">
-          {run.uploader ? (
-            <>
-              <span className="run-uploader hide-sm">{run.uploader}</span>
-              <span className="hide-sm muted" aria-hidden="true">
-                ·
-              </span>
-            </>
-          ) : null}
-          <span className="nowrap">{timeAgo(run.created_at)}</span>
+          {run.uploader ? <span className="run-uploader hide-sm">{run.uploader}</span> : null}
+          <span className="nowrap muted">{timeAgo(run.created_at)}</span>
         </span>
       </td>
     </tr>
@@ -195,7 +189,7 @@ function StudyGroup({ group, tag, vocabulary }: { group: RunGroup; tag?: string;
         <th scope="rowgroup" colSpan={6}>
           <span className="runs-study-head">
             <Badge variant="outline" size="sm">
-              L2 study
+              <Term id="l2">L2 study</Term>
             </Badge>
             <Link to={`/studies/${encodeURIComponent(study.slug)}`}>{breakable(study.name)}</Link>
             <span className="muted small">{plural(group.runs.length, "run")} on this page</span>
@@ -217,7 +211,7 @@ function useHealthCounts(query: Record<string, string | undefined>) {
     const levels = [undefined, ...CHIP_LEVELS];
     const totals = await Promise.all(levels.map((health) => api.runs({ ...rest, health, limit: 1 }).then((p) => p.total)));
     return { all: totals[0]!, ...Object.fromEntries(CHIP_LEVELS.map((level, i) => [level, totals[i + 1]!])) } as Record<HealthLevel | "all", number>;
-  }, [key]);
+  }, [key], { keepPrevious: true });
 }
 
 export function RunsPage() {
@@ -233,8 +227,10 @@ export function RunsPage() {
   // `tag:<name>` typed in the query box is the tag filter (it wins over More filters' Tag); the rest is the text
   const typed = splitTagQuery(filters.q ?? "");
   const tag = typed.tag ?? filters.tag;
-  const query = { ...filters, q: typed.tag ? typed.rest || undefined : filters.q, tag, pr: pr ?? undefined, project };
-  const runs = useAsync(() => api.runs({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)]);
+  // the URL names a level by its label (`?health=problem`); the API takes its own word
+  const level = levelFromParam(filters.health);
+  const query = { ...filters, q: typed.tag ? typed.rest || undefined : filters.q, tag, pr: pr ?? undefined, health: level, project };
+  const runs = useAsync(() => api.runs({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)], { keepPrevious: true });
   // live rows (spec 21) move on: the page asks again every minute while one is shown, never otherwise
   useLivePoll((hidden) => listPollDelay(runs.data?.items, hidden), runs.reload);
   const counts = useHealthCounts(query);
@@ -250,7 +246,6 @@ export function RunsPage() {
   const filtering = activeCount(filters, ["offset", "q"]) > 0 || Boolean(filters.q);
   // a project without a run shows how to upload one; its filters and PR rail wait for the first run
   const empty = runs.data !== undefined && runs.data.total === 0 && !filtering;
-  const level = LEVELS.includes(filters.health as HealthLevel) ? (filters.health as HealthLevel) : undefined;
   const arrive = useArrival(runs.data !== undefined, project);
 
   const prFacets: Facet[] = [{ value: "", label: "All runs" }, ...(prs.data?.items ?? []).map((p) => ({ value: String(p.pr), label: prLabel(p) }))];
@@ -264,9 +259,9 @@ export function RunsPage() {
         All
       </FilterChip>
       {CHIP_LEVELS.map((l) => (
-        <FilterChip key={l} active={level === l} onClick={() => set({ health: level === l ? undefined : l })} count={counts.data?.[l]} countHeld={held(allDigits - 1)} className={`health-chip health-chip-${l}`}>
+        <FilterChip key={l} active={level === l} onClick={() => set({ health: level === l ? undefined : levelParam(l) })} count={counts.data?.[l]} countHeld={held(allDigits - 1)} className={`health-chip health-chip-${l}`}>
           <LevelStar level={l} />
-          {l}
+          {LEVEL_LABEL[l]}
         </FilterChip>
       ))}
     </div>
@@ -335,7 +330,7 @@ export function RunsPage() {
     ...(filters.sha ? [{ key: "sha", label: <span className="mono">{filters.sha.slice(0, 7)}</span>, onRemove: () => set({ sha: undefined }) }] : []),
     ...(filters.scenario ? [{ key: "scenario", label: filters.scenario, onRemove: () => set({ scenario: undefined }) }] : []),
     ...(filters.condition ? [{ key: "condition", label: filters.condition, onRemove: () => set({ condition: undefined }) }] : []),
-    ...(level ? [{ key: "health", label: level, onRemove: () => set({ health: undefined }) }] : []),
+    ...(level ? [{ key: "health", label: LEVEL_LABEL[level], onRemove: () => set({ health: undefined }) }] : []),
     ...(filters.adapter ? [{ key: "adapter", label: adapterLabel(filters.adapter), onRemove: () => set({ adapter: undefined }) }] : []),
     ...(filters.status ? [{ key: "status", label: filters.status, onRemove: () => set({ status: undefined }) }] : []),
     ...(filters.has_rejected ? [{ key: "has_rejected", label: "has rejected ops", onRemove: () => set({ has_rejected: undefined }) }] : []),
@@ -438,7 +433,7 @@ export function RunsPage() {
           <FilterBar
             className="runs-filters"
             label="Filter runs"
-            query={<DebouncedInput type="search" aria-label="Filter by name, slug, branch or tag:name" placeholder="Name, slug, branch or tag:…" value={filters.q ?? ""} onCommit={(q) => set({ q }, true)} />}
+            query={<DebouncedInput type="search" aria-label="Filter by name, slug, branch or tag:name" placeholder="Name, or tag:…" value={filters.q ?? ""} onCommit={(q) => set({ q }, true)} />}
             controls={controls}
             more={more}
             moreCount={moreCount}

@@ -134,7 +134,11 @@ a.run-pr:hover {
 .run-count-slash {
   color: var(--fg-muted);
 }
+/* at least 24px across (WCAG 2.5.8) even for one digit; its ::after still lights the whole cell */
 .run-count {
+  display: inline-block;
+  min-width: var(--s-24);
+  text-align: left;
   padding: 0;
   border: 0;
   background: none;

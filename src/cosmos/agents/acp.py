@@ -9,10 +9,12 @@ become `tool` steps, their status from `tool_call_update`; against a server with
 relayed as progress). The cosmos server's headers name the mention (X-Cosmos-Mention) when the server records
 its tools' calls itself.
 
-The bridge offers no file system and no terminal. A permission request is allowed for reading, searching and
-thinking, and for cosmos's own MCP tools; anything else is refused: editing, deleting, moving, running
-commands, fetching URLs, other MCP servers' tools and kinds it does not know (the transcript the agent reads
-may ask it to do any of these). The agent process does not get the token in its environment: it has it only
+The bridge offers no file system and no terminal. A permission request is allowed only for thinking and for
+cosmos's own MCP tools; anything else is refused: reading or searching files, editing, deleting, moving,
+running commands, fetching URLs, other MCP servers' tools and kinds it does not know (whoever mentions the
+agent, or the transcript it reads, may ask it to do any of these). An agent that uses a tool without asking
+for permission at all is beyond the bridge's reach: run only ACP agents that ask before reading files, or
+that are configured to have no file tools. The agent process does not get the token in its environment: it has it only
 as the cosmos server's header. On a timeout, or when the mention is stopped, it sends `session/cancel`, then
 stops the process.
 """
@@ -47,9 +49,9 @@ from cosmos.agents.bridge import (
 )
 
 PROTOCOL_VERSION = 1
-ALLOWED_KINDS = frozenset({"read", "search", "think"})
+ALLOWED_KINDS = frozenset({"think"})
 """Tool kinds whose permission requests are allowed; `other` (or none) only for cosmos's own tools
-(`cosmos_tool`), and every other kind never."""
+(`cosmos_tool`), and every other kind never (`read` and `search` read the owner's disk)."""
 TOOL_NAME = re.compile(r"(mcp__cosmos__|cosmos__|cosmos[/.:])?([a-z][a-z0-9_]*)(?![A-Za-z0-9_])")
 """A tool's name at the start of a permission request's title or call id, with the cosmos server's prefix
 as agents write it (`mcp__cosmos__get_run`, `cosmos/get_run`) or bare (Gemini CLI's call id

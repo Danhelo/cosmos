@@ -3,7 +3,11 @@
 Database
     pg_url          (session) URL of a migrated throwaway Postgres: `COSMOS_TEST_DATABASE_URL` if set, else a
                     cluster started with initdb/pg_ctl from `PG_BIN` (default: newest /usr/lib/postgresql/*/bin)
-                    on a free port in a temp dir. DB tests are skipped when neither is available.
+                    on a free port in a temp dir. When neither is available the DB tests fail, unless
+                    COSMOS_TEST_ALLOW_NO_DB=1, which skips them and ends the run with a banner. Under
+                    `pytest -n` (xdist) each worker gets its own: a cluster of its own, or a database
+                    `<name>_<worker>` on the server `COSMOS_TEST_DATABASE_URL` names (made, and dropped at the
+                    end). A test that makes a scratch database gives it a name no other test uses.
     engine          (session) SQLAlchemy engine for `pg_url`.
     db              a Session for direct ORM access; all tables are truncated after the test, and the first
                     project (`DEFAULT_PROJECT`, "default", id 1) is created again, as the migration does.
@@ -57,6 +61,7 @@ GitHub App
 
 from __future__ import annotations
 
+import functools
 import glob
 import hashlib
 import json
@@ -79,7 +84,7 @@ import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from github_fake import FakeGitHub
-from sqlalchemy import Engine, create_engine, select, text
+from sqlalchemy import Engine, create_engine, make_url, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
@@ -92,6 +97,20 @@ from cosmos.projects import grant
 
 FIXTURES = Path(__file__).parent / "fixtures"
 UPLOAD_SUFFIXES = (".eval", ".json", ".html")
+
+# A TestClient's peer is "testclient" unless told otherwise, which is not an IP address and so not a local
+# client (`cosmos.api.auth.local_client`, which dev login asks): tests talk from loopback, as a developer would.
+_test_client_init = TestClient.__init__
+
+
+@functools.wraps(_test_client_init)
+def _loopback_test_client(
+    self: TestClient, *args: Any, client: tuple[str, int] = ("127.0.0.1", 50000), **kwargs
+):
+    _test_client_init(self, *args, client=client, **kwargs)
+
+
+TestClient.__init__ = _loopback_test_client  # type: ignore[method-assign]
 
 
 # --- Postgres -------------------------------------------------------------------------------
@@ -183,16 +202,20 @@ def pg_url() -> Iterator[str]:
     """URL of a migrated, throwaway Postgres database (see module docstring)."""
     url = os.environ.get("COSMOS_TEST_DATABASE_URL")
     cluster: _TempCluster | None = None
+    worker_db: str | None = None
+    if url and (worker := os.environ.get("PYTEST_XDIST_WORKER")):
+        # pytest -n: every worker gets a database of its own on the shared server.
+        url, worker_db = _worker_database(url, worker), worker
     if not url:
         bin_dir = _pg_bin()
         if bin_dir is None:
-            pytest.skip("no Postgres available (set COSMOS_TEST_DATABASE_URL or PG_BIN)")
+            _no_postgres("no Postgres available (set COSMOS_TEST_DATABASE_URL or PG_BIN)")
         cluster = _TempCluster(bin_dir)
         try:
             url = cluster.start()
         except (subprocess.SubprocessError, OSError) as exc:
             cluster.stop()
-            pytest.skip(f"could not start a temporary Postgres: {exc}")
+            _no_postgres(f"could not start a temporary Postgres: {exc}")
     try:
         upgrade(url)
         _truncate(create_engine(url, poolclass=NullPool))
@@ -200,6 +223,66 @@ def pg_url() -> Iterator[str]:
     finally:
         if cluster is not None:
             cluster.stop()
+        if worker_db is not None:
+            _drop_database(url)
+
+
+ALLOW_NO_DB = "COSMOS_TEST_ALLOW_NO_DB"
+NO_DB_SKIP = "no Postgres for the DB tests"
+"""The start of the skip reason of a DB test skipped under COSMOS_TEST_ALLOW_NO_DB=1."""
+
+
+def _no_postgres(reason: str) -> None:
+    """No database for the DB tests: they fail (more than half the suite would otherwise skip and the run
+    still pass), unless COSMOS_TEST_ALLOW_NO_DB=1 says to skip them; the run then ends with a banner."""
+    if os.environ.get(ALLOW_NO_DB) == "1":
+        pytest.skip(f"{NO_DB_SKIP}: {reason}")
+    pytest.fail(
+        f"{reason}. The DB tests need Postgres (see CONTRIBUTING.md); "
+        f"set {ALLOW_NO_DB}=1 to skip them instead",
+        pytrace=False,
+    )
+
+
+def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pytest.Config) -> None:
+    """A banner when DB tests were skipped for want of Postgres: such a run is not a pass."""
+    skipped = [
+        report
+        for report in terminalreporter.stats.get("skipped", [])
+        if isinstance(report.longrepr, tuple) and NO_DB_SKIP in str(report.longrepr[-1])
+    ]
+    if skipped:
+        terminalreporter.write_sep("!", f"{len(skipped)} DB tests SKIPPED: no Postgres", red=True, bold=True)
+        terminalreporter.write_line(
+            f"{ALLOW_NO_DB}=1 skipped every test that needs the database: this run does not show the suite "
+            "passes. Start Postgres (see CONTRIBUTING.md) and run the tests again.",
+            red=True,
+        )
+
+
+def _admin_engine(url: str) -> Engine:
+    """An AUTOCOMMIT engine on the server's `postgres` database, for CREATE and DROP DATABASE."""
+    return create_engine(
+        make_url(url).set(database="postgres"), poolclass=NullPool, isolation_level="AUTOCOMMIT"
+    )
+
+
+def _worker_database(url: str, worker: str) -> str:
+    """A fresh database `<name>_<worker>` next to the one `url` names, and its URL."""
+    worker_url = make_url(url).set(database=f"{make_url(url).database}_{worker}")
+    admin = _admin_engine(url)
+    with admin.connect() as conn:
+        conn.execute(text(f'DROP DATABASE IF EXISTS "{worker_url.database}" WITH (FORCE)'))
+        conn.execute(text(f'CREATE DATABASE "{worker_url.database}"'))
+    admin.dispose()
+    return worker_url.render_as_string(hide_password=False)
+
+
+def _drop_database(url: str) -> None:
+    admin = _admin_engine(url)
+    with admin.connect() as conn:
+        conn.execute(text(f'DROP DATABASE IF EXISTS "{make_url(url).database}" WITH (FORCE)'))
+    admin.dispose()
 
 
 @pytest.fixture(scope="session")
@@ -246,7 +329,7 @@ def settings(pg_url: str, tmp_path: Path) -> Settings:
     return Settings(
         database_url=pg_url,
         public_url="http://testserver",
-        secret_key="test-secret-key",
+        secret_key="test-secret-key-at-least-32-characters",
         github_client_id="test-client-id",
         github_client_secret="test-client-secret",
         access_repo="",

@@ -31,7 +31,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, and_, select
+from sqlalchemy import ColumnElement, and_, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -62,6 +62,10 @@ class FileEntry(BaseModel):
     path: str = Field(min_length=1, max_length=1024)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     size: int = Field(ge=0)
+
+
+MAX_MANIFEST_BYTES = 1024 * 1024
+"""Largest manifest an upload may announce, as JSON (a manifest is a few KB; it is stored with the run)."""
 
 
 class UploadCreate(BaseModel):
@@ -451,6 +455,8 @@ def create_upload(
     db: DbSession,
     settings: SettingsDep,
 ) -> dict:
+    if len(json.dumps(body.manifest, default=str)) > MAX_MANIFEST_BYTES:
+        raise HTTPException(413, f"manifest: larger than {MAX_MANIFEST_BYTES // 1024 // 1024} MB")
     if _holds_nul(body.manifest):
         raise HTTPException(400, "manifest: holds a NUL character")
     project = upload_project(caller, body.manifest)
@@ -492,8 +498,16 @@ def create_upload(
         )
     known = {b.sha256: b for b in db.scalars(select(Blob).where(Blob.sha256.in_(sizes)))}
     for sha, size in sizes.items():
-        if known[sha].size != size:
-            raise HTTPException(400, f"blob {sha[:12]}… already exists with a different size")
+        if known[sha].size == size:
+            continue
+        if known[sha].storage_key is None:
+            # Nobody has sent these bytes yet, so no announced size proves anything: an upload that announced
+            # a wrong size (before or after this one) must not block anyone else's upload of the file. The
+            # largest size announced is kept, as the most the PUT reads; the PUT stores bytes whose hash
+            # matches, with their own size.
+            known[sha].size = max(known[sha].size, size)
+            continue
+        raise HTTPException(400, f"blob {sha[:12]}… already exists with a different size")
 
     announced = {path: entry.sha256 for path, entry in files.items()}
     if (run := _unfinished_upload(db, caller, project, manifest, announced, source)) is not None:
@@ -534,17 +548,51 @@ def create_upload(
     db.flush()
     missing = _missing(db, run)
     queue_check(db, run)
+    same = _same_files(db, run, announced)
     db.commit()
-    return _created(settings, caller, run, missing, resumed=False)
+    return _created(settings, caller, run, missing, resumed=False, same=same)
 
 
-def _created(settings: Settings, caller: Caller, run: Run, missing: list[str], *, resumed: bool) -> dict:
+def _same_files(db: Session, run: Run, announced: dict[str, str]) -> Run | None:
+    """The latest other live run of the project with exactly these files (paths and contents), if any."""
+    if not announced:
+        return None
+    pairs = tuple_(RunFile.path, RunFile.sha256).in_(list(announced.items()))
+    holding = (
+        select(RunFile.run_id).where(pairs).group_by(RunFile.run_id).having(func.count() == len(announced))
+    )
+    total = select(func.count()).select_from(RunFile).where(RunFile.run_id == Run.id).scalar_subquery()
+    return db.scalar(
+        select(Run)
+        .where(
+            Run.id.in_(holding),
+            Run.id != run.id,
+            Run.project_id == run.project_id,
+            Run.deleted_at.is_(None),
+            Run.status != "uploading",
+            total == len(announced),
+        )
+        .order_by(Run.id.desc())
+        .limit(1)
+    )
+
+
+def _created(
+    settings: Settings,
+    caller: Caller,
+    run: Run,
+    missing: list[str],
+    *,
+    resumed: bool,
+    same: Run | None = None,
+) -> dict:
     """The answer of `POST /api/uploads`; a CI upload also gets the token that continues it."""
     created: dict[str, Any] = {
         "run_slug": run.slug,
         "missing": missing,
         "url": settings.run_url(run.slug),
         "resumed": resumed,
+        "same_as": {"slug": same.slug, "url": settings.run_url(same.slug)} if same is not None else None,
     }
     if isinstance(caller, CiCaller):
         created["upload_token"] = issue_upload_token(settings, run.slug, caller.ci)
@@ -598,9 +646,9 @@ async def put_blob(
                     raise HTTPException(413, "body larger than the announced size")
                 digest.update(chunk)
                 fh.write(chunk)
-        if received != blob.size:
-            raise HTTPException(400, f"size mismatch: announced {blob.size}, received {received}")
         if digest.hexdigest() != sha256:
+            if received != blob.size:
+                raise HTTPException(400, f"size mismatch: announced {blob.size}, received {received}")
             raise HTTPException(400, "sha256 mismatch")
         hit = await run_in_threadpool(scan_for_secrets, tmp, settings)
         if hit is not None:
@@ -609,6 +657,7 @@ async def put_blob(
         def store_blob() -> None:
             key = blob_key(sha256)
             store.put_file(key, tmp)
+            blob.size = received  # the bytes' own size, whatever another upload announced
             blob.storage_key = key
             blob.scanned_at = utcnow()
             db.commit()

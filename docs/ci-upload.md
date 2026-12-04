@@ -1,7 +1,7 @@
 # Uploading runs from CI
 
-CI never runs live evals and never needs a model key: it uploads what an offline (`--mock`) run, or an
-earlier step, wrote. There are three ways, from simplest:
+CI uploads what an earlier step wrote: an offline run, a scripted suite, or logs from a scheduled eval. cosmos
+never needs a model key. There are three ways, from simplest:
 
 1. **The upload action**, `uses: Danhelo/cosmos/action@v2`: one step in the job that wrote the run.
 2. **The reusable workflow** `.github/workflows/upload.yml`: a separate job that takes the run from an
@@ -10,9 +10,8 @@ earlier step, wrote. There are three ways, from simplest:
 
 All three run `cosmos upload`, with the same allowlist and secret scan as on a laptop.
 
-**Before 2.0.0 is released** there is no `v2` tag and `cosmos-evals` is not on PyPI, so `@v2` and `uv tool
-install cosmos-evals` fail. Until then use the reusable workflow with `cosmos-ref` set to a commit of `main`,
-or install the CLI with `uv tool install git+https://github.com/Danhelo/cosmos@<sha>` in a CLI step.
+`@v2` follows the 2.x releases. To use an unreleased change, pin `@main` or a commit sha instead: on a
+development version the action installs the CLI from its own checkout rather than from PyPI.
 
 On a server with the cosmos GitHub App (see [`self-hosting.md`](self-hosting.md), "GitHub App"), a workflow
 uploads with nothing stored in the repository: GitHub Actions gives each job a short-lived OIDC token, and
@@ -38,7 +37,7 @@ releases, or an exact `@v2.x.y`.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `run-dir` | (required) | run folder (ma-auto-evals output or any folder of Inspect logs) or a single `.eval`/`.json` log, relative to the workspace |
+| `run-dir` | (required) | run folder (any folder of Inspect logs) or a single `.eval`/`.json` log, relative to the workspace |
 | `url` | `COSMOS_URL` from the job's environment | the cosmos server |
 | `project` | the token's project, or the only one the uploader can upload to | project slug |
 | `name` | | run display name |
@@ -53,7 +52,7 @@ releases, or an exact `@v2.x.y`.
 
 **Credentials.** Either:
 
-- a **token**: in cosmos, **API tokens** in the user menu (`/settings/tokens`), scope **upload**, bound to
+- a **token**: in cosmos, **Settings → API tokens** in the account menu (`/settings/tokens`), scope **upload**, bound to
   the project; store it as a repository secret (`COSMOS_TOKEN`) and pass it as `token`; or
 - **no token**: grant the job `permissions: id-token: write` and install the server's GitHub App on the
   repository. The action then runs `cosmos upload --github-oidc`, which sends GitHub's OIDC token, and cosmos
@@ -63,7 +62,7 @@ releases, or an exact `@v2.x.y`.
 Pull requests from forks get neither secrets nor OIDC tokens: the action then logs a notice and skips the
 upload instead of failing (`run-url` is empty).
 
-Commit and branch come from the run's `manifest.json` (written by `experiments.run`) when present, so the job
+Commit and branch come from the run's `manifest.json` (when the framework writes one) when present, so the job
 that writes it must check out the PR head, as the example below does (`actions/checkout` defaults to GitHub's
 temporary merge commit on `pull_request`). Without a manifest the action passes the PR head sha and branch.
 Either way a run is never attached to the merge commit.
@@ -73,7 +72,9 @@ masked in the log.
 
 ### Example: ma-auto-evals
 
-`.github/workflows/cosmos.yml` in ma-auto-evals: run the offline mock suite on every PR and upload it.
+A workflow in [ma-auto-evals](https://github.com/wlanderson0/ma-auto-evals), whose runner writes a
+`manifest.json`: run the offline mock suite on every PR and upload it. For plain Inspect, replace the run step
+with your `inspect eval ... --log-dir runs/ci`.
 
 ```yaml
 name: cosmos upload
@@ -104,7 +105,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # the PR head, not the merge commit: experiments.run records this commit in manifest.json
+          # the PR head, not the merge commit: the runner records this commit in manifest.json
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
@@ -113,13 +114,13 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - name: Run the scripted (no model key) suite
-        run: uv run --locked python -m experiments.run --mock --epochs 1 --out runs/ci
+        run: uv run --locked python -m orbit_audit.l1.run --mock --epochs 1 --out runs/ci
       - name: Upload to cosmos
         id: cosmos
         uses: Danhelo/cosmos/action@v2
         with:
           run-dir: runs/ci
-          url: https://cosmos.danhelo.com
+          url: https://cosmos.example.org
           project: ma-auto-evals
           name: mock
       - run: echo "cosmos run ${{ steps.cosmos.outputs.run-url }}"
@@ -133,10 +134,10 @@ This repository tests the action against a throwaway server on every change to i
 ### One-time setup
 
 1. Install the cosmos App on the repository whose workflow uploads (from `https://github.com/apps/<slug>`,
-   or the link on the project's **Settings → Repositories** page). A repository or organisation owner
+   or the link on the project's **Settings → Repositories & CI** page). A repository or organisation owner
    approves the installation.
 2. Link the repository to the project its runs belong to: GitHub sends you to cosmos's setup page after
-   the installation, or a project admin adds it under **Settings → Repositories**.
+   the installation, or a project admin adds it under **Settings → Repositories & CI**.
 3. On that settings page each linked repository has four options for GitHub Actions:
    - **Uploads from Actions** (on): workflows of this repository may upload with their OIDC token.
    - **Check run** (on): a `cosmos` check on the uploaded commit, in progress while the run is read, then
@@ -147,10 +148,6 @@ This repository tests the action against a throwaway server on every change to i
 
 Nothing else is needed: no secret, no token, no variable in the repository.
 
-`cosmos.danhelo.com` does not use the GitHub App yet (it still signs people in through the OAuth app), so its
-uploads need a token until the App is registered there; the examples that name it show the workflow it will
-use then.
-
 ### The workflow
 
 The job needs `permissions: id-token: write` to ask for the OIDC token, and passes no `token`: the
@@ -160,7 +157,7 @@ user, `<owner>/<repo>[ci]`, into the project that links the repository. The same
 ```yaml
       - name: Upload to cosmos
         env:
-          COSMOS_URL: https://cosmos.danhelo.com
+          COSMOS_URL: https://cosmos.example.org
         run: |
           uv tool install cosmos-evals
           cosmos upload runs/ci --project ma-auto-evals --name mock --github-oidc
@@ -182,13 +179,14 @@ What cosmos checks, so a workflow cannot upload where it should not:
   not refuse the upload, and the check run goes on the commit the workflow tested. The PR number and branch
   come from GitHub, not from the run's manifest, and replace what an earlier upload of the same commit said.
   A run whose `manifest.json` names another commit is refused (422), so check out the PR head as above,
-  because `experiments.run` records the checked-out commit;
+  because a runner that writes a manifest records the checked-out commit;
 - blob uploads and `finish` come from the same workflow run.
 
 The check run (and the PR comment) reads the run's health and its comparison with the project's baseline
 (the latest ready run on its default branch): titled like "18 samples · clean" or "2 regressions vs main", it
 fails when the run failed to parse or a `fail` regression rule fires, is neutral for notices and samples that
-are not clean, and succeeds otherwise. Its summary has the samples per scenario × condition, the health flags
+are not clean, and succeeds otherwise. The check names the health levels by their API values: `clean`,
+`notice` and `dirty` are the app's unflagged, warning and problem. Its summary has the samples per scenario × condition, the health flags
 and the regressions, with links to the run and the comparison.
 
 The run page shows where the run came from ("Via: GitHub Actions · cosmos #1234", linked to the workflow
@@ -210,16 +208,15 @@ comment. It:
 4. comments the run URL on the pull request with the workflow's `GITHUB_TOKEN`, updating its previous
    comment instead of adding a new one on every push.
 
-Since `Danhelo/cosmos` is public, other repositories call it directly without copying it.
+Other repositories call it directly, without copying it.
 
 ### One-time setup
 
-1. In cosmos, open **API tokens** in the user menu, at `/settings/tokens`, and create a token with scope
+1. In cosmos, open **Settings → API tokens** in the account menu, at `/settings/tokens`, and create a token with scope
    **upload** for the project the runs belong to. It can only call the upload endpoints, and only uploads to
    that project (no `--project` needed).
-2. In the calling repository (e.g. `wlanderson0/ma-auto-evals`) → **Settings → Secrets and variables →
-   Actions**, add:
-   - `COSMOS_URL` = `https://cosmos.danhelo.com`
+2. In the calling repository → **Settings → Secrets and variables → Actions**, add:
+   - `COSMOS_URL` = `https://cosmos.example.org`
    - `COSMOS_TOKEN` = the token from step 1
 
 ### Inputs, secrets, outputs
@@ -233,7 +230,7 @@ Since `Danhelo/cosmos` is public, other repositories call it directly without co
 | `sha` | input | `manifest.json`, else PR head / pushed sha | commit the run belongs to |
 | `comment` | input | `true` | comment the URL on the PR |
 | `cosmos-url` | input | | server URL as a plain value (alternative to the secret, see below) |
-| `cosmos-repository` / `cosmos-ref` | input | `Danhelo/cosmos` / `main` (with a warning) | where the CLI is installed from; set `cosmos-ref` to the `uses:` ref |
+| `cosmos-repository` / `cosmos-ref` | input | `Danhelo/cosmos` / the newest release tag, else `main` (with a warning) | where the CLI is installed from; set `cosmos-ref` to the `uses:` ref |
 | `COSMOS_URL` | secret | | server URL |
 | `COSMOS_TOKEN` | secret, required | | upload-scope token |
 | `run-url` | output | | the run URL |
@@ -278,8 +275,8 @@ jobs:
 
 To upload a folder that is already in the checkout (no artifact), drop `artifact-name` and set
 `run-dir: path/to/run`. Set `cosmos-ref` to the same tag or SHA as the `uses:` line: a reusable workflow
-cannot see the ref it was called at, so without `cosmos-ref` the CLI comes from `main` (the job logs a
-warning). `COSMOS_TOKEN` is passed only to the configuration check and the upload step, never to checkout,
+cannot see the ref it was called at, so without `cosmos-ref` the CLI comes from the newest release tag, or
+from `main` before the first release (the job logs a warning). `COSMOS_TOKEN` is passed only to the configuration check and the upload step, never to checkout,
 artifact download, `setup-uv` or the CLI build.
 
 ## The CLI in any CI system

@@ -21,7 +21,7 @@ import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 from urllib.parse import urlencode, urlsplit, urlunsplit
@@ -78,6 +78,7 @@ SERVER_MODULES = (
 """What the server commands import; the `server` extra installs them."""
 SERVER_PANEL = "Server commands (need the server extra)"
 UPGRADE_HINT = "uv tool upgrade cosmos-evals, or pip install -U cosmos-evals"
+"""How to upgrade a CLI installed from PyPI; `upgrade_hint` says it for the other kinds of install."""
 
 
 class CliError(Exception):
@@ -111,13 +112,34 @@ def older_than(version: str, minimum: str) -> bool:
     return mine + (0,) * (width - len(mine)) < oldest + (0,) * (width - len(oldest))
 
 
+def upgrade_hint() -> str:
+    """How to upgrade this CLI. One installed from git is reinstalled from that repository (its default branch:
+    a pinned ref would give the same version again), and one installed from a checkout is updated there;
+    anything else, or an install whose record cannot be read, gets UPGRADE_HINT."""
+    try:
+        record = importlib.metadata.distribution("cosmos-evals").read_text("direct_url.json")
+        direct = json.loads(record) if record else {}
+    except (importlib.metadata.PackageNotFoundError, ValueError):
+        return UPGRADE_HINT
+    if not isinstance(direct, dict) or not isinstance(url := direct.get("url"), str):
+        return UPGRADE_HINT
+    vcs = direct.get("vcs_info")
+    if isinstance(vcs, dict) and isinstance(kind := vcs.get("vcs"), str):
+        source = f"cosmos-evals @ {kind}+{url}"
+        return f'uv tool install --force "{source}", or pip install -U "{source}"'
+    dir_info = direct.get("dir_info")
+    if isinstance(dir_info, dict) and dir_info.get("editable"):
+        return f"update the checkout it runs from ({url})"
+    return UPGRADE_HINT
+
+
 @functools.cache
 def _warn_outdated(minimum: str) -> None:
     """Once per process: this CLI is older than the server supports."""
     if older_than(__version__, minimum):
         _echo_err(
             f"warning: this cosmos CLI ({__version__}) is older than the server supports ({minimum} or "
-            f"newer); upgrade it: {UPGRADE_HINT}"
+            f"newer); upgrade it: {upgrade_hint()}"
         )
 
 
@@ -629,6 +651,11 @@ def upload_files(client: httpx.Client, manifest: dict[str, Any], files: list[Loc
     total = sum(f.size for f in missing)
     resumed = " (resuming its unfinished upload)" if created.get("resumed") else ""
     _echo_err(f"run {slug}{resumed}: {len(missing)} of {len(by_hash)} blob(s) to send ({_human(total)})")
+    if same := created.get("same_as"):
+        _echo_err(
+            f"note: run {same.get('slug')} already has exactly these files ({same.get('url')}); "
+            "uploading them again makes another run"
+        )
     # The run exists from here on: a failure leaves it unfinished, and the same command resumes it.
     then = f"; run {slug} is kept: run the same command again to resume it"
     try:
@@ -710,6 +737,11 @@ def do_upload(
     if not collected.files:
         _fail(f"no {', '.join(ALLOWED_SUFFIXES)} files found under {run_dir}")
     logs = [f.abspath for f in collected.files if is_log(f.abspath)]
+    if not logs:
+        _echo_err(
+            f"warning: no Inspect logs (.eval, or .json that starts like an Inspect log) under {run_dir}: "
+            "the run will have no samples"
+        )
     manifest = build_manifest(
         run_dir, pr=pr, sha=sha, branch=branch, name=name, use_git=use_git, source=source, logs=logs
     )
@@ -797,7 +829,7 @@ def upload(
     run_dir: Annotated[
         Path,
         typer.Argument(
-            help="Run folder (experiments.run output or any folder of Inspect logs) or one .eval/.json log."
+            help="Run folder (any folder of Inspect logs, eval sets included) or one .eval/.json log."
         ),
     ],
     pr: Annotated[int | None, typer.Option("--pr", help="Pull request number.")] = None,
@@ -850,18 +882,20 @@ def upload(
 @app.command("import-drive")
 def import_drive(
     directory: Annotated[
-        Path, typer.Argument(help="Downloaded Drive folder: <scenario>/... + results-*.json.")
+        Path, typer.Argument(help="Run folder copied from shared storage: <scenario>/... + results-*.json.")
     ],
     pr: Annotated[int, typer.Option("--pr", help="Pull request number.")],
     sha: Annotated[str, typer.Option("--sha", help="Commit sha the run was made from.")],
-    branch: Annotated[str | None, typer.Option("--branch")] = None,
-    name: Annotated[str | None, typer.Option("--name")] = None,
+    branch: Annotated[str | None, typer.Option("--branch", help="Branch the run was made from.")] = None,
+    name: Annotated[
+        str | None, typer.Option("--name", help="Display name of the run (default: drive: <folder>).")
+    ] = None,
     url: UrlOpt = None,
     token: TokenOpt = None,
     project: ProjectOpt = None,
-    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Check and list files; upload nothing.")] = False,
 ) -> None:
-    """Upload a run downloaded from the old shared Drive folder."""
+    """Upload a run folder copied from shared storage (no git checkout or manifest needed)."""
     _run(
         do_upload,
         directory,
@@ -1004,7 +1038,7 @@ def do_doctor(url: str | None, token: str | None, project: str | None) -> None:
         report.line(
             "warn",
             "server",
-            f"{url} runs cosmos {version}, which wants CLI {minimum} or newer: {UPGRADE_HINT}",
+            f"{url} runs cosmos {version}, which wants CLI {minimum} or newer: {upgrade_hint()}",
         )
     else:
         report.line("ok", "server", f"{url} (from {url_from}) runs cosmos {version}")
@@ -1086,7 +1120,7 @@ INSPECT_PLUGIN_MIN = "0.3.263"
 """The oldest inspect-ai the live-run plugin (`cosmos.inspect_plugin`) works with."""
 
 
-class EndState(str, Enum):
+class EndState(StrEnum):
     finished = "finished"
     cancelled = "cancelled"
     error = "error"
@@ -1702,8 +1736,8 @@ def agent_run(
     """Answer an agent's @-mentions with a local agent CLI, using its own login.
 
     \b
-    cosmos agent run --agent codex-dan -- codex
-    cosmos agent run --agent claude-dan -- claude
+    cosmos agent run --agent my-codex -- codex
+    cosmos agent run --agent my-claude -- claude
     cosmos agent run --agent gem -- gemini
     cosmos agent run --agent mine --acp -- my-acp-agent --stdio
     cosmos agent run --agent script --exec -- ./answer.sh
@@ -1743,17 +1777,71 @@ def server_command(name: str | None = None) -> Callable[[Callable[..., Any]], Ca
                     f"(missing {', '.join(missing)}): pip install 'cosmos-evals[server]'"
                 )
                 raise typer.Exit(1)
-            return fn(*args, **kwargs)
+            try:
+                return fn(*args, **kwargs)
+            except Exception as exc:
+                if (message := setup_problem(exc)) is None:
+                    raise
+                _echo_err(f"error: {message}")
+                raise typer.Exit(1) from None
 
         return app.command(name, rich_help_panel=SERVER_PANEL)(checked)
 
     return register
 
 
+def setup_problem(exc: BaseException) -> str | None:
+    """A short message for a server command that failed because of its configuration (a COSMOS_* variable
+    with a bad value) or a database it cannot reach; None for any other error (shown with its traceback)."""
+    from pydantic import ValidationError
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError, OperationalError
+
+    if isinstance(exc, ValidationError):
+        problems = []
+        for error in exc.errors():
+            message = str(error.get("msg", "")).removeprefix("Value error, ")
+            field = ".".join(str(part) for part in error.get("loc", ()))
+            problems.append(f"COSMOS_{field.upper()}: {message}" if field else message)
+        return "the configuration is not valid:\n  " + "\n  ".join(problems)
+    if isinstance(exc, ArgumentError):
+        return f"COSMOS_DATABASE_URL is not a database URL ({exc})"
+    if isinstance(exc, OperationalError):
+        try:
+            url = make_url(_settings().database_url)
+            where = f"{url.host or 'localhost'}:{url.port or 5432}/{url.database or ''}"
+        except Exception:  # noqa: BLE001 - the message must not fail in turn
+            where = "COSMOS_DATABASE_URL"
+        reason = str(exc.orig or exc).strip().splitlines()[0][:300] if (exc.orig or exc) else ""
+        return (
+            f"cannot reach the database at {where}: {reason}\n"
+            "  Check that Postgres is running and that COSMOS_DATABASE_URL points at it "
+            "(the default, host `db`, only works inside the compose stack)."
+        )
+    return None
+
+
 def _settings() -> Any:
     from cosmos.config import get_settings
 
     return get_settings()
+
+
+def check_store(settings: Any) -> None:
+    """At start: exit with a clear message when the blob store cannot keep a file (an unwritable
+    COSMOS_BLOB_DIR, a missing bucket), instead of failing every upload later."""
+    from cosmos.storage import make_blob_store, probe
+
+    where = f"bucket {settings.s3_bucket}" if settings.storage == "s3" else str(settings.blob_dir)
+    if (problem := probe(make_blob_store(settings))) is not None:
+        hint = (
+            "check COSMOS_S3_BUCKET, COSMOS_S3_ENDPOINT and the AWS credentials"
+            if settings.storage == "s3"
+            else "set COSMOS_BLOB_DIR to a folder this user can write (the default, /data/blobs, is the "
+            "compose stack's volume)"
+        )
+        _echo_err(f"error: the blob store ({where}) cannot keep files: {problem}\n  {hint}")
+        raise typer.Exit(1)
 
 
 def announce_setup(settings: Any) -> None:
@@ -1781,11 +1869,64 @@ def announce_setup(settings: Any) -> None:
         )
 
 
+def warn_site_admins(settings: Any) -> None:
+    """At start: name the site admins COSMOS_ADMIN_LOGINS does not cover, so an operator reviews them (a
+    recycled admin login taken over under 1.x keeps its stored role; `cosmos site-admins` lists them all)."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from cosmos.db import session_scope
+    from cosmos.projects import site_admins
+
+    try:
+        with session_scope(settings.database_url) as db:
+            uncovered = [admin for admin in site_admins(db, settings) if not admin.covered]
+    except SQLAlchemyError:
+        return  # announce_setup has said so
+    suspect = [admin.login for admin in uncovered if admin.suspect]
+    if suspect:
+        _echo_err(
+            "\nWARNING: site admin(s) "
+            + ", ".join(suspect)
+            + " sign in with a login COSMOS_ADMIN_LOGINS lists,\n"
+            "but from another GitHub account than the one first seen with it: possibly a recycled login\n"
+            "taken over before 2.0. Review them with `cosmos site-admins`.\n"
+        )
+    elif uncovered:
+        _echo_err(
+            f"note: {len(uncovered)} site admin(s) not listed in COSMOS_ADMIN_LOGINS (promoted by hand?); "
+            "`cosmos site-admins` lists them."
+        )
+
+
+@server_command("site-admins")
+def site_admins_command() -> None:
+    """List the site admins: whether COSMOS_ADMIN_LOGINS covers each, and which look like a recycled login.
+    Changes nothing; demote one on the Admin page."""
+    from cosmos.db import session_scope
+    from cosmos.projects import site_admins
+
+    settings = _settings()
+    with session_scope(settings.database_url) as db:
+        admins = site_admins(db, settings)
+    if not admins:
+        typer.echo("no site admins")
+        return
+    for admin in admins:
+        account = f"GitHub id {admin.github_id}" if admin.github_id is not None else "no GitHub account yet"
+        if admin.covered:
+            source = "COSMOS_ADMIN_LOGINS"
+        elif admin.suspect:
+            source = "SUSPECT: listed login, but not the GitHub account first seen with it"
+        else:
+            source = "stored role only (not in COSMOS_ADMIN_LOGINS)"
+        typer.echo(f"{admin.login}\t{account}\t{source}")
+
+
 @server_command()
 def serve(
-    host: Annotated[str, typer.Option("--host")] = "0.0.0.0",
-    port: Annotated[int, typer.Option("--port")] = 8000,
-    workers: Annotated[int, typer.Option("--workers")] = 1,
+    host: Annotated[str, typer.Option("--host", help="Address to listen on.")] = "0.0.0.0",
+    port: Annotated[int, typer.Option("--port", help="Port to listen on.")] = 8000,
+    workers: Annotated[int, typer.Option("--workers", help="Server processes.")] = 1,
     reload: Annotated[bool, typer.Option("--reload", help="Development auto-reload.")] = False,
 ) -> None:
     """Run the web server (uvicorn). A server without a site admin prints a first-run setup code."""
@@ -1800,7 +1941,15 @@ def serve(
             "to a built web/dist (cd web && npm ci && npm run build), or install a cosmos-evals release, "
             "which includes it."
         )
+    check_store(settings)
     announce_setup(settings)
+    warn_site_admins(settings)
+    if settings.dev_login_enabled:
+        _echo_err(
+            "\nWARNING: COSMOS_DEV_LOGIN is on. /auth/dev-login signs anyone in as any user, site admins\n"
+            "included, with no password. It answers only loopback and private-network addresses, but never\n"
+            "run it on a server others can reach.\n"
+        )
     uvicorn.run(
         "cosmos.api.app:create_app",
         factory=True,
@@ -1809,23 +1958,48 @@ def serve(
         workers=workers,
         reload=reload,
         proxy_headers=True,
-        forwarded_allow_ips="*",
+        forwarded_allow_ips=settings.forwarded_allow_ips,
     )
 
 
 @server_command()
 def worker(
     once: Annotated[bool, typer.Option("--once", help="Process queued jobs, then exit.")] = False,
+    check: Annotated[
+        bool,
+        typer.Option(
+            "--check",
+            help="Healthcheck: exit 0 when a worker on this machine reached the database in the last "
+            "2 minutes, 1 otherwise.",
+        ),
+    ] = False,
 ) -> None:
     """Run the background worker (parses uploaded runs)."""
     import logging
 
+    from cosmos import worker as worker_mod
     from cosmos.github_app.credentials import CredentialsError
     from cosmos.worker import run_worker
 
+    if check:
+        age = worker_mod.heartbeat_age(worker_mod.HEARTBEAT_FILE)
+        if age is None:
+            _echo_err(f"unhealthy: no heartbeat at {worker_mod.HEARTBEAT_FILE}; is `cosmos worker` running?")
+            raise typer.Exit(1)
+        if age > worker_mod.HEARTBEAT_MAX_AGE:
+            _echo_err(
+                f"unhealthy: the worker last reached the database {age:.0f} seconds ago "
+                "(is the database up? see the worker's log)"
+            )
+            raise typer.Exit(1)
+        typer.echo(f"ok: the worker reached the database {age:.0f} seconds ago")
+        return
+
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    settings = _settings()
+    check_store(settings)
     try:
-        processed = run_worker(_settings(), once=once)
+        processed = run_worker(settings, once=once)
     except CredentialsError as exc:
         _echo_err(f"error: {exc}")
         raise typer.Exit(1) from None
@@ -1838,8 +2012,14 @@ def migrate() -> None:
     """Upgrade the database schema to the latest version."""
     from cosmos.migrations import upgrade
 
-    upgrade(_settings().database_url)
-    typer.echo("database is up to date")
+    applied = upgrade(_settings().database_url)
+    if applied:
+        plural = "" if len(applied) == 1 else "s"
+        typer.echo(
+            f"applied {len(applied)} migration{plural} ({applied[0]} to {applied[-1]}); the database is up to date"
+        )
+    else:
+        typer.echo("the database was already up to date")
 
 
 def do_reindex(slug: str | None) -> None:
@@ -2021,7 +2201,7 @@ def create_project(
     repo: Annotated[
         list[str] | None, typer.Option("--repo", help="Link a GitHub repo (owner/name); repeatable.")
     ] = None,
-    description: Annotated[str, typer.Option("--description")] = "",
+    description: Annotated[str, typer.Option("--description", help="Short description of the project.")] = "",
 ) -> None:
     """Create a project; readers of its linked repos become members. Invite others on its settings page."""
     _run(do_create_project, slug, name, repo or [], description)
@@ -2069,6 +2249,19 @@ def _libpq_url(database_url: str) -> str:
     return re.sub(r"^postgresql\+\w+://", "postgresql://", database_url)
 
 
+def pg_dump_command(database_url: str, dump: Path) -> tuple[list[str], dict[str, str]]:
+    """`pg_dump`'s command line and the environment it adds: the password goes in PGPASSWORD, never on the
+    command line, where anyone on the machine could read it in the process list."""
+    from sqlalchemy.engine import URL, make_url
+
+    url = make_url(_libpq_url(database_url))
+    env = {"PGPASSWORD": url.password} if url.password else {}
+    plain = URL.create(
+        url.drivername, url.username, None, url.host, url.port, url.database, url.query
+    ).render_as_string(hide_password=False)
+    return ["pg_dump", "--format=custom", "--no-owner", f"--file={dump}", plain], env
+
+
 def do_backup(out_dir: Path) -> None:
     from sqlalchemy import select
 
@@ -2079,20 +2272,25 @@ def do_backup(out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     dump = out_dir / f"cosmos-{stamp}.dump"
+    argv, env = pg_dump_command(settings.database_url, dump)
+    # the dump holds users, encrypted tokens and every transcript: readable by its owner only
+    old_umask = os.umask(0o077)
     try:
-        subprocess.run(
-            ["pg_dump", "--format=custom", "--no-owner", f"--file={dump}", _libpq_url(settings.database_url)],
-            check=True,
-        )
-    except FileNotFoundError:
-        _fail("pg_dump not found on PATH")
-    except subprocess.CalledProcessError as exc:
-        _fail(f"pg_dump failed with exit code {exc.returncode}")
-    blob_list = out_dir / f"blobs-{stamp}.tsv"
-    with session_scope(settings.database_url) as db, blob_list.open("w") as fh:
-        fh.write("sha256\tsize\tstorage_key\n")
-        for blob in db.scalars(select(Blob).order_by(Blob.sha256)):
-            fh.write(f"{blob.sha256}\t{blob.size}\t{blob.storage_key or ''}\n")
+        try:
+            subprocess.run(argv, check=True, env={**os.environ, **env})
+        except FileNotFoundError:
+            _fail("pg_dump not found on PATH")
+        except subprocess.CalledProcessError as exc:
+            _fail(f"pg_dump failed with exit code {exc.returncode}")
+        blob_list = out_dir / f"blobs-{stamp}.tsv"
+        with session_scope(settings.database_url) as db, blob_list.open("w") as fh:
+            fh.write("sha256\tsize\tstorage_key\n")
+            for blob in db.scalars(select(Blob).order_by(Blob.sha256)):
+                fh.write(f"{blob.sha256}\t{blob.size}\t{blob.storage_key or ''}\n")
+    finally:
+        os.umask(old_umask)
+    for path in (dump, blob_list):
+        path.chmod(0o600)
     typer.echo(f"wrote {dump} and {blob_list}")
     if settings.storage == "disk":
         typer.echo(f"copy blobs from {settings.blob_dir} (e.g. rsync -a) to complete the backup")
