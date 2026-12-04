@@ -39,6 +39,8 @@ from cosmos.models import (
 )
 from cosmos.worker import compact, reindex, run_worker
 
+KEY = "test-secret-key-at-least-32-characters"
+
 API = "https://api.github.com"
 
 
@@ -428,16 +430,16 @@ def test_access_is_rechecked_after_access_check_minutes(
 
 def test_access_check_minutes_is_1_to_1440(monkeypatch):
     monkeypatch.delenv("COSMOS_ACCESS_CHECK_MINUTES", raising=False)
-    assert Settings(secret_key="x").access_check_minutes == 60
+    assert Settings(secret_key=KEY).access_check_minutes == 60
     monkeypatch.setenv("COSMOS_ACCESS_CHECK_MINUTES", "1440")
-    assert Settings(secret_key="x").access_check_minutes == 1440
-    assert Settings(secret_key="x", access_check_minutes=1).access_check_minutes == 1
+    assert Settings(secret_key=KEY).access_check_minutes == 1440
+    assert Settings(secret_key=KEY, access_check_minutes=1).access_check_minutes == 1
     for minutes in (0, -1, 1441):
         with pytest.raises(ValidationError):
-            Settings(secret_key="x", access_check_minutes=minutes)
+            Settings(secret_key=KEY, access_check_minutes=minutes)
     monkeypatch.setenv("COSMOS_ACCESS_CHECK_MINUTES", "0")
     with pytest.raises(ValidationError):
-        Settings(secret_key="x")
+        Settings(secret_key=KEY)
 
 
 def test_new_repo_access_is_found_at_the_next_check(make_app, settings, make_user, make_project, db):

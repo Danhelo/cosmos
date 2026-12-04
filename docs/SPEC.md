@@ -63,7 +63,7 @@ No absolute paths, no imports of `orbit_audit` (cosmos parses logs; it never imp
 | --- | --- | --- |
 | `COSMOS_DATABASE_URL` | `postgresql+psycopg://cosmos:cosmos@db:5432/cosmos` | DB |
 | `COSMOS_PUBLIC_URL` | `http://localhost:8000` | used in OAuth callback and printed run URLs |
-| `COSMOS_SECRET_KEY` | (required, no default in prod) | signs session cookies |
+| `COSMOS_SECRET_KEY` | (required, no default in prod) | signs session cookies; at least 32 characters (the server refuses to start otherwise), except on a local dev-login instance without GitHub sign-in |
 | `COSMOS_GITHUB_CLIENT_ID` / `COSMOS_GITHUB_CLIENT_SECRET` | | OAuth app |
 | `COSMOS_ACCESS_REPO` | `` | e.g. `wlanderson0/ma-auto-evals`: anyone with read access may log in |
 | `COSMOS_ALLOWED_LOGINS` | `` | comma list, always allowed |
@@ -74,8 +74,9 @@ No absolute paths, no imports of `orbit_audit` (cosmos parses logs; it never imp
 | `COSMOS_RETENTION_DAYS` | `90` | derived-row compaction age |
 | `COSMOS_STALE_UPLOAD_HOURS` | `24` | an upload still `uploading` with nothing received for this long is abandoned and soft-deleted (1 to 87600, i.e. ten years) |
 | `COSMOS_DISK_WARN_PCT` / `COSMOS_DISK_REFUSE_PCT` | `70` / `90` | |
+| `COSMOS_FORWARDED_ALLOW_IPS` | `127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7` | peers whose `X-Forwarded-For` / `X-Forwarded-Proto` uvicorn believes (addresses, networks or `*`; empty means the default; anything else stops the start). The client address the per-IP limits count (share links, OAuth client registration, share view counts) and dev login's local check come from it |
 | `COSMOS_MAX_REQUEST_MB` | `2` | largest request body most routes accept (1 to 1024): a larger one is refused with 413 by its `Content-Length`, or as soon as that many bytes have arrived, before the route reads or parses it. `POST /api/uploads` takes up to 32 MB, `POST /api/runs/{slug}/annotations` 16 MB, `POST /api/feedback` 8 MB and the GitHub webhook 25 MB (or this value, when larger); a blob's `PUT` is bounded by the size its upload announced instead |
-| `COSMOS_DEV_LOGIN` | `false` | if true, `/auth/dev-login?login=x` creates a session without GitHub (tests/local only; refused when PUBLIC_URL is https) |
+| `COSMOS_DEV_LOGIN` | `false` | if true, `/auth/dev-login?login=x` creates a session without GitHub (tests/local only; refused when PUBLIC_URL is https, and 403 for a client outside loopback, private and link-local addresses); `cosmos serve` prints a warning at start while it is on |
 
 Repo-access check: with the user's OAuth token (scope `read:user repo` is NOT requested; request `read:org`
 only if needed). Use `GET /repos/{ACCESS_REPO}` with the user token; 200 = access. Store `access_checked_at`;
@@ -412,7 +413,8 @@ Additions:
 - **HTTP hardening**: `TrustedHostMiddleware` accepts only the `PUBLIC_URL` host, `localhost`, `127.0.0.1`
   and `COSMOS_ALLOWED_HOSTS` (400 otherwise). Cookie-authenticated POST/PUT/PATCH/DELETE must carry a
   same-origin `Origin` (or, without one, `Sec-Fetch-Site: same-origin|none`), else 403; bearer-token calls
-  are unaffected. Responses over 1 KB are gzip-compressed (zip downloads excluded).
+  are unaffected. Responses over 1 KB are gzip-compressed (zip downloads excluded). With an https
+  `PUBLIC_URL` every response carries `Strict-Transport-Security: max-age=31536000`.
 - **Auth pages**: `GET /auth/signed-out` (where the SPA's Sign out lands; it does not start a new login);
   `/auth/login` without an OAuth app answers browsers (`Accept: text/html`) with an HTML page linking dev
   login when it is enabled.

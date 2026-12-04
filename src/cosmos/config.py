@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 from functools import lru_cache
 from pathlib import Path
@@ -14,13 +15,35 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 log = logging.getLogger(__name__)
 
 DEV_SECRET_KEY = "cosmos-dev-insecure-secret-key"
+MIN_SECRET_KEY_LENGTH = 32
+"""The key signs sessions and CI upload tokens and encrypts stored GitHub tokens; a short one can be guessed
+offline from any session cookie. Only a local dev-login instance may use a shorter one."""
 GITHUB_ACTIONS_ISSUER = "https://token.actions.githubusercontent.com"
 GITHUB_URL = "https://github.com"
 GITHUB_API_URL = "https://api.github.com"
+PRIVATE_NETWORKS = "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
 
 
 def _split_logins(value: str) -> frozenset[str]:
     return frozenset(_login_entries(value))
+
+
+def _check_forwarded(value: str) -> str:
+    """FORWARDED_ALLOW_IPS normalised; a value that is not `*`, an address or a network stops the start
+    (uvicorn would otherwise compare it as text and never match)."""
+    items = [item.strip() for item in value.split(",") if item.strip()]
+    if not items:  # compose passes an unset variable as empty
+        return PRIVATE_NETWORKS
+    if items == ["*"]:
+        return "*"
+    for item in items:
+        try:
+            ipaddress.ip_network(item, strict=False) if "/" in item else ipaddress.ip_address(item)
+        except ValueError:
+            raise ValueError(
+                f"COSMOS_FORWARDED_ALLOW_IPS: {item!r} is not an IP address or network"
+            ) from None
+    return ",".join(items)
 
 
 def _login_entries(value: str) -> dict[str, int | None]:
@@ -124,6 +147,11 @@ class Settings(BaseSettings):
     session_days: int = 30
     allowed_hosts: str = ""
     """Extra Host header values accepted besides PUBLIC_URL's host and localhost (comma list)."""
+    forwarded_allow_ips: str = PRIVATE_NETWORKS
+    """Peers whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed (comma list of addresses and
+    networks, or `*`): the proxy in front. The default, loopback and private networks, covers a proxy on the
+    same host or Docker network (the bundled Caddy, Coolify's Traefik), while a client reaching the server
+    from the internet cannot set the address the per-IP limits count."""
 
     mcp: bool = True
     """Serve the MCP endpoint (`/mcp`) and the OAuth authorization server in front of it."""
@@ -155,17 +183,29 @@ class Settings(BaseSettings):
         self.oidc_issuer = self.oidc_issuer.strip().rstrip("/") or GITHUB_ACTIONS_ISSUER
         self.github_url = self.github_url.strip().rstrip("/") or GITHUB_URL
         self.github_api_url = self.github_api_url.strip().rstrip("/") or GITHUB_API_URL
+        self.forwarded_allow_ips = _check_forwarded(self.forwarded_allow_ips)
         _login_entries(self.admin_logins)  # a malformed entry stops the start
         _login_entries(self.allowed_logins)
         if not self.secret_key:
-            if self.is_https or self.github_client_id or self.github_app_id or not self.dev_login:
+            if not self._local_dev:
                 raise ValueError(
                     "COSMOS_SECRET_KEY is required (generate one with `openssl rand -hex 32`); "
                     "only a local COSMOS_DEV_LOGIN instance without GitHub OAuth may run without it"
                 )
             log.warning("COSMOS_SECRET_KEY is not set; using an insecure development key (dev login only)")
             self.secret_key = DEV_SECRET_KEY
+        elif len(self.secret_key) < MIN_SECRET_KEY_LENGTH and not self._local_dev:
+            raise ValueError(
+                f"COSMOS_SECRET_KEY is {len(self.secret_key)} characters; use at least {MIN_SECRET_KEY_LENGTH} "
+                "random ones (generate one with `openssl rand -hex 32`). Changing it signs everyone out."
+            )
         return self
+
+    @property
+    def _local_dev(self) -> bool:
+        """A local dev-login instance without GitHub sign-in: the only kind that may run without a strong
+        SECRET_KEY."""
+        return self.dev_login and not self.is_https and not (self.github_client_id or self.github_app_id)
 
     @property
     def is_https(self) -> bool:

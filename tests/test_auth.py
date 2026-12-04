@@ -644,7 +644,7 @@ def test_secret_key_required_outside_local_dev_login(fields):
         Settings(_env_file=None, secret_key="", **{**base, **fields})
     dev = Settings(_env_file=None, secret_key="", **base)
     assert dev.secret_key and dev.dev_login_enabled
-    assert Settings(_env_file=None, secret_key="k", public_url="HTTPS://Cosmos.Example/").public_url == (
+    assert Settings(_env_file=None, secret_key="k" * 32, public_url="HTTPS://Cosmos.Example/").public_url == (
         "https://cosmos.example"
     )
 

@@ -186,7 +186,8 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml   # publishes 127.0.0.1
 
 `docker compose up -d --build`, then open `http://localhost:8000/setup`, enter the code from `docker compose
 logs web` and use **Dev login** in the sign-in step (or skip the setup: open
-`http://localhost:8000/auth/dev-login?login=<you>&role=admin`). Dev login is refused on an https URL.
+`http://localhost:8000/auth/dev-login?login=<you>&role=admin`). Dev login is refused on an https URL and to
+any client outside loopback and private networks, and the server prints a warning at start while it is on.
 
 ## Upload runs
 
@@ -412,12 +413,22 @@ Every variable is documented in [`deploy/.env.example`](../deploy/.env.example).
 
 - `COSMOS_SECRET_KEY` is required (the server refuses to start without it) unless the instance is a local
   `COSMOS_DEV_LOGIN=true` one without GitHub sign-in. It signs session cookies and CI upload tokens, and
-  encrypts the stored GitHub tokens and the App the setup registered.
+  encrypts the stored GitHub tokens and the App the setup registered. It must be at least 32 characters
+  (`openssl rand -hex 32` makes one); a shorter key stops the start.
+- With an https `COSMOS_PUBLIC_URL` the server sends `Strict-Transport-Security: max-age=31536000`, so browsers
+  stop trying it over plain http.
 - `COSMOS_SESSION_DAYS` (default 30) is how long a browser sign-in lasts.
 - The GitHub App's variables (`COSMOS_GITHUB_*`, `COSMOS_OIDC_AUDIENCE`, `COSMOS_OIDC_ISSUER`) are described in
   [GitHub App](#github-app). The App's private key, client secret and webhook secret are never logged.
 - The server answers only to the host in `COSMOS_PUBLIC_URL` (and `localhost`); add other names to
-  `COSMOS_ALLOWED_HOSTS`. Cookie-authenticated POST/PUT/PATCH/DELETE requests must come from the same origin.
+  `COSMOS_ALLOWED_HOSTS`.
+- `COSMOS_FORWARDED_ALLOW_IPS` lists the peers whose `X-Forwarded-For` and `X-Forwarded-Proto` headers the
+  server believes (addresses and networks, comma-separated, or `*`). The default, loopback and private networks
+  (`127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7`), covers the bundled Caddy and any proxy
+  on the same host or Docker network, while a client that reaches the server directly cannot choose the
+  address that share-link and client-registration limits count. If your proxy reaches cosmos from a public
+  address, list that address. The proxy must also replace, not append to, a client's own `X-Forwarded-For`
+  (Caddy and Traefik do; for nginx use `proxy_set_header X-Forwarded-For $remote_addr`). Cookie-authenticated POST/PUT/PATCH/DELETE requests must come from the same origin.
   Responses are gzip-compressed by the app itself, so a proxy does not need its own compression.
 - `COSMOS_MAX_LOG_MB` (default 512) caps the uncompressed size of one log: a `.eval` by what its members expand
   to, a `.json` file (read whole) by its size.

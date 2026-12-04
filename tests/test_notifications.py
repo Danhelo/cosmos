@@ -43,6 +43,8 @@ from cosmos.models import (
 from cosmos.threads import with_thread
 from cosmos.worker import reindex, run_worker
 
+KEY = "test-secret-key-at-least-32-characters"
+
 FIXTURES = Path(__file__).parent / "fixtures"
 SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 SLACK = "https://hooks.slack.com/services/T000/B000/fakefakefake"
@@ -1010,7 +1012,7 @@ def fake_smtp(monkeypatch: pytest.MonkeyPatch) -> type[FakeSMTP]:
 
 def smtp_settings(url: str) -> Settings:
     return Settings(
-        smtp_url=url, mail_from="cosmos@example.org", public_url="https://cosmos.example.org", secret_key="x"
+        smtp_url=url, mail_from="cosmos@example.org", public_url="https://cosmos.example.org", secret_key=KEY
     )
 
 

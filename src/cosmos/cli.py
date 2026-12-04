@@ -1279,6 +1279,12 @@ def serve(
             "which includes it."
         )
     announce_setup(settings)
+    if settings.dev_login_enabled:
+        _echo_err(
+            "\nWARNING: COSMOS_DEV_LOGIN is on. /auth/dev-login signs anyone in as any user, site admins\n"
+            "included, with no password. It answers only loopback and private-network addresses, but never\n"
+            "run it on a server others can reach.\n"
+        )
     uvicorn.run(
         "cosmos.api.app:create_app",
         factory=True,
@@ -1287,7 +1293,7 @@ def serve(
         workers=workers,
         reload=reload,
         proxy_headers=True,
-        forwarded_allow_ips="*",
+        forwarded_allow_ips=settings.forwarded_allow_ips,
     )
 
 

@@ -103,6 +103,9 @@ SPA_CSP = (
 )
 """`{github}`: GitHub's origin, where `/setup` posts the App manifest (GitHub's App manifest flow)."""
 API_CSP = "default-src 'none'; frame-ancestors 'none'"
+HSTS = b"max-age=31536000"
+"""Sent when PUBLIC_URL is https: browsers then never try the server over plain http for a year. No
+`includeSubDomains`: other names under the same domain are not this server's to decide."""
 # Server endpoints outside /api and /auth; /oauth/consent is a page of the web app.
 SERVER_PATHS = ("/oauth/", "/.well-known/", "/mcp", "/llms.txt")
 SPA_PATHS = ("/oauth/consent",)
@@ -128,12 +131,13 @@ GONE_PAGE = page_style.page(
 
 
 class SecurityHeaders:
-    """Adds CSP, X-Frame-Options, Referrer-Policy and nosniff; keeps a CSP the route already set. What a
-    share link shows also gets `SHARED_HEADERS`, in place of the route's own. API responses also say the
-    server's version and the oldest CLI it supports, which the CLI warns about."""
+    """Adds CSP, X-Frame-Options, Referrer-Policy and nosniff, and on an https server HSTS; keeps a CSP the
+    route already set. What a share link shows also gets `SHARED_HEADERS`, in place of the route's own. API
+    responses also say the server's version and the oldest CLI it supports, which the CLI warns about."""
 
-    def __init__(self, app: ASGIApp, github_url: str = "https://github.com") -> None:
+    def __init__(self, app: ASGIApp, github_url: str = "https://github.com", https: bool = False) -> None:
         self.app = app
+        self.https = https
         parts = urlsplit(github_url)
         self.spa_csp = SPA_CSP.format(github=f"{parts.scheme}://{parts.netloc}")
 
@@ -160,6 +164,8 @@ class SecurityHeaders:
                     b"x-content-type-options": b"nosniff",
                     b"content-security-policy": (API_CSP if is_api else self.spa_csp).encode(),
                 }
+                if self.https:
+                    extra[b"strict-transport-security"] = HSTS
                 if is_api:
                     extra[b"x-cosmos-version"] = __version__.encode()
                     extra[b"x-cosmos-min-cli"] = MIN_CLI_VERSION.encode()
@@ -375,7 +381,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _mount_spa(app, dist, settings)
 
     app.add_middleware(PublicCors)
-    app.add_middleware(SecurityHeaders, github_url=settings.github_url)
+    app.add_middleware(SecurityHeaders, github_url=settings.github_url, https=settings.is_https)
     # Stored .eval files are zips and are skipped by content type; JSON pages compress about 10x.
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
     # Refuse an oversized body before a route reads or parses it.
