@@ -2895,7 +2895,8 @@ share link (spec 09): a shared page shows no "Compare with…", no "Two samples 
 
 Every page the server's SPA fallback serves gets its `<title>` and Open Graph tags (`og:title`,
 `og:site_name` = the server's host, `og:type` = `website`, `og:image` = `PUBLIC_URL/og.png`, the brand card
-in `web/public` that `scripts/make_brand_images.cjs` draws, the same for every page) from the route, with `Cache-Control: private,
+in `web/public` that `scripts/make_brand_images.cjs` draws, the same for every page) from the route, besides
+the `og:description` `web/index.html` carries (one generic sentence about cosmos, the same for every page), with `Cache-Control: private,
 no-cache` and `Vary: Cookie, Authorization`. A request without a session (Slack's unfurler, for example), or
 for a page the caller cannot open, learns nothing: run, sample and compare pages are "cosmos run", every
 other page "cosmos". A logged-in browser gets the page's own document title (`api/previews.py`; the format

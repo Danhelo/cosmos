@@ -57,7 +57,7 @@ start_stack() {
   shift
   export COSMOS_DATABASE_URL
   COSMOS_DATABASE_URL="$(fresh_database "$name")"
-  export COSMOS_PUBLIC_URL="$URL" COSMOS_SECRET_KEY="e2e-not-a-secret" COSMOS_BLOB_DIR="$LOGS/blobs-$name"
+  export COSMOS_PUBLIC_URL="$URL" COSMOS_SECRET_KEY="e2e-not-a-secret-but-32-characters" COSMOS_BLOB_DIR="$LOGS/blobs-$name"
   for assignment in "$@"; do export "${assignment?}"; done
   uv run --locked cosmos migrate > "$LOGS/$name-migrate.log" 2>&1
   uv run --locked cosmos serve --host 127.0.0.1 --port "$PORT" > "$LOGS/$name-serve.log" 2>&1 &
