@@ -711,8 +711,9 @@ Changed:
     page with no search box of its own; a full-height sheet on phones): with no text the groups Ask, Recent
     (samples opened lately and pinned runs), Go to (the places, Inbox, Settings, My feedback, Project
     settings, each project) and Do (the page's actions, then the theme, the side panel, Send feedback, "Copy
-    the link to this page" and Sign out); with text one Ask row (selected first only when the text reads as a
-    question), then Go to: local matches first, then the server's studies, runs, samples, findings and
+    the link to this page" and Sign out); with text the Go to group and one Ask row: the Ask row above Go to
+    when the text reads as a question (selected first) or matches nothing locally, else below it, so the
+    matches lead. Go to: local matches first, then the server's studies, runs, samples, findings and
     highlights from `GET /api/projects/{slug}/find` appended below them as they arrive (nothing above moves),
     then "{n} messages that match" (to the project's search). "Nothing found" when nothing matches. The Ask
     row ("Ask {agent} about {subject}", or "Ask {agent}: “{text}”"; `@handle ` picks the agent) shows in a

@@ -325,8 +325,8 @@ export function paletteGroups(input: PaletteInput): PaletteGroup[] {
   const groups: PaletteGroup[] = [];
   const add = (id: PaletteGroupId, rows: PaletteRow[]) => rows.length && groups.push({ id, label: GROUP_LABELS[id], rows });
 
-  if (ask) add("ask", [askRow(ask, input.text)]);
   if (!text) {
+    if (ask) add("ask", [askRow(ask, input.text)]);
     if (!review) add("recent", input.recent ?? []);
     add("goto", goto);
     // the group's name says what its rows are: no kind word on them, only their keys
@@ -341,7 +341,12 @@ export function paletteGroups(input: PaletteInput): PaletteGroup[] {
     .map((m) => m.row);
   const server = review || text.length < 2 ? [] : (input.server ?? []);
   const rows = [...local, ...server];
+  // text that finds something here and is not a question is looking for it: the matches lead and the Ask row
+  // follows them (decided on the local matches, so the server's rows arriving never move the Ask row up)
+  const askFirst = !local.length || looksLikeQuestion(text);
+  if (ask && askFirst) add("ask", [askRow(ask, input.text)]);
   add("goto", rows.length ? rows : [{ id: "nothing", label: "Nothing found", still: true }]);
+  if (ask && !askFirst) add("ask", [askRow(ask, input.text)]);
   return groups;
 }
 
