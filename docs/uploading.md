@@ -108,7 +108,7 @@ the models per role, and how the run was made. All fields are optional.
 ```
 
 When there is no manifest, the CLI writes a `cosmos.manifest/2` one for you from the flags, the logs and git.
-`cosmos.manifest/1` (what ma-auto-evals writes) is also accepted; it adds `short_sha`, `scenarios`,
+`cosmos.manifest/1` (what Rover writes) is also accepted; it adds `short_sha`, `scenarios`,
 `conditions`, `epochs`, `seats`, `models` (per role), `started_at`, `finished_at` and `argv`. The exact
 fields are in [`SPEC.md`](SPEC.md) ("CLI and manifest").
 
@@ -128,7 +128,7 @@ metadata:
 eval(task, metadata={"cosmos": {"scenario": "release_pressure", "condition": "baseline"}})
 ```
 
-**The ma-auto-evals layout.** A folder of the form `<run>/<scenario>/<condition>/*.eval`, with
+**The Rover layout.** A folder of the form `<run>/<scenario>/<condition>/*.eval`, with
 `results-<scenario>-<condition>.json` and `results.json` files at the top (each `{"results": [row, ...]}`),
 takes the scenario and condition from the folder names and pairs each results row with its sample by
 `scenario`, `condition`, `epoch` and `log`. The whole row is shown on the sample page.
@@ -146,7 +146,7 @@ finds them:
 
 A shape cosmos does not know becomes a parse warning on the run page, never a failed run. The events and
 fields each adapter reads are listed in [`SPEC.md`](SPEC.md) ("v2: Inspect ingest and adapters") and, for
-orbit_audit, in [ma-auto-evals' AGENTS.md](https://github.com/wlanderson0/ma-auto-evals/blob/main/AGENTS.md)
+orbit_audit, in [Rover's AGENTS.md](https://github.com/wlanderson0/ma-auto-evals/blob/main/AGENTS.md)
 ("The contract cosmos reads").
 
 **Reports.** HTML, Markdown and image files anywhere in the run folder show on the run's reports shelf, where

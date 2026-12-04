@@ -131,7 +131,7 @@ export function TokensPage() {
       <Panel as="div" className="token-form" title="New token" titleId="new-token">
         <form className="token-fields" onSubmit={create} aria-labelledby="new-token">
           <Field label="Name" className="token-name">
-            {(id) => <Input id={id} ref={nameField} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. laptop, ma-auto-evals CI" maxLength={100} required />}
+            {(id) => <Input id={id} ref={nameField} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. laptop, Rover CI" maxLength={100} required />}
           </Field>
           <Field label="Scope">
             {(id) => (

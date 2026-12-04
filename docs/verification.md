@@ -143,7 +143,7 @@ lists the reads ("Get a run", "Read messages") and put the date in the last colu
 - The compose first run was checked on amd64 only; the multi-arch image `release.yml` builds has not been
   built yet.
 - L2 claims (v2, spec 12 step 12.2): cosmos's recount reads which `probe` answer counts as adopting from the
-  experiment runs' `study.probes` (ma-auto-evals' export). Only audits exported before that field fall back to
+  experiment runs' `study.probes` (Rover's export). Only audits exported before that field fall back to
   L2's own transcript wording ("answering NOT_REQUIRED counts as adopting", as the brief and `describe` write
   it); such a study whose transcript does not say it gets "no recount" for its probe claims. Claims read with
   the `counts` scorer (cosmos has no per-agent counts) or up to a round (cosmos counts whole runs) are "no recount" too. Post
@@ -392,7 +392,7 @@ lists the reads ("Get a run", "Read messages") and put the date in the last colu
   look like (secret-like names at any depth, bearer tokens, `password=` or `?api_key=` parameters, vendor key
   patterns) and strips the user and password from URLs; a secret under an innocent name in a plain string
   (`-T note=hunter2`) still shows.
-- Reading tools (v2): an ma-auto-evals run uploaded without the runner's manifest gets the runner for its
+- Reading tools (v2): a Rover run uploaded without the runner's manifest gets the runner for its
   scenarios and conditions, not its exact flags (the notes say so); the popover cannot tell whether the commit
   it checks out is reachable from the reader's clone.
 - Reading tools (v2): link previews are rendered per caller, so a cache in front of cosmos must honour

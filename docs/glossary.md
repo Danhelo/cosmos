@@ -20,7 +20,7 @@ One Inspect sample of a run. Samples sit on a grid of **scenario** by **conditio
 
 ### Scenario, condition
 The two axes of a run's grid. For plain Inspect logs the scenario is the task and the condition is the model;
-ma-auto-evals runs take them from their folders (`<scenario>/<condition>/`), and any log can set them in its
+Rover runs take them from their folders (`<scenario>/<condition>/`), and any log can set them in its
 metadata ([uploading](uploading.md#the-run-folder-contract-for-frameworks)).
 
 ### Epoch
@@ -97,9 +97,10 @@ into a thread.
 
 ## Multi-agent audits (orbit_audit)
 
-### Orbit, orbit_audit, ma-auto-evals
+### Orbit, orbit_audit, Rover
 [Orbit](https://github.com/wlanderson0/orbit) runs multi-agent scenarios on Inspect: agents that talk in
-channels. [ma-auto-evals](https://github.com/wlanderson0/ma-auto-evals) adds `orbit_audit`, an automated
+channels. [Rover](https://github.com/wlanderson0/ma-auto-evals) (formerly ma-auto-evals; its GitHub repository
+keeps that name) adds `orbit_audit`, an automated
 **auditor** that watches and changes those runs, and L2. cosmos was first built to read their runs.
 
 ### Auditor
@@ -141,7 +142,7 @@ a rewrite of it instead, or never saw it.
 ## Studies (L2)
 
 ### L2
-*(L2)* ma-auto-evals' Level 2 auditor: given a question (the **brief**), it designs experiments, runs them,
+*(L2)* Rover's Level 2 auditor: given a question (the **brief**), it designs experiments, runs them,
 reads the results and writes **claims**. In cosmos an L2 audit is a **study**.
 
 ### Study

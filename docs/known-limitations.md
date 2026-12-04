@@ -62,4 +62,4 @@ reasons) is under "Known gaps" in [verification.md](verification.md#known-gaps).
 
 - Live runs (watching an audit while it runs) and steering an audit from cosmos are being designed and are not in
   2.0.
-- Exporting people's labels and review answers back to ma-auto-evals.
+- Exporting people's labels and review answers back to Rover.

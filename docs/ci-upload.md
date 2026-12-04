@@ -70,9 +70,9 @@ Either way a run is never attached to the merge commit.
 Inputs reach the action's scripts through environment variables, never spliced into shell, and the token is
 masked in the log.
 
-### Example: ma-auto-evals
+### Example: Rover
 
-A workflow in [ma-auto-evals](https://github.com/wlanderson0/ma-auto-evals), whose runner writes a
+A workflow in [Rover](https://github.com/wlanderson0/ma-auto-evals), whose runner writes a
 `manifest.json`: run the offline mock suite on every PR and upload it. For plain Inspect, replace the run step
 with your `inspect eval ... --log-dir runs/ci`.
 
@@ -151,7 +151,7 @@ Nothing else is needed: no secret, no token, no variable in the repository.
 ### The workflow
 
 The job needs `permissions: id-token: write` to ask for the OIDC token, and passes no `token`: the
-[ma-auto-evals example](#example-ma-auto-evals) above is such a workflow. It uploads as the repository's bot
+[Rover example](#example-rover) above is such a workflow. It uploads as the repository's bot
 user, `<owner>/<repo>[ci]`, into the project that links the repository. The same step with the CLI directly:
 
 ```yaml

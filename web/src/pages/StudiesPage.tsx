@@ -86,7 +86,7 @@ function StudiesOf({ project }: { project: string }) {
         className={arrive}
       >
         A study is an automated audit's question with the runs it launched to answer it, its claims and its write-up, each claim checked against the logs.
-        Studies come from ma-auto-evals' L2 auditor; plain Inspect runs never make one, so this page stays empty for them.
+        Studies come from Rover's L2 auditor; plain Inspect runs never make one, so this page stays empty for them.
       </EmptyState>
     );
   } else if (phone) {
