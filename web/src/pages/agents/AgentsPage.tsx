@@ -1,6 +1,6 @@
 // The Agents place (`/p/:project/agents`, docs/specs/15 §2.12): each project agent as a teammate, auto-triage,
 // the project's recent mentions, and in the aside the ways to add one, the viewer's connected apps and the policy.
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, type ProjectAgent } from "../../api";
 import { PanelToggle } from "../../components/SidePanel";
@@ -142,7 +142,7 @@ function AgentsOf({ project }: { project: string }) {
   const admin = hasRole(role, "admin");
   const agents = useAsync(() => api.agents(project), [project]);
   const detail = useAsync(() => api.project(project), [project]);
-  const reload = useCallback(() => agents.reload(), [agents.reload]);
+  const reload = agents.reload;
   const arrive = useArrival(agents.data !== undefined, project);
   usePanel({ kind: "list", scope: { project }, context: { type: "project", id: project, url: projectPath(project, "/agents"), label: "this project" } });
 

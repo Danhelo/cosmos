@@ -1,0 +1,24 @@
+# Basic whitespace rules for every editor. Python follows ruff (line length 110); the web app follows
+# Prettier (web/.prettierrc.json).
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.py]
+indent_size = 4
+max_line_length = 110
+
+[{web/src,web/scripts}/**.{ts,tsx,js,cjs,css}]
+max_line_length = 140
+
+[*.md]
+trim_trailing_whitespace = false
+
+[Makefile]
+indent_style = tab

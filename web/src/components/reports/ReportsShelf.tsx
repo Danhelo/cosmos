@@ -36,7 +36,7 @@ export function useReportsShelf(source: ShelfSource | null, limit?: number): Rep
     return () => {
       live = false;
     };
-    // the source is named by its key
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the source is named by its key
   }, [key, token, limit]);
   return state.key === key ? state.shelf : undefined;
 }

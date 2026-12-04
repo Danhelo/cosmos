@@ -65,6 +65,7 @@ export function headline(body: string, limit = 80): string {
  * or control character anywhere (browsers drop tabs and newlines, so `/<tab>/host` is `//host`). The server
  * keeps only such paths too; this guards reports stored before it did.
  */
+// eslint-disable-next-line no-control-regex -- control characters are exactly what this path must not hold
 const APP_PATH = /^\/(?![/\\])[^\\\s\u0000-\u001f\u007f]*$/;
 
 /** A message permalink: one message (`#msg-12`) or a range of them (`#msg-12-18`). No other hash is kept. */

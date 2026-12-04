@@ -37,7 +37,7 @@ export function tagColor(tag: string, vocabulary: readonly Pick<ProjectTag, "tag
 
 /** The text of a selection as a quote: trimmed and cut to what the server keeps. */
 export function cleanQuote(text: string): string {
-  const quote = text.replace(/ /g, " ").trim();
+  const quote = text.replace(/\u00a0/g, " ").trim();
   return quote.length > MAX_QUOTE ? quote.slice(0, MAX_QUOTE) : quote;
 }
 

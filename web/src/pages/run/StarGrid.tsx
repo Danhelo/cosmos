@@ -78,7 +78,8 @@ function Constellation({ samples, layout, grid, choice, level, narrowed, pick, c
     if (!arriving) return;
     const timer = window.setTimeout(() => setArriving(false), ARRIVAL_MS);
     return () => window.clearTimeout(timer);
-  }, []); // once, on the first render with stars
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on the first render with stars
+  }, []);
 
   // the one tab stop: the star last focused, else the selected one, else the first
   const current = useRef<number | null>(isShown ? selected : null);
