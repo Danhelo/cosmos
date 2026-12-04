@@ -620,7 +620,10 @@ automatically; copy them to the bucket (same keys) before switching.
 
 [`deploy/backup.sh`](../deploy/backup.sh) dumps the database (`pg_dump` inside the `db` container,
 verified with `pg_restore --list`) and copies the blob store, optionally off the box with rsync or rclone.
-It locks against overlapping runs and is meant for cron as root on the Docker host:
+It locks against overlapping runs and is meant for cron as root on the Docker host. With
+`BACKUP_DATABASE_URL` set it runs a local `pg_dump` against that URL instead; the password is taken out of the
+URL (percent-encoded or not, any characters) and handed to `pg_dump` in `PGPASSWORD` only, never on its
+command line:
 
 ```bash
 cat > /etc/cosmos-backup.env <<'EOF'
