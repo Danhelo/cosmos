@@ -99,6 +99,7 @@ def test_site_admins_create_projects(admin_client: TestClient, uploader_client: 
             "sharing": {"enabled": False, "max_days": 30},
             "notify_webhook_url": None,
             "agents": {"on_run_ready": None},
+            "live": {"visible_to_agents": False},
             "reports": {"scripts": True},
         },
         "quota_bytes": None,
@@ -168,6 +169,7 @@ def test_project_settings(new_client, admin_client: TestClient):
         "sharing": {"enabled": False, "max_days": 30},
         "notify_webhook_url": None,
         "agents": {"on_run_ready": None},
+        "live": {"visible_to_agents": False},
         "reports": {"scripts": True},
     }
     typo = boss.patch("/api/projects/default", json={"settings": {"repo_rol": "viewer"}})

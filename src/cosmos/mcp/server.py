@@ -213,7 +213,8 @@ def run_tool(
                 raise registry.ToolError(exc.detail) from exc
             mention = steps.mention_for(db, agent.id, principal.mention)
         else:
-            caller = load_caller(db, settings, user, principal.token_project_id)
+            # every MCP client is an app: a live run is hidden from it until ready (spec 20, rule R15)
+            caller = replace(load_caller(db, settings, user, principal.token_project_id), app=True)
             mention = None
         ctx = registry.ToolContext(
             db=db,

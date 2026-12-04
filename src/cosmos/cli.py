@@ -21,6 +21,7 @@ import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 from urllib.parse import urlencode, urlsplit, urlunsplit
@@ -28,10 +29,17 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 import httpx
 import typer
 
-from cosmos import __version__, filetypes
+from cosmos import __version__, filetypes, signing, trust
 from cosmos.images import ImageError, validate
 from cosmos.logfiles import eval_spec, is_log, log_head, solvers
-from cosmos.scan import MetadataTooLarge, scan_file, scan_text, secret_like_name
+from cosmos.scan import (
+    LIVE_SLUG,
+    MetadataTooLarge,
+    live_slug_problem,
+    scan_file,
+    scan_text,
+    secret_like_name,
+)
 
 app = typer.Typer(
     name="cosmos",
@@ -717,6 +725,7 @@ def do_upload(
     source: str = "cli",
     project: str | None = None,
     github_oidc: bool | None = None,
+    live_run: str | None = None,
 ) -> None:
     if run_dir.is_file():
         if run_dir.suffix.lower() not in LOG_SUFFIXES or eval_spec(run_dir) is None:
@@ -738,6 +747,7 @@ def do_upload(
     )
     if (chosen := resolve_project(project, manifest)) is not None:
         manifest["project"] = chosen
+    adopt_live_run(manifest, live_run)
     if label := scan_text(json.dumps(manifest, default=str)):
         _fail(f"the manifest contains something matching secret pattern {label}; refusing to upload")
     if not manifest.get("sha"):
@@ -842,6 +852,14 @@ def upload(
             show_default=False,
         ),
     ] = None,
+    live_run: Annotated[
+        str | None,
+        typer.Option(
+            "--live-run",
+            help="Continue this live run (default: manifest.json's live_run, else COSMOS_LIVE_RUN).",
+            show_default=False,
+        ),
+    ] = None,
 ) -> None:
     """Upload a run folder or a single Inspect log and print its URL."""
     _run(
@@ -857,6 +875,7 @@ def upload(
         comment_pr=comment_pr,
         project=project,
         github_oidc=github_oidc,
+        live_run=live_run,
     )
 
 
@@ -986,6 +1005,8 @@ def do_doctor(url: str | None, token: str | None, project: str | None) -> None:
             report.line("warn", "config", f"{path} can be read by other users (mode {mode:o}): chmod 600 it")
         else:
             report.line("ok", "config", str(path))
+    _check_stream(report, config)
+    _check_trust(report)
     url_from = _source(url, "COSMOS_URL", config, "url")
     token_from = _source(token, "COSMOS_TOKEN", config, "token")
     url = (url or os.environ.get("COSMOS_URL") or config.get("url") or "").rstrip("/")
@@ -1088,6 +1109,506 @@ def _check_project(
 def doctor(url: UrlOpt = None, token: TokenOpt = None, project: ProjectOpt = None) -> None:
     """Check the configuration, the server and its version, the token and where an upload would go."""
     _run(do_doctor, url, token, project)
+
+
+# --- live runs (docs/specs/21-live-runs.md §4) ---------------------------------------------
+
+LIVE_NAME = re.compile(r"[A-Za-z0-9_-]+")
+"""What a run key looks like: `cosmos live open` prints it unquoted. A slug has its own, stricter shape
+(`cosmos.scan.LIVE_SLUG`), so a key in the slug's place is refused before it is printed or sent."""
+INSPECT_PLUGIN_MIN = "0.3.263"
+"""The oldest inspect-ai the live-run plugin (`cosmos.inspect_plugin`) works with."""
+
+
+class EndState(StrEnum):
+    finished = "finished"
+    cancelled = "cancelled"
+    error = "error"
+
+
+live_app = typer.Typer(
+    name="live",
+    help="Live runs: open one for a runner that starts its evals in subprocesses, and end it.",
+    no_args_is_help=True,
+)
+app.add_typer(live_app)
+
+
+def adopt_live_run(manifest: dict[str, Any], live_run: str | None) -> None:
+    """`manifest.live_run`: the folder's manifest.json's when it has one, else --live-run, else COSMOS_LIVE_RUN;
+    the upload then continues that live run instead of making a new one."""
+    if manifest.get("live_run"):
+        if isinstance(manifest["live_run"], str) and (
+            problem := live_slug_problem(manifest["live_run"], "manifest.json's live_run")
+        ):
+            _fail(problem)
+        return
+    name = "--live-run" if live_run else "COSMOS_LIVE_RUN"
+    slug = (live_run or os.environ.get("COSMOS_LIVE_RUN") or "").strip()
+    if not slug:
+        return
+    if problem := live_slug_problem(slug, name):
+        _fail(problem)  # never quoted: a key in the slug's place is printed nowhere (R10)
+    manifest["live_run"] = slug
+    _echo_err(f"continuing live run {slug}")
+
+
+def inspect_version() -> str | None:
+    """The installed inspect-ai's version, read from its metadata (inspect_ai is not imported)."""
+    try:
+        return importlib.metadata.version("inspect-ai")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def do_live_open(
+    manifest_path: Path, samples_total: int | None, url: str | None, token: str | None, project: str | None
+) -> None:
+    try:
+        manifest = json.loads(manifest_path.read_text())
+    except (OSError, ValueError) as exc:
+        _fail(f"cannot read {manifest_path}: {exc}")
+    if not isinstance(manifest, dict):
+        _fail(f"{manifest_path} must contain a JSON object")
+    if (chosen := resolve_project(project, manifest)) is not None:
+        manifest["project"] = chosen
+    if label := scan_text(json.dumps(manifest, default=str)):
+        _fail(f"the manifest contains something matching secret pattern {label}; refusing to open a live run")
+    server, api_token = resolve_server(url, token)
+    body: dict[str, Any] = {
+        "manifest": manifest,
+        "client": {"inspect": inspect_version(), "plugin": __version__},
+    }
+    if samples_total is not None:
+        body["samples_total"] = samples_total
+    try:
+        with _client(server, api_token) as client:
+            opened = _check(client.post("/api/live-runs", json=body), "opening a live run").json()
+    except httpx.HTTPError as exc:
+        _fail(f"cannot reach {server}: {exc.__class__.__name__}")  # its message may quote the token
+    except ValueError:
+        _fail("the server's answer is not JSON")
+    slug, key = opened.get("run_slug"), opened.get("run_key")
+    if not (
+        isinstance(slug, str)
+        and isinstance(key, str)
+        and LIVE_SLUG.fullmatch(slug)
+        and LIVE_NAME.fullmatch(key)
+    ):
+        _fail("the server's answer has no run slug and run key")
+    _echo_err(f"cosmos: live at {opened.get('url') or f'{server}/runs/{slug}'}")
+    # the only place a run key is ever printed (spec 21 §4): for the runner that parses or evals these lines
+    typer.echo(f"export COSMOS_LIVE_RUN={slug}")
+    typer.echo(f"export COSMOS_RUN_KEY={key}")
+
+
+def do_live_end(state: str, url: str | None) -> None:
+    slug = (os.environ.get("COSMOS_LIVE_RUN") or "").strip()
+    key = (os.environ.get("COSMOS_RUN_KEY") or "").strip()
+    if not slug or not key:
+        _fail("COSMOS_LIVE_RUN and COSMOS_RUN_KEY must be set (from `cosmos live open`)")
+    if problem := live_slug_problem(slug, "COSMOS_LIVE_RUN"):
+        _fail(problem)  # never quoted, never sent: it may be the run key (R10)
+    if not LIVE_NAME.fullmatch(key):
+        _fail("COSMOS_RUN_KEY is not a run key (from `cosmos live open`)")  # never quoted (R10)
+    server = resolve_url(url)
+    try:
+        with _client(server, key) as client:
+            response = client.post(f"/api/live-runs/{slug}/end", json={"state": state})
+    except httpx.HTTPError as exc:
+        _fail(f"cannot reach {server}: {exc.__class__.__name__}")  # its message may quote the key
+    if minimum := response.headers.get("x-cosmos-min-cli"):
+        _warn_outdated(minimum)
+    if not response.is_success:
+        # the run key answers for this request, not the API token: `cosmos login` cannot help
+        hint = {
+            401: " (COSMOS_RUN_KEY is unknown or has expired: a key works until 24 hours after its run ends)",
+            403: " (COSMOS_RUN_KEY belongs to another run, or whoever opened the run can no longer upload "
+            "to its project)",
+        }
+        _fail(
+            f"ending the run failed: HTTP {response.status_code}: {_detail(response)}"
+            f"{hint.get(response.status_code, '')}"
+        )
+    answer = _json_object(response)
+    status = answer.get("status", "?")
+    # the state the run keeps: the first end wins (a server before 2.0 does not say, and keeps it too)
+    kept = answer.get("end_state")
+    kept = kept if kept in ("finished", "cancelled", "error") else state
+    if status == "running" and kept != state:
+        typer.echo(
+            f"run {slug} had already ended ({kept}), so it was left as it is; it is running until its files "
+            "are uploaded"
+        )
+    elif status == "running":
+        typer.echo(f"run {slug} ended ({state}); it is running until its files are uploaded")
+    else:
+        typer.echo(f"run {slug} is already {status}, so it was left as it is")
+
+
+@live_app.command("open")
+def live_open(
+    manifest: Annotated[
+        Path, typer.Option("--manifest", help="The run's manifest.json (as `cosmos upload` will send it).")
+    ],
+    samples_total: Annotated[
+        int | None, typer.Option("--samples-total", min=0, help="How many samples the run will have.")
+    ] = None,
+    url: UrlOpt = None,
+    token: TokenOpt = None,
+    project: ProjectOpt = None,
+) -> None:
+    """Open a live run and print `export COSMOS_LIVE_RUN=...` and `export COSMOS_RUN_KEY=...` on stdout.
+
+    Processes started with both variables join the run: the Inspect plugin streams their samples into it.
+    Everything else goes to stderr. The run key is printed here only."""
+    _run(do_live_open, manifest, samples_total, url, token, project)
+
+
+@live_app.command("end")
+def live_end(
+    state: Annotated[EndState, typer.Option("--state", help="How the run ended.")] = EndState.finished,
+    url: UrlOpt = None,
+) -> None:
+    """End the live run that COSMOS_LIVE_RUN and COSMOS_RUN_KEY name (for the wrapper that opened it)."""
+    _run(do_live_end, state.value, url)
+
+
+def _check_stream(report: Checklist, config: dict[str, str]) -> None:
+    """`cosmos doctor`'s lines on the live-run plugin: installed, and what switches it on. No secret printed."""
+    version = inspect_version()
+    if version is None:
+        report.line(
+            "ok", "plugin", "inspect-ai is not installed (cosmos-evals[inspect] adds the live-run plugin)"
+        )
+    elif older_than(version, INSPECT_PLUGIN_MIN):
+        report.line(
+            "warn", "plugin", f"inspect-ai {version} is older than the plugin needs ({INSPECT_PLUGIN_MIN})"
+        )
+    else:
+        try:
+            from importlib.metadata import entry_points
+
+            registered = any(ep.value == "cosmos.inspect_plugin" for ep in entry_points(group="inspect_ai"))
+        except Exception:  # noqa: BLE001 - unreadable metadata: say it is not registered
+            registered = False
+        found = importlib.util.find_spec("cosmos.inspect_plugin") is not None
+        if found and registered:
+            report.line("ok", "plugin", f"cosmos.inspect_plugin, registered with inspect-ai {version}")
+        else:
+            report.line(
+                "warn",
+                "plugin",
+                f"inspect-ai {version}, but the plugin is not registered: reinstall cosmos-evals",
+            )
+    if os.environ.get("COSMOS_LIVE_RUN") and os.environ.get("COSMOS_RUN_KEY"):
+        slug = os.environ["COSMOS_LIVE_RUN"].strip()
+        if problem := live_slug_problem(slug, "COSMOS_LIVE_RUN"):
+            report.line("fail", "stream", problem)
+        else:
+            report.line("ok", "stream", f"evals here join live run {slug} (COSMOS_RUN_KEY is set)")
+        return
+    on = os.environ.get("COSMOS_STREAM", "").strip() == "1"
+    url_from = (
+        "COSMOS_URL" if os.environ.get("COSMOS_URL") else ("the config file" if config.get("url") else None)
+    )
+    token_from = (
+        "COSMOS_TOKEN"
+        if os.environ.get("COSMOS_TOKEN")
+        else ("the config file" if config.get("token") else None)
+    )
+    if not on:
+        report.line("ok", "stream", "off: set COSMOS_STREAM=1 to stream evals as they run")
+    elif url_from and token_from:
+        report.line("ok", "stream", f"on: COSMOS_STREAM=1, URL from {url_from}, token from {token_from}")
+    else:
+        missing = " and ".join(
+            what for what, found in (("a URL", url_from), ("a token", token_from)) if not found
+        )
+        report.line("warn", "stream", f"COSMOS_STREAM=1 but no {missing}: evals will not stream")
+
+
+def _check_trust(report: Checklist) -> None:
+    """The trust file of signed requests (spec 26 §4.1): where it is, whether it is used, and the keys it
+    trusts per server (fingerprints only)."""
+    found = trust.load()
+    if found.state == "missing":
+        report.line("ok", "trust", f"no {found.path} (`cosmos keys trust` writes one): no key is trusted")
+        return
+    if found.state == "refused":
+        report.line("fail", "trust", found.reason or f"{found.path} is refused")
+        return
+    report.line("ok", "trust", f"{found.path}: {found.count()} key(s) trusted")
+    for origin, logins in found.servers.items():
+        held = "; ".join(
+            f"{login} {', '.join(key.fingerprint for key in keys)}" for login, keys in logins.items() if keys
+        )
+        if held:
+            report.line("ok", "keys", f"{origin}: {held}")
+
+
+# --- keys (the trust file of signed requests, cosmos.trust) ---------------------------------
+
+keys_app = typer.Typer(
+    name="keys",
+    help="Trust the passkeys whose signed requests runs and runners on this machine accept (spec 26).",
+    no_args_is_help=True,
+)
+app.add_typer(keys_app)
+
+MAX_LISTED_KEYS = 50
+"""Items of the server's list of a member's keys looked at; the server sends at most 10."""
+
+
+def _interactive() -> bool:
+    """Whether a person can answer a question: stdin is a terminal."""
+    try:
+        return sys.stdin.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+def _origin(server: str) -> str:
+    try:
+        return trust.origin_of(server)
+    except trust.TrustError as exc:
+        _fail(f"{server}: {exc}")
+
+
+def _login(login: str) -> str:
+    try:
+        return trust.normal_login(login)
+    except trust.TrustError:
+        _fail(f"{trust.plain_text(login, 40)!r} is not a GitHub login")
+
+
+def _usable_trust_file() -> trust.TrustFile:
+    found = trust.load()
+    if found.state == "refused":
+        _fail(f"{found.reason}; fix or remove it first")
+    return found
+
+
+def _member_project(project: str | None, who: dict[str, Any]) -> str:
+    """The project whose member list is asked: --project, COSMOS_PROJECT or the config's (as for an upload),
+    else the token's project, else the only project the caller can open."""
+    chosen = resolve_project(project, {})
+    if chosen:
+        return chosen
+    if isinstance(bound := who.get("project"), str) and bound:
+        return bound
+    slugs = [p.get("slug") for p in who.get("projects") or [] if isinstance(p, dict)]
+    slugs = [slug for slug in slugs if isinstance(slug, str)]
+    if len(slugs) == 1:
+        return slugs[0]
+    _fail(f"pass --project or set COSMOS_PROJECT: you are a member of {', '.join(slugs) or 'no project'}")
+
+
+def _received_keys(items: Any) -> list[trust.PublicKey]:
+    """The keys the server listed, each with the fingerprint computed here from its bytes (the server's own
+    `fingerprint` field is never read); items that are not P-256 public keys are left out, said once."""
+    if not isinstance(items, list):
+        _fail("the server's answer is not a list of keys")
+    keys: dict[str, trust.PublicKey] = {}
+    skipped = 0
+    for item in items[:MAX_LISTED_KEYS]:
+        try:
+            key = trust.PublicKey.from_server(item)
+        except trust.TrustError:
+            skipped += 1
+            continue
+        keys.setdefault(key.fingerprint, key)
+    if skipped:
+        _echo_err(f"warning: left out {skipped} item(s) the server sent that are not P-256 public keys")
+    return list(keys.values())
+
+
+def _typed(words: list[str] | None) -> str | None:
+    """A fingerprint as typed after the login: one word (`76T6-9PPS-NHDD-HFNY`, or quoted with spaces) or its
+    groups as separate words (`76t6 9pps nhdd hfny`), joined. None when nothing was typed."""
+    return " ".join(words) if words else None
+
+
+def _describe(key: trust.PublicKey | trust.TrustedKey) -> str:
+    return f"{key.fingerprint} ({key.name})" if key.name else key.fingerprint
+
+
+def _no_key_beside(unlisted: list[trust.TrustedKey], member: str, asked: str, origin: str) -> None:
+    """Refuse to trust another key for a login that has a key trusted here which the server does not list
+    for the account asked about: that key was removed there, or it is the key of another account whose login
+    differs only in case. Trust on this machine goes by the login in lower case, so a request signed with it
+    would count as this account's; it is untrusted first."""
+    if not unlisted:
+        return
+    _echo_err(f"trusted here for {member}, but not among the keys {origin} lists for {asked}:")
+    for key in unlisted:
+        _echo_err(f"  {_describe(key)}")
+    _fail(
+        "they were removed there, or are the keys of another account whose login differs only in case; a "
+        f"request signed with one would count as {member}'s. Untrust them first (`cosmos keys untrust "
+        f"{member} <fingerprint>`): nothing was trusted"
+    )
+
+
+def do_keys_trust(
+    login: str | None,
+    fingerprint: str | None,
+    *,
+    url: str | None,
+    token: str | None,
+    project: str | None,
+    note: str | None,
+) -> None:
+    wanted = None
+    if fingerprint is not None:
+        try:
+            wanted = signing.parse_fingerprint(fingerprint)
+        except signing.SigningError:
+            _fail(trust.whole_fingerprint_needed(fingerprint))
+    server, token = resolve_server(url, token)
+    origin = _origin(server)
+    found = _usable_trust_file()
+    try:
+        with _client(server, token) as client:
+            who = _json_object(_check(client.get("/api/whoami"), "asking whose token this is"))
+            asked = (login if login else str(who.get("login") or "")).strip()
+            member = _login(asked)  # the label the keys are filed under here; the server gets it as spelled
+            response = client.get(
+                f"/api/users/{asked}/passkeys", params={"project": _member_project(project, who)}
+            )
+            _check(response, f"listing {member}'s keys")
+    except httpx.HTTPError as exc:
+        _fail(f"cannot reach {server}: {exc.__class__.__name__}")
+    received = _received_keys(_json_object(response).get("items"))
+    kept = found.keys_for(origin, member)
+    trusted = {key.fingerprint for key in kept}
+    if not received:
+        _fail(f"{member} has no passkeys on {origin}: they add one under Account, Keys")
+    listed = {key.fingerprint for key in received}
+    unlisted = [key for key in kept if key.fingerprint not in listed]
+
+    if wanted is not None:
+        match = next((key for key in received if signing.same_fingerprint(key.fingerprint, wanted)), None)
+        if match is None:
+            _echo_err(f"the keys of {member} on {origin}, fingerprints computed here:")
+            for key in received:
+                _echo_err(f"  {_describe(key)}")
+            _fail(f"none of {member}'s keys has the fingerprint {wanted}: nothing was trusted")
+        if match.fingerprint not in trusted:
+            _no_key_beside(unlisted, member, asked, origin)
+        chosen = [match]
+    else:
+        typer.echo(f"the keys of {member} on {origin}, fingerprints computed here:")
+        for key in received:
+            typer.echo(f"  {_describe(key)}{'  (trusted)' if key.fingerprint in trusted else ''}")
+        if not _interactive():
+            _fail(
+                "not asking without a terminal: compare the fingerprint, then run "
+                f"`cosmos keys trust {member} <fingerprint>`"
+            )
+        if listed - trusted:
+            _no_key_beside(unlisted, member, asked, origin)
+        chosen = [
+            key
+            for key in received
+            if key.fingerprint not in trusted
+            and typer.confirm(f"Trust {_describe(key)} for {member}?", default=False)
+        ]
+        if not chosen:
+            typer.echo("nothing was trusted")
+            return
+    changed = False
+    for key in chosen:
+        try:
+            entry, added = trust.trust(origin, member, key, note=note)
+        except trust.TrustError as exc:
+            _fail(str(exc))
+        changed |= added
+        state = "trusted" if added else "already trusted"
+        typer.echo(f"{state} {_describe(entry)} for {member} on {origin}")
+    if changed:
+        typer.echo(trust.TRUST_HINT)
+
+
+@keys_app.command("trust")
+def keys_trust(
+    login: Annotated[
+        str | None, typer.Argument(help="Whose keys (default: your own, the token's login).")
+    ] = None,
+    fingerprint: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="The whole fingerprint you compared (K7QM-2XPA-9RTD-HW4C, or its groups apart); without it, asks.",
+            show_default=False,
+        ),
+    ] = None,
+    note: Annotated[
+        str | None, typer.Option("--note", help="Kept with the key: who you compared it with, and how.")
+    ] = None,
+    url: UrlOpt = None,
+    token: TokenOpt = None,
+    project: ProjectOpt = None,
+) -> None:
+    """Trust a person's passkey on this machine, for this server.
+
+    The fingerprints are computed here from the public keys the server sends. With FINGERPRINT, the key whose
+    fingerprint is exactly that is trusted; without it, each key is asked about on the terminal.
+    """
+    _run(do_keys_trust, login, _typed(fingerprint), url=url, token=token, project=project, note=note)
+
+
+def do_keys_list() -> None:
+    found = _usable_trust_file()
+    if found.state == "missing":
+        typer.echo(f"no key is trusted: {found.path} does not exist")
+        return
+    typer.echo(str(found.path))
+    if not found.count():
+        typer.echo("no key is trusted")
+    for origin, logins in found.servers.items():
+        typer.echo(origin)
+        for login, keys in logins.items():
+            typer.echo(f"  {login}")
+            for key in keys:
+                note = f"  ({trust.plain_text(key.note, 80)})" if key.note else ""
+                typer.echo(f"    {key.fingerprint}  {key.name or '-'}  trusted {key.trusted_at}{note}")
+
+
+@keys_app.command("list")
+def keys_list() -> None:
+    """List the keys trusted on this machine, per server and login."""
+    _run(do_keys_list)
+
+
+def do_keys_untrust(login: str, fingerprint: str | None, *, url: str | None) -> None:
+    origin = _origin(resolve_url(url))
+    member = _login(login)
+    try:
+        removed = trust.untrust(origin, member, fingerprint)
+    except trust.TrustError as exc:
+        _fail(str(exc))
+    if not removed:
+        which = f"with the fingerprint {signing.parse_fingerprint(fingerprint)} " if fingerprint else ""
+        _fail(f"no key of {member} {which}is trusted for {origin}: nothing was changed")
+    for key in removed:
+        typer.echo(f"untrusted {_describe(key)} for {member} on {origin}")
+    typer.echo(trust.TRUST_HINT)
+
+
+@keys_app.command("untrust")
+def keys_untrust(
+    login: Annotated[str, typer.Argument(help="Whose key.")],
+    fingerprint: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="The key's whole fingerprint, or its groups apart (default: all of LOGIN's keys).",
+            show_default=False,
+        ),
+    ] = None,
+    url: UrlOpt = None,
+) -> None:
+    """Stop trusting a person's key (or all their keys) on this machine, for this server."""
+    _run(do_keys_untrust, login, _typed(fingerprint), url=url)
 
 
 # --- agent run (the bridge runner, cosmos.agents.bridge) ------------------------------------

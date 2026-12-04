@@ -115,7 +115,7 @@ def list_studies(slug: str, caller: CallerDep, db: DbSession) -> dict:
     states = blind_states(db, caller.user.id, [study.id for study in studies])
     items = []
     for study in studies:
-        runs = study_runs(db, study)
+        runs = study_runs(db, study, caller.shown_runs())
         items.append(
             {
                 **study_summary(db, study, runs),
@@ -137,12 +137,14 @@ def detail_json(
     user = _user_id(caller)
     if state is None:
         state = blind_state(db, user, study)
+    shown = caller.shown_runs()
     detail = study_detail(
         db,
         study,
         blind=blind,
         unanswered=unanswered(db, study, caller) if blind else 0,
         veil=veil and caller.share is None,
+        shown=shown,
     )
     reveal = reveal_of(db, user, study)
     return {
@@ -151,7 +153,7 @@ def detail_json(
         "seen": state != "open",
         "blind": state,
         "revealed_at": reveal.revealed_at if reveal is not None else None,
-        "judge_audits": judge_audits(db, study_runs(db, study)) if caller.share is None else [],
+        "judge_audits": judge_audits(db, study_runs(db, study, shown)) if caller.share is None else [],
     }
 
 

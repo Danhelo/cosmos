@@ -250,7 +250,7 @@ function PanelThreadList({ scope, branch = null, transcript, after, onOpen, onRo
       {live}
       {total === 0 ? (
         <EmptyState drawing="clear" title="No comments yet">
-          {sample ? "Pick a message and press c, or use its comment button, to start one. Shift-click a second message number to comment on a range." : undefined}
+          {sample ? (transcript?.anchors === false ? "Comment on the sample for now: comments on single messages open when the run's files are uploaded." : "Pick a message and press c, or use its comment button, to start one. Shift-click a second message number to comment on a range.") : undefined}
         </EmptyState>
       ) : (
         <>

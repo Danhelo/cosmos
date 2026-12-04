@@ -132,6 +132,8 @@ SECRET_PATTERNS: dict[str, bytes] = {
     # agent tokens `cosa_<prefix8>_<secret32>` and webhook signing secrets `cosw_` (cosmos.agents.service).
     "cosa_": starts_word(b"cosa_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
     "cosw_": starts_word(b"cosw_") + rb"[a-z0-9]{40}",
+    # live run keys `cosk_<prefix8>_<secret32>` (cosmos.live_runs, docs/specs/21-live-runs.md).
+    "cosk_": starts_word(b"cosk_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
     # frame tokens `cosf_<payload>.<mac>`, base64url with a 22-character MAC (docs/specs/16-reports.md, 4.2).
     "cosf_": starts_word(b"cosf_") + rb"[A-Za-z0-9_-]{8,%d}\.[A-Za-z0-9_-]{22}" % PAYLOAD,
     # Last: a value assigned to a well-known variable (`KEY_NAMES`); a prefixed key there is named above.
@@ -213,6 +215,25 @@ def scan_text(data: bytes | str) -> str | None:
     buf = data.encode() if isinstance(data, str) else data
     hits = [(m.start(), i) for i, (_, pattern) in enumerate(_COMPILED) if (m := pattern.search(buf))]
     return _COMPILED[min(hits)[1]][0] if hits else None
+
+
+LIVE_SLUG = re.compile(r"[a-z0-9]{8}")
+"""What a live run's slug looks like: the server makes it (`new_slug`: 8 base32 characters, lower case). A key or
+token never matches (they hold `_`), so a value in the slug's place is checked against this, not a looser shape."""
+KEY_PREFIXES = ("cos_", "cosk_", "coa_", "cosa_")
+
+
+def live_slug_problem(value: str, name: str) -> str | None:
+    """Why `value`, read from `name` (a variable, an option, a manifest field), is not a live run's slug, or None.
+    Never quotes the value: a slug's place is where a swapped run key ends up (R10)."""
+    if value.startswith(KEY_PREFIXES) or scan_text(value) is not None:
+        return (
+            f"{name} is not a live run's slug (it looks like a key: check that {name} and COSMOS_RUN_KEY "
+            "are not swapped)"
+        )
+    if not LIVE_SLUG.fullmatch(value):
+        return f"{name} is not a live run's slug (`cosmos live open` prints it as COSMOS_LIVE_RUN)"
+    return None
 
 
 def labels_in(data: bytes | str) -> set[str]:

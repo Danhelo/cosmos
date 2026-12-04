@@ -293,6 +293,88 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - **Back where you left off** ([spec 14](docs/specs/14-shell-home-palette.md) §2.7.1): Back, Forward and
   reload return to the same place on the page and, after keyboard use, to the same control; following a link to
   a new page starts at its top.
+- **Live runs, server side** ([spec 21](docs/specs/21-live-runs.md), package 21-A): a run can be opened
+  before its files exist (`POST /api/live-runs`, status `running`) and fed its samples and events with a run
+  key (`cosk_…`, shown once, for that run only, rate-limited per key) at `/api/live-runs/{slug}/samples`,
+  `/events` (gzip NDJSON, idempotent by sample and seq, every event scanned for secrets, capped per sample and
+  per run, counted toward the project's quota) and `/end`. The upload of its files continues it with
+  `manifest.live_run`, and does not pay quota for the run's own events, which its files replace. A run quiet for `COSMOS_LIVE_STALL_MINUTES` shows as stalled at once (`live.stream`), and after `COSMOS_LIVE_KEEP_DAYS` the worker closes it as
+  `partial` with a health notice (its health is at least `notice`; it is not a parse warning, so it does not
+  make the run dirty). Agents, MCP clients and share links do not see a live run until it is ready
+  unless the project's `live.visible_to_agents` is on: not its page, its reports and pages, a document's
+  links to it, nor an ask about it, which waits for the run as a mention in its threads does. Home lists
+  live runs first. Runs carry `live` and `partial`, samples `live_state`,
+  and branch messages take `after=`. The scanner recognises run keys. The live pages come later. Off until a
+  site admin sets `COSMOS_LIVE_RUNS=true` (spec 20, R16): while off, the endpoints answer 409 and the plugin
+  and `cosmos live open` say so in one line, the eval going on unstreamed. Events are capped as received
+  (unzipped) too, per sample and per run (`COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB`, `COSMOS_LIVE_MAX_RUN_UNZIPPED_MB`),
+  as they are stored.
+- **Live runs, the provisional parse** ([spec 21](docs/specs/21-live-runs.md) §5.1, package 21-B): the worker
+  parses a live sample from the events received so far (a `live_parse` job per run, at most one every
+  `COSMOS_LIVE_PARSE_SECONDS`, always followed by another when more arrived) and loads its rows with
+  `samples.live_state` set, named as the final parse will name them (evals it keeps apart, such as two
+  models with one short name, are kept apart while live too; an eval and its retry are one sample, the
+  later file's, while live too; a log's header that comes late renames its samples on the same rows); the upload's final parse keeps the same sample rows, so threads, tags and
+  highlights on them stay. Events that cannot be read are skipped with a warning on the run. Message and range
+  threads, message tags and highlights on a live sample answer 409 until its run is ready. One parse job reads
+  at most `COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB` of events, least recently parsed samples first, and a large
+  sample that keeps growing is parsed less often (`COSMOS_LIVE_PARSE_SECONDS` more for every 16 MB it holds),
+  so a big or hostile sample cannot exhaust the worker's memory or keep it re-reading. A sample with nothing
+  new is not read again, so a quiet, stalled or ended run costs the worker nothing.
+- **Live runs: the Inspect plugin and `cosmos live`** ([spec 21](docs/specs/21-live-runs.md), package 21-C;
+  [docs/live-runs.md](docs/live-runs.md)): `pip install 'cosmos-evals[inspect]'` and `COSMOS_STREAM=1` stream
+  an eval to cosmos while it runs: the run opens at the first task (`cosmos: live at <url>`), each sample's
+  events are scanned for secrets and sent in batches by a background thread, and the run ends with the eval.
+  Off unless switched on; never blocks the eval or fails it (cosmos down, slow or refusing is one warning line).
+  A server restart or deploy of up to 5 minutes loses nothing: the plugin keeps trying while the queue holds
+  what the eval adds, and sends it in order when cosmos is back.
+  A run whose stream the server cut (the run's cap, the project's quota) is still ended, as `error`.
+  A task that fails without raising (Inspect returns its log with status `error`) ends the run as `error`.
+  Processes started with `COSMOS_LIVE_RUN` and `COSMOS_RUN_KEY` join the run. `cosmos live open --manifest PATH`
+  prints the two `export` lines for runners that start their evals in subprocesses, `cosmos live end` ends the
+  run, `cosmos upload --live-run SLUG` (or `COSMOS_LIVE_RUN`, or `manifest.json`'s `live_run`) continues it,
+  and `cosmos doctor` reports the plugin and what switches it on. A run key in the slug's place (the two
+  variables swapped) is refused without being printed or sent. While a run is live, Reproduce gives the
+  commands its finished run will give.
+- **Live runs in the web app** ([spec 21](docs/specs/21-live-runs.md), package 21-D, first version): a
+  `running` run shows a still aurora "running" mark (or "stalled", or "waiting for files" once it ended), its
+  counted header reads samples done of the total, running, errors and when cosmos last heard from it, and its
+  provisional samples fill the constellation, running ones in aurora. The page asks again every 5 seconds
+  (a stalled run every minute; never while the tab is hidden) and turns into the final run by itself when its
+  upload has been parsed. A run closed as partial says so. The runs list and Home mark running runs and draw
+  their star strip (done, running, not started) with "7 of 18". A provisional sample says it is still running
+  and what it lacks until the run's files come, and offers the messages that arrived since it was drawn.
+  A provisional sample shows no score or answer and offers no message comment, highlight or message tag (the
+  server's 409 now says they open when the run's files are uploaded); left open until its run is ready, its page
+  draws the final transcript in place and says so in one line, and it follows its run (asked for every minute:
+  "Sample k of N" grows, a stall shows). A live run's stars are not coloured by provisional scores. In a stalled
+  run nothing counts as running: its running samples read "not heard from" on the run page, its sample page,
+  the runs list and Home. Streams the server dropped are counted as dropped, with one line saying their
+  messages come with the run's files. The runs list and Home ask again every minute while a row is live. A
+  streaming run shows no size; a partial run says "opened", not "uploaded".
+- **Passkeys, server side** ([spec 26](docs/specs/26-signed-requests.md), package 26-A): a person enrols
+  passkeys (attestation `none`, ES256 only) from a signed-in browser session (`POST /api/passkeys/options`,
+  `POST /api/passkeys`), lists and removes them (`GET /api/passkeys`, `DELETE /api/passkeys/{id}`; at most 10);
+  project members, and the run key of a live run in the project, read a member's public keys
+  (`GET /api/users/{login}/passkeys?project=`); a live run's machine says which keys it trusts
+  (`POST /api/passkeys/trusted`, informational). `cosmos.signing` holds the canonical bytes, fingerprints and
+  the verification of a signed request that the server and, later, the machine use; the shared test vectors
+  are in `tests/fixtures/signing/`. A received payload string or key that is not already NFC is refused as
+  `malformed`, so the text acted on is the text that was signed. Passkeys never sign anyone in. Logins that
+  differ only in case name the account spelled as asked, else the only one; an ambiguous login lists no keys.
+  The pages and the signing of requests come later; until then the endpoints are off unless
+  `COSMOS_PASSKEYS=true` (404 while off).
+- **Trusted keys on the machine** ([spec 26](docs/specs/26-signed-requests.md), package 26-B;
+  [docs/steering-keys.md](docs/steering-keys.md)): `cosmos keys trust [LOGIN] [FINGERPRINT]` trusts a project
+  member's passkey on this machine, for this server, after comparing the fingerprint it computes itself from
+  the public key (with the whole fingerprint given, or by asking per key on a terminal; there is no `--yes`);
+  `cosmos keys list` and `cosmos keys untrust LOGIN [FINGERPRINT]` (a fingerprint may be typed in its four
+  groups, unquoted); a key is not added for a login while a key trusted here for it is no longer among the
+  keys the server lists (it is untrusted first); `cosmos doctor` reports the trust file and
+  its keys. The trust file (`~/.config/cosmos/trusted_keys.json`, or `COSMOS_TRUST_FILE`) is read strictly: a
+  loose mode, another owner, a symbolic link or anything cosmos did not write means no key is trusted. These
+  commands work in the plain install; `cosmos.trust.Verifier`, which the live-run plugin and the runner will
+  check signed requests with, needs the `inspect` or `runner` extra.
 
 - **Who can wake an agent** ([spec 05](docs/specs/05-agents.md)): an agent's owner chooses whether anyone in the
   project, only they, or they and the GitHub logins they list can wake it with a mention ("Who can wake it" in
@@ -589,6 +671,24 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - Run `cosmos reindex` for existing Orbit runs to get the agents timeline (the `orbit` adapter is now
   version 2); until then they keep the timelines they were parsed with and the schedule records stay in their
   `info` timeline. No migration and no new variable.
+- `0036_live_runs` adds the `running` run status, `runs.live`, `runs.partial`, `samples.live_state` and the
+  `run_keys`, `live_samples`, `live_evals` and `run_events` tables (live runs). No reindex. New variables, all with defaults:
+  `COSMOS_LIVE_RUNS`, `COSMOS_LIVE_MAX_SAMPLE_MB`, `COSMOS_LIVE_MAX_RUN_MB`, `COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB`,
+  `COSMOS_LIVE_MAX_RUN_UNZIPPED_MB`, `COSMOS_LIVE_STALL_MINUTES`, `COSMOS_LIVE_KEEP_DAYS`,
+  `COSMOS_LIVE_PARSE_SECONDS` and `COSMOS_LIVE_RATE_PER_MINUTE`. `COSMOS_LIVE_RUNS` defaults to `false`: set it
+  to `true` (in `.env`; the compose file passes it) to accept live runs. The reverse proxy must
+  accept 4 MB request bodies on `/api/live-runs/*/events` and 16 MB on `/api/live-runs/*/samples` (the bundled
+  Caddyfile does); the server's own body limit gives them those sizes whatever `COSMOS_MAX_REQUEST_MB` is. It
+  follows the release's `0034_job_heartbeat` and `0035_login_pins`, and runs after them on the same start.
+- The provisional parse of live runs (21-B) needs no migration and no new variable: the worker reads
+  `COSMOS_LIVE_PARSE_SECONDS` (default 3), which `0036_live_runs`' deploy already added. No reindex.
+- The live-run plugin and `cosmos live` (21-C) need no migration, reindex or server variable; the 4 MB proxy
+  limit above covers the plugin's batches. Its variables (`COSMOS_STREAM`, `COSMOS_LIVE_RUN`, `COSMOS_RUN_KEY`,
+  `COSMOS_LIVE_ROOT`) are set on the machine that runs the evals, never on the server.
+- `0037_passkeys` adds the `user_passkeys` and `passkey_challenges` tables (passkeys). No reindex. New
+  variable `COSMOS_PASSKEYS` (default `false`): leave it off until the web app can enrol a key. Browsers make passkeys only on a secure origin: serve the site over HTTPS on the host of
+  `COSMOS_PUBLIC_URL`, the address people open, since that host is the passkeys' RP id and its origin is
+  checked at enrolment.
 - `0021_tags` adds the `tags` and `annotation_imports` tables (tags and imported annotations). No reindex and
   no new variable.
 - `0023_highlight_rejections` adds `highlights.rejected_by`, `rejected_at` and `confirmed_at` (no backfill:

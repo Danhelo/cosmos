@@ -185,11 +185,17 @@ def branch_messages(
     agent: str | None = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_MESSAGES)] = 500,
+    after: Annotated[
+        int | None,
+        Query(ge=0, description="Only the messages whose sequence is greater (a live sample's new ones)."),
+    ] = None,
 ) -> dict:
     sample, _run = get_sample(db, sample_id, caller)
     get_branch(db, sample, key, caller)
     restore_messages(db, store, settings, sample, required=True)
     query = message_query(sample, key, kind, agent)
+    if after is not None:
+        query = query.where(Message.seq > after)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(Message.seq, Message.id).offset(offset).limit(limit))
     return {"items": [message_json(m) for m in rows], "total": total}

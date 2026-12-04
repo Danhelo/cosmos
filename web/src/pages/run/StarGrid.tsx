@@ -8,6 +8,7 @@ import { plural, truncate } from "../../lib/format";
 import { gridLayout, sampleGrid, starFacts, type GridColour, type SampleGridModel } from "../../lib/grid";
 import { queueHref } from "../../lib/health";
 import { useLiveSlot } from "../../lib/live";
+import { liveStarStatus, type LiveRunLike } from "../../lib/liveRun";
 import { routeLoads } from "../../lib/loading";
 import { arrivalBucket, density, moveFocus, stackedLayout, starMark, starName, starStep, type ScoredBy } from "../../lib/stars";
 import { carriesLabel } from "../../lib/tags";
@@ -39,6 +40,8 @@ export interface StarGridProps {
   arrival?: MutableRefObject<boolean>;
   /** The facts of the hovered or focused star, or null when none is (`useGridReadout`). */
   onReadout?: (facts: string | null) => void;
+  /** The run, for its provisional samples' stars: running in aurora only while it streams (`liveStarStatus`). */
+  run?: LiveRunLike;
 }
 
 /** How long the arrival classes stay on: the stagger's eight steps and the fade, with room to spare. */
@@ -56,7 +59,7 @@ export function StarGrid(props: StarGridProps) {
   return <Constellation {...props} />;
 }
 
-function Constellation({ samples, layout, grid, choice, level, narrowed, pick, colour, scored, tag, selected, arrival, onReadout }: StarGridProps) {
+function Constellation({ samples, layout, grid, choice, level, narrowed, pick, colour, scored, tag, selected, arrival, onReadout, run }: StarGridProps) {
   const phone = usePhone();
   const root = useRef<HTMLDivElement>(null);
   const model = sampleGrid(samples, layout, grid, choice);
@@ -177,6 +180,7 @@ function Constellation({ samples, layout, grid, choice, level, narrowed, pick, c
         scored={scored}
         tag={tag}
         selected={s.id === selected}
+        status={run ? liveStarStatus(s.live_state, run) : s.live_state === "running" ? "running" : undefined}
         live={live}
         arrive={arriving ? arrivalBucket(index++, total) : null}
       />
@@ -255,7 +259,7 @@ function Constellation({ samples, layout, grid, choice, level, narrowed, pick, c
 }
 
 /** One sample: a link to it (a tick box in pick mode) holding its mark and, in the labelled density, its caption. */
-function Star({ s, model, choice, dense, generic, epochs, pick, queue, colour, scored, tag, selected, live, arrive }: {
+function Star({ s, model, choice, dense, generic, epochs, pick, queue, colour, scored, tag, selected, status, live, arrive }: {
   s: SampleSummary;
   model: SampleGridModel;
   choice: GridChoice;
@@ -268,15 +272,17 @@ function Star({ s, model, choice, dense, generic, epochs, pick, queue, colour, s
   scored: ScoredBy | null;
   tag: string | null;
   selected: boolean;
+  /** A provisional sample's live state: running in aurora (spec 21 §1), or not heard from in a run that stalled. */
+  status: "running" | "quiet" | undefined;
   live: boolean;
   arrive: number | null;
 }) {
   // with nothing else to colour by, the stars are health's (dim until the run's health is computed)
-  const info = starMark(s, colour ?? "health", scored);
-  const name = starName(s, { generic, scored, tag });
+  const info = starMark(s, colour ?? "health", scored, status);
+  const name = starName(s, { generic, scored, tag, status });
   const classes = `sample-star${info.error ? " star-error" : ""}${info.limit ? " star-limit" : ""}${selected ? " is-selected" : ""}${arrive !== null ? ` arrive-star arrive-d${arrive}` : ""}`;
   const mark = <StarMark mark={info.mark} step={starStep(s.branches)} className={selected ? "star-selected" : undefined} live={selected && live} />;
-  const caption = dense === "labelled" ? <StarCaption s={s} names={model.axes.custom ? chipNames(s, model.axes, choice.factors) : []} generic={generic} epochs={epochs} value={info.mark === "value" ? info.value : undefined} tag={tag} /> : null;
+  const caption = dense === "labelled" ? <StarCaption s={s} status={status} names={model.axes.custom ? chipNames(s, model.axes, choice.factors) : []} generic={generic} epochs={epochs} value={info.mark === "value" ? info.value : undefined} tag={tag} /> : null;
   if (pick) {
     const checked = pick.selected.includes(s.id);
     return (
@@ -299,9 +305,11 @@ function Star({ s, model, choice, dense, generic, epochs, pick, queue, colour, s
 
 /** The labelled density's caption: `e1` (or the sample id), then muted the ops, an error or limit, the value, the
  * other axes' names and where the filter's tag sits. */
-function StarCaption({ s, names, generic, epochs, value, tag }: { s: SampleSummary; names: string[]; generic: boolean; epochs: boolean; value?: string; tag: string | null }) {
+function StarCaption({ s, status, names, generic, epochs, value, tag }: { s: SampleSummary; status?: "running" | "quiet"; names: string[]; generic: boolean; epochs: boolean; value?: string; tag: string | null }) {
   const { applied, rejected } = s.interventions;
   const extra: ReactNode[] = [];
+  if (status === "running") extra.push(<span key="live">running</span>);
+  else if (status === "quiet") extra.push(<span key="live">not heard from</span>);
   if (applied || rejected) extra.push(<span key="ops" className="num">{`${applied} / ${rejected}`}</span>);
   if (s.error) extra.push(<span key="err">error</span>);
   else if (s.limit_hit) extra.push(<span key="limit">{s.limit_hit.type} limit</span>);

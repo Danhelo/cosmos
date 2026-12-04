@@ -25,6 +25,9 @@
   .home [data-tone="danger"] {
     color: var(--danger-fg);
   }
+  .home [data-tone="notice"] {
+    color: var(--notice-fg);
+  }
   .home [data-tone="aurora"] {
     color: var(--aurora);
   }

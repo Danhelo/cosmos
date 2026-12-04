@@ -25,11 +25,11 @@ from typing import Any, Literal
 
 from fastapi import HTTPException
 from pydantic_core import to_jsonable_python
-from sqlalchemy import Select, delete, func, or_, select
+from sqlalchemy import ColumnElement, Select, delete, func, or_, select, true
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos import notifications
-from cosmos.api.shapes import get_branch, get_sample
+from cosmos.api.shapes import get_branch, get_sample, refuse_live_anchor
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.ingest.load import RehydrateError, rehydrate_sample
@@ -171,6 +171,7 @@ def create_highlight(
     """
     sample, run = get_sample(db, sample_id, caller)
     branch = get_branch(db, sample, branch_key, caller)
+    refuse_live_anchor(sample, run, "a highlight")
     seq_to = seq_from if seq_to is None else seq_to
     if not 0 <= seq_from <= seq_to <= MAX_SEQ:
         raise HTTPException(422, "seq_to must be at or after seq_from (both 0 or more)")
@@ -239,14 +240,19 @@ def _restore(db: Session, store: BlobStore | None, sample: Sample, max_log_bytes
 def get_highlight(db: Session, caller: Caller, highlight_id: int) -> Highlight:
     """A live highlight of a live run in a project the caller can open (404 otherwise)."""
     row = db.execute(
-        select(Highlight, Run.deleted_at)
+        select(Highlight, Run)
         .join(Run, Run.id == Highlight.run_id)
         .where(Highlight.id == highlight_id, Highlight.deleted_at.is_(None))
         .options(
             joinedload(Highlight.author), joinedload(Highlight.confirmer), joinedload(Highlight.rejecter)
         )
     ).first()
-    if row is None or row[1] is not None or not caller.can(row[0].project_id):
+    if (
+        row is None
+        or row[1].deleted_at is not None
+        or not caller.can(row[0].project_id)
+        or caller.hides(row[1])
+    ):
         raise HTTPException(404, "highlight not found")
     return row[0]
 
@@ -364,6 +370,7 @@ def _filtered(caller: Caller, filters: HighlightFilters, query: Select) -> Selec
         Highlight.deleted_at.is_(None),
         Run.deleted_at.is_(None),
         Highlight.project_id.in_(caller.scope(filters.project)),
+        caller.shown_runs(),
     ]
     if filters.confirmed == "true":
         clauses.append(Highlight.confirmed_by.is_not(None))
@@ -548,10 +555,13 @@ def row_for(db: Session, caller: Caller, highlight: Highlight) -> HighlightRow:
 # --- tags -----------------------------------------------------------------------------------
 
 
-def project_tags(db: Session, project: Project) -> list[dict[str, Any]]:
+def project_tags(
+    db: Session, project: Project, shown: ColumnElement[bool] | None = None
+) -> list[dict[str, Any]]:
     """The project's tag vocabulary with how many live, confirmed highlights use each tag (`count`) and how
     many times runs, samples, branches and messages carry it (`tagged`, docs/specs/13-tags.md), A to Z; then
-    the tags in use that are not in it (colour `gray`, `defined` false)."""
+    the tags in use that are not in it (colour `gray`, `defined` false). With `shown` (`Caller.shown_runs`),
+    only the runs it shows count."""
     from cosmos.tags import counts as tag_counts  # cosmos.tags reads TAG_PATTERN from here
 
     used = _tag_counts(
@@ -563,9 +573,10 @@ def project_tags(db: Session, project: Project) -> list[dict[str, Any]]:
             Highlight.deleted_at.is_(None),
             Highlight.confirmed_by.is_not(None),
             Run.deleted_at.is_(None),
+            true() if shown is None else shown,
         ),
     )
-    tagged = tag_counts(db, project.id)
+    tagged = tag_counts(db, project.id, shown)
     rows = db.scalars(select(ProjectTag).where(ProjectTag.project_id == project.id).order_by(ProjectTag.tag))
     items = [
         {

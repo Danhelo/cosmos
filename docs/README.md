@@ -13,6 +13,8 @@ For people who upload runs and read them.
 | [Inspect compatibility](compatibility.md) | Which Inspect versions' logs parse, and what happens with a newer one |
 | [Glossary](glossary.md) | Every term cosmos shows: run, sample, branch, intervention, health, study, claim, recount, blind review... |
 | [Known limitations](known-limitations.md) | What cosmos does not do yet, or does with caveats |
+| [Live runs](live-runs.md) | Watch an eval while it runs: the Inspect plugin (`COSMOS_STREAM=1`), `cosmos live open` and `end` for runners, what is sent and what never is (off unless the server sets `COSMOS_LIVE_RUNS`) |
+| [Steering keys](steering-keys.md) | Which passkeys your machine trusts for signed requests: `cosmos keys` (steering itself is not built yet) |
 
 Once signed in to a server, **Getting started** in the account menu (`/guide`) walks through the web app.
 

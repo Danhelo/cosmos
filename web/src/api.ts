@@ -2,7 +2,26 @@
 import { recordApiError } from "./lib/feedback";
 import { noteRunProject, noteRunUnread, noteSampleProject, noteStudyProject } from "./lib/scope";
 
-export type RunStatus = "uploading" | "queued" | "parsing" | "ready" | "failed";
+/** `running`: a live run (spec 21), before the upload of its files takes it over. */
+export type RunStatus = "running" | "uploading" | "queued" | "parsing" | "ready" | "failed";
+/** A provisional sample of a live run; null once the sample is parsed from the run's files. */
+export type SampleLiveState = "running" | "done" | "error";
+
+/** `RunSummary.live`: what cosmos knows of a live run's stream (spec 21 §3.1). */
+export interface RunLive {
+  opened_at: string;
+  ended_at: string | null;
+  /** What the sender said at the end; null until then. */
+  end_state: "finished" | "cancelled" | "error" | null;
+  last_event_at: string | null;
+  /** How many samples the run will have, when the sender knows; null otherwise. */
+  samples_total: number | null;
+  client: { inspect: string | null; plugin: string | null };
+  /** `stalled`: nothing arrived for COSMOS_LIVE_STALL_MINUTES; `off`: an upload took the run over. */
+  stream: "on" | "off" | "stalled";
+  /** The samples the sender announced, by state (`total` counts those not started when it is known). */
+  counts: { total: number; running: number; done: number; error: number; dropped: number } | null;
+}
 /** A member's role in one project. */
 export type Role = "viewer" | "uploader" | "admin";
 /** The server-wide role: site admins see every project and the admin pages. */
@@ -165,6 +184,8 @@ export interface ProjectSettings {
   notify_webhook_url?: string | null;
   /** `on_run_ready`: the agent asked to check each new run (auto-triage), by handle. */
   agents?: { on_run_ready: string | null };
+  /** Agents, MCP clients and OAuth apps see a live run before it is ready (share links never do). */
+  live?: { visible_to_agents: boolean };
   /** Uploaded HTML pages run their scripts in a sandboxed frame (spec 16 §4.9); absent reads as on. */
   reports?: ReportSettings;
 }
@@ -297,6 +318,10 @@ export interface RunSummary {
   tags?: string[];
   /** The L2 study the run belongs to (spec 12 §12.1), or null. */
   study?: RunStudy | null;
+  /** A live run's stream (spec 21); null for a run that never streamed. Kept once it is ready. */
+  live?: RunLive | null;
+  /** A stalled live run closed without an upload: it keeps what arrived. */
+  partial?: boolean;
 }
 
 /** `RunSummary.study`: the study a run is part of, and how. */
@@ -914,6 +939,8 @@ export interface SampleSummary {
   agent_values?: Record<string, ResultValue>;
   /** The tags on the sample itself (each once, A to Z). */
   tags?: string[];
+  /** Set while the sample is a provisional parse of a live run; null once parsed from the files. */
+  live_state?: SampleLiveState | null;
 }
 
 /** RunSummary with `samples` (a count there) replaced by the sample list. */
@@ -1796,6 +1823,41 @@ export interface ApiToken {
   revoked_at: string | null;
 }
 
+/** One of the caller's passkeys (spec 26 §3.2): the public half signs requests; it never signs anyone in. */
+export interface Passkey {
+  id: number;
+  name: string;
+  /** `K7QM-2XPA-9RTD-HW4C`, as the server computed it; pages show the one they compute from a public key. */
+  fingerprint: string;
+  /** The authenticator may sync it (iCloud Keychain, Google Password Manager); false: this device only. */
+  backup_eligible: boolean;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+/** `POST /api/passkeys/options`: WebAuthn creation options in their JSON form (base64url strings). */
+export interface PasskeyCreationOptions {
+  challenge: string;
+  rp: { id: string; name: string };
+  user: { id: string; name: string; displayName: string };
+  pubKeyCredParams: { type: "public-key"; alg: number }[];
+  timeout: number;
+  authenticatorSelection: { residentKey: "preferred"; userVerification: "required" };
+  attestation: "none";
+  excludeCredentials: { type: "public-key"; id: string }[];
+}
+
+/** A project member's key as other members (and a live run's machine) see it: public halves only. */
+export interface MemberPasskey {
+  fingerprint: string;
+  /** SPKI DER, base64url without padding. */
+  public_key: string;
+  /** COSE algorithm: -7 (ES256). */
+  alg: number;
+  name: string;
+  created_at: string;
+}
+
 export interface AdminStats {
   /** The job queue: queued jobs that are due (and how long the oldest has waited), running ones, failures. */
   queue?: { queued: number; oldest_queued_seconds: number | null; running: number; failed_last_day: number; last_done_at: string | null };
@@ -2426,6 +2488,15 @@ export const api = {
   createToken: (name: string, scope: ApiToken["scope"], project?: string | null) =>
     request<ApiToken & { token: string }>("POST", "/api/tokens", { name, scope, project: project || undefined }),
   revokeToken: (id: number) => request<void>("DELETE", `/api/tokens/${id}`),
+
+  /** Passkeys (spec 26 §3.2): a browser session only. `createPasskey` takes the registration's `toJSON()`. */
+  passkeyOptions: () => request<PasskeyCreationOptions>("POST", "/api/passkeys/options", {}),
+  createPasskey: (name: string, response: unknown) => request<Passkey>("POST", "/api/passkeys", { name, response }),
+  passkeys: () => get<{ items: Passkey[] }>("/api/passkeys"),
+  removePasskey: (id: number) => request<void>("DELETE", `/api/passkeys/${id}`),
+  /** `login`'s unrevoked keys, for a member of `project`; 404 when `login` is not a member. */
+  memberPasskeys: (login: string, project: string) =>
+    get<{ items: MemberPasskey[] }>(`/api/users/${enc(login)}/passkeys`, { project }),
 
   /** The apps the user connected over OAuth (MCP clients), newest first. */
   grants: () => get<{ items: OAuthGrant[] }>("/api/oauth/grants"),

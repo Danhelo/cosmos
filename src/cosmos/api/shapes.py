@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 from cosmos.agents.service import SYSTEM_VIA, author_json
 from cosmos.config import Settings
 from cosmos.health.compare import score_number
+from cosmos.live_runs import stream_now
 from cosmos.models import AuditorTurn, Branch, Comment, Intervention, Message, Run, Sample
 from cosmos.projects import Caller
 from cosmos.results import measure_values
@@ -66,7 +67,7 @@ def parse_sample_id(value: str) -> int | None:
 
 def get_run(db: Session, slug: str, caller: Caller) -> Run:
     """A run by slug in a project the caller can open, and that a share-link caller's link reaches (404
-    otherwise, as for an unknown slug).
+    otherwise, as for an unknown slug, and for a live run the caller does not see, `Caller.hides`).
 
     Soft-deleted runs are visible to the project's admins only.
     """
@@ -85,8 +86,8 @@ def get_run(db: Session, slug: str, caller: Caller) -> Run:
 
 
 def get_sample(db: Session, sample_id: int, caller: Caller, *, whole: bool = False) -> tuple[Sample, Run]:
-    """A sample of a live run in a project the caller can open, and that a share-link caller's link reaches
-    (404 otherwise). `whole`: what spans all its branches (timelines, the store), which a branch link does
+    """A sample of a run (not deleted) in a project the caller can open, and that a share-link caller's link
+    reaches (404 otherwise, and for a live run the caller does not see, `Caller.hides`). `whole`: what spans all its branches (timelines, the store), which a branch link does
     not reach."""
     row = db.execute(
         select(Sample, Run)
@@ -98,10 +99,25 @@ def get_sample(db: Session, sample_id: int, caller: Caller, *, whole: bool = Fal
         row is None
         or row[1].deleted_at is not None
         or not caller.can(row[1].project_id)
+        or caller.hides(row[1])
         or not caller.reaches_sample(row[0], whole=whole)
     ):
         raise HTTPException(404, "sample not found")
     return row[0], row[1]
+
+
+LIVE_ANCHOR = "when its run's files are uploaded"
+
+
+def refuse_live_anchor(sample: Sample, run: Run, what: str) -> None:
+    """409 for an anchor on a message (a message or range thread, a message tag, a highlight) of a provisional
+    sample while its run is live: a provisional parse rebuilds its message rows, whose numbers may differ from
+    the final parse's (docs/specs/21-live-runs.md §5.4). Threads on the sample and the run work from the first
+    event."""
+    if sample.live_state is not None and run.status != "ready":
+        raise HTTPException(
+            409, f"{what} on a message of a live sample opens {LIVE_ANCHOR}; comment on the sample for now"
+        )
 
 
 def get_branch(db: Session, sample: Sample, key: str, caller: Caller) -> Branch:
@@ -152,7 +168,30 @@ def run_summary(run: Run, settings: Settings) -> dict[str, Any]:
         "health": run_health_summary(run),
         "source": run_source(run, settings),
         "study": study_link(run),
+        "live": live_json(run, settings),
+        "partial": run.partial,
     }
+
+
+LIVE_KEYS = (
+    "opened_at",
+    "ended_at",
+    "end_state",
+    "last_event_at",
+    "samples_total",
+    "client",
+    "stream",
+    "counts",
+)
+
+
+def live_json(run: Run, settings: Settings) -> dict[str, Any] | None:
+    """`RunSummary.live`: what cosmos knows of a live run's stream (null for a run that never streamed). The
+    steering state (spec 22) is left out. `stream` reads `stalled` as soon as the run has been quiet for
+    COSMOS_LIVE_STALL_MINUTES (`live_runs.stream_now`), not only once the hourly sweep has stored it."""
+    if run.live is None:
+        return None
+    return {**{key: run.live.get(key) for key in LIVE_KEYS}, "stream": stream_now(run, settings)}
 
 
 CI_SOURCE_KEYS = ("repository", "workflow", "run_id", "run_attempt", "actor", "event", "pr")
@@ -304,6 +343,7 @@ def sample_summary(
         "score": primary_score(sample, graded),
         "factors": sample_factors(sample),
         "tags": tags or [],
+        "live_state": sample.live_state,
         **extra,
     }
 

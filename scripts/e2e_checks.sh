@@ -8,8 +8,9 @@
 # fresh database there (`cosmos_e2e_<n>`, dropped first). Three stacks, one after the other, on port 8000
 # (E2E_PORT), with the fake GitHub of tests/github_fake.py on 9100 (E2E_FAKE_PORT):
 #
-#   1. dev login: scripts/smoke_stack.py, then scripts/mcp_oauth_check.py and scripts/agent_bridge_check.py
-#      (they need the rollback fixture the smoke test uploads);
+#   1. dev login, with live runs and passkeys on (both off by default; the unit tests cover them off):
+#      scripts/smoke_stack.py, then scripts/mcp_oauth_check.py and scripts/agent_bridge_check.py (they need
+#      the rollback fixture the smoke test uploads);
 #   2. dev login and the fake's GitHub App: scripts/github_app_check.py;
 #   3. a fresh server with neither (no site admin yet): scripts/setup_check.py with the code
 #      `cosmos setup-code` prints.
@@ -91,13 +92,13 @@ check() {
 
 end_stack() {
   stop_all
-  unset COSMOS_DEV_LOGIN COSMOS_GITHUB_URL COSMOS_GITHUB_API_URL COSMOS_OIDC_ISSUER COSMOS_GITHUB_APP_ID \
+  unset COSMOS_DEV_LOGIN COSMOS_LIVE_RUNS COSMOS_PASSKEYS COSMOS_GITHUB_URL COSMOS_GITHUB_API_URL COSMOS_OIDC_ISSUER COSMOS_GITHUB_APP_ID \
     COSMOS_GITHUB_APP_SLUG COSMOS_GITHUB_CLIENT_ID COSMOS_GITHUB_CLIENT_SECRET COSMOS_GITHUB_WEBHOOK_SECRET \
     COSMOS_GITHUB_APP_PRIVATE_KEY_FILE
 }
 
 # 1. the API, MCP's OAuth flow and the agent bridge
-start_stack dev COSMOS_DEV_LOGIN=true
+start_stack dev COSMOS_DEV_LOGIN=true COSMOS_LIVE_RUNS=true COSMOS_PASSKEYS=true
 check dev scripts/smoke_stack.py --url "$URL"
 check dev scripts/mcp_oauth_check.py --url "$URL"
 check dev scripts/agent_bridge_check.py --url "$URL"

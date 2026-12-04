@@ -1,7 +1,8 @@
 # Feature specs
 
 The design record of cosmos 2.0: one spec per feature, each written before it was built, with its goal, its
-contract, its acceptance list and its deploy notes. Every spec below is built. When a spec landed, its contract
+contract, its acceptance list and its deploy notes. Specs 01 to 19 are built; 20 to 26 (live runs and steering)
+are built in part or not yet, as the table says. When a spec landed, its contract
 moved into [`docs/SPEC.md`](../SPEC.md), which is the current reference; where a spec and SPEC.md differ,
 SPEC.md wins. Read a spec for why a feature works the way it does.
 
@@ -28,12 +29,45 @@ SPEC.md wins. Read a spec for why a feature works the way it does.
 | 17 | [Study and blind review](17-study-review.md) | The study page, the veil, blind review with evidence shaped to the claim | built, without the board's step row (its decision 9) |
 | 18 | [Run, sample and list pages](18-run-sample-pages.md) | The run page, the reading-first transcript, the lists | built |
 | 19 | [Motion and detail](19-motion-detail.md) | Motion tokens, empty and loading states, the reduced-motion check | built |
+| 20 | [Live and steering: rules](20-live-steering-security.md) | Permissions, threat model and the eighteen rules that specs 21 to 26 must keep | rules, no code |
+| 21 | [Live runs](21-live-runs.md) | A run shows while it runs: an Inspect hook streams events, a provisional parse, live pages | in part: 21-A, 21-B, 21-C, minimal 21-D; off by default |
+| 22 | [Steering](22-steering.md) | Notes to the L2 auditor, questions from it, pause, stop and budget, all recorded in the run | not built (ma-auto-evals' side only: 22-C, 22-S) |
+| 23 | [Runner and launches](23-runner-launches.md) | `cosmos runner`: re-run with a change, follow-up audits and re-judging, from recipes on the researcher's machine | not built |
+| 24 | [Hypotheses and watches](24-hypotheses-watches.md) | Hypotheses with the runs and claims that test them, predictions before results; watches on live runs | not built |
+| 25 | [Forks and the auditor's seat](25-forks-auditor-seat.md) | Outline: branch a finished transcript from a chosen point; a person as the L1 auditor | not built |
+| 26 | [Signed requests](26-signed-requests.md) | Passkeys, keys trusted on the machine, what is signed and verified, the setup walkthrough | in part: 26-A (off by default), 26-B |
 
 Specs 14 to 19 are the "night sky" redesign of the web app. Its design brief and the rulings that settled
 disagreements between those specs are in [`redesign/`](redesign/).
 
-Live runs and live steering of an audit (watching and steering a run while it is still going) are being
-designed separately and are not described here.
+## Specs 20 to 26: live runs and steering
+
+Runs visible while they run, and cosmos two-way, so researchers can steer an L2 audit, launch alternate
+hypotheses and fork runs. Spec 20 works through the security first; the others are read with it.
+
+```
+redesign 15 (live stream) ──> 21 live runs ──> 22 steering ──┐
+                                   │              ▲           ├──> 24 hypotheses and watches
+                26 passkeys ───────┼──────────────┤           │
+                                   └──────────> 23 runner ────┘         25 (after agreement in ma-auto-evals)
+```
+
+21's and 26's server and client packages are built (21-A to 21-C, 26-A and 26-B), both off by default on the
+server (`COSMOS_LIVE_RUNS`, `COSMOS_PASSKEYS`); of their pages only minimal live state on the run and sample
+pages is (part of 21-D). Nothing of 22 to 25 is built in cosmos. 22 and 23 are independent of each other,
+except that 23's `l2-followup` recipe waits for 22-S, and both need 26.
+
+Steering ships in two releases (spec 22 §9). The first is the controls: stop, pause and resume, answers by
+choice, the budget. The second adds text (notes, free-text answers, text launch parameters) and waits for the
+sandbox of the auditor's code, which rule R18 makes a precondition. So within 22 the order is: 22-C first
+(ma-auto-evals' mailbox reader and the local command, which need no cosmos package and can be built and tested
+alone), 22-A, 22-B and 22-D for the controls, then 22-S (the sandbox), then 22-E (the text half of the web).
+In 23, the `l2-followup` recipe waits for 22-S and its check command in the same way, and 24's "Hand to the
+auditor" waits for 22-E. 22-C, 22-S, 23-D and 25 change ma-auto-evals and need its maintainers.
+
+Their migrations: `0036_live_runs` (21) and `0037_passkeys` (26) are built; `0038_run_requests` (22),
+`0039_runners` (23), `0040_hypotheses` and `0041_watches` (24) are reserved. A spec that lands out of order
+renumbers its migration (and `down_revision`) before merging.
 
 ## Why 2.0
 
@@ -95,6 +129,22 @@ that showing raters the AI's answer made them catch fewer of its mistakes. The w
 | Uploaded HTML reports | Scripts run by default in a sandboxed frame with no network; a project admin can switch them off | [16](16-reports.md) |
 | Run outputs | Write-ups, images and HTML reports are first-class; what cosmos does not recognise still shows | [16](16-reports.md) |
 | Human first | Blind review is offered before conclusions; one press shows them and is recorded | [17](17-study-review.md) |
+
+### 2026-11-12 and 2026-11-15 (specs 20 to 26)
+
+| Topic | Decision | Spec |
+| --- | --- | --- |
+| The record | Live data is provisional; the finished upload stays the record | [21](21-live-runs.md) |
+| Direction down | cosmos carries typed requests; the program on the researcher's machine decides | [20](20-live-steering-security.md) |
+| Who may steer | The run's owner and the stewards the owner names on the machine; never agents, apps or tokens | [20](20-live-steering-security.md), [22](22-steering.md) |
+| Launching | Recipes committed to the repository, typed parameters, no shell; other people's launches wait for the runner's owner | [23](23-runner-launches.md) |
+| Evidence | Every applied request is written into the run's own log; a steered run is marked everywhere | [20](20-live-steering-security.md) |
+| Pages | Built on the redesign (specs 14 to 19) only; one shared live stream with agent traces (spec 15) | [21](21-live-runs.md) |
+| Forking mid-sample, the auditor's seat | Outline only until agreed in ma-auto-evals | [25](25-forks-auditor-seat.md) |
+| Signed requests | In the first release of steering: a passkey signs each request in the browser, the machine checks it against keys trusted there; GitHub stays the login | [26](26-signed-requests.md) |
+| The setup walkthrough | Spec 26 says what it must contain; the redesign owns how it looks | [26](26-signed-requests.md) |
+| Sandboxing the auditor's code | A precondition since the review of 2026-11-15 (rule R18): text from cosmos (a note, a free-text answer, a text launch parameter) reaches a program only when every place it runs model-written code is sandboxed, or when the program itself declares that it runs none; the machine checks, and no setting or recipe file can assert it. Controls (stop, pause, resume, answers by choice, the owner's budget raise up to the local maximum, launches without text) ship first | [20](20-live-steering-security.md), [22](22-steering.md), [23](23-runner-launches.md) |
+| Writing to the auditor on the machine | A local command appends to the mailbox with no server in the path; it lets ma-auto-evals' side be built and tested first | [22](22-steering.md) |
 
 ## Writing a new spec
 

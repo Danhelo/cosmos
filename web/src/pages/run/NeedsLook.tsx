@@ -1,5 +1,5 @@
-// "Needs a look" (docs/specs/18 §2.1, "Aside"): one row per health flag that counts, worst first, with up to two
-// of its samples, then the run's parse warnings; under them what the project's rules ignore. It replaces the old
+// "Needs a look" (docs/specs/18 §2.1, "Aside"): a partial run's notice, one row per health flag that counts, worst
+// first, with up to two of its samples, then the run's parse warnings; under them what the project's rules ignore. It replaces the old
 // Health panel: the level and the counts are the counted header's, the comparison the baseline line's.
 import { useState } from "react";
 import type { RunDetail, SampleSummary } from "../../api";
@@ -61,6 +61,21 @@ export function NeedsLook({ run, rulesHref, onWarnings = (tab: PanelTab, id: str
   const warning = health.warnings ? health.severity.parse_warning : undefined;
   const flagged = (name: string) => run.samples.filter((s) => (s.health?.flags[name] ?? 0) > 0);
   const rows = [
+    // a live run closed without its files (spec 21 §5.3): the run's own notice, before its samples' flags
+    ...(run.partial
+      ? [
+          <div key="partial" className="look-row" data-level="notice">
+            <p className="look-head">
+              <LevelStar level="notice" />
+              <span className="look-label" title="Its stream stopped and its files were never uploaded: it keeps what arrived while it was live.">
+                partial
+              </span>
+              <span className="look-severity">{LEVEL_LABEL.notice}</span>
+              <span className="look-count">files never came</span>
+            </p>
+          </div>,
+        ]
+      : []),
     ...flags.map(([name, count]) => {
       const info = flagInfo(name);
       const level = severityLevel(health.severity[name]);

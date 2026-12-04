@@ -1,6 +1,6 @@
 import { Link, useParams } from "react-router-dom";
 import { api, type HealthLevel, type PrSummary, type ProjectTag, type RunSummary } from "../api";
-import { Counts, RunStatusBadge } from "../components/Badges";
+import { Counts, PartialBadge, RunStatusBadge } from "../components/Badges";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { TagList, useProjectTags } from "../components/Highlights";
 import { FirstRun } from "../components/FirstRun";
@@ -14,6 +14,8 @@ import { adapterLabel, ADAPTER_ORDER, gridLabels } from "../lib/adapters";
 import { activeCount, normalizePr, toggleValue } from "../lib/filters";
 import { plural, timeAgo, truncate } from "../lib/format";
 import { LEVEL_LABEL, levelCountsText, levelFromParam, levelParam } from "../lib/health";
+import { useLivePoll } from "../components/livePoll";
+import { listPollDelay, liveStrip } from "../lib/liveRun";
 import { groupByStudy, studyRole, type RunGroup } from "../lib/studies";
 import { hasRole, RUNS_KEYS } from "../lib/projects";
 import { carriesLabel, splitTagQuery } from "../lib/tags";
@@ -21,7 +23,7 @@ import { breakable } from "../lib/wrap";
 import { Term } from "../components/Term";
 
 const LIMIT = 50;
-const STATUSES = ["ready", "parsing", "queued", "uploading", "failed"];
+const STATUSES = ["running", "ready", "parsing", "queued", "uploading", "failed"];
 /** The health chips, worst first (the order people triage in). */
 const CHIP_LEVELS: readonly HealthLevel[] = ["dirty", "notice", "clean"];
 
@@ -65,8 +67,10 @@ function CommitList({ project, pr, sha, onSelect }: { project: string; pr: strin
   );
 }
 
-/** A run still parsing whose sample count is known: that many not-started stars in its strip. */
+/** A run still parsing whose sample count is known: that many not-started stars in its strip. A live run's
+ * strip (spec 21) is drawn from its counts instead. */
 function pendingStars(run: RunSummary) {
+  if (run.status === "running") return liveStrip(run) ? 1 : 0;
   return run.status === "parsing" && !run.stalled ? run.samples : 0;
 }
 
@@ -77,9 +81,12 @@ function pendingStars(run: RunSummary) {
  */
 function HealthCell({ run, total }: { run: RunSummary; total?: boolean }) {
   if (run.status === "ready") return <StarStrip counts={run.samples ? run.health?.samples : null} level={run.health?.level} total={total} />;
+  // a live run: finished samples dim (no health yet), running in aurora, not started as dim rings
+  const strip = run.status === "running" ? liveStrip(run) : null;
+  if (strip) return <StarStrip counts={null} finished={strip.none} quiet={strip.quiet} running={strip.running} pending={strip.pending} total={total} />;
   const pending = pendingStars(run);
   if (pending) return <StarStrip counts={null} pending={pending} total={total} />;
-  return <RunStatusBadge status={run.status} stalled={run.stalled} />;
+  return <RunStatusBadge status={run.status} stalled={run.stalled} live={run.live} />;
 }
 
 /** The line under a run's name: its branch, its grid and its slug. */
@@ -120,9 +127,10 @@ function RunRow({ run, tag, vocabulary }: { run: RunSummary; tag?: string; vocab
               </Link>
               {run.status !== "ready" || run.stalled ? (
                 <span className={cx("run-status", statusInStrip && "show-sm")}>
-                  <RunStatusBadge status={run.status} stalled={run.stalled} />
+                  <RunStatusBadge status={run.status} stalled={run.stalled} live={run.live} />
                 </span>
               ) : null}
+              {run.partial ? <PartialBadge /> : null}
               {run.warning_count ? (
                 <Badge tone="notice" size="sm" title="The parser skipped or could not attribute some events; open the run for details">
                   {plural(run.warning_count, "warning")}
@@ -223,6 +231,8 @@ export function RunsPage() {
   const level = levelFromParam(filters.health);
   const query = { ...filters, q: typed.tag ? typed.rest || undefined : filters.q, tag, pr: pr ?? undefined, health: level, project };
   const runs = useAsync(() => api.runs({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)], { keepPrevious: true });
+  // live rows (spec 21) move on: the page asks again every minute while one is shown, never otherwise
+  useLivePoll((hidden) => listPollDelay(runs.data?.items, hidden), runs.reload);
   const counts = useHealthCounts(query);
   const prs = useAsync(() => api.prs(project), [project]);
   const vocabulary = useProjectTags(project);

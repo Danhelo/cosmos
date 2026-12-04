@@ -15,6 +15,9 @@ appeared, which is where the transcript places the auditor's records among the m
 appear when Orbit records them sent; model-chat messages when the output agent's model call returned
 them, their tool call ran, or (prompts) when the activation that first sent them to the model began.
 On a rollback child, chat messages from before the fork are placed by the parent's records.
+
+A live sample (``SampleContext.provisional``) has no ``finished`` record for the branch that is running: its
+channel posts so far are the store's, and its ``end_messages`` stay empty until the branch ends.
 """
 
 from __future__ import annotations
@@ -252,7 +255,11 @@ class _AuditParser:
         for node in nodes:
             key = node["id"]
             mine = [r for r in walk.interventions if r.branch == key]
-            messages = self._channel_messages(key, node.get("messages") or [], mine, walk.sent)
+            posts = node.get("messages") or []
+            if self.ctx.provisional and key == final and node.get("action") != "finished":
+                # a live sample's running branch: its posts so far are in the store (spec 21 §5.1)
+                posts = orbit.store_posts(self.sample)
+            messages = self._channel_messages(key, posts, mine, walk.sent)
             if key == final:
                 messages += self._chat_messages(len(messages), mine, walk, _lineage(nodes, key))
             branches.append(

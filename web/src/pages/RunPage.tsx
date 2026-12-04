@@ -26,7 +26,9 @@ import { readIds } from "../lib/results";
 import { findingsState } from "../lib/runAside";
 import { scrollRestoring } from "../lib/scrollMemory";
 import { openPanel, pageRegistered, usePanel } from "../lib/sidePanel";
+import { liveRunState, runPollDelay } from "../lib/liveRun";
 import { breakable } from "../lib/wrap";
+import { useLivePoll } from "../components/livePoll";
 import { AuditTable } from "./InterventionsPage";
 import { ItemNotFound } from "./NotFound";
 import { baseRef, useBaseline } from "./run/BaselineLine";
@@ -297,12 +299,12 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const pending = run.status !== "ready" && run.status !== "failed";
   const stalled = pending && Boolean(run.stalled);
   const ready = run.status === "ready";
-  useEffect(() => {
-    if (!pending) return;
-    // A stalled upload is checked rarely: it only moves again if someone re-runs the upload.
-    const t = setInterval(reload, stalled ? 60_000 : 3000);
-    return () => clearInterval(t);
-  }, [pending, stalled, reload]);
+  // A live run (spec 21) and an upload in progress ask again until the run is final, and not while the tab is
+  // hidden; a stalled one rarely, as it only moves again if its stream or its upload comes back.
+  useLivePoll((hidden) => runPollDelay(run, hidden), reload);
+  // a live run's provisional samples are drawn as they arrive (running ones in aurora)
+  const live = liveRunState(run);
+  const showGrid = ready || (live !== null && run.samples.length > 0);
 
   // what loads after the run, each on its own, members only: the baseline, the run's tags and (a study's audit
   // run) the studies list whose `seen` and `blind` the study door and the findings' veil ask
@@ -375,7 +377,15 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const tag = share ? null : params.get("tag");
   const tagged = useAsync(() => (tag ? api.runSamples(run.slug, { tag }).then((p) => new Set(p.items.map((s) => s.id))) : Promise.resolve(null)), [run.slug, tag], { keepPrevious: true });
   const inCell = narrowed ? run.samples.filter((s) => (!scenario || s.scenario === scenario) && (!condition || s.condition === condition) && (!ids || ids.includes(s.id))) : run.samples;
-  const samples = tag && tagged.data ? inCell.filter((s) => tagged.data!.has(s.id)) : inCell;
+  const tagFiltered = tag && tagged.data ? inCell.filter((s) => tagged.data!.has(s.id)) : inCell;
+  // a ready run (one closed as partial keeps its samples' live state) has no running samples: none is drawn so;
+  // a run that is not ready has no scores yet (a provisional sample's is not the record): its stars and their
+  // names show none, and a finished sample is a dim disc ("no health yet")
+  const samples = ready
+    ? tagFiltered.some((s) => s.live_state)
+      ? tagFiltered.map((s) => (s.live_state ? { ...s, live_state: null } : s))
+      : tagFiltered
+    : tagFiltered.map((s) => (s.score ? { ...s, score: null } : s));
   const widen = () =>
     setParams(
       (prev) => {
@@ -412,7 +422,8 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
     );
   // what the stars are coloured by (`?colour=`, health by default)
   const measures = run.measures ?? [];
-  const colours = gridColours(run.samples, Boolean(run.health), audited, measures);
+  // nothing to colour a run by until it is ready: a live run's provisional scores are not the record (spec 21 §1)
+  const colours = ready ? gridColours(run.samples, Boolean(run.health), audited, measures) : [];
   const colour = pickGridColour(params.get("colour"), colours);
   const setColour = (next: GridColour) => setParam("colour", next === colours[0] ? null : next);
   // by score: each sample's headline score, or one agent's value of a measure (`?score=&target=`)
@@ -591,7 +602,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
             <div className="run-tab-panel" role="tabpanel" id={`${panelId}-${tab}`} aria-labelledby={tabId(panelId, tab)}>
               {tab === "samples" ? (
                 <>
-                  {ready ? (
+                  {showGrid ? (
                     guess ? (
                       <GridSkeleton rows={Math.min(8, guess.rows.length || 3)} cols={guess.cols.length || 3} />
                     ) : tag && tagged.error ? (
@@ -615,11 +626,19 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                         </button>
                       </p>
                     ) : (
-                      <StarGrid key={run.slug} samples={samples} layout={run.layout} grid={grid} choice={choice} level={level} narrowed={Boolean(narrowed)} pick={pick} colour={colour} scored={scored} tag={tag && tagged.data ? tag : null} selected={selected} arrival={arrival} onReadout={readout.onReadout} />
+                      <StarGrid key={run.slug} samples={samples} layout={run.layout} grid={grid} choice={choice} level={level} narrowed={Boolean(narrowed)} pick={pick} colour={colour} scored={scored} tag={tag && tagged.data ? tag : null} selected={selected} arrival={arrival} onReadout={readout.onReadout} run={run} />
                     )
                   ) : (
                     <p className="muted small tab-empty">
-                      {run.status === "failed" ? "No samples: the run could not be parsed. The uploaded files are kept." : stalled ? "No samples: the upload never finished." : "Samples appear once parsing finishes."}
+                      {run.status === "failed"
+                        ? "No samples: the run could not be parsed. The uploaded files are kept."
+                        : live === "running"
+                          ? "No samples yet: they appear here as they start."
+                          : live === "stalled"
+                            ? "No samples arrived before the stream went quiet."
+                            : stalled
+                              ? "No samples: the upload never finished."
+                              : "Samples appear once parsing finishes."}
                     </p>
                   )}
                   {ready && factors.length ? <FactorNote factors={factors} /> : null}

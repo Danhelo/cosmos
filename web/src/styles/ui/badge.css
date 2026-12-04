@@ -63,8 +63,26 @@
   --tone-on: var(--ok-on-solid);
   --tone-edge: color-mix(in srgb, var(--ok-solid) 55%, transparent);
 }
+/* a live run (spec 21): aurora, the live colour, with a still dot (the page's one live mark; nothing pulses).
+   Aurora alone is 4.26:1 on its soft fill in the light theme: a touch of --fg brings it over AA in both. */
+.run-running {
+  --tone-fg: color-mix(in srgb, var(--aurora) 85%, var(--fg));
+  --tone-bg: var(--aurora-soft);
+  --tone-solid: var(--aurora);
+  --tone-on: var(--surface);
+  --tone-edge: color-mix(in srgb, var(--aurora) 55%, transparent);
+}
+.badge.run-running::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--aurora);
+}
 .badge-notice,
 .run-stalled,
+.run-partial,
 .request-pending,
 .limit-badge,
 .off-seat {

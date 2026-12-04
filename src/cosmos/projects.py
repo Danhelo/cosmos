@@ -22,7 +22,7 @@ from typing import Any, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, and_, func, not_, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, object_session
 
@@ -32,6 +32,7 @@ from cosmos.health.rules import HealthRules
 from cosmos.models import (
     PROJECT_ROLES,
     Blob,
+    LiveSample,
     LoginPin,
     Project,
     ProjectInvite,
@@ -39,6 +40,7 @@ from cosmos.models import (
     ProjectRepo,
     ProjectRoleOverride,
     Run,
+    RunEvent,
     RunFile,
     Sample,
     User,
@@ -103,6 +105,16 @@ class AgentProjectSettings(BaseModel):
     """The handle of an agent of the project that cosmos mentions on every run that becomes ready."""
 
 
+class LiveSettings(BaseModel):
+    """`settings.live` (docs/specs/21-live-runs.md): who sees a run while it is live."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    visible_to_agents: bool = False
+    """Agent tokens, MCP clients and OAuth apps see a live run and its provisional samples before it is
+    `ready` (spec 20, rule R15). Share links never do."""
+
+
 class ReportSettings(BaseModel):
     """`settings.reports` (docs/specs/16-reports.md, 4.9): how uploaded HTML reports are shown."""
 
@@ -140,6 +152,8 @@ class ProjectSettings(BaseModel):
     (docs/specs/08-researcher-ux.md "Notifications"); shown to project admins only."""
     agents: AgentProjectSettings = Field(default_factory=AgentProjectSettings)
     """Auto-triage: the agent mentioned when a run is ready."""
+    live: LiveSettings = Field(default_factory=LiveSettings)
+    """Live runs; replaced as a whole by a PATCH."""
     reports: ReportSettings = Field(default_factory=ReportSettings)
     """Uploaded HTML reports; replaced as a whole by a PATCH, like `sharing`."""
 
@@ -326,6 +340,18 @@ class ShareScope:
     """The run's stored files (reports, raw logs) and the store values read from a sample's log."""
 
 
+def live_until_ready(run: Run) -> bool:
+    """A live run that is not `ready` yet: `running`, or adopted by an upload that is still being parsed (or
+    whose parse failed), so its rows are the provisional ones. Members only (spec 20, rule R15)."""
+    return run.status == "running" or (run.live is not None and run.status != "ready")
+
+
+LIVE_UNTIL_READY: ColumnElement[bool] = or_(
+    Run.status == "running", and_(Run.live.is_not(None), Run.status != "ready")
+)
+"""`live_until_ready` in SQL."""
+
+
 @dataclass
 class Caller:
     """Who is calling and which projects they can open (a bound API token: only its own; a share link: its
@@ -341,6 +367,9 @@ class Caller:
     """Set for an anonymous visitor through a share link: a viewer of the link's project who reaches the
     link's target and what is under it (`reaches_run`, `reaches_sample`, `reaches_branch`), and no project
     by slug or in lists."""
+    app: bool = False
+    """Set for an agent (its token, or a hosted agent) and for every MCP caller (an OAuth app or an API token
+    on `/mcp`): they do not see a live run until it is ready (`hides`), unless the project allows it."""
 
     @property
     def project_ids(self) -> list[int]:
@@ -391,8 +420,31 @@ class Caller:
 
     # A member reaches everything of the projects they open; a share link only its target.
 
+    def hides_live(self, project_id: int) -> bool:
+        """Live runs of the project are hidden from this caller: a share link always, an app (`app`) unless
+        the project's `live.visible_to_agents` is on (spec 20, rule R15)."""
+        if self.share is not None:
+            return True
+        if not self.app:
+            return False
+        opened = self.opened.get(project_id)
+        return opened is None or not project_settings(opened.project).live.visible_to_agents
+
+    def hides(self, run: Run) -> bool:
+        """The run is live and hidden from this caller: a 404, as for a run they cannot open."""
+        return live_until_ready(run) and self.hides_live(run.project_id)
+
+    def shown_runs(self) -> ColumnElement[bool]:
+        """The SQL condition on `Run` that leaves out the live runs `hides` hides, for list queries."""
+        hidden = [project_id for project_id in self.opened if self.hides_live(project_id)]
+        if not hidden:
+            return true()
+        return or_(Run.project_id.not_in(hidden), not_(LIVE_UNTIL_READY))
+
     def reaches_run(self, run: Run) -> bool:
         """The run itself: its page, its files and the comments on all of it."""
+        if self.hides(run):
+            return False
         return self.share is None or (self.share.sample_id is None and self.share.run_id == run.id)
 
     def reaches_sample(self, sample: Sample, *, whole: bool = False) -> bool:
@@ -604,8 +656,12 @@ def has_repo_membership(db: Session, user: User) -> bool:
 # --- usage and quotas -----------------------------------------------------------------------
 
 
-def usage_bytes(db: Session, project_ids: Iterable[int]) -> dict[int, int]:
-    """Stored bytes per project: each blob counted once per project whose live runs reference it."""
+def usage_bytes(
+    db: Session, project_ids: Iterable[int], *, without_events_of: ColumnElement[bool] | None = None
+) -> dict[int, int]:
+    """Stored bytes per project: each blob counted once per project whose runs (not deleted) reference it,
+    plus the events live runs have stored (spec 21 §6). `without_events_of`, a condition on `Run`, leaves out
+    the events of the run it picks: the live run an upload adopts, whose final parse deletes them."""
     ids = list(project_ids)
     if not ids:
         return {}
@@ -621,7 +677,21 @@ def usage_bytes(db: Session, project_ids: Iterable[int]) -> dict[int, int]:
         .join(Blob, Blob.sha256 == referenced.c.sha256)
         .group_by(referenced.c.project_id)
     )
-    return {project_id: int(total) for project_id, total in rows}
+    usage = {project_id: int(total) for project_id, total in rows}
+    events = db.execute(
+        select(Run.project_id, func.coalesce(func.sum(func.octet_length(RunEvent.data)), 0))
+        .join(LiveSample, LiveSample.id == RunEvent.live_sample_id)
+        .join(Run, Run.id == LiveSample.run_id)
+        .where(
+            Run.project_id.in_(ids),
+            Run.deleted_at.is_(None),
+            *([~without_events_of] if without_events_of is not None else []),
+        )
+        .group_by(Run.project_id)
+    )
+    for project_id, total in events:  # a live run's stored events count while they exist
+        usage[project_id] = usage.get(project_id, 0) + int(total)
+    return usage
 
 
 def effective_quota(settings: Settings, project: Project) -> int | None:
@@ -631,14 +701,17 @@ def effective_quota(settings: Settings, project: Project) -> int | None:
     return settings.default_quota_bytes
 
 
-def project_counts(db: Session, project_ids: Iterable[int]) -> dict[int, tuple[int, Any]]:
-    """{project id: (live runs, last upload time)}."""
+def project_counts(
+    db: Session, project_ids: Iterable[int], shown: ColumnElement[bool] | None = None
+) -> dict[int, tuple[int, Any]]:
+    """{project id: (runs not deleted, last upload time)}; with `shown` (`Caller.shown_runs`), of those runs
+    only, so an app does not learn of a live run it cannot see."""
     ids = list(project_ids)
     if not ids:
         return {}
     rows = db.execute(
         select(Run.project_id, func.count(Run.id), func.max(Run.created_at))
-        .where(Run.project_id.in_(ids), Run.deleted_at.is_(None))
+        .where(Run.project_id.in_(ids), Run.deleted_at.is_(None), true() if shown is None else shown)
         .group_by(Run.project_id)
     )
     return {project_id: (runs, last) for project_id, runs, last in rows}

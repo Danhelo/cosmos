@@ -182,6 +182,26 @@
 .error-box.sample-error-box {
   margin: 0 0 var(--s-12);
 }
+/* a live run's provisional sample (spec 21): what it lacks, and the messages that arrived since it was drawn */
+.callout.sample-provisional {
+  margin: 0 0 var(--s-12);
+}
+.sample-provisional p {
+  margin: 0;
+}
+.sample-provisional-new {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8);
+}
+.sample-provisional p.sample-provisional-new {
+  margin-top: var(--s-8);
+}
+/* the line that says a provisional sample turned final and its transcript was drawn again */
+.sample-replaced {
+  margin: 0 0 var(--s-12);
+}
 /* the sample's own tags, under the outcome line */
 .sample-own-tags {
   margin: 0 0 var(--s-12);

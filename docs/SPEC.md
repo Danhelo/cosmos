@@ -27,7 +27,16 @@ src/cosmos/
     adapters/             # orbit, orbit_audit, inspect_swarm, agents (see "v2: Inspect ingest and adapters")
     load.py               # writes parse output into Postgres for one run (idempotent per run)
     study.py              # PURE: an L2 study's manifest entry and the audit run's study/*.json (v2)
+    live.py               # PURE: a live sample's events as an EvalSample, parsed provisionally (v2, spec 21)
   studies.py              # L2 studies: runs join their study; the study page's data (v2)
+  live_runs.py            # live runs: run keys, adoption, the stall and partial sweep (v2, spec 21)
+  livewire.py             # a live event's wire form, shared by sender and server (stdlib only; spec 21 §2.1)
+  inspect_plugin/         # the Inspect hook that streams a running eval to its live run (spec 21 §2; `inspect` extra)
+  live_parse.py           # the worker's live_parse job: a live run's samples parsed provisionally (spec 21 §5.1)
+  signing.py              # signed requests: canonical bytes, fingerprints, verification (stdlib at import; spec 26)
+  webauthn.py             # PURE: a passkey registration response read and checked (strict CBOR, COSE; spec 26)
+  passkeys.py             # passkeys on the server: origin and RP id, challenges, the courtesy check (spec 26)
+  trust.py                # the machine's trust file and the Verifier of signed requests (stdlib at import; spec 26)
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
   rescan.py               # `cosmos rescan`: stored runs scanned again with the current secret patterns (v2)
@@ -41,8 +50,9 @@ src/cosmos/
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
              agents.py, results.py, studies.py, tags.py, judge_audits.py, study_review.py,
-             threads.py, live.py, mentions.py, asks.py, home.py;
+             threads.py, live.py, mentions.py, asks.py, home.py, live_runs.py;
              redesign (spec 16): reports.py, frames.py, pages.py
+             v2 (spec 26): passkeys.py
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
                           # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
@@ -79,7 +89,7 @@ Everything stays inside this repo root. No absolute paths, no imports of `orbit_
 | `COSMOS_STALE_UPLOAD_HOURS` | `24` | an upload still `uploading` with nothing received for this long is abandoned and soft-deleted (1 to 87600, i.e. ten years) |
 | `COSMOS_DISK_WARN_PCT` / `COSMOS_DISK_REFUSE_PCT` | `70` / `90` | each above 0 and at most 100; refuse not below warn |
 | `COSMOS_FORWARDED_ALLOW_IPS` | `127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7` | peers whose `X-Forwarded-For` / `X-Forwarded-Proto` uvicorn believes (addresses, networks or `*`; empty means the default; anything else stops the start). The client address the per-IP limits count (share links, OAuth client registration, share view counts) and dev login's local check come from it |
-| `COSMOS_MAX_REQUEST_MB` | `2` | largest request body most routes accept (1 to 1024): a larger one is refused with 413 by its `Content-Length`, or as soon as that many bytes have arrived, before the route reads or parses it. `POST /api/uploads` takes up to 32 MB, `POST /api/runs/{slug}/annotations` 16 MB, `POST /api/feedback` 8 MB and the GitHub webhook 25 MB (or this value, when larger); a blob's `PUT` is bounded by the size its upload announced instead, and `POST /oauth/register` by its own 16 KB limit |
+| `COSMOS_MAX_REQUEST_MB` | `2` | largest request body most routes accept (1 to 1024): a larger one is refused with 413 by its `Content-Length`, or as soon as that many bytes have arrived, before the route reads or parses it. `POST /api/uploads` takes up to 32 MB, `POST /api/runs/{slug}/annotations` 16 MB, `POST /api/feedback` 8 MB, the GitHub webhook 25 MB and `POST /api/live-runs/{slug}/samples` 16 MB (or this value, when larger); a blob's `PUT` is bounded by the size its upload announced instead, `POST /api/live-runs/{slug}/events` by its own 4 MB limit (spec 21) and `POST /oauth/register` by its own 16 KB limit |
 | `COSMOS_DEV_LOGIN` | `false` | if true, `/auth/dev-login?login=x` creates a session without GitHub (tests/local only; refused when PUBLIC_URL is https, and 403 for a client outside loopback, private and link-local addresses, for a client address that is not an IP address, and while `COSMOS_FORWARDED_ALLOW_IPS` is `*`); `cosmos serve` prints a warning at start while it is on |
 
 Repo-access check: with the user's OAuth token (scope `read:user repo` is NOT requested; request `read:org`
@@ -266,6 +276,8 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
   - Exit 1 when anything hit or could not be read, else 0; an unknown project or run is `error: ... not found`
     (exit 1). Not covered: feedback (its context was scanned as JSON too; site admins read it on Admin →
     Feedback), pages and comments (scanned when written) and blobs no run uses.
+- v2: `cosmos live open --manifest PATH [--samples-total N]`, `cosmos live end [--state ...]` and `cosmos upload
+  --live-run SLUG` (live runs; see "v2: Live runs", "The Inspect plugin and the CLI").
 
 ## Frontend routes (React Router)
 
@@ -2085,6 +2097,10 @@ setup that registers the GitHub App, and versions the CLI and server compare.
     must be the token's bound project (if it has one), one the caller can open, with role `uploader` or
     `admin`; else the bound project; else the only project the caller can upload to. Several such projects warn
     (pass `--project`); none fails.
+  - `plugin` and `stream` (v2, live runs; printed after `config`, before the server is asked): whether
+    inspect-ai is installed (its version, from its metadata) and the plugin registered with it, and what would
+    switch streaming on (`COSMOS_STREAM`, where the URL and the token would come from, or the live run a
+    process would join). Neither ever fails, and neither prints the token or a run key.
 
 ### Versions
 
@@ -3687,7 +3703,7 @@ relays progress lines as before. `cosmos agent run` has no new options.
 | POST `/api/asks` | member, not a CI bot user, not a share link | `{project, agent (handle), context_type, context_id, context_url, body (1–20,000)}` | 201 `{ask: Ask, comments: [Comment]}`; 422 an unknown or switched-off agent or one whose `who_can_mention` leaves the caller out, a body or URL that looks like a secret, a `context_url` that is not an in-app path (≤ 500, one leading `/`); 409 `{detail: "shown after you see the study", reason: "veiled"}`; 404 a context the caller cannot open |
 | GET `/api/asks/{id}` | its asker | | `{ask, comments}` with `mention_states` and `turn`; 409 `reason: "veiled"` while it is held (The veil, below) |
 | POST `/api/asks/{id}/messages` | its asker | `{body}` | 201 `Comment`; 409 while its mention is open, once moved, or `reason: "veiled"` |
-| POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on in the ask's project, not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved, or `reason: "veiled"`; into a block, the anchor is taken as a new block comment takes it: 422 `the page was deleted`, `no such block` or `this document already has 500 threads` |
+| POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on in the ask's project, not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved, `reason: "veiled"`, or a `message` or `range` target on a live sample (spec 21 §5.4); into a block, the anchor is taken as a new block comment takes it: 422 `the page was deleted`, `no such block` or `this document already has 500 threads` |
 | DELETE `/api/asks/{id}` | its asker | | 204: stops an open mention, deletes the notifications about its comments, then its comments, mentions and steps; 409 once moved |
 
 `Ask`: `{id, project, agent: {handle, display_name, avatar_url, runner, owner, deleted}, context: {type, id, url, label},
@@ -4953,7 +4969,8 @@ nothing here carries a claim outcome, a verdict, a recount or another person's a
 - **`GET /api/projects/{slug}/home`** → `{since, new: {runs, studies}, study: HomeStudy | null, runs:
   [RunSummary + {new}], runs_total, project: {repos, members, bytes, quota_bytes, created_at}}`. Writes nothing;
   `since` is what the rule would give for now (null on a first visit, when `new` counts are 0). `runs`: the 5
-  newest non-deleted runs (`created_at DESC, id DESC`, pinned runs not put first), each the `RunSummary` of
+  newest non-deleted runs (`created_at DESC, id DESC`, pinned runs not put first; runs that are live until
+  ready come before all others, spec 21 §1), each the `RunSummary` of
   `GET /api/runs` plus `new` (`created_at > since`); `runs_total` counts them all. `project`: linked
   repositories, members, `bytes` and the quota that applies (null when unlimited), `created_at`.
   `HomeStudy`, the project's newest study: `slug`, `name`, `created_at`, `experiment_count`, `spent_usd`,
@@ -5346,3 +5363,703 @@ Migrations `0028_report_files`, `0029_report_docs` and `0030_pages`. No new vari
 runs show their `.html` reports on the shelf at once; images and write-ups arrive with new uploads. The report
 cache is at version 2: documents cached before are computed again on their next read (no reindex). Run `cosmos
 rescan` once, so the paths of stored runs are scanned.
+
+## v2: Live runs
+
+[Spec 21](specs/21-live-runs.md), work package 21-A: a run cosmos knows about before its files are uploaded.
+This section is the server side: the store, the run key, the endpoints, adoption by the upload, the sweep and
+who sees a live run. The provisional parse (21-B) is "v2: Live runs, the provisional parse", the Inspect
+plugin and the `cosmos live` commands (21-C) are "The Inspect plugin and the CLI (21-C)" below, and the pages
+(21-D, a first version) "v2: Live runs, the pages". `cosmos.live_runs`
+holds the logic and two seams: `announce(db, kind, *, run, sample=None, data=None)` (it will write to the
+live feed of spec 15 §4.7, `cosmos.live.emit`, when the pages are built; empty until then) and `batch_stored(db, settings, live_sample)` (which queues the provisional parse).
+
+### Database (`0036_live_runs`)
+
+- `run_status` gains `running` (before `uploading`): a live run before an upload adopts it.
+- `runs.live jsonb null` (null for a run that never streamed): `{opened_at, ended_at, end_state, last_event_at,
+  samples_total, client: {inspect, plugin}, stream: "on"|"stalled"|"off", counts: {total, running, done, error,
+  dropped}}` (times ISO 8601). `runs.partial bool default false`: closed by the sweep without its files.
+- `samples.live_state` enum `sample_live_state` (`running`, `done`, `error`) null: set while a sample
+  is provisional (21-B), null once the final parse has run.
+- `run_keys(id, run_id → runs on delete cascade, prefix text unique, key_hash text, created_at, expires_at
+  null)`, index on `run_id`. A key is `cosk_<prefix 8>_<secret 32>` (lowercase letters and digits), stored as
+  its SHA-256 and shown once. `expires_at` is null while the run is live and set to 24 hours after it ends.
+- `live_samples(id, run_id → runs on delete cascade, eval_path, task null, sample_id text, epoch int, state enum
+  live_sample_state ('running', 'done', 'error', 'dropped'), started_at, ended_at null, last_seq bigint,
+  bytes bigint, unzipped_bytes bigint, parsed_seq bigint, parsed_at null, sample_fk → samples on delete set
+  null null)`, unique `(run_id, eval_path, sample_id, epoch)`. `bytes` is the stored (gzip) size of its
+  events, `unzipped_bytes` their size as received (what a provisional parse reads), `parsed_at` when the
+  provisional parse last read it.
+- `run_events(live_sample_id → live_samples on delete cascade, seq bigint, data bytea)`, primary key
+  `(live_sample_id, seq)`: one event as received, gzip-compressed.
+- `live_evals(run_id → runs on delete cascade, eval_path text, header jsonb)`, primary key `(run_id,
+  eval_path)`: the header of one log of a live run (Inspect's eval spec as its sender had it), which the
+  provisional parse reads as the log's header. Deleted with the live samples when the final parse commits.
+- It revises `0035_login_pins` (it was written as `0032`, revising `0023`, and renumbered when the
+  redesign's `0024` to `0032` merged first, then again from `0034` when the 2.0 release's `0034_job_heartbeat`
+  and `0035_login_pins` did). Its downgrade marks running runs `failed` first.
+
+### HTTP API
+
+`POST /api/live-runs` is an upload: any upload caller (session, API token of either scope, GitHub OIDC) with
+the uploader role in the manifest's project. The three other routes take the run key alone (`Authorization:
+Bearer cosk_…`), which reaches that one run and nothing else; they are limited per key to
+`COSMOS_LIVE_RATE_PER_MINUTE` requests a minute (429 with `Retry-After`), not toward the user's limit. All four
+answer 409 while `COSMOS_LIVE_RUNS` is off, which is the default (spec 20, R16: a site admin switches live
+runs on). A key that is missing, unknown or expired gets 401, a key of another
+run 403, a deleted run 404, and a run that is no longer `running` 409 (except `end`). A key is worth no more
+than its opener's access: 403 once the user who opened the run is disabled or no longer an uploader in its
+project, or the project is deleted (a CI run: once its repository's link is gone, inactive or takes no uploads).
+
+- `POST /api/live-runs` `{manifest, client?: {inspect?, plugin?}, samples_total?}` → 201 `{run_slug, url,
+  run_key}`. The manifest is checked and scanned as at an upload's start (422 naming the pattern on a secret).
+  The run is `running`, `live.stream` `on`.
+- `POST /api/live-runs/{slug}/samples` `[{eval_path, task?, sample_id, epoch, state: "running"|"done"|"error"|
+  "dropped", error?, eval?}]` (at most 1,000) → 204. Creates or updates each live sample; a `dropped` sample
+  stays dropped. The body is scanned (422); `error` is scanned and not stored. At most 100,000 samples a run
+  (413). `eval` is the header of the sample's log: Inspect's eval spec as JSON, sent with the first sample of
+  each log and kept in `live_evals` (a later one for the same log replaces it); 413 over 64 KB, or past the
+  headers of 1,000 logs in one run. A header that is new or changed has every live sample of its log with
+  events parsed again and queues one provisional parse (which also renames other logs' samples whose names it
+  changes), and with them the run's live samples whose place hangs on another log's names: one that holds no
+  row (another log's sample of its names is shown instead) and one shown under its log's path; the same
+  header sent again queues nothing.
+- `POST /api/live-runs/{slug}/events`, body gzip NDJSON of at most 4 MB (one or more gzip members, 64 MB
+  unzipped in all, 10,000 lines; 400 for anything after the last member), one
+  `{sample: [eval_path, sample_id, epoch], seq, event}` per line (`seq` from 1) → 200 `{accepted, duplicate,
+  ignored}`.
+  Idempotent by `(sample, seq)`: a seq stored already, or twice in the batch, counts as `duplicate`. Every line
+  is scanned before anything is stored: a hit refuses the whole batch with 422 naming the pattern and drops that
+  sample (its later events are not stored and count as `ignored`). A secret in a line's sample key (`eval_path` or `sample_id`) refuses
+  the batch with 422 naming the line and the pattern, and nothing is stored, not even the sample. Past `COSMOS_LIVE_MAX_SAMPLE_MB` of stored events (gzip), or
+  `COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB` of events as received (unzipped), the sample is dropped (413, naming
+  the cap); past `COSMOS_LIVE_MAX_RUN_MB` or `COSMOS_LIVE_MAX_RUN_UNZIPPED_MB` for the run, 413 (naming the
+  cap); over the project's quota, 507. An event for a sample
+  not announced creates it as `running`. 400 for a body that is not gzip or a line of another shape.
+- `POST /api/live-runs/{slug}/end` `{state: "finished"|"cancelled"|"error"}` → `{status, end_state}`. Sets
+  `live.end_state` and `live.ended_at` once and starts the key's 24 hours; on a run that is no longer running,
+  or that was ended before, it changes nothing. `end_state` is the state the run keeps (the first one sent;
+  null when it was never ended).
+- **Adoption**: an upload whose manifest has `live_run: <slug>` continues that run instead of making a new one,
+  after the resume check: the run must exist and be openable (404), be in the upload's project (422), have been
+  opened by the caller (403) and be `running` (409). It becomes `uploading` (and `created_at` the adoption
+  time, so the abandoned-upload sweep times it from there: an adopted run whose upload is abandoned is removed
+  after `COSMOS_STALE_UPLOAD_HOURS` like any upload, its events with it, and is not closed as partial), `live.stream` `off`, its key dies 24 hours later,
+  and it goes on as any upload. The final parse deletes its live samples and events and clears
+  `samples.live_state`. Adoption works with `COSMOS_LIVE_RUNS` off too.
+- `GET /api/samples/{id}/branches/{key}/messages` takes `after=<seq>`: only messages whose `seq` is greater.
+- `RunSummary` gains `live` (`runs.live` as above, null for a run that never streamed) and `partial`. Its
+  `live.stream` is `stalled` for a `running` run quiet for `COSMOS_LIVE_STALL_MINUTES` (no batch, sample or
+  end) as soon as it is, whether or not the hourly sweep has stored it yet (`live_runs.stream_now`);
+  `SampleSummary` gains `live_state`. `RunStatus` includes `running` (the `status` filter of `GET /api/runs`
+  too). Project settings gain `live: {visible_to_agents: false}`.
+
+### Visibility (spec 20, rule R15)
+
+A run is live until ready while it is `running`, or has `live` set and is not `ready` yet. Members see it as
+any run. Agent tokens, hosted agents and every MCP caller (an API token on `/mcp` too) do not, unless the
+project's `live.visible_to_agents` is on: the run is left out of lists, search, interventions and highlights,
+and its routes answer 404; the counts they get leave it out too (a project's `runs` and `last_run_at`, the tag
+vocabulary's `tagged` and highlight counts, a study's runs and `experiment_count`; `bytes` stays the project's
+usage). A share link never opens it, whatever the setting (spec 20 is stricter than spec 21
+here). An agent mentioned in a thread of such a run is not told: the mention stays `pending`, out of
+the inbox and unpushed (no webhook, no hosted reply), until the run is ready (parsed, or closed as partial).
+The same holds for an ask (spec 15) about such a run, about a sample, branch, message or range of it, or
+about a block of its documents (a report file of the run, a page on it): its
+comments carry no run, so the hold reads the ask's context (`mentions.ask_run`), and the asker sees the agent
+as pending until the run is ready. Mentions that wait do not use up the inbox's limit: `GET /api/agent/inbox`,
+`/api/agent/events` and the MCP inbox tool read on past them.
+
+What the redesign added follows the same rule. A hidden run's reports are not found (`GET
+/api/runs/{slug}/reports*`, frames, the MCP `list_reports` and `get_report`: 404 or "not found", never an
+empty shelf), a page on it is not found for an app (`GET /api/pages/{id}`, MCP `update_page`), a block
+thread in its documents is not reached, and a document on another run resolves no `run`, `sample` or
+`message` ref to it (the ref is left out, as for a run that does not exist). Home (`GET
+/api/projects/{slug}/home`) is for members and puts runs that are live until ready first.
+
+### Quota
+
+A live run's stored events count toward its project's usage while they exist (`usage_bytes` adds
+`octet_length(run_events.data)`). The upload that adopts a live run does not pay for that run's own events:
+its quota checks, where the upload is created and where each blob is stored, leave them out, as its files
+replace them and its final parse deletes them. Any other upload pays for every live run's events, and so does
+an adopting upload for the events of other live runs.
+
+### Worker
+
+The hourly sweep also runs `live_runs.sweep`: a `running` run with no batch, sample or end for
+`COSMOS_LIVE_STALL_MINUTES` gets `live.stream` `stalled` stored (the API shows it stalled from that moment,
+not from the sweep: "HTTP API"); one quiet for `COSMOS_LIVE_KEEP_DAYS` more is closed:
+`ready`, `partial`, a health notice (`refresh_run_health` raises a partial run's level to at least `notice`,
+whatever the rules weigh; it is not a parse warning, so `summary.warnings` and `warning_count` stay the
+provisional parse's; a run closed before this change keeps the warning it was given), key expiry, and its events deleted unless the run is pinned (then when it is
+unpinned). An adopted run whose parse failed keeps its events for `COSMOS_LIVE_KEEP_DAYS` after its last
+activity (a reindex can still use them), then the sweep deletes them; a parse that finds a secret deletes them at
+once with the run's samples. Runs another request holds are skipped until the next pass. Each run is changed
+in a savepoint of its own: one that raises is rolled back alone, logged by its exception's type, and tried
+again at the next pass, and the other runs go on. Each hourly sweep (abandoned uploads, live runs, passkey
+challenges) runs guarded too: one that raises is rolled back and logged by its exception's type only (never
+its message, which for a database error holds a sender's data), and the sweeps after it and the jobs still run.
+
+### Configuration
+
+`COSMOS_LIVE_RUNS` (default false: spec 20, R16), `COSMOS_LIVE_MAX_SAMPLE_MB` (64), `COSMOS_LIVE_MAX_RUN_MB`
+(1024), `COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB` (256), `COSMOS_LIVE_MAX_RUN_UNZIPPED_MB` (4096),
+`COSMOS_LIVE_STALL_MINUTES` (30), `COSMOS_LIVE_KEEP_DAYS` (7), `COSMOS_LIVE_PARSE_SECONDS` (3, read by 21-B)
+and `COSMOS_LIVE_RATE_PER_MINUTE` (120). The scanner recognises run keys (`cosk_`).
+
+### Fixtures and checks
+
+`tests/test_live_runs_redesign.py`: asks about a live run held and released, the inbox's limit, an ask moved
+into a message thread of a live sample, reports, pages and refs for apps, Home's order.
+`tests/test_live_runs.py`: opening, the key and its rate limit, samples, events (idempotence, caps, the scan,
+the quota), end, adoption and its refusals, `after`, R15 for members, apps, hosted agents, the toggle and share
+links, the sweep (pinned runs too) and the migration's round trip. `tests/test_steering_rules.py`: one test for each rule
+of spec 20 this package implements (R9, R10, R13, R15, R16). `smoke_stack.py` opens a live run, sends a
+sample, a batch and the end, and checks the key's refusals. The web mock exports a `liveRun` fixture.
+
+### Deploy
+
+`0036_live_runs` runs on start; no reindex. The proxy in front of cosmos must pass request bodies of 4 MB to
+`/api/live-runs/*/events` and 16 MB to `/api/live-runs/*/samples`; the server's own body limit
+(`COSMOS_MAX_REQUEST_MB`, `cosmos.api.body_limit`) leaves the events to their route's 4 MB and gives the samples
+16 MB. The new variables have defaults; live runs stay off until `COSMOS_LIVE_RUNS=true` is set.
+
+### The Inspect plugin and the CLI (21-C)
+
+The sender of spec 21 §2: `cosmos.inspect_plugin`, an Inspect hook in the `inspect` extra, registered under
+the `inspect_ai` entry point group (`cosmos = "cosmos.inspect_plugin"`), and the `cosmos live` commands. It
+imports Inspect, `httpx` and the CLI's modules, never a server module; inspect-ai 0.3.263 to 0.3.286.
+
+**Switch (R16).** `enabled()` is true with `COSMOS_STREAM=1`, a URL and a token (`COSMOS_URL` and
+`COSMOS_TOKEN`, else `cosmos login`'s config, as the CLI finds them), or in a process that joins a live run
+(`COSMOS_LIVE_RUN` and `COSMOS_RUN_KEY` set, and a URL). Otherwise Inspect never calls it, nothing is sent and
+the module imports nothing beyond itself (`cosmos.inspect_plugin`; its `live` and `sender` modules load on
+first use).
+
+**One live run per invocation.** A process that finds `COSMOS_LIVE_RUN` and `COSMOS_RUN_KEY` joins that run and
+never ends it. Otherwise the first `on_task_start` opens one (`POST /api/live-runs`): the manifest is built as
+`cosmos upload` builds one for a folder without `manifest.json` (`COSMOS_LIVE_ROOT`'s `manifest.json` when that
+is set and has one; git in the working directory; `uploaded_with: "inspect"`; the project as the CLI resolves
+it), `client: {inspect, plugin}` and `samples_total` (the task's sample ids times its epochs, for a run of one
+task). It prints `cosmos: live at <url>` on stderr, puts both variables into `os.environ` for the processes the
+eval starts, and ends the run (`finished`; `error` when the run raised or a log's status is `error`;
+`cancelled` on an interrupt or a cancellation, or a log's status `cancelled`) at `on_run_end` (at `on_eval_set_end` inside `eval_set()`), or as `error` at exit when neither
+came; then it takes the variables out again, so the next `eval()` of the process opens its own. A child forked
+from the process (`os.register_at_fork`) forgets the parent's stream: it never sends for it or ends it, and an
+eval it runs joins through the variables. A run that
+cannot be opened (cosmos down, slower than 10 seconds, refused) is one warning line and no stream.
+
+**What is sent.** `on_sample_start` announces the sample (`running`) with its log's header (`eval`: the
+`EvalSpec` from `on_task_start` as JSON, `exclude_none`) with the first sample of each log, left out over 64 KB
+or when it matches a secret pattern. A sample's name is `[eval_path, sample_id, epoch]`: `eval_path` is the log's
+path under `COSMOS_LIVE_ROOT` (as written, else with symlinks resolved on both sides, as Inspect resolves a
+relative log dir), else its file name; the log's location comes from Inspect's active sample
+(`inspect_ai.log._samples.sample_active().log_location`, set in the sample hooks; a private module, guarded),
+else `<task>_<eval_id>.eval` with one warning. Each event: `model_dump_json(exclude_none=True)`, packed with
+`livewire.pack` (the sample's own digest set), scanned with `scan.scan_text` (a hit ends that sample's stream,
+announces it `dropped` and prints one line naming the pattern, never the match: R9), given the sample's next
+`seq` from 1 and put on the queue. Two departures from the hook's own stream, so that the stream holds exactly
+the log's events: the events a sample records before Inspect starts handing them to hooks (its `init` span and
+`sample_init`) are read from its transcript at `on_sample_start`; and an event the hook is handed twice with
+the same uuid and the same JSON (Inspect 0.3.263 to 0.3.286 hand each model event over twice) is sent once.
+An event that changed under the same uuid is sent again with a new `seq`: the later one is the event. On the
+wire a tool event follows the `span_end` of its own span (the hook sees it when it completes, the log keeps it
+where it began). `on_sample_end` sends `done` or `error` (with the error's message when it is not secret-like).
+A sample tried again (`retry_on_error`; `on_sample_attempt_start` with `attempt` 2 or more) keeps its uuid and
+its log holds only the last try, which the stream cannot become (the server keeps every `seq` it got): its
+stream is dropped (announced `dropped`, one warning line) and the upload carries it.
+
+**The sender.** A daemon thread with a blocking `httpx.Client` (not an asyncio task: Inspect may run several
+event loops over a process's life, and ma-auto-evals runs one condition per process), fed by a bounded queue
+(10,000 events or 64 MB; past it that sample's stream is dropped with one warning). Every 2 seconds or 500
+events it posts the samples that started, then the events as gzip NDJSON (split so that no body passes 4 MB
+gzip, 10,000 lines or 64 MB unzipped; a single event that cannot fit ends its sample's stream), then the samples
+that ended. One `…/samples` call a batch: the samples that ended in a batch with events go in the next batch's
+call, after their events, with that batch's starts (in a batch without events, and at the run's end, at once).
+Requests are paced by a token bucket of 10 refilled at 90 a minute, so a run key never passes the server's
+default 120 in any minute (`COSMOS_LIVE_RATE_PER_MINUTE`; processes that join one run share its key and are not
+paced together, and a 429 then waits for its `Retry-After`). A request has 10 seconds and 3 tries (backoff 1 s, 2 s; a 429 waits for its `Retry-After`, at most
+60 s), then the stream of every sample in it is dropped with one warning line. A server that is away (the
+connection refused or closed, a connect timeout, or 502, 503 or 504 from its proxy: a restart, a deploy) is an
+outage, not a failure: the request is tried again (backoff 1, 2, 4, 8, then every 10 s) for up to 5 minutes from
+the first failure (`sender.OUTAGE_SECONDS`), with no warning, while the batches after it wait in the queue; so
+nothing is lost, sent twice or out of order (the server ignores a `seq` it holds), and the samples that start
+meanwhile are announced when it is back. Past 5 minutes the streams of the samples in that request are dropped
+with one warning line, and each request after it has one try until the server answers again. What waits is
+the queue's bound plus the one batch being sent. 409 that says the run is not
+running (or that live runs are off), 401 and 403 end the run's stream; 413 and 422 for one sample end its
+stream (for a body of several samples, each sample's events are sent again on their own first); 507 (the
+project over its storage quota; the status decides, not the detail's wording) ends the run's stream with one
+warning line that says so and that the upload at the end will be refused too unless space is freed; nothing of
+those is retried. A 413 for the run's cap and a 507 leave the run running on the server, so its opener still
+ends it at the run's end, as `error` whatever the eval's own outcome (the stream did not reach the end; `end`
+has no state for a cut stream), which starts its key's 24 hours; after a 401, 403 or 409 nothing more is sent. Hooks never wait for the network: a sample's end and a task's end only queue (the state goes
+with the next batch). The one wait is at the run's end (`on_run_end`, `on_eval_set_end`, or exit): the last
+flush and `POST …/end` together take at most 10 seconds, in a worker thread, and every request and backoff of
+the sender gives up at that deadline; so a stuck or failing server costs the eval those 10 seconds once, never
+anything per sample. Every hook body is wrapped, so the eval never sees a failure of the stream. The run key lives in the sender and the environment only: never printed,
+logged, put in an exception message or a repr: a network error is named by its class only, and a
+`COSMOS_RUN_KEY` that does not match `[A-Za-z0-9_-]+`, or a `COSMOS_LIVE_RUN` that is not a slug, switches the
+stream off with one warning line that does not quote it.
+
+**A slug** has its own shape, the one the server's `new_slug` gives a live run: 8 lower-case letters and
+digits (`cosmos.scan.LIVE_SLUG`). A key or token never has it (they hold `_`), so the two variables swapped,
+or a key given as `--live-run`, are caught before the value is printed or put in a URL path. Wherever a slug
+is read (`COSMOS_LIVE_RUN` in the plugin, `cosmos live end`, `cosmos upload` and `cosmos doctor`;
+`--live-run`; `manifest.json`'s `live_run`), a value that is not one is refused without quoting it: `<where>
+is not a live run's slug`, and, when it starts with `cos_`, `cosk_`, `coa_` or `cosa_` or `cosmos.scan` flags
+it, `(it looks like a key: check that <where> and COSMOS_RUN_KEY are not swapped)`.
+
+**CLI.**
+
+- `cosmos live open --manifest PATH [--samples-total N] [--url] [--token] [--project]`: reads `PATH` (a JSON
+  object), resolves the project as `cosmos upload` does, scans it (refused on a hit, nothing sent), opens the
+  run with `client: {inspect, plugin}` and prints exactly two lines on stdout, `export COSMOS_LIVE_RUN=<slug>`
+  and `export COSMOS_RUN_KEY=<key>` (unquoted: a slug, and a key that matches `[A-Za-z0-9_-]+`), and `cosmos:
+  live at <url>` on stderr. Any failure: `error: ...` on stderr, nothing on stdout, exit 1. The only place a
+  run key is printed.
+- `cosmos live end [--state finished|cancelled|error] [--url]` (default `finished`): `POST
+  /api/live-runs/{COSMOS_LIVE_RUN}/end` with `COSMOS_RUN_KEY`; prints `run <slug> ended (<state>); it is
+  running until its files are uploaded` when the answered status is `running`, `run <slug> had already ended
+  (<kept>), so it was left as it is; it is running until its files are uploaded` when the run kept the state
+  of an earlier end, else `run <slug> is already
+  <status>, so it was left as it is` (an upload adopted it, or the sweep closed it). Exit 1 without both
+  variables, when `COSMOS_LIVE_RUN` is not a slug, or when the key does not match `[A-Za-z0-9_-]+` (neither is
+  shown, and nothing is sent). A refusal names the run key, not the API token: 401 `(COSMOS_RUN_KEY is unknown
+  or has expired: a key works until 24 hours after its run ends)`, 403 `(COSMOS_RUN_KEY belongs to another
+  run, or whoever opened the run can no longer upload to its project)`. A network error is named by its class
+  only, here and in `live open` (httpx quotes a bad header value, which holds the key or the token, in its
+  message).
+- `cosmos upload ... [--live-run SLUG]`: `manifest.live_run` is the folder's `manifest.json`'s when it has one,
+  else `--live-run`, else `COSMOS_LIVE_RUN` (stderr says `continuing live run <slug>`); a value that is not a
+  slug is refused (above), the manifest's too.
+- `cosmos doctor`: the `plugin` and `stream` lines ("v2: Distribution"); `fail stream` when `COSMOS_LIVE_RUN`
+  is not a slug.
+
+**Client variables.** `COSMOS_STREAM` (`1` switches streaming on), `COSMOS_LIVE_RUN` and `COSMOS_RUN_KEY` (set
+by the opener for the processes that join), `COSMOS_LIVE_ROOT` (the run folder that will be uploaded; set by an
+opener that knows it), with `COSMOS_URL`, `COSMOS_TOKEN` and `COSMOS_CONFIG` as for `cosmos upload`.
+
+**Checks.** `tests/test_inspect_plugin.py`: real `inspect_ai.eval()` runs of a scripted `mockllm` task (two
+samples, two epochs, two tool calls and three model calls each) against a fake server and against the app
+under uvicorn (`conftest.cosmos_server`): the stored events of each sample, unpacked in `seq` order, are the
+finished log's events but for `call`; the header is stored; `cosmos upload` of the folder adopts the run; a
+child process joins the run its parent opened; a joining process neither opens nor ends; a secret drops only
+its sample; cosmos down, slow or answering 500 or 409 leaves the eval's result as it is with one warning; a server
+away for longer than three tries (connection refused or cut, 502, 503, 504) loses no sample and no event, and one
+away past the outage window drops only the samples of that request; a 4xx is not retried; the
+queue bound; the batch split; nothing sent and nothing more imported while off; the run key in no output and no
+log record. `tests/test_live_cli.py`: `cosmos live open` and `end`, the upload's `live_run`, the doctor lines,
+`cosmos live` with the server's modules and inspect_ai blocked, and the runner's flow end to end (open, a
+process that joins, end, the upload that adopts).
+
+## v2: Live runs, the provisional parse
+
+[Spec 21](specs/21-live-runs.md) §5.1, §5.2 and §5.4, work package 21-B: a live sample's rows appear while it
+runs, parsed from the events received so far, and the final upload replaces them on the same sample rows.
+
+### The job
+
+- Job kind `live_parse`, one per run (`jobs.run_id`; no migration): `cosmos.live_runs.queue_parse` queues it
+  when a batch of events is stored (`batch_stored`), when a sample with events is announced `done` or `error`,
+  and when the run ends (`POST …/end`). A `live_parse` job of the run that is still queued takes the change in:
+  it is locked (`FOR UPDATE`) until the request commits and the worker claims with `SKIP LOCKED`, so it cannot
+  start before the change is visible. Otherwise a new job is queued, due `COSMOS_LIVE_PARSE_SECONDS` after
+  the last `live_parse` job of the run started (at once when none did). So no sample is parsed more often than
+  that, and events that land while a parse runs are always followed by another parse: the tail is never left
+  unparsed.
+- The worker claims `live_parse` jobs with the parse and GitHub jobs (`cosmos.live_parse`). The job parses each
+  live sample of the run that changed: `last_seq > parsed_seq`. `parsed_seq` is the mark below which the last
+  parse saw every event: a batch stored below it (a retried request that arrives late) lowers it below that
+  batch, and a sample announced `done`/`error` lowers it below `last_seq` (its last parse reads its scores and
+  output), in SQL on the row as it is now (`live_runs.parse_again`). A sample with nothing new is not read (a
+  parse reads the whole sample again), and a parse that raised counts as parsed (its warning says so), so the
+  same events are not parsed again until something changes. When more arrived during the job, it queues the next one.
+- One job's work is bounded. It reads the changed samples that are due, least recently parsed first
+  (`live_parse.due`), and stops once it has read `COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB` of events in all (by
+  `unzipped_bytes`; the first sample is always read, and the endpoint keeps every sample under that cap); the
+  rest are left for the next job, which it queues. A sample parsed before waits `COSMOS_LIVE_PARSE_SECONDS`
+  more for every 16 MB it holds unzipped (`live_parse.PARSE_STEP_BYTES`; a smaller one waits for nothing more)
+  since its last parse (`parsed_at`), so a large sample that keeps growing is read about as many bytes a
+  second as a small one, not whole every few seconds; while it waits, the job is queued again and reads
+  nothing. A finished job deletes the
+  run's older finished `live_parse` jobs; the final parse (`forget_events`) deletes the rest.
+- A run whose final parse has started (`parsing`, `ready`, `failed`), or that was deleted, is left alone: the
+  provisional rows are loaded only while the run is `running`, `uploading` or `queued`, checked under the
+  run's row lock. A failed job is recorded on the job, never on the run, by the error's type alone (a
+  database error's message holds the sender's values). Each sample is loaded under its own savepoint: one
+  whose rows the database refuses gets a warning naming the error's type, counts as parsed, and the job goes
+  on to the run's other samples.
+
+### One sample (`cosmos.ingest.live`, pure)
+
+1. The sample's `run_events` in `seq` order, each `livewire.unpack`ed and validated with Inspect's event type
+   (`inspect_ai.event.Event`). A line that is not JSON, an event that refers to a value its stream never held
+   (`Unresolved`) and one that does not validate are skipped, each with a warning naming the event's `seq` and
+   kind (and for a validation error the field and the reason, never the value). An event with the uuid of an
+   earlier one (Inspect sends a pending model call again when it completes) replaces it in place.
+2. An `EvalSample`: `events` as above; `id`, `input`, `target`, `choices` from the `sample_init` event (a
+   warning while there is none); `metadata` from its task state; `messages` from whichever is newer, the task
+   state (the `sample_init` state with each `state` event's changes applied) or the newest completed model
+   call of the default conversation (no `agent`, `orbit_audit…` or `scorer…` span around it, no model
+   `role`): its input plus its output; `store` from the `sample_init` state's store with each `store` event's
+   changes applied in order, each as far as it goes (an `add` already there is skipped: an outer span's store
+   event repeats an inner one's); `model_usage` summed over the completed model calls. Once the sample is
+   announced `done` or `error`: `scores` (each scorer's last final `score` event), `output` (the task
+   state's), `error` (the last `error` event) and `limit` (the last `sample_limit` event); before that they
+   are empty.
+3. The header is the log's `live_evals.header` (Inspect's `EvalSpec`); without one, or one that does not
+   validate, a warning and the smallest header that works: the live sample's `task` and the model of its
+   first model call (`unknown` for either when there is none).
+4. Scenario and condition: `cosmos.ingest.parse.sample_names(eval_path, header, results=…)`, the rule the
+   parse of the run folder uses, with `results` true when the run's manifest lists `scenarios` (as
+   ma-auto-evals' `experiments.run` writes it: its results JSON comes with the upload). A log named by its
+   task and model takes the names `keep_evals_apart` gives it across the run's logs, as the final parse does
+   (`cosmos.ingest.live.renamed_logs`, over the naming fields of the headers in `live_evals` and, only for
+   evals of one task and model with other `task_id`s, the keys of their live samples), so `openai/gpt-4o` and
+   `azure/gpt-4o` are two conditions while live too. Each job computes them once for the run (two queries
+   whatever its number of logs) and keeps them in the provisional summary (`live_names`); the live samples
+   of a log whose names changed since are parsed again (`live_runs.parse_logs_again`), and with them only
+   the live samples that hold no row or are shown under their log's path (`load_sample` below), whose place
+   may have changed with those names.
+5. `parse_sample(…, provisional=True)` with the adapters as they are. `ParsedSample.provisional` and
+   `SampleContext.provisional` are true. orbit_audit shows the posts of the branch that is still running from
+   the store (its `finished` record has not arrived); its `end_messages` stay empty until then. A sample
+   without branch records has `status` null (shown as running) and no `output` on its `branch-0` until it
+   ends. Per-agent values are indexed as at the final parse.
+
+Left out until the final parse, because they need the end of the sample or the whole run: the timelines
+Inspect saves on a finished sample (orbit_audit's `auditor`), the solver (the log's plan, which its header
+does not hold), the results row (and so the seat when neither
+the manifest's `seats` nor a seat turn names it), the run's factors and study link, and health. With every
+event of a sample, its provisional messages, branches, interventions and agents equal the final parse's
+(`tests/test_live_parse.py`).
+
+### Loading (`cosmos.ingest.load.load_sample`)
+
+Beside `load_run`, sharing its row builders: replaces that one sample's branches, messages, interventions and
+auditor turns, keeping its `samples` row of the same `(scenario, condition, epoch, sample_id)`. A sample whose
+names changed (its log's header came, or another log's header changed the names across the run) keeps the
+row it had, renamed, when no row has its new names yet, so threads on it stay; else the row it had is deleted
+at the end of the job unless another live sample of the job took it under its names. Two live samples never
+share a row (`live_samples.sample_fk`): when the row of a sample's names is held by another live sample whose
+next parse names it otherwise, that row is renamed to those names first and goes with it. Otherwise, when
+both logs' headers are known, the two are one sample to the final parse too (a retry of one eval keeps its
+`task_id`), which keeps the later file's: so does this one, on the same row, with the final parse's warning
+(`<kept>: duplicate sample … (also in <other>); keeping this one`), in whichever order the two arrive, and
+the earlier log's sample is not loaded (its `live_samples.sample_fk` is null). While a header is still
+missing, nothing says whether they are one sample: the second takes its log's path into its condition
+(`<condition> (<eval_path>)`) with a warning, until the header comes. It sets `samples.live_state`
+(`running`, `done`, `error`; a `dropped` sample stays `running`), `live_samples.sample_fk` and `parsed_seq`
+(the highest `seq` read, unless a batch below it, the sample's end or its log's header landed while it
+parsed: then the mark stays where those put it, and the next job parses it again). The run's `summary` becomes provisional (`provisional: true`): its samples'
+scenarios, conditions, intervention counts and adapters so far, its `layout` by the rule of the final parse
+applied to the logs that have a sample so far (`mae`, `single` or `inspect`, so the run page and the commands
+to run it again are the finished run's), and each live sample's parse warnings (at most 50 each); the final
+parse replaces it. Then `announce(db, "sample_live", run=…, sample=…, data={sample,
+live_state, message_seq, branches, interventions})`: ids and counts only.
+
+The final parse (`load_run`) keeps the same rows, so threads, tags and highlights on a provisional sample stay
+on it, and `forget_events` clears `live_state`.
+
+### Reading a live run
+
+- The run and sample routes show provisional samples with `live_state`; `GET …/messages?after=` serves the
+  messages added since. The search index is the message rows, so a provisional sample's messages are found
+  while it runs (and found again after each parse, under the same sample). Results read the provisional rows
+  (a sample's scores once it ends). Health is computed at the final parse only (a provisional sample's
+  `health` is empty, and so is the run's while it is live). A live run joins its study at the final parse.
+  A store value (`GET /api/samples/{id}/store`) is read from the uploaded log: 404 until it is there.
+  Reproduce (`GET /api/runs/{slug}/reproduce`, `GET /api/samples/{id}/reproduce`) reads a log that is not
+  uploaded yet from the header its sender sent (`live_evals`), so a live run's and a live sample's lines are
+  the ones its finished run gives.
+- R15 holds for provisional samples as for their run: agent tokens, hosted agents, MCP callers and share links
+  get 404 for the sample, its messages, events and timelines, and no search hits, unless the project's
+  `live.visible_to_agents` is on (share links: never).
+- **Anchors** (spec 21 §5.4): `POST /api/comments` on a `message` or `range` target, `POST
+  /api/asks/{id}/move` into one, `POST /api/tags` on a
+  `message` and `POST /api/highlights` (and the MCP tools that do the same) answer 409 ("… opens when its
+  run's files are uploaded; comment on the sample for now") while the sample's `live_state` is set and its run is not
+  `ready`; `POST /api/runs/{slug}/annotations` reports a comment or tag record on a message of such a sample
+  as a problem with the same reason. Threads on the run, the sample and a branch work from the first event. A run closed as partial
+  (`ready`) opens them: its rows are no longer rebuilt.
+
+### Cost
+
+A parse reads and parses the whole sample. Measured in the test suite (`test_a_parse_of_a_few_thousand_events`):
+2,401 events (600 model calls whose conversation grows to 1,200 messages of ~400 characters) are read from
+the database, parsed and loaded in about 1 s. A model call's input messages are validated once per message,
+not once per call. Each parse holds the run's row lock only while it loads.
+
+## v2: Live runs, the pages
+
+[Spec 21](specs/21-live-runs.md) §1 and §7, work package 21-D, a first version: the run page, the runs list,
+Home and the sample page read `live`, `partial` and `live_state` (no new endpoint or field). The state and the
+words are `web/src/lib/liveRun.ts` (pure, tested in `liveRun.test.ts`): a `running` run is running, stalled
+(`live.stream` `stalled`) or waiting for its files (`live.ended_at` set); an `uploading`, `queued` or `parsing`
+run with `live` is finishing; a run with `partial` is partial.
+
+- **Status mark** (`RunStatusBadge` with `live`): "running" in aurora with a still dot (it does not pulse; the
+  page's one live mark), "stalled" (notice), "waiting for files" (info); a partial run gets a "partial" badge
+  (notice) beside its health. The runs list's status filter offers `running`.
+- **Run page**: the counted header of a run that is not final (neither `ready` nor `failed`: a final run's
+  `live.counts` is the last live view, not the run) and has `live.counts` reads samples done (of
+  `samples_total` when known), running (in a stalled run "not heard from" instead: nothing is known to run),
+  dropped (`live.counts.dropped`, streams the server dropped for a secret-scan hit or a size cap; the API gives
+  no reason) when there are some, errors when there are some, and last heard (`live.last_event_at`, else
+  `opened_at`); the meta line says "started" instead of "uploaded" while it is `running` and "opened" for a
+  partial run, and shows no size while the run has no files. A callout says what the state means: live (results, health and the baseline come after
+  the run), the run finished and waits for its files, stalled since when, or partial; with dropped streams one more line
+  says their messages come with the run's files. A partial run's Needs a look has a "partial" notice row. The constellation shows
+  the provisional samples as they arrive; one whose `live_state` is `running` is an aurora star captioned
+  "running" while the run streams, and a dim disc captioned "not heard from" once it stalled, ended or is being
+  uploaded (`liveStarStatus`; a ready run's samples, a partial run's included, are drawn without either). Until
+  the run is `ready` nothing colours the stars: a finished provisional sample is a dim disc ("no health yet"),
+  never a provisional score's pass or fail, and its name leaves the score out. Results, Interventions,
+  Reproduce, Compare and Share wait for `ready`, as before.
+- **Runs list and Home**: a `running` run's star strip is drawn from `live.counts`: finished samples as dim
+  discs (no health yet), samples not heard from (a stalled run's running ones, dropped streams) as dim discs
+  too, running ones in aurora, not started ones as dim rings. Home's note reads "running ·
+  7 of 18" ("stalled", "7 samples" without a total) and "partial" before a partial run's level; the mock's
+  Home puts live runs first, as the server does.
+- **Sample page**: a provisional sample (`live_state` set, its run neither `ready` nor `failed`: a final run's
+  leftover `running` sample is not running) has a callout: still running, not heard from since its run stalled
+  (a `running` sample of a stalled run), its end never arrived (of a run that ended or is being uploaded),
+  finished while its run runs, ended with an error, or (its run closed as partial) partial; it names what the
+  sample lacks until the run's files come (scores, health, the results row; comments on single messages open
+  when they are uploaded). Its outcome line shows no score and no answer, and the transcript offers no message
+  comment, highlight or message tag (and the thread panel's empty state says to comment on the sample) until
+  the run is `ready`. When the sample's branches hold more messages than the transcript was drawn with, it
+  says how many and "Show them" draws the transcript again in place; the transcript never moves by itself. When
+  the sample stops being provisional (its run's files were parsed), the page asks for the sample and its
+  transcript again once, in place, and says so in one line ("This sample is final now…"). The page asks for its
+  run again every minute while the sample is provisional and whenever the sample's state changes, so "Sample k
+  of N" and the run's state follow.
+- **Polling**: `live_runs.announce` does nothing yet, so the pages poll (`components/livePoll.ts`,
+  `useLivePoll`): the run page every 5 s while `running` (60 s when stalled) and every 3 s while uploading,
+  queued or parsing (60 s for a stalled upload), never for a `ready` or `failed` run; the sample page every 5 s
+  while the sample is provisional (its run every 60 s); the runs list and Home every 60 s while a row is a live
+  run (running or finishing its upload); neither while the tab is hidden, and both once at once when it shows again.
+  The run page turns into the final run in place when its status becomes `ready`.
+- **Mock**: `web/src/mock/live.ts` has a scripted run (`l7v3k9qz`) that advances on a timer from the page's
+  load (7 of 18 done and 2 running; a sample every 20 s, `?mock_live=fast` every 2 s, `?mock_live=hold` never),
+  then ends, is uploaded, parsed and ready; a stalled run without a known total (`l2s9t4hw`, with a
+  dropped stream) and one closed as partial (`l5p8r1dm`). A provisional sample carries a score as the API's
+  do; a scripted sample's final transcript adds the scorer's message, so a page left open sees it replaced. `scripts/browser_checks/contrast.cjs` audits `run-live`, `run-live-stalled`,
+  `run-live-partial` and `sample-provisional` against the mock build.
+
+Not built yet: the live stream (spec 15's `useLive` with `run_live` and `sample_live`), following the
+transcript's tail and the "12 new" marker at its bottom edge, a new star's fade-in, Diff and Exposure
+reading "after the sample ends", Details' elapsed time, tokens so far and whose turn it is, a count of events
+(the API has none), and which sample row is a dropped stream (the API marks none; it keeps `live_state`
+`running`).
+
+## v2: Passkeys and signed requests
+
+[Spec 26](specs/26-signed-requests.md), work package 26-A: passkeys on the server and the module every signed
+request is checked with; 26-B: the trust file, `cosmos keys` and the machine's Verifier (below). The pages
+(26-C) and the wiring into requests and launches (26-D) are not built yet, so the endpoints are behind
+`COSMOS_PASSKEYS` (default false): off, every route below answers 404 `passkeys are turned off on this server
+(COSMOS_PASSKEYS)`, before any other check. A passkey here signs requests; it is never a way to sign in.
+
+### The signing module (`cosmos.signing`)
+
+Standard library at import, so the plain CLI install has it; `cryptography` is imported only by the functions
+that verify (the `server`, `inspect` and `runner` extras). The server, the client and the web app test against
+the same vectors, `tests/fixtures/signing/vectors.json` (`scripts/make_signing_vectors.py` writes it; its
+README gives the layout).
+
+- `canonical_json(value) -> bytes`: the signed bytes of spec 26 §5.1 and §7. UTF-8 JSON, object keys sorted by
+  UTF-16 code unit (what a browser's sort does), no insignificant whitespace, only the escapes JSON requires,
+  every string and key NFC-normalised. Values: objects, arrays, strings, integers within ±(2**53 - 1), `true`,
+  `false`, `null`. A float (also `1.0`), NaN, a non-string key, a lone surrogate, two keys equal once
+  normalised, nesting over 16, a string over 16,384 characters or over 64 KB in all raise `SigningError`.
+  `canonical_json(value, received=True)` is for a request as received: a string or key NFC would change
+  raises too, instead of being normalised.
+- `envelope(origin, target, nonce, id, kind, payload, author, created_at, expires_at)`: the dict of §5.1 with
+  `v: 1`, each part checked: a lower-case http(s) origin without a path, `{"run": slug}` or `{"runner": id}`,
+  a nonce of 16 bytes in base64url, a lower-case UUID, a kind `[a-z][a-z_]{0,31}`, an object payload, a
+  GitHub login, times `YYYY-MM-DDTHH:MM:SSZ` (`rfc3339(datetime)` writes them).
+- `fingerprint(spki_der)`: the first 80 bits of SHA-256 over the SPKI DER, Crockford base32, four groups of
+  four (`K7QM-2XPA-9RTD-HW4C`); `short_fingerprint` is the first group. `parse_fingerprint(text)` reads what a
+  person typed (any case, dashes and spaces optional, I and L as 1, O as 0); `same_fingerprint(a, b)` compares
+  two in constant time (False when either is not a fingerprint).
+- `verify_assertion(envelope_bytes, signature, public_key, *, origin, rp_id) -> bool`: §5.2 steps 3 to 5 for
+  one key. ES256 over `authenticator_data || SHA-256(client_data_json)` with a strict DER signature (one
+  SEQUENCE of two minimal positive INTEGERs below the group order, nothing after; low S not required);
+  `clientDataJSON` with `type` `webauthn.get`, `origin` equal to `origin`, `challenge` equal to
+  base64url(SHA-256(envelope bytes)) without padding, no `crossOrigin: true`, no key twice; authenticator
+  data with the RP id hash of `rp_id` and the user-present and user-verified flags. The counter is ignored.
+- `verify_request(request, *, origin, target, nonce, keys_for, allowed_authors, now, seen_ids, max_lifetime,
+  rp_id=None) -> None | reason`: §5.2 in order, never raising on what `request` holds. `request` gives `id`,
+  `kind`, `payload`, `author`, `created_at`, `expires_at` and `signature` (`credential_id`,
+  `authenticator_data`, `client_data_json`, `signature`, strict base64url without padding); `origin`, `target`
+  and `nonce` are the caller's own, never the request's. The reasons: `malformed` (cannot be read: a missing
+  or oversized field, a float, a bad part, a payload string or key that is not already NFC, so that what is
+  acted on is exactly what was signed), `key not trusted` (no trusted key for the author), `signature did
+  not match` (no trusted key verifies it: an altered field, another target, nonce or origin, a key the machine
+  does not trust), `not allowed` (the author is not in `allowed_authors`), `expired` (`expires_at` not after
+  `now`, not after `created_at`, more than `max_lifetime` after `created_at`, or `created_at` over two minutes
+  ahead of `now`), `replayed` (`id` in `seen_ids`). At most 10 keys are tried; a credential id is at most
+  1,023 bytes and every other signature field 8 KB. The caller records an accepted id until it expires.
+  Without `cryptography` (`can_verify()` is False) every readable request is `key not trusted` and
+  `verify_assertion` gives False; neither raises. No
+  error text holds key material, a signature or a value that was sent.
+
+### Database (`0037_passkeys`)
+
+- `user_passkeys(id, user_id → users on delete cascade, credential_id bytea unique, public_key bytea (SPKI DER),
+  alg integer (-7), name text, fingerprint text, backup_eligible bool default false, created_at, last_used_at
+  null, revoked_at null, declared_at null, declared_machine text null)`, index on `user_id`. Removing a key sets
+  `revoked_at`: it is no longer listed or accepted by the server, and its credential id cannot be enrolled
+  again. `declared_at` and `declared_machine` are the last time a machine (a live run in a project the key's
+  owner belongs to) said it trusts the key, and that machine's name: informational only, never read as trust.
+- `passkey_challenges(id, user_id → users on delete cascade, challenge_hash bytea unique, expires_at)`, index on
+  `user_id`: the enrolment challenges handed out (their SHA-256), 5 minutes each, at most 5 open per person
+  (asking for another drops the oldest), deleted when a registration names one (whether it then succeeds or
+  not), and swept hourly by the worker.
+- It revises `0036_live_runs`.
+
+### HTTP API
+
+The RP id is the host of `COSMOS_PUBLIC_URL` and the origin its scheme and host, with the port when it is not
+the scheme's default (`cosmos.passkeys.public_origin`, `rp_id`). The four endpoints of one's own keys take a
+signed-in browser session only (403 for any token, with the same-origin check of every cookie write, 401
+without a session). The options and create endpoints are limited to 20 calls each per person an hour (429
+with `Retry-After`).
+
+- `POST /api/passkeys/options` `{}` → 200 WebAuthn creation options: `{challenge (32 random bytes, base64url),
+  rp: {id, name: "cosmos"}, user: {id (an HMAC of the user's id under SECRET_KEY, base64url), name: login,
+  displayName}, pubKeyCredParams: [{type: "public-key", alg: -7}], timeout: 300000, authenticatorSelection:
+  {residentKey: "preferred", userVerification: "required"}, attestation: "none", excludeCredentials: [{type,
+  id}] (all the person's credential ids, removed ones too)}`. 422 when the person has 10 keys.
+- `POST /api/passkeys` `{name (1 to 100 characters, scanned), response}` (`response`: the browser's
+  `PublicKeyCredential.toJSON()` of the registration) → 201 `Passkey`. 422 `passkey refused: <check>` names
+  the check that failed, never a value: the challenge (not one this person was given, used, or expired), the
+  client data (`type` `webauthn.create`, origin, `crossOrigin`), the attestation object (strict CBOR: definite
+  lengths, shortest heads, no tags or floats, no key twice, nothing after; exactly `fmt: "none"`, an empty
+  `attStmt` and `authData`), the authenticator data (RP id hash, user present, user verified, attested
+  credential, backed up only when backup eligible, nothing after the last item; extension outputs read and
+  ignored), the credential id (1 to 1,023 bytes, equal to `rawId`, not enrolled before), the key (a COSE EC2
+  key with exactly `kty` 2, `alg` -7, `crv` 1 (P-256) and 32-byte `x` and `y` on the curve), or 10 keys
+  already. `Passkey`: `{id, name, fingerprint, backup_eligible, created_at, last_used_at}`.
+- `GET /api/passkeys` → `{items: [Passkey]}`: the caller's keys, removed ones left out.
+- `DELETE /api/passkeys/{id}` → 204 (the key's owner; 404 for another's or a removed key). Machines that trust
+  the key keep trusting it until `cosmos keys untrust`.
+- `GET /api/users/{login}/passkeys?project=<slug>` → `{items: [{fingerprint, public_key (SPKI DER, base64url),
+  alg, name, created_at}]}`: `login`'s unrevoked keys, public halves only, never credential ids. The caller is
+  a member of the project: a session or a full-scope API token (403 for an upload token; 404 when the caller
+  cannot open the project), or the run key of a live run in that project (404 for another project). `login`
+  (any case) must be a member too: 404 `not a member of this project` otherwise, the same whether the account
+  exists or not. `users.login` is unique only as spelled, so two accounts can differ in case alone
+  (`cosmos.passkeys.user_by_login`): the account spelled exactly as asked wins, else the only one that matches
+  without case; several and none exact is ambiguous and answers the same 404. Agent tokens, OAuth (MCP) tokens
+  and share links get 401; there is no shared route.
+- `POST /api/passkeys/trusted` `{fingerprints (at most 100, in any written form), machine (1 to 100
+  characters, scanned)}` → 204, with a run key only (401 otherwise; 409 while `COSMOS_LIVE_RUNS` is off; 403
+  once the run's opener can no longer upload). It sets `declared_at` and `declared_machine` on the unrevoked
+  keys with those fingerprints whose owners are members of the run's project, and ignores every other
+  fingerprint, and anything that is not one, without saying so.
+- `cosmos.passkeys.check_request(db, settings, request, *, target, nonce, declared, allowed_authors, now,
+  seen_ids, max_lifetime)`: the courtesy check of spec 26 §5.3 for the request and launch endpoints of 22
+  and 23 (26-D wires it): `verify_request` at this server's origin against the author's unrevoked keys whose
+  fingerprints the target declared (`declared`: `{login: [fingerprints]}`; the author, the user and the
+  declared logins are compared without case, as GitHub's logins are; the author's account is found as for
+  the route above, and an ambiguous author has no keys, so `key not trusted`). A signature that names a key of
+  the author's that was not declared, or was removed, is `key not trusted`. When it passes, that key's
+  `last_used_at` is set (the caller commits).
+
+### Worker
+
+The hourly sweep also deletes expired enrolment challenges (`passkeys.sweep_challenges`).
+
+### Fixtures and checks
+
+`tests/test_signing.py`: the shared vectors (and that the file is what the script writes), canonical JSON and
+its refusals, the envelope's parts, fingerprints, every refusal of §5.2 one by one, strict DER, and a seeded
+fuzz test that `verify_request` never raises. `tests/test_passkeys.py`: enrolment and each refusal, the
+challenges, ten keys, listing and removal, the members' list for each caller type, `trusted`, the same-origin
+check, nothing sensitive in responses or logs, the CBOR reader, the origin and RP id, and `check_request`.
+`tests/support/webauthn_fake.py` is the software authenticator they use. `tests/test_steering_rules.py` gains
+R17's server half. `smoke_stack.py` enrols a key with the fake, lists it, reads the members' list with a
+session, a token and a run key, declares it trusted, removes it, and checks the refusals of each caller type;
+against a server with `COSMOS_PASSKEYS` off it checks the 404 only.
+The web mock answers the six endpoints.
+
+### Trust on the machine (26-B: `cosmos.trust`, `cosmos keys`)
+
+Client side, standard library at import (the plain CLI install has it). A user page, `docs/steering-keys.md`,
+explains it in plain words.
+
+- **The trust file**: `COSMOS_TRUST_FILE`, else `trusted_keys.json` in the directory of the CLI's `config.json`
+  (the directory `COSMOS_CONFIG` names, else `$XDG_CONFIG_HOME/cosmos`, else `~/.config/cosmos`: by default
+  `~/.config/cosmos/trusted_keys.json`). `{"schema": "cosmos.trust/1", "servers": {"<origin>": {"<login>":
+  [{"fingerprint", "public_key", "alg", "name", "trusted_at", "note"?}]}}}`: the origin is the server URL's
+  lower-case scheme and host, with the port only when it is not the default (`trust.origin_of`); the login is
+  lower case; `public_key` is SPKI DER in base64url and exactly a P-256 key (91 bytes, the fixed head, a point
+  on the curve; also loaded with `cryptography` when installed); `alg` -7; `name` at most 100 characters;
+  `trusted_at` `YYYY-MM-DDTHH:MM:SSZ`; `note` optional, at most 500. At most 10 keys a login.
+- **Reading fails closed** (`trust.load`, never raising): no file means nothing is trusted. A symbolic link, a
+  file that is not regular, one owned by another user or with any group or other permission bit (POSIX), over
+  1 MB, not JSON, a key twice in an object, another `schema`, a top-level key other than `schema` and
+  `servers`, an origin not in `origin_of`'s form, a login not lower case, a missing, unknown or mistyped entry
+  field, a key that is not P-256, the same key twice, or a stored fingerprint that is not the one computed
+  from the key, each make the whole file unused: nothing is trusted and one line says why (`<path> is not
+  used, so no key is trusted: <why>`). `cosmos keys` refuses to change such a file; the person fixes or
+  removes it.
+- **Writing**: under an exclusive lock on `trusted_keys.json.lock` beside it (`fcntl`; an exclusively created
+  lock file where there is none), the file is read again, changed, and replaced atomically: a temporary file
+  in the same directory created with mode 0600, fsync, rename, fsync of the directory (created 0700).
+- `cosmos keys trust [LOGIN] [FINGERPRINT] [--note TEXT] [--url] [--token] [--project]`: LOGIN defaults to the
+  token's own (`GET /api/whoami`); the project is `--project`, `COSMOS_PROJECT` or the config's, else the
+  token's, else the only one the caller is a member of. It reads `GET /api/users/{login}/passkeys?project=`
+  with LOGIN as it was typed (the server tells two accounts whose logins differ only in case apart by the
+  spelling; the trust file keeps the login in lower case), ignores each item's `fingerprint`, and computes the fingerprint from `public_key` (an item that is not a
+  P-256 key is left out with one warning line). With FINGERPRINT (any case, dashes and spaces optional, I and
+  L as 1, O as 0; the words after LOGIN are joined, so its four groups may be typed apart unquoted) it trusts
+  the one key whose computed fingerprint is that, or exits 1 with "nothing was trusted" and the computed
+  fingerprints; a prefix or the short form is refused before the server is asked ("the whole fingerprint is
+  needed"). Without FINGERPRINT it lists the keys and, on a terminal only, asks `Trust <fingerprint> (<name>)
+  for <login>? [y/N]` for each key not trusted yet; without a terminal it exits 1 naming the command with a
+  fingerprint. There is no `--yes`. Before it adds a key, it refuses (exit 1, "nothing was trusted", naming
+  the keys and `cosmos keys untrust`) when a key already trusted here for that login is not among the keys
+  the server listed: that key was removed on the server, or is the key of another account whose login differs
+  only in case, and since trust here goes by the login in lower case a request signed with it would count as
+  this account's. Names from the server are printed with control and format characters
+  removed. It prints `trusted …` or `already trusted …`, then that the change applies to runs and runners
+  started from now on.
+- `cosmos keys list`: the file's path, then per origin and login each key's fingerprint, name, `trusted_at`
+  and note. `cosmos keys untrust LOGIN [FINGERPRINT] [--url]`: removes that key (a whole fingerprint, typed as
+  for `trust`) or all of LOGIN's keys for the configured server; exits 1 when nothing matched. Both exit 1 on
+  a refused file.
+- `cosmos doctor` adds `trust` (the path and the number of keys, `no <path>` when missing, or `fail` with the
+  reason when refused) and one `keys` line per server (`<origin>: <login> <fingerprints>; …`). No key
+  material, no token.
+- **`trust.Verifier(origin, target, *, owner, stewards=(), max_lifetime, nonce=None, max_seen=10000)`**, for
+  the plugin (spec 22) and the runner (spec 23): `origin` is the machine's `COSMOS_URL`. It reads the trust file
+  once, when it is made: a key trusted later applies from the next run or runner process, one untrusted later
+  still applies until this one ends. `nonce` is 16 random bytes in base64url when not given. `declared()` is
+  `{login: [fingerprints]}` of the owner and the stewards with a trusted key on this origin; stewards without
+  one are left out with one warning line. A refused trust file, a missing `cryptography` (`checking signed
+  requests needs the cryptography package: install cosmos-evals[inspect] …`) or an owner without a trusted key
+  (the line names `cosmos keys trust`) set `off` (`signed requests are off: …`), make `declared()` empty and
+  refuse every request with `key not trusted`. `check(request) -> None | reason` never raises: it calls
+  `signing.verify_request` with its own origin, target and nonce and this origin's keys only (every login
+  trusted there verifies, so a person the run does not name is `not allowed`), allows the owner and kept
+  stewards (any case), and remembers each accepted id until it expires. A valid request it has no room to
+  remember (`max_seen` ids held) is refused with `too many requests`. It is only given kinds that must be
+  signed; a request without a signature is `malformed`.
+- Tests: `tests/test_trust.py` (the vectors through the Verifier, every refusal with fresh signatures, the file
+  read once, owner and steward without a key, the cap, other origins, fuzzing; the file's refusals, modes,
+  links, owners, locking across processes) and `tests/test_keys_cli.py` (against the real app with keys
+  enrolled through the fake authenticator; a lying server; per-server separation; mode and atomic replace;
+  doctor). `tests/test_distribution.py` runs `cosmos keys` with `cryptography` and the server blocked, and
+  checks the Verifier says it needs `cryptography`.
+
+### Deploy
+
+`0037_passkeys` runs on start; no reindex. `COSMOS_PASSKEYS` (default false) turns the endpoints on. Browsers create passkeys only on a secure origin:
+the site must be served over HTTPS on the host of `COSMOS_PUBLIC_URL` (or `http://localhost` for development),
+and that URL must be the one people open, since its host is the RP id and its origin is checked.

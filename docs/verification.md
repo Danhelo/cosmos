@@ -186,6 +186,64 @@ lists the reads ("Get a run", "Read messages") and put the date in the last colu
   runs neither: the sweep of every page in all four configurations (slow, then staggered with late fonts,
   three rounds each) takes hours, and is a step before a release (`docs/releasing.md`). The 390 numbers come
   from Playwright's touch emulation, whose input flag on shifts is erratic.
+- Live runs (v2, spec 21, packages 21-A, 21-B and 21-C): the server side, the provisional parse, the Inspect
+  plugin and `cosmos live` are built. Of the live pages (21-D) only minimal live state on the run and sample
+  pages is: a live run shows as a `running` run whose samples fill in as their events are parsed, and
+  `announce` is an empty seam: nothing of a live run is written to the live feed (spec 15 §4.7) yet, so an
+  open page learns of new samples by polling.
+  Steering, the runner, hypotheses and watches (specs 22 to 24) are not built. The per-key rate limit is per
+  process (as the user limit is). `smoke_stack.py`'s live checks, the plugin and `cosmos live` have been run
+  against a local stack only, never against a deployed server.
+- Live runs and the redesign (merged 2026-11-16): after the merge three reviewers looked for a live run
+  reaching an app or a share link through the redesign's pages, each finding proven by a failing test. Ten
+  were found and fixed (`tests/test_live_runs_redesign.py`): an ask about a live run handed to its agent and
+  pushed, reports and pages of a hidden run served to apps, a document's refs naming it, an ask moved into a
+  message thread of a live sample, held mentions using up the inbox's limit, Home's order. Not changed: a
+  write-up's checks are emptied for every reader while any run of its study is being parsed, a hidden adopted
+  live run included, so an app can tell that some run of the study is parsing.
+- Live runs, the provisional parse (v2, spec 21 §5.1, 21-B): checked on the fixture logs' events dumped as the
+  plugin dumps them (`tests/test_live_parse.py`) and by the plugin's own runs in `tests/test_inspect_plugin.py`,
+  but there is no recorded stream fixture (`tests/fixtures/live`). A provisional sample lacks what needs the
+  end of the sample or the run until the upload: the timelines Inspect saves on a finished sample (orbit_audit's
+  auditor timeline), its solver, its results row, factors, study link and health; its seat (and so `off_seat`)
+  is known only from the manifest's `seats` or a seat turn. Logs named by their task and model are
+  kept apart as the final parse keeps them (`keep_evals_apart`) only by the headers and samples known so far:
+  a log streamed without a header can share names with another until its header comes, and is until then
+  shown under its path in its condition (with a warning). If its header never comes, it keeps that condition
+  until the upload, whose final parse makes a new row for it (threads on the provisional row no longer find
+  their sample). An eval and its retry, both with headers, are one sample on one row (the later file's), as
+  at the final parse; a thread written on that row while it showed the earlier log's sample stays on the row.
+  When both logs of a retried eval streamed without headers and the headers come later, the later log's
+  sample moves from its path row to the one row, and a thread written on the path row loses its sample. One
+  `live_parse` job parses every changed sample of its run one after another, so a run with many samples
+  streaming at once is parsed a sample at a time. Each parse still reads its sample whole (it is not
+  incremental): what bounds the worker is the unzipped cap per sample and per job and the longer wait of a
+  large sample (`COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB`, `live_parse.PARSE_STEP_BYTES`), so a large sample's
+  provisional rows lag its events by up to `COSMOS_LIVE_PARSE_SECONDS` for every 16 MB it holds (48 s at the
+  default 256 MB).
+- Integers the adapters read (`as_int`, such as an `orbit_audit_intervention` record's `sequence`) are not
+  checked against the 32-bit columns they go into: one past 2^31 makes the database refuse the sample's rows.
+  The provisional parse (21-B) turns that into a warning on the one sample; the final parse of an upload
+  fails the run.
+- Passkeys and trusted keys (v2, spec 26, packages 26-A and 26-B): enrolment, listing, the members' list,
+  `trusted`, `cosmos.signing`, the trust file, `cosmos keys` and `trust.Verifier` are built. They are tested
+  with a software authenticator (`tests/support/webauthn_fake.py`), never with a real browser or
+  authenticator, and never against a deployed server: `smoke_stack.py`'s passkey checks (`check_passkeys`)
+  were run in-process against the app (45 checks, 0 failed). The pages (26-C) and the signing of requests and
+  launches (26-D) are not built, so nothing calls `passkeys.check_request` or the Verifier yet. Runner tokens
+  (spec 23) do not exist yet, so the members' list and `trusted` take a run key but no runner token. The
+  enrolment rate limit is per process. The trust file is tested on Linux only: its Windows paths (no
+  `fcntl`: an exclusively created lock file; no owner or mode check, since POSIX modes do not apply) are
+  written but not run.
+- Logins that differ only in case: `users.login` is unique as spelled, and `auth.upsert_user` matches it as
+  spelled, so two accounts can differ in case alone (a GitHub login renamed away and taken by another account
+  in another case). The passkey routes and the courtesy check pick the account spelled as asked, else the only
+  one that matches without case, and treat several with none exact as no account
+  (`passkeys.user_by_login`). A unique index on `lower(login)` would close it, but needs a migration and a
+  decision about existing rows that collide. The trust file files keys under the lower-cased login, so on a
+  machine the two accounts are one label: `cosmos keys trust` asks the server for the login as typed and
+  adds no key while a key trusted for that label is not among the keys the server lists for the account
+  asked about, so one label never holds both accounts' keys through the CLI.
 - Fonts (v2): the app waits for its preloaded faces before its first render, at most 3 s (`src/main.tsx`);
   past that, text drawn in the fallback face can still rewrap when the face lands. Faces that are not
   preloaded (the serif italic) swap in when first used.

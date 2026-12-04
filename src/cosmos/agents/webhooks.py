@@ -22,6 +22,7 @@ from datetime import timedelta
 import httpx
 from sqlalchemy.orm import Session
 
+from cosmos.agents.mentions import held_run
 from cosmos.agents.service import OPEN_STATUSES, agent_settings, decrypt, https_problem, outbound_client
 from cosmos.config import Settings
 from cosmos.models import Mention
@@ -61,6 +62,8 @@ def deliver(db: Session, settings: Settings, mention_id: int, *, attempt: int = 
     mention = db.get(Mention, mention_id)
     if mention is None or mention.status not in OPEN_STATUSES:
         return "skipped"
+    if held_run(db, mention.comment) is not None:
+        return "skipped"  # a live run agents do not see yet: queued again when it is ready (R15)
     agent = mention.agent
     url = agent_settings(agent).webhook_url
     secret = decrypt(settings, agent.webhook_secret_enc)

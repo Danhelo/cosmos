@@ -23,11 +23,17 @@ the first project is left off; share tokens are never printed). The MCP checks w
 authorize, consent, token, refresh, revoke) and call `/mcp` with an OAuth token and an API token. The agent
 checks add agents to the first project (deleted again at the end), mention them, answer through the inbox API
 and `/mcp`, and upload one more small run for auto-triage (deleted again); no hosted agent is mentioned, so no
-model provider is called. Exits 1 if any check fails.
+model provider is called. The live run checks open one live run and delete it again. Exits 1 if any
+check fails.
 
 The GitHub App endpoints (docs/SPEC.md "v2: GitHub App") are checked with or without an App on the server:
 the webhook's refusals, the setup page's API, repo CI settings and the refusal of CI tokens. When
 COSMOS_GITHUB_WEBHOOK_SECRET is set here too (the same as the server's), signed deliveries are sent as well.
+
+The passkey checks (docs/SPEC.md "v2: Passkeys and signed requests") enrol one key for e2e-uploader with the
+software authenticator of tests/support/webauthn_fake.py and remove it again; they need the server's
+COSMOS_PUBLIC_URL to be `--url`, and COSMOS_PASSKEYS on (off, the default, they check the 404 only). The live
+run checks need COSMOS_LIVE_RUNS on (off, the default, they check the 409 only).
 """
 
 from __future__ import annotations
@@ -64,7 +70,7 @@ FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
 RUN_SUMMARY = {
     "slug", "project", "name", "status", "pr", "sha", "short_sha", "branch", "uploader", "created_at",
     "ready_at", "pinned", "scenarios", "conditions", "samples", "interventions", "bytes", "url", "adapters",
-    "layout", "health", "source", "warning_count", "stalled", "study", "tags",
+    "layout", "health", "source", "warning_count", "stalled", "study", "tags", "live", "partial",
 }  # fmt: skip
 RUN_STUDY = {"slug", "name", "role", "experiment"}
 STUDY_SUMMARY = {
@@ -127,6 +133,10 @@ RESULT_CHECK = {
     "id", "measure", "target", "count_as", "a", "b", "k_a", "n_a", "k_b", "n_b", "p", "label", "author",
     "created_at",
 }  # fmt: skip
+LIVE = {
+    "opened_at", "ended_at", "end_state", "last_event_at", "samples_total", "client", "stream", "counts",
+}  # fmt: skip
+LIVE_COUNTS = {"total", "running", "done", "error", "dropped"}
 JUDGE_AUDIT_RESULTS = {
     "n", "agree", "kappa", "small_n", "cant_tell", "flagged", "missed", "reviewers", "people",
 }  # fmt: skip
@@ -150,6 +160,7 @@ CI_SOURCE = {"via", "repository", "workflow", "run_id", "run_attempt", "actor", 
 SAMPLE_SUMMARY = {
     "id", "project", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches",
     "interventions", "adapters", "facets", "limit_hit", "health", "run_slug", "score", "factors", "tags",
+    "live_state",
 }  # fmt: skip
 SAMPLE_DETAIL = SAMPLE_SUMMARY | {
     "agents", "models", "scores", "results", "branches", "panels", "metrics", "store_keys", "eval_file",
@@ -1155,6 +1166,285 @@ def check_judge_audits(
     anon = smoke.client()
     smoke.status(anon.get(base), 401, "a judge audit needs an account")
     smoke.status(viewer.get("/api/judge-audits/999999999"), 404, "an unknown judge audit")
+
+
+def check_live_runs(
+    smoke: Smoke,
+    anon: httpx.Client,
+    admin: httpx.Client,
+    viewer: httpx.Client,
+    uploader: httpx.Client,
+    first: str,
+) -> None:
+    """docs/SPEC.md "v2: Live runs": open a run, send a sample, a batch twice and the end with its run key,
+    the key's refusals, the run's `live` shape, and an adoption by someone else refused. The run is deleted
+    again; the key is never printed."""
+    manifest = {"schema": "cosmos.manifest/1", "project": first, "name": "smoke live run"}
+    r = uploader.post(
+        "/api/live-runs", json={"manifest": manifest, "client": {"plugin": "smoke"}, "samples_total": 2}
+    )
+    if r.status_code == 409 and "COSMOS_LIVE_RUNS" in r.text:
+        smoke.check(True, "POST /api/live-runs: live runs are off on this server (409)")
+        return
+    smoke.status(r, 201, "POST /api/live-runs")
+    body = r.json()
+    smoke.check(set(body) == {"run_slug", "url", "run_key"}, "live run open shape", sorted(body))
+    slug, run_key = body["run_slug"], body.get("run_key", "")
+    smoke.check(run_key.startswith("cosk_") and len(run_key) == 46, "the run key has the cosk_ form")
+    smoke.status(viewer.post("/api/live-runs", json={"manifest": manifest}), 403, "a viewer cannot open one")
+    keyed = smoke.client(headers={"Authorization": f"Bearer {run_key}"})
+    wrong = smoke.client(headers={"Authorization": "Bearer cosk_aaaaaaaa_" + "b" * 32})
+
+    sample = {"eval_path": "logs/smoke.eval", "task": "smoke", "sample_id": 1, "epoch": 1}
+    smoke.status(
+        keyed.post(f"/api/live-runs/{slug}/samples", json=[{**sample, "state": "running"}]),
+        204,
+        "POST /api/live-runs/{slug}/samples",
+    )
+    smoke.status(
+        anon.post(f"/api/live-runs/{slug}/samples", json=[{**sample, "state": "running"}]),
+        401,
+        "live samples without a run key",
+    )
+    smoke.status(
+        wrong.post(f"/api/live-runs/{slug}/samples", json=[{**sample, "state": "running"}]),
+        401,
+        "live samples with an unknown run key",
+    )
+    smoke.status(
+        uploader.post(f"/api/live-runs/{slug}/samples", json=[{**sample, "state": "running"}]),
+        401,
+        "a session is not a run key",
+    )
+    line = {"sample": ["logs/smoke.eval", 1, 1], "seq": 1, "event": {"event": "model", "output": "hello"}}
+    batch = zlib.compress(json.dumps(line).encode() + b"\n", wbits=31)
+    headers = {"Content-Type": "application/x-ndjson"}
+    r = keyed.post(f"/api/live-runs/{slug}/events", content=batch, headers=headers)
+    smoke.status(r, 200, "POST /api/live-runs/{slug}/events")
+    smoke.check(r.json() == {"accepted": 1, "duplicate": 0, "ignored": 0}, "a batch is stored", r.text[:200])
+    r = keyed.post(f"/api/live-runs/{slug}/events", content=batch, headers=headers)
+    smoke.check(
+        r.json() == {"accepted": 0, "duplicate": 1, "ignored": 0},
+        "the same batch again is a duplicate",
+        r.text,
+    )
+    smoke.status(
+        keyed.post(f"/api/live-runs/{slug}/events", content=b"not gzip", headers=headers),
+        400,
+        "a batch that is not gzip",
+    )
+
+    # past COSMOS_MAX_REQUEST_MB's default 2 MB: a batch may be 4 MB, and one over it is refused by the route
+    big = [
+        {**line, "seq": seq, "event": {"event": "info", "data": os.urandom(30_000).hex()}}
+        for seq in range(2, 102)
+    ]
+    body = zlib.compress(b"".join(json.dumps(x).encode() + b"\n" for x in big), wbits=31)
+    r = keyed.post(f"/api/live-runs/{slug}/events", content=body, headers=headers)
+    smoke.check(
+        3 * 1024 * 1024 < len(body) < 4 * 1024 * 1024
+        and r.status_code == 200
+        and r.json().get("accepted") == 100,
+        "a 3 MB batch of events is taken",
+        f"{len(body)} bytes -> {r.status_code} {r.text[:200]}",
+    )
+    r = keyed.post(
+        f"/api/live-runs/{slug}/events", content=b"\x1f\x8b" + os.urandom(4 * 1024 * 1024), headers=headers
+    )
+    smoke.check(
+        r.status_code == 413 and "a batch is at most 4 MB" in r.text,
+        "a batch over 4 MB is refused with the route's own error",
+        f"-> {r.status_code} {r.text[:200]}",
+    )
+
+    # the provisional parse (spec 21 §5.1) shows the sample, marked live
+    run: dict[str, Any] = {}
+    for _ in range(60):
+        run = admin.get(f"/api/runs/{slug}").json()
+        if run.get("samples"):
+            break
+        time.sleep(0.5)
+    smoke.shape(run, RUN_DETAIL, "GET /api/runs/{slug} (live)")
+    smoke.shapes(run.get("samples") or [], SAMPLE_SUMMARY, "SampleSummary (live)")
+    provisional = (run.get("samples") or [{}])[0]
+    smoke.check(provisional.get("live_state") == "running", "a live sample is provisional", provisional)
+    if provisional.get("id") is not None:
+        r = admin.get(f"/api/samples/{provisional['id']}")
+        if smoke.status(r, 200, "GET /api/samples/{id} (live)"):
+            smoke.shape(r.json(), SAMPLE_DETAIL, "SampleDetail (live)")
+            smoke.check(r.json().get("live_state") == "running", "a live sample's detail is provisional")
+    smoke.check(run.get("status") == "running" and run.get("partial") is False, "a live run is running", run)
+    live = run.get("live") or {}
+    smoke.shape(live, LIVE, "RunSummary.live")
+    smoke.shape(live.get("counts"), LIVE_COUNTS, "RunSummary.live.counts")
+    smoke.check(
+        live.get("stream") == "on" and (live.get("counts") or {}).get("running") == 1,
+        "the live run's stream and counts",
+        live,
+    )
+    smoke.status(viewer.get(f"/api/runs/{slug}"), 200, "members see a live run")
+    listed = admin.get("/api/runs", params={"project": first, "status": "running"}).json()["items"]
+    smoke.check(slug in [item["slug"] for item in listed], "GET /api/runs?status=running lists it")
+
+    r = admin.post(
+        "/api/uploads",
+        json={"manifest": {**manifest, "live_run": slug}, "files": [file_entry(b"{}")]},
+    )
+    smoke.status(r, 403, "adoption by someone other than its opener is refused")
+    r = keyed.post(f"/api/live-runs/{slug}/end", json={"state": "finished"})
+    smoke.status(r, 200, "POST /api/live-runs/{slug}/end")
+    smoke.check(
+        r.json() == {"status": "running", "end_state": "finished"},
+        "end leaves the run running until its upload",
+        r.text,
+    )
+    live = admin.get(f"/api/runs/{slug}").json().get("live") or {}
+    smoke.check(live.get("end_state") == "finished" and live.get("ended_at"), "end_state recorded", live)
+    smoke.status(admin.delete(f"/api/runs/{slug}"), 204, "delete the smoke live run")
+    smoke.status(
+        keyed.post(f"/api/live-runs/{slug}/samples", json=[{**sample, "state": "done"}]),
+        404,
+        "a deleted live run takes no samples",
+    )
+    keyed.close()
+    wrong.close()
+
+
+PASSKEY = {"id", "name", "fingerprint", "backup_eligible", "created_at", "last_used_at"}
+MEMBER_PASSKEY = {"fingerprint", "public_key", "alg", "name", "created_at"}
+
+
+def check_passkeys(
+    smoke: Smoke,
+    anon: httpx.Client,
+    admin: httpx.Client,
+    viewer: httpx.Client,
+    uploader: httpx.Client,
+    first: str,
+) -> None:
+    """docs/SPEC.md "v2: Passkeys and signed requests": enrol a key with the software authenticator of
+    `tests/support/webauthn_fake.py` (the stack's PUBLIC_URL must be `--url`, whose host is the RP id), list
+    it, read the members' list with a session, an API token and a run key, declare it trusted, remove it,
+    and check that each endpoint refuses the wrong caller types. The key and the live run are removed
+    again; no key or token is printed."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests" / "support"))
+    from webauthn_fake import Authenticator
+
+    from cosmos.signing import b64url, b64url_decode, fingerprint
+
+    origin = "{0.scheme}://{0.netloc}".format(urlsplit(smoke.url))
+    rp_id = urlsplit(smoke.url).hostname or ""
+    auth = Authenticator(secrets.randbits(128) + 1)
+    r = uploader.post("/api/passkeys/options", json={})
+    if r.status_code == 404 and "COSMOS_PASSKEYS" in r.text:
+        smoke.check(True, "POST /api/passkeys/options: passkeys are off on this server (404)")
+        smoke.status(viewer.get("/api/passkeys"), 404, "GET /api/passkeys while passkeys are off")
+        return
+    if not smoke.status(r, 200, "POST /api/passkeys/options"):
+        return
+    options = r.json()
+    smoke.check(
+        options.get("rp", {}).get("id") == rp_id
+        and options.get("attestation") == "none"
+        and options.get("pubKeyCredParams") == [{"type": "public-key", "alg": -7}],
+        "creation options: the RP id, attestation none, ES256 only",
+        {k: options.get(k) for k in ("rp", "attestation", "pubKeyCredParams")},
+    )
+    challenge = b64url_decode(options["challenge"])
+    wrong = auth.register(challenge, origin="https://evil.example", rp_id=rp_id)
+    r = uploader.post("/api/passkeys", json={"name": "smoke", "response": wrong})
+    smoke.status(r, 422, "a registration made at another origin is refused")
+    r = uploader.post(
+        "/api/passkeys",
+        json={"name": "smoke", "response": auth.register(challenge, origin=origin, rp_id=rp_id)},
+    )
+    smoke.status(r, 422, "a challenge works once, even after a refusal")
+
+    challenge = b64url_decode(uploader.post("/api/passkeys/options", json={}).json()["challenge"])
+    response = auth.register(challenge, origin=origin, rp_id=rp_id)
+    r = uploader.post("/api/passkeys", json={"name": "smoke key", "response": response})
+    if not smoke.status(r, 201, "POST /api/passkeys"):
+        return
+    key = r.json()
+    smoke.shape(key, PASSKEY, "Passkey")
+    smoke.check(key.get("fingerprint") == fingerprint(auth.spki), "the fingerprint is the SPKI's")
+    listed = uploader.get("/api/passkeys")
+    smoke.status(listed, 200, "GET /api/passkeys")
+    smoke.check(key["id"] in {k["id"] for k in listed.json().get("items", [])}, "the new key is listed")
+    smoke.check(b64url(auth.credential_id) not in listed.text, "no credential id in the list")
+
+    path, params = "/api/users/e2e-uploader/passkeys", {"project": first}
+    r = viewer.get(path, params=params)
+    smoke.status(r, 200, "GET /api/users/{login}/passkeys (a member's session)")
+    items = r.json().get("items", []) if r.status_code == 200 else []
+    smoke.shapes(items, MEMBER_PASSKEY, "MemberPasskey")
+    smoke.check(
+        b64url(auth.spki) in {i.get("public_key") for i in items}, "the members' list has the public key"
+    )
+    smoke.check(b64url(auth.credential_id) not in r.text, "no credential id in the members' list")
+    smoke.status(
+        viewer.get("/api/users/nobody-smoke-xyz/passkeys", params=params), 404, "a login that is not a member"
+    )
+
+    made = viewer.post("/api/tokens", json={"name": "smoke-passkeys", "scope": "full"})
+    smoke.status(made, 201, "a viewer's API token")
+    token = made.json().get("token", "")
+    with smoke.client(headers={"Authorization": f"Bearer {token}"}) as tokened:
+        smoke.status(tokened.get(path, params=params), 200, "the members' list with an API token")
+        for method, url, body in (
+            ("POST", "/api/passkeys/options", {}),
+            ("POST", "/api/passkeys", {"name": "x", "response": {}}),
+            ("GET", "/api/passkeys", None),
+            ("DELETE", f"/api/passkeys/{key['id']}", None),
+        ):
+            r = tokened.request(method, url, json=body)
+            smoke.status(r, 403, f"{method} {url} refuses an API token")
+        r = tokened.post("/api/passkeys/trusted", json={"fingerprints": [], "machine": "x"})
+        smoke.check(
+            r.status_code == 401 or (r.status_code == 409 and "COSMOS_LIVE_RUNS" in r.text),
+            "POST /api/passkeys/trusted refuses an API token (401; 409 while live runs are off)",
+            r.status_code,
+        )
+    smoke.status(viewer.delete(f"/api/tokens/{made.json().get('id')}"), 204, "revoke the smoke token")
+    for name, bogus in (
+        ("an agent token", "cosa_aaaaaaaa_" + "b" * 32),
+        ("an OAuth token", "coa_" + "c" * 40),
+        ("a share token", "css_aaaaaaaa_" + "d" * 32),
+    ):
+        with smoke.client(headers={"Authorization": f"Bearer {bogus}"}) as other:
+            smoke.status(other.get(path, params=params), 401, f"the members' list refuses {name}")
+            smoke.status(other.post("/api/passkeys/options", json={}), 401, f"options refuse {name}")
+    smoke.status(anon.get(path, params=params), 401, "the members' list refuses an anonymous caller")
+    smoke.status(anon.post("/api/passkeys/options", json={}), 401, "options refuse an anonymous caller")
+    evil = {"Origin": "https://evil.example"}
+    smoke.status(
+        uploader.post("/api/passkeys/options", json={}, headers=evil), 403, "a cross-origin enrolment"
+    )
+
+    manifest = {"schema": "cosmos.manifest/1", "project": first, "name": "smoke passkeys run"}
+    r = uploader.post("/api/live-runs", json={"manifest": manifest})
+    if r.status_code == 201:
+        run = r.json()
+        with smoke.client(headers={"Authorization": f"Bearer {run['run_key']}"}) as keyed:
+            smoke.status(keyed.get(path, params=params), 200, "the members' list with a run key")
+            body = {"fingerprints": [key["fingerprint"], "not one"], "machine": "smoke-box"}
+            smoke.status(keyed.post("/api/passkeys/trusted", json=body), 204, "POST /api/passkeys/trusted")
+            smoke.status(
+                keyed.post("/api/passkeys", json={"name": "x", "response": {}}),
+                401,
+                "a run key cannot enrol a key",
+            )
+        smoke.status(uploader.post("/api/passkeys/trusted", json=body), 401, "trusted refuses a session")
+        smoke.status(admin.delete(f"/api/runs/{run['run_slug']}"), 204, "delete the smoke passkeys run")
+    else:
+        smoke.check(
+            r.status_code == 409, "the run-key checks are skipped only when live runs are off", r.status_code
+        )
+
+    smoke.status(viewer.delete(f"/api/passkeys/{key['id']}"), 404, "another person's key cannot be removed")
+    smoke.status(uploader.delete(f"/api/passkeys/{key['id']}"), 204, "DELETE /api/passkeys/{id}")
+    gone = uploader.get("/api/passkeys").json().get("items", [])
+    smoke.check(key["id"] not in {k["id"] for k in gone}, "a removed key is no longer listed")
 
 
 def check_share_links(
@@ -2473,6 +2763,12 @@ def main() -> int:
     # --- L2 results (v2) --------------------------------------------------------------------
     check_l2_results(smoke, admin, viewer, uploader, first)
     check_judge_audits(smoke, admin, viewer, uploader, first)
+
+    # --- live runs (v2) ---------------------------------------------------------------------
+    check_live_runs(smoke, anon, admin, viewer, uploader, first)
+
+    # --- passkeys (v2) ----------------------------------------------------------------------
+    check_passkeys(smoke, anon, admin, viewer, uploader, first)
 
     smoke.status(uploader.delete(f"/api/tokens/{upload_token_id}"), 204, "DELETE /api/tokens/{id}")
     smoke.status(upload_only.post("/api/uploads", json={"files": []}), 401, "revoked token is refused")

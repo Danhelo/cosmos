@@ -1,0 +1,1711 @@
+{
+  "schema": "cosmos.signing-vectors/1",
+  "about": "Test vectors for docs/specs/26-signed-requests.md; see README.md. Test keys only.",
+  "canonical": [
+    {
+      "name": "empty payload",
+      "value": {},
+      "canonical": "{}",
+      "hex": "7b7d"
+    },
+    {
+      "name": "integers",
+      "value": {
+        "zero": 0,
+        "negative": -42,
+        "largest": 9007199254740991,
+        "smallest": -9007199254740991
+      },
+      "canonical": "{\"largest\":9007199254740991,\"negative\":-42,\"smallest\":-9007199254740991,\"zero\":0}",
+      "hex": "7b226c617267657374223a393030373139393235343734303939312c226e65676174697665223a2d34322c22736d616c6c657374223a2d393030373139393235343734303939312c227a65726f223a307d"
+    },
+    {
+      "name": "key order is by UTF-16 code unit",
+      "value": {
+        "b": 1,
+        "a": 2,
+        "B": 3,
+        "\u00e9": 4,
+        "z": 5,
+        "\ud83d\ude00": 6,
+        "\uff5e": 7
+      },
+      "canonical": "{\"B\":3,\"a\":2,\"b\":1,\"z\":5,\"\u00e9\":4,\"\ud83d\ude00\":6,\"\uff5e\":7}",
+      "hex": "7b2242223a332c2261223a322c2262223a312c227a223a352c22c3a9223a342c22f09f9880223a362c22efbd9e223a377d"
+    },
+    {
+      "name": "nested payload",
+      "value": {
+        "recipe": "rerun",
+        "params": {
+          "epochs": 3,
+          "model": "mockllm/a"
+        },
+        "parent": null
+      },
+      "canonical": "{\"params\":{\"epochs\":3,\"model\":\"mockllm/a\"},\"parent\":null,\"recipe\":\"rerun\"}",
+      "hex": "7b22706172616d73223a7b2265706f636873223a332c226d6f64656c223a226d6f636b6c6c6d2f61227d2c22706172656e74223a6e756c6c2c22726563697065223a22726572756e227d"
+    },
+    {
+      "name": "arrays and literals",
+      "value": {
+        "list": [
+          1,
+          "two",
+          [
+            3
+          ],
+          {
+            "four": 4
+          }
+        ],
+        "yes": true,
+        "no": false,
+        "none": null
+      },
+      "canonical": "{\"list\":[1,\"two\",[3],{\"four\":4}],\"no\":false,\"none\":null,\"yes\":true}",
+      "hex": "7b226c697374223a5b312c2274776f222c5b335d2c7b22666f7572223a347d5d2c226e6f223a66616c73652c226e6f6e65223a6e756c6c2c22796573223a747275657d"
+    },
+    {
+      "name": "non-ASCII text",
+      "value": {
+        "text": "Gr\u00fc\u00dfe, \u6771\u4eac \u2014 ok? \u2713 \ud83d\ude00"
+      },
+      "canonical": "{\"text\":\"Gr\u00fc\u00dfe, \u6771\u4eac \u2014 ok? \u2713 \ud83d\ude00\"}",
+      "hex": "7b2274657874223a224772c3bcc39f652c20e69db1e4baac20e28094206f6b3f20e29c9320f09f9880227d"
+    },
+    {
+      "name": "escapes",
+      "value": {
+        "text": "quote \" backslash \\ newline \n tab \t nul \u0000 bell \u0007 del \u007f"
+      },
+      "canonical": "{\"text\":\"quote \\\" backslash \\\\ newline \\n tab \\t nul \\u0000 bell \\u0007 del \u007f\"}",
+      "hex": "7b2274657874223a2271756f7465205c22206261636b736c617368205c5c206e65776c696e65205c6e20746162205c74206e756c205c75303030302062656c6c205c75303030372064656c207f227d"
+    },
+    {
+      "name": "line and paragraph separators stay raw",
+      "value": {
+        "text": "a\u2028b\u2029c"
+      },
+      "canonical": "{\"text\":\"a\u2028b\u2029c\"}",
+      "hex": "7b2274657874223a2261e280a862e280a963227d"
+    },
+    {
+      "name": "NFC: e and combining acute become \u00e9",
+      "value": {
+        "text": "e\u0301"
+      },
+      "canonical": "{\"text\":\"\u00e9\"}",
+      "hex": "7b2274657874223a22c3a9227d"
+    },
+    {
+      "name": "NFC: Hangul jamo compose",
+      "value": {
+        "text": "\u1100\u1161"
+      },
+      "canonical": "{\"text\":\"\uac00\"}",
+      "hex": "7b2274657874223a22eab080227d"
+    },
+    {
+      "name": "NFC: keys are normalised too",
+      "value": {
+        "e\u0301": "key"
+      },
+      "canonical": "{\"\u00e9\":\"key\"}",
+      "hex": "7b22c3a9223a226b6579227d"
+    },
+    {
+      "name": "NFC: a singleton (angstrom sign) maps to \u00c5",
+      "value": {
+        "text": "\u212b"
+      },
+      "canonical": "{\"text\":\"\u00c5\"}",
+      "hex": "7b2274657874223a22c385227d"
+    },
+    {
+      "name": "a note",
+      "value": {
+        "text": "Try the variant without the system prompt next."
+      },
+      "canonical": "{\"text\":\"Try the variant without the system prompt next.\"}",
+      "hex": "7b2274657874223a22547279207468652076617269616e7420776974686f7574207468652073797374656d2070726f6d7074206e6578742e227d"
+    },
+    {
+      "name": "a budget as a decimal string",
+      "value": {
+        "usd": "12.50"
+      },
+      "canonical": "{\"usd\":\"12.50\"}",
+      "hex": "7b22757364223a2231322e3530227d"
+    }
+  ],
+  "refused": [
+    {
+      "name": "a float",
+      "json": "{\"usd\": 12.5}"
+    },
+    {
+      "name": "a float with an integer value",
+      "json": "{\"usd\": 1.0}"
+    },
+    {
+      "name": "an exponent",
+      "json": "{\"usd\": 1e3}"
+    },
+    {
+      "name": "an integer over 2**53 - 1",
+      "json": "{\"n\": 9007199254740992}"
+    },
+    {
+      "name": "an integer under -(2**53 - 1)",
+      "json": "{\"n\": -9007199254740992}"
+    },
+    {
+      "name": "a lone high surrogate",
+      "json": "{\"text\": \"\\ud800\"}"
+    },
+    {
+      "name": "a lone low surrogate",
+      "json": "{\"text\": \"a\\udc00b\"}"
+    },
+    {
+      "name": "two keys equal once NFC-normalised",
+      "json": "{\"\\u00e9\": 1, \"e\\u0301\": 2}"
+    }
+  ],
+  "keys": {
+    "daniel-mac": {
+      "login": "daniel",
+      "private_d_hex": "0000000000000000000000000000000000000000000000000000000000c05405",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEw9cDwmnq-Z9Mt19f6HTNFjt_r1T3-tj4iuOkp-4KEeDo98SYAja-D0ANgz3fN8qQtTSdNcpiIJaUx-skSCM4Vw",
+      "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+      "fingerprint": "XR68-YZ32-P5S7-87VV",
+      "short": "XR68",
+      "backup_eligible": true
+    },
+    "daniel-yubikey": {
+      "login": "daniel",
+      "private_d_hex": "0000000000000000000000000000000000000000000000000000000000c05406",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEk2e7IdYIprF2GQsO2jYoilTZs-NTe1-0t4zbhEqm0i_029D0vxi2ROUUB01EV7NunxS9pzka49BFtVHm3c-TdQ",
+      "credential_id": "FR7-M0LefPJUWv9_v5wLhSGwMDt3A7AZoo95dO3WHSA",
+      "fingerprint": "A82G-TMAB-X08V-MS64",
+      "short": "A82G",
+      "backup_eligible": false
+    },
+    "sarah-phone": {
+      "login": "sarah",
+      "private_d_hex": "0000000000000000000000000000000000000000000000000000000000c05407",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEc8LHpRJzQnbqZeGGxYj6Lfkv6Pt4GQRzMFO9j5TMhljMLynKUXv14fsoMWE7QC-t8TQQncU5DnSggKYocKTUoA",
+      "credential_id": "n-HE0kt5VZ2JB1p93mfAPuub4vpw33auyz181vT2sEo",
+      "fingerprint": "NGKT-4KA5-GB44-5C6R",
+      "short": "NGKT",
+      "backup_eligible": true
+    }
+  },
+  "fingerprints": [
+    {
+      "input": "k7qm-2xpa-9rtd-hw4c",
+      "fingerprint": "K7QM-2XPA-9RTD-HW4C"
+    },
+    {
+      "input": "K7QM2XPA9RTDHW4C",
+      "fingerprint": "K7QM-2XPA-9RTD-HW4C"
+    },
+    {
+      "input": " K7QM 2XPA 9RTD HW4C ",
+      "fingerprint": "K7QM-2XPA-9RTD-HW4C"
+    },
+    {
+      "input": "K7QM-2XPA-9RTD-HW4C-",
+      "fingerprint": "K7QM-2XPA-9RTD-HW4C"
+    },
+    {
+      "input": "ILO0-ilo0-1100-1100",
+      "fingerprint": "1100-1100-1100-1100"
+    },
+    {
+      "input": "K7QM-2XPA-9RTD-HW4U",
+      "fingerprint": null
+    },
+    {
+      "input": "K7QM-2XPA-9RTD-HW4",
+      "fingerprint": null
+    },
+    {
+      "input": "K7QM-2XPA-9RTD-HW4CX",
+      "fingerprint": null
+    },
+    {
+      "input": "",
+      "fingerprint": null
+    }
+  ],
+  "requests": [
+    {
+      "name": "good: a note signed with a synced key",
+      "expect": null,
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "good: a launch signed with a device-bound key",
+      "expect": null,
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "runner": 12
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "0f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a",
+        "kind": "launch",
+        "payload": {
+          "recipe": "rerun",
+          "params": {
+            "epochs": 3
+          },
+          "parent": {
+            "type": "run",
+            "id": "r-1"
+          },
+          "commit": null
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-13T10:00:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-13T10:00:00Z\",\"id\":\"0f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a\",\"kind\":\"launch\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"commit\":null,\"params\":{\"epochs\":3},\"parent\":{\"id\":\"r-1\",\"type\":\"run\"},\"recipe\":\"rerun\"},\"target\":{\"runner\":12},\"v\":1}",
+      "request": {
+        "id": "0f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a",
+        "kind": "launch",
+        "payload": {
+          "recipe": "rerun",
+          "params": {
+            "epochs": 3
+          },
+          "parent": {
+            "type": "run",
+            "id": "r-1"
+          },
+          "commit": null
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-13T10:00:00Z",
+        "signature": {
+          "credential_id": "FR7-M0LefPJUWv9_v5wLhSGwMDt3A7AZoo95dO3WHSA",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSoFAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiOVlkWUJ4YWhDY2Vya25LZzF4X2N4Vy04bjFkS3BsUGZsTWxtMVZrdzAtWSIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEUCIQC4rGSPJSaJXupDnljxH7nOGxP7LecNjai8Gf4kk4vpngIgBxvXy2-nS8GhudQxpinwb71y6Wxte2kWkQt4TrmxPyg"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "runner": 12
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 86400,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "good: a steward's note",
+      "expect": null,
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "sarah",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"sarah\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "sarah",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "n-HE0kt5VZ2JB1p93mfAPuub4vpw33auyz181vT2sEo",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiUzlCcWZoVjI1WXoxT3Zpa0FIVjBQM1NENnMwWUZKZ1hXaUFfSVBVR2lZRSIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEUCICF2Nby710bLBOp_ycMv78VRAnaXv9OxK9_uaABsBpGzAiEAptgUU9AfEGcr3xRzTUoS7NjirJqlZB87fp9TL5dpsjM"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "a changed byte in the payload",
+      "expect": "signature did not match",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt.!"
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "another kind",
+      "expect": "signature did not match",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "answer",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "another run's nonce",
+      "expect": "signature did not match",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "EBESExQVFhcYGRobHB0eHw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "another target",
+      "expect": "signature did not match",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-other"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "another origin on the machine",
+      "expect": "signature did not match",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://other.example",
+        "rp_id": "other.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "signed in a page of another origin",
+      "expect": "signature did not match",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "11111111-2222-4333-8444-555555555555",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"11111111-2222-4333-8444-555555555555\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "11111111-2222-4333-8444-555555555555",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiT2FhcVE2aE1JaTkxLXVheFdNbEVtWUoyOHhBNmJ1Znk5anJ4WUktZVZZMCIsIm9yaWdpbiI6Imh0dHBzOi8vZXZpbC5leGFtcGxlIn0",
+          "signature": "MEUCIGZOkLrBnnqfiyoqgExKIm0dMJdAA4nMnVN8ud-CahOOAiEA1H-s64Rwlw2ABAVugzHKON4kJ4SgjN7xBCIjjQM_zOI"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "user-verified flag unset",
+      "expect": "signature did not match",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "22222222-3333-4444-8555-666666666666",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"22222222-3333-4444-8555-666666666666\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "22222222-3333-4444-8555-666666666666",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSoBAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiQkcza2lGTEFheDllaERtcU9nLUsyTUE2Q1hzMEZkME5ZZWFUbXNYRUJHQSIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEYCIQCA5gDPK718RQFftW54xyxo53Q7VARItKCKHi0K_ahfJAIhAMK4es7GilUoKcSR4P-OVQqJY9Cz1LjxDNeO2lf3JQR-"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "crossOrigin true",
+      "expect": "signature did not match",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "33333333-4444-4555-8666-777777777777",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"33333333-4444-4555-8666-777777777777\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "33333333-4444-4555-8666-777777777777",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiVHMtelE1bWhHZ3dGdDlzQ280WEIzVG5qTTNudkVETFpqSFVTYTVFZUpiVSIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUiLCJjcm9zc09yaWdpbiI6dHJ1ZX0",
+          "signature": "MEUCIQC2sdkMFUHxCMLndPBvF212a6qbsypTIy8Y0OCLlzTqYgIgDSmvAaGQbutLiUxbW5E15kVI7uBp0cwDPNsorrOIMWQ"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "signed with a key this machine does not trust",
+      "expect": "signature did not match",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "an author with no trusted key",
+      "expect": "key not trusted",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "an author who is neither owner nor steward",
+      "expect": "not allowed",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "expired",
+      "expect": "expired",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:15:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "a lifetime over the maximum",
+      "expect": "expired",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 600,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "a repeated id",
+      "expect": "replayed",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": [
+          "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f"
+        ]
+      }
+    },
+    {
+      "name": "a float in the payload",
+      "expect": "malformed",
+      "envelope": null,
+      "canonical": null,
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "usd": 12.5
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "good: NFC text in the payload, sent as signed",
+      "expect": null,
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "44444444-5555-4666-8777-888888888888",
+        "kind": "note",
+        "payload": {
+          "recipe": "caf\u00e9",
+          "params": {
+            "path": "\u00c5-data"
+          },
+          "K": 1
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"44444444-5555-4666-8777-888888888888\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"K\":1,\"params\":{\"path\":\"\u00c5-data\"},\"recipe\":\"caf\u00e9\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "44444444-5555-4666-8777-888888888888",
+        "kind": "note",
+        "payload": {
+          "recipe": "caf\u00e9",
+          "params": {
+            "path": "\u00c5-data"
+          },
+          "K": 1
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibWE2X1JmbFN6ZmNCUnZtdkQwQ3I4c0E1OENLZll1d2hMRVZqNWgzbFRzdyIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEUCIQCU_y_JQW8ceRv3n4FE-3t9okM7lQzguaCx1xGoYdL1tAIgEhhKdoJVJjt6laCd0ed6a7gixoAr3PDuJdejx4jxSqg"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "a payload string that is not NFC",
+      "expect": "malformed",
+      "envelope": null,
+      "canonical": null,
+      "request": {
+        "id": "44444444-5555-4666-8777-888888888888",
+        "kind": "note",
+        "payload": {
+          "recipe": "cafe\u0301",
+          "params": {
+            "path": "\u00c5-data"
+          },
+          "K": 1
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibWE2X1JmbFN6ZmNCUnZtdkQwQ3I4c0E1OENLZll1d2hMRVZqNWgzbFRzdyIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEUCIQCU_y_JQW8ceRv3n4FE-3t9okM7lQzguaCx1xGoYdL1tAIgEhhKdoJVJjt6laCd0ed6a7gixoAr3PDuJdejx4jxSqg"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "a payload string with a singleton",
+      "expect": "malformed",
+      "envelope": null,
+      "canonical": null,
+      "request": {
+        "id": "44444444-5555-4666-8777-888888888888",
+        "kind": "note",
+        "payload": {
+          "recipe": "caf\u00e9",
+          "params": {
+            "path": "\u212b-data"
+          },
+          "K": 1
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibWE2X1JmbFN6ZmNCUnZtdkQwQ3I4c0E1OENLZll1d2hMRVZqNWgzbFRzdyIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEUCIQCU_y_JQW8ceRv3n4FE-3t9okM7lQzguaCx1xGoYdL1tAIgEhhKdoJVJjt6laCd0ed6a7gixoAr3PDuJdejx4jxSqg"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "a payload key that is not NFC",
+      "expect": "malformed",
+      "envelope": null,
+      "canonical": null,
+      "request": {
+        "id": "44444444-5555-4666-8777-888888888888",
+        "kind": "note",
+        "payload": {
+          "recipe": "caf\u00e9",
+          "params": {
+            "path": "\u00c5-data"
+          },
+          "\u212a": 1
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibWE2X1JmbFN6ZmNCUnZtdkQwQ3I4c0E1OENLZll1d2hMRVZqNWgzbFRzdyIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEUCIQCU_y_JQW8ceRv3n4FE-3t9okM7lQzguaCx1xGoYdL1tAIgEhhKdoJVJjt6laCd0ed6a7gixoAr3PDuJdejx4jxSqg"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "a truncated signature",
+      "expect": "signature did not match",
+      "envelope": {
+        "v": 1,
+        "origin": "https://cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z"
+      },
+      "canonical": "{\"author\":\"daniel\",\"created_at\":\"2026-11-12T10:00:00Z\",\"expires_at\":\"2026-11-12T10:15:00Z\",\"id\":\"5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f\",\"kind\":\"note\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://cosmos.example\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe: try the variant without the system prompt.\"},\"target\":{\"run\":\"r-7f3k2q\"},\"v\":1}",
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5Q"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "a signature without its client data",
+      "expect": "malformed",
+      "envelope": null,
+      "canonical": null,
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "mdyzyBKR3860csFP83CYBA2Du7O57Se2q_vxUDWkwDs",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    },
+    {
+      "name": "a credential id over 1,023 bytes",
+      "expect": "malformed",
+      "envelope": null,
+      "canonical": null,
+      "request": {
+        "id": "5b1f0c3e-8d2a-4c7e-9f10-2a3b4c5d6e7f",
+        "kind": "note",
+        "payload": {
+          "text": "Gr\u00fc\u00dfe: try the variant without the system prompt."
+        },
+        "author": "daniel",
+        "created_at": "2026-11-12T10:00:00Z",
+        "expires_at": "2026-11-12T10:15:00Z",
+        "signature": {
+          "credential_id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "authenticator_data": "PzK-E5iia2ZUccBGClrapgrOaxDEiFzlkohKpydpMSodAAAABw",
+          "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZU42S2FzZi1QamkyMENKV0hQZ1pJLVlRMFhzb2NLQmFuLVZobnp5MmlfOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29zbW9zLmV4YW1wbGUifQ",
+          "signature": "MEQCIAjlWBUsd3WdTmNxZ3NxKpdBj-3C02jppI0LzxJp68pPAiAL3B8JKleiuP110IEV7jNKiegUAgURnG8d5WDji4OyyA"
+        }
+      },
+      "context": {
+        "origin": "https://cosmos.example",
+        "rp_id": "cosmos.example",
+        "target": {
+          "run": "r-7f3k2q"
+        },
+        "nonce": "AAECAwQFBgcICQoLDA0ODw",
+        "now": "2026-11-12T10:05:00Z",
+        "max_lifetime_s": 900,
+        "allowed_authors": [
+          "daniel",
+          "sarah"
+        ],
+        "trusted": {
+          "daniel": [
+            "daniel-mac",
+            "daniel-yubikey"
+          ],
+          "sarah": [
+            "sarah-phone"
+          ]
+        },
+        "seen_ids": []
+      }
+    }
+  ]
+}

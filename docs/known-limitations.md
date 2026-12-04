@@ -60,6 +60,14 @@ reasons) is under "Known gaps" in [verification.md](verification.md#known-gaps).
 
 ## Not built
 
-- Live runs (watching an audit while it runs) and steering an audit from cosmos are being designed and are not in
-  2.0.
+- **Live runs are a first part, off by default.** With `COSMOS_LIVE_RUNS=true` a run can show while it runs
+  ([live-runs.md](live-runs.md)): its samples fill in as their events are parsed, but the pages poll for news
+  (every few seconds to a minute) instead of following the live stream, and a provisional sample takes no
+  comment on a single message, tag or highlight until the run's files are uploaded. A stalled run no upload
+  takes over is closed as partial after `COSMOS_LIVE_KEEP_DAYS`.
+- **Passkeys cannot be enrolled from the web app yet.** The passkey endpoints (`COSMOS_PASSKEYS`, off by
+  default) and `cosmos keys` exist for the signed requests steering will use
+  ([steering-keys.md](steering-keys.md)); nothing checks those signatures yet.
+- Steering an audit from cosmos, launching runs on a researcher's machine, hypotheses and watches are designed
+  ([specs 22 to 24](specs/README.md)) and are not built.
 - Exporting people's labels and review answers back to Rover.

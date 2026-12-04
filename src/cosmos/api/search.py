@@ -116,7 +116,7 @@ def search(
     tsquery = func.websearch_to_tsquery(TSV_CONFIG, q)
     tagged = tag_service.filter_name(tag) if tag else None
     filters = MessageFilters(run, scenario, condition, author, agent or None, kind, tagged)
-    matches = message_matches(ids, q, filters)
+    matches = message_matches(ids, q, filters).where(caller.shown_runs())
     total = db.scalar(select(func.count()).select_from(matches.subquery()))
     top = (
         matches.add_columns(func.ts_rank(Message.tsv, tsquery).label("rank"), Run.created_at)

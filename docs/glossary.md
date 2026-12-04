@@ -12,7 +12,8 @@ the server and see every project.
 
 ### Run
 One upload: a folder of Inspect logs (or a single log) and any reports next to it. A run has a commit, branch and
-optional pull request, a status (`uploading`, `queued`, `parsing`, `ready`, `failed`) and a health level.
+optional pull request, a status (`running` for a live run, `uploading`, `queued`, `parsing`, `ready`, `failed`)
+and a health level.
 
 ### Sample
 One Inspect sample of a run. Samples sit on a grid of **scenario** by **condition** and repeat once per
@@ -91,9 +92,14 @@ An MCP client someone connects to cosmos to read it as themselves, such as Claud
 A private conversation with an agent in the side panel's Ask tab. It stays private until its author moves it
 into a thread.
 
-### Tokens: `cos_`, `cosa_`
+### Live run, provisional, partial
+A run shown while its eval is still going, on a server with live runs on ([live runs](live-runs.md)). Its samples
+are **provisional** (parsed from the events streamed so far) until the run's files are uploaded and parsed; a
+live run that stops sending is **stalled**, and one whose files never come is closed as **partial**.
+
+### Tokens: `cos_`, `cosa_`, `cosk_`
 `cos_...` is a personal API token (scope `full`, or `upload` for CI); `cosa_...` is an agent's token
-([API and tokens](integrations/api.md)).
+([API and tokens](integrations/api.md)); `cosk_...` is a live run's key, which sends that one run's events.
 
 ## Multi-agent audits (orbit_audit)
 

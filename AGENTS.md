@@ -23,8 +23,17 @@ src/cosmos/
   jobs.py            Postgres job queue
   worker.py          parse jobs, hourly removal of abandoned uploads, reindex, compact
   logfiles.py        recognise Inspect logs and read their eval spec (stdlib only; parser and CLI)
+  live_runs.py       live runs: run keys, adoption by the upload, the stall and partial sweep (spec 21)
+  livewire.py        a live event's wire form, packed by the sender and unpacked by the server (stdlib only)
+  live_parse.py      the worker's `live_parse` job: a live run's changed samples parsed and loaded provisionally
+  inspect_plugin/    the Inspect hook that streams a running eval to its live run (`inspect` extra; spec 21 §2)
+  signing.py         signed requests: canonical bytes, fingerprints, verification (stdlib at import; spec 26)
+  webauthn.py        pure: a passkey registration read and checked (strict CBOR, COSE, ES256 only)
+  passkeys.py        passkeys on the server: origin and RP id, enrolment challenges, the courtesy check
+  trust.py           the machine's trust file and the Verifier of signed requests (stdlib at import; spec 26)
   ingest/parse.py    pure parser: .eval logs and results JSON -> dataclasses (no DB, no network)
   ingest/adapters/   one module per framework: orbit, orbit_audit, inspect_swarm, agents
+  ingest/live.py     pure: a live sample's events as an Inspect EvalSample, parsed provisionally (spec 21 §5.1)
   ingest/load.py     writes the parser's output into Postgres for one run
   ingest/study.py    pure: an L2 study's manifest entry and the audit run's study/*.json
   studies.py         L2 studies: runs join the study their manifest names; what the study page shows
@@ -42,7 +51,8 @@ src/cosmos/
                      `cosmos agent run` bridge (bridge.py, acp.py: CLI-only, no server imports), templates/
   api/               app.py (create_app) plus one router per area: runs, samples, uploads, comments, ...;
                      body_limit.py (the request body limits, an ASGI middleware)
-  cli.py             Typer app `cosmos`: upload, login, import-drive, doctor, agent run, and the server commands
+  cli.py             Typer app `cosmos`: upload, login, import-drive, doctor, live, keys, agent run, and the
+                     server commands
   setup.py           first-run setup: the setup code and the GitHub App manifest flow
   site_secrets.py    values the server stores encrypted with SECRET_KEY (env vars win)
 web/                 React 18 + React Router 7 + Vite 7 + TypeScript app (see web/README.md); eslint.config.js
@@ -68,8 +78,9 @@ deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, 
                      github-app-manifest.json
 Makefile             shortcuts for the checks CI runs: check, lint, format, test, web, fixtures, e2e
 scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, make_l2_fixtures.py,
-                     make_l2_audit_fixture.py, make_fisher_fixture.py, make_web_fixtures.py, make_guide_shots.cjs
-                     (the in-app guide's pictures), make_brand_images.cjs (og.png, the touch icon),
+                     make_l2_audit_fixture.py, make_fisher_fixture.py, make_signing_vectors.py,
+                     make_web_fixtures.py, make_guide_shots.cjs (the in-app guide's pictures),
+                     make_brand_images.cjs (og.png, the touch icon),
                      e2e_checks.sh (the stack checks against throwaway stacks, as CI's e2e job runs them),
                      compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
                      OAuth flow), browser_check.cjs (Playwright check; browser_checks/ holds its kit, shell,
@@ -78,14 +89,15 @@ scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.
                      end to end, against tests/github_fake.py), setup_check.py (first-run setup),
                      agent_bridge_check.py (`cosmos agent run` against a running stack)
 tests/               pytest; conftest.py documents the shared fixtures; support/ holds fake agents for the
-                     bridge tests (an --exec script, an ACP agent)
+                     bridge tests (an --exec script, an ACP agent) and webauthn_fake.py (a software
+                     authenticator for the passkey tests and smoke_stack.py)
 tests/fixtures/      mockrun, rollback, schedule and l2 run folders, l2-audit (a study: three runs), inspect (an
                      Inspect eval set), swarm, swarm-0.3 and swarm-0.4 (one log each), agent-streams (agent CLI
-                     event streams) and fisher_grid.json
+                     event streams), signing (the signing vectors) and fisher_grid.json
 docs/                README (the map), design, SPEC, ui (tokens, kit, style checks), self-hosting, uploading,
-                     ci-upload, compatibility, releasing, glossary, known-limitations, verification;
-                     integrations/ (API, MCP, agents); specs/ holds the 2.0 feature specs; img/ the README's
-                     pictures
+                     ci-upload, compatibility, releasing, glossary, known-limitations, live-runs,
+                     steering-keys, verification; integrations/ (API, MCP, agents); specs/ holds the 2.0
+                     feature specs; img/ the README's pictures
 .github/workflows/   ci.yml, release.yml (CI, then image to GHCR, package to PyPI, major tag), upload.yml
                      (reusable upload workflow), action-test.yml (the action against a throwaway server),
                      compat.yml (weekly: the newest inspect_ai and inspect_swarm), codeql.yml,
@@ -265,6 +277,12 @@ SPEC.md, as the rule for chat message revisions does.
   export of an audit, in a Rover checkout at `fbfe17b`: `cd ../ma-auto-evals && uv run python
   ../cosmos/scripts/make_l2_audit_fixture.py ../cosmos/tests/fixtures/l2-audit`. Its README names the commit
   and how `claims.json` was edited for spec 12.2.
+- `tests/fixtures/signing/vectors.json`: the signing vectors (canonical bytes, fingerprints, signed requests)
+  that the server, the client and the web app all test against, from
+  [`scripts/make_signing_vectors.py`](scripts/make_signing_vectors.py) in this repository's environment:
+  `uv run python scripts/make_signing_vectors.py tests/fixtures/signing`. Fixed test keys and deterministic
+  signatures, so it is reproducible; `tests/test_signing.py` fails when it is not current. Its README gives the
+  layout.
 
 To regenerate `rollback`, run the script in a Rover checkout next to this one (it imports `orbit` and
 `orbit_audit`, so it needs that environment):

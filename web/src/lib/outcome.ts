@@ -78,11 +78,12 @@ export type OutcomeItem = "health" | "scores" | "answer" | "ops" | "adopted" | "
 
 /** Which items a sample's outcome line holds. `answer`: the answer was found (or a scorer read one); `audited`:
  * the sample has auditor ops to count. */
-export function outcomeItems(sample: Pick<SampleDetail, "health" | "scores" | "branches" | "limit_hit" | "error">, found: { answer: boolean; audited: boolean }): OutcomeItem[] {
+export function outcomeItems(sample: Pick<SampleDetail, "health" | "scores" | "branches" | "limit_hit" | "error">, found: { answer: boolean; audited: boolean; provisional?: boolean }): OutcomeItem[] {
   const items: OutcomeItem[] = [];
   if (sample.health) items.push("health");
-  if (Object.keys(sample.scores ?? {}).length) items.push("scores");
-  if (found.answer) items.push("answer");
+  // a provisional sample of a live run (spec 21): its scores and answer come with the run's files
+  if (!found.provisional && Object.keys(sample.scores ?? {}).length) items.push("scores");
+  if (!found.provisional && found.answer) items.push("answer");
   if (found.audited) items.push("ops");
   if (sample.branches.length > 1) items.push("adopted");
   if (sample.limit_hit) items.push("limit");

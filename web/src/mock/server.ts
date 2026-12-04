@@ -33,6 +33,7 @@ import {
   type RequestStatus,
   type Role,
   type RunDetail,
+  type RunHealth,
   type RunSummary,
   type SampleDetail,
   type SampleSummary,
@@ -54,6 +55,7 @@ import { claimAccuracy, isReviewSample, revealStudy, reviewClaim, reviewSample, 
 import * as rx from "./researcher";
 import * as tg from "./tags";
 import { extraStudyDetail, findIn, homeOf, shellOf, studyList } from "./home";
+import * as pk from "./passkeys";
 
 /** The highlights export as a file, made in the browser (mock mode has no server to download from). */
 export const mockExport = rx.exportHighlights;
@@ -162,8 +164,13 @@ function healthDetail(slug: string): RunDetail | undefined {
     ...detail,
     tags: tg.namesOn("run", detail.slug),
     samples: detail.samples.map((s, i) => ({ ...s, health: { level: healths[i]!.level, flags: healths[i]!.flags }, score: score(s.id), tags: tg.namesOn("sample", String(s.id)) })),
-    health: runHealth(healths, detail.warnings?.length ?? 0, rulesOf(detail.project)),
+    health: partialNotice(detail, runHealth(healths, detail.warnings?.length ?? 0, rulesOf(detail.project))),
   };
+}
+
+/** A live run closed as partial is a health notice at least, as the server's `refresh_run_health` makes it. */
+function partialNotice(detail: RunDetail, health: RunHealth): RunHealth {
+  return detail.partial && health.level === "clean" ? { ...health, level: "notice" } : health;
 }
 
 function withHealth(run: RunSummary): RunSummary {
@@ -473,7 +480,7 @@ function createProject(body: ProjectCreate & { quota_bytes?: number | null }, ad
     name: body.name.trim(),
     description: (body.description ?? "").trim(),
     repos: repos.map(link),
-    settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null, grid: null, health: null, feedback_share_slug: false, notify_webhook_url: null, agents: { on_run_ready: null } },
+    settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null, grid: null, health: null, feedback_share_slug: false, notify_webhook_url: null, agents: { on_run_ready: null }, live: { visible_to_agents: false } },
     quota_bytes: body.quota_bytes ?? null,
     created_at: now(),
   };
@@ -1431,6 +1438,12 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", /^\/api\/saved-searches$/, (_, _q, body) => rx.createSavedSearch(body as Parameters<typeof rx.createSavedSearch>[0])],
   ["PATCH", /^\/api\/saved-searches\/(\d+)$/, (m, _q, body) => rx.patchSavedSearch(m[1]!, body as Parameters<typeof rx.patchSavedSearch>[1])],
   ["DELETE", /^\/api\/saved-searches\/(\d+)$/, (m) => rx.deleteSavedSearch(m[1]!)],
+  ["POST", /^\/api\/passkeys\/options$/, () => pk.options()],
+  ["POST", /^\/api\/passkeys\/trusted$/, () => pk.trusted()],
+  ["POST", /^\/api\/passkeys$/, (_, _q, body) => pk.create(body as { name?: string; response?: unknown })],
+  ["GET", /^\/api\/passkeys$/, () => pk.list()],
+  ["DELETE", /^\/api\/passkeys\/(\d+)$/, (m) => pk.remove(m[1]!)],
+  ["GET", /^\/api\/users\/([^/]+)\/passkeys$/, (m, q) => pk.members(decodeURIComponent(m[1]!), q)],
   ["GET", /^\/api\/tokens$/, () => ({ items: fx.tokens.filter((t) => !t.revoked_at) })],
   [
     "POST",
@@ -1705,7 +1718,26 @@ routes.unshift(
   ],
 );
 
+// Spec 21 (live runs): ./live moves the scripted live run on before every request, and a provisional sample has
+// no health until its run's final parse (a run closed as partial keeps what the sweep gave it).
+import * as live from "./live";
+
+routes.unshift([
+  "GET",
+  /^\/api\/samples\/(\d+)$/,
+  (m) => {
+    const own = live.liveSampleById(Number(m[1]));
+    const run = own ? fx.runs.find((r) => r.slug === own.detail.run_slug) : undefined;
+    if (!own || !own.detail.live_state || !run || run.status === "ready") return beforeLive(m);
+    return { ...own.detail, health: null, score: null, tags: tg.namesOn("sample", String(own.detail.id)) };
+  },
+]);
+function beforeLive(m: RegExpMatchArray): unknown {
+  return routes.find(([verbs, pattern], i) => i > 0 && verbs === "GET" && String(pattern) === String(/^\/api\/samples\/(\d+)$/))![2](m, new URLSearchParams(), undefined);
+}
+
 function dispatch(method: string, parsed: URL, body?: unknown): unknown {
+  live.tickLive();
   for (const [verbs, pattern, handler] of routes) {
     if (!verbs.split("|").includes(method)) continue;
     const match = parsed.pathname.match(pattern);

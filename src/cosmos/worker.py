@@ -10,6 +10,11 @@ It also runs the GitHub App's jobs (`process_github_job`): `github_event` handle
 waiting, `github_check` brings a CI run's check run and PR comment up to date. They are claimed with the
 parse jobs, ahead of health jobs.
 
+Every hour it removes abandoned uploads and sweeps live runs (`cosmos.live_runs.sweep`: stalled, closed as
+partial) and expired passkey enrolment challenges (`cosmos.passkeys.sweep_challenges`). It claims `live_parse`
+jobs with the parse jobs: the provisional parse of a live run's samples (`cosmos.live_parse`). A live run's
+stored events are deleted when its final parse commits.
+
 A second thread runs the agents' jobs (`cosmos.agents.jobs`: hosted replies, webhook pushes, expiry); it
 claims only those kinds, and the main loop never claims them.
 """
@@ -26,7 +31,7 @@ import tempfile
 import threading
 import time
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -38,7 +43,17 @@ from sqlalchemy import Select, delete, exists, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from cosmos import jobs, live, notifications, oauth, saved_searches, site_secrets
+from cosmos import (
+    jobs,
+    live,
+    live_parse,
+    live_runs,
+    notifications,
+    oauth,
+    passkeys,
+    saved_searches,
+    site_secrets,
+)
 from cosmos import threads as _threads  # noqa: F401  (registers the live kinds `live.sweep` clears)
 from cosmos.agents import notify as agent_notify
 from cosmos.api.uploads import idle_since
@@ -53,6 +68,7 @@ from cosmos.github_app.credentials import check_credentials
 from cosmos.health import forget_health, health_is_current, refresh_run_health
 from cosmos.ingest.load import compact_samples, load_run
 from cosmos.ingest.parse import ParsedRun, parse_run_dir
+from cosmos.live_runs import forget_events
 from cosmos.logfiles import read_whole
 from cosmos.logs import quiet_http_clients
 from cosmos.models import Blob, Commit, Feedback, Job, Project, Run, RunFile, Sample
@@ -250,6 +266,8 @@ def process_job(
             parsed = parse_run_dir(tmp)
         _check_parse(parsed)
         result = load_run(db, run, parsed)
+        if run.live is not None:
+            forget_events(db, run)  # a live run's files are its record now (spec 21 §5.2)
         # A run is announced once, when it is first ready. Read under the lock the load holds: another
         # parse of the run (a reindex queued while this one ran) may have made it ready meanwhile.
         db.refresh(run, ["ready_at"])
@@ -296,6 +314,8 @@ def process_job(
             first_error = run.error is None or claim.attempts > 1
             if isinstance(exc, SecretFound):
                 db.execute(delete(Sample).where(Sample.run_id == run_id))
+                if run.live is not None:
+                    forget_events(db, run)  # nothing of the run is kept, its live events neither
                 forget_health(db, run)
                 run.status, run.error = "failed", message[:MAX_ERROR]
             elif was_ready:
@@ -421,11 +441,13 @@ def send_mail(db: Session, settings: Settings) -> int:
 
 
 def _on_run_ready(db: Session, settings: Settings, run: Run) -> None:
-    """Wake the project's auto-triage agent; a failure here never fails the run."""
-    from cosmos.agents.mentions import on_run_ready
+    """Wake the agents mentioned while the run was live (`release_held`) and the project's auto-triage agent;
+    a failure here never fails the run."""
+    from cosmos.agents.mentions import on_run_ready, release_held
 
     try:
-        if on_run_ready(db, settings, run) is not None:
+        released = release_held(db, run)
+        if on_run_ready(db, settings, run) is not None or released:
             db.commit()
     except Exception:
         db.rollback()
@@ -433,6 +455,29 @@ def _on_run_ready(db: Session, settings: Settings, run: Run) -> None:
 
 
 # --- the loop -------------------------------------------------------------------------------
+
+
+def _sweep(sessions: sessionmaker[Session], name: str, sweep: Callable[..., Any], *args: Any) -> None:
+    """Run one of the hourly sweeps in a session of its own. One that raises is rolled back and logged, and
+    the worker and the sweeps after it go on: it is tried again at the next pass. Only the exception's type
+    is logged, never its message or traceback: a database error's message holds the statement's parameters,
+    which may be a sender's data."""
+    with sessions() as db:
+        try:
+            sweep(db, *args)
+        except Exception as exc:  # noqa: BLE001 - one failing sweep never stops the worker
+            db.rollback()
+            log.error("the %s sweep failed (%s)", name, type(exc).__name__)
+
+
+def _sweep_feed(db: Session, now: datetime) -> None:
+    live.sweep(db, now)
+    db.commit()
+
+
+def _purge_tables(db: Session, now: datetime) -> None:
+    purge_tables(db, now)
+    db.commit()
 
 
 class LeaseLost(Exception):
@@ -547,7 +592,8 @@ class _Rounds:
 
 
 def _periodic(sessions: sessionmaker[Session], settings: Settings, last: _Rounds) -> None:
-    """The main loop's periodic tasks, each when it is due: stale jobs, abandoned uploads, emails."""
+    """The main loop's periodic tasks, each when it is due: stale jobs, the hourly sweeps (abandoned uploads,
+    live runs, passkey challenges, the live feed, old rows), emails."""
     now = utcnow()
     if last.stale_check is None or now - last.stale_check >= STALE_CHECK_EVERY:
         with sessions() as db:
@@ -563,14 +609,14 @@ def _periodic(sessions: sessionmaker[Session], settings: Settings, last: _Rounds
                     after_run(db, site_secrets.overlay(db, settings), run)
         last.stale_check = now
     if last.upload_sweep is None or now - last.upload_sweep >= UPLOAD_SWEEP_EVERY:
-        with sessions() as db:
-            remove_stale_uploads(db, settings.stale_upload_hours, now)
-        with sessions() as db:
-            live.sweep(db, now)  # the live feed's old events (spec 15 §4.7)
-            db.commit()
-        with sessions() as db:
-            purge_tables(db, now)
-            db.commit()
+        _sweep(sessions, "uploads", remove_stale_uploads, settings.stale_upload_hours, now)
+        # stalled live runs, and those closed as partial
+        _sweep(sessions, "live runs", live_runs.sweep, settings, now)
+        # enrolment challenges nobody used
+        _sweep(sessions, "passkey challenges", passkeys.sweep_challenges, now)
+        # the live feed's old events (spec 15 §4.7)
+        _sweep(sessions, "live feed", _sweep_feed, now)
+        _sweep(sessions, "tables", _purge_tables, now)
         last.upload_sweep = now
     if settings.mail_enabled and (last.mail is None or now - last.mail >= MAIL_EVERY):
         with sessions() as db:
@@ -587,9 +633,9 @@ def _one_job(
     """Claim and run one job of the main loop. Returns False when none is due. Raises Stopping when the worker
     gives the job up (it is back in the queue then)."""
     with sessions() as db:
-        job = jobs.claim(db, [jobs.PARSE, jobs.GITHUB_EVENT, jobs.GITHUB_CHECK]) or jobs.claim(
-            db, [jobs.HEALTH]
-        )
+        job = jobs.claim(
+            db, [jobs.PARSE, jobs.LIVE_PARSE, jobs.GITHUB_EVENT, jobs.GITHUB_CHECK]
+        ) or jobs.claim(db, [jobs.HEALTH])
         if job is None:
             return False
         claim = jobs.Claim.of(job)
@@ -605,6 +651,8 @@ def _one_job(
                     max_run_bytes=settings.max_run_bytes,
                     settings=site_secrets.overlay(db, settings),
                 )
+            elif job.kind == jobs.LIVE_PARSE:
+                live_parse.process_live_parse(db, settings, job)
             elif job.kind == jobs.HEALTH:
                 process_health_job(db, job)
             else:

@@ -14,7 +14,9 @@ Database
 
 App
     settings        Settings for tests (dev login on, blobs in tmp_path, http public URL). Override fields
-                    with `settings.model_copy(update={...})` and build your own app with `make_app`.
+                    with `settings.model_copy(update={...})` and build your own app with `make_app`. Live
+                    runs and passkeys are off, as on a server by default: a module that uses them overrides
+                    `settings` with them on (as test_live_runs.py and test_passkeys.py do).
     make_app        factory: make_app(settings=None) -> FastAPI (truncation is handled for you).
     app / client    the app and an anonymous TestClient.
     new_client      factory: new_client(login=None, role="uploader", project=None) -> TestClient, logged in via
@@ -53,6 +55,8 @@ GitHub App
     trickling_server
                     context manager: with trickling_server() as url: an HTTP server on loopback that answers
                     every request one header byte every 0.2 s, for deadline tests.
+    cosmos_server   the app (`make_app()`) served by uvicorn on a free loopback port, in a thread: its URL. For
+                    clients that need a real socket, such as the live-run plugin's sender thread.
 """
 
 from __future__ import annotations
@@ -608,3 +612,25 @@ def trickling_server() -> Iterator[str]:
             yield f"http://127.0.0.1:{server.server_address[1]}/hook"
         finally:
             server.shutdown()
+
+
+@pytest.fixture
+def cosmos_server(make_app: Callable[..., FastAPI]) -> Iterator[str]:
+    """The app on a free loopback port, served by uvicorn in a thread; yields its URL."""
+    import uvicorn
+
+    port = _free_port()
+    server = uvicorn.Server(
+        uvicorn.Config(make_app(), host="127.0.0.1", port=port, log_config=None, access_log=False)
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 30
+    while not server.started:
+        assert time.monotonic() < deadline and thread.is_alive(), "uvicorn did not start"
+        time.sleep(0.05)
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)

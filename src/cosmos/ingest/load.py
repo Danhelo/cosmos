@@ -16,6 +16,8 @@ Loading also derives the run's factors from its L2 variants (`cosmos.ingest.fact
 each sample's `facets.factors`), and computes the run's health (`cosmos.health.refresh_run_health`) from the
 rows it wrote and the parse warnings, under the project's rules.
 
+`load_sample` replaces one sample's rows only: the provisional parse of a live sample (spec 21 §5.1).
+
 `rehydrate_sample` re-parses a compacted sample's `.eval` file and restores its message rows.
 """
 
@@ -24,8 +26,9 @@ from __future__ import annotations
 import math
 import tempfile
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from sqlalchemy import delete, insert, select, update
@@ -41,6 +44,7 @@ from cosmos.models import (
     Branch,
     Highlight,
     Intervention,
+    LiveSample,
     Message,
     Run,
     RunFile,
@@ -338,29 +342,163 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
             db.expunge(sample)
             del existing[key]
     reused = [s.id for s in existing.values()]
-    if reused:
-        for model, column in (
-            (Message, Message.sample_fk),
-            (Intervention, Intervention.sample_fk),
-            (AuditorTurn, AuditorTurn.sample_fk),
-            (Branch, Branch.sample_id),
-        ):
-            db.execute(delete(model).where(column.in_(reused)))
+    _clear_children(db, reused)
 
     rows: list[tuple[Sample, ParsedSample]] = []
     for parsed_sample in samples:
-        row = existing.get(_key(parsed_sample))
-        if row is None:
-            scenario, condition, epoch, sample_id = _key(parsed_sample)
-            row = Sample(
-                run_id=run.id, scenario=scenario, condition=condition, epoch=epoch, sample_id=sample_id
-            )
-            db.add(row)
-        for name, value in _sample_fields(parsed_sample).items():
-            setattr(row, name, value)
-        rows.append((row, parsed_sample))
+        rows.append((_sample_row(db, run, existing.get(_key(parsed_sample)), parsed_sample), parsed_sample))
     db.flush()
 
+    counts = _write_children(db, rows, seats, warnings)
+    refresh_highlight_authors(db, reused)
+
+    warnings.extend(link_study(db, run, parsed.study))
+    if len(parsed.findings) > MAX_SUMMARY_FINDINGS:
+        warnings.append(f"{len(parsed.findings)} findings; the first {MAX_SUMMARY_FINDINGS} are kept")
+    run.summary = summarize(samples, warnings, parsed.findings, parsed.layout)
+    if parsed.study is not None:
+        run.summary["study"] = clean_json(parsed.study)
+    run.factors = clean_json(factors)
+    db.flush()
+    refresh_run_health(db, run, warnings)
+    return LoadResult(len(rows), *counts, warnings)
+
+
+def load_sample(
+    db: Session,
+    run: Run,
+    parsed: ParsedSample,
+    *,
+    live_state: str | None,
+    previous: int | None = None,
+    live_sample: int | None = None,
+    moves: Callable[[LiveSample, Sample], tuple[str, str] | None] | None = None,
+    settled: Callable[[LiveSample], bool] | None = None,
+) -> tuple[Sample | None, LoadResult]:
+    """Replace the rows of one sample of `run` with `parsed` and leave its other samples alone: the
+    provisional parse of a live sample (`cosmos.live_parse`, docs/specs/21-live-runs.md §5.1). The row of
+    the same (scenario, condition, epoch, sample_id) is kept, as `load_run` keeps it, so the comments, tags
+    and highlights on it survive this parse and the final one.
+
+    `live_sample` is the live sample parsed and `previous` the row it holds now (`live_samples.sample_fk`).
+    A sample whose names changed (its log's header came, or another log's header changed the names across
+    the run) keeps its row, renamed, when no row has its new names yet; else the row it held is left for the
+    caller (`cosmos.live_parse` deletes it unless another live sample took it in the same parse).
+
+    Two live samples never share a row. When the row of these names is held by another live sample whose
+    next parse names it otherwise (`moves` gives its new names), that row is renamed ahead of that parse and
+    goes with it. Otherwise, when both logs' headers are known (`settled`), the two are one sample to the
+    final parse too (a retry of one eval, most often), which keeps the later file's (`_dedupe`): so does
+    this, on the same row, and the earlier log's sample is not loaded (the returned sample is None). When a
+    header is still missing, nothing says yet whether they are one sample: this one takes its log's path
+    into its condition, with a warning, until the headers tell.
+
+    Sets `samples.live_state`. The run's summary, factors and health are left to the caller and to the final
+    parse (`load_run`). Does not commit; the caller holds the run's row lock."""
+    warnings: list[str] = []
+    row = _named_row(db, run, parsed.scenario, parsed.condition, parsed.epoch, parsed.sample_id)
+    if row is not None and live_sample is not None and row.id != previous:
+        holder = _holder(db, run, row.id, live_sample)
+        moved = moves(holder, row) if holder is not None and moves is not None else None
+        if moved is not None and _named_row(db, run, *moved, row.epoch, row.sample_id) is None:
+            row.scenario, row.condition = moved  # the holder's row goes with it to its new names
+            db.flush()
+            row = None
+        elif holder is not None and settled is not None and settled(holder):
+            later = PurePosixPath(parsed.eval_file) > PurePosixPath(holder.eval_path)
+            kept, left = (
+                (parsed.eval_file, holder.eval_path) if later else (holder.eval_path, parsed.eval_file)
+            )
+            warnings.append(
+                f"{kept}: duplicate sample {parsed.sample_id} epoch {parsed.epoch} of {parsed.scenario}/"
+                f"{parsed.condition} (also in {left}); keeping this one"
+            )
+            if not later:
+                return None, LoadResult(0, 0, 0, 0, warnings)
+            holder.sample_fk = None  # the row and its threads stay; it shows the later log's sample now
+        elif holder is not None:
+            named = f"{parsed.scenario}, {parsed.condition}"
+            parsed.condition = f"{parsed.condition} ({parsed.eval_file})"
+            warnings.append(
+                f"{parsed.eval_file}: sample {parsed.sample_id} epoch {parsed.epoch}: a sample of another log "
+                f"has the same names ({named}); shown under the condition {parsed.condition!r} until the "
+                "logs' headers tell them apart"
+            )
+            row = _named_row(db, run, parsed.scenario, parsed.condition, parsed.epoch, parsed.sample_id)
+            if row is not None and row.id != previous and _holder(db, run, row.id, live_sample):
+                raise ValueError("another live sample holds the row of its names")
+    if row is None and previous is not None and live_sample is not None:
+        kept = db.get(Sample, previous)
+        if (
+            kept is not None
+            and kept.run_id == run.id
+            and kept.live_state is not None
+            and _holder(db, run, kept.id, live_sample) is None
+        ):
+            kept.scenario, kept.condition = parsed.scenario, parsed.condition  # renamed: its threads stay
+            row = kept
+    reused = [row.id] if row is not None else []
+    _clear_children(db, reused)
+    row = _sample_row(db, run, row, parsed)
+    row.live_state = live_state
+    db.flush()
+    counts = _write_children(db, [(row, parsed)], scenario_seats([], [parsed], run.manifest), warnings)
+    refresh_highlight_authors(db, reused)
+    return row, LoadResult(1, *counts, warnings)
+
+
+def _named_row(
+    db: Session, run: Run, scenario: str, condition: str, epoch: int, sample_id: str
+) -> Sample | None:
+    return db.scalar(
+        select(Sample).where(
+            Sample.run_id == run.id,
+            Sample.scenario == scenario,
+            Sample.condition == condition,
+            Sample.epoch == epoch,
+            Sample.sample_id == str(sample_id),
+        )
+    )
+
+
+def _holder(db: Session, run: Run, row_id: int, live_sample: int) -> LiveSample | None:
+    """The other live sample of the run that holds the row `row_id`, if any."""
+    return db.scalar(
+        select(LiveSample)
+        .where(LiveSample.run_id == run.id, LiveSample.sample_fk == row_id, LiveSample.id != live_sample)
+        .limit(1)
+    )
+
+
+def _clear_children(db: Session, sample_ids: list[int]) -> None:
+    """Delete the branches, messages, interventions and auditor turns of samples about to be written again."""
+    if not sample_ids:
+        return
+    for model, column in (
+        (Message, Message.sample_fk),
+        (Intervention, Intervention.sample_fk),
+        (AuditorTurn, AuditorTurn.sample_fk),
+        (Branch, Branch.sample_id),
+    ):
+        db.execute(delete(model).where(column.in_(sample_ids)))
+
+
+def _sample_row(db: Session, run: Run, row: Sample | None, parsed: ParsedSample) -> Sample:
+    """`row` (the sample's row kept from before, or a new one) with the parsed sample's fields set."""
+    if row is None:
+        scenario, condition, epoch, sample_id = _key(parsed)
+        row = Sample(run_id=run.id, scenario=scenario, condition=condition, epoch=epoch, sample_id=sample_id)
+        db.add(row)
+    for name, value in _sample_fields(parsed).items():
+        setattr(row, name, value)
+    return row
+
+
+def _write_children(
+    db: Session, rows: list[tuple[Sample, ParsedSample]], seats: dict[str, str], warnings: list[str]
+) -> tuple[int, int, int]:
+    """Insert the branches, messages, interventions and auditor turns of flushed sample rows, and set their
+    seats; returns the messages, interventions and turns written."""
     branches, messages, interventions, turns = [], [], [], []
     for row, parsed_sample in rows:
         seat = resolve_seat(parsed_sample, seats)
@@ -375,18 +513,7 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
     _bulk_insert(db, Message, messages)
     _bulk_insert(db, Intervention, interventions)
     _bulk_insert(db, AuditorTurn, turns)
-    refresh_highlight_authors(db, reused)
-
-    warnings.extend(link_study(db, run, parsed.study))
-    if len(parsed.findings) > MAX_SUMMARY_FINDINGS:
-        warnings.append(f"{len(parsed.findings)} findings; the first {MAX_SUMMARY_FINDINGS} are kept")
-    run.summary = summarize(samples, warnings, parsed.findings, parsed.layout)
-    if parsed.study is not None:
-        run.summary["study"] = clean_json(parsed.study)
-    run.factors = clean_json(factors)
-    db.flush()
-    refresh_run_health(db, run, warnings)
-    return LoadResult(len(rows), len(messages), len(interventions), len(turns), warnings)
+    return len(messages), len(interventions), len(turns)
 
 
 def refresh_highlight_authors(db: Session, sample_ids: list[int]) -> None:

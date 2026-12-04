@@ -553,14 +553,45 @@ Every variable is documented in [`deploy/.env.example`](../deploy/.env.example).
   `COSMOS_RETENTION_DAYS` or `COSMOS_SESSION_DAYS` below 1, a disk percentage outside 0 to 100,
   `COSMOS_DISK_REFUSE_PCT` below `COSMOS_DISK_WARN_PCT`, or `COSMOS_STORAGE=s3` without `COSMOS_S3_BUCKET`.
 - `COSMOS_MAX_REQUEST_MB` (default 2) caps the request body of most routes; a larger one gets 413 before it is
-  read. Announcing an upload may send up to 32 MB, an annotation import 16 MB, a bug report 8 MB and a GitHub
-  webhook 25 MB, and a file's own bytes are bounded by `COSMOS_MAX_LOG_MB`. A proxy in front should allow at
+  read. Announcing an upload may send up to 32 MB, an annotation import 16 MB, a bug report 8 MB, a GitHub
+  webhook 25 MB, a live run's samples 16 MB and its batch of events 4 MB, and a file's own bytes are bounded
+  by `COSMOS_MAX_LOG_MB`. A proxy in front should allow at
   least as much (the bundled Caddyfile caps everything but file uploads at 64 MB).
 - An upload that receives nothing for `COSMOS_STALE_UPLOAD_HOURS` (default 24) is treated as abandoned: the
   worker soft-deletes it (it checks hourly, so no cron is needed for that). Before then the runs list marks it
   "stalled" once nothing has arrived for an hour; its uploader can resume it by running the same
   `cosmos upload` again. Like other deleted runs, it and its unused blobs are purged only when `cosmos compact`
   runs, once it has been deleted for 30 days (see [Upgrades and maintenance](#upgrades-and-maintenance)).
+
+## Live runs
+
+A run can appear in cosmos while it runs (docs/specs/21-live-runs.md): the Inspect plugin opens a live run
+with the uploader's token, streams its samples and events with the run's own key (`cosk_…`, valid for that
+run only, until 24 hours after it ends), and the upload of the files at the end takes the run over. Only
+members see a live run until it is ready: share links open once it is, and agents, MCP clients and OAuth apps
+see it only when a project admin turns on `live.visible_to_agents` in the project's settings. Every event is
+secret-scanned as it arrives, and stored events count toward the project's quota until the run's final parse
+deletes them. The proxy in front of cosmos must pass request bodies up to 16 MB on `/api/live-runs/` (the
+bundled Caddyfile does).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_LIVE_RUNS` | `false` | serve the live-run endpoints; off (the default) they are refused (409) for the whole server, and the Inspect plugin and `cosmos live open` say so and the eval goes on without streaming |
+| `COSMOS_LIVE_MAX_SAMPLE_MB` | `64` | stored event bytes (gzip) per sample before its stream is dropped |
+| `COSMOS_LIVE_MAX_RUN_MB` | `1024` | the same per run: further batches are refused |
+| `COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB` | `256` | event bytes as received (unzipped) per sample before its stream is dropped: what the worker's provisional parse of the sample reads, and the most one parse job reads in all |
+| `COSMOS_LIVE_MAX_RUN_UNZIPPED_MB` | `4096` | the same per run: further batches are refused |
+| `COSMOS_LIVE_STALL_MINUTES` | `30` | a running run with nothing new for this long shows as stalled |
+| `COSMOS_LIVE_KEEP_DAYS` | `7` | a stalled run no upload took over is closed as partial after this many days: ready, its rows kept, its events deleted (a pinned run keeps them until unpinned) |
+| `COSMOS_LIVE_PARSE_SECONDS` | `3` | least time between two provisional parses of one live sample |
+| `COSMOS_LIVE_RATE_PER_MINUTE` | `120` | requests per run key per minute, per server process; not counted toward the user's limit |
+
+The worker's hourly pass marks stalled runs and closes the partial ones, so no cron is needed for that.
+
+`COSMOS_PASSKEYS` (default `false`) serves the passkey endpoints of
+[spec 26](specs/26-signed-requests.md) (`/api/passkeys*` and `/api/users/{login}/passkeys`); off, they answer
+404. Leave it off until the web app can enrol a key: until then nothing on the server uses them, and
+`cosmos keys trust` reports the 404.
 
 ## Agents (MCP)
 

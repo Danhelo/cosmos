@@ -5,7 +5,7 @@ A link's token is `css_<prefix8>_<secret32>`. Only its sha256 is stored; the pre
 the link in lists. A visitor through a link is a `cosmos.projects.Caller` with a `ShareScope`: a viewer of
 the link's project who reaches its target and nothing else (`share_caller`). A link opens while it is
 neither revoked nor expired, its project is live with sharing turned on, its run (and sample) still exist,
-and its creator could still create it (an enabled account with `uploader` in the project); otherwise it is
+its run is not a live run that is still to be ready (spec 20, rule R15), and its creator could still create it (an enabled account with `uploader` in the project); otherwise it is
 "no longer available", the same for every reason.
 
 Tokens are never logged: `cosmos.logs.RedactSecrets` blanks their secret part (`redact`) in uvicorn's access
@@ -35,7 +35,15 @@ from sqlalchemy.orm import Session, joinedload
 
 from cosmos.config import Settings
 from cosmos.models import Branch, Project, Run, Sample, ShareLink
-from cosmos.projects import Caller, ShareScope, has_role, project_roles, project_settings, share_caller
+from cosmos.projects import (
+    Caller,
+    ShareScope,
+    has_role,
+    live_until_ready,
+    project_roles,
+    project_settings,
+    share_caller,
+)
 
 TOKEN_ALPHABET = string.ascii_lowercase + string.digits
 TOKEN_PATTERN = re.compile(r"css_([a-z0-9]{8})_[a-z0-9]{32}")
@@ -176,6 +184,8 @@ def open_row(db: Session, settings: Settings, link: ShareLink) -> OpenedLink | N
     if not creator_shares(db, settings, link):
         return None
     if run.deleted_at is not None or run.project_id != project.id:
+        return None
+    if live_until_ready(run):  # a live run's links open once it is ready (spec 20, rule R15)
         return None
     target = parse_target(link.target_type, link.target_id)
     if target is None or (target.type == "run" and link.target_id != run.slug):

@@ -170,31 +170,41 @@ def take(
     db: Session, settings: Settings, agent: Agent, *, after: int | None = None, limit: int = 50
 ) -> list[dict[str, Any]]:
     """The agent's open mentions, oldest first (after the mention id `after`); pending ones are marked
-    delivered (commits). Overdue ones expire first; those whose comment or run is gone are dropped."""
+    delivered (commits). Overdue ones expire first; those whose comment or run is gone are dropped; those on
+    a live run agents do not see yet wait (`mentions.held_run`)."""
     mentions.expire_overdue(db, settings, agent.id)
-    query = (
-        select(Mention)
-        .where(Mention.agent_id == agent.id, Mention.status.in_(OPEN_STATUSES))
-        .options(joinedload(Mention.comment), joinedload(Mention.agent))
-        .order_by(Mention.id)
-        .limit(limit)
-        .with_for_update(of=Mention, skip_locked=True)
-    )
-    if after is not None:
-        query = query.where(Mention.id > after)
-    items = []
+    items: list[dict[str, Any]] = []
     now = utcnow()
-    for mention in db.scalars(query):
-        if (why := gone(db, mention)) is not None:
-            steps.close(db, mention, "expired", f"not answered: {why}")
-            continue
-        items.append(item_json(db, settings, mention))
-        mention.attempts += 1
-        if mention.status == "pending":
-            mention.status, mention.delivered_at = "delivered", now
-            items[-1]["status"] = "delivered"
-            db.flush()
-            steps.emit_status(db, mention)
+    cursor = after
+    while len(items) < limit:
+        # a page at a time: the mentions that wait or are gone must not use up the limit
+        query = (
+            select(Mention)
+            .where(Mention.agent_id == agent.id, Mention.status.in_(OPEN_STATUSES))
+            .options(joinedload(Mention.comment), joinedload(Mention.agent))
+            .order_by(Mention.id)
+            .limit(limit - len(items))
+            .with_for_update(of=Mention, skip_locked=True)
+        )
+        if cursor is not None:
+            query = query.where(Mention.id > cursor)
+        page = db.scalars(query).all()
+        if not page:
+            break
+        cursor = page[-1].id
+        for mention in page:
+            if (why := gone(db, mention)) is not None:
+                steps.close(db, mention, "expired", f"not answered: {why}")
+                continue
+            if mentions.held_run(db, mention.comment) is not None:
+                continue  # on a live run agents do not see yet: handed out once it is ready (R15)
+            items.append(item_json(db, settings, mention))
+            mention.attempts += 1
+            if mention.status == "pending":
+                mention.status, mention.delivered_at = "delivered", now
+                items[-1]["status"] = "delivered"
+                db.flush()
+                steps.emit_status(db, mention)
     db.commit()
     return items
 

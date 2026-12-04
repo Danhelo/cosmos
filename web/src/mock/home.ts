@@ -160,7 +160,9 @@ const SINCE: Record<string, string | null> = { "evals-lab": ago(1.5), "red-team"
 /** `/home`: `runs` are the project's runs with their health, as `/api/runs` lists them. */
 export function homeOf(project: string, runs: RunSummary[], meta: ProjectHome["project"]): ProjectHome {
   const since = SINCE[project] ?? null;
-  const newest = [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  // runs that are live until ready head the list (spec 21 §1), then the newest
+  const liveFirst = (r: RunSummary) => (r.status === "running" || (r.live && r.status !== "ready") ? 0 : 1);
+  const newest = [...runs].sort((a, b) => liveFirst(a) - liveFirst(b) || b.created_at.localeCompare(a.created_at));
   const study = projectStudies(project)[0];
   return {
     since,

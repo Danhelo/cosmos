@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, Text, and_, cast, exists, func, or_, select
+from sqlalchemy import ColumnElement, Text, and_, cast, exists, func, or_, select, true
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos.agents.service import author_json
@@ -59,11 +59,14 @@ def normalise_all(tags: Iterable[str]) -> list[str]:
     return list(seen)
 
 
-def resolve(db: Session, caller: Caller, target_type: str, target_id: str) -> tuple[str, Run]:
-    """The normalised id of a target the caller can see, and its run (404 otherwise; 400 for a bad id)."""
+def resolve(
+    db: Session, caller: Caller, target_type: str, target_id: str, *, anchoring: bool = False
+) -> tuple[str, Run]:
+    """The normalised id of a target the caller can see, and its run (404 otherwise; 400 for a bad id).
+    `anchoring` (a new tag): a message of a live sample is refused with a 409 (spec 21 §5.4)."""
     if target_type not in TARGET_TYPES:
         raise HTTPException(400, f"a tag goes on a {', '.join(TARGET_TYPES[:-1])} or {TARGET_TYPES[-1]}")
-    target = resolve_target(db, target_type, target_id.strip(), caller)
+    target = resolve_target(db, target_type, target_id.strip(), caller, anchoring=anchoring)
     assert target.run is not None  # the tag targets are all on a run
     return target.id, target.run
 
@@ -89,7 +92,7 @@ def add_tags(
     if caller.user is None:
         raise HTTPException(403, "sign in to tag")
     names = normalise_all(tags)
-    normalised, run = resolve(db, caller, target_type, target_id)
+    normalised, run = resolve(db, caller, target_type, target_id, anchoring=True)
     author_id = None if agent is not None else caller.user.id
     agent_id = agent.id if agent is not None else None
     out: list[Tag] = []
@@ -269,12 +272,13 @@ def names_on(db: Session, target_type: str, target_ids: Iterable[str]) -> dict[s
     return dict(out)
 
 
-def counts(db: Session, project_id: int) -> dict[str, int]:
-    """{tag: uses} in the project's live runs (each tag on each target by each author counts once)."""
+def counts(db: Session, project_id: int, shown: ColumnElement[bool] | None = None) -> dict[str, int]:
+    """{tag: uses} in the project's runs not deleted (each tag on each target by each author counts once);
+    with `shown` (`Caller.shown_runs`), in those runs only."""
     rows = db.execute(
         select(Tag.tag, func.count())
         .join(Run, Run.id == Tag.run_id)
-        .where(Tag.project_id == project_id, Run.deleted_at.is_(None))
+        .where(Tag.project_id == project_id, Run.deleted_at.is_(None), true() if shown is None else shown)
         .group_by(Tag.tag)
     )
     return dict(rows.all())

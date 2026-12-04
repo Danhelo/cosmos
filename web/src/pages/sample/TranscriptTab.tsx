@@ -430,7 +430,13 @@ function focusSharedThread(key: string, ask = ++sharedFocus, tries = 80): void {
   }, 60);
 }
 
-export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?: BlindFrame }) {
+/**
+ * `revision`: asked for again when it changes (a live sample's "Show them", or its final transcript replacing the
+ * provisional one), keeping what is drawn, and so the reader's place, until the new messages are in. `anchors`
+ * false: a provisional sample (spec 21 §5.4), whose messages take no thread, tag or highlight until its run's files
+ * are uploaded, so none is offered.
+ */
+export function TranscriptTab({ sample, blind, revision = 0, anchors = true }: { sample: SampleDetail; blind?: BlindFrame; revision?: number; anchors?: boolean }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -442,7 +448,9 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   // tab); the rail on a share link, where there is no panel; nothing in a blind frame.
   const mode: "blind" | "share" | "panel" = blind ? "blind" : share ? "share" : "panel";
   const panel = mode === "panel";
+  // highlights, message tags and message or range threads anchor on messages: a provisional sample takes none
   const writes = panel;
+  const anchorWrites = writes && anchors;
   // a share link's threads (read only), in the rail
   const showComments = mode === "share" && Boolean(share?.info.include_comments);
   const branchKey = params.get("branch") ?? share?.info.branch ?? defaultBranch(sample.branches) ?? "branch-0";
@@ -470,18 +478,20 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   // Replayed ops are always fetched and filtered here, so the strip can say how many are hidden.
   const viewKey = `${sample.id}|${branchKey}|${kind}|${agent ?? ""}`;
   const [firstPage, setFirstPage] = useState<{ key: string; page: Page<Message> } | null>(null);
-  // a view left (another branch, kind or agent, another page) stops its downloads, and shows none of its data
+  // a view left (another branch, kind or agent, another page) stops its downloads, and shows none of its data; a
+  // new `revision` of the same view keeps what is drawn until the new messages are in
   const state = useAsync(
     async (signal) => {
       const [messages, events] = await Promise.all([
         allMessages(sample.id, branchKey, kind, (page) => setFirstPage({ key: viewKey, page }), agent, reader, signal),
         reader.events(sample.id, branchKey, true, signal),
       ]);
-      return { messages, events };
+      return { messages, events, key: viewKey };
     },
-    [viewKey, reader],
+    [viewKey, reader, revision],
+    { keepPrevious: true },
   );
-  const loaded = state.data;
+  const loaded = state.data?.key === viewKey ? state.data : undefined;
   // A long transcript draws its first page while the rest loads.
   const messages = loaded?.messages ?? (firstPage?.key === viewKey ? firstPage.page : undefined);
   const events = loaded?.events ?? NO_EVENTS;
@@ -753,15 +763,15 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   // Highlight first, before Copy link; then Comment (no thread yet on the sample page: the marker is the comment
   // control once there is one) and Tag
   const leadFor = useCallback(
-    (message: Message) => (writes ? <MessageHighlightButton seq={message.seq} count={marks.get(message.seq)?.length ?? 0} onHighlight={highlightMessage} /> : null),
-    [writes, marks, highlightMessage],
+    (message: Message) => (anchorWrites ? <MessageHighlightButton seq={message.seq} count={marks.get(message.seq)?.length ?? 0} onHighlight={highlightMessage} /> : null),
+    [anchorWrites, marks, highlightMessage],
   );
   const actionsFor = useCallback(
     (message: Message) => {
       const target = messageTarget(sample.id, branchKey, message.seq);
-      const tag = writes && sample.project ? <AddTag project={sample.project} targetType="message" targetId={target} label={`message #${message.seq}`} /> : null;
+      const tag = anchorWrites && sample.project ? <AddTag project={sample.project} targetType="message" targetId={target} label={`message #${message.seq}`} /> : null;
       if (panel) {
-        const comment = sampleThreads.byKey.has(messageKey(message.seq)) ? null : (
+        const comment = !anchors || sampleThreads.byKey.has(messageKey(message.seq)) ? null : (
           <button type="button" className="btn btn-ghost btn-small msg-comment" onClick={() => openMessageThread(message.seq)} aria-label={`Comment on message #${message.seq}`} title="Comment">
             <Icon name="comment" size={14} />
           </button>
@@ -775,7 +785,7 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
       }
       return tag;
     },
-    [panel, sampleThreads.byKey, messageKey, openMessageThread, writes, sample.id, sample.project, branchKey],
+    [panel, anchors, sampleThreads.byKey, messageKey, openMessageThread, anchorWrites, sample.id, sample.project, branchKey],
   );
   const threadFor = useCallback(
     (message: Message) => {
@@ -936,8 +946,8 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
       "branch.next": () => moveBranch(1),
       "branch.prev": () => moveBranch(-1),
       comment: () => {
-        // read-only (a shared page): only a thread that has comments opens
-        if (!showComments && !panel) return;
+        // read-only (a shared page): only a thread that has comments opens; a provisional sample takes none
+        if ((!showComments && !panel) || !anchors) return;
         if (span) {
           if (panel || threads.ranges.has(`${span.from}-${span.to}`)) showThread({ type: "range", ...span });
         } else if (highlightSeq !== null && bySeq.has(highlightSeq) && (panel || threads.messages.has(highlightSeq))) {
@@ -945,7 +955,7 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
         }
       },
       // nobody can highlight on a shared page
-      ...(writes ? { highlight } : {}),
+      ...(anchorWrites ? { highlight } : {}),
     },
     !sheetOpen,
   );
@@ -1135,8 +1145,8 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
     [writes, highlights.data, highlights.error, branchKey, kind, agent, tags.data, quoteBy, narrow, jumpTo],
   );
   const panelTranscript = useMemo(
-    () => ({ messages: bySeq, kind, loaded: Boolean(loaded), transcriptSize, agent, onJump: (seq: number, to?: number) => void jumpTo(seq, to) }),
-    [bySeq, kind, loaded, transcriptSize, agent, jumpTo],
+    () => ({ messages: bySeq, kind, loaded: Boolean(loaded), transcriptSize, agent, anchors, onJump: (seq: number, to?: number) => void jumpTo(seq, to) }),
+    [bySeq, kind, loaded, transcriptSize, agent, anchors, jumpTo],
   );
 
   const toolbar = (
@@ -1174,8 +1184,8 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
       ).length}
       comments={rangeComments}
       link={() => linkTo(span)}
-      onComment={panel || (showComments && rangeComments) ? () => showThread({ type: "range", ...span }) : undefined}
-      onHighlight={writes ? () => highlightMessage(span.from, span.to) : undefined}
+      onComment={anchors && (panel || (showComments && rangeComments)) ? () => showThread({ type: "range", ...span }) : undefined}
+      onHighlight={anchorWrites ? () => highlightMessage(span.from, span.to) : undefined}
       share={
         writes && sample.project ? (
           <ShareButton
@@ -1248,7 +1258,7 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
               repeats={repeats}
               found={find.open ? found : null}
             />
-            {writes ? <SelectionHighlighter root={transcriptRef} contentOf={contentOf} onHighlight={highlightSelection} onRequest={highlightRequested} /> : null}
+            {anchorWrites ? <SelectionHighlighter root={transcriptRef} contentOf={contentOf} onHighlight={highlightSelection} onRequest={highlightRequested} /> : null}
           </>
         ) : !loaded ? (
           <Skeleton variant="transcript" rows={6} label="Loading the transcript" />

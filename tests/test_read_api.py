@@ -213,6 +213,8 @@ def test_run_list_and_summary_shape(world: World):
         "source": {"via": "cli"},
         "study": None,
         "tags": [],
+        "live": None,
+        "partial": False,
     }
     assert summary["bytes"] > 0 and summary["ready_at"]
     mock = next(r for r in body["items"] if r["slug"] == world.mock)
@@ -283,7 +285,7 @@ def test_run_detail(world: World):
     assert l1["interventions"] == {"applied": 4, "rejected": 1}
     assert set(l1) == {
         "id", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches", "interventions", "run_slug",
-        "project", "adapters", "facets", "limit_hit", "health", "score", "factors", "tags",
+        "project", "adapters", "facets", "limit_hit", "health", "score", "factors", "tags", "live_state",
     }  # fmt: skip
     assert l1["score"] is None  # the fixture's samples have no scores
     assert l1["factors"] == {} and run["factors"] == []  # not an L2 run

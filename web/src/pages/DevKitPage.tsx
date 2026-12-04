@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import type { BranchStatus as BranchStatusValue, BranchSummary, ReportCheck, ReportRef, RunStatus, TagColor } from "../api";
-import { BranchStatus, BranchStatusBadge, CountBadge, Counts, MetaBadge, OutcomeBadge, RunStatusBadge } from "../components/Badges";
+import { BranchStatus, BranchStatusBadge, CountBadge, Counts, MetaBadge, OutcomeBadge, PartialBadge, RunStatusBadge } from "../components/Badges";
 import { Command } from "../components/Command";
 import { BrandMark } from "../components/BrandMark";
 import { CopyButton, copyFailed } from "../components/CopyButton";
@@ -72,7 +72,7 @@ import { citation } from "../lib/markdown";
 const VARIANTS: ButtonVariant[] = ["primary", "secondary", "ghost", "danger", "danger-ghost"];
 const TONES: Tone[] = ["neutral", "info", "ok", "notice", "danger"];
 const TAGS: TagColor[] = ["gray", "blue", "green", "amber", "red", "violet", "teal", "pink"];
-const RUN_STATUSES: RunStatus[] = ["ready", "parsing", "queued", "uploading", "failed"];
+const RUN_STATUSES: RunStatus[] = ["running", "ready", "parsing", "queued", "uploading", "failed"];
 const BRANCH_STATUSES: (BranchStatusValue | null)[] = ["completed", "rolled_back", "replay_desync", "budget_exhausted", "error", null];
 const AUTHORS: [AuthorTone, string][] = [
   ["agent", "coder"],
@@ -278,6 +278,7 @@ function Kit() {
             <RunStatusBadge key={s} status={s} />
           ))}
           <RunStatusBadge status="uploading" stalled />
+          <PartialBadge />
           <OutcomeBadge outcome="applied" />
           <OutcomeBadge outcome="rejected" />
           <OutcomeBadge outcome="replayed" />

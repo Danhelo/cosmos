@@ -22,6 +22,10 @@ def test_route_limits():
     assert route_limit("POST", "/api/feedback", 2 * MB) == 8 * MB
     assert route_limit("PUT", "/api/uploads/abc/blobs/" + "0" * 64, 2 * MB) is None
     assert route_limit("POST", "/oauth/register", 2 * MB) is None
+    # a live run's events bound their own body (4 MB, with the error the sender reads); its samples get 16 MB
+    assert route_limit("POST", "/api/live-runs/abc/events", 2 * MB) is None
+    assert route_limit("POST", "/api/live-runs/abc/samples", 2 * MB) == 16 * MB
+    assert route_limit("POST", "/api/live-runs/abc/end", 2 * MB) == 2 * MB
     # Only the PUT of a blob is left to its handler; a larger default raises every route.
     assert route_limit("POST", "/api/uploads/abc/blobs/" + "0" * 64, 2 * MB) == 2 * MB
     assert route_limit("POST", "/api/uploads", 64 * MB) == 64 * MB

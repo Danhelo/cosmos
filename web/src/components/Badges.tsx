@@ -1,12 +1,24 @@
 import type { ReactNode } from "react";
-import type { BranchStatus as BranchStatusValue, RunStatus } from "../api";
+import type { BranchStatus as BranchStatusValue, RunLive, RunStatus } from "../api";
 import { statusTone } from "../lib/adapters";
 import { parseAuthor } from "../lib/authors";
+import { LIVE_HINT, LIVE_LABEL, liveRunState } from "../lib/liveRun";
 import { cx } from "./ui/cx";
 
 const STALLED_HINT = "Nothing has arrived for over an hour, so the upload was probably interrupted. Its uploader can resume it by running the same cosmos upload again; otherwise the server deletes it after a while.";
 
-export function RunStatusBadge({ status, stalled }: { status: RunStatus; stalled?: boolean }) {
+/** A run's status. A `running` run (spec 21) takes its live state from `live`: running (aurora, the page's one
+ * live mark, still), stalled, or waiting for its files. */
+export function RunStatusBadge({ status, stalled, live }: { status: RunStatus; stalled?: boolean; live?: RunLive | null }) {
+  if (status === "running") {
+    const state = liveRunState({ status, live });
+    const word = state === "stalled" || state === "ended" ? state : "running";
+    return (
+      <span className={cx("badge", word === "stalled" ? "run-stalled" : word === "ended" ? "run-uploading" : "run-running")} title={LIVE_HINT[word]}>
+        {LIVE_LABEL[word]}
+      </span>
+    );
+  }
   if (stalled && status === "uploading") {
     return (
       <span className="badge run-stalled" title={STALLED_HINT}>
@@ -15,6 +27,15 @@ export function RunStatusBadge({ status, stalled }: { status: RunStatus; stalled
     );
   }
   return <span className={`badge run-${status}`}>{status}</span>;
+}
+
+/** A run closed as partial (spec 21 §5.3): it keeps what arrived while it was live. */
+export function PartialBadge() {
+  return (
+    <span className="badge run-partial" title="This live run stalled and was closed without its files: it keeps what arrived while it ran.">
+      partial
+    </span>
+  );
 }
 
 export const BRANCH_STATUS_LABEL: Record<BranchStatusValue, string> = {

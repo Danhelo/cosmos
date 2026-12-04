@@ -7,6 +7,10 @@ quota must hold the new blobs.
 GitHub Actions upload with an OIDC token instead (`cosmos.github_app.oidc`): the run goes to the project
 that links the workflow's repository, its commit is checked against the workflow run, and `runs.source`
 records that run. Other uploads have `source = {"via": "cli"}`.
+
+An upload whose `manifest.live_run` names a live run continues that run instead of making a new one: a
+`running` run of the same project that the same caller opened (`cosmos.live_runs.adopt`; anything else is
+refused). It moves on to `uploading`, and from there as any upload.
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ from cosmos.db import DbSession
 from cosmos.github_app.checks import queue_check
 from cosmos.github_app.oidc import CiCaller, UploadCaller, check_ci_run, ci_upload, issue_upload_token
 from cosmos.images import LABELS, ImageError, validate
+from cosmos.live_runs import adopt, mark_adopted
 from cosmos.logfiles import read_whole
 from cosmos.models import Blob, Commit, Project, Run, RunFile
 from cosmos.projects import Caller, effective_quota, has_role, usage_bytes
@@ -144,8 +149,16 @@ def check_disk(settings: Settings) -> None:
         raise HTTPException(507, f"server disk is {usage.pct:.0f}% full; uploads are paused")
 
 
-def check_quota(db: Session, settings: Settings, project: Project, sizes: dict[str, int]) -> None:
-    """507 when the project's stored bytes plus the blobs in `sizes` it does not hold yet pass its quota."""
+def check_quota(
+    db: Session,
+    settings: Settings,
+    project: Project,
+    sizes: dict[str, int],
+    adopting: ColumnElement[bool] | None = None,
+) -> None:
+    """507 when the project's stored bytes plus the blobs in `sizes` it does not hold yet pass its quota.
+    `adopting` (a condition on `Run`) picks the live run the upload continues: its stored events are left out,
+    as the upload's files replace them and its final parse deletes them (spec 21 §6)."""
     limit = effective_quota(settings, project)
     if limit is None:
         return
@@ -156,7 +169,7 @@ def check_quota(db: Session, settings: Settings, project: Project, sizes: dict[s
             .where(Run.project_id == project.id, Run.deleted_at.is_(None), RunFile.sha256.in_(sizes))
         )
     )
-    total = usage_bytes(db, [project.id]).get(project.id, 0)
+    total = usage_bytes(db, [project.id], without_events_of=adopting).get(project.id, 0)
     total += sum(size for sha, size in sizes.items() if sha not in held)
     if total > limit:
         raise HTTPException(507, f"project {project.slug} is over its storage quota")
@@ -304,6 +317,13 @@ def _str_or_none(value: Any) -> str | None:
     return str(value).strip() or None
 
 
+def run_name(manifest: dict[str, Any], commit: Commit | None, slug: str) -> str:
+    """A new run's name: the manifest's, else `<branch> @ <short sha>`, else `run <slug>`."""
+    return _str_or_none(manifest.get("name")) or (
+        f"{commit.branch or 'detached'} @ {commit.short_sha}" if commit else f"run {slug}"
+    )
+
+
 def upsert_commit(
     db: Session, manifest: dict[str, Any], project_id: int, *, verified: bool = False
 ) -> Commit | None:
@@ -443,6 +463,7 @@ def create_upload(
     manifest, source = body.manifest, {"via": "cli"}
     if isinstance(caller, CiCaller):
         manifest, source = ci_upload(db, settings, caller, manifest)
+    live_slug = _str_or_none(manifest.get("live_run"))
     check_disk(settings)
     if label := scan_text(json.dumps(manifest, default=str)):
         raise HTTPException(422, f"manifest: contains a secret matching pattern {label}; refusing upload")
@@ -467,7 +488,7 @@ def create_upload(
             raise HTTPException(400, f"{path}: same sha256 announced with different sizes")
         content_types.setdefault(entry.sha256, filetypes.CONTENT_TYPES.get(filetypes.suffix(path)))
 
-    check_quota(db, settings, project, sizes)
+    check_quota(db, settings, project, sizes, adopting=Run.slug == live_slug if live_slug else None)
     commit = upsert_commit(db, manifest, project.id, verified=isinstance(caller, CiCaller))
     for sha, size in sizes.items():
         db.execute(
@@ -495,25 +516,32 @@ def create_upload(
         response.status_code = 200
         return _created(settings, caller, run, missing, resumed=True)
 
-    slug = new_slug()
-    while db.scalar(select(Run.id).where(Run.slug == slug)) is not None:
+    if live_slug is not None:
+        # the upload continues the live run the manifest names (docs/specs/21-live-runs.md §5.2)
+        run = adopt(db, caller, project, live_slug)
+        run.commit_id = commit.id if commit else run.commit_id
+        run.name = _str_or_none(manifest.get("name")) or run.name
+        run.manifest = manifest
+        run.source = source
+        run.bytes = sum(sizes.values())
+        run.created_at = utcnow()  # upload activity, as a resume is; `live.opened_at` keeps the opening
+        mark_adopted(db, run)
+    else:
         slug = new_slug()
-    short = commit.short_sha if commit else None
-    name = _str_or_none(manifest.get("name")) or (
-        f"{commit.branch or 'detached'} @ {short}" if commit else f"run {slug}"
-    )
-    run = Run(
-        slug=slug,
-        project_id=project.id,
-        commit_id=commit.id if commit else None,
-        uploader_id=caller.user.id,
-        name=name,
-        status="uploading",
-        manifest=manifest,
-        source=source,
-        bytes=sum(sizes.values()),
-    )
-    db.add(run)
+        while db.scalar(select(Run.id).where(Run.slug == slug)) is not None:
+            slug = new_slug()
+        run = Run(
+            slug=slug,
+            project_id=project.id,
+            commit_id=commit.id if commit else None,
+            uploader_id=caller.user.id,
+            name=run_name(manifest, commit, slug),
+            status="uploading",
+            manifest=manifest,
+            source=source,
+            bytes=sum(sizes.values()),
+        )
+        db.add(run)
     db.flush()
     for path, entry in files.items():
         db.add(RunFile(run_id=run.id, path=path, sha256=entry.sha256, kind=file_kind(path)))
@@ -603,7 +631,8 @@ async def put_blob(
     if blob.storage_key is not None:
         return Response(status_code=204)  # stored already; `finish` scans it if it never was
     await run_in_threadpool(check_disk, settings)
-    await run_in_threadpool(check_quota, db, settings, run.project, {})
+    # an adopted live run's events are left out: these files replace them (a run that never streamed has none)
+    await run_in_threadpool(check_quota, db, settings, run.project, {}, Run.id == run.id)
 
     fd, tmp_name = tempfile.mkstemp(dir=store.staging_dir(), prefix="upload-")
     tmp = Path(tmp_name)

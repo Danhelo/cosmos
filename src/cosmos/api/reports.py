@@ -47,7 +47,7 @@ def _run(db: Session, caller: Caller, slug: str) -> Run:
     run = db.scalar(select(Run).where(Run.slug == slug).options(joinedload(Run.project)))
     if run is None or run.deleted_at is not None or run.project.deleted_at is not None:
         raise HTTPException(404, "run not found")
-    if not caller.can(run.project_id):
+    if not caller.can(run.project_id) or caller.hides(run):  # a live run an app does not see (R15)
         raise HTTPException(404, "run not found")
     share = caller.share
     if share is None or run.id == share.run_id and share.sample_id is None:

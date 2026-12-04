@@ -22,6 +22,7 @@ from cosmos import MIN_CLI_VERSION, __version__, feedback, filetypes, notificati
 from cosmos.agents import notify as agent_notify
 from cosmos.api import frames as frames_api
 from cosmos.api.body_limit import MB, BodyLimit
+from cosmos.api.passkeys import ENROL_PER_HOUR
 from cosmos.api.previews import anonymous_head_tags, head_tags, render_index
 from cosmos.api.shared import limit_rate
 from cosmos.auth import CurrentUser
@@ -41,6 +42,8 @@ ROUTERS = (
     "auth",
     "tokens",
     "uploads",
+    "live_runs",
+    "passkeys",
     "admin",
     "projects",
     "home",
@@ -321,6 +324,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.fetch_user_limiter = RateLimiter(FETCHES_PER_USER, 3600)
     app.state.fetch_host_limiter = RateLimiter(FETCHES_PER_HOST, 3600)
     app.state.share_limiter = ShareRateLimiter(settings.share_rate_per_minute)
+    app.state.live_limiter = RateLimiter(settings.live_rate_per_minute, 60)
+    app.state.passkey_limiter = RateLimiter(ENROL_PER_HOUR, 3600)
     app.state.share_frame_limiter = ShareRateLimiter(
         max(settings.share_rate_per_minute, frames_api.SHARE_FRAMES_PER_MINUTE)
     )

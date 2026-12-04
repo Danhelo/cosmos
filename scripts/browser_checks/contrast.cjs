@@ -130,11 +130,17 @@ const PAGES = [
   "page-editor",
   // the message peek in a thread's agent answer (the mock's thread only)
   "thread-message",
+  // spec 21's live runs: running, stalled and closed as partial, and a provisional sample (the mock's only)
+  "run-live",
+  "run-live-stalled",
+  "run-live-partial",
+  "sample-provisional",
 ];
 const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer", "highlights-proposals", "highlights-not-right", "judge-audit", "judge-audit-item", "study-blind", "study-seen", "study-review-quote", "study-review-frame", "study-review-results", "study-review-many"]);
 for (const label of ["writeup", "report-image", "report-frame", "page", "page-editor"]) MOCK_ONLY.add(label);
 MOCK_ONLY.add("run-no-baseline");
 MOCK_ONLY.add("thread-message");
+for (const label of ["run-live", "run-live-stalled", "run-live-partial", "sample-provisional"]) MOCK_ONLY.add(label);
 
 // Opens (PANEL_OPEN) or closes (PANEL_SHUT) the side panel with the page header's toggle, whichever way it starts.
 const panelTo = (open) => `(() => { const b = document.querySelector('main .panel-toggle'); if (b && b.getAttribute('aria-expanded') === '${!open}') b.click(); })()`;
@@ -337,6 +343,12 @@ const MOCK_PAGES = [
   ["page", "/pages/32", "article.writeup"],
   ["page-editor", "/pages/new?run=k7q2m4xa", ".page-editor"],
   ["thread-message", MESSAGE_THREAD, MESSAGE_CHIP],
+  // spec 21 (?mock_live=hold keeps the scripted run where every visit starts: 7 of 18 done, 2 running)
+  // the stars, not the counts in the band: the grid comes after the project's settings, as on a ready run
+  ["run-live", "/runs/l7v3k9qz?mock_live=hold", ".sample-star"],
+  ["run-live-stalled", "/runs/l2s9t4hw", ".sample-star"],
+  ["run-live-partial", "/runs/l5p8r1dm", ".run-live-callout"],
+  ["sample-provisional", "/samples/9108?mock_live=hold", ".sample-provisional"],
 ];
 const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 

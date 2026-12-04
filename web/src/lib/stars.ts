@@ -12,10 +12,11 @@ import { carriesLabel } from "./tags";
  */
 
 /** What a star's mark shows (`data-mark`): its meaning within one colouring, each with its own shape. */
-export type StarKind = "clean" | "notice" | "dirty" | "none" | "pass" | "fail" | "value" | "rejected" | "applied" | "pending" | "running";
+export type StarKind = "clean" | "notice" | "dirty" | "none" | "pass" | "fail" | "value" | "rejected" | "applied" | "pending" | "running" | "quiet";
 
-/** A sample's state while a run is live (reserved: today's API carries none, so every sample is done). */
-export type StarStatus = "pending" | "running" | "done";
+/** A sample's state while a run is live: not started, running, not heard from (announced running in a run that
+ * stalled or ended: `liveStarStatus`), or done. */
+export type StarStatus = "pending" | "running" | "quiet" | "done";
 
 /** Colour by score with a per-agent measure: each sample's value of `measure` for `target` (by sample id). */
 export interface ScoredBy {
@@ -47,10 +48,11 @@ const COLOUR: Record<StarKind, string> = {
   applied: "--op-applied",
   pending: "--star-none",
   running: "--aurora",
+  quiet: "--star-none",
 };
 
 /** The reserved states of a live run: drawn at the smallest step whatever the branches. */
-export const RESERVED: readonly StarKind[] = ["pending", "running"];
+export const RESERVED: readonly StarKind[] = ["pending", "running", "quiet"];
 
 /**
  * A sample's mark under a colouring (the 2.1 table). `pending` and `running` come first; coloured by score or
@@ -59,10 +61,10 @@ export const RESERVED: readonly StarKind[] = ["pending", "running"];
  */
 export function starMark(sample: SampleSummary, colour: GridColour | null, scored?: ScoredBy | null, status?: StarStatus): StarMarkInfo {
   const info = (mark: StarKind, value?: string): StarMarkInfo => {
-    const byHealth = colour === "health" && mark !== "pending" && mark !== "running";
+    const byHealth = colour === "health" && !RESERVED.includes(mark);
     return { mark, colourToken: COLOUR[mark], ...(value === undefined ? {} : { value }), error: byHealth && !!sample.error, limit: byHealth && !!sample.limit_hit };
   };
-  if (status === "pending" || status === "running") return info(status);
+  if (status === "pending" || status === "running" || status === "quiet") return info(status);
   if (colour === "score") {
     const score = scored ? valueMark(scored.values.get(sample.id)?.[scored.target]) : scoreMark(sample.score);
     if (!score) return info("value", "–");
@@ -99,6 +101,7 @@ export function starName(sample: SampleSummary, opts: StarNameOptions = {}): str
   if (opts.pick) return `Compare ${head}`;
   if (opts.status === "pending") return `${head}: not started`;
   if (opts.status === "running") return `${head}: running`;
+  if (opts.status === "quiet") return `${head}: not heard from`;
   const parts: string[] = [];
   const health = sample.health;
   if (health) {
@@ -125,11 +128,13 @@ export function starName(sample: SampleSummary, opts: StarNameOptions = {}): str
   return name;
 }
 
-/** What one star of a strip stands for: a health level, or a live run's reserved states. */
-export type StripLevel = HealthLevel | "running" | "pending";
+/** What one star of a strip stands for: a health level, or a live run's states (`none`: finished, its health
+ * not computed until the final parse; `quiet`: not heard from, a stalled run's or a dropped stream's). */
+export type StripLevel = HealthLevel | "none" | "quiet" | "running" | "pending";
 
-/** The strip's order: clean, notice, dirty (the Main board), then running and not started. */
-export const STRIP_ORDER: readonly StripLevel[] = [...LEVELS, "running", "pending"];
+/** The strip's order: clean, notice, dirty (the Main board), then finished without health, not heard from,
+ * running and not started. */
+export const STRIP_ORDER: readonly StripLevel[] = [...LEVELS, "none", "quiet", "running", "pending"];
 
 export type StripCounts = Partial<Record<StripLevel, number>>;
 
@@ -161,15 +166,18 @@ export function stripStars(counts: StripCounts, max = 24): { levels: StripLevel[
   return { levels: spread(shares), total, scaled: true };
 }
 
-/** The strip's accessible name: `18 samples: 11 unflagged, 6 warnings, 1 problem`, then any running or not started. */
+/** The strip's accessible name: `18 samples: 11 unflagged, 6 warnings, 1 problem`, then any finished without
+ * health, not heard from, running or not started. */
 export function stripName(counts: StripCounts): string {
   const levels: LevelCounts = { clean: counts.clean ?? 0, notice: counts.notice ?? 0, dirty: counts.dirty ?? 0 };
+  const finished = counts.none ?? 0;
+  const quiet = counts.quiet ?? 0;
   const running = counts.running ?? 0;
   const pending = counts.pending ?? 0;
-  if (!running && !pending) return levelCountsText(levels);
+  if (!finished && !quiet && !running && !pending) return levelCountsText(levels);
   const done = LEVELS.filter((level) => levels[level]).map((level) => levelCount(level, levels[level]));
-  const total = levels.clean + levels.notice + levels.dirty + running + pending;
-  const parts = [...done, ...(running ? [`${running} running`] : []), ...(pending ? [`${pending} not started`] : [])];
+  const total = levels.clean + levels.notice + levels.dirty + finished + quiet + running + pending;
+  const parts = [...done, ...(finished ? [`${finished} done`] : []), ...(quiet ? [`${quiet} not heard from`] : []), ...(running ? [`${running} running`] : []), ...(pending ? [`${pending} not started`] : [])];
   return `${plural(total, "sample")}: ${parts.join(", ")}`;
 }
 

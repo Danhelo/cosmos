@@ -163,10 +163,14 @@ def github_app_json(db: Session, settings: Settings) -> dict | None:
     return {"slug": credentials.app_slug or None, "install_url": install_url(settings, credentials)}
 
 
-def summaries(db: Session, settings: Settings, opened: list[tuple[Project, str]]) -> list[dict]:
-    """`ProjectSummary` of each (project, caller's role)."""
+def summaries(
+    db: Session, settings: Settings, opened: list[tuple[Project, str]], caller: Caller | None = None
+) -> list[dict]:
+    """`ProjectSummary` of each (project, caller's role); `runs` and `last_run_at` count the runs `caller`
+    sees (an app: no live run it cannot see)."""
     ids = [project.id for project, _ in opened]
-    counts, usage = project_counts(db, ids), usage_bytes(db, ids)
+    shown = caller.shown_runs() if caller is not None else None
+    counts, usage = project_counts(db, ids, shown), usage_bytes(db, ids)
     return [
         {
             "slug": project.slug,
@@ -443,7 +447,7 @@ def _plain(text: str) -> str:
 @router.get("/api/projects")
 def list_projects(caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
     """Oldest first, like the projects of /api/me."""
-    return {"items": summaries(db, settings, [(o.project, o.role) for o in caller.opened.values()])}
+    return {"items": summaries(db, settings, [(o.project, o.role) for o in caller.opened.values()], caller)}
 
 
 @router.post("/api/projects", status_code=201)

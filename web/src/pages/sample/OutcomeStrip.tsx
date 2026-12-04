@@ -99,7 +99,9 @@ function useAnswer(sample: SampleDetail, source: AnswerSource | null) {
   return { branch, answer: found.data ?? null };
 }
 
-export function OutcomeStrip({ sample }: { sample: SampleDetail }) {
+/** `provisional`: a live run's provisional sample (spec 21 §1), whose scores and answer are not the record yet:
+ * neither is shown until the run's files are parsed. */
+export function OutcomeStrip({ sample, provisional = false }: { sample: SampleDetail; provisional?: boolean }) {
   const openSide = useOpenSide();
   const [unfolded, setUnfolded] = useState(false);
   const health = sample.health;
@@ -108,12 +110,12 @@ export function OutcomeStrip({ sample }: { sample: SampleDetail }) {
   const scores = scoreEntries(sample.scores);
   const audited = isAudited(sample);
   const adopted = sample.branches.length > 1 ? defaultBranch(sample.branches) : undefined;
-  const source = answerSource(sample);
+  const source = provisional ? null : answerSource(sample);
   const { branch, answer } = useAnswer(sample, source);
   // read once for every flag that links to its first op, and for the Ops counts' links
   const ops = useSampleOps(sample);
   const targets = opTargets(ops.data ?? [], adopted);
-  const items = outcomeItems(sample, { answer: source?.type === "score" || Boolean(answer), audited });
+  const items = outcomeItems(sample, { answer: source?.type === "score" || Boolean(answer), audited, provisional });
   const { shown, folded } = foldOutcome(items);
   const fold = (item: OutcomeItem) => !unfolded && !shown.includes(item);
 

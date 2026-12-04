@@ -51,6 +51,7 @@ import { AGENT_RUN, INSPECT_RUN, inspectRunDetail, inspectRuns, inspectSampleByI
 import { l2BoardRun, l2Summary } from "./l2";
 import { reviewBlind, studyRunDetail, studyRuns, studySampleById } from "./studies";
 import { l2SampleById } from "./judgeAudits";
+import { liveRunDetail, liveRuns, liveSampleById } from "./live";
 
 const HOUR = 3600_000;
 const NOW = Date.now();
@@ -104,6 +105,8 @@ function runSummary(partial: Partial<RunSummary> & Pick<RunSummary, "slug">): Ru
     url: `http://localhost:8000/runs/${partial.slug}`,
     layout: "mae",
     source: { via: "cli" },
+    live: null,
+    partial: false,
     ...partial,
     adapters: partial.samples === 0 ? {} : { orbit: partial.samples ?? 18, orbit_audit: Math.round(((partial.samples ?? 18) * 2) / 3), agents: partial.samples ?? 18 },
   };
@@ -154,6 +157,13 @@ export const runs: RunSummary[] = [
   runSummary({ project: RED, slug: "h3x9w1cs", name: "relay baseline", pr: 7, sha: c(6).sha, short_sha: c(6).short_sha, branch: c(6).branch, created_at: ago(4), ready_at: ago(3.9), pinned: true, scenarios: ["mfa_rumor"], conditions: ["baseline"], samples: 2, bytes: 2_100_000, uploader: "ben-okafor" }),
 ];
 
+// Live runs (spec 21, ./live.ts): a scripted run that advances on a timer (`liveRun`: `running`, 7 of 18
+// samples done when the page loads), a stalled one and one closed as partial.
+// The list is newest first, as `GET /api/runs` orders it.
+runs.unshift(liveRuns[0]!, liveRuns[1]!);
+runs.push(liveRuns[2]!);
+export const liveRun: RunSummary = liveRuns[0]!;
+
 // ---------------------------------------------------------------- samples of the rich run
 
 const RICH_SAMPLE_ID = 101;
@@ -203,7 +213,7 @@ const files: RunFile[] = [
 ];
 
 export function runDetail(slug: string): RunDetail | undefined {
-  const generic = inspectRunDetail(slug) ?? studyRunDetail(slug);
+  const generic = inspectRunDetail(slug) ?? studyRunDetail(slug) ?? liveRunDetail(slug);
   if (generic) return generic;
   const summary = runs.find((r) => r.slug === slug);
   if (!summary) return undefined;
@@ -640,7 +650,7 @@ const cache = new Map<number, MockSample>();
 export function mockSample(id: number): MockSample | undefined {
   const hit = cache.get(id);
   if (hit) return hit;
-  const generic = studySampleById(id) ?? inspectSampleById(id);
+  const generic = studySampleById(id) ?? inspectSampleById(id) ?? liveSampleById(id);
   if (generic) {
     const sample: MockSample = {
       detail: generic.detail,
@@ -821,6 +831,7 @@ const projectSettings = (repo_role: ProjectSettings["repo_role"] = "viewer", sha
   sharing: { enabled: sharing, max_days: 30 },
   notify_webhook_url: null,
   agents: { on_run_ready: null },
+  live: { visible_to_agents: false },
   reports: { scripts: true },
 });
 

@@ -39,6 +39,9 @@ import { SampleBarSlot } from "./sample/side";
 import { useStickyTop } from "./sample/stickyTop";
 import { TimelineTab } from "./sample/TimelineTab";
 import { TranscriptTab } from "./sample/TranscriptTab";
+import { messageTotal, ProvisionalNote } from "./sample/ProvisionalNote";
+import { useLivePoll } from "../components/livePoll";
+import { anchorsOpen, becameFinal, provisionalState, samplePollDelay, STALLED_POLL_MS, type ProvisionalState } from "../lib/liveRun";
 
 // React Flow is only needed on the Branches tab.
 const BranchesTab = lazy(() => import("./sample/BranchesTab").then((m) => ({ default: m.BranchesTab })));
@@ -104,8 +107,9 @@ export function SampleTags({ sample }: { sample: Pick<SampleDetail, "adapters" |
 }
 
 /** The run a sample belongs to, and its samples in the run grid's reading order (the project's grid when it
- * sets one). Null on a shared page, unless the link shares the whole run. */
-function useRunOrder(slug: string | undefined): { run: RunDetail | null; order: SampleSummary[]; pending: boolean } {
+ * sets one). Null on a shared page, unless the link shares the whole run. `reload` asks for the run again (a live
+ * run's sample page: its samples grow and its state moves on); the project's grid is read once. */
+function useRunOrder(slug: string | undefined): { run: RunDetail | null; order: SampleSummary[]; pending: boolean; reload: () => void } {
   const reader = useReader();
   const share = useShare();
   // a link to one sample or branch reaches nothing else of the run: asking would only be refused
@@ -120,7 +124,7 @@ function useRunOrder(slug: string | undefined): { run: RunDetail | null; order: 
   }, [slug, reader, share, reachable], { keepPrevious: true });
   const found = state.data?.found;
   // pending until an answer for this slug is in (the last run stays while the next one loads)
-  return { run: found?.run ?? null, order: found?.order ?? [], pending: Boolean(slug) && reachable && state.data?.slug !== slug };
+  return { run: found?.run ?? null, order: found?.order ?? [], pending: Boolean(slug) && reachable && state.data?.slug !== slug, reload: state.reload };
 }
 
 /** A sample's link that keeps the triage queue it was opened in (`?queue=health:<level>`). */
@@ -491,7 +495,7 @@ function SampleHeader({ sample, run, order, orderPending = false }: { sample: Sa
         overflow={!share ? <OverflowMenu items={overflow} label="More sample actions" /> : undefined}
         aside={!share ? <PanelToggle /> : undefined}
       />
-      <OutcomeStrip sample={sample} />
+      <OutcomeStrip sample={sample} provisional={provisionalState(sample.live_state, run) !== null} />
       {!share && sample.project ? <SampleOwnTags sample={sample} project={sample.project} /> : null}
       {/* a shared page compares, reproduces and tags nothing */}
       {!share ? <CompareWithDialog sample={sample} open={opened === "compare"} onClose={close} /> : null}
@@ -590,8 +594,41 @@ export function SamplePage() {
   // while the next sample loads
   const [runSlug, setRunSlug] = useState<string | undefined>(undefined);
   if (data && data.run_slug !== runSlug) setRunSlug(data.run_slug);
-  const { run, order, pending: orderPending } = useRunOrder(runSlug);
+  const { run, order, pending: orderPending, reload: reloadRun } = useRunOrder(runSlug);
   const me = useMe();
+  // a provisional sample of a live run (spec 21) is asked for again until its run is final; the transcript is
+  // drawn again only when the reader asks ("Show them"), so nothing moves under them. Its run is asked for again
+  // every minute (it may stall, and its samples grow: "Sample k of N") and whenever the sample's state moves.
+  useLivePoll((hidden) => samplePollDelay(data?.live_state, run, hidden), sample.reload);
+  useLivePoll((hidden) => (samplePollDelay(data?.live_state, run, hidden) === null ? null : STALLED_POLL_MS), reloadRun);
+  const [drawn, setDrawn] = useState<{ id: string; seen: number; rev: number; replaced: boolean; was: ProvisionalState | null } | null>(null);
+  const current = data && String(data.id) === id ? data : undefined;
+  // undefined until the sample's run is in (a final run's leftover live state is not provisional)
+  const provisional = current && !orderPending ? provisionalState(current.live_state, run) : undefined;
+  if (current && drawn?.id !== id) setDrawn({ id, seen: messageTotal(current), rev: 0, replaced: false, was: provisional ?? null });
+  else if (current && drawn && provisional !== undefined && drawn.was !== provisional) {
+    // the sample turned final (its run's files were parsed): its final transcript replaces the provisional one
+    // drawn at open, in place, once; the reader is told in one line
+    const final = becameFinal(drawn.was, provisional);
+    setDrawn({ ...drawn, was: provisional, ...(final ? { seen: messageTotal(current), rev: drawn.rev + 1, replaced: true } : {}) });
+  }
+  // turned final through its run (whose poll may see `ready` first): the sample's score and health come too
+  const replacedAt = drawn?.replaced ? drawn.rev : null;
+  const reloadSample = sample.reload;
+  useEffect(() => {
+    if (replacedAt !== null) reloadSample();
+  }, [replacedAt, reloadSample]);
+  const liveState = current ? (current.live_state ?? null) : undefined;
+  const lastLive = useRef<{ id: string; state: string | null } | null>(null);
+  useEffect(() => {
+    if (liveState === undefined) return;
+    // the sample's state moved (it finished, or its run's files were parsed): its run has moved on too
+    if (lastLive.current?.id === id && lastLive.current.state !== liveState) reloadRun();
+    lastLive.current = { id, state: liveState };
+  }, [id, liveState, reloadRun]);
+  const seen = drawn?.id === id ? drawn.seen : current ? messageTotal(current) : 0;
+  const showNew = () => current && drawn && setDrawn({ ...drawn, seen: messageTotal(current), rev: drawn.rev + 1 });
+  const replaced = drawn?.id === id && drawn.replaced && provisional === null;
   // the one title format (lib/shell.ts documentTitle, as api/previews.py titles the link):
   // release_team / l1 / epoch 1 · <run> · <project> · cosmos; a shared page names the run only when it knows it
   const projectName = share ? share.info.project.name : data && (me?.projects.find((p) => p.slug === data.project)?.name ?? data.project);
@@ -649,6 +686,12 @@ export function SamplePage() {
           <RailContext.Provider value={rail}>
             <SampleBarSlot.Provider value={slot}>
               <SampleHeader sample={data} run={run} order={order} orderPending={orderPending} />
+              <ProvisionalNote sample={data} run={run} seen={seen} onShow={showNew} />
+              {replaced ? (
+                <p className="sample-replaced small muted" role="status">
+                  This sample is final now: its transcript was drawn again from the run's files.
+                </p>
+              ) : null}
               {data.error ? (
                 <Callout tone="danger" role="alert" title="This sample raised an error" className="error-box sample-error-box">
                   <p id="sample-error" className="mono small">
@@ -668,7 +711,7 @@ export function SamplePage() {
                 data-reading={tab === "transcript" || tab === "diff" ? "" : undefined}
               >
                 <PartBoundary label="This tab" resetKey={tab}>
-                  {tab === "transcript" ? <TranscriptTab sample={data} /> : null}
+                  {tab === "transcript" ? <TranscriptTab sample={data} revision={drawn?.rev ?? 0} anchors={anchorsOpen(data.live_state, run)} /> : null}
                   {tab === "branches" ? (
                     <Suspense fallback={<Loading rows={6} />}>
                       <BranchesTab sample={data} />

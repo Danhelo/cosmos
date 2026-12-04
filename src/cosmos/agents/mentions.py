@@ -55,9 +55,9 @@ from cosmos.agents.service import (
     utcnow,
 )
 from cosmos.config import Settings
-from cosmos.models import Agent, AgentProgress, AgentStep, Comment, Mention, Run, User
+from cosmos.models import Agent, AgentProgress, AgentStep, Ask, Comment, Mention, Page, Run, Sample, User
 from cosmos.notifications import is_ci_user
-from cosmos.projects import Caller, project_roles, project_settings
+from cosmos.projects import Caller, live_until_ready, project_roles, project_settings
 
 log = logging.getLogger(__name__)
 
@@ -257,6 +257,87 @@ def open_mentions(db: Session, agent_id: int) -> int:
     )
 
 
+MAX_ID = 2**31 - 1
+SAMPLE_CONTEXTS = ("sample", "branch", "message", "range")
+"""The ask contexts whose `context_id` starts with a sample's id."""
+
+
+def ask_run(db: Session, ask: Ask) -> Run | None:
+    """The run an ask is about: its `run` context, the run of the sample its context is in, or the run whose
+    document its block is in (a report file of the run, or a page on it). None for a project, a study, a
+    claim, and a block of a study's document."""
+    kind, value = ask.context_type, ask.context_id
+    if kind == "block":
+        doc, _, rest = value.rpartition("#")[0].partition(":")
+        if doc == "page":
+            page = (
+                db.get(Page, int(rest)) if rest.isascii() and rest.isdigit() and int(rest) <= MAX_ID else None
+            )
+            return db.get(Run, page.run_id) if page is not None and page.run_id is not None else None
+        kind, value = ("run", rest.partition(":")[0]) if doc == "run" else (kind, value)
+    if kind == "run":
+        return db.scalar(select(Run).where(Run.slug == value, Run.project_id == ask.project_id))
+    head = value.split(":", 1)[0]
+    if kind not in SAMPLE_CONTEXTS or not (head.isascii() and head.isdigit()) or int(head) > MAX_ID:
+        return None
+    return db.scalar(
+        select(Run)
+        .join(Sample, Sample.run_id == Run.id)
+        .where(Sample.id == int(head), Run.project_id == ask.project_id)
+    )
+
+
+def held_run(db: Session, comment: Comment) -> Run | None:
+    """The live run the comment is on, or the one its ask is about (an ask's comments carry no run), while
+    agents do not see it (spec 20, rule R15: until it is ready, unless the project's
+    `live.visible_to_agents` is on). A mention on it stays `pending`, neither handed out nor pushed, until
+    `release_held` runs when the run is ready."""
+    run = None
+    if comment.run_id is not None:
+        run = db.get(Run, comment.run_id)
+    elif comment.target_type == "ask" and comment.ask_id is not None:
+        ask = db.get(Ask, comment.ask_id)
+        run = ask_run(db, ask) if ask is not None else None
+    if run is None or not live_until_ready(run) or project_settings(run.project).live.visible_to_agents:
+        return None
+    return run
+
+
+def _wake(db: Session, agent: Agent, mention_id: int) -> None:
+    """Queue a hosted agent's reply and a webhook push for a pending mention."""
+    if agent.runner == "hosted":
+        jobs.enqueue(db, AGENT_REPLY, mention_id=mention_id)
+    if agent_settings(agent).webhook_url and agent.webhook_secret_enc:
+        jobs.enqueue(db, AGENT_WEBHOOK, mention_id=mention_id)
+
+
+def release_held(db: Session, run: Run) -> int:
+    """The run is ready: wake the agents of the pending mentions held on it (`held_run`), those in its
+    threads and those of the asks about it. Flushes; returns how many."""
+    on_run = db.scalars(
+        select(Mention)
+        .join(Comment, Comment.id == Mention.comment_id)
+        .where(Comment.run_id == run.id, Mention.status == "pending")
+    ).all()
+    asked = db.execute(
+        select(Mention, Ask)
+        .join(Comment, Comment.id == Mention.comment_id)
+        .join(Ask, Ask.id == Comment.ask_id)
+        .where(
+            Ask.project_id == run.project_id,
+            Ask.context_type.in_(("run", "block", *SAMPLE_CONTEXTS)),
+            Comment.target_type == "ask",
+            Mention.status == "pending",
+        )
+    ).all()
+    about_run = [mention for mention, ask in asked if (found := ask_run(db, ask)) and found.id == run.id]
+    pending = sorted({m.id: m for m in [*on_run, *about_run]}.values(), key=lambda m: m.id)
+    for mention in pending:
+        _wake(db, mention.agent, mention.id)
+    db.flush()
+    return len(pending)
+
+
 def behalf_of(mention: Mention) -> list[int | None]:
     """The user ids a mention was made for (None: cosmos); a mention from before they were kept counts as its
     comment's author's (an agent's comment: its owner's)."""
@@ -341,7 +422,8 @@ def create_mentions(
 ) -> list[Mention]:
     """A mention row for each agent the (flushed) comment wakes, made on behalf of `on_behalf` (`answering`:
     the mention an agent's comment answers), applying the loop guards; queues a hosted agent's reply and a
-    webhook push for each pending one. Flushes."""
+    webhook push for each pending one, unless the comment is on a live run agents do not see yet
+    (`held_run`). Flushes."""
     behalf = on_behalf(db, comment, author, answering)
     thread_full = (
         agent_comments_in_thread(db, comment.project_id, comment.target_type, comment.target_id)
@@ -370,8 +452,8 @@ def create_mention(
 ) -> Mention:
     """One mention of `agent` on the comment, made on behalf of `behalf` (`on_behalf`), after its owner's
     choice of who may wake it and the loop guards (either expires it at once, with its note); a pending one
-    queues the hosted reply and the webhook push. `again_of`: the mention it asks again (spec 15 §4.10).
-    Flushes and writes the streams."""
+    queues the hosted reply and the webhook push, unless the comment is on a live run agents do not see yet
+    (`held_run`). `again_of`: the mention it asks again (spec 15 §4.10). Flushes and writes the streams."""
     if thread_full is None:
         thread_full = (
             agent_comments_in_thread(db, comment.project_id, comment.target_type, comment.target_id)
@@ -402,11 +484,8 @@ def create_mention(
         row.finished_at = utcnow()
     db.add(row)
     db.flush()
-    if row.status == "pending":
-        if agent.runner == "hosted":
-            jobs.enqueue(db, AGENT_REPLY, mention_id=row.id)
-        if agent_settings(agent).webhook_url and agent.webhook_secret_enc:
-            jobs.enqueue(db, AGENT_WEBHOOK, mention_id=row.id)
+    if row.status == "pending" and held_run(db, comment) is None:
+        _wake(db, agent, row.id)
     steps.emit_status(db, row)
     return row
 

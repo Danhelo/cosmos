@@ -42,6 +42,10 @@ server = [
 ]
 # Blobs in an S3-compatible bucket (with `server`).
 s3 = ["boto3>=1.34"]
+# The Inspect hook that streams a running eval to cosmos (spec 21) and checks signed requests (spec 26).
+inspect = ["inspect-ai>=0.3.263", "cryptography>=42"]
+# `cosmos runner` (spec 23): checks the signature of each launch (spec 26).
+runner = ["cryptography>=42"]
 
 [project.urls]
 Homepage = "https://github.com/Danhelo/cosmos"
@@ -51,6 +55,10 @@ Issues = "https://github.com/Danhelo/cosmos/issues"
 
 [project.scripts]
 cosmos = "cosmos.cli:app"
+
+# The live-run hook (spec 21): Inspect imports it in every eval; it stays off without COSMOS_STREAM=1.
+[project.entry-points.inspect_ai]
+cosmos = "cosmos.inspect_plugin"
 
 [dependency-groups]
 # `uv sync` installs the default groups, so development, CI and the e2e harness get the server too.

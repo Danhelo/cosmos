@@ -28,7 +28,15 @@ from sqlalchemy.orm import Session, joinedload
 from cosmos import asks, notifications, threads
 from cosmos.agents import mentions
 from cosmos.api.deps import CallerDep, DbSession, SettingsDep
-from cosmos.api.shapes import SEQ, comment_json, get_branch, get_run, get_sample, parse_sample_id
+from cosmos.api.shapes import (
+    SEQ,
+    comment_json,
+    get_branch,
+    get_run,
+    get_sample,
+    parse_sample_id,
+    refuse_live_anchor,
+)
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.models import Agent, Ask, Claim, Comment, Mention, Project, Run, Study
@@ -40,6 +48,9 @@ router = APIRouter(tags=["comments"])
 TargetType = Literal["run", "sample", "branch", "message", "range", "study", "claim", "ask", "block"]
 SAMPLE_PARTS = ("branch", "message", "range")
 """Target types whose ids start with `<sample id>:`, listed under the sample."""
+LIVE_REFUSED = ("message", "range")
+"""The target types a live sample takes no new thread or tag on (`refuse_live_anchor`): their resolvers take
+`anchoring` too."""
 TARGET_SHAPES = {
     "sample": "<sample id>",
     "branch": "<sample id>:<branch key>",
@@ -122,7 +133,7 @@ def _run_target(db: Session, caller: Caller, target_id: str) -> Target:
 
 
 def _sample_target(target_type: str):
-    def resolve(db: Session, caller: Caller, target_id: str) -> Target:
+    def resolve(db: Session, caller: Caller, target_id: str, *, anchoring: bool = False) -> Target:
         parts = target_id.split(":")
         expected = {"sample": 1, "branch": 2, "message": 3, "range": 3}[target_type]
         if len(parts) != expected:
@@ -131,6 +142,8 @@ def _sample_target(target_type: str):
         if target_type == "sample":
             return Target(str(sample.id), run, None)
         branch = get_branch(db, sample, parts[1], caller)
+        if anchoring and target_type in LIVE_REFUSED:
+            refuse_live_anchor(sample, run, f"a {target_type} thread")
         if target_type == "branch":
             return Target(f"{sample.id}:{branch.branch_key}", run, None)
         if target_type == "range":
@@ -184,16 +197,26 @@ veil."""
 
 
 def resolve_target(
-    db: Session, target_type: str, target_id: str, caller: Caller, *, veil: bool = True
+    db: Session,
+    target_type: str,
+    target_id: str,
+    caller: Caller,
+    *,
+    veil: bool = True,
+    anchoring: bool = False,
 ) -> Target:
     """Validate a comment target the caller can see; returns its normalised id and the run or study it belongs
-    to. With `veil`, a study-bound thread the (signed-in) caller has not seen is 404 (spec 15 §4.12)."""
+    to. With `veil`, a study-bound thread the (signed-in) caller has not seen is 404 (spec 15 §4.12). With
+    `anchoring` (a new comment or tag), a message or range of a live sample is refused (`refuse_live_anchor`)."""
     if target_type == "ask":
         raise HTTPException(422, ASK_REFUSED)
     resolver = TARGET_RESOLVERS.get(target_type)
     if resolver is None:
         raise HTTPException(400, f"unknown target type {target_type!r}")
-    target = resolver(db, caller, target_id)
+    if anchoring and target_type in LIVE_REFUSED:
+        target = resolver(db, caller, target_id, anchoring=True)
+    else:
+        target = resolver(db, caller, target_id)
     if (
         veil
         and target.study is not None
@@ -521,7 +544,7 @@ def add_comment(
             commit=commit,
         )
     veil = agent is None if veil is None else veil
-    target = resolve_target(db, target_type, target_id.strip(), caller, veil=veil)
+    target = resolve_target(db, target_type, target_id.strip(), caller, veil=veil, anchoring=True)
     normalised, run, project_id = target.id, target.run, target.project_id
     if agent is not None:
         mentions.check_agent_comment(

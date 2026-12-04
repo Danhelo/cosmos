@@ -61,11 +61,14 @@ __all__ = [
     "ParsedMessage",
     "ParsedRun",
     "ParsedSample",
+    "cosmos_names",
+    "keep_evals_apart",
     "match_results",
     "parse_eval_file",
     "parse_run_dir",
     "parse_sample",
     "read_sample_store",
+    "sample_names",
 ]
 
 DEFAULT_CONDITION = "default"
@@ -123,12 +126,8 @@ def parse_run_dir(path: str | Path) -> ParsedRun:
     keep_evals_apart(gridded)
     match_results(samples, rows)
     index_agent_values(samples, warnings)
-    if rows or (logs and named_by_path == len(logs)):
-        layout = "mae"
-    elif len(logs) == 1 and not findings and logs[0].parent == base:
-        layout = "single"
-    else:
-        layout = "inspect"
+    alone = len(logs) == 1 and not findings and logs[0].parent == base
+    layout = run_layout(len(logs), named_by_path, results=bool(rows), alone=alone)
     return ParsedRun(
         samples=samples,
         results_rows=rows,
@@ -190,7 +189,7 @@ def _parse_log(
     task and model (``_grid_names``).
     """
     header, samples = _read_log(path)
-    by_path = results or (scenario is not None and scenario == header.eval.task)
+    by_path = _named_by_path(header, scenario, results=results)
     if not by_path:
         scenario, condition = _grid_names(header)
     parsed = []
@@ -272,6 +271,40 @@ def read_sample_store(path: str | Path, sample_id: str, epoch: int) -> dict[str,
     return dict(found.store or {}) if found is not None else None
 
 
+def run_layout(logs: int, named_by_path: int, *, results: bool, alone: bool) -> str:
+    """How a run of ``logs`` logs is laid out: ``mae`` (scenario by condition) with ma-auto-evals results or
+    when the folders name every log, ``single`` for one log ``alone`` at the top of the folder, else
+    ``inspect`` (task by model)."""
+    if results or (logs and named_by_path == logs):
+        return "mae"
+    return "single" if alone else "inspect"
+
+
+def log_named_by_path(eval_path: str, task: str | None, *, results: bool) -> bool:
+    """Whether the ``<scenario>/<condition>/`` folders of the log at ``eval_path`` name its samples, from its
+    task alone (what a live run knows of a log)."""
+    scenario, _ = _layout(Path(eval_path))
+    return results or (scenario is not None and scenario == task)
+
+
+def sample_names(eval_path: str, header: EvalLog, *, results: bool) -> tuple[str | None, str | None, bool]:
+    """``(scenario, condition, by_path)`` of the samples of the log at ``eval_path`` (its path under the run
+    folder, with ``/``), as a parse of the run folder names them: ``<scenario>/<condition>/`` folders when
+    ``_parse_log`` takes them (``results``: the run has ma-auto-evals results), else the grid names
+    (``_grid_names``), which `keep_evals_apart` may still change when another eval of the run shares them. The
+    provisional parse of a live sample (``cosmos.ingest.live``) names its sample this way."""
+    scenario, condition = _layout(Path(eval_path))
+    if _named_by_path(header, scenario, results=results):
+        return scenario, condition, True
+    scenario, condition = _grid_names(header)
+    return scenario, condition, False
+
+
+def _named_by_path(header: EvalLog, scenario: str | None, *, results: bool) -> bool:
+    """Whether a log's ``<scenario>/<condition>/`` folders name its samples (see `_parse_log`)."""
+    return results or (scenario is not None and scenario == header.eval.task)
+
+
 def _grid_names(log: EvalLog) -> tuple[str, str]:
     """(scenario, condition) outside the ma-auto-evals layout: the task and the model's short name, unless
     the eval's ``metadata.cosmos`` names them."""
@@ -281,7 +314,12 @@ def _grid_names(log: EvalLog) -> tuple[str, str]:
 
 def _cosmos_names(log: EvalLog) -> dict[str, str]:
     """The ``scenario`` and ``condition`` the eval's ``metadata.cosmos`` gives, if any."""
-    override = as_dict(as_dict(log.eval.metadata).get("cosmos"))
+    return cosmos_names(log.eval.metadata)
+
+
+def cosmos_names(metadata: Any) -> dict[str, str]:
+    """The ``scenario`` and ``condition`` an eval's ``metadata`` gives under ``cosmos``, if any."""
+    override = as_dict(as_dict(metadata).get("cosmos"))
     return {
         key: value
         for key in ("scenario", "condition")
@@ -440,10 +478,22 @@ def parse_sample(
     condition: str | None,
     eval_file: str,
     warnings: list[str],
+    *,
+    provisional: bool = False,
 ) -> ParsedSample:
-    """One sample: the generic Inspect view, then whatever the adapters recognise."""
+    """One sample: the generic Inspect view, then whatever the adapters recognise.
+
+    ``provisional``: the sample is a live one rebuilt from the events received so far
+    (``cosmos.ingest.live``), which may have no final store, scores or output yet; the adapters then show
+    what the events show (``SampleContext.provisional``)."""
     ctx = SampleContext(
-        log, sample, scenario or log.eval.task, condition or DEFAULT_CONDITION, eval_file, warnings
+        log,
+        sample,
+        scenario or log.eval.task,
+        condition or DEFAULT_CONDITION,
+        eval_file,
+        warnings,
+        provisional=provisional,
     )
     out = ParsedSample(
         scenario=ctx.scenario,
@@ -465,6 +515,7 @@ def parse_sample(
         facets=facets(log),
         limit=_limit(sample),
         store_keys=sorted(str(key) for key in sample.store or {}),
+        provisional=provisional,
     )
     out.adapters = [{"name": a.name, "version": a.version} for a in apply_adapters(ctx, out)]
     start = max((m.seq for m in out.chat_branch.messages), default=-1) + 1

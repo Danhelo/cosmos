@@ -14,6 +14,8 @@ import { WelcomeCallout } from "../components/WelcomeCallout";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { formatBytes, formatDate, timeAgo } from "../lib/format";
 import { homeHeading } from "../lib/home";
+import { listPollDelay } from "../lib/liveRun";
+import { useLivePoll } from "../components/livePoll";
 import { hasRole, projectName, roleIn, runsPath } from "../lib/projects";
 import { usePanel, type DetailsSection } from "../lib/sidePanel";
 
@@ -64,6 +66,8 @@ function HomeOf({ project }: { project: string }) {
   useDocumentTitle(name);
   const home = useAsync(() => api.home(project), [project]);
   const data = home.data;
+  // live runs (spec 21) move on: Home asks again every minute while one is listed, never otherwise
+  useLivePoll((hidden) => listPollDelay(data?.runs, hidden), home.reload);
   const arrive = useArrival(data !== undefined, project);
   const agents = useMemo(() => <AgentsBlock project={project} />, [project]);
   usePanel({

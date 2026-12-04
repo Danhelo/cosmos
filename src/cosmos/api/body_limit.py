@@ -6,7 +6,8 @@ without a limit anyone could make the server hold an arbitrarily large body. `Bo
 cut off at the same point.
 
 Most requests are small JSON and get `COSMOS_MAX_REQUEST_MB`. A few routes take more (`LARGE_ROUTES`), and a
-blob's PUT is bounded by its handler instead, at the size the upload announced (`UNBOUNDED_ROUTES`).
+blob's PUT is bounded by its handler instead, at the size the upload announced, and a live run's batch of events
+at 4 MB (`UNBOUNDED_ROUTES`).
 """
 
 from __future__ import annotations
@@ -27,6 +28,9 @@ UNBOUNDED_ROUTES = (
     (("PUT",), re.compile(r"^/api/uploads/[^/]+/blobs/[^/]+$")),
     # Read by the handler, at most 16 KB, refused with the error OAuth clients expect (RFC 7591).
     (("POST",), re.compile(r"^/oauth/register$")),
+    # A live run's batch of events: read by the handler, at most 4 MB of gzip, refused with the error the
+    # Inspect plugin's sender reads (`cosmos.api.live_runs.MAX_BODY_BYTES`, spec 21 §3.2).
+    (("POST",), re.compile(r"^/api/live-runs/[^/]+/events$")),
 )
 """Routes that bound their own body as they read it."""
 
@@ -39,6 +43,8 @@ LARGE_ROUTES = (
     (("POST",), re.compile(r"^/api/feedback$"), 8 * MB),
     # GitHub's own limit for a webhook delivery.
     (("POST",), re.compile(r"^/api/github/webhook$"), WEBHOOK_BYTES),
+    # Up to 1,000 samples of a live run, the first of each log with its eval header (up to 64 KB each).
+    (("POST",), re.compile(r"^/api/live-runs/[^/]+/samples$"), 16 * MB),
 )
 """Routes allowed more than the default; COSMOS_MAX_REQUEST_MB raises them too when it is larger."""
 

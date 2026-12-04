@@ -162,6 +162,8 @@ RUN_OUT = obj(
     layout=STR,
     health=nullable(RUN_HEALTH_OUT),
     tags=arr(STR),
+    live=nullable({"type": "object"}),
+    partial=BOOL,
     url=URL,
 )
 SAMPLE_OUT = obj(
@@ -182,6 +184,7 @@ SAMPLE_OUT = obj(
     limit_hit=nullable({"type": "object"}),
     health=nullable(HEALTH_OUT),
     tags=arr(STR),
+    live_state=nullable(STR),
     url=URL,
 )
 BRANCH_OUT = obj(
@@ -385,7 +388,7 @@ def default_branch(branches: list[Branch]) -> str:
 )
 def list_projects(ctx: ToolContext) -> dict[str, Any]:
     opened = [(o.project, o.role) for o in ctx.caller.opened.values()]
-    return {"items": project_summaries(ctx.db, ctx.settings, opened)}
+    return {"items": project_summaries(ctx.db, ctx.settings, opened, ctx.caller)}
 
 
 @tool(
@@ -400,7 +403,8 @@ def list_projects(ctx: ToolContext) -> dict[str, Any]:
         "sha": param(STR, "Commit SHA or its prefix."),
         "branch": param(STR, "Git branch the run was made on."),
         "status": param(
-            {"type": "string", "enum": ["uploading", "queued", "parsing", "ready", "failed"]}, "Run status."
+            {"type": "string", "enum": ["running", "uploading", "queued", "parsing", "ready", "failed"]},
+            "Run status.",
         ),
         "health": HEALTH,
         "adapter": param(
@@ -658,6 +662,7 @@ def get_sample_tool(ctx: ToolContext, sample: int | str) -> dict[str, Any]:
         "adapters",
         "facets",
         "limit_hit",
+        "live_state",
     ]
     return {
         "sample": {
@@ -2343,7 +2348,7 @@ def list_tags(
         vocabulary = []
         for project_id in ctx.caller.scope(project):
             the_project = ctx.caller.opened[project_id].project
-            for item in highlights.project_tags(ctx.db, the_project):
+            for item in highlights.project_tags(ctx.db, the_project, ctx.caller.shown_runs()):
                 vocabulary.append(
                     {
                         "project": the_project.slug,

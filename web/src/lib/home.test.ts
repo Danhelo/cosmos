@@ -38,8 +38,25 @@ describe("runNote", () => {
   });
 
   it("passes an unknown status word through", () => {
-    expect(runNote({ status: "running" })).toEqual([{ text: "running", tone: "aurora" }]);
     expect(runNote({ status: "paused" })).toEqual([{ text: "paused", tone: "muted" }]);
+  });
+
+  it("says a live run is running in aurora, with how many samples finished", () => {
+    const live = { opened_at: HOURS_AGO(1), ended_at: null, end_state: null, last_event_at: HOURS_AGO(0), samples_total: 36, client: { inspect: null, plugin: null }, stream: "on" as const, counts: { total: 36, running: 2, done: 7, error: 0, dropped: 0 } };
+    expect(runNote({ status: "running" })).toEqual([{ text: "running", tone: "aurora" }]);
+    expect(runNote({ status: "running", live })).toEqual([
+      { text: "running", tone: "aurora" },
+      { text: "7 of 36", tone: "muted" },
+    ]);
+    expect(runNote({ status: "running", live: { ...live, samples_total: null, counts: { ...live.counts, total: 9 } } })[1]).toEqual({ text: "7 samples", tone: "muted" });
+    expect(runNote({ status: "running", live: { ...live, stream: "stalled" } })[0]).toEqual({ text: "stalled", tone: "notice" });
+  });
+
+  it("marks a run closed as partial before its level", () => {
+    expect(runNote({ status: "ready", partial: true, health: health(3, 1, 0) })).toEqual([
+      { text: "partial", tone: "notice" },
+      { text: "1 warning", tone: "fg2" },
+    ]);
   });
 
   it("gives the worst level only, as plain text", () => {
