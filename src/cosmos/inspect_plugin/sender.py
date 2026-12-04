@@ -12,9 +12,18 @@ in a batch with events go with the next batch, after their events; in one withou
 at once. Requests are paced to at most BURST + RATE_PER_MINUTE in any minute, under the server's 120 a run key
 (COSMOS_LIVE_RATE_PER_MINUTE's default). A request has 10 seconds and 3 tries with backoff (a 429 waits
 for its Retry-After); then the stream of every sample in it is dropped with one warning line, and the eval goes
-on: the final upload carries those samples whole. 409, 413 and 422 are not retried: they end the stream of the
-sample they name (a 409 that says the run is not running ends the run's stream). Nor is 507, the project over
-its storage quota: an answer, not an outage, that ends the run's stream with one warning line.
+on: the final upload carries those samples whole. A server that cannot be reached (the connection refused or
+cut, or 502, 503 or 504 from the proxy in front of it: a restart, a deploy) is an outage, not a failure: the
+request is tried again with backoff for up to OUTAGE_SECONDS from the first failure, and the batches after it
+wait in the queue, so nothing is lost or sent out of order (the server ignores a `seq` it holds, so a request
+that got through before its answer was lost is safe to send again). An outage longer than that drops the
+streams of the samples in the request; until the server answers again, each request after it has one try.
+409, 413 and 422 are not retried: they end the stream of the sample they name (a 409 that says the run is not
+running ends the run's stream). Nor is 507, the project over its storage quota: an answer, not an outage, that
+ends the run's stream with one warning line.
+
+What waits during an outage is bounded as always: the queue's MAX_QUEUE_EVENTS and MAX_QUEUE_BYTES (a sample
+whose event does not fit loses its stream, never a single event of it), plus the one batch being sent.
 
 The hooks never wait for the thread, except at the run's end (and at exit): the last flush and `POST …/end`
 together wait at most END_SECONDS, and every request and backoff of the thread gives up at that deadline, so a
@@ -56,6 +65,15 @@ MAX_SAMPLES_PER_CALL = 1_000
 TIMEOUT_SECONDS = 10.0
 TRIES = 3
 BACKOFF_SECONDS = (1.0, 2.0)
+OUTAGE_SECONDS = 300.0
+"""How long the sender keeps trying a server it cannot reach (a restart or a deploy) before it gives up."""
+OUTAGE_BACKOFF_SECONDS = (1.0, 2.0, 4.0, 8.0, 10.0)
+"""The waits between tries during an outage; the last one repeats."""
+OUTAGE_STATUSES = (502, 503, 504)
+"""Answers from a proxy whose server is away: an outage, like a refused connection."""
+OUTAGE_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError)
+"""Network errors of a server that is away (refused, unreachable, closed mid-request). A read timeout is not
+one: the server is there but slow, and its request has TRIES tries."""
 MAX_RETRY_AFTER = 60.0
 QUOTA_STATUS = 507
 """The server's answer for a project over its storage quota: not retried, it ends the run's stream."""
@@ -177,6 +195,8 @@ class Sender:
         """Samples that ended in the last batch with events: sent with the next batch's starts."""
         self._tokens = float(BURST)
         self._paced = time.monotonic()
+        self._down_since: float | None = None
+        """When the outage began (`time.monotonic()`); None while the server answers."""
 
     def __repr__(self) -> str:
         return f"Sender(url={self.url!r}, slug={self.slug!r}, off={self.off})"
@@ -438,36 +458,70 @@ class Sender:
         )
 
     def _post(self, path: str, **kwargs: Any) -> _Answer:
-        """POST with up to TRIES tries: a network error, a timeout or a 5xx is tried again after a backoff,
-        a 429 after its Retry-After; any other answer is returned as it is, a 507 (the quota) too."""
+        """POST until it is answered: a network error, a timeout or a 5xx has up to TRIES tries with a backoff,
+        a 429 waits for its Retry-After, and an outage (OUTAGE_ERRORS, OUTAGE_STATUSES) is tried again until
+        OUTAGE_SECONDS after it began; any other answer is returned as it is, a 507 (the quota) too. Every wait
+        gives up at the run's end's deadline."""
         assert self._client is not None
         problem = ""
-        for attempt in range(TRIES):
-            wait = BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)]
+        failures = outages = 0
+        while True:
             left = self._left()
             if left is not None and left <= 0:
                 problem = problem or "no time left at the run's end"
                 break
             timeout = self.timeout if left is None else min(self.timeout, left)
             self._pace(left)
+            down = False
+            wait = BACKOFF_SECONDS[min(failures, len(BACKOFF_SECONDS) - 1)]
             try:
                 response = self._client.post(path, timeout=timeout, **kwargs)
             except httpx.HTTPError as exc:
                 problem = exc.__class__.__name__  # never its message: httpx quotes a bad header value (R10)
+                down = isinstance(exc, OUTAGE_ERRORS)
             else:
                 if response.status_code == 429:
                     problem = "HTTP 429"
                     wait = _retry_after(response, wait)
+                elif response.status_code in OUTAGE_STATUSES:
+                    problem = f"HTTP {response.status_code}"
+                    down = True
                 elif response.status_code >= 500 and response.status_code != QUOTA_STATUS:
                     problem = f"HTTP {response.status_code}"
                 else:
+                    self._down_since = None
                     return _Answer(response)
-            if attempt + 1 < TRIES and not self.off:
-                left = self._left()
-                if left is not None and wait >= left:
+            if down:
+                now = time.monotonic()
+                if self._down_since is None:
+                    self._down_since = now
+                if now - self._down_since >= OUTAGE_SECONDS:
+                    break  # too long: this request gives up, and the next ones have one try until it answers
+                wait = OUTAGE_BACKOFF_SECONDS[min(outages, len(OUTAGE_BACKOFF_SECONDS) - 1)]
+                outages += 1
+            else:
+                failures += 1
+                if failures >= TRIES:
                     break
-                time.sleep(wait)
+            if self.off:
+                break
+            left = self._left()
+            if left is not None and wait >= left:
+                break
+            self._nap(wait)
         return _Answer(None, problem)
+
+    def _nap(self, seconds: float) -> None:
+        """Sleep `seconds`, waking early when the run's end's deadline (set meanwhile too) passes or the run's
+        stream is off."""
+        until = time.monotonic() + seconds
+        while not self.off:
+            now = time.monotonic()
+            left = self._left()
+            stop = until if left is None else min(until, now + left)
+            if now >= stop:
+                return
+            time.sleep(min(stop - now, 0.25))
 
     def _pace(self, left: float | None) -> None:
         """Wait for the next request's turn (at most `left` seconds, at the run's end)."""

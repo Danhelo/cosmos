@@ -190,8 +190,8 @@ class FakeCosmos:
     """How POST /api/live-runs answers: `ok` (201 with the run and its key) or `off` (the server's 409 while
     COSMOS_LIVE_RUNS is off)."""
     keyed: str = "ok"
-    """How every request with the run key answers first: `ok` (as above), `500`, or `hang` (no answer until
-    the test ends)."""
+    """How every request with the run key answers first: `ok` (as above), `500`, `503` (a proxy whose server
+    is away), or `hang` (no answer until the test ends)."""
     release: threading.Event = field(default_factory=threading.Event)
     requests: list[tuple[str, str, dict[str, str], bytes]] = field(default_factory=list)
     opened: list[dict[str, Any]] = field(default_factory=list)
@@ -221,6 +221,8 @@ class FakeCosmos:
             return 401, {"detail": "a live run's endpoints need its run key"}
         if self.keyed == "500":
             return 500, {"detail": "boom"}
+        if self.keyed == "503":
+            return 503, {"detail": "the server is restarting"}
         if self.keyed == "hang":
             self.release.wait(300)
         if path == f"/api/live-runs/{SLUG}/samples":
@@ -471,6 +473,41 @@ def test_a_failing_or_slow_server_drops_the_stream_and_not_the_eval(
     # three tries for each batch that held a sample not dropped yet; never a retry storm
     assert 3 <= len(events) <= 3 * 4
     assert KEY not in err
+
+
+def test_a_server_away_for_a_while_loses_no_sample(
+    fake: FakeCosmos,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+    baseline: list[Any],
+) -> None:
+    """The proxy answers 503 while the server restarts, for longer than TRIES tries take: every sample,
+    those that started meanwhile too, arrives whole, each seq once, and the run ends as usual."""
+    monkeypatch.setattr(sender, "OUTAGE_BACKOFF_SECONDS", (0.05, 0.1))
+    fake.keyed = "503"
+    threading.Timer(1.5, lambda: setattr(fake, "keyed", "ok")).start()
+    stream_to(monkeypatch, fake.url)
+    log = run_eval(tmp_path)
+    assert log.status == "success" and outcome(log) == baseline
+    assert len([r for r in fake.requests if r[1].startswith(f"/api/live-runs/{SLUG}/")]) > 3 + 3
+    logged = logged_events(log.location)
+    streamed = fake.by_sample()
+    assert set(streamed) == set(logged)
+    for key, lines in streamed.items():
+        assert [line["seq"] for line in lines] == list(range(1, len(lines) + 1))
+        assert_same_events(unpacked(lines), logged[key])
+    assert sorted(
+        (s["sample_id"], s["epoch"], s["state"]) for s in fake.samples if s["state"] != "running"
+    ) == [
+        ("lyon", 1, "done"),
+        ("lyon", 2, "done"),
+        ("paris", 1, "done"),
+        ("paris", 2, "done"),
+    ]
+    assert fake.ended == ["finished"]
+    err = capfd.readouterr().err
+    assert cosmos_lines(err) == [] and KEY not in err
 
 
 @solver
@@ -902,6 +939,127 @@ def test_a_429_waits_for_retry_after(monkeypatch: pytest.MonkeyPatch) -> None:
     answer = queue._post("/x", json={})
     assert answer.response is not None and answer.response.status_code == 200
     assert seen[1] - seen[0] >= 0.19
+
+
+def _flaky_sender(fail: Callable[[int], Any], seen: list[tuple[str, Any]]) -> sender.Sender:
+    """A sender, not started, whose client fails the n-th request (from 0) as `fail(n)` says: an exception to
+    raise, a status to answer, or None for 200; what got through is kept in `seen`."""
+    import httpx
+
+    calls = {"n": 0}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        n = calls["n"]
+        calls["n"] += 1
+        failure = fail(n)
+        if isinstance(failure, Exception):
+            raise failure
+        if failure is not None:
+            return httpx.Response(failure, text="Bad Gateway")
+        body = request.content
+        if request.headers.get("content-type") == "application/gzip":
+            body = [json.loads(line)["seq"] for line in gzip.decompress(body).splitlines()]
+        else:
+            body = [(item["sample_id"], item["state"]) for item in json.loads(body)]
+        seen.append((request.url.path.rsplit("/", 1)[-1], body))
+        return httpx.Response(200, json={})
+
+    queue = sender.Sender("http://127.0.0.1:9", SLUG, KEY)
+    queue._client = httpx.Client(transport=httpx.MockTransport(answer), base_url="http://127.0.0.1:9")
+    return queue
+
+
+def _event(name: sender.SampleName, seq: int) -> sender.Line:
+    return sender.Line(name, json.dumps({"sample": list(name), "seq": seq, "event": {}}).encode())
+
+
+@pytest.mark.parametrize("failure", ["refused", "cut", "502", "503", "504"])
+def test_an_outage_longer_than_the_tries_loses_nothing(
+    failure: str, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A restart or a deploy: the server is away for longer than TRIES tries take. The sender keeps trying,
+    nothing is dropped, and what it sends arrives in order with every seq once."""
+    import httpx
+
+    monkeypatch.setattr(sender, "BACKOFF_SECONDS", (0.0, 0.0))
+    monkeypatch.setattr(sender, "OUTAGE_BACKOFF_SECONDS", (0.01, 0.02))
+    away = {
+        "refused": httpx.ConnectError("refused"),
+        "cut": httpx.RemoteProtocolError("closed"),
+        "502": 502,
+        "503": 503,
+        "504": 504,
+    }[failure]
+    seen: list[tuple[str, Any]] = []
+    queue = _flaky_sender(lambda n: away if 1 <= n <= 12 else None, seen)  # 12 failures: four times TRIES
+    a, b = ("a.eval", "s1", 1), ("a.eval", "s2", 1)
+    queue._send([sender.State(a, sender._state(a, "running")), _event(a, 1), _event(a, 2)])
+    queue._send([sender.State(b, sender._state(b, "running")), _event(a, 3), _event(b, 1)])
+    queue._send([sender.State(a, sender._state(a, "done")), sender.State(b, sender._state(b, "done"))])
+    assert queue.dropped == set() and not queue.off
+    assert seen == [
+        ("samples", [("s1", "running")]),
+        ("events", [1, 2]),
+        ("samples", [("s2", "running")]),
+        ("events", [3, 1]),
+        ("samples", [("s1", "done"), ("s2", "done")]),
+    ]
+    assert queue._down_since is None
+    assert cosmos_lines(capfd.readouterr().err) == []
+
+
+def test_an_outage_past_its_window_drops_the_request_and_the_next_has_one_try(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    import httpx
+
+    monkeypatch.setattr(sender, "OUTAGE_SECONDS", 0.2)
+    monkeypatch.setattr(sender, "OUTAGE_BACKOFF_SECONDS", (0.02,))
+    down = {"on": True}
+    tries: list[int] = []
+
+    def fail(n: int) -> Any:
+        tries.append(n)
+        return httpx.ConnectError("refused") if down["on"] else None
+
+    seen: list[tuple[str, Any]] = []
+    queue = _flaky_sender(fail, seen)
+    a, b = ("a.eval", "s1", 1), ("a.eval", "s2", 1)
+    started = time.monotonic()
+    queue._send([sender.State(a, sender._state(a, "running")), _event(a, 1)])
+    assert 0.2 <= time.monotonic() - started < 2
+    assert queue.dropped == {a} and seen == []
+    [warning] = cosmos_lines(capfd.readouterr().err)
+    assert f"cannot reach {queue.url} for the live stream (ConnectError)" in warning
+    before = len(tries)
+    queue._send([sender.State(b, sender._state(b, "running"))])  # still away: one try
+    assert len(tries) == before + 1 and queue.dropped == {a, b}
+    down["on"] = False
+    c = ("a.eval", "s3", 1)
+    queue._send([sender.State(c, sender._state(c, "running")), _event(c, 1)])
+    assert seen == [("samples", [("s3", "running")]), ("events", [1])] and queue._down_since is None
+
+
+def test_a_refusal_is_not_an_outage(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 4xx is the server's answer: returned at the first try. A 500 keeps its TRIES tries."""
+    monkeypatch.setattr(sender, "BACKOFF_SECONDS", (0.0, 0.0))
+    for status, tries in ((400, 1), (403, 1), (409, 1), (413, 1), (422, 1), (500, sender.TRIES)):
+        made: list[int] = []
+        queue = _flaky_sender(lambda n, status=status, made=made: made.append(n) or status, [])
+        answer = queue._post("/x", json={})
+        assert len(made) == tries, status
+        assert (answer.response is None) == (status == 500)
+
+
+def test_the_runs_end_cuts_an_outage_short(monkeypatch: pytest.MonkeyPatch) -> None:
+    """At the run's end every try and wait gives up at its deadline, an outage's too."""
+    import httpx
+
+    queue = _flaky_sender(lambda n: httpx.ConnectError("refused"), [])
+    queue._deadline = time.monotonic() + 0.5
+    started = time.monotonic()
+    answer = queue._post("/x", json={})
+    assert answer.response is None and time.monotonic() - started < 1.5
 
 
 def test_a_507_is_the_quota_whatever_its_detail_says(capfd: pytest.CaptureFixture[str]) -> None:

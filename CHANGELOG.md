@@ -325,6 +325,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   an eval to cosmos while it runs: the run opens at the first task (`cosmos: live at <url>`), each sample's
   events are scanned for secrets and sent in batches by a background thread, and the run ends with the eval.
   Off unless switched on; never blocks the eval or fails it (cosmos down, slow or refusing is one warning line).
+  A server restart or deploy of up to 5 minutes loses nothing: the plugin keeps trying while the queue holds
+  what the eval adds, and sends it in order when cosmos is back.
   Processes started with `COSMOS_LIVE_RUN` and `COSMOS_RUN_KEY` join the run. `cosmos live open --manifest PATH`
   prints the two `export` lines for runners that start their evals in subprocesses, `cosmos live end` ends the
   run, `cosmos upload --live-run SLUG` (or `COSMOS_LIVE_RUN`, or `manifest.json`'s `live_run`) continues it,

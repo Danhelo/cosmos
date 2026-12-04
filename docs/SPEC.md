@@ -5445,7 +5445,14 @@ call, after their events, with that batch's starts (in a batch without events, a
 Requests are paced by a token bucket of 10 refilled at 90 a minute, so a run key never passes the server's
 default 120 in any minute (`COSMOS_LIVE_RATE_PER_MINUTE`; processes that join one run share its key and are not
 paced together, and a 429 then waits for its `Retry-After`). A request has 10 seconds and 3 tries (backoff 1 s, 2 s; a 429 waits for its `Retry-After`, at most
-60 s), then the stream of every sample in it is dropped with one warning line. 409 that says the run is not
+60 s), then the stream of every sample in it is dropped with one warning line. A server that is away (the
+connection refused or closed, a connect timeout, or 502, 503 or 504 from its proxy: a restart, a deploy) is an
+outage, not a failure: the request is tried again (backoff 1, 2, 4, 8, then every 10 s) for up to 5 minutes from
+the first failure (`sender.OUTAGE_SECONDS`), with no warning, while the batches after it wait in the queue; so
+nothing is lost, sent twice or out of order (the server ignores a `seq` it holds), and the samples that start
+meanwhile are announced when it is back. Past 5 minutes the streams of the samples in that request are dropped
+with one warning line, and each request after it has one try until the server answers again. What waits is
+the queue's bound plus the one batch being sent. 409 that says the run is not
 running (or that live runs are off), 401 and 403 end the run's stream; 413 and 422 for one sample end its
 stream (for a body of several samples, each sample's events are sent again on their own first); 507 (the
 project over its storage quota; the status decides, not the detail's wording) ends the run's stream with one
@@ -5500,7 +5507,9 @@ samples, two epochs, two tool calls and three model calls each) against a fake s
 under uvicorn (`conftest.cosmos_server`): the stored events of each sample, unpacked in `seq` order, are the
 finished log's events but for `call`; the header is stored; `cosmos upload` of the folder adopts the run; a
 child process joins the run its parent opened; a joining process neither opens nor ends; a secret drops only
-its sample; cosmos down, slow or answering 500 or 409 leaves the eval's result as it is with one warning; the
+its sample; cosmos down, slow or answering 500 or 409 leaves the eval's result as it is with one warning; a server
+away for longer than three tries (connection refused or cut, 502, 503, 504) loses no sample and no event, and one
+away past the outage window drops only the samples of that request; a 4xx is not retried; the
 queue bound; the batch split; nothing sent and nothing more imported while off; the run key in no output and no
 log record. `tests/test_live_cli.py`: `cosmos live open` and `end`, the upload's `live_run`, the doctor lines,
 `cosmos live` with the server's modules and inspect_ai blocked, and the runner's flow end to end (open, a

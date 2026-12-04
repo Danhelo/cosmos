@@ -72,6 +72,10 @@ Nothing changes for the eval. The plugin never blocks it and never raises into i
   no stream; the eval runs as without the plugin.
 - A request that fails is tried three times with a short backoff; then the stream of the samples in it ends,
   with one warning line. Samples that start later try again.
+- If cosmos cannot be reached at all (a restart or a deploy: the connection is refused, or the proxy in front
+  of it answers 502, 503 or 504), the plugin keeps trying for up to 5 minutes, without a warning, and what
+  the eval adds meanwhile waits in the queue. When cosmos is back, everything arrives in order and nothing is
+  lost. Past 5 minutes the stream of the samples in the waiting request ends, with one warning line.
 - If too much waits to be sent (10,000 events or 64 MB), the stream of the sample whose event does not fit
   ends, with one warning line.
 - If the project is over its storage quota, cosmos refuses the events with HTTP 507. That is an answer, not
