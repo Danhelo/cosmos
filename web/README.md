@@ -1,6 +1,12 @@
 # cosmos web
 
 React 18 + Vite + TypeScript SPA for cosmos. `npm run build` writes `dist/`, which the API serves.
+Route pages load on first use: `src/pages/lazy.ts` lists them, and `App.tsx` and `SharedApp.tsx` take every
+page from there (importing a page directly elsewhere puts it back in the first download). Layout's outlet
+(`PageOutlet` in `src/components/ErrorBoundary.tsx`) shows the loading rows while a page's code arrives and an
+error notice if the page crashes, keeping the sidebar; `PartBoundary` does the same for a part of a page.
+`useAsync` (`src/hooks.ts`) aborts a superseded load through the signal it passes to the loader, and returns
+no data for new deps unless the call passes `{ keepPrevious: true }`.
 
 ```sh
 npm install
@@ -10,7 +16,8 @@ npm run dev:mock   # same UI against in-browser fixtures (src/mock/), no backend
                    # conclusions by default, ?mock_blind=1 opens blind review (the veil), ?mock_seen=1
                    # closes it, ?mock_answered=all answers every claim
 npm run test       # vitest: pure helpers in src/lib/, the kit, and the style rules (src/lib/styles.test.ts)
-npm run lint       # tsc --noEmit
+npm run lint       # tsc --noEmit, then ESLint (typescript-eslint, react-hooks) with no warnings allowed
+npm run format     # Prettier (.prettierrc.json); format:check only reports
 npm run build
 npm run build:mock # dist-mock/: the mock app, which the screenshot, kit and contrast checks serve
 ```

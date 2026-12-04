@@ -116,8 +116,8 @@ Web, from `web/`:
 npm ci && npm run lint && npm run test && npm run build && npm run build:mock
 ```
 
-`npm run lint` is `tsc --noEmit`. `npm run test` runs vitest on `src/**/*.test.ts`, which includes
-`src/lib/styles.test.ts`: the style rules of [`docs/ui.md`](docs/ui.md) hold in every file (colours only from
+`npm run lint` is `tsc --noEmit` and then ESLint (`web/eslint.config.js`) with no warnings allowed. `npm run
+test` runs vitest on `src/**/*.test.ts`, which includes `src/lib/styles.test.ts`: the style rules of [`docs/ui.md`](docs/ui.md) hold in every file (colours only from
 `tokens.css`, the type, radius and spacing scales, three breakpoints, no `dangerouslySetInnerHTML`, inline
 styles only for the measured values it lists). Build pages from the kit (`web/src/components/ui/`) and put a
 rule in the stylesheet of what it styles; `scripts/browser_checks/contrast.cjs` fails on any text, field edge or
