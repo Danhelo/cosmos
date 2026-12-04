@@ -29,10 +29,10 @@ a day. They never carry transcript text; the only quoted text is the comment tha
 
 from __future__ import annotations
 
-import ipaddress
 import logging
 import re
 import socket
+import time
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Any
@@ -66,6 +66,7 @@ from cosmos.models import (
     Study,
     User,
 )
+from cosmos.oauth import guarded_transport, is_public
 from cosmos.projects import Caller, is_site_admin, load_caller, project_roles, project_settings
 
 log = logging.getLogger(__name__)
@@ -598,7 +599,7 @@ def public_host(host: str) -> bool:
         addresses = _addresses(host)
     except OSError:
         return False
-    return bool(addresses) and all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addresses)
+    return bool(addresses) and all(is_public(a) for a in addresses)
 
 
 def webhook_body(url: str, text: str) -> dict[str, str]:
@@ -618,10 +619,12 @@ def post_webhook(project: Project, text: str) -> bool:
     if urlsplit(url).scheme != "https" or not public_host(host):
         log.warning("project %s: notify webhook skipped, its host is not a public https server", project.slug)
         return False
+    # The transport checks the address again as it connects, so a name that resolves elsewhere by then
+    # (DNS rebinding) still cannot reach the server's own network.
+    transport = guarded_transport(lambda name: _addresses(name), deadline=time.monotonic() + WEBHOOK_TIMEOUT)
     try:
-        response = httpx.post(
-            url, json=webhook_body(url, text), timeout=WEBHOOK_TIMEOUT, follow_redirects=False
-        )
+        with httpx.Client(transport=transport, trust_env=False, follow_redirects=False) as client:
+            response = client.post(url, json=webhook_body(url, text), timeout=WEBHOOK_TIMEOUT)
     except httpx.HTTPError as exc:
         log.warning("project %s: notify webhook failed: %s", project.slug, type(exc).__name__)
         return False

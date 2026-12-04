@@ -266,14 +266,29 @@ def resolve_host(host: str) -> list[str]:
     return sorted({info[4][0] for info in infos})
 
 
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
+"""The well-known NAT64 prefix: a host with NAT64 routing reaches the IPv4 address in the last 32 bits."""
+IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
+"""The deprecated IPv4-compatible addresses `::a.b.c.d` (`::` and `::1` among them)."""
+
+
 def is_public(address: str) -> bool:
-    """Whether `address` is a public unicast address (not private, loopback, link-local, shared, ...)."""
+    """Whether `address` is a public unicast address (not private, loopback, link-local, shared, ...). An
+    IPv6 address that carries an IPv4 one (mapped, NAT64, IPv4-compatible, 6to4, Teredo) is judged by the IPv4
+    address it reaches."""
     try:
         ip = ipaddress.ip_address(address.split("%", 1)[0])
     except ValueError:
         return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif ip in NAT64 or ip in IPV4_COMPATIBLE:
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        elif ip.sixtofour is not None:
+            ip = ip.sixtofour
+        elif ip.teredo is not None:
+            ip = ip.teredo[1]
     return ip.is_global and not ip.is_multicast
 
 

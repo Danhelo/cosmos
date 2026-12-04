@@ -661,6 +661,11 @@ def test_webhook_targets_must_be_public(world: World, webhook: str, monkeypatch:
             assert not notifications.post_webhook(project, "a failure is logged, not raised")
             router.post(SLACK).mock(side_effect=httpx.ConnectError("down"))
             assert not notifications.post_webhook(project, "neither is this one")
+    # a name that resolves elsewhere by the time the webhook connects (DNS rebinding) is refused then
+    answers = iter([["93.184.216.34"], ["10.0.0.5"]])
+    monkeypatch.setattr(notifications, "_addresses", lambda host: next(answers))
+    assert not notifications.post_webhook(project, "rebound")
+    assert next(answers, None) is None  # checked before, and again as it connected
     assert notifications.webhook_body(DISCORD, "hi") == {"content": "hi"}
     assert notifications.webhook_body(SLACK, "hi") == {"text": "hi"}
 
