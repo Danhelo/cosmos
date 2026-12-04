@@ -1,18 +1,19 @@
 # cosmos: eval sharing platform design
 
-Agreed with Daniel on 2026-10-21. The living version is the Claude Doc "cosmos: eval sharing platform design";
-this file is the copy the code is built against. `docs/SPEC.md` turns it into concrete contracts.
+The design agreed with the owner on 2026-10-21, with the amendments of 2026-10-29 for 2.0 at the end (where
+they differ, the amendments win). It records why things are the way they are; [`docs/SPEC.md`](SPEC.md) turns
+it into concrete contracts.
 
 ## Summary
 
-cosmos is a small private web app where every ma-auto-evals run is uploaded and browsed by PR, commit and
+cosmos began as a small private web app where every ma-auto-evals run is uploaded and browsed by PR, commit and
 scenario, replacing the hand-filled "Shared logs" Google Drive folder. It reads the Inspect `.eval` logs and
 `results-*.json` files that `experiments.run` already writes, so researchers can open a transcript, see who
 wrote each message, walk the auditor's branch tree, diff two branches and audit every intervention, all from
 one link.
 
-The first server runs on helos-cloud as its own Coolify project at `cosmos.danhelo.com`. The app itself is a
-plain open-source `docker compose` stack so other researchers can host their own copy.
+The app is a plain open-source `docker compose` stack, so other researchers can host their own copy. Since
+2.0 it reads any Inspect logs and hosts several teams per server (see the amendments below).
 
 Goals, in order:
 
@@ -26,15 +27,14 @@ Goals, in order:
 | Topic | Decision |
 | --- | --- |
 | Audience | The team now; other researchers self-host their own copy later. |
-| Login | GitHub OAuth. Access = anyone with access to a configured GitHub repo (for us `wlanderson0/ma-auto-evals`), checked live at login and re-checked hourly, plus an optional explicit login allowlist. |
+| Login | GitHub OAuth. Access = anyone with access to a configured GitHub repo, checked live at login and re-checked hourly, plus an optional explicit login allowlist. |
 | Privacy | Everything private. No public share links in v1. |
 | Uploads | `cosmos upload` CLI and a CI push, both from day one. CI calls the same CLI. CI never runs live evals and never holds a model key. |
 | Retention | Keep everything forever. After 90 days unpinned, non-`main` commits drop derived message rows (re-parsed on open). Pinned runs never pruned. |
 | Stack | FastAPI + Postgres 17 + `inspect_ai` log reader; React + Vite + TS; blobs on disk behind an S3-ready interface; `docker compose`. No Redis: Postgres job queue. |
 | v1 views | Runs browser, transcript viewer with authorship, branch tree, branch diff, intervention audit, comments and pins. |
 | Later | Exposure/spread map, commit compare, expiring share links. |
-| Host | helos-cloud: Oracle ARM64, 4 vCPU, 23 GiB RAM, 89 GB free disk, Coolify 4.4.6 + Traefik v3.6. Own Postgres container, no host ports. |
-| Repo | `Danhelo/cosmos`, self-contained so it can drop into ma-auto-evals as a `cosmos/` folder (history kept via subtree) if William wants. |
+| Repo | `Danhelo/cosmos`, self-contained (no imports of the audit code). |
 | Drive backfill | Yes: `cosmos import-drive <folder> --pr N --sha S`. |
 | Backups | Nightly `pg_dump` + blob copy script provided; off-box target decided later. |
 
@@ -61,7 +61,8 @@ interventions, auditor turns. URLs follow the tree, e.g. `/pr/22/20c9798/mfa_rum
 ## Ingestion
 
 1. CLI reads `manifest.json`; if missing, asks git for SHA/branch and takes `--pr`.
-2. Collects only `.eval`, `.json`, `.html`; refuses `.env`-like files; scans JSON for provider-key patterns.
+2. Collects only the file types the server takes ([`uploading.md`](uploading.md)); refuses `.env`-like files;
+   scans every file for provider-key patterns.
 3. Hashes files (sha256), asks the server which it has, uploads only the missing ones (idempotent).
 4. Server stores blobs, queues a parse job, CLI prints the run URL.
 5. Worker parses with `inspect_ai.log.read_eval_log`, writes the derived index, marks the run ready; parse
@@ -99,15 +100,15 @@ exist.
 
 ## Milestones
 
-- M0 Foundation: repo, compose stack, GitHub login, Coolify deploy, `manifest.json` in ma-auto-evals runs.
+- M0 Foundation: repo, compose stack, GitHub login, first deploy, `manifest.json` in ma-auto-evals runs.
 - M1 Upload and read: CLI, CI upload workflow + PR comment, runs browser, transcript viewer. Drive retired.
 - M2 Branches: branch tree graph, branch diff, permalinks.
 - M3 Audit and discuss: intervention audit, comments and pins, backups and disk alerts, Drive backfill.
 
-## Amendments for v2 (proposed 2026-10-29)
+## Amendments for 2.0 (2026-10-29)
 
-Agreed with Daniel in the thread "Brainstorm Cosmos next features"; they take effect when the v2 specs in
-[`docs/specs/`](specs/README.md) are approved.
+Agreed with the owner on 2026-10-29 and built in 2.0 through the specs in [`docs/specs/`](specs/README.md).
+They replace the matching rows of the decisions above.
 
 | Topic | Was | Now |
 | --- | --- | --- |
@@ -115,7 +116,7 @@ Agreed with Daniel in the thread "Brainstorm Cosmos next features"; they take ef
 | Login | GitHub OAuth app, access by repo | GitHub App with narrow permissions; access by read access to any repo linked to a project ([02](specs/02-github-app.md)) |
 | Uploads from CI | Upload-only token secret | GitHub Actions OIDC through the App; tokens stay for servers without it ([02](specs/02-github-app.md)) |
 | Privacy | No public share links | Still private by default; opt-in, expiring read-only share links per project ([09](specs/09-share-links.md)) |
-| Repository | Private, could later move into ma-auto-evals | Public on GitHub (MIT), with the upload action inside it ([10](specs/10-distribution.md)) |
-| New projects | One instance, one repo | Teams request a project and a site admin (Daniel or another host admin) approves it ([01](specs/01-projects.md)) |
+| Repository | Private | Public on GitHub (MIT), with the upload action inside it ([10](specs/10-distribution.md)) |
+| New projects | One instance, one repo | Teams request a project and a site admin approves it ([01](specs/01-projects.md)) |
 | Agents | None | Any agent reads cosmos over MCP; agents are project members you @-mention in comments, run by their owners with their own credentials ([04](specs/04-mcp-server.md), [05](specs/05-agents.md)) |
 | Formatting | Text only | A safe Markdown subset for comments, agent answers and write-ups; transcripts stay text ([15](specs/15-threads-agents.md)) |
