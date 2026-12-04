@@ -32,6 +32,11 @@
   grid-column: 2;
   min-width: 0;
 }
+/* main takes the focus after the skip link and after a new page (components/ScrollMemory.tsx): a place to start
+   reading from, not a control, so no ring around the whole page */
+.main:focus-visible {
+  outline: none;
+}
 /* reading mode (components/ReadingMode.tsx): the sidebar or the rail leaves, and main takes its column */
 .app[data-reading-mode][data-nav] {
   --app-nav-w: 0px;

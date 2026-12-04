@@ -7,7 +7,7 @@
 // advances one step per poll and answers after six), one answered with a trace of 6 steps and a Markdown table,
 // one failed and one stopped. On the L2 study: its own thread and a claim thread, held while the viewer reviews
 // it blind (spec 17's veil, `?mock_blind=1`), and a thread on a message of its audit run's sample, which is not. Three asks of the viewer:
-// one on the sample, one moved into the sample's thread, and one on the study, held while the viewer reviews it blind. Agents in each activity: @vera working, @triage ready, @buzz-scout away,
+// one on the sample, one moved into the sample's thread, and one on the study, held while the viewer reviews it blind. Agents in each activity: @vera working, @triage ready, @chat-scout away,
 // @scribe needs an API key, @judge-old off. `/api/live` is off (503), so the web app polls.
 import {
   ApiError,

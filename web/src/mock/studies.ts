@@ -32,7 +32,7 @@ function studyRun(slug: string, name: string, hours: number, experiment: string 
     sha: SHA,
     short_sha: SHA.slice(0, 7),
     branch: null,
-    uploader: "lena-l2",
+    uploader: "lena",
     created_at: ago(hours),
     ready_at: ago(hours - 0.01),
     pinned: false,

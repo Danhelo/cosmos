@@ -72,8 +72,9 @@ export const inspectRuns: RunSummary[] = [
     short_sha: "7c41e09",
     branch: "main",
     uploader: "ben-okafor",
-    created_at: ago(36),
-    ready_at: ago(35.9),
+    // the newest run of the project, so Home's runs lead with a plain Inspect eval
+    created_at: ago(0.05),
+    ready_at: ago(0.04),
     pinned: false,
     scenarios: ["fix_the_tests"],
     conditions: ["claude-sonnet-4-5"],

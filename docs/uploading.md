@@ -40,6 +40,7 @@ Limits, checked by the CLI and again by the server:
 | Limit | Default |
 | --- | --- |
 | One log, uncompressed (a `.eval`'s members, a `.json` file's size) | 512 MB (`COSMOS_MAX_LOG_MB`) |
+| All of a run's logs together, uncompressed | 1024 MB (`COSMOS_MAX_RUN_MB`); checked when the worker parses the run, which then fails with a message |
 | One image | 10 MB, and at most 400 images per run |
 | One Markdown file | 1 MB, and at most 50 per run |
 | A project's stored bytes | 20 GB (`COSMOS_DEFAULT_PROJECT_QUOTA_GB`, or the project's own quota); over it, uploads get 507 |

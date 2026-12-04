@@ -6,6 +6,7 @@ import { SnippetBlock } from "../components/Snippet";
 import { ButtonLink, Kbd, PageHeader } from "../components/ui";
 import { useCurrentProject, useDocumentTitle, useMe } from "../hooks";
 import { INSTALL_CLI } from "../lib/agents";
+import { MA_AUTO_EVALS_URL } from "../lib/glossary";
 import { actionStep, GUIDE_AGENTS_PATH, GUIDE_CRUMB, shotSize, shotSrc, uploadCommands, type GuideShot } from "../lib/guide";
 import { chord } from "../lib/palette";
 import { roleIn, runsPath } from "../lib/projects";
@@ -95,8 +96,8 @@ export function GuidePage() {
       <p className="guide-lede">
         cosmos keeps a team&apos;s <a href="https://inspect.aisi.org.uk/">Inspect</a> eval logs in projects. Upload a folder of logs, read its
         transcripts, talk about what you find and let an agent help. Logs from frameworks built on Inspect (multi-agent runs, automated audits) show
-        their extra records too. Commands below are for this server{project ? <> and the project <code>{project}</code></> : null}; replace
-        the words in capitals.
+        their extra records too. Commands below are filled in for this server and the project you are in;
+        replace the words in capitals.
       </p>
       <GuideContents items={STEPS} />
 
@@ -124,8 +125,12 @@ export function GuidePage() {
             <Command text={cmd.upload} />
           </li>
           <li>
-            A framework&apos;s runner works the same: point <code>cosmos upload</code> at the folder it writes. For example, ma-auto-evals&apos; offline
-            audit of a multi-agent run (no model key, no cost), whose branches and interventions cosmos shows too:
+            A framework&apos;s runner works the same: point <code>cosmos upload</code> at the folder it writes. For example, the offline audit of a
+            multi-agent run in{" "}
+            <a href={MA_AUTO_EVALS_URL} target="_blank" rel="noopener noreferrer">
+              ma-auto-evals
+            </a>{" "}
+            (a research repository for automated auditing; no model key, no cost), whose branches and interventions cosmos shows too:
             <Command text={cmd.frameworkRun} />
             <Command text={cmd.frameworkUpload} />
           </li>

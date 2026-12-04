@@ -263,6 +263,9 @@ describe("healthQueue", () => {
   it("reads health:<level> and ignores anything else", () => {
     expect(healthQueue("health:dirty")).toBe("dirty");
     expect(healthQueue("health:notice")).toBe("notice");
+    expect(healthQueue("health:warning")).toBe("notice");
+    expect(healthQueue("health:problem")).toBe("dirty");
+    expect(healthQueue("health:unflagged")).toBe("clean");
     expect(healthQueue("health:clean")).toBe("clean");
     expect(healthQueue("health:bad")).toBeNull();
     expect(healthQueue("tag:x")).toBeNull();

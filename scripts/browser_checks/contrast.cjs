@@ -317,7 +317,7 @@ const MOCK_PAGES = [
   ["study-ledger", "/studies/st4dy7ab?tab=ledger", ".study-ledger table tbody tr"],
   ["study-transcript", "/studies/st4dy7ab?tab=transcript", "[id^=msg-]"],
   ["study-brief", "/studies/st4dy7ab?tab=brief", ".study-text"],
-  ["project-empty", "/p/orbit-dev", "main .first-run, main .empty-title"],
+  ["project-empty", "/p/playground", "main .first-run, main .empty-title"],
   ["compare", "/compare", "main form.compare-pick"],
   ["search-events", "/p/evals-lab/search?mode=events&op=rewrite_message", "main table tbody tr"],
   ["github-setup-empty", "/github/setup", "main .empty-title, main #github-app-heading"],

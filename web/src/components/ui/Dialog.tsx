@@ -67,10 +67,14 @@ function ModalDialog({ open, onClose, title, subtitle, icon, size = 560, footer,
         e.preventDefault();
         onClose();
       }}
-      // the backdrop closes it only when the press started there too: a text selection dragged out of a field
-      // ends on the backdrop, and its click lands on the dialog
+      // the backdrop closes it only when the press started and ended there: a text selection dragged out of a
+      // field ends on the backdrop, and a press dragged from the backdrop into the frame ends inside, and either
+      // click lands on the dialog itself (the common ancestor)
       onPointerDown={(e) => {
         pressedBackdrop.current = e.target === e.currentTarget;
+      }}
+      onPointerUp={(e) => {
+        if (e.target !== e.currentTarget) pressedBackdrop.current = false;
       }}
       onClick={(e) => {
         const fromBackdrop = pressedBackdrop.current;

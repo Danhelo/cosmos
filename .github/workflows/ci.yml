@@ -154,7 +154,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
-      # The web lint: `tsc --noEmit` today; widen this step (not a new one) when the lint grows.
+      # The web lint: `tsc --noEmit`, then ESLint with no warnings allowed (web/eslint.config.js).
       - name: Lint
         run: npm run lint
       - run: npm run build
@@ -213,7 +213,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [kit, contrast, reading, motion, print]
+        check: [kit, contrast, reading, routes, motion, print]
     env:
       # The version the checks were written against; installed into a scratch folder, not web/package.json.
       PLAYWRIGHT_VERSION: "1.63.0"

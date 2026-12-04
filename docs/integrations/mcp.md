@@ -96,7 +96,7 @@ Reading tools are marked read-only, so clients can run them without asking each 
 | `get_timeline` | One of a sample's Inspect timelines |
 | `search` | Full-text search over transcript messages |
 | `list_comments` | Comments on a run, sample, study or claim |
-| `get_health` | A run's health level and what raised it |
+| `get_health` | A run's health level (`clean`, `notice` or `dirty`: the app's unflagged, warning and problem) and what raised it |
 | `compare_runs` | A run against a baseline run, cell by cell |
 | `get_results` | A run's results per target agent for one measure |
 | `compare_cells` | Fisher's exact test between two cells of a run's results |

@@ -177,6 +177,16 @@ export function PageOutlet({ onFeedback }: { onFeedback?: () => void }) {
   );
 }
 
+/** A shell's outlet (account settings, the guide, site admin): the section's page under its own RouteBoundary and
+ * Suspense, so the shell's heading and section nav stay while a section's code loads or when it crashes. */
+export function ShellOutlet({ children, onFeedback }: { children?: ReactNode; onFeedback?: () => void }) {
+  return (
+    <RouteBoundary onFeedback={onFeedback}>
+      <Suspense fallback={<Loading rows={6} />}>{children ?? <Outlet />}</Suspense>
+    </RouteBoundary>
+  );
+}
+
 /** Around a part of a page that can fail alone (a lazy tab): a danger callout in its place, the page around it
  * kept. A failed chunk reloads once, as for a page. */
 export function PartBoundary({ children, label = "This part", resetKey }: { children?: ReactNode; label?: string; /** Tries again when it changes (another tab). */ resetKey?: unknown }) {

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { CompareCell, Regression, RegressionRule } from "../api";
 import {
+  levelFromParam,
+  levelParam,
   LEVEL_LABEL,
   levelCount,
   cellChanged,
@@ -187,8 +189,20 @@ describe("cellHref", () => {
 
 describe("queueHref", () => {
   it("opens a sample in a health level's queue", () => {
-    expect(queueHref(101, "dirty")).toBe("/samples/101?queue=health:dirty");
-    expect(queueHref(7, "notice")).toBe("/samples/7?queue=health:notice");
+    expect(queueHref(101, "dirty")).toBe("/samples/101?queue=health:problem");
+    expect(queueHref(7, "notice")).toBe("/samples/7?queue=health:warning");
+  });
+});
+
+describe("levels in URLs", () => {
+  it("writes the label and reads the label or the API's word", () => {
+    expect(levelParam("dirty")).toBe("problem");
+    expect(levelFromParam("problem")).toBe("dirty");
+    expect(levelFromParam("warning")).toBe("notice");
+    expect(levelFromParam("unflagged")).toBe("clean");
+    expect(levelFromParam("notice")).toBe("notice");
+    expect(levelFromParam("bad")).toBeUndefined();
+    expect(levelFromParam(null)).toBeUndefined();
   });
 });
 

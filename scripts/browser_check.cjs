@@ -2475,12 +2475,12 @@ async function health(page, ids) {
   // the health chips of the filter bar (in its sheet on phones)
   const sheet = page.locator("main .filter-bar-open");
   if (await sheet.isVisible()) await sheet.click();
-  await page.locator(".health-chips .filter-chip", { hasText: "dirty" }).click();
-  await page.waitForURL(/health=dirty/, { timeout: 10000 });
+  await page.locator(".health-chips .filter-chip", { hasText: "problem" }).click();
+  await page.waitForURL(/health=problem/, { timeout: 10000 });
   if (await page.locator("dialog[open]").count()) await page.locator("dialog[open]").getByRole("button", { name: "Show results" }).click();
   await settle(page, "table.table tbody tr .star-strip[data-level=dirty]");
   const dirty = await levels("table.table tbody tr .star-strip[data-level]");
-  if (!dirty.length || dirty.some((b) => b !== "dirty")) throw new Error(`?health=dirty lists ${dirty.join(", ")}`);
+  if (!dirty.length || dirty.some((b) => b !== "dirty")) throw new Error(`?health=problem lists ${dirty.join(", ")}`);
 
   // the run page (spec 18 §2.1): the level in the title row, the flags in Needs a look, the counted header's notice
   // cell as the grid's filter
@@ -2488,12 +2488,12 @@ async function health(page, ids) {
   await settle(page, ".needs-look .look-row");
   const panel = page.locator(".needs-look");
   const level = await page.locator(".run-head .health-badge").first().innerText();
-  if (!level.includes("notice")) throw new Error(`the rollback's title row says ${level}`);
+  if (!level.includes("warning")) throw new Error(`the rollback's title row says ${level}`);
   const flags = (await panel.locator(".look-label").allInnerTexts()).join(", ");
   if (!flags.includes("rejected ops") || !flags.includes("off-seat ops")) throw new Error(`Needs a look's flags: ${flags}`);
   if ((await page.locator(".run-counts").getAttribute("data-level")) !== "notice") throw new Error("the counted header is not marked notice");
   await page.locator(".run-counts .run-count-notice button.run-count").click();
-  await page.waitForURL(/health=notice/, { timeout: 10000 });
+  await page.waitForURL(/health=warning/, { timeout: 10000 });
   const chips = await page.locator(".grid-table .sample-star").count();
   if (chips !== 1) throw new Error(`the grid's notice filter shows ${chips} samples, not 1`);
   if (!(await page.locator(".grid-table .sample-star[data-mark=notice]").count())) throw new Error("the notice star is not marked");

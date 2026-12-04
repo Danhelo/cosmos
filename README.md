@@ -26,7 +26,7 @@ bucket with no permissions, a screenshot in chat. cosmos keeps them on one serve
   invitations. Share links for people without an account are opt-in and expire.
 - **Agents in the loop.** Connect Claude, ChatGPT, Codex, Cursor or Gemini CLI over MCP to read runs as
   yourself, or add an agent to a project that answers @-mentions in threads with links to the exact messages.
-- **Trust at a glance.** Each run gets a health level (clean, notice, dirty) from errors, limits, missing
+- **Trust at a glance.** Each run gets a health level (unflagged, warning or problem) from errors, limits, missing
   scores and parse warnings, and a comparison with its baseline.
 - **Multi-agent and study views.** For orbit_audit runs: authorship of every message, branch trees, branch
   diffs, an audit of every intervention. For L2 studies: claims with citations, cosmos's own recount, blind
@@ -127,9 +127,9 @@ inspect_swarm members and budgets, Orbit's channels, orbit_audit's branches and 
 ## Who can sign in
 
 **Everyone signs in with a GitHub account** (github.com or GitHub Enterprise Server). There is no email, Google,
-OIDC or SAML sign-in. Someone can open a project when they can read a GitHub repository linked to it, when a
-project admin invited their GitHub login, or when they are a site admin; a team without a repository just
-invites people. A development login exists for a server on your own machine.
+OIDC or SAML sign-in. Someone can open a project when they can read a private GitHub repository linked to it
+(or push to a linked public one), when a project admin invited their GitHub login, or when they are a site admin;
+a team without a repository just invites people. Linking a repository takes push access to it. A development login exists for a server on your own machine.
 
 ## Self-hosting
 

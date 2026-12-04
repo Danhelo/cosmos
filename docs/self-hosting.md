@@ -24,7 +24,7 @@ What someone can open is decided per project:
 
 | Who | Can open |
 | --- | --- |
-| Anyone who can read a repository linked to a project (with the App installed on it) | that project, re-checked every hour |
+| Anyone who can read a private repository linked to a project, or push to a linked public one (with the App installed on it) | that project, re-checked every hour |
 | Anyone a project admin invited by GitHub login | that project, even before they first sign in |
 | Site admins (`COSMOS_ADMIN_LOGINS`, the person who ran the setup, or promoted later) | every project and the admin pages |
 | Any other GitHub account | nothing; with `COSMOS_PROJECT_CREATION=approval` (the default) they may request a project, with `admin` they cannot sign in at all |
@@ -123,7 +123,8 @@ names the compose project after the resource's UUID, so the volumes are `<uuid>_
 
 Any other reverse proxy works the same way: route the hostname to service `web`, port
 8000, lift request body limits (nginx: `client_max_body_size 0;`) and pass `X-Forwarded-Proto` and
-`X-Forwarded-For` (cosmos trusts them for https detection).
+`X-Forwarded-For` (cosmos believes them from the peers `COSMOS_FORWARDED_ALLOW_IPS` lists, by default loopback
+and private addresses, for https detection and the client address).
 
 ## Path 3: existing Postgres and S3
 
@@ -158,8 +159,9 @@ storage step checks the bucket for you.
 
 ## Path 4: without Docker
 
-cosmos is a Python package; the server needs its `server` extra, Python 3.11+ and Postgres 14+. Build the web
-app once (Node 20+), or leave `COSMOS_WEB_DIST` unset to serve only the API:
+cosmos is a Python package; the server needs its `server` extra, Python 3.11+ and Postgres (16 and 17 are
+tested). The wheel on PyPI carries the web app; from a checkout, build it once (Node 22, or 20.19+), or skip the
+build to serve only the API:
 
 ```bash
 git clone https://github.com/Danhelo/cosmos.git && cd cosmos
@@ -256,7 +258,7 @@ The code works once and expires after 24 hours. Lost it? Restart `web`, or print
 5. **Storage:** check that the blob store keeps a file (it writes, reads back and deletes a small one).
 6. **Contact email** (optional): shown to people who sign in but cannot open any project yet.
 
-Every step stays on `/setup` for site admins (user menu → **Server setup**).
+Once the server has a site admin, the same steps are on **Admin → Server** (`/admin/server`).
 
 **Prefer environment variables?** Create the App by hand as in [GitHub App](#github-app) (or keep a GitHub
 OAuth app, as before v2) and set its variables and `COSMOS_ADMIN_LOGINS=<your-login>` in `.env`. Environment variables always win over what the setup stored, and
@@ -304,7 +306,7 @@ uv tool install cosmos-evals          # or: pipx install cosmos-evals, pip insta
 To try an unreleased change, install from the repository instead:
 `uv tool install git+https://github.com/Danhelo/cosmos`.
 
-Create a token in the web app under **API tokens** in the user menu (`/settings/tokens`), then:
+Create a token in the web app under **Settings → API tokens** in the account menu (`/settings/tokens`), then:
 
 ```bash
 cosmos login --url https://cosmos.example.org    # paste the token when asked; --project SLUG to pick one
@@ -326,7 +328,7 @@ From GitHub Actions, use the upload action (`uses: Danhelo/cosmos/action@v2`); s
 [`ci-upload.md`](ci-upload.md). With the [GitHub App](#github-app) installed on a repository, its workflows
 upload with their GitHub Actions OIDC token (no stored secret), and the App adds a `cosmos` check run to each
 uploaded commit and, if a project admin turns it on, a comment on the pull request. Each linked repository's
-options are under the project's **Settings → Repositories**. Servers without the App use an upload token.
+options are under the project's **Settings → Repositories & CI**. Servers without the App use an upload token.
 
 ## GitHub App
 
@@ -391,10 +393,11 @@ all, so the two are never mixed.
 (the project settings page links there for every linked repository without it). GitHub then sends them to
 `/github/setup`, which lists the installation's repositories they can read and links them to a project they
 administer (at most 20 at a time), or fills in a new project request with them. A repository the App is not
-installed on cannot be linked, and its readers do not become project members. A **public** repository, which
-anyone can read, is linked only by someone who can push to it (or by a site admin): with the App, its link
-also decides where the repository's CI uploads and check runs go. For the same reason a public link makes
-members only of those who can push to the repository; invite anyone else who should see the project. While GitHub has an installation suspended,
+installed on cannot be linked, and its readers do not become project members. Linking a repository, public
+or private, takes push access to it (or a site admin): a link decides who opens the project and, with the App,
+where the repository's CI uploads and check runs go, so reading the repository is not enough. A **public**
+repository, which anyone can read, makes members only of those who can push to it; invite anyone else who
+should see the project. While GitHub has an installation suspended,
 its repositories' links stay inactive.
 
 **CI tokens** must be minted for this server: `COSMOS_OIDC_AUDIENCE` is the `aud` they must carry, by default
@@ -429,8 +432,9 @@ Runs live in **projects**, one per team. Each project has members with a role (`
 `admin`), linked GitHub repositories, settings and a storage quota, and nobody sees a project they cannot
 open. **Site admins** run the server: they see every project and the admin pages, and approve new projects.
 
-- Someone can open a project when they can read one of its linked repositories (checked at login and
-  re-checked every `COSMOS_ACCESS_CHECK_MINUTES`, default 60; losing access removes them), when a project
+- Someone can open a project when they can read one of its linked repositories (push to it, for a public
+  one; checked at login and re-checked every `COSMOS_ACCESS_CHECK_MINUTES`, default 60; losing access removes
+  them), when a project
   admin invited their GitHub login (in the project's **Settings → Members**; it works before they ever
   signed in), or when they are a site admin. With the GitHub App, "can read a linked repository" also needs
   the App installed on it. With `COSMOS_GITHUB_AUTH=oauth`, since a private repository is only visible with
@@ -479,7 +483,7 @@ keep those logs private, or leave the path out of them.
 
 ## Feedback
 
-Every page has a **Feedback** button (in the user menu on phones) that sends a bug, an idea or a question,
+**Send feedback** in the account menu (and the command palette) sends a bug, an idea or a question,
 with the page details the sender sees and may trim, and optionally a screenshot. Site admins read and triage
 the reports on **Admin → Feedback**; senders follow theirs on **My feedback**. To turn reports into GitHub
 issues, install the GitHub App on a repository with Issues write (the App `/setup` registers asks for it) and
@@ -745,7 +749,7 @@ of runs, so keep the command's output as the record of why a run was deleted.
   so set that first.
 - **Logged in users bounce back to login, or see no projects:** they cannot read any linked repository and
   have no invite (with `COSMOS_PROJECT_CREATION=admin` they are refused at login), the GitHub App is not
-  installed on the repository (the project's **Settings → Repositories** says so), or, with the OAuth app,
+  installed on the repository (the project's **Settings → Repositories & CI** says so), or, with the OAuth app,
   an org restricts it. Invite them in the project's settings, or link a repository they can read.
 - **Webhooks fail in the App's "Advanced" tab:** 503 means `COSMOS_GITHUB_WEBHOOK_SECRET` is not set, 401
   that it differs from the App's webhook secret. Missed deliveries can be redelivered from there; `cosmos

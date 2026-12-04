@@ -52,7 +52,7 @@ releases, or an exact `@v2.x.y`.
 
 **Credentials.** Either:
 
-- a **token**: in cosmos, **API tokens** in the user menu (`/settings/tokens`), scope **upload**, bound to
+- a **token**: in cosmos, **Settings → API tokens** in the account menu (`/settings/tokens`), scope **upload**, bound to
   the project; store it as a repository secret (`COSMOS_TOKEN`) and pass it as `token`; or
 - **no token**: grant the job `permissions: id-token: write` and install the server's GitHub App on the
   repository. The action then runs `cosmos upload --github-oidc`, which sends GitHub's OIDC token, and cosmos
@@ -134,10 +134,10 @@ This repository tests the action against a throwaway server on every change to i
 ### One-time setup
 
 1. Install the cosmos App on the repository whose workflow uploads (from `https://github.com/apps/<slug>`,
-   or the link on the project's **Settings → Repositories** page). A repository or organisation owner
+   or the link on the project's **Settings → Repositories & CI** page). A repository or organisation owner
    approves the installation.
 2. Link the repository to the project its runs belong to: GitHub sends you to cosmos's setup page after
-   the installation, or a project admin adds it under **Settings → Repositories**.
+   the installation, or a project admin adds it under **Settings → Repositories & CI**.
 3. On that settings page each linked repository has four options for GitHub Actions:
    - **Uploads from Actions** (on): workflows of this repository may upload with their OIDC token.
    - **Check run** (on): a `cosmos` check on the uploaded commit, in progress while the run is read, then
@@ -185,7 +185,8 @@ What cosmos checks, so a workflow cannot upload where it should not:
 The check run (and the PR comment) reads the run's health and its comparison with the project's baseline
 (the latest ready run on its default branch): titled like "18 samples · clean" or "2 regressions vs main", it
 fails when the run failed to parse or a `fail` regression rule fires, is neutral for notices and samples that
-are not clean, and succeeds otherwise. Its summary has the samples per scenario × condition, the health flags
+are not clean, and succeeds otherwise. The check names the health levels by their API values: `clean`,
+`notice` and `dirty` are the app's unflagged, warning and problem. Its summary has the samples per scenario × condition, the health flags
 and the regressions, with links to the run and the comparison.
 
 The run page shows where the run came from ("Via: GitHub Actions · cosmos #1234", linked to the workflow
@@ -211,7 +212,7 @@ Other repositories call it directly, without copying it.
 
 ### One-time setup
 
-1. In cosmos, open **API tokens** in the user menu, at `/settings/tokens`, and create a token with scope
+1. In cosmos, open **Settings → API tokens** in the account menu, at `/settings/tokens`, and create a token with scope
    **upload** for the project the runs belong to. It can only call the upload endpoints, and only uploads to
    that project (no `--project` needed).
 2. In the calling repository → **Settings → Secrets and variables → Actions**, add:

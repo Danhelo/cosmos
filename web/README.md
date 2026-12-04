@@ -1,6 +1,6 @@
 # cosmos web
 
-React 18 + Vite + TypeScript SPA for cosmos. `npm run build` writes `dist/`, which the API serves. Needs
+React 18 + React Router 7 + Vite 7 + TypeScript SPA for cosmos. `npm run build` writes `dist/`, which the API serves. Needs
 Node 22.
 Route pages load on first use: `src/pages/lazy.ts` lists them, and `App.tsx` and `SharedApp.tsx` take every
 page from there (importing a page directly elsewhere puts it back in the first download). Layout's outlet

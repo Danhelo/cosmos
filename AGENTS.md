@@ -39,11 +39,12 @@ src/cosmos/
   page_style.py      the colours, brand and layout of the pages the server writes itself (404, sign-in, OAuth)
   agents/            agents in threads: mentions (the one @-mention parser), inbox, hosted runner, the
                      `cosmos agent run` bridge (bridge.py, acp.py: CLI-only, no server imports), templates/
-  api/               app.py (create_app) plus one router per area: runs, samples, uploads, comments, ...
+  api/               app.py (create_app) plus one router per area: runs, samples, uploads, comments, ...;
+                     body_limit.py (the request body limits, an ASGI middleware)
   cli.py             Typer app `cosmos`: upload, login, import-drive, doctor, agent run, and the server commands
   setup.py           first-run setup: the setup code and the GitHub App manifest flow
   site_secrets.py    values the server stores encrypted with SECRET_KEY (env vars win)
-web/                 React 18 + Vite + TypeScript app (see web/README.md)
+web/                 React 18 + React Router 7 + Vite 7 + TypeScript app (see web/README.md); eslint.config.js
   src/api.ts         typed client for the HTTP API
   src/lib/           helpers (pure except theme.ts) and their *.test.ts files; misc.test.ts covers several;
                      lib/fixtures/ holds API responses for tests (scripts/make_web_fixtures.py writes them)
@@ -52,8 +53,10 @@ web/                 React 18 + Vite + TypeScript app (see web/README.md)
   src/components/    the app's shared components (Layout, Sidebar, PhoneBar, Palette, SidePanel: the shell;
                      BrandMark, Sky, RouteMark; Stars, Veil; comments, share, ...); threads/, ask/, home/,
                      panel/ and reports/ hold the threads, Ask, Home, side panel and reports parts
-                     (reading comforts: ScrollMemory, ReadingMode, Print, CiteChip, ui/ColumnHandle, ui/Peek)
-  src/pages/         one file per route; pages/sample/ holds the transcript, comment panel, branch tree, diff;
+                     (reading comforts: ScrollMemory, ReadingMode, Print, CiteChip, ui/ColumnHandle, ui/Peek);
+                     ErrorBoundary.tsx (the app's, a page's and a part's error boundaries, PageOutlet)
+  src/pages/         one file per route, loaded lazily through pages/lazy.ts; pages/sample/ holds the transcript,
+                     comment panel, branch tree, diff;
                      run/, study/, agents/ and settings/ the parts of those pages
   src/styles/        index.css imports tokens.css (the only literal colours), base.css, ui/ (the kit),
                      shell.css, pages/ (one per page), print.css (the paper) and motion.css (every
@@ -62,22 +65,30 @@ web/                 React 18 + Vite + TypeScript app (see web/README.md)
 action/              the upload action (`uses: Danhelo/cosmos/action@v2`): action.yml, install.sh, upload.sh
 deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh,
                      github-app-manifest.json
+Makefile             shortcuts for the checks CI runs: check, lint, format, test, web, fixtures, e2e
 scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, make_l2_fixtures.py,
-                     make_l2_audit_fixture.py,
-                     make_web_fixtures.py, compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
+                     make_l2_audit_fixture.py, make_fisher_fixture.py, make_web_fixtures.py, make_guide_shots.cjs
+                     (the in-app guide's pictures), make_brand_images.cjs (og.png, the touch icon),
+                     e2e_checks.sh (the stack checks against throwaway stacks, as CI's e2e job runs them),
+                     compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
                      OAuth flow), browser_check.cjs (Playwright check; browser_checks/ holds its kit, shell,
-                     palette, panel, reading, reports, contrast, motion and print modules,
+                     palette, panel, reading, reports, routes, contrast, motion and print modules,
                      theme.cjs and mock.cjs), github_app_check.py (the GitHub App
                      end to end, against tests/github_fake.py), setup_check.py (first-run setup),
                      agent_bridge_check.py (`cosmos agent run` against a running stack)
 tests/               pytest; conftest.py documents the shared fixtures; support/ holds fake agents for the
                      bridge tests (an --exec script, an ACP agent)
-tests/fixtures/      mockrun, rollback, schedule and l2 run folders, l2-audit (a study: three runs), inspect (an Inspect eval set) and swarm (one log)
+tests/fixtures/      mockrun, rollback, schedule and l2 run folders, l2-audit (a study: three runs), inspect (an
+                     Inspect eval set), swarm, swarm-0.3 and swarm-0.4 (one log each), agent-streams (agent CLI
+                     event streams) and fisher_grid.json
 docs/                README (the map), design, SPEC, ui (tokens, kit, style checks), self-hosting, uploading,
-                     ci-upload, glossary, known-limitations, verification; integrations/ (API, MCP, agents);
-                     specs/ holds the 2.0 feature specs
-.github/workflows/   ci.yml, release.yml (image to GHCR, package to PyPI, major tag), upload.yml (reusable
-                     upload workflow), action-test.yml (the action against a throwaway server)
+                     ci-upload, compatibility, releasing, glossary, known-limitations, verification;
+                     integrations/ (API, MCP, agents); specs/ holds the 2.0 feature specs; img/ the README's
+                     pictures
+.github/workflows/   ci.yml, release.yml (CI, then image to GHCR, package to PyPI, major tag), upload.yml
+                     (reusable upload workflow), action-test.yml (the action against a throwaway server),
+                     compat.yml (weekly: the newest inspect_ai and inspect_swarm), codeql.yml,
+                     lint-workflows.yml (actionlint and zizmor)
 ```
 
 ## docs/SPEC.md is the contract
@@ -134,7 +145,7 @@ cancels a pull request's older run). Its jobs: `ruff check src tests scripts` an
 `pytest -q -n auto` on Python 3.11, 3.12 and 3.13 against a Postgres 17 service; the wheel installed alone (no
 server extra) to check the CLI; `npm ci`, `npm run lint`, `npm run build`, `npm run build:mock` and `npm run
 test` in `web/`; `scripts/e2e_checks.sh` (the smoke, MCP OAuth, agent bridge, GitHub App and setup checks
-against throwaway stacks); the kit, contrast, reading, motion and print browser checks against `dist-mock/`;
+against throwaway stacks); the kit, contrast, reading, routes, motion and print browser checks against `dist-mock/`;
 and a build of `deploy/Dockerfile` with the compose files validated. `make check` runs the local part. After changing
 `deploy/`, run the same compose check:
 
@@ -236,6 +247,10 @@ SPEC.md, as the rule for chat message revisions does.
   repository's environment (`inspect_swarm` is in the dev group, never a runtime dependency):
   `uv run python scripts/make_swarm_log.py tests/fixtures/swarm-0.4`, then delete the old log; the older two
   from a scratch environment their READMEs give.
+- `tests/fixtures/agent-streams`: what the Claude Code, Codex and Gemini CLIs print for one answer, written by
+  hand in their shapes for `tests/test_bridge.py`; its README says how.
+- `tests/fixtures/fisher_grid.json`: scipy's Fisher exact p on small tables for `tests/test_stats.py`, from
+  [`scripts/make_fisher_fixture.py`](scripts/make_fisher_fixture.py) with any Python that has scipy.
 - `tests/fixtures/l2`: a mock L2 experiment (4 variants of `board_workaround`, 2 models x 2 openings, x 3
   epochs) exported with ma-auto-evals' `experiments.l2.cosmos`, from
   [`scripts/make_l2_fixtures.py`](scripts/make_l2_fixtures.py) in an ma-auto-evals checkout of `main` at

@@ -63,8 +63,9 @@ HERO_SVG = BRAND_SVG.replace('width="18" height="18"', 'width="40" height="40"',
 )
 
 
-# The app's own faces, which the web app also serves unhashed at /fonts/ (web/public/fonts, OFL). When the
-# server runs without the built web app they are missing and the system faces after them are used.
+# The app's own faces, which the web app also serves unhashed at /fonts/ (web/public/fonts; their OFL licences
+# are in web/public/licenses). When the server runs without the built web app they are missing and the system
+# faces after them are used.
 FONTS = {
     "Geist": [
         (400, "geist-sans-latin-400-normal"),

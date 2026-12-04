@@ -12,6 +12,21 @@ export const LEVELS: readonly HealthLevel[] = ["clean", "notice", "dirty"];
  */
 export const LEVEL_LABEL: Record<HealthLevel, string> = { clean: "unflagged", notice: "warning", dirty: "problem" };
 
+/**
+ * A level in the app's own URLs (`?health=problem`, `?queue=health:warning`): its label, so a shared link reads
+ * as the page does. The API's word is still read (links made before the labels changed), and only the API sees
+ * it: `levelParam` writes the label, `levelFromParam` reads either.
+ */
+export function levelParam(level: HealthLevel): string {
+  return LEVEL_LABEL[level];
+}
+
+export function levelFromParam(value: string | null | undefined): HealthLevel | undefined {
+  if (!value) return undefined;
+  if ((LEVELS as readonly string[]).includes(value)) return value as HealthLevel;
+  return LEVELS.find((level) => LEVEL_LABEL[level] === value);
+}
+
 /** `n` samples at a level: “11 unflagged”, “1 warning”, “2 problems”. */
 export function levelCount(level: HealthLevel, n: number): string {
   return level === "clean" ? `${n} unflagged` : plural(n, LEVEL_LABEL[level]);
@@ -267,10 +282,10 @@ export function comparisonTitle(cmp: Pick<Comparison, "base" | "regressions">): 
 
 /**
  * A sample's page opened in a health level's queue (docs/SPEC.md "v2: Reading tools › Frontend", the sample
- * page's triage bar): `?queue=health:<level>`, the run's samples at that level in grid order.
+ * page's triage bar): `?queue=health:<level>` (its label), the run's samples at that level in grid order.
  */
 export function queueHref(sample: number, level: HealthLevel): string {
-  return `/samples/${sample}?queue=health:${level}`;
+  return `/samples/${sample}?queue=health:${levelParam(level)}`;
 }
 
 /** A run's grid narrowed to one scenario × condition (`?scenario=&condition=` on the run page). */

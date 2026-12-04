@@ -135,7 +135,7 @@ function Setup({ setup, action, reload }: { setup: InstallationSetup; action: st
                 })}
               </ul>
               <p className="small muted setup-repos-note">
-                Only repositories you can read are listed. A repository can be linked to one project; anyone who can read it on GitHub can open that project.
+                Only repositories you can read are listed, and linking one takes push access to it. A repository can be linked to one project; anyone who can read it on GitHub (push to it, when it is public) can open that project.
               </p>
             </>
           ) : (

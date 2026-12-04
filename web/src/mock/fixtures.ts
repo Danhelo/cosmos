@@ -843,7 +843,7 @@ export const projects: MockProject[] = [
     quota_bytes: Math.round(0.011 * GB),
     created_at: ago(120),
   },
-  { slug: "orbit-dev", name: "Orbit dev", description: "", repos: [], settings: projectSettings(), quota_bytes: 0, created_at: ago(10) },
+  { slug: "playground", name: "Playground", description: "Ada's place to try an upload before it goes to a team's project.", repos: [], settings: projectSettings(), quota_bytes: 0, created_at: ago(10) },
 ];
 
 export const members: Record<string, ProjectMember[]> = {
@@ -856,13 +856,13 @@ export const members: Record<string, ProjectMember[]> = {
     { user: person("ben-okafor"), role: "admin", source: "invite", checked_at: null, created_at: ago(120) },
     { user: person("guest-reader"), role: "viewer", source: "invite", checked_at: null, created_at: ago(90) },
   ],
-  "orbit-dev": [],
+  "playground": [],
 };
 
 export const invites: Record<string, ProjectInvite[]> = {
   [MAIN]: [{ id: 1, github_login: "new-teammate", role: "viewer", invited_by: "ada-park", created_at: ago(20), accepted_at: null }],
   [RED]: [],
-  "orbit-dev": [],
+  "playground": [],
 };
 
 export const requests: ProjectRequest[] = [
@@ -1389,8 +1389,8 @@ export const agents: ProjectAgent[] = [
     ],
   }),
   mockAgent({
-    handle: "buzz-scout",
-    display_name: "Buzz scout",
+    handle: "chat-scout",
+    display_name: "Chat scout",
     runner: "external",
     description: "Ben's chat agent; reads the inbox over MCP.",
     owner: person("ben-okafor"),

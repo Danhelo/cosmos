@@ -2,24 +2,30 @@
 // settings (`/settings/*`), site admin (`/admin/*`, and the GitHub App's page for site admins) and a project's
 // settings. The nav sits at the left of the page frame and turns into a select on phones (the kit's SectionNav).
 import type { ReactNode } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { useDocumentTitle, useMe } from "../hooks";
 import { GUIDE_SECTIONS } from "../lib/guide";
 import { isSiteAdmin } from "../lib/projects";
 import { ACCOUNT_SECTIONS, adminAttention, adminSections, type Section } from "../lib/shell";
+import { ShellOutlet } from "./ErrorBoundary";
+import { useOpenFeedback } from "./Feedback";
 import { Loading } from "./States";
 import { Avatar, cx, EmptyState, Icon, SectionNav, Skeleton } from "./ui";
 
-/** A page with a section nav at its left; `head` names what the nav belongs to (hidden on phones). */
-export function ShellFrame({ head, label, sections, wide = false, children }: { head?: ReactNode; label: string; sections: Section[]; wide?: boolean; children: ReactNode }) {
+/** A page with a section nav at its left; `head` names what the nav belongs to (hidden on phones). `children`
+ * (the route's outlet when there are none) go under a ShellOutlet, so the nav stays while a section loads. */
+export function ShellFrame({ head, label, sections, wide = false, children }: { head?: ReactNode; label: string; sections: Section[]; wide?: boolean; children?: ReactNode }) {
   const { pathname } = useLocation();
+  const openFeedback = useOpenFeedback();
   return (
     <div className="page page-shell">
       <aside className="shell-nav">
         {head ? <div className="shell-nav-head">{head}</div> : null}
         <SectionNav items={sections} label={label} current={pathname} />
       </aside>
-      <div className={cx("shell-body", wide && "shell-body-wide")}>{children}</div>
+      <div className={cx("shell-body", wide && "shell-body-wide")}>
+        <ShellOutlet onFeedback={openFeedback}>{children}</ShellOutlet>
+      </div>
     </div>
   );
 }
@@ -41,9 +47,7 @@ export function AccountShell() {
           <Skeleton variant="text" rows={1} className="shell-nav-skeleton" />
         )
       }
-    >
-      <Outlet />
-    </ShellFrame>
+    />
   );
 }
 
@@ -59,9 +63,7 @@ export function GuideShell() {
           <span>Guide</span>
         </>
       }
-    >
-      <Outlet />
-    </ShellFrame>
+    />
   );
 }
 
@@ -90,7 +92,7 @@ export function AdminShell({ children }: { children?: ReactNode }) {
         </>
       }
     >
-      {children ?? <Outlet />}
+      {children}
     </ShellFrame>
   );
 }

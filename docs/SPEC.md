@@ -67,7 +67,7 @@ Everything stays inside this repo root. No absolute paths, no imports of `orbit_
 | `COSMOS_PUBLIC_URL` | `http://localhost:8000` | used in OAuth callback and printed run URLs |
 | `COSMOS_SECRET_KEY` | (required, no default in prod) | signs session cookies; at least 32 characters (the server refuses to start otherwise), except on a local dev-login instance without GitHub sign-in |
 | `COSMOS_GITHUB_CLIENT_ID` / `COSMOS_GITHUB_CLIENT_SECRET` | | OAuth app |
-| `COSMOS_ACCESS_REPO` | `` | e.g. `wlanderson0/ma-auto-evals`: anyone with read access may log in |
+| `COSMOS_ACCESS_REPO` | `` | e.g. `ada-park/evals-lab`: anyone with read access may log in |
 | `COSMOS_ALLOWED_LOGINS` | `` | comma list, always allowed |
 | `COSMOS_ADMIN_LOGINS` | `` | comma list, get admin role on login |
 | `COSMOS_STORAGE` | `disk` | `disk` or `s3` |
@@ -804,7 +804,8 @@ naming the suspect ones, or a one-line note counting the others.
     applied before the first paint; nothing changes at 1100px and under (docs/specs/14 §2.7).
   - **Restored place** (`components/ScrollMemory.tsx`, `lib/scrollMemory.ts`; docs/specs/14 §2.7.1): a new page
     starts at the top; Back, Forward and reload return to the old place and, after keyboard use, to the control
-    the person left. While the page draws, the old height is held and `main` waits out of sight
+    the person left. A new page whose link left with the old one puts the focus on `main` (a control still on
+    the page, or a field the page focused, keeps it). While the page draws, the old height is held and `main` waits out of sight
     (`data-restoring` on the root); the person's input or a new navigation cancels. Places are kept per history
     entry in sessionStorage `cosmos.scroll` (at most 50, per tab, in try/catch); pages' own deep-link scrolls
     yield while a restore runs. The share link's router has the same.
@@ -1619,8 +1620,13 @@ GitHub App's check run shows for a run, from its auto comparison:
 
 ### Frontend
 
+- Labels: the app names the levels "unflagged", "warning" and "problem" (`LEVEL_LABEL` in
+  `web/src/lib/health.ts`) and the `dirty_rate` metric "problem rate"; the values in the API, the MCP tools
+  and stored health stay `clean`, `notice` and `dirty`. The app's own URLs (the runs list's and the run
+  grid's `?health=`, a sample's `?queue=health:`) write the label and read the label or the API's word
+  (`levelParam`, `levelFromParam`), so older links keep working.
 - Badges: `clean` (ok green, a circle with a check), `notice` (notice amber, a triangle) and `dirty` (danger
-  red, an octagon with a cross), always with the word. Spec 18's star marks draw the same levels as shapes
+  red, an octagon with a cross), always with the word (its label). Spec 18's star marks draw the same levels as shapes
   (`StarMark`: a clean star, an open notice ring, a dirty diamond; `StarStrip` for a run's counts, `LevelStar`
   for one level), in the colours of `docs/ui.md`'s star block.
 - Runs list (`/p/:project/runs`): a Health column (the run's star strip, `.star-strip[data-level]`, and the
@@ -2951,9 +2957,9 @@ The sample page (`/samples/:id`, and a shared sample under `/s/<token>`):
   commands that run one epoch of the sample's cell again), **Copy link** ("Link copied" as a toast) and **Add a
   tag…**. A shared page shows **Copy link** only. A sample that is not there is a calm "Sample not found" page
   with a way back, like a run.
-- **Triage bar.** A sample opened with `?queue=health:<level>` (`clean`, `notice` or `dirty`; anything else
-  shows nothing; the run's Needs a look links so) has a bar above its header: the level's badge ("Notice
-  queue"), "n of N in this run" (or "This sample is not notice; the queue has N samples"), previous and next in
+- **Triage bar.** A sample opened with `?queue=health:<level>` (`unflagged`, `warning` or `problem`, or the API's `clean`, `notice` or `dirty`; anything else
+  shows nothing; the run's Needs a look links so) has a bar above its header: the level's badge ("Warning
+  queue"), "n of N in this run" (or "This sample is not warning; the queue has N samples"), previous and next in
   the queue (the links keep the parameter, as `e` and `Shift+E` do) and **Back to run**. The bar holds the
   position, so the header leaves its ‹ n of N › out. On phones the bar is one row: the badge, "n/N" ("–/N"
   outside the queue), the steps and an arrow back to the run.
@@ -5000,7 +5006,7 @@ nothing here carries a claim outcome, a verdict, a recount or another person's a
   the side margins, so no star sits behind text.
 - **Mock** (`web/src/mock/home.ts`): `ma-auto-evals` has a study (`st4dy7ab`: ended, 9 claims, none answered by
   the mock viewer, shown until they start blind review, a write-up), seven pinned runs and three agents (working, ready, away);
-  `orbit-dev` has none (its Home is the first-run panel, each command on one row with its Copy).
+  `playground` has none (its Home is the first-run panel, each command on one row with its Copy).
 
 ### Fixtures and checks
 
