@@ -25,6 +25,7 @@ import { rollbackRevision, targetMessageId } from "../../lib/events";
 import { plural } from "../../lib/format";
 import { marksBySeq, quoteMarks, selectionDraft, seqLabel, shownInTranscript, type QuoteMark, type SelectionDraft } from "../../lib/highlights";
 import { growRange, HIGHLIGHT_EVENT, neighbour, step, type HighlightRequest } from "../../lib/keys";
+import { chord } from "../../lib/palette";
 import { branchHref, messageHref, rangeHref } from "../../lib/links";
 import { useStream } from "../../lib/liveStream";
 import { byTarget, targetKey } from "../../lib/tags";
@@ -41,6 +42,7 @@ import { HighlightsHere, sampleDetails, seatOf, type BranchFacts } from "./Sampl
 import { useOpenSide, useSampleBarSlot } from "./side";
 import { DetailsPanel, SharedNotes, SideRail } from "./SideRail";
 import { useStickyTop } from "./stickyTop";
+import { FindBar, useFindHighlights, useTranscriptFind } from "./TranscriptFind";
 import { ThreadMarker } from "./ThreadMarker";
 
 /** Above this many entries the Agent picker is a select instead of a row of pills. */
@@ -83,9 +85,11 @@ interface ListProps {
   markFor?: (author: string) => AgentMark | null;
   /** Prompts that repeat an earlier one: seq -> the earlier seq. */
   repeats?: Map<number, number>;
+  /** The find box's current match: scrolled to (again on every step, `tick`) and its row outlined. */
+  found?: { index: number; tick: number; key: string | null } | null;
 }
 
-function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, leadFor, threadFor, tagsFor, inShared, shared, marksFor, marginFor, markFor, repeats }: ListProps) {
+function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, leadFor, threadFor, tagsFor, inShared, shared, marksFor, marginFor, markFor, repeats, found }: ListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   useLayoutEffect(() => {
@@ -145,6 +149,18 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
     return () => clearTimeout(t);
   }, [cursor, items, virtualizer]);
 
+  // the find box's step: the match in the middle of the window (sizes settle after measuring; nudge once more)
+  const foundIndex = found?.index ?? null;
+  const foundTick = found?.tick ?? null;
+  useEffect(() => {
+    if (foundIndex === null || foundIndex >= items.length) return;
+    virtualizer.scrollToIndex(foundIndex, { align: "center" });
+    const t = setTimeout(() => virtualizer.scrollToIndex(foundIndex, { align: "center" }), 120);
+    return () => clearTimeout(t);
+    // a step to the same match again (one match, Enter) scrolls back to it: the tick is the request
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- items and the virtualizer are read when asked
+  }, [foundIndex, foundTick]);
+
   // A range is one band from its first to its last message, events between them included; the range a
   // shared link shows has the same band when nothing else is selected.
   const span = isSpan(range) ? range : null;
@@ -185,6 +201,7 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
           inBand && row.index === band.first ? "vrow-range-first" : "",
           inBand && row.index === band.last ? "vrow-range-last" : "",
           item.key === cursor ? "vrow-cursor" : "",
+          found && item.key === found.key ? "vrow-find" : "",
         ];
         return (
           <div
@@ -966,17 +983,25 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   const applied = ownOps.filter((i) => i.outcome === "applied").length;
   const rejected = ownOps.length - applied;
   // the branch being read, in Details: phones leave the branch facts out
-  const branchFacts: BranchFacts | null = branch
-    ? {
-        key: branch.key,
-        status: sample.branches.length > 1 ? branch.status : null,
-        messages: loaded ? loaded.messages.total : null,
-        agent,
-        ops: loaded && audited && !agent ? { applied, rejected } : null,
-        auditorTurns: loaded && audited && !agent ? events.auditor_turns.length : null,
-        ended: branch.reason ?? null,
-      }
-    : null;
+  const severalBranches = sample.branches.length > 1;
+  const total = loaded ? loaded.messages.total : null;
+  const turns = loaded && audited && !agent ? events.auditor_turns.length : null;
+  const showOps = Boolean(loaded && audited && !agent);
+  const branchFacts = useMemo(
+    (): BranchFacts | null =>
+      branch
+        ? {
+            key: branch.key,
+            status: severalBranches ? branch.status : null,
+            messages: total,
+            agent,
+            ops: showOps ? { applied, rejected } : null,
+            auditorTurns: turns,
+            ended: branch.reason ?? null,
+          }
+        : null,
+    [branch, severalBranches, total, agent, showOps, applied, rejected, turns],
+  );
   const onAgent = views.length ? (name: string) => (hideSheet(), openAgent(name)) : undefined;
   const rail = (inSheet: boolean) => (
     <SideRail
@@ -999,6 +1024,13 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   // A plain transcript (one branch, one view, no auditor): no controls, so the toolbar carries its count.
   const plain = sample.branches.length < 2 && !modes.length && !(kind !== "agent" && audited);
   useStickyTop(layoutRef, toolbarRef, [plain, narrow, slot]);
+
+  // Find in this transcript: every loaded message of the view, from where the reader is
+  const readerAt = useMemo(() => (highlightSeq === null ? 0 : Math.max(0, items.findIndex((it) => it.type === "message" && it.message.seq === highlightSeq))), [items, highlightSeq]);
+  const find = useTranscriptFind(items, layoutRef, readerAt, viewKey);
+  useFindHighlights(transcriptRef, find.query, find.currentKey, find.open);
+  const findOpener = useRef<HTMLButtonElement>(null);
+  const found = useMemo(() => (find.target ? { ...find.target, key: find.currentKey } : null), [find.target, find.currentKey]);
 
   const pickMode = (mode: ViewMode) => {
     // the view showing already: nothing to do (One agent keeps its agent)
@@ -1095,14 +1127,11 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
         onLeave: narrow ? closePanel : undefined,
         tab: "transcript",
       }),
-    // branchFacts is rebuilt every render: its fields are what changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sample, seat, legendSource, JSON.stringify(branchFacts), views.length, narrow, openAgent],
+    [sample, seat, legendSource, branchFacts, views, narrow, openAgent],
   );
   const highlightsHere = useMemo(
     () => (writes ? <HighlightsHere {...highlightsProps} bare onJump={(h) => (narrow && closePanel(), void jumpTo(h.seq_from, h.seq_to))} /> : undefined),
-    // the block's props are rebuilt every render: these are what they read
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the block's props are rebuilt every render: these are what they read
     [writes, highlights.data, highlights.error, branchKey, kind, agent, tags.data, quoteBy, narrow, jumpTo],
   );
   const panelTranscript = useMemo(
@@ -1119,10 +1148,50 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
         </Popover>
       ) : null}
       {plain && counts ? <span className="toolbar-count">{counts}</span> : null}
+      <Button
+        ref={findOpener}
+        size="sm"
+        variant="ghost"
+        icon="search"
+        iconOnly
+        aria-label="Find in this transcript"
+        title={`Find in this transcript (${chord("F")})`}
+        aria-pressed={find.open}
+        className="transcript-find-open"
+        onClick={() => (find.open ? find.close() : find.show())}
+      />
       {/* a share link's rail, on narrow windows: its sheet at the bar's end (phones: the bar at the bottom) */}
       {keepsRail && !wide && !narrow ? <RailButtons notes={notesCount} onOpen={showRail} dock={false} /> : null}
     </div>
   );
+
+  const rangeBar = span && messages ? (
+    <RangeBar
+      range={span}
+      shown={seqsInRange(
+        messages.items.map((m) => m.seq),
+        span,
+      ).length}
+      comments={rangeComments}
+      link={() => linkTo(span)}
+      onComment={panel || (showComments && rangeComments) ? () => showThread({ type: "range", ...span }) : undefined}
+      onHighlight={writes ? () => highlightMessage(span.from, span.to) : undefined}
+      share={
+        writes && sample.project ? (
+          <ShareButton
+            project={sample.project}
+            targetType="range"
+            targetId={`${sample.id}:${branchKey}:${span.from}-${span.to}`}
+            range={{ ...span, branch: branchKey }}
+            place={`${samplePlace} · ${branchKey}`}
+            label="Share…"
+            className="range-share"
+          />
+        ) : null
+      }
+      onClear={() => navigate({ search: location.search, hash: "" }, { replace: true })}
+    />
+  ) : null;
 
   return (
     <div className={cx("transcript-layout", !aside && "transcript-solo")} ref={layoutRef} data-reading={blind ? "" : undefined}>
@@ -1145,33 +1214,14 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
                 Showing the first {messages.items.length.toLocaleString()} of {messages.total.toLocaleString()} messages; loading the rest and the auditor events…
               </p>
             ) : null}
-            {span ? (
-              <RangeBar
-                range={span}
-                shown={seqsInRange(
-                  messages.items.map((m) => m.seq),
-                  span,
-                ).length}
-                comments={rangeComments}
-                link={() => linkTo(span)}
-                onComment={panel || (showComments && rangeComments) ? () => showThread({ type: "range", ...span }) : undefined}
-                onHighlight={writes ? () => highlightMessage(span.from, span.to) : undefined}
-                share={
-                  writes && sample.project ? (
-                    <ShareButton
-                      project={sample.project}
-                      targetType="range"
-                      targetId={`${sample.id}:${branchKey}:${span.from}-${span.to}`}
-                      range={{ ...span, branch: branchKey }}
-                      place={`${samplePlace} · ${branchKey}`}
-                      label="Share…"
-                      className="range-share"
-                    />
-                  ) : null
-                }
-                onClear={() => navigate({ search: location.search, hash: "" }, { replace: true })}
-              />
-            ) : null}
+            {find.open ? (
+              <div className="transcript-bars">
+                <FindBar find={find} onClosed={() => findOpener.current?.focus({ preventScroll: true })} />
+                {rangeBar}
+              </div>
+            ) : (
+              rangeBar
+            )}
             <VirtualTranscript
               key={viewKey}
               items={items}
@@ -1196,6 +1246,7 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
               marginFor={marginFor}
               markFor={markFor}
               repeats={repeats}
+              found={find.open ? found : null}
             />
             {writes ? <SelectionHighlighter root={transcriptRef} contentOf={contentOf} onHighlight={highlightSelection} onRequest={highlightRequested} /> : null}
           </>

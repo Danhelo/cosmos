@@ -26,6 +26,8 @@ paper) and `motion.css`, every animation, last, each in its cascade layer; see
 [`../docs/ui.md`](../docs/ui.md)), `src/mock/` (fixtures + request router used when `VITE_MOCK=1`).
 
 Keyboard: `?` lists every key; `j` / `k` step through transcript messages, `1`–`5` switch the sample's tabs.
+Ctrl+F (⌘F) in a transcript opens its find box, which searches every loaded message, not only the rows on
+screen (Enter and Shift+Enter step through the matches; Ctrl+F inside the box is the browser's own find).
 On a write-up, a report or a page, `f` enters or leaves reading mode. The write-up, a Markdown report, an
 image and a page offer Print in the ⋯ menu and the palette; the browser's own ⌘P or Ctrl+P prints the same
 paper (`styles/print.css`).

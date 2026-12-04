@@ -1230,4 +1230,62 @@ a.branch-node-link:hover {
     left: -6px;
   }
 }
+
+/* ------------------------------------------------------------------ find in this transcript */
+
+/* The find box (sample/TranscriptFind.tsx) under the toolbar, sticky as the range bar is; with a range selected
+   too, both sit in one sticky column, the find box first. */
+.transcript-bars {
+  position: sticky;
+  top: calc(var(--reading-top) + var(--toolbar-h) + var(--s-4));
+  z-index: calc(var(--z-topbar) - 2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  max-width: 760px;
+  margin: 0 0 var(--s-8);
+}
+.transcript-bars > .range-bar {
+  position: static;
+  margin: 0;
+}
+.transcript-find {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: 40px;
+  padding: var(--s-4) var(--s-6) var(--s-4) var(--s-12);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-raised);
+  border-radius: var(--r-10);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--text-13);
+}
+.transcript-find-icon {
+  flex: none;
+  color: var(--fg-muted);
+}
+.transcript-find .transcript-find-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.transcript-find-count {
+  flex: none;
+  min-width: 9ch;
+  color: var(--fg-muted);
+  text-align: right;
+  white-space: nowrap;
+}
+/* the current match's row, wherever in it the words are (a long message is cut on screen) */
+.vrow-find > .msg {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+::highlight(transcript-find) {
+  background-color: var(--mark);
+  color: var(--fg);
+}
+::highlight(transcript-find-current) {
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
 }

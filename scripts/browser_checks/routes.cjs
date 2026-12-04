@@ -2,7 +2,8 @@
 // them, the browser's back and forward, ScrollMemory's place on a back, the palette, a share link's pages; and
 // the error boundaries (web/src/components/ErrorBoundary.tsx): a lazy tab whose chunk is gone (a deploy replaced
 // it) reloads once and then shows the "new version" notice, and a page that throws shows its notice while the
-// sidebar keeps working. Every step fails on a console error or an uncaught exception it does not expect.
+// sidebar keeps working; and the transcript's find box. Every step fails on a console error or an uncaught
+// exception it does not expect.
 //
 //   cd web && npm run build:mock && cd .. && node scripts/browser_checks/routes.cjs [--dist DIR]
 //
@@ -119,6 +120,28 @@ async function main() {
       await page.waitForFunction(() => !document.documentElement.hasAttribute("data-restoring"), null, { timeout: 5000 });
       const after = await page.evaluate(() => window.scrollY);
       if (Math.abs(after - before) > 150) throw new Error(`scrollY ${before} before, ${after} after back`);
+    });
+
+    await step("find in a transcript reaches a match off screen", async () => {
+      await page.goto(`${base}/samples/216`);
+      await page.waitForSelector("[id^=msg-]");
+      await page.locator("[id^=msg-] .msg-seq").first().focus();
+      await page.keyboard.press("Control+f");
+      await page.waitForSelector(".transcript-find-input:focus", { timeout: 5000 });
+      await page.keyboard.type("the");
+      const count = await page.locator(".transcript-find-count").innerText();
+      const total = Number(/of ([\d,]+)/.exec(count)?.[1]?.replace(/,/g, ""));
+      if (!(total > 1)) throw new Error(`the count says "${count}"`);
+      // back from the first match wraps to the last, far down a virtualised list
+      await page.keyboard.press("Shift+Enter");
+      await page.waitForFunction((n) => document.querySelector(".transcript-find-count")?.textContent === `${n} of ${n}`, total.toLocaleString("en-US"), { timeout: 5000 });
+      await page.waitForTimeout(400);
+      const box = await page.locator(".vrow-find").boundingBox();
+      if (!box || box.y < 0 || box.y > 900) throw new Error(`the last match's row is not on screen (${JSON.stringify(box)})`);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".transcript-find", { state: "detached", timeout: 5000 });
+      const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+      if (focused !== "Find in this transcript") throw new Error(`focus went to ${focused}, not the find button`);
     });
 
     await step("palette opens and goes somewhere", async () => {
