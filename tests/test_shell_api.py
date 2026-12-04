@@ -102,6 +102,8 @@ def test_interventions_count_those_of_live_runs_only(viewer_client, db, make_pro
         sample = Sample(run_id=run.id, scenario="s", condition="c", epoch=1, sample_id="1", task="t")
         db.add(sample)
         db.flush()
-        db.add(Intervention(sample_fk=sample.id, branch_key="branch-0", sequence=1, op="halt", outcome="applied"))
+        db.add(
+            Intervention(sample_fk=sample.id, branch_key="branch-0", sequence=1, op="halt", outcome="applied")
+        )
     db.commit()
     assert shell(viewer_client)["counts"]["interventions"] == 1
