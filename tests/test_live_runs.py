@@ -31,6 +31,7 @@ from cosmos.agents.service import agent_caller
 from cosmos.api import live_runs as live_api
 from cosmos.auth import utcnow
 from cosmos.config import Settings
+from cosmos.health import refresh_run_health
 from cosmos.mcp import registry
 from cosmos.mcp.server import Principal, run_tool
 from cosmos.models import (
@@ -992,16 +993,33 @@ def test_sweep_marks_stalled_then_closes_as_partial(
     assert live_runs.sweep(db, settings, later)["closed"] == 1
     row = run_row(db, slug)
     assert row.status == "ready" and row.partial is True and row.ready_at is not None
-    # the notice: a run-level warning, weighed as the project's `parse_warning` rule says
-    assert row.health["level"] != "clean" and row.health["warnings"] == 1
-    assert live_runs.PARTIAL_WARNING in row.summary["warnings"]
+    # the notice: the run's health is at least a notice, and it is not a parse warning (spec 21 §5.3)
+    assert row.health["level"] in ("notice", "dirty")
+    assert row.summary["warnings"] == before["warnings"]
     assert stored(db, slug) == 0 and db.scalar(select(func.count()).select_from(LiveSample)) == 1
     assert db.scalar(select(RunKey.expires_at)) is not None
     summary = uploader_client.get(f"/api/runs/{slug}").json()
     assert summary["partial"] is True and summary["status"] == "ready"
-    # the count holds the notice too
-    assert summary["warning_count"] == len(row.summary["warnings"]) == before["warning_count"] + 1
+    # the count is the parse's own
+    assert summary["warning_count"] == before["warning_count"]
     assert send(client, run, [event(4)]).status_code in (401, 409)
+
+
+def test_a_run_closed_as_partial_is_a_notice_not_a_parse_warning(uploader_client: TestClient, db: Session):
+    """The partial notice is the run's health (at least `notice`, spec 21 §5.3), not a parse warning that the
+    `parse_warning` rule (dirty by default) would weigh; a later health refresh keeps it."""
+    slug = opened(uploader_client)["run_slug"]
+    row = run_row(db, slug)
+    live_runs.close_partial(db, row)
+    db.commit()
+    row = run_row(db, slug)
+    assert row.partial is True and row.health["level"] == "notice" and row.health["warnings"] == 0
+    assert not (row.summary or {}).get("warnings")
+    summary = uploader_client.get(f"/api/runs/{slug}").json()
+    assert summary["warning_count"] == 0 and summary["health"]["level"] == "notice"
+    refresh_run_health(db, row)  # a rules change or `cosmos health`
+    db.commit()
+    assert run_row(db, slug).health["level"] == "notice"
 
 
 def test_a_quiet_run_reads_stalled_before_the_sweep_stores_it(

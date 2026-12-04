@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session, aliased
 from cosmos import jobs
 from cosmos.config import Settings
 from cosmos.health.compare import SamplePoint, compare
-from cosmos.health.flags import SampleFacts, run_health, sample_health, stored_flags
+from cosmos.health.flags import SampleFacts, run_health, sample_health, stored_flags, worst
 from cosmos.health.rules import HealthRules, stored_rules
 from cosmos.models import (
     AuditorTurn,
@@ -174,10 +174,11 @@ def refresh_run_health(db: Session, run: Run, warnings: Sequence[str] | None = N
     facts = sample_facts(db, run, samples, per_sample)
     for sample in samples:
         sample.health = sample_health(facts[sample.id], rules)
-    run.health = {
-        **run_health([s.health for s in samples], unattributed, rules),
-        "flags_hash": rules.flags_digest(),
-    }
+    weighed = run_health([s.health for s in samples], unattributed, rules)
+    if run.partial:
+        # a live run closed without its files (spec 21 §5.3): a health notice, whatever the rules weigh
+        weighed["level"] = worst((weighed["level"], "notice"))
+    run.health = {**weighed, "flags_hash": rules.flags_digest()}
     _forget_comparisons(db, run)
     db.flush()
     return run.health

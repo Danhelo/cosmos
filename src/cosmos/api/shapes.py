@@ -106,7 +106,7 @@ def get_sample(db: Session, sample_id: int, caller: Caller, *, whole: bool = Fal
     return row[0], row[1]
 
 
-LIVE_ANCHOR = "after the sample ends"
+LIVE_ANCHOR = "when its run's files are uploaded"
 
 
 def refuse_live_anchor(sample: Sample, run: Run, what: str) -> None:

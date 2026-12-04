@@ -33,8 +33,8 @@ Built on the redesign's pages; nothing here adds a page or a navigation entry.
   up. Results, health and the baseline line show "after the run" until it is `ready`.
 - **Sample page**: messages are appended whole, in order. At the bottom of the transcript the page follows;
   scrolled up, nothing moves and a "12 new" marker sits at the bottom edge. The branch line gains a node
-  when the auditor forks; interventions appear in place; the Timeline tab's lanes extend. Scores, the Diff
-  and Exposure tabs read "after the sample ends". Details (side panel) shows elapsed time, tokens so far
+  when the auditor forks; interventions appear in place; the Timeline tab's lanes extend. Scores come with
+  the run's files; the Diff and Exposure tabs read "after the sample ends". Details (side panel) shows elapsed time, tokens so far
   and whose turn it is.
 - **Threads**: while a sample is live, threads attach to the sample or the run. Message and range anchors
   open when the run is `ready` (provisional message rows are rebuilt on every parse, so an anchor to one
@@ -266,8 +266,9 @@ is removed after `COSMOS_STALE_UPLOAD_HOURS` like any abandoned upload, and is n
 
 ### 5.4 Threads while live
 
-Sample and run threads work from the first event. Message-level and range anchors are refused (409, "after
-the sample ends") while `samples.live_state` is set, and the web app does not offer them. Reason: a
+Sample and run threads work from the first event. Message-level and range anchors are refused (409, "when
+its run's files are uploaded") while `samples.live_state` is set and the run is not `ready`, and the web app
+does not offer them. Reason: a
 provisional parse rebuilds message rows, and their sequence numbers may differ from the final parse's
 (for example when a rollback reorders branches).
 

@@ -1342,7 +1342,7 @@ def test_message_anchors_wait_for_the_end(
 
     for target_type, target_id in (("message", f"{sid}:branch-0:1"), ("range", f"{sid}:branch-0:0-2")):
         refused = comment(target_type, target_id)
-        assert refused.status_code == 409 and "after the sample ends" in refused.json()["detail"]
+        assert refused.status_code == 409 and "when its run's files are uploaded" in refused.json()["detail"]
     tag = uploader_client.post(
         "/api/tags", json={"target_type": "message", "target_id": f"{sid}:branch-0:1", "tag": "x"}
     )
@@ -1376,7 +1376,7 @@ def test_message_anchors_wait_for_the_end(
     imported = uploader_client.post(f"/api/runs/{slug}/annotations", json={"records": records}).json()
     assert imported["created"] == 0
     assert [p["id"] for p in imported["problems"]] == ["c-1", "t-1"]
-    assert all("after the sample ends" in p["reason"] for p in imported["problems"])
+    assert all("when its run's files are uploaded" in p["reason"] for p in imported["problems"])
     assert db.scalar(select(func.count()).where(Comment.target_type == "message")) == 0
 
     db.execute(
