@@ -120,6 +120,23 @@ def test_a_wrong_size_announced_first_does_not_block_the_file(uploader_client: T
     assert again.status_code == 400 and "different size" in again.json()["detail"]
 
 
+def test_a_size_announced_later_does_not_break_a_pending_upload(uploader_client: TestClient, new_client, db):
+    """Someone who knows the hash of a file another project is about to send announces it with another size,
+    after that project's announcement: its PUT of the real bytes still lands, with their own size."""
+    data = b'{"results": [1, 2, 3]}'
+    slug = announce(uploader_client, {"results.json": data}).json()["run_slug"]
+    mallory = new_client("mallory", "uploader")
+    for size in (len(data) - 4, len(data) + 50):
+        body = {"files": [{"path": "results.json", "sha256": sha(data), "size": size}]}
+        assert mallory.post("/api/uploads", json=body).status_code in (200, 201)  # the second resumes
+    url = f"/api/uploads/{slug}/blobs/{sha(data)}"
+    assert uploader_client.put(url, content=b"x" * (len(data) + 51)).status_code == 413  # still bounded
+    assert uploader_client.put(url, content=b"x" * len(data)).status_code == 400  # and hashed
+    assert uploader_client.put(url, content=data).status_code == 204
+    assert uploader_client.post(f"/api/uploads/{slug}/finish").status_code == 200
+    assert db.get(Blob, sha(data), populate_existing=True).size == len(data)
+
+
 def test_unknown_blob_and_foreign_upload(uploader_client: TestClient, new_client):
     data = b"{}"
     slug = announce(uploader_client, {"r.json": data}).json()["run_slug"]
