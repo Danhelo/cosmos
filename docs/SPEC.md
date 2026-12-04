@@ -221,7 +221,8 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
   (and `.png .jpg .jpeg .webp .md` since spec 16, with images validated first and files past a limit left out: see "Redesign: Reports", "Uploads");
   refuses files named `.env*`, `*.pem`, or with `key`/`keys`/`apikey` as a word in a non-`.json`, non-`.eval` name
   (`cosmos.scan.secret_like_name`, shared with the server); scans every file's content (`.eval` members too, see
-  "Review fixes") for `sk-[A-Za-z0-9_-]{20,}`, `sk-or-v1-`, `sk-ant-`, `AKIA[0-9A-Z]{16}`, `ghp_`, `github_pat_`;
+  "Review fixes") for `sk-[A-Za-z0-9_-]{20,}`, `sk-or-v1-`, `sk-ant-`, `AKIA[0-9A-Z]{16}`, `ghp_`, `github_pat_`
+  and the rest of `cosmos.scan.SECRET_PATTERNS`;
   on hit, abort naming file+pattern (never printing the secret). Then POST uploads → PUT missing blobs
   (progress) → finish → print URL. Exit 0/1.
 - `cosmos import-drive DIR --pr N --sha S` same as upload for a downloaded Drive folder (layout `<scenario>/...` + `results-*.json`).
@@ -379,6 +380,16 @@ Additions:
   `gho_/ghs_/ghu_/ghr_` and `hf_` must also end their word (no letter, digit, `_` or `-` after it), so a base64url
   blob such as OpenAI's encrypted reasoning does not match. cosmos's own API tokens
   (`cos_<prefix8>_<secret32>`) and CI upload tokens (`cos_up_<payload>.<mac>`) are secrets too (`cos_`).
+  Other providers' keys are found by their prefixes: xAI `xai-`, Groq `gsk_`, Together `tgp_v1_`, Fireworks
+  `fw_`, Replicate `r8_`, AWS temporary key ids `ASIA…`, Google OAuth access tokens `ya29.`, Slack tokens
+  `xox…` and webhook URLs (`hooks.slack.com/...`), GitLab `glpat-`, npm `npm_` and PyPI `pypi-AgE…`; the short
+  prefixes (`xai-`, `gsk_`, `fw_`, `r8_`, `npm_`) must also not follow `_` or `-` and must end their word.
+  Keys without a prefix are found where they are assigned to a well-known variable (`API key assignment`:
+  `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AZURE_OPENAI_API_KEY`, `AZURE_API_KEY`, `WANDB_API_KEY`,
+  `MISTRAL_API_KEY`, `COHERE_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `GROQ_API_KEY`, `XAI_API_KEY`,
+  `DEEPSEEK_API_KEY`, `REPLICATE_API_TOKEN`, upper or lower case): the name, up to eight quotes, spaces,
+  backslashes, `=` or `:`, then 32 or more of `[A-Za-z0-9/+]`. Runs stored before a pattern was added need
+  `cosmos rescan`.
   Comments are scanned too: `POST` and `PATCH /api/comments` refuse a body holding a secret with 422 "body:
   contains a secret matching pattern X; ..." (naming the pattern, never the text), as feedback, highlights and
   MCP's `post_comment` do, since a comment goes on into mentions, emails, share links and what agents read.
