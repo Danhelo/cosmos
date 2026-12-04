@@ -7,12 +7,13 @@ import { mcpUrl } from "./connect";
 
 export const GUIDE_PATH = "/guide";
 export const GUIDE_AGENTS_PATH = "/guide/agents";
+export const GUIDE_GLOSSARY_PATH = "/guide/glossary";
 
 /** The guide shell's sections (a section nav at the left, a select on phones). */
 export const GUIDE_SECTIONS = [
   { to: GUIDE_PATH, label: "Getting started", end: true },
   { to: GUIDE_AGENTS_PATH, label: "Connect an agent" },
-  { to: "/guide/glossary", label: "Glossary" },
+  { to: GUIDE_GLOSSARY_PATH, label: "Glossary" },
 ];
 
 /** The first crumb of both guide pages. */
