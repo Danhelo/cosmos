@@ -24,7 +24,7 @@ What someone can open is decided per project:
 
 | Who | Can open |
 | --- | --- |
-| Anyone who can read a repository linked to a project (with the App installed on it) | that project, re-checked every hour |
+| Anyone who can read a private repository linked to a project, or push to a linked public one (with the App installed on it) | that project, re-checked every hour |
 | Anyone a project admin invited by GitHub login | that project, even before they first sign in |
 | Site admins (`COSMOS_ADMIN_LOGINS`, the person who ran the setup, or promoted later) | every project and the admin pages |
 | Any other GitHub account | nothing; with `COSMOS_PROJECT_CREATION=approval` (the default) they may request a project, with `admin` they cannot sign in at all |
@@ -123,7 +123,8 @@ names the compose project after the resource's UUID, so the volumes are `<uuid>_
 
 Any other reverse proxy works the same way: route the hostname to service `web`, port
 8000, lift request body limits (nginx: `client_max_body_size 0;`) and pass `X-Forwarded-Proto` and
-`X-Forwarded-For` (cosmos trusts them for https detection).
+`X-Forwarded-For` (cosmos believes them from the peers `COSMOS_FORWARDED_ALLOW_IPS` lists, by default loopback
+and private addresses, for https detection and the client address).
 
 ## Path 3: existing Postgres and S3
 
@@ -385,10 +386,11 @@ all, so the two are never mixed.
 (the project settings page links there for every linked repository without it). GitHub then sends them to
 `/github/setup`, which lists the installation's repositories they can read and links them to a project they
 administer (at most 20 at a time), or fills in a new project request with them. A repository the App is not
-installed on cannot be linked, and its readers do not become project members. A **public** repository, which
-anyone can read, is linked only by someone who can push to it (or by a site admin): with the App, its link
-also decides where the repository's CI uploads and check runs go. For the same reason a public link makes
-members only of those who can push to the repository; invite anyone else who should see the project. While GitHub has an installation suspended,
+installed on cannot be linked, and its readers do not become project members. Linking a repository, public
+or private, takes push access to it (or a site admin): a link decides who opens the project and, with the App,
+where the repository's CI uploads and check runs go, so reading the repository is not enough. A **public**
+repository, which anyone can read, makes members only of those who can push to it; invite anyone else who
+should see the project. While GitHub has an installation suspended,
 its repositories' links stay inactive.
 
 **CI tokens** must be minted for this server: `COSMOS_OIDC_AUDIENCE` is the `aud` they must carry, by default
@@ -423,8 +425,9 @@ Runs live in **projects**, one per team. Each project has members with a role (`
 `admin`), linked GitHub repositories, settings and a storage quota, and nobody sees a project they cannot
 open. **Site admins** run the server: they see every project and the admin pages, and approve new projects.
 
-- Someone can open a project when they can read one of its linked repositories (checked at login and
-  re-checked every `COSMOS_ACCESS_CHECK_MINUTES`, default 60; losing access removes them), when a project
+- Someone can open a project when they can read one of its linked repositories (push to it, for a public
+  one; checked at login and re-checked every `COSMOS_ACCESS_CHECK_MINUTES`, default 60; losing access removes
+  them), when a project
   admin invited their GitHub login (in the project's **Settings → Members**; it works before they ever
   signed in), or when they are a site admin. With the GitHub App, "can read a linked repository" also needs
   the App installed on it. With `COSMOS_GITHUB_AUTH=oauth`, since a private repository is only visible with
