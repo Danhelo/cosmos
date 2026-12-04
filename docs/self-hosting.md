@@ -416,6 +416,10 @@ Every variable is documented in [`deploy/.env.example`](../deploy/.env.example).
   Responses are gzip-compressed by the app itself, so a proxy does not need its own compression.
 - `COSMOS_MAX_LOG_MB` (default 512) caps the uncompressed size of one log: a `.eval` by what its members expand
   to, a `.json` file (read whole) by its size.
+- `COSMOS_MAX_REQUEST_MB` (default 2) caps the request body of most routes; a larger one gets 413 before it is
+  read. Announcing an upload may send up to 32 MB, an annotation import 16 MB, a bug report 8 MB and a GitHub
+  webhook 25 MB, and a file's own bytes are bounded by `COSMOS_MAX_LOG_MB`. A proxy in front should allow at
+  least as much (the bundled Caddyfile caps everything but file uploads at 64 MB).
 - An upload that receives nothing for `COSMOS_STALE_UPLOAD_HOURS` (default 24) is treated as abandoned: the
   worker soft-deletes it (it checks hourly, so no cron is needed for that). Before then the runs list marks it
   "stalled" once nothing has arrived for an hour; its uploader can resume it by running the same

@@ -20,6 +20,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from cosmos import MIN_CLI_VERSION, __version__, feedback, filetypes, notifications, page_style, site_secrets
 from cosmos.agents import notify as agent_notify
 from cosmos.api import frames as frames_api
+from cosmos.api.body_limit import MB, BodyLimit
 from cosmos.api.previews import anonymous_head_tags, head_tags, render_index
 from cosmos.api.shared import limit_rate
 from cosmos.auth import CurrentUser
@@ -377,6 +378,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(SecurityHeaders, github_url=settings.github_url)
     # Stored .eval files are zips and are skipped by content type; JSON pages compress about 10x.
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
+    # Refuse an oversized body before a route reads or parses it.
+    app.add_middleware(BodyLimit, default_bytes=settings.max_request_mb * MB)
     # Only answer to our own host names: a DNS-rebound page must not reach a local instance.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_hosts)
     return app

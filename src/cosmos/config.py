@@ -96,6 +96,10 @@ class Settings(BaseSettings):
     bigger uploads are refused, and never parsed."""
     stale_upload_hours: int = Field(24, ge=1, le=24 * 365 * 10)
     """An upload still `uploading` with nothing received for this long is abandoned and soft-deleted."""
+    max_request_mb: int = Field(2, ge=1, le=1024)
+    """Largest request body most routes accept (413 past it, before it is read). Upload creation, annotation
+    imports, bug reports and GitHub webhooks get more (`cosmos.api.body_limit`); a file's bytes are bounded by
+    MAX_LOG_MB instead."""
     disk_warn_pct: float = 70.0
     disk_refuse_pct: float = 90.0
 

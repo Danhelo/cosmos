@@ -74,6 +74,7 @@ No absolute paths, no imports of `orbit_audit` (cosmos parses logs; it never imp
 | `COSMOS_RETENTION_DAYS` | `90` | derived-row compaction age |
 | `COSMOS_STALE_UPLOAD_HOURS` | `24` | an upload still `uploading` with nothing received for this long is abandoned and soft-deleted (1 to 87600, i.e. ten years) |
 | `COSMOS_DISK_WARN_PCT` / `COSMOS_DISK_REFUSE_PCT` | `70` / `90` | |
+| `COSMOS_MAX_REQUEST_MB` | `2` | largest request body most routes accept (1 to 1024): a larger one is refused with 413 by its `Content-Length`, or as soon as that many bytes have arrived, before the route reads or parses it. `POST /api/uploads` takes up to 32 MB, `POST /api/runs/{slug}/annotations` 16 MB, `POST /api/feedback` 8 MB and the GitHub webhook 25 MB (or this value, when larger); a blob's `PUT` is bounded by the size its upload announced instead |
 | `COSMOS_DEV_LOGIN` | `false` | if true, `/auth/dev-login?login=x` creates a session without GitHub (tests/local only; refused when PUBLIC_URL is https) |
 
 Repo-access check: with the user's OAuth token (scope `read:user repo` is NOT requested; request `read:org`
@@ -190,7 +191,7 @@ answers 404 `{"detail": "not found"}`; anywhere else it answers 400 `{"detail": 
 | GET/POST `/api/comments` | GET `?target_type=&target_id=`, `?run=` or `?sample=<id>` (the sample's own, its branches' and their messages' comments); POST `{target_type,target_id,body}` | Comment / `{items:[Comment]}` |
 | PATCH/DELETE `/api/comments/{id}` | own or admin | Comment / 204 |
 | GET/POST `/api/tokens`; DELETE `/api/tokens/{id}` | POST `{name, scope}` | POST returns `{token}` once |
-| POST `/api/uploads` (uploader or upload-token) | `{manifest:{sha?,branch?,pr?,name?,...}, files:[{path,sha256,size}]}` | `{run_slug, missing:[sha256], url, resumed}` creates run status `uploading` (201), or resumes the caller's still `uploading` run with the same manifest and files (200, `resumed: true`); 413 for a `.json` file over `COSMOS_MAX_LOG_MB` |
+| POST `/api/uploads` (uploader or upload-token) | `{manifest:{sha?,branch?,pr?,name?,...}, files:[{path,sha256,size}]}` | `{run_slug, missing:[sha256], url, resumed}` creates run status `uploading` (201), or resumes the caller's still `uploading` run with the same manifest and files (200, `resumed: true`); 413 for a `.json` file over `COSMOS_MAX_LOG_MB`, a manifest over 1 MB as JSON, or a body over 32 MB |
 | PUT `/api/uploads/{slug}/blobs/{sha256}` | raw body | 204 (verifies hash, refuses key patterns in json, refuses at disk >= refuse pct); a blob stored already is a no-op 204, also once the run is finished |
 | POST `/api/uploads/{slug}/finish` | | `{run_slug, status:'queued', url}` enqueues parse job; 409 if blobs missing |
 | GET `/api/admin/stats` (admin) | | `{runs, blobs_bytes, disk:{total,used,free,pct}, projected_months_to_warn, per_run:[{slug,bytes}]}` |

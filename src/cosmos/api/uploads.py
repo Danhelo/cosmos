@@ -59,6 +59,10 @@ class FileEntry(BaseModel):
     size: int = Field(ge=0)
 
 
+MAX_MANIFEST_BYTES = 1024 * 1024
+"""Largest manifest an upload may announce, as JSON (a manifest is a few KB; it is stored with the run)."""
+
+
 class UploadCreate(BaseModel):
     manifest: dict[str, Any] = Field(default_factory=dict)
     files: list[FileEntry] = Field(min_length=1, max_length=50_000)
@@ -431,6 +435,8 @@ def create_upload(
     db: DbSession,
     settings: SettingsDep,
 ) -> dict:
+    if len(json.dumps(body.manifest, default=str)) > MAX_MANIFEST_BYTES:
+        raise HTTPException(413, f"manifest: larger than {MAX_MANIFEST_BYTES // 1024 // 1024} MB")
     if _holds_nul(body.manifest):
         raise HTTPException(400, "manifest: holds a NUL character")
     project = upload_project(caller, body.manifest)
