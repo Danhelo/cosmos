@@ -4991,7 +4991,10 @@ study yet is held by its manifest's `study`). Share links and agent tokens pass 
 - **Frame token** `cosf_{payload}.{mac}` (base64url): run id, project id, user id or 0, share link id or 0 and
   the expiry; MAC HMAC-SHA256 with a key derived from `COSMOS_SECRET_KEY`, cut to 22 characters. It lives 8
   hours and never past its share link's expiry. Nothing is stored; each view mints its own, and nothing
-  refreshes a frame that is open. "Open in a new tab" opens the same URL.
+  refreshes a frame that is open. "Open in a new tab" opens the same URL. The view's status label says
+  `Interactive: its scripts run, with no network access` or `Static: scripts are off in this project`. A frame
+  that loads a second time (the page followed a link, sent a form or set its location) shows a bar over it,
+  "This report left its page", with `Reload the report`, which loads the uploaded page again.
 - **`/api/frames/`** reads no cookie and no `Authorization` header. On every request: the MAC (404) and the
   expiry (410, the server page `Link expired` with `Open the page again from cosmos.`); the run and its project
   live (404); for a user's token, that the user exists, is not disabled and still opens the project, with their

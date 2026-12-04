@@ -315,13 +315,23 @@ async function frameView(page, T, cfg, fail) {
   if (sandbox !== "allow-scripts") fail(`the frame's sandbox is ${JSON.stringify(sandbox)}`);
   if ((await frameEl.getAttribute("referrerpolicy")) !== "no-referrer") fail("the frame has no referrerpolicy no-referrer");
   if (!/, uploaded page$/.test((await frameEl.getAttribute("title")) ?? "")) fail("the frame's title");
-  if (!(await page.getByText("Scripts on · no network", { exact: true }).count())) fail("the frame view has no `Scripts on · no network`");
+  if (!(await page.getByText("Interactive: its scripts run, with no network access", { exact: true }).count())) fail("the frame view has no `Interactive: its scripts run, with no network access`");
   const inner = page.frameLocator("iframe.report-frame");
   await inner.locator("#drawn").filter({ hasText: T.drawn }).waitFor({ timeout: WAIT }).catch(() => fail("the frame's script draws no text"));
   const loaded = await inner.locator("img").first().evaluate((el) => el.complete && el.naturalWidth > 0).catch(() => false);
   if (!loaded) fail("the image inside the frame does not load");
   if (T.mode === "stack") {
     await inner.locator("#fetched").filter({ hasText: "blocked" }).waitFor({ timeout: WAIT }).catch(() => fail("the frame's fetch to cosmos was not blocked"));
+  }
+  // the page taking the frame elsewhere (here: loading itself again) shows the bar with Reload, which loads it again
+  if (await page.locator(".report-frame-away").count()) fail("the frame shows `This report left its page` before it went anywhere");
+  await inner.locator("body").evaluate((body) => body.ownerDocument.defaultView.location.reload()).catch(() => undefined);
+  const away = page.locator(".report-frame-away");
+  await away.waitFor({ timeout: WAIT }).catch(() => fail("a second load of the frame shows no `This report left its page`"));
+  if (await away.count()) {
+    await away.getByRole("button", { name: "Reload the report", exact: true }).click();
+    await away.waitFor({ state: "detached", timeout: WAIT }).catch(() => fail("`Reload the report` leaves the bar"));
+    await inner.locator("#drawn").filter({ hasText: T.drawn }).waitFor({ timeout: WAIT }).catch(() => fail("`Reload the report` does not load the page again"));
   }
   const newTab = page.getByRole("link", { name: "Open in a new tab", exact: true }).first();
   const href = (await newTab.getAttribute("href")) ?? "";

@@ -281,6 +281,23 @@
   .report-frame-reader .report-frame {
     background: var(--surface);
   }
+  /* the page took the frame elsewhere: a bar over the frame's top with Reload */
+  .report-frame-away {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-8) var(--s-12);
+    padding: var(--s-8) var(--s-12);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--fg);
+    font-size: var(--text-13);
+    line-height: var(--lh-13);
+  }
   .report-frame-loading {
     position: absolute;
     inset: 0;
