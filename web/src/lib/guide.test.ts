@@ -41,8 +41,8 @@ describe("guide", () => {
     expect(new Set(all).size).toBe(all.length);
   });
 
-  it("has two pages in its shell", () => {
-    expect(GUIDE_SECTIONS.map((s) => s.to)).toEqual(["/guide", "/guide/agents"]);
+  it("has three pages in its shell", () => {
+    expect(GUIDE_SECTIONS.map((s) => s.to)).toEqual(["/guide", "/guide/agents", "/guide/glossary"]);
   });
 
   it("has every screenshot in both themes, small, at the size the page says", () => {
