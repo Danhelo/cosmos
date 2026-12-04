@@ -477,8 +477,15 @@ def create_upload(
         )
     known = {b.sha256: b for b in db.scalars(select(Blob).where(Blob.sha256.in_(sizes)))}
     for sha, size in sizes.items():
-        if known[sha].size != size:
-            raise HTTPException(400, f"blob {sha[:12]}… already exists with a different size")
+        if known[sha].size == size:
+            continue
+        if known[sha].storage_key is None:
+            # Nobody has sent these bytes yet, so the size an earlier upload announced proves nothing: one
+            # that announced a wrong size and never sent the file must not block everyone else's upload of
+            # it. The PUT checks the bytes against the size and the hash.
+            known[sha].size = size
+            continue
+        raise HTTPException(400, f"blob {sha[:12]}… already exists with a different size")
 
     announced = {path: entry.sha256 for path, entry in files.items()}
     if (run := _unfinished_upload(db, caller, project, manifest, announced, source)) is not None:

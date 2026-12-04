@@ -3146,6 +3146,7 @@ export type ReportRef =
 export interface ReportDoc {
   /** The document key (spec 16 §4.7): `study:{slug}:{path}`, `run:{slug}:{path}` or `page:{id}`. */
   key: string;
+  /** `sha256` is the file's first 12 hex characters: a full hash would let any uploader read the file. */
   source: { run: { slug: string; name: string | null }; path: string; sha256: string; size: number } | { page: number };
   title: string | null;
   author: ReportAuthor;

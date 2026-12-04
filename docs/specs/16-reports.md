@@ -867,7 +867,7 @@ StudyLink {                      // set for files of a study's audit runs
 
 ReportDoc {
   key: string,                   // the document key (§4.7), e.g. "study:st4dy7ab:writeup.md"
-  source: {run: {slug, name}, path, sha256, size} | {page: int},
+  source: {run: {slug, name}, path, sha256, size} | {page: int},  // sha256: its first 12 hex characters
   title: string | null,
   author: Author, created_at, updated_at: datetime | null,
   final: bool | null,            // writeup.json's final; null without it

@@ -92,6 +92,21 @@ def test_put_verifies_hash_and_size(uploader_client: TestClient):
     assert uploader_client.put(url, content=data).status_code == 204  # stored already: still a no-op
 
 
+def test_a_wrong_size_announced_first_does_not_block_the_file(uploader_client: TestClient, new_client):
+    """Someone who announces a file's hash with the wrong size and never sends it does not stop others from
+    uploading that file; once the bytes are stored, the size is the stored one."""
+    data = b'{"results": []}'
+    mallory = new_client("mallory", "uploader")
+    body = {"files": [{"path": "results.json", "sha256": sha(data), "size": len(data) + 5}]}
+    assert mallory.post("/api/uploads", json=body).status_code == 201
+    created = announce(uploader_client, {"results.json": data})
+    assert created.status_code == 201, created.text
+    slug = created.json()["run_slug"]
+    assert uploader_client.put(f"/api/uploads/{slug}/blobs/{sha(data)}", content=data).status_code == 204
+    again = mallory.post("/api/uploads", json=body)
+    assert again.status_code == 400 and "different size" in again.json()["detail"]
+
+
 def test_unknown_blob_and_foreign_upload(uploader_client: TestClient, new_client):
     data = b"{}"
     slug = announce(uploader_client, {"r.json": data}).json()["run_slug"]

@@ -293,7 +293,7 @@ seedThread(blockThread("paragraph"), "wlanderson0", "@vera did Dave read Erin’
 function writeupDoc(): ReportDoc {
   return {
     key: `study:${STUDY}:writeup.md`,
-    source: { run: { slug: AUDIT_RUN, name: studyRuns.find((r) => r.slug === AUDIT_RUN)?.name ?? null }, path: "writeup.md", sha256: "9f2c4e1a7b3d5f60812a4c6e8b0d2f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d", size: 6_412 },
+    source: { run: { slug: AUDIT_RUN, name: studyRuns.find((r) => r.slug === AUDIT_RUN)?.name ?? null }, path: "writeup.md", sha256: "9f2c4e1a7b3d", size: 6_412 },
     title: null,
     author: AUDITOR,
     created_at: ago(1.1),
@@ -348,7 +348,7 @@ const NOTES_BLOCKS: Block[] = withHeadings(
 function notesDoc(): ReportDoc {
   return {
     key: `run:${RICH_RUN}:notes.md`,
-    source: { run: { slug: RICH_RUN, name: runName(RICH_RUN) }, path: "notes.md", sha256: "4b1e9c2d7a6f3e8b0c5d2a9f4e7b1c6d3a8f5e2b9c4d7a0f3e6b1c8d5a2f9e4b", size: 2_318 },
+    source: { run: { slug: RICH_RUN, name: runName(RICH_RUN) }, path: "notes.md", sha256: "4b1e9c2d7a6f", size: 2_318 },
     title: "Notes on release_pressure",
     author: { kind: "uploader", login: "danhelo" },
     created_at: ago(1),

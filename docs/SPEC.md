@@ -599,8 +599,12 @@ Changed:
   `(sha256, size)` is already stored is not asked for those bytes, whichever project stored them, and its run
   then serves them. So an uploader who knows the exact hash of another project's file learns that the server
   holds it and can read it through their own run. This is accepted: full hashes are shown nowhere in the API or
-  the UI (the CLI prints 12 characters), so it takes the file's hash from outside cosmos, typically from someone
-  who had the file. Making a project prove it has the bytes (upload them once per project) would close it.
+  the UI (the CLI prints 12 characters, and a report document's `source.sha256` holds the first 12), so it
+  takes the file's hash from outside cosmos, typically from someone who had the file. Making a project prove it
+  has the bytes (upload them once per project) would close it. A blob nobody has sent yet takes the size the
+  latest announcement gives (the PUT checks the bytes against it and the hash), so announcing a file's hash
+  with a wrong size and never sending it does not block other uploads of that file; once stored, a different
+  size is 400.
 - `/api/admin/*` is site-admin only. `stats` adds `per_run[].project` (and `per_run[].name`:
   the run's name, null without one) and `per_project:[{slug, name, bytes,
   runs, members, last_run_at, quota_bytes (effective; null = unlimited)}]`. Users: `role` is `user|site_admin`
