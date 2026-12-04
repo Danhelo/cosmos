@@ -742,9 +742,13 @@ def test_ci_runs_once_per_commit_and_tests_every_python() -> None:
         "contrast",
         "reading",
         "routes",
-        "motion",
         "print",
     ]
+    # motion, the longest, is one job per configuration
+    assert jobs["browser"]["strategy"]["matrix"]["include"] == [
+        {"check": "motion", "configs": name} for name in ("light-1280", "dark-1280", "light-390", "dark-390")
+    ]
+    assert '--configs "$CONFIGS"' in _runs(jobs["browser"])
     assert 'scripts/browser_checks/$CHECK.cjs" --dist web/dist-mock' in _runs(jobs["browser"])
     assert re.fullmatch(r"\d+\.\d+\.\d+", jobs["browser"]["env"]["PLAYWRIGHT_VERSION"])
 
