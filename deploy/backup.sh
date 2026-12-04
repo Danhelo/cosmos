@@ -81,6 +81,13 @@ trap 'rm -f "$partial"' EXIT
 if [[ -n ${BACKUP_DATABASE_URL:-} ]]; then
     log "dumping database with local pg_dump"
     url=${BACKUP_DATABASE_URL/postgresql+psycopg:/postgresql:}
+    # the password goes to pg_dump in PGPASSWORD, not on its command line (visible to `ps`)
+    if [[ $url =~ ^(postgres(ql)?://)([^:@/]+):([^@/]*)@(.*)$ ]]; then
+        password=${BASH_REMATCH[4]}
+        PGPASSWORD=$(printf '%b' "${password//%/\\x}")
+        export PGPASSWORD
+        url="${BASH_REMATCH[1]}${BASH_REMATCH[3]}@${BASH_REMATCH[5]}"
+    fi
     pg_dump --format=custom --no-owner --file="$partial" "$url"
     pg_restore --list "$partial" >/dev/null
 else
