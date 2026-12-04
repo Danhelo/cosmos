@@ -1,7 +1,8 @@
 /* Element defaults, focus, code and the small utilities (.muted, .small, .num, .sr-only, .show-sm, ...). */
 
-/* The fonts are self-hosted, latin subset, under the SIL Open Font License (assets/fonts: OFL-Geist.txt,
-   OFL-InstrumentSerif.txt, OFL.txt for Plex). Font faces sit outside the layers: they are not cascaded.
+/* The fonts are self-hosted, latin subset, under the SIL Open Font License (the texts ship with the app:
+   public/licenses/OFL-Geist.txt, OFL-InstrumentSerif.txt, OFL-IBMPlexMono.txt). Font faces sit outside the
+   layers: they are not cascaded.
 
    Geist 400, 500 and 600 is the UI's sans (--font); the 600 face also answers 700, so a bold is never
    synthesized. Instrument Serif 400 (and its italic) is the display serif (--serif). */

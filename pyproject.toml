@@ -4,6 +4,8 @@ dynamic = ["version"]
 description = "Share and browse Inspect eval runs: the cosmos upload CLI, and the cosmos server with the `server` extra"
 readme = "README.md"
 license = "MIT"
+# Shipped in the wheel's and sdist's metadata: the licence, and those of what the package and image bundle.
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.11"
 keywords = ["inspect", "evals", "ai-safety", "transcripts"]
 classifiers = [
@@ -70,7 +72,7 @@ artifacts = ["/src/cosmos/web/"]
 packages = ["src/cosmos"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src/cosmos", "/README.md", "/LICENSE", "/CHANGELOG.md"]
+include = ["/src/cosmos", "/README.md", "/LICENSE", "/THIRD_PARTY_NOTICES.md", "/CHANGELOG.md"]
 
 [tool.ruff]
 line-length = 110

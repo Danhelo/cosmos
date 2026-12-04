@@ -116,8 +116,9 @@ Selection is a soft accent fill with an accent edge, never a ring: a ring only e
 
 **Type.** Geist at 400, 500 and 600 (`--font`; its 600 face also answers 700), Instrument Serif 400 and its
 italic (`--serif`, for authored display type only) and IBM Plex Mono 400 and 500 (`--mono`) for identifiers,
-code and keys, all self-hosted from `web/src/assets/fonts` (Latin subset; OFL licences in `OFL-Geist.txt`,
-`OFL-InstrumentSerif.txt` and `OFL.txt` for Plex), the system fonts as fallbacks. Sizes are
+code and keys, all self-hosted from `web/src/assets/fonts` (Latin subset; the OFL licences ship with the app
+from `web/public/licenses/`: `OFL-Geist.txt`, `OFL-InstrumentSerif.txt`, `OFL-IBMPlexMono.txt`), the system
+fonts as fallbacks. Sizes are
 `--text-11` to `--text-24` with matching `--lh-*` line heights (11/16, 12/16, 13/18, 14/20, 16/22, 20/28,
 24/32), and `--text-32` (38) and `--text-40` (44) for authored serif display only; the body is 14/20, tables and controls 13, the page title 20/600. `--text-code` (0.92em) sizes inline
 mono to its text. The transcript (spec 18) reads at 16 on `--lh-prose` 26 (`--text-16`), at most 68ch wide,

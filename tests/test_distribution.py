@@ -91,6 +91,23 @@ def test_base_package_is_the_cli_and_the_server_is_an_extra() -> None:
     assert "cosmos-evals[server]" in _pyproject()["dependency-groups"]["dev"]
 
 
+def test_the_licences_ship_with_the_package_the_app_and_the_image() -> None:
+    pyproject = _pyproject()
+    assert pyproject["project"]["license-files"] == ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+    assert "/THIRD_PARTY_NOTICES.md" in pyproject["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
+    # Each self-hosted font family has its licence in web/public/, which the build copies into the app (and so
+    # into the wheel and the image), and the notices name it.
+    families = {"geist-sans": "Geist", "ibm-plex-mono": "IBMPlexMono", "instrument-serif": "InstrumentSerif"}
+    notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_text()
+    for font in (ROOT / "web/src/assets/fonts").glob("*.woff2"):
+        family = next((name for prefix, name in families.items() if font.name.startswith(prefix)), None)
+        assert family, f"{font.name}: a font with no licence in web/public/licenses"
+        assert (ROOT / f"web/public/licenses/OFL-{family}.txt").is_file()
+        assert f"licenses/OFL-{family}.txt" in notices
+    dockerfile = (ROOT / "deploy/Dockerfile").read_text()
+    assert "COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/cosmos/" in dockerfile
+
+
 def test_version_is_pep440_and_min_cli_is_a_release() -> None:
     assert re.fullmatch(r"\d+\.\d+\.\d+((a|b|rc)\d+)?(\.dev\d+)?", __version__)
     assert re.fullmatch(r"\d+\.\d+\.\d+", MIN_CLI_VERSION)
