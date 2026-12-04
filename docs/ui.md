@@ -587,7 +587,8 @@ passes through to the outer one, so there is never a second stack. Then:
   test, which names the file, the rule and the count. Where a rule is wrong for a real case, narrow the rule
   in the test with a comment (a hanging indent in `em`, a padding the rule's negative `text-indent` takes
   back, is one; a page box's margins in `mm` inside `@page` are another) rather than work around it in the
-  CSS. It also fails when the two dark token blocks differ or `package.json`'s dependencies change. Paper has
+  CSS. It also fails when the two dark token blocks differ, when `package.json` gains a runtime dependency that
+  `RUNTIME` does not name, or when any dependency is not pinned to one exact version. Paper has
   two cases of its own: `keeps the dark theme off paper` (both dark blocks under `@media screen`, the
   reduced-motion block also reading `, print`) and `keeps paper rules on paper` (one `@page` rule, every other
   rule of `print.css` under `@media print`, `.print-only` hidden on screen at every width, and `print` the
