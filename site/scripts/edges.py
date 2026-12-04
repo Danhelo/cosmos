@@ -2,6 +2,7 @@
 # metric over 90% of the row's width. Usage: python3 scripts/edges.py <dir> red|blue
 import sys, glob, numpy as np
 from PIL import Image
+
 d, tint = sys.argv[1], sys.argv[2]
 bad = 0
 worst = (0, None, None)
@@ -17,4 +18,6 @@ for f in sorted(glob.glob(d + "/*.png")):
     if frac[i] >= 0.9:
         bad += 1
         print("EDGE", f, "row", i, "frac", round(float(frac[i]), 3))
-print(f"{tint}: {len(glob.glob(d + '/*.png'))} frames, {bad} with a hard edge; worst frac {worst[0]:.3f} at {worst[1]} row {worst[2]}")
+print(
+    f"{tint}: {len(glob.glob(d + '/*.png'))} frames, {bad} with a hard edge; worst frac {worst[0]:.3f} at {worst[1]} row {worst[2]}"
+)
