@@ -4,6 +4,7 @@ https servers, the secret key's minimum length, and dev login's limits."""
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -46,9 +47,14 @@ def test_only_a_proxy_on_a_private_network_is_believed():
     assert _client_seen(default, "127.0.0.1", "6.6.6.6, 203.0.113.9") == "203.0.113.9"
 
 
-def test_forwarded_allow_ips_is_checked_and_passed_to_uvicorn(monkeypatch: pytest.MonkeyPatch):
+def test_forwarded_allow_ips_is_checked_and_passed_to_uvicorn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
     assert Settings(_env_file=None, secret_key=LONG_KEY, forwarded_allow_ips=" * ").forwarded_allow_ips == "*"
-    custom = Settings(_env_file=None, secret_key=LONG_KEY, forwarded_allow_ips="10.1.2.3, fd00::/8")
+    # blob_dir: `serve` checks the store at start, and the default /data/blobs is not ours to write
+    custom = Settings(
+        _env_file=None, secret_key=LONG_KEY, forwarded_allow_ips="10.1.2.3, fd00::/8", blob_dir=tmp_path
+    )
     assert custom.forwarded_allow_ips == "10.1.2.3,fd00::/8"
     with pytest.raises(ValueError, match="not an IP address or network"):
         Settings(_env_file=None, secret_key=LONG_KEY, forwarded_allow_ips="proxy.internal")
@@ -60,11 +66,11 @@ def test_forwarded_allow_ips_is_checked_and_passed_to_uvicorn(monkeypatch: pytes
     assert ran["forwarded_allow_ips"] == "10.1.2.3,fd00::/8" and ran["proxy_headers"] is True
 
 
-def test_serve_warns_loudly_when_dev_login_is_on(monkeypatch: pytest.MonkeyPatch):
+def test_serve_warns_loudly_when_dev_login_is_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(cli, "announce_setup", lambda settings: None)
     monkeypatch.setattr("uvicorn.run", lambda *args, **kwargs: None)
     for dev, warned in ((True, True), (False, False)):
-        settings = Settings(_env_file=None, secret_key=LONG_KEY, dev_login=dev)
+        settings = Settings(_env_file=None, secret_key=LONG_KEY, dev_login=dev, blob_dir=tmp_path)
         monkeypatch.setattr(cli, "_settings", lambda settings=settings: settings)
         result = CliRunner().invoke(cli.app, ["serve"])
         assert result.exit_code == 0 and ("WARNING: COSMOS_DEV_LOGIN is on" in result.output) is warned
