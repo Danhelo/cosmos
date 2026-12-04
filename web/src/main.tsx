@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import "./styles/index.css";
 import { App } from "./App";
+import { AppBoundary } from "./components/ErrorBoundary";
 import { RouteMark } from "./components/RouteMark";
 import { installPrintPrep } from "./components/Print";
 import { ScrollMemory } from "./components/ScrollMemory";
@@ -23,20 +24,23 @@ installPrintPrep();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {token ? (
-      <BrowserRouter basename={`/s/${token}`}>
-        <RouteMark />
-        <Sky />
-        <ScrollMemory />
-        <SharedApp token={token} />
-      </BrowserRouter>
-    ) : (
-      <BrowserRouter>
-        <RouteMark />
-        <Sky />
-        <ScrollMemory />
-        <App />
-      </BrowserRouter>
-    )}
+    {/* the last line: an error nothing closer caught shows a notice with Reload, never a blank page */}
+    <AppBoundary>
+      {token ? (
+        <BrowserRouter basename={`/s/${token}`}>
+          <RouteMark />
+          <Sky />
+          <ScrollMemory />
+          <SharedApp token={token} />
+        </BrowserRouter>
+      ) : (
+        <BrowserRouter>
+          <RouteMark />
+          <Sky />
+          <ScrollMemory />
+          <App />
+        </BrowserRouter>
+      )}
+    </AppBoundary>
   </StrictMode>,
 );
