@@ -283,8 +283,15 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml   # publishes 127.0.0.1
 
 `docker compose up -d --build`, then open `http://localhost:8000/setup`, enter the code from `docker compose
 logs web` and use **Dev login** in the sign-in step (or skip the setup: open
-`http://localhost:8000/auth/dev-login?login=<you>&role=admin`). Dev login is refused on an https URL and to
-any client outside loopback and private networks, and the server prints a warning at start while it is on.
+`http://localhost:8000/auth/dev-login?login=<you>&role=admin`). Dev login is refused on an https URL, to any
+client outside loopback and private networks (or whose address is not an IP address), and whenever
+`COSMOS_FORWARDED_ALLOW_IPS` is `*`; the server prints a warning at start while it is on.
+
+**Never turn dev login on for a server anyone else can reach.** Anyone who reaches it signs in as anyone,
+site admin included. The local-address check is a safety net, not a boundary: "private" includes the Docker
+bridge, so with `docker run -p 8000:8000` (or any port Docker publishes through its userland proxy) a
+client from outside can arrive from the bridge gateway (`172.17.0.1`) and look local, and a proxy on a private
+network that passes a client's own `X-Forwarded-For` through decides the address cosmos sees.
 
 ## Upload runs
 
