@@ -8,17 +8,18 @@ reasons) is under "Known gaps" in [verification.md](verification.md#known-gaps).
 - **GitHub accounts only.** Everyone signs in with GitHub (github.com or GitHub Enterprise Server) through the
   server's GitHub App. There is no email, Google, OIDC or SAML sign-in. A lab without a GitHub repository can
   still invite people by GitHub login. A development login exists for a server on your own machine only.
-- **Access follows GitHub.** Someone can open a project when they can read one of its linked repositories (with
-  the App installed on it), were invited by login, or are a site admin. Repository access is re-checked hourly;
+- **Access follows GitHub.** Someone can open a project when they can read one of its linked repositories (push
+  to it, for a public one; with the App installed on it), were invited by login, or are a site admin. Linking a
+  repository takes push access to it. Repository access is re-checked hourly;
   when GitHub cannot be reached, the check lets the request through and tries again later.
 - **Allowlists are by login.** `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS` name GitHub logins; accounts
   themselves are matched by numeric id, so a renamed login cannot take over an account.
 
 ## Uploading and parsing
 
-- **One worker.** Run one `worker` process. Jobs have no heartbeat, so a second worker can pick up a long parse
-  that is still running and parse it twice. Hosted agents' answers and webhook pushes run one at a time per
-  worker, so a slow model provider delays the next answer.
+- **One job at a time per worker.** Each worker parses one run and answers one hosted agent's mention at a time,
+  so a slow model provider delays the next answer; add workers (jobs are leased, so several are safe) when work
+  waits in the queue.
 - **Memory grows with a run's text.** The worker holds one run's parsed text while it loads it. The default
   1 GB limit fits single logs of a few hundred MB; a run of many large logs needs more memory (raise the
   worker's limit) or splitting into several uploads.
@@ -33,9 +34,9 @@ reasons) is under "Known gaps" in [verification.md](verification.md#known-gaps).
 
 ## Reading
 
-- **Browser find and print on long transcripts.** The transcript is virtualised: only the messages near the
-  screen are in the page, so the browser's find (Ctrl/⌘F) and printing see only those. Use cosmos's search to
-  find text across transcripts.
+- **Printing long transcripts.** The transcript is virtualised: only the messages near the screen are in the
+  page, so the browser's own find and print see only those. Ctrl/⌘F in a transcript opens cosmos's find box,
+  which searches every loaded message; use cosmos's search to find text across transcripts.
 - **Browsers.** The web app is checked in Chromium at desktop and phone widths, not in Safari or Firefox, on
   real phones or with a screen reader.
 - **Blind review is for honest reviewers.** A member reviewing a study blind can still reach the raw record
