@@ -35,6 +35,7 @@ from cosmos import cli
 from cosmos.agents import bridge as bridge_mod
 from cosmos.agents.acp import AcpRunner, Connection, cosmos_tool
 from cosmos.agents.bridge import (
+    CODEX_NO_TOOLS,
     GEMINI_NO_TOOLS,
     Bridge,
     BridgeError,
@@ -1054,6 +1055,7 @@ def test_codex_launcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "codex",
         "exec",
         "--json",
+        "--strict-config",
         "--skip-git-repo-check",
         "--sandbox",
         "read-only",
@@ -1066,12 +1068,17 @@ def test_codex_launcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert '[mcp_servers.cosmos]\nurl = "https://cosmos.example.org/mcp"\n' in config
     assert 'bearer_token_env_var = "COSMOS_AGENT_TOKEN"' in config and 'exclude = ["COSMOS_*"]' in config
     assert 'web_search = "disabled"' in config
-    assert "[features]\nshell_tool = false\nunified_exec = false\nview_image = false\n" in config
-    assert tomllib.loads(config)["features"] == {
-        "shell_tool": False,
-        "unified_exec": False,
-        "view_image": False,
-    }
+    # the names Codex 0.174 uses (`codex features list`): an unknown one stops the run (--strict-config)
+    assert tomllib.loads(config)["features"] == dict.fromkeys(CODEX_NO_TOOLS, False)
+    assert {
+        "shell_tool",
+        "unified_exec",
+        "view_image",
+        "apps",
+        "plugins",
+        "browser_use",
+        "computer_use",
+    } <= set(CODEX_NO_TOOLS)
     assert (home / "auth.json").is_symlink() and (home / "auth.json").resolve() == (own / "auth.json")
     assert the_task.token not in config + " ".join(launch.argv)
     started = {
@@ -1100,8 +1107,9 @@ def test_gemini_launcher(tmp_path: Path):
         "--allowed-mcp-server-names",
         "cosmos",
     ]
-    assert launch.env == {"GEMINI_CLI_SYSTEM_SETTINGS_PATH": str(path)}
-    assert json.loads(path.read_text()) == {
+    assert launch.env == {"GEMINI_CLI_SYSTEM_SETTINGS_PATH": str(path), "GEMINI_CLI_TRUST_WORKSPACE": "true"}
+    settings = json.loads(path.read_text())
+    assert settings == {
         "mcpServers": {
             "cosmos": {
                 "httpUrl": "https://cosmos.example.org/mcp",
@@ -1110,9 +1118,14 @@ def test_gemini_launcher(tmp_path: Path):
             }
         },
         "mcp": {"allowed": ["cosmos"]},
-        "tools": {"exclude": list(GEMINI_NO_TOOLS)},
+        # an allow-list: no built-in tool, whatever its name, only cosmos's MCP tools
+        "tools": {"core": ["mcp_cosmos_*"], "exclude": list(GEMINI_NO_TOOLS), "discoveryCommand": ""},
+        "coreTools": ["mcp_cosmos_*"],
         "excludeTools": list(GEMINI_NO_TOOLS),
+        "toolDiscoveryCommand": "",
     }
+    # the same settings as the workspace's: Gemini CLI 0.72 skips a system settings file not owned by root
+    assert json.loads((the_task.workdir / ".gemini" / "settings.json").read_text()) == settings
     assert {"run_shell_command", "read_file", "read_many_files", "glob", "grep_search", "web_fetch"} <= set(
         GEMINI_NO_TOOLS
     )

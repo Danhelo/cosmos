@@ -3334,19 +3334,28 @@ owner's files, run commands or fetch from the web:
   naming `{url}/mcp` with `Authorization: Bearer ${COSMOS_AGENT_TOKEN}`: no built-in tools, none of the
   owner's settings files (so none of their allow rules, nor anything else set there, such as an
   `apiKeyHelper`), and anything not allowed is denied;
-- `codex`: `codex exec --json --skip-git-repo-check --sandbox read-only --output-last-message <file> <prompt>`
-  with a temporary `CODEX_HOME` whose `config.toml` has `web_search = "disabled"`, `[mcp_servers.cosmos]`
-  (`url`, `bearer_token_env_var = "COSMOS_AGENT_TOKEN"`), `[shell_environment_policy] exclude = ["COSMOS_*"]`
-  and `[features] shell_tool = false, unified_exec = false, view_image = false`, and a link to the owner's
-  `auth.json` (their ChatGPT login stays where it is). These are the switches Codex documents; a built-in tool
-  a later Codex version adds is not covered until the preset lists it, and the read-only sandbox is the second
-  line;
+- `codex`: `codex exec --json --strict-config --skip-git-repo-check --sandbox read-only --output-last-message
+  <file> <prompt>` with a temporary `CODEX_HOME` whose `config.toml` has `web_search = "disabled"`,
+  `[mcp_servers.cosmos]` (`url`, `bearer_token_env_var = "COSMOS_AGENT_TOKEN"`), `[shell_environment_policy]
+  exclude = ["COSMOS_*"]` and `[features]` turning off `shell_tool`, `unified_exec`, `view_image`, `apps`,
+  `plugins`, `remote_plugin`, `browser_use`, `browser_use_external`, `computer_use`, `in_app_browser` and
+  `image_generation`, and a link to the owner's `auth.json` (their ChatGPT login stays where it is). The names
+  were checked against Codex 0.174 (`codex features list`, and the tools `codex debug prompt-input` shows);
+  `--strict-config` stops the run on a key a Codex version does not know. It is still a deny-list: a built-in
+  tool a later Codex version adds is not covered until the preset lists it; the read-only sandbox is the
+  second line;
 - `gemini`: `gemini -p <prompt> --output-format stream-json --allowed-mcp-server-names cosmos` with
-  `GEMINI_CLI_SYSTEM_SETTINGS_PATH` pointing at a temporary settings file (`mcpServers.cosmos.httpUrl`, the
-  bearer header, `mcp.allowed: ["cosmos"]`, and `tools.exclude` plus the older `excludeTools` listing the
-  shell, file, web and memory tools: `run_shell_command`, `read_file`, `read_many_files`, `list_directory`,
-  `glob`, `grep_search`, `search_file_content`, `write_file`, `replace`, `web_fetch`, `google_web_search`,
-  `save_memory`, `activate_skill`);
+  `GEMINI_CLI_TRUST_WORKSPACE=true` and the same settings written twice: as the workspace's
+  (`.gemini/settings.json` in the agent's working directory, which wins over the owner's own settings) and as
+  the system settings file (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`, for older versions; Gemini CLI 0.72 skips a
+  system settings file unless it and every directory above it are owned by root and writable by no one else).
+  The settings: `mcpServers.cosmos.httpUrl`, the bearer header, `mcp.allowed: ["cosmos"]`, the allow-list
+  `tools.core: ["mcp_cosmos_*"]` (no built-in tool, whatever its name; checked against Gemini CLI 0.72, which
+  then offers the model cosmos's tools only), `tools.discoveryCommand: ""`, and `tools.exclude` listing
+  `run_shell_command`, `read_file`, `read_many_files`, `list_directory`, `glob`, `grep_search`,
+  `search_file_content`, `write_file`, `replace`, `web_fetch`, `google_web_search`, `save_memory`,
+  `activate_skill` and `invoke_agent`, plus the same under the older names `coreTools`, `excludeTools` and
+  `toolDiscoveryCommand`;
 - `--acp`: speaks the Agent Client Protocol (JSON-RPC over stdio: `initialize`, `session/new` with the cosmos
   MCP server as an `http` server with the bearer header, `session/prompt`); the agent must announce
   `mcpCapabilities.http`; the bridge offers no file system and no terminal; permission requests are allowed for

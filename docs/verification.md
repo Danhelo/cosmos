@@ -100,8 +100,8 @@ mention shows "Waking …" and tool calls as progress, the reply is posted as th
 | Runner | How | Also check | Last checked |
 | --- | --- | --- | --- |
 | Claude Code | `cosmos agent run --agent <h> -- claude`, Claude Code signed in | the model label comes from `system/init`; only `mcp__cosmos__*` tools: asked to read `~/.bashrc`, it says it has no tool for that | not yet |
-| Codex CLI | `-- codex`, after `codex login` | the temporary `CODEX_HOME` uses the owner's `auth.json`; asked to run `cat ~/.bashrc`, it has no shell tool; the answer is the last message | not yet |
-| Gemini CLI | `-- gemini`, signed in | the installed version honours `GEMINI_CLI_SYSTEM_SETTINGS_PATH` and `--allowed-mcp-server-names`; asked to read `~/.bashrc`, it has no file or shell tool | not yet |
+| Codex CLI | `-- codex`, after `codex login` | the temporary `CODEX_HOME` uses the owner's `auth.json`; asked to run `cat ~/.bashrc`, it has no shell tool; the answer is the last message | config accepted by 0.174 under `--strict-config`, tools checked with `codex debug prompt-input` (no shell, no image viewer); not yet signed in |
+| Gemini CLI | `-- gemini`, signed in | the installed version reads the workspace settings (or `GEMINI_CLI_SYSTEM_SETTINGS_PATH`) and `--allowed-mcp-server-names`; asked to read `~/.bashrc`, it has no file or shell tool | tool list checked on 0.72 against a local stand-in for the model API (only `mcp_cosmos_*`); not yet signed in |
 | An ACP agent (Claude Code's ACP adapter, Gemini CLI, Goose, OpenCode) | `--acp -- <command>` | it announces `mcpCapabilities.http`; read, edit and execute permissions are refused, and it does not read files without asking; its permission requests for cosmos's tools name them (title or call id) and are allowed | not yet |
 | Hosted, Anthropic | a hosted agent with an Anthropic key | the tool loop, the model label, today's tokens on the Agents tab | not yet |
 | Hosted, OpenAI and OpenRouter | the same with those keys | `max_completion_tokens` (OpenAI) and `max_tokens` (OpenRouter) accepted | not yet |
@@ -117,7 +117,7 @@ lists the reads ("Get a run", "Read messages") and put the date in the last colu
 | --- | --- | --- |
 | Claude Code | `headers` beside `Authorization` in the `mcpServers` config (`--mcp-config`) | not yet |
 | Codex CLI | `http_headers = { "X-Cosmos-Mention" = "<id>" }` in `[mcp_servers.cosmos]` of the temporary `config.toml` | not yet |
-| Gemini CLI | `headers` of the `cosmos` server in its system settings | not yet |
+| Gemini CLI | `headers` of the `cosmos` server in its settings (workspace and system) | not yet |
 | ACP agents | `session/new` `mcpServers[].headers` | the tests' fake ACP agent receives it (`agent_bridge_check.py`, 2026-11-12); real agents not yet |
 | `--exec` | none: the command gets `COSMOS_MCP_URL` and the mention's `id` on stdin, and sends the header itself | `agent_bridge_check.py`, 2026-11-12 |
 
@@ -378,7 +378,8 @@ lists the reads ("Get a run", "Read messages") and put the date in the last colu
 - Reading tools (v2): link previews are rendered per caller, so a cache in front of cosmos must honour
   `Cache-Control: private` and `Vary: Cookie, Authorization` (the bundled Caddy config does not cache).
 - Agents (v2): no real agent CLI or model provider has been used yet; see [Manual checks](#manual-checks)
-  for the list. The Codex and Gemini flags follow those CLIs' documentation as of this change.
+  for the list. The Codex and Gemini presets were checked against Codex 0.174 and Gemini CLI 0.72 without
+  signing in (see the agent-bridge rows there).
 - Agents (v2): the inbox long poll and each event stream look for new mentions every 2 s (no LISTEN/NOTIFY), so
   each connected bridge costs one small query every 2 s. The per-agent rate limit and the bridge's hourly cap
   are kept per process.
@@ -389,10 +390,17 @@ lists the reads ("Get a run", "Read messages") and put the date in the last colu
 - Agents (v2): `--exec` runs whatever command its owner gives it, with the agent token in its environment, and
   cosmos does not limit what a bridge's CLI does on its owner's machine beyond the tools and sandbox flags it
   passes. Claude Code gets cosmos's tools only (`--tools ""`, `--setting-sources ""`, `--permission-mode
-  dontAsk`). Codex has its shell, image viewer and web search turned off in its config and a read-only
-  sandbox: these are Codex's own switches as documented today, not checked against a real Codex here, and a
-  built-in tool a later Codex version adds is not covered until the preset lists it. Gemini CLI has its shell,
-  file, web and memory tools excluded in its system settings. An ACP agent's permission requests are allowed
+  dontAsk`). Codex has its shell, image viewer, apps, plugins, browser and computer use, image generation and
+  web search turned off and a read-only sandbox. Checked against Codex 0.174 without signing in: the config is
+  accepted under `--strict-config`, and the tools `codex debug prompt-input` shows the model include no shell
+  and no image viewer, but do include `apply_patch` (refused by the read-only sandbox), the MCP resource
+  readers (for cosmos's server only) and subagents (`spawn_agent`, with the same settings); tools that appear
+  only once signed in (connectors, image generation, web search) were not seen, and a built-in tool a later
+  Codex version adds is not covered until the preset lists it. Gemini CLI gets an allow-list (`tools.core`) of
+  cosmos's tools: checked against Gemini CLI 0.72 with a local stand-in for the model API, the model is offered
+  `mcp_cosmos_*` tools only, even when the owner's own settings allow more. Before this, Gemini CLI 0.72
+  ignored the preset's system settings file (not owned by root), so the deny-list applied only to older
+  versions. An ACP agent's permission requests are allowed
   for thinking and cosmos's tools only, but a tool it runs without asking is outside the bridge's reach. See [the security model](../SECURITY.md#security-model).
 - Threads and agent steps (v2, spec 15): deleting an ask while its mention is open sends the runner no `stop`
   event; the runner learns of it from the 404 on its next post (step, progress or reply) and stops then.
