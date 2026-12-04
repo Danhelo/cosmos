@@ -34,6 +34,8 @@ export function ReviewHeader({
   frame?: boolean;
 }) {
   const phone = usePhone();
+  // the run frame has no heading of its own: its title is the page's h1
+  const Title = frame ? "h1" : "span";
   const marks = progress && progress.total > 0 && marksShown(progress.total, phone) ? reviewMarks(progress.total, progress.done, progress.current) : null;
   const fresh = progress?.freshFrom ?? Number.POSITIVE_INFINITY;
   const drawn = marks ? (
@@ -49,10 +51,10 @@ export function ReviewHeader({
         <Link to={project ? projectPath(project) : "/"} className="brand review-brand" aria-label="cosmos home">
           <BrandMark />
         </Link>
-        <span className="review-head-title">
+        <Title className="review-head-title">
           <span className="review-head-name">Blind review</span>
           {name ? <span className="review-head-study"> · {name}</span> : null}
-        </span>
+        </Title>
         <div className="review-head-end">
           {progress && progress.total > 0 ? <span className="review-progress num">{progressText(progress.total, progress.done)}</span> : null}
           {!phone ? drawn : null}

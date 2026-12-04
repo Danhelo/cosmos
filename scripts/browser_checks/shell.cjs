@@ -91,7 +91,7 @@ async function run(page, cfg, ctx, only) {
     homePage,
     studiesPage,
     ...GUIDE_CHECKS,
-    ...(phone ? [phoneTopbar, threadsPhone, settingsSelect, touchTargets, runsFold, runFold, gridFits] : [titleEdge, tabletRail, compareCells, filterRow]),
+    ...(phone ? [phoneTopbar, threadsPhone, settingsSelect, touchTargets, runsFold, runFold, gridFits] : [titleEdge, tabletRail, compareCells, filterRow, headingOutline]),
   ];
   for (const check of checks) {
     const t0 = Date.now();
@@ -570,6 +570,18 @@ async function settingsSelect(page, cfg, ctx) {
 }
 
 // Touch screens (hover: none): the phone bar's controls and the Menu sheet's items are at least 44px tall.
+// The heading outline: the page's h1 comes first (the sidebar's "Pinned" is a label, not an h2) and no level is
+// skipped, the side panel's groups included (its own h2, then h3s).
+async function headingOutline(page, cfg, ctx) {
+  for (const url of [`/runs/${ctx.ids.roll}`, `/samples/${ctx.ids.rollSample}?panel=threads`]) {
+    await open(page, ctx, url);
+    const levels = await page.$$eval("h1, h2, h3, h4, h5, h6", (els) => els.filter((el) => !el.closest("[aria-hidden=true]")).map((el) => Number(el.tagName[1])));
+    if (levels[0] !== 1) throw new Error(`${url}: the first heading is an h${levels[0]}, not the page's h1`);
+    const skip = levels.findIndex((level, i) => i > 0 && level > levels[i - 1] + 1);
+    if (skip > 0) throw new Error(`${url}: an h${levels[skip]} follows an h${levels[skip - 1]}`);
+  }
+}
+
 async function touchTargets(page, cfg, ctx) {
   if (!cfg.hasTouch) return;
   // asked after the page loads: a full-page screenshot turns touch emulation off until the next navigation

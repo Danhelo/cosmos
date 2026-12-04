@@ -297,10 +297,10 @@ function ItemHead({ project, stop, step, total, more }: { project: string; stop:
         <Link to={projectPath(project)} className="brand" aria-label="cosmos home">
           <BrandMark />
         </Link>
-        <span className="audit-item-title num">
+        <h1 className="audit-item-title num">
           <span className="audit-item-name">Judge audit</span>
           {step !== undefined && total !== undefined ? <span className="audit-item-step"> · item {Math.min(step, total)} of {total}</span> : null}
-        </span>
+        </h1>
         <div className="audit-item-end">
           <Button size="sm" variant="secondary" onClick={stop}>
             Stop
