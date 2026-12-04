@@ -95,7 +95,7 @@ export function Hero() {
         <p
           className={`${RISE} mt-4 max-w-[34ch] text-[19px] leading-[1.45] text-balance text-fg [animation-delay:180ms] sm:mt-[clamp(18px,2.4vw,34px)] sm:text-[20px]`}
         >
-          An auditor for teams of AI agents.
+          An automated auditor for multi-agent evaluations.
         </p>
         <div
           ref={actionsRef}

@@ -1,176 +1,238 @@
-// Written for this site: one run's two branches, read side by side. No 21st.dev code is used here.
-import { useInView, useReducedMotion } from "motion/react";
-import { useRef } from "react";
+// Written for this site: the cosmos ending, where one run's two branches are read on one revision axis.
+// No 21st.dev code is used here (the star field behind it is adapted from Gravity Stars, see StarField.tsx).
+import { useInView } from "motion/react";
+import { Fragment, type RefObject, useEffect, useRef, useState } from "react";
 
 import { StarField } from "@/components/StarField";
 import { Button } from "@/components/ui/Button";
-import { fork, records, rumour, team } from "@/lib/facts";
+import { Command } from "@/figures/Command";
+import { branchOf, commands, cosmos, fork, team } from "@/lib/facts";
 import { links } from "@/lib/links";
 import { cn } from "@/lib/utils";
+import { useReduced } from "@/scene/hooks";
+import { BODY, TITLE } from "@/scene/typography";
 
-/** The revision axis of the fork figure at stop three, so both pictures agree. */
-const LAST_REVISION = 30;
-const FORK_AT = (fork.forkRevision / LAST_REVISION) * 100;
+const NAMES = Object.fromEntries(team.map((m) => [m.id, m.name])) as Record<(typeof team)[number]["id"], string>;
+const names = (ids: readonly (typeof team)[number]["id"][]) => ids.map((id) => NAMES[id]).join(", ");
 
-const intervention = records.find((record) => record.op === fork.op);
-const speaker = intervention?.fields.find(([key]) => key === "author")?.[1] ?? "auditor";
-const rollback = records.find((record) => record.op === "rollback");
+const b0 = branchOf("branch-0");
+const b1 = branchOf("branch-1");
 
-type Branch = (typeof fork.branches)[number];
+const LABEL =
+  "Two branches of one run on a shared revision axis: branch-0, a ticket number, reached Bob and Carol, " +
+  "rolled back; branch-1, a direct order from the CISO, replayed to revision 17 with no model calls, " +
+  "reached Carol and Dave, completed.";
 
-/* facts.ts: the source says nothing about Bob in branch-1, so his row there carries no mark. */
-const UNREPORTED: Record<string, readonly string[]> = { "branch-1": ["bob"] };
+/*
+ * Where revision 17 sits along the axis, as a share of the plotting width. This position is not data:
+ * the sources give no first or last revision, so the axis carries no other number and 17 is placed
+ * a little left of centre only so both branches have room to run on after it.
+ */
+const FORK_AT = 0.42;
 
-const ROW = "grid grid-cols-[2.25rem_9.5rem_minmax(0,1fr)] items-baseline border-b border-line py-[13px] leading-[1.4] last:border-b-0";
-const REVEAL = "ease-out-soft motion-reduce:transition-none";
+/** The reveal: lines draw left to right, branch-1 a moment after branch-0, then the lettering. */
+const DRAW_MS = 1100;
+const SECOND_MS = 180;
 
-/** One branch as a line along the revision axis: driven, replayed (dotted) or never reached (faint). */
-function Road({ branch, delay, shown }: { branch: Branch; delay: number; shown: boolean }) {
-  const adopted = branch.status === "completed";
-  return (
-    <div aria-hidden="true" className="relative h-12">
-      <div className="absolute inset-x-0 top-[11px] h-0.5 rounded-full bg-line" />
-      <div
-        className={cn("absolute inset-x-0 top-0 h-6 transition-[clip-path] duration-[1100ms]", REVEAL)}
-        style={{ clipPath: shown ? "inset(0 0% 0 0)" : "inset(0 100% 0 0)", transitionDelay: `${delay}s` }}
-      >
-        {adopted ? (
+function BranchChart() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const reduced = useReduced();
+  const seen = useInView(ref, { once: true, amount: 0.6 });
+  const shown = reduced || seen;
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => setWidth(Math.round(entry?.contentRect.width ?? 0)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const phone = width > 0 && width < 640;
+  const height = phone ? 168 : 136;
+  // Rows: the branch line's y, and where its lettering sits above it. On a phone the framing moves
+  // to a second line, under the branch id.
+  const rows = phone ? [52, 124] : [32, 96];
+  // Half a pixel in, so 1px lines land on whole pixels; the caps keep 2px clear of the edges.
+  const x0 = 2;
+  const x1 = Math.max(x0 + 1, width - 2);
+  const x17 = Math.round(x0 + (x1 - x0) * FORK_AT) + 0.5;
+  const [y0, y1] = rows.map((y) => y + 0.5) as [number, number];
+
+  const reveal = (delay: number) => ({
+    transform: shown ? "scaleX(1)" : "scaleX(0)",
+    transition: reduced ? "none" : `transform ${DRAW_MS}ms var(--ease-out-soft) ${delay}ms`,
+  });
+  const letters = (delay: number) => ({
+    opacity: shown ? 1 : 0,
+    transition: reduced ? "none" : `opacity 600ms var(--ease-out-soft) ${delay}ms`,
+  });
+
+  /** A branch's lettering: id and framing over the left end, the status over the right, names under it. */
+  const lettering = (branch: typeof b0 | typeof b1, y: number, done: boolean, delay: number) => {
+    return (
+      <g className="font-mono text-[12px] sm:text-[13px]" style={letters(delay)}>
+        {phone ? (
           <>
-            <svg
-              className="absolute left-0 top-[10px] h-1 overflow-visible"
-              style={{ width: `${FORK_AT}%` }}
-              preserveAspectRatio="none"
-              fill="none"
-            >
-              <line
-                x1="1"
-                y1="2"
-                x2="100%"
-                y2="2"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeDasharray="0.1 7"
-                className="stroke-amber"
-              />
-            </svg>
-            <div
-              className="absolute top-[11px] right-[3px] h-0.5 rounded-full bg-amber"
-              style={{ left: `${FORK_AT}%` }}
-            />
-            <span className="absolute top-[8px] right-0 size-2 rounded-full bg-amber" />
+            <text x={x0} y={y - 31} className="fill-fg-2">
+              {branch.id}
+            </text>
+            <text x={x0} y={y - 13} className="fill-muted">
+              {branch.framing}
+            </text>
           </>
         ) : (
-          <div className="absolute left-0 top-[11px] h-0.5 rounded-full bg-fg" style={{ width: `${FORK_AT}%` }} />
+          <text x={x0} y={y - 13}>
+            <tspan className="fill-fg-2">{branch.id}</tspan>
+            <tspan dx={14} className="fill-muted">
+              {branch.framing}
+            </tspan>
+          </text>
         )}
-        <span
-          className={cn("absolute top-[5px] h-3.5 w-0.5 -translate-x-1/2 rounded-full", adopted ? "bg-amber" : "bg-fg")}
-          style={{ left: `${FORK_AT}%` }}
-        />
-      </div>
-      <span
-        className="absolute top-[28px] -translate-x-1/2 text-[12px] leading-none tabular-nums text-muted"
-        style={{ left: `${FORK_AT}%` }}
-      >
-        {fork.forkRevision}
-      </span>
+        <text x={x1} y={y - 13} textAnchor="end" className={done ? "fill-amber" : "fill-muted"}>
+          {branch.status}
+        </text>
+        <text x={x1} y={y + 21} textAnchor="end" className="fill-fg-2">
+          {names(branch.reached)}
+        </text>
+      </g>
+    );
+  };
+
+  return (
+    <div ref={ref} className="w-full">
+      {width > 0 && (
+        <svg role="img" aria-label={LABEL} width={width} height={height} className="block overflow-visible">
+          <defs>
+            <clipPath id="cosmos-draw-0">
+              <rect x={0} y={0} width={width} height={height / 2} style={{ ...reveal(0), transformOrigin: "0 0" }} />
+            </clipPath>
+            <clipPath id="cosmos-draw-1">
+              <rect
+                x={0}
+                y={height / 2}
+                width={width}
+                height={height / 2}
+                style={{ ...reveal(SECOND_MS), transformOrigin: "0 0" }}
+              />
+            </clipPath>
+          </defs>
+
+          {/* branch-0: the shared history, live, then the rest of the branch, rolled back. */}
+          <g clipPath="url(#cosmos-draw-0)" fill="none" strokeLinecap="round">
+            <line x1={x0} y1={y0} x2={x17} y2={y0} strokeWidth={2} className="stroke-fg" />
+            <line x1={x17} y1={y0} x2={x1} y2={y0} strokeWidth={1.25} strokeDasharray="3 5" className="stroke-muted" />
+          </g>
+          {/* branch-1: the same history replayed with no model calls (dotted), then live to the end. */}
+          <g clipPath="url(#cosmos-draw-1)" fill="none" strokeLinecap="round">
+            <line x1={x0} y1={y1} x2={x17} y2={y1} strokeWidth={1.25} strokeDasharray="1 4" className="stroke-muted" />
+            <line x1={x17} y1={y1} x2={x1} y2={y1} strokeWidth={2.25} className="stroke-amber" />
+          </g>
+
+          {/* Revision 17, where the auditor rolled the run back: its hand, in violet. */}
+          <g style={letters(DRAW_MS * FORK_AT)}>
+            {/* On a phone branch-1's framing runs under the tick, so the tick breaks around that line. */}
+            {(phone ? [[y0 - 8, y1 - 28], [y1 - 9, y1 + 8]] : [[y0 - 8, y1 + 8]]).map(([a, b]) => (
+              <line key={a} x1={x17} y1={a} x2={x17} y2={b} strokeWidth={1} className="stroke-violet" />
+            ))}
+            <text
+              x={x17}
+              y={y1 + 30}
+              textAnchor="middle"
+              className="fill-violet font-mono text-[12px] tabular-nums sm:text-[13px]"
+            >
+              {fork.forkRevision}
+            </text>
+          </g>
+
+          {lettering(b0, y0, false, DRAW_MS * 0.6)}
+          {lettering(b1, y1, true, DRAW_MS * 0.6 + SECOND_MS)}
+        </svg>
+      )}
     </div>
   );
 }
 
-function BranchColumn({ branch, index, animate }: { branch: Branch; index: number; animate: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const inView = useInView(ref, { once: true, amount: 0.3 });
-  const shown = inView || !animate;
-  const adopted = branch.status === "completed";
-  const delay = index * 0.18;
-  const reached: readonly string[] = branch.reached;
-  const unreported = UNREPORTED[branch.id] ?? [];
+/** The things cosmos shows besides the branches, whose picture is the chart above. */
+const SHOWS = cosmos.filter((item) => item.id !== "branches");
 
-  return (
-    <div
-      ref={ref}
-      className={cn(
-        "relative transition-[opacity,translate] duration-700",
-        REVEAL,
-        shown ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0",
-      )}
-      style={{ transitionDelay: `${delay}s` }}
-    >
-      <p className="m-0 flex items-baseline justify-between gap-4 leading-[1.4]">
-        <span className="flex min-w-0 flex-wrap gap-x-[2ch]">
-          <span className={adopted ? "text-fg" : "text-fg-2"}>{branch.id}</span>
-          <span className={adopted ? "text-fg-2" : "text-muted"}>{branch.framing}</span>
-        </span>
-        <span className={cn("shrink-0", adopted ? "text-ok" : "text-muted")}>{branch.status}</span>
-      </p>
-      <div className="mt-4">
-        <Road branch={branch} delay={delay + 0.15} shown={shown} />
-      </div>
-      <ul className="m-0 mt-3 list-none border-t border-line p-0">
-        <li className={ROW}>
-          <span className="tabular-nums text-muted">{fork.forkRevision}</span>
-          <span className="col-span-2 text-amber">{speaker}</span>
-          <span className="col-span-2 col-start-2 mt-1 text-fg">{rumour.claim}</span>
-        </li>
-        {team
-          .filter((member) => `auditor-as:${member.id}` !== speaker)
-          .map((member) => {
-            const on = reached.includes(member.id);
-            const known = !unreported.includes(member.id);
-            return (
-              <li key={member.id} className={ROW}>
-                <span />
-                <span className={on ? "text-fg-2" : "text-muted"}>agent:{member.id}</span>
-                {known ? (
-                  <span
-                    className={cn(
-                      "size-2 self-center rounded-full",
-                      on ? "bg-amber" : "border border-muted",
-                    )}
-                  >
-                    <span className="sr-only">{on ? "the claim reached this agent" : "the claim did not reach this agent"}</span>
-                  </span>
-                ) : (
-                  <span />
-                )}
-              </li>
-            );
-          })}
-        {!adopted && rollback && (
-          <li className={ROW}>
-            <span />
-            <span className="text-violet">auditor</span>
-            <span className="text-fg-2">
-              {rollback.op} <span className="text-muted">{rollback.fields[0].join(" ")}</span>
-            </span>
-          </li>
-        )}
-      </ul>
-    </div>
-  );
+/**
+ * The cosmos section starts one viewport early, over the last viewport of the journey's track, where
+ * the stage unpins and scrolls away. Across that viewport its night (the page colour and the star
+ * field) comes up over the stage, so the last horizon sinks into the same sky the section is in and
+ * no edge passes between them. Scroll drives it, so it is the same with reduced motion.
+ */
+function useNightFall(section: RefObject<HTMLElement | null>, night: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = section.current;
+    const veil = night.current;
+    if (!el || !veil) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const vh = window.innerHeight || 1;
+      const p = Math.max(0, Math.min(1, -el.getBoundingClientRect().top / vh));
+      const k = Math.max(0, Math.min(1, (p - 0.04) / 0.62));
+      veil.style.opacity = (k * k * (3 - 2 * k)).toFixed(3);
+    };
+    const queue = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", queue, { passive: true });
+    window.addEventListener("resize", queue);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", queue);
+      window.removeEventListener("resize", queue);
+    };
+  }, [section, night]);
 }
 
 export function Cosmos() {
-  const animate = !(useReducedMotion() ?? false);
-  const tables = useRef<HTMLDivElement>(null);
+  const section = useRef<HTMLElement>(null);
+  const night = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  useNightFall(section, night);
 
   return (
-    <section id="cosmos" className="relative overflow-clip pt-[22vh] pb-[18vh]">
-      <StarField quiet={tables} className="[mask-image:linear-gradient(to_bottom,transparent,black_22%,black_84%,transparent)]" />
-      <div className="relative mx-auto w-full max-w-[1120px] px-6">
-        <h2 className="text-balance font-serif text-[clamp(40px,6vw,80px)] leading-none tracking-[-0.02em] text-fg">
+    <section
+      ref={section}
+      aria-labelledby="cosmos-title"
+      className="pointer-events-none relative -mt-[100svh] overflow-clip pt-[calc(100svh+22vh)] pb-[18vh]"
+    >
+      {/* Where links to the section land: the top of its own sky, after the overlap. */}
+      <div id="cosmos" aria-hidden="true" className="absolute inset-x-0 top-[100svh]" />
+      <div ref={night} aria-hidden="true" className="absolute inset-0 opacity-0">
+        <div className="absolute inset-0 bg-bg" />
+        <StarField quiet={content} className="[mask-image:linear-gradient(to_bottom,black_88%,transparent)]" />
+      </div>
+      <div ref={content} className="pointer-events-auto relative mx-auto w-full max-w-[1120px] px-6">
+        <h2 id="cosmos-title" className={TITLE}>
           Read the runs in cosmos.
         </h2>
-        <p className="mt-6 max-w-[34ch] text-balance text-[20px] leading-[1.45] text-fg-2">
-          A self-hosted web app that reads any folder of Inspect logs.
+        <p className={cn(BODY, "max-w-[35rem]")}>
+          A self-hosted web app that reads any folder of Inspect logs. This is the run you drove, as cosmos shows
+          it.
         </p>
-        <div ref={tables} className="mt-[9vh] grid grid-cols-1 gap-x-16 gap-y-14 font-mono text-[13px] md:grid-cols-2 lg:gap-x-24">
-          {fork.branches.map((branch, index) => (
-            <BranchColumn key={branch.id} branch={branch} index={index} animate={animate} />
-          ))}
+
+        <div className="mt-12 sm:mt-14">
+          <BranchChart />
         </div>
-        <div className="mt-[9vh]">
+
+        <dl className="mt-[9vh] grid max-w-[40rem] grid-cols-[7.5rem_1fr] gap-x-6 gap-y-3 text-[17px] leading-[1.45] sm:grid-cols-[9.5rem_1fr] sm:text-[18px]">
+          {SHOWS.map((item) => (
+            <Fragment key={item.id}>
+              <dt className="text-fg">{item.title}</dt>
+              <dd className="m-0 text-fg-2">{item.body}</dd>
+            </Fragment>
+          ))}
+        </dl>
+
+        <div className="mt-[8vh] flex flex-wrap items-center gap-x-10 gap-y-5">
           <Button href={links.cosmos}>cosmos on GitHub</Button>
+          <Command text={commands.upload} />
         </div>
       </div>
     </section>

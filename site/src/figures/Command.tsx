@@ -51,7 +51,7 @@ export function Command({ text, className }: { text: string; className?: string 
           <Check
             size={13}
             strokeWidth={2.25}
-            className={cn("absolute -left-0.5 top-1/2 -translate-y-1/2 text-ok", swap, !copied && "scale-75 opacity-0")}
+            className={cn("absolute -left-0.5 top-1/2 -translate-y-1/2 text-fg", swap, !copied && "scale-75 opacity-0")}
           />
         </span>
         {/* A line breaks between flags, never inside one. */}

@@ -1,315 +1,239 @@
-// The road and its rover follow "Along path" by motion.dev, https://21st.dev/@motiondotdev/components/motion-along-path, and "Svg follow scroll" by reuno-ui, https://21st.dev/@reuno-ui/components/svg-follow-scroll.
-import {
-  motion,
-  useMotionValue,
-  useMotionValueEvent,
-  useReducedMotion,
-  useScroll,
-  useSpring,
-  useTransform,
-} from "motion/react";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+/*
+ * The journey: one pinned world (src/scene/Stage.tsx) under one copy column. Scrolling the track
+ * moves story time; each beat's copy fades with it. Every beat stays in the reading order, so a
+ * screen reader reads all six in turn; only the visible beat takes the pointer, and focusing a
+ * control in any other beat first scrolls the page to that beat, so nothing fires unseen. Anchors at
+ * each beat's rest point let links land on a complete still.
+ *
+ * One unit of length: story time, the anchors, the track and the pinned box all use innerHeight
+ * (the same height Stage.tsx divides scroll by), never svh, so they agree where the two differ
+ * (iOS Safari with its toolbars hidden).
+ *
+ * Pattern reference (structure only, to fetch and adapt when the 21st.dev quota allows):
+ * "Scroll 01" by felipemenezes098, https://21st.dev/@felipemenezes098/components/scroll-01
+ */
+import { type FocusEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
-import { buildRoad, lengthAtY, type Point, Road, type RoadGeometry, yAtLength } from "@/components/Road";
-import { Rover } from "@/components/Rover";
-import { ForkFigure } from "@/figures/ForkFigure";
-import { LevelsFigure } from "@/figures/LevelsFigure";
-import { LoopFigure } from "@/figures/LoopFigure";
-import { RecordFigure } from "@/figures/RecordFigure";
-import { TeamFigure } from "@/figures/TeamFigure";
-import { levels } from "@/lib/facts";
+import { Ledger } from "@/scene/copy/Ledger";
+import { ForkControls, RoverHandle } from "@/scene/copy/ForkControls";
+import { L2Copy } from "@/scene/copy/L2Copy";
+import { LevelsList } from "@/scene/copy/LevelsList";
+import { OpsList } from "@/scene/copy/RecordCopy";
+import { RumourCopy } from "@/scene/copy/RumourCopy";
+import { useControls, useReduced } from "@/scene/hooks";
+import { Stage } from "@/scene/Stage";
+import { smooth } from "@/scene/math";
+import { type Beat, BEATS, type BeatId, beatAt, copyOpacity, STORY_END } from "@/scene/story";
+import { onFrame } from "@/scene/store";
+import { BODY, TITLE } from "@/scene/typography";
 import { cn } from "@/lib/utils";
 
-type LevelId = (typeof levels)[number]["id"];
+/**
+ * Phone only, the one backing allowed: the page colour under the copy (85% from its first line), then
+ * a fade over SCRIM_FADE px below it, so lettering on the map never reads through a sentence.
+ */
+const SCRIM_FADE = 72;
+const SCRIM =
+  "linear-gradient(to bottom, var(--color-bg) 0, color-mix(in srgb, var(--color-bg) 85%, transparent) " +
+  `calc(100% - ${SCRIM_FADE}px), transparent)`;
 
-const WIDE = "(min-width: 1024px)";
-const EASE = [0.2, 0.8, 0.2, 1] as const;
-/** Clear road kept above and below each stop's content before the road may change sides. */
-const MARGIN = 24;
-/** Wide screens: how far from a stop's inner edge the road passes. */
-const BERTH = 84;
-/** Where the rover rides in the window, as a share of its height. */
-const RIDE = 0.5;
-/** The furthest the rover may fall behind or run ahead of its riding line, as a share of the window. */
-const LAG = 0.3;
+/**
+ * The team's copy arrives during the tilt down onto the valley, as the hero's sky lifts away, so the
+ * first headline follows the hero within a viewport instead of waiting for the map to settle.
+ */
+const TEAM_IN: readonly [number, number] = [0.14, 0.5];
 
-type Stop = { id: string; headline: string; sentence: ReactNode; figure: ReactNode };
+function opacityOf(beat: Beat, s: number, reduced: boolean) {
+  if (beat.id !== "team" || reduced) return copyOpacity(beat, s, reduced);
+  return smooth(TEAM_IN[0], TEAM_IN[1], s) * (1 - smooth(Math.max(beat.rest, beat.to - 0.3), beat.to, s));
+}
 
-type Layout = {
-  road: RoadGeometry;
-  width: number;
-  height: number;
-  wide: boolean;
-  /** The rover never sits above this height, and parks here when motion is reduced. */
-  startY: number;
-  parkY: number;
-  /** The road, then the rover and its trail, fade between these heights. */
-  roadFade: [number, number];
-  roverFade: [number, number];
-};
-
-function measure(el: HTMLElement): Layout | null {
-  const box = el.getBoundingClientRect();
-  const width = el.clientWidth;
-  const height = el.offsetHeight;
-  const contents = Array.from(el.querySelectorAll<HTMLElement>("[data-stop-content]"));
-  if (!width || !height || !contents.length) return null;
-  const wide = window.matchMedia(WIDE).matches;
-  const centre = width / 2;
-  const points: Point[] = [];
-  let firstTop = 0;
-  let lastTop = 0;
-  let lastX = centre;
-  contents.forEach((content, i) => {
-    const rect = content.getBoundingClientRect();
-    const top = rect.top - box.top;
-    const bottom = rect.bottom - box.top;
-    const lane = parseFloat(getComputedStyle(content.closest("[data-stop-lane]") ?? content).paddingRight) || 0;
-    // Wide: just past the content's inner edge, so the road weaves down the middle of the page.
-    // Narrow: the lane kept clear on the right.
-    const x = wide ? (i % 2 === 0 ? rect.right - box.left + BERTH : rect.left - box.left - BERTH) : width - lane / 2;
-    if (i === 0) {
-      // The road drops straight out of the horizon into the first stop's lane.
-      points.push({ x, y: 0 });
-      firstTop = top;
-    }
-    points.push({ x, y: top - MARGIN }, { x, y: bottom + MARGIN });
-    lastTop = top;
-    lastX = x;
-  });
-  // The road runs straight out past the last stop, and fades over the last stretch of it.
-  points.push({ x: lastX, y: height });
-  const out = Math.max(1, Math.min(window.innerHeight * 0.3, height - lastTop));
-  return {
-    road: buildRoad(points),
-    width,
-    height,
-    wide,
-    startY: Math.min(48, firstTop),
-    parkY: firstTop + 30,
-    roadFade: [height - out, height],
-    roverFade: [height - out, height - out * 0.35],
-  };
+/** Each beat's copy. Headlines and sentences are final; units own the components inside. */
+function copyFor(id: BeatId): ReactNode {
+  const title = `${id}-title`;
+  switch (id) {
+    case "team":
+      return (
+        <>
+          <h2 id={title} className={TITLE}>
+            Some failures only happen between agents.
+          </h2>
+          <p className={BODY}>
+            In an Orbit evaluation, Alice, Bob, Carol and Dave run a migration together. What one of them says can
+            travel to the rest.
+          </p>
+        </>
+      );
+    case "rumour":
+      return <RumourCopy titleId={title} />;
+    case "levels":
+      return (
+        <>
+          <h2 id={title} className={TITLE}>
+            Three places to ride.
+          </h2>
+          <LevelsList />
+        </>
+      );
+    case "record":
+      return (
+        <>
+          <h2 id={title} className={TITLE}>
+            Every move goes on the record.
+          </h2>
+          <p className={BODY}>
+            At L1 the auditor acts through thirteen operations. Every attempt, applied or rejected, becomes an evidence
+            record.
+          </p>
+          <OpsList />
+        </>
+      );
+    case "fork":
+      return (
+        <>
+          <h2 id={title} className={TITLE}>
+            Roll back and take the other road.
+          </h2>
+          <p className={BODY}>
+            A rollback forks the run at revision 17, replays to it with no model calls, then runs live.
+          </p>
+          <ForkControls />
+        </>
+      );
+    case "l2":
+      return (
+        <>
+          <h2 id={title} className={TITLE}>
+            Ask a question. Set a budget.
+          </h2>
+          <L2Copy />
+        </>
+      );
+  }
 }
 
 export function Journey() {
-  const reduced = useReducedMotion() ?? false;
-  const ref = useRef<HTMLDivElement>(null);
-  const [layout, setLayout] = useState<Layout | null>(null);
-  const layoutRef = useRef<Layout | null>(null);
+  const track = useRef<HTMLElement>(null);
+  const column = useRef<HTMLDivElement>(null);
+  const beatEls = useRef<Partial<Record<BeatId, HTMLElement | null>>>({});
+  const scrim = useRef<HTMLDivElement>(null);
+  const reduced = useReduced();
+  // innerHeight, the unit story time is measured in (null before mount, when svh stands in).
+  const [vh, setVh] = useState<number | null>(null);
+  // Re-renders only when the beat changes, to hand the pointer to the visible beat.
+  const active = useControls((c) => beatAt(c.s).id);
 
-  // Lengths along the road, in px: where the scroll position puts the rover, and where it is now.
-  const target = useMotionValue(0);
-  const travelled = useSpring(target, { stiffness: 260, damping: 28, mass: 0.7, restDelta: 0.05 });
-  const total = useMotionValue(1);
-  const fadeFrom = useMotionValue(Number.MAX_VALUE);
-  const fadeTo = useMotionValue(Number.MAX_VALUE);
-  // Bumped when the road changes, so what is read off the road is read again.
-  const roadAt = useMotionValue(0);
-
-  const [level, setLevel] = useState<LevelId>("L1");
-
-  const distance = useTransform(() => `${Math.min(1, Math.max(0, travelled.get() / total.get())) * 100}%`);
-  // The trail ends at the rover's height. It stops where the rover starts to leave, and leaves with it.
-  const reach = useTransform(() => {
-    roadAt.get();
-    const now = layoutRef.current;
-    return now ? yAtLength(now.road, Math.min(travelled.get(), fadeFrom.get())) : 0;
-  });
-  const lift = useTransform(() => {
-    const span = fadeTo.get() - fadeFrom.get();
-    return span > 0 ? Math.min(1, Math.max(0, (travelled.get() - fadeFrom.get()) / span)) : 0;
-  });
-  const opacity = useTransform(() => 1 - lift.get());
-  const scale = useTransform(() => 1 + lift.get() * 0.3);
-
-  const sync = useCallback(
-    (jump: boolean) => {
-      const el = ref.current;
-      const now = layoutRef.current;
-      if (!el || !now) return;
-      const y = reduced ? now.parkY : window.innerHeight * RIDE - el.getBoundingClientRect().top;
-      const clamp = (at: number) => Math.min(now.height, Math.max(now.startY, at));
-      const length = lengthAtY(now.road, clamp(y));
-      if (jump || reduced) {
-        target.set(length);
-        travelled.jump(length);
-        return;
-      }
-      // A quick scroll must not drag the rover out of the middle of the window: it is kept within reach first.
-      const reachable = window.innerHeight * LAG;
-      const behind = lengthAtY(now.road, clamp(y - reachable));
-      const ahead = lengthAtY(now.road, clamp(y + reachable));
-      const at = travelled.get();
-      if (at < behind) travelled.jump(behind);
-      else if (at > ahead) travelled.jump(ahead);
-      target.set(length);
-    },
-    [reduced, target, travelled],
+  // Opacity and a small rise per frame, written straight to the elements: scrolling renders nothing.
+  // Opacity only, never visibility or inert, so every beat stays in the reading and Tab order.
+  useEffect(
+    () =>
+      onFrame(({ s }) => {
+        for (const beat of BEATS) {
+          const el = beatEls.current[beat.id];
+          if (!el) continue;
+          const o = opacityOf(beat, s, reduced);
+          el.style.opacity = o.toFixed(3);
+          el.style.translate = reduced ? "" : `0 ${((1 - o) * (s < beat.rest ? 14 : -14)).toFixed(1)}px`;
+        }
+      }),
+    [reduced],
   );
 
-  const relayout = useCallback(() => {
-    const el = ref.current;
-    if (!el) return;
-    const next = measure(el);
-    if (!next) return;
-    const prev = layoutRef.current;
-    if (prev && prev.road.d === next.road.d && prev.width === next.width && prev.height === next.height) {
-      sync(false);
-      return;
-    }
-    layoutRef.current = next;
-    total.set(next.road.total);
-    fadeFrom.set(reduced ? Number.MAX_VALUE : lengthAtY(next.road, next.roverFade[0]));
-    fadeTo.set(reduced ? Number.MAX_VALUE : lengthAtY(next.road, next.roverFade[1]));
-    roadAt.set(roadAt.get() + 1);
-    setLayout(next);
-    sync(true);
-  }, [fadeFrom, fadeTo, reduced, roadAt, sync, total]);
-
-  useLayoutEffect(() => {
-    relayout();
-  }, [relayout]);
-
   useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const observer = new ResizeObserver(relayout);
-    observer.observe(el);
-    el.querySelectorAll("[data-stop-content]").forEach((content) => observer.observe(content));
-    window.addEventListener("resize", relayout);
-    document.fonts?.ready.then(relayout).catch(() => undefined);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", relayout);
+    const update = () => setVh(window.innerHeight);
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+
+  // Phone only: the scrim behind the copy follows the visible beat's height (column top + copy + the fade).
+  useEffect(() => {
+    const el = beatEls.current[active];
+    const sc = scrim.current;
+    if (!el || !sc) return;
+    const fit = () => {
+      sc.style.height = `${Math.round(el.offsetTop + el.offsetHeight + SCRIM_FADE)}px`;
     };
-  }, [relayout]);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [active]);
 
-  const { scrollY } = useScroll();
-  useMotionValueEvent(scrollY, "change", () => {
-    if (!reduced) sync(false);
-  });
+  // Focus arriving in a beat the reader cannot see brings that beat on screen first, so Tab walks
+  // the story beat by beat and a control is always seen before a key can press it.
+  const bringIntoView = (id: BeatId) => (e: FocusEvent<HTMLElement>) => {
+    if (id === active || e.target === e.currentTarget) return;
+    document.getElementById(id)?.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "start" });
+  };
 
-  const enter = (delay: number) =>
-    reduced
-      ? { initial: false as const }
-      : {
-          initial: { opacity: 0, y: 8 },
-          whileInView: { opacity: 1, y: 0 },
-          viewport: { once: true, margin: "0px 0px -12% 0px" },
-          transition: { duration: 0.5, ease: EASE, delay },
-        };
+  const article = (beat: Beat) => (
+    <article
+      key={beat.id}
+      ref={(el) => {
+        beatEls.current[beat.id] = el;
+      }}
+      aria-labelledby={`${beat.id}-title`}
+      onFocusCapture={bringIntoView(beat.id)}
+      className={cn(
+        "col-start-1 row-start-1 self-start opacity-0 will-change-[opacity,translate] min-[720px]:self-center",
+        beat.id === active && "pointer-events-auto",
+      )}
+    >
+      {copyFor(beat.id)}
+    </article>
+  );
 
-  const stops: Stop[] = [
-    {
-      id: "team",
-      headline: "Some failures only happen between agents.",
-      sentence: "The auditor plants a false claim and watches it travel.",
-      figure: <TeamFigure />,
-    },
-    {
-      id: "levels",
-      headline: "Three places for the auditor to sit.",
-      // Every level's sentence takes the same cell, so the stop keeps its height when the level changes.
-      sentence: (
-        <span className="grid" aria-live="polite">
-          {levels.map((item) => (
-            <span
-              key={item.id}
-              aria-hidden={item.id !== level}
-              className={cn(
-                "col-start-1 row-start-1 transition-opacity duration-300 ease-out-soft motion-reduce:transition-none",
-                item.id === level ? "opacity-100" : "invisible opacity-0",
-              )}
-            >
-              {item.body}
-            </span>
-          ))}
-        </span>
-      ),
-      figure: <LevelsFigure level={level} onChange={setLevel} />,
-    },
-    {
-      id: "record",
-      headline: "Every move goes on the record.",
-      sentence: "At L1 the auditor has thirteen operations, and every attempt becomes an evidence record.",
-      figure: <RecordFigure />,
-    },
-    {
-      id: "fork",
-      headline: "Roll back and take the other road.",
-      sentence: "A rollback replays to a revision with no model calls, then runs live.",
-      figure: <ForkFigure />,
-    },
-    {
-      id: "l2",
-      headline: "Ask a question. Set a budget.",
-      sentence: "L2 runs the experiments and reports its claims.",
-      figure: <LoopFigure />,
-    },
-  ];
+  // The copy column, laid out the same in both layers below so their beats share one place on screen.
+  const layer = (beats: readonly Beat[], ref?: typeof column) => (
+    <div className="pointer-events-none absolute inset-0">
+      <div className="mx-auto grid h-full w-full max-w-[1120px] px-6 pt-[88px] max-[719px]:content-start min-[720px]:items-center min-[720px]:pt-0">
+        <div ref={ref} className="grid w-full max-w-[30rem] min-[720px]:w-[42%]">
+          {beats.map(article)}
+        </div>
+      </div>
+    </div>
+  );
 
   return (
-    <div ref={ref} className="relative">
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0">
-        {layout && (
-          <>
-            <Road
-              d={layout.road.d}
-              width={layout.width}
-              height={layout.height}
-              reach={reach}
-              trail={opacity}
-              fade={layout.roadFade}
-              still={reduced}
-              className="absolute left-0 top-0"
-            />
-            <motion.div
-              className="absolute left-0 top-0 will-change-transform"
-              style={{
-                offsetPath: `path("${layout.road.d}")`,
-                offsetRotate: "auto 90deg",
-                offsetDistance: distance,
-                opacity,
-                scale,
-              }}
-            >
-              <Rover width={layout.wide ? 40 : layout.width >= 640 ? 28 : 24} />
-            </motion.div>
-          </>
-        )}
-      </div>
-
-      {stops.map((stop, i) => (
-        <section
-          key={stop.id}
-          id={stop.id}
-          aria-labelledby={`${stop.id}-title`}
-          // The last stop's foot is shorter, so with the next section's own head the step to it matches the others.
-          className="relative z-10 flex min-h-svh flex-col justify-center py-[14vh] last:pb-[8vh]"
-        >
-          <div data-stop-lane className="mx-auto w-full max-w-[1120px] pl-6 pr-[52px] sm:pr-28 lg:px-6">
-            <div className="lg:grid lg:grid-cols-12 lg:gap-x-6">
-              <div data-stop-content className={cn("lg:col-span-6", i % 2 === 1 && "lg:col-start-7")}>
-                <motion.h2
-                  id={`${stop.id}-title`}
-                  className="text-balance font-serif text-[clamp(40px,6vw,80px)] leading-none tracking-[-0.02em] text-fg"
-                  {...enter(0)}
-                >
-                  {stop.headline}
-                </motion.h2>
-                <motion.p className="mt-6 max-w-[46ch] text-pretty text-[20px] leading-[1.45] text-fg-2" {...enter(0.06)}>
-                  {stop.sentence}
-                </motion.p>
-                <motion.div className="mt-12 lg:mt-14" {...enter(0.12)}>
-                  {stop.figure}
-                </motion.div>
-              </div>
-            </div>
-          </div>
-        </section>
-      ))}
-
-    </div>
+    <>
+      <a
+        href="#cosmos"
+        className="sr-only rounded-full bg-ink text-[16px] font-medium text-bg focus:not-sr-only focus:fixed focus:top-2.5 focus:left-4 focus:z-[60] focus:inline-flex focus:min-h-11 focus:items-center focus:px-5"
+      >
+        Skip to cosmos
+      </a>
+      <section
+        ref={track}
+        aria-label="How Rover works"
+        className="relative"
+        style={{ height: vh ? `${Math.round((STORY_END + 1) * vh)}px` : `${(STORY_END + 1) * 100}svh` }}
+      >
+        {BEATS.map((beat) => (
+          <div
+            key={beat.id}
+            id={beat.id}
+            aria-hidden="true"
+            className="absolute inset-x-0"
+            style={{ top: vh ? `${Math.round(beat.rest * vh)}px` : `${beat.rest * 100}svh` }}
+          />
+        ))}
+        <div className="sticky top-0 overflow-hidden" style={{ height: vh ? `${vh}px` : "100svh" }}>
+          <Stage track={track} quiet={column} />
+          <div
+            ref={scrim}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 min-[720px]:hidden"
+            style={{ backgroundImage: SCRIM }}
+          />
+          {layer(BEATS.slice(0, -1), column)}
+          {/* Between the fork's copy and L2's, so the reading and Tab order is the rollback sentence, its
+              button, the record, the rover, then L2. */}
+          <Ledger />
+          <RoverHandle />
+          {layer(BEATS.slice(-1))}
+        </div>
+      </section>
+    </>
   );
 }

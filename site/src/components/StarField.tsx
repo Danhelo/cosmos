@@ -26,7 +26,8 @@ const DENSITY = 110;
 const MIN_COUNT = 40;
 const MAX_COUNT = 320;
 const STAR_SIZE = 1.1;
-const GLOW = 4.5;
+/** The sprite's radius over the core's: just enough for a soft edge. No halo: the page has none. */
+const GLOW = 1.9;
 const TWINKLE = 0.4;
 const TWINKLE_RATE = 0.9;
 const DRIFT_SPEED = 3;
@@ -88,17 +89,16 @@ function createRandom(seed: number) {
   };
 }
 
-/** A hot core dissolving into a wide, faint halo. Built once per tint and blitted per star. */
+/** A small disc with a soft, antialiased edge (no halo). Built once per tint and blitted per star. */
 function paintSprite(sprite: HTMLCanvasElement, [r, g, b]: Rgb) {
   const context = sprite.getContext("2d");
   if (!context) return;
   const center = SPRITE_PX / 2;
   const gradient = context.createRadialGradient(center, center, 0, center, center, center);
   gradient.addColorStop(0, `rgba(${r}, ${g}, ${b}, 1)`);
-  gradient.addColorStop(0.08, `rgba(${r}, ${g}, ${b}, 0.9)`);
-  gradient.addColorStop(0.18, `rgba(${r}, ${g}, ${b}, 0.36)`);
-  gradient.addColorStop(0.36, `rgba(${r}, ${g}, ${b}, 0.09)`);
-  gradient.addColorStop(0.65, `rgba(${r}, ${g}, ${b}, 0.02)`);
+  gradient.addColorStop(0.35, `rgba(${r}, ${g}, ${b}, 0.92)`);
+  gradient.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 0.4)`);
+  gradient.addColorStop(0.8, `rgba(${r}, ${g}, ${b}, 0.08)`);
   gradient.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
   context.clearRect(0, 0, SPRITE_PX, SPRITE_PX);
   context.fillStyle = gradient;
@@ -288,7 +288,7 @@ function createField(
       const light = alpha * mix(1, QUIET_LIGHT, hush);
       if (light <= 0.01) continue;
       const core = STAR_SIZE * (0.45 + z * 1.5) * jitter[i];
-      const halo = core * GLOW * (0.6 + z * 0.6) * mix(1, QUIET_SIZE, hush);
+      const halo = core * GLOW * mix(1, QUIET_SIZE, hush);
       context.globalAlpha = Math.min(1, light);
       context.drawImage(sprites[tintLevel[i]], x - halo, y - halo, halo * 2, halo * 2);
     }

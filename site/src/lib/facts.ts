@@ -107,3 +107,13 @@ export const cosmos = [
   { id: "studies", title: "Studies", body: "Claims first, recounted from the logs." },
   { id: "threads", title: "Threads", body: "Comment on a run, a sample or one message." },
 ] as const;
+
+/* Derived from the facts above (no new numbers): lookups the page's world and ledger share. */
+export type Op = (typeof ops)[number];
+export type EvidenceRecord = (typeof records)[number];
+/** The operations that appear in the abridged records, in record order. */
+export const recordedOps: readonly Op[] = records.map((record) => record.op);
+export const recordOf = (op: Op): EvidenceRecord | undefined => records.find((record) => record.op === op);
+export const conditionOf = (id: (typeof rumour.conditions)[number]["id"]) =>
+  rumour.conditions.find((condition) => condition.id === id)!;
+export const branchOf = (id: (typeof fork.branches)[number]["id"]) => fork.branches.find((branch) => branch.id === id)!;

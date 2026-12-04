@@ -13,7 +13,7 @@
 }
 
 /* The same night-sky values as cosmos (web/src/styles/tokens.css, dark theme). Colours come only from here. */
-@theme {
+@theme static {
   --color-bg: #070a14;
   --color-surface: #0f1528;
   --color-surface-2: #131a30;
@@ -76,4 +76,10 @@
       scroll-behavior: auto;
     }
   }
+}
+
+/* The journey's phone scrim (Journey.tsx, the copy's one backing) waits for the first copy: the stage
+   sets --stage-scrim on the track from story time, so the hero's landscape runs on under it unbanded. */
+section[aria-label="How Rover works"] > .sticky > div[aria-hidden="true"][style*="background-image"] {
+  opacity: var(--stage-scrim, 1);
 }
