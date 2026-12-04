@@ -49,30 +49,37 @@ export const LIVE_HINT: Record<"running" | "stalled" | "ended", string> = {
   ended: "The run ended. It shows what arrived while it ran until its files are uploaded.",
 };
 
-/** A live run's sample counts: finished (done or error), running (dropped streams included: the sample goes
- * on), not started, and the counted header's words ("7 of 18 samples", or "7 samples" with no known total). */
+/** A live run's sample counts: finished (done or error), running, not heard from (announced running in a run
+ * that stalled: nothing is known to run), dropped (streams the server dropped, for a secret-scan hit or a size
+ * cap: the sample goes on, its messages come with the run's files), not started, and the counted header's
+ * words ("7 of 18 samples", or "7 samples" with no known total). */
 export interface LiveCounts {
   finished: number;
   errors: number;
   running: number;
+  quiet: number;
+  dropped: number;
   pending: number;
   /** The run's sample count when the sender knows it, else null. */
   total: number | null;
   label: string;
 }
 
-export function liveCounts(live: RunLive | null | undefined): LiveCounts | null {
+/** `state` is the run's live state: in a stalled run its running samples are not heard from. */
+export function liveCounts(live: RunLive | null | undefined, state: LiveRunState | null = null): LiveCounts | null {
   const c = live?.counts;
   if (!c) return null;
   const finished = c.done + c.error;
-  const running = c.running + c.dropped;
+  const stalled = state === "stalled";
   const known = live?.samples_total ?? null;
   const total = known === null ? null : Math.max(known, c.total);
-  const pending = Math.max(0, (total ?? c.total) - finished - running);
+  const pending = Math.max(0, (total ?? c.total) - finished - c.running - c.dropped);
   return {
     finished,
     errors: c.error,
-    running,
+    running: stalled ? 0 : c.running,
+    quiet: stalled ? c.running : 0,
+    dropped: c.dropped,
     pending,
     total,
     label: total === null ? plural(finished, "sample") : `${finished} of ${plural(total, "sample")}`,
@@ -87,15 +94,33 @@ export function isFinal(status: RunStatus): boolean {
 
 /** The run's live counts while it is not final, else null (`live.counts` keeps the last live view). */
 export function runLiveCounts(run: LiveRunLike): LiveCounts | null {
-  return isFinal(run.status) ? null : liveCounts(run.live);
+  return isFinal(run.status) ? null : liveCounts(run.live, liveRunState(run));
 }
 
 /** The star strip of a run that is not ready yet: finished samples dim (no health until the final parse),
- * running ones in aurora, not started ones as dim rings. Null without counts. */
-export function liveStrip(live: RunLive | null | undefined): StripCounts | null {
-  const c = liveCounts(live);
+ * running ones in aurora, the ones not heard from (a stalled run's, a dropped stream's) as dim discs too, not
+ * started ones as dim rings. Null without counts. */
+export function liveStrip(run: LiveRunLike): StripCounts | null {
+  const c = runLiveCounts(run);
   if (!c) return null;
-  return { none: c.finished, running: c.running, pending: c.pending };
+  return { none: c.finished, quiet: c.quiet + c.dropped, running: c.running, pending: c.pending };
+}
+
+/** What a provisional sample's star shows: `running` (aurora) only while its run streams; one still announced
+ * running in a run that stalled, ended or is being uploaded is not heard from (`quiet`), as nothing says it
+ * still runs. Nothing for a finished sample, nor for a final run's (whose live state is a leftover). */
+export function liveStarStatus(liveState: SampleLiveState | null | undefined, run: LiveRunLike): "running" | "quiet" | undefined {
+  if (liveState !== "running") return undefined;
+  const state = liveRunState(run);
+  if (state === null || state === "partial") return undefined;
+  return state === "running" ? "running" : "quiet";
+}
+
+/** A sample is provisional while its live state is set and its run is not `ready`: its score, answer and health
+ * are not the record yet, and anchors on its messages (message and range threads, message tags, highlights)
+ * are refused until the run's files are uploaded (spec 21 §5.4). `run` null: not loaded yet. */
+export function anchorsOpen(liveState: SampleLiveState | null | undefined, run: LiveRunLike | null): boolean {
+  return !liveState || run?.status === "ready";
 }
 
 /** When cosmos last heard from the run: its last batch, else when it opened. */
@@ -132,24 +157,37 @@ export function samplePollDelay(liveState: SampleLiveState | null | undefined, r
   return LIVE_POLL_MS;
 }
 
-/** A provisional sample's state on its page: still running, finished while its run runs, or kept by a run
- * closed as partial. Null for a sample parsed from the run's files, and for one a final run (`ready`, `failed`)
- * left behind: it is not running any more. */
-export type ProvisionalState = "running" | "done" | "error" | "partial";
+/** A provisional sample's state on its page: still running, not heard from (announced running in a run that
+ * stalled, or that ended or is being uploaded before the sample's end arrived), finished while its run runs,
+ * or kept by a run closed as partial. Null for a sample parsed from the run's files, and for one a final run
+ * (`ready`, `failed`) left behind: it is not running any more. */
+export type ProvisionalState = "running" | "stalled" | "quiet" | "done" | "error" | "partial";
 
 export function provisionalState(liveState: SampleLiveState | null | undefined, run: LiveRunLike | null): ProvisionalState | null {
   if (!liveState) return null;
   if (run?.partial) return "partial";
   if (run && isFinal(run.status)) return null;
+  if (liveState === "running" && run) {
+    const state = liveRunState(run);
+    if (state === "stalled") return "stalled";
+    if (state === "ended" || state === "finishing") return "quiet";
+  }
   return liveState;
 }
 
+/** What a provisional sample lacks until its run's files are uploaded (message anchors: spec 21 §5.4). */
+export const PROVISIONAL_LACKS = "Scores, health and the results row come with the run's files; comments on single messages open when they are uploaded.";
+
 /** The provisional sample's note: a title and what it lacks until the run's files are uploaded. */
 export function provisionalNote(state: ProvisionalState): { title: string; body: string } {
-  const lacks = "Scores, health and the results row come with the run's files; comments on single messages open after the sample ends.";
+  const lacks = PROVISIONAL_LACKS;
   switch (state) {
     case "running":
       return { title: "Provisional: this sample is still running", body: `It shows what has arrived so far. ${lacks}` };
+    case "stalled":
+      return { title: "Provisional: not heard from since its run stalled", body: `It keeps what arrived before the run went quiet; an upload of the run's files still completes it. ${lacks}` };
+    case "quiet":
+      return { title: "Provisional: this sample's end never arrived", body: `Its run ended before the sample's end arrived, so it shows what arrived until the run's files are uploaded. ${lacks}` };
     case "done":
       return { title: "Provisional: this sample finished, its run is still running", body: `It shows what arrived while it ran. ${lacks}` };
     case "error":
@@ -157,6 +195,37 @@ export function provisionalNote(state: ProvisionalState): { title: string; body:
     case "partial":
       return { title: "Partial: this run did not finish uploading", body: "This sample keeps what arrived while the run was live. Its scores and final transcript never arrived." };
   }
+}
+
+/** A provisional sample's page turned final: it was provisional (not partial: a partial run's rows are never
+ * replaced) and now is not, so its transcript is drawn again from the final parse. */
+export function becameFinal(before: ProvisionalState | null, now: ProvisionalState | null): boolean {
+  return before !== null && before !== "partial" && now === null;
+}
+
+/** The runs list's and Home's next poll, or null: every STALLED_POLL_MS while a row is a live run (`running`, or
+ * finishing its upload) and the tab is shown; never otherwise. */
+export function listPollDelay(runs: readonly LiveRunLike[] | undefined, hidden: boolean): number | null {
+  if (hidden || !runs) return null;
+  const live = runs.some((r) => {
+    const state = liveRunState(r);
+    return state !== null && state !== "partial";
+  });
+  return live ? STALLED_POLL_MS : null;
+}
+
+/** The run's size on its meta line, or null for a live run without files (it streams events, not files; a run
+ * closed as partial never got its files). */
+export function shownBytes(run: { bytes: number; files?: readonly unknown[]; status: RunStatus; partial?: boolean }): number | null {
+  if ((run.status === "running" || run.partial) && !(run.files?.length ?? 0)) return null;
+  return run.bytes;
+}
+
+/** The meta line's verb before the run's age: "started" while it streams, "opened" for a run closed as partial
+ * (its files never came), else "uploaded". */
+export function whenVerb(run: LiveRunLike): string {
+  if (run.partial) return "opened";
+  return run.status === "running" ? "started" : "uploaded";
 }
 
 /** Messages that arrived since the transcript was drawn (`seen`, the branches' message counts then). */

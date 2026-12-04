@@ -5362,8 +5362,9 @@ an adopting upload for the events of other live runs.
 The hourly sweep also runs `live_runs.sweep`: a `running` run with no batch, sample or end for
 `COSMOS_LIVE_STALL_MINUTES` gets `live.stream` `stalled` stored (the API shows it stalled from that moment,
 not from the sweep: "HTTP API"); one quiet for `COSMOS_LIVE_KEEP_DAYS` more is closed:
-`ready`, `partial`, the run warning "partial: this run did not finish uploading" (weighed by the project's
-`parse_warning` health rule), key expiry, and its events deleted unless the run is pinned (then when it is
+`ready`, `partial`, a health notice (`refresh_run_health` raises a partial run's level to at least `notice`,
+whatever the rules weigh; it is not a parse warning, so `summary.warnings` and `warning_count` stay the
+provisional parse's; a run closed before this change keeps the warning it was given), key expiry, and its events deleted unless the run is pinned (then when it is
 unpinned). An adopted run whose parse failed keeps its events for `COSMOS_LIVE_KEEP_DAYS` after its last
 activity (a reindex can still use them), then the sweep deletes them; a parse that finds a secret deletes them at
 once with the run's samples. Runs another request holds are skipped until the next pass. Each run is changed
@@ -5648,8 +5649,8 @@ on it, and `forget_events` clears `live_state`.
   `live.visible_to_agents` is on (share links: never).
 - **Anchors** (spec 21 §5.4): `POST /api/comments` on a `message` or `range` target, `POST
   /api/asks/{id}/move` into one, `POST /api/tags` on a
-  `message` and `POST /api/highlights` (and the MCP tools that do the same) answer 409 ("… opens after the
-  sample ends; comment on the sample for now") while the sample's `live_state` is set and its run is not
+  `message` and `POST /api/highlights` (and the MCP tools that do the same) answer 409 ("… opens when its
+  run's files are uploaded; comment on the sample for now") while the sample's `live_state` is set and its run is not
   `ready`; `POST /api/runs/{slug}/annotations` reports a comment or tag record on a message of such a sample
   as a problem with the same reason. Threads on the run, the sample and a branch work from the first event. A run closed as partial
   (`ready`) opens them: its rows are no longer rebuilt.
@@ -5674,39 +5675,55 @@ run with `live` is finishing; a run with `partial` is partial.
   (notice) beside its health. The runs list's status filter offers `running`.
 - **Run page**: the counted header of a run that is not final (neither `ready` nor `failed`: a final run's
   `live.counts` is the last live view, not the run) and has `live.counts` reads samples done (of
-  `samples_total` when known), running (dropped streams counted as running), errors when there are some, and
-  last heard (`live.last_event_at`, else `opened_at`); the meta line says "started" instead of "uploaded" while
-  it is `running`. A callout says what the state means: live (results, health and the baseline come after
-  the run), the run finished and waits for its files, stalled since when, or partial. The constellation shows
+  `samples_total` when known), running (in a stalled run "not heard from" instead: nothing is known to run),
+  dropped (`live.counts.dropped`, streams the server dropped for a secret-scan hit or a size cap; the API gives
+  no reason) when there are some, errors when there are some, and last heard (`live.last_event_at`, else
+  `opened_at`); the meta line says "started" instead of "uploaded" while it is `running` and "opened" for a
+  partial run, and shows no size while the run has no files. A callout says what the state means: live (results, health and the baseline come after
+  the run), the run finished and waits for its files, stalled since when, or partial; with dropped streams one more line
+  says their messages come with the run's files. A partial run's Needs a look has a "partial" notice row. The constellation shows
   the provisional samples as they arrive; one whose `live_state` is `running` is an aurora star captioned
-  "running" (a ready run's samples, a partial run's included, are drawn without it). Results, Interventions,
+  "running" while the run streams, and a dim disc captioned "not heard from" once it stalled, ended or is being
+  uploaded (`liveStarStatus`; a ready run's samples, a partial run's included, are drawn without either). Until
+  the run is `ready` nothing colours the stars: a finished provisional sample is a dim disc ("no health yet"),
+  never a provisional score's pass or fail, and its name leaves the score out. Results, Interventions,
   Reproduce, Compare and Share wait for `ready`, as before.
 - **Runs list and Home**: a `running` run's star strip is drawn from `live.counts`: finished samples as dim
-  discs (no health yet), running ones in aurora, not started ones as dim rings. Home's note reads "running ·
+  discs (no health yet), samples not heard from (a stalled run's running ones, dropped streams) as dim discs
+  too, running ones in aurora, not started ones as dim rings. Home's note reads "running ·
   7 of 18" ("stalled", "7 samples" without a total) and "partial" before a partial run's level; the mock's
   Home puts live runs first, as the server does.
 - **Sample page**: a provisional sample (`live_state` set, its run neither `ready` nor `failed`: a final run's
-  leftover `running` sample is not running) has a callout: still running,
+  leftover `running` sample is not running) has a callout: still running, not heard from since its run stalled
+  (a `running` sample of a stalled run), its end never arrived (of a run that ended or is being uploaded),
   finished while its run runs, ended with an error, or (its run closed as partial) partial; it names what the
   sample lacks until the run's files come (scores, health, the results row; comments on single messages open
-  after it ends). When the sample's branches hold more messages than the transcript was drawn with, it says
-  how many and "Show them" draws the transcript again; the transcript never moves by itself.
+  when they are uploaded). Its outcome line shows no score and no answer, and the transcript offers no message
+  comment, highlight or message tag (and the thread panel's empty state says to comment on the sample) until
+  the run is `ready`. When the sample's branches hold more messages than the transcript was drawn with, it
+  says how many and "Show them" draws the transcript again in place; the transcript never moves by itself. When
+  the sample stops being provisional (its run's files were parsed), the page asks for the sample and its
+  transcript again once, in place, and says so in one line ("This sample is final now…"). The page asks for its
+  run again every minute while the sample is provisional and whenever the sample's state changes, so "Sample k
+  of N" and the run's state follow.
 - **Polling**: `live_runs.announce` does nothing yet, so the pages poll (`components/livePoll.ts`,
   `useLivePoll`): the run page every 5 s while `running` (60 s when stalled) and every 3 s while uploading,
   queued or parsing (60 s for a stalled upload), never for a `ready` or `failed` run; the sample page every 5 s
-  while the sample is provisional; neither while the tab is hidden, and both once at once when it shows again.
+  while the sample is provisional (its run every 60 s); the runs list and Home every 60 s while a row is a live
+  run (running or finishing its upload); neither while the tab is hidden, and both once at once when it shows again.
   The run page turns into the final run in place when its status becomes `ready`.
 - **Mock**: `web/src/mock/live.ts` has a scripted run (`l7v3k9qz`) that advances on a timer from the page's
   load (7 of 18 done and 2 running; a sample every 20 s, `?mock_live=fast` every 2 s, `?mock_live=hold` never),
-  then ends, is uploaded, parsed and ready; a stalled run without a known total (`l2s9t4hw`) and one closed
-  as partial (`l5p8r1dm`). `scripts/browser_checks/contrast.cjs` audits `run-live`, `run-live-stalled`,
+  then ends, is uploaded, parsed and ready; a stalled run without a known total (`l2s9t4hw`, with a
+  dropped stream) and one closed as partial (`l5p8r1dm`). A provisional sample carries a score as the API's
+  do; a scripted sample's final transcript adds the scorer's message, so a page left open sees it replaced. `scripts/browser_checks/contrast.cjs` audits `run-live`, `run-live-stalled`,
   `run-live-partial` and `sample-provisional` against the mock build.
 
 Not built yet: the live stream (spec 15's `useLive` with `run_live` and `sample_live`), following the
-transcript's tail and the "12 new" marker at its bottom edge, a new star's fade-in, Scores, Diff and Exposure
+transcript's tail and the "12 new" marker at its bottom edge, a new star's fade-in, Diff and Exposure
 reading "after the sample ends", Details' elapsed time, tokens so far and whose turn it is, a count of events
-(the API has none), and hiding the message and range anchors in the transcript (the server refuses them with
-409).
+(the API has none), and which sample row is a dropped stream (the API marks none; it keeps `live_state`
+`running`).
 
 ## v2: Passkeys and signed requests
 

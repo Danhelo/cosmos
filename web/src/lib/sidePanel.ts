@@ -35,6 +35,8 @@ export interface TranscriptFacts {
   loaded: boolean;
   transcriptSize?: number;
   agent?: string | null;
+  /** False on a live run's provisional sample: its messages take no thread until the run's files are uploaded. */
+  anchors?: boolean;
   onJump: (seq: number, to?: number) => void;
 }
 export type PendingAsk = { text: string; send: boolean };

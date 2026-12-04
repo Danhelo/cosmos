@@ -1,6 +1,7 @@
 // A provisional sample of a live run (docs/specs/21-live-runs.md §1, §5.1): the note under the sample's header
-// that says it is still running (or finished while its run runs, or was kept by a run closed as partial) and what
-// it lacks until the run's files are uploaded, with the messages that arrived since the transcript was drawn.
+// that says it is still running (or not heard from since its run stalled, or finished while its run runs, or was
+// kept by a run closed as partial) and what it lacks until the run's files are uploaded, with the messages that
+// arrived since the transcript was drawn.
 import type { RunDetail, SampleDetail } from "../../api";
 import { Button, Callout } from "../../components/ui";
 import { plural } from "../../lib/format";
@@ -22,7 +23,7 @@ export function ProvisionalNote({ sample, run, seen, onShow }: { sample: SampleD
   const note = provisionalNote(state);
   const fresh = state === "partial" ? 0 : newMessages(seen, messageTotal(sample));
   return (
-    <Callout tone={state === "partial" ? "notice" : "info"} role="status" title={note.title} className="sample-provisional">
+    <Callout tone={state === "partial" || state === "stalled" ? "notice" : "info"} role="status" title={note.title} className="sample-provisional">
       <p>{note.body}</p>
       {fresh ? (
         <p className="sample-provisional-new">

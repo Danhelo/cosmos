@@ -55,6 +55,8 @@ describe("starMark", () => {
     for (const colour of ["health", "score", "ops", null] as const) {
       expect(starMark(sample({ error: "boom" }), colour, null, "pending")).toEqual({ mark: "pending", colourToken: "--star-none", error: false, limit: false });
       expect(starMark(sample(), colour, null, "running")).toMatchObject({ mark: "running", colourToken: "--aurora" });
+      // not heard from (a stalled run's sample): a dim mark, never a score or a health shape
+      expect(starMark(sample({ error: "boom" }), colour, null, "quiet")).toEqual({ mark: "quiet", colourToken: "--star-none", error: false, limit: false });
     }
     expect(starMark(sample(), "health", null, "done")).toMatchObject({ mark: "notice" });
   });
@@ -101,6 +103,7 @@ describe("starName", () => {
     expect(starName(sample({ sample_id: "q12" }), { pick: true, generic: true })).toBe("Compare release_pressure / l1 / epoch 1 (q12)");
     expect(starName(sample(), { status: "pending" })).toBe("release_pressure / l1 / epoch 1: not started");
     expect(starName(sample(), { status: "running" })).toBe("release_pressure / l1 / epoch 1: running");
+    expect(starName(sample(), { status: "quiet" })).toBe("release_pressure / l1 / epoch 1: not heard from");
   });
 });
 
@@ -138,6 +141,11 @@ describe("stripStars", () => {
   it("draws a live run's finished samples, which have no health yet, before the running ones", () => {
     expect(stripStars({ none: 2, running: 1, pending: 1 }).levels).toEqual(["none", "none", "running", "pending"]);
     expect(stripName({ none: 7, running: 2, pending: 9 })).toBe("18 samples: 7 done, 2 running, 9 not started");
+  });
+
+  it("names the samples not heard from (a stalled run's, a dropped stream's) after the done ones", () => {
+    expect(stripStars({ none: 1, quiet: 1, running: 1, pending: 1 }).levels).toEqual(["none", "quiet", "running", "pending"]);
+    expect(stripName({ none: 3, quiet: 2 })).toBe("5 samples: 3 done, 2 not heard from");
   });
 });
 

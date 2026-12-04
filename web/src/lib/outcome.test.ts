@@ -75,6 +75,9 @@ describe("outcomeItems", () => {
     expect(outcomeItems(plain, { answer: false, audited: false })).toEqual([]);
     expect(outcomeItems({ ...plain, scores: { s: 1 } }, { answer: true, audited: false })).toEqual(["scores", "answer"]);
   });
+  it("leaves out a provisional sample's scores and answer (spec 21: they come with the run's files)", () => {
+    expect(outcomeItems(full, { answer: true, audited: true, provisional: true })).toEqual(["health", "ops", "adopted", "limit"]);
+  });
   it("shows the error only before health is computed", () => {
     const failed: Line = { health: null, scores: {}, branches: [branch("branch-0")], limit_hit: null, error: "boom" };
     expect(outcomeItems(failed, { answer: false, audited: false })).toEqual(["error"]);

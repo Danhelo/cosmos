@@ -373,8 +373,14 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const tagged = useAsync(() => (tag ? api.runSamples(run.slug, { tag }).then((p) => new Set(p.items.map((s) => s.id))) : Promise.resolve(null)), [run.slug, tag]);
   const inCell = narrowed ? run.samples.filter((s) => (!scenario || s.scenario === scenario) && (!condition || s.condition === condition) && (!ids || ids.includes(s.id))) : run.samples;
   const tagFiltered = tag && tagged.data ? inCell.filter((s) => tagged.data!.has(s.id)) : inCell;
-  // a ready run (one closed as partial keeps its samples' live state) has no running samples: none is drawn so
-  const samples = ready && tagFiltered.some((s) => s.live_state) ? tagFiltered.map((s) => (s.live_state ? { ...s, live_state: null } : s)) : tagFiltered;
+  // a ready run (one closed as partial keeps its samples' live state) has no running samples: none is drawn so;
+  // a run that is not ready has no scores yet (a provisional sample's is not the record): its stars and their
+  // names show none, and a finished sample is a dim disc ("no health yet")
+  const samples = ready
+    ? tagFiltered.some((s) => s.live_state)
+      ? tagFiltered.map((s) => (s.live_state ? { ...s, live_state: null } : s))
+      : tagFiltered
+    : tagFiltered.map((s) => (s.score ? { ...s, score: null } : s));
   const widen = () =>
     setParams(
       (prev) => {
@@ -411,7 +417,8 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
     );
   // what the stars are coloured by (`?colour=`, health by default)
   const measures = run.measures ?? [];
-  const colours = gridColours(run.samples, Boolean(run.health), audited, measures);
+  // nothing to colour a run by until it is ready: a live run's provisional scores are not the record (spec 21 §1)
+  const colours = ready ? gridColours(run.samples, Boolean(run.health), audited, measures) : [];
   const colour = pickGridColour(params.get("colour"), colours);
   const setColour = (next: GridColour) => setParam("colour", next === colours[0] ? null : next);
   // by score: each sample's headline score, or one agent's value of a measure (`?score=&target=`)
@@ -614,7 +621,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                         </button>
                       </p>
                     ) : (
-                      <StarGrid key={run.slug} samples={samples} layout={run.layout} grid={grid} choice={choice} level={level} narrowed={Boolean(narrowed)} pick={pick} colour={colour} scored={scored} tag={tag && tagged.data ? tag : null} selected={selected} arrival={arrival} onReadout={readout.onReadout} />
+                      <StarGrid key={run.slug} samples={samples} layout={run.layout} grid={grid} choice={choice} level={level} narrowed={Boolean(narrowed)} pick={pick} colour={colour} scored={scored} tag={tag && tagged.data ? tag : null} selected={selected} arrival={arrival} onReadout={readout.onReadout} run={run} />
                     )
                   ) : (
                     <p className="muted small tab-empty">

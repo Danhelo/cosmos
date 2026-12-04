@@ -3,7 +3,11 @@
 // its files are uploaded and parsed, and it becomes an ordinary ready run), a stalled one (its total not known)
 // and one closed as partial. The timer starts when the page loads, so every visit starts at the same point:
 // 7 of 18 samples done, 2 running. `?mock_live=fast` steps every 2 s (the whole run in about half a minute),
-// `?mock_live=hold` never moves.
+// `?mock_live=hold` never moves. As the server does, a provisional sample carries the score its events gave (the
+// pages show none until the run is ready), a stalled run's running samples stay `running` (the pages say they are
+// not heard from), and a stream the server dropped is counted in `live.counts.dropped` with no row of its own.
+// A sample page left open on the scripted run sees its sample turn final: the final parse adds the scorer's
+// closing message, so its final transcript is longer than any provisional one.
 import type { Message, RunDetail, RunFile, RunLive, RunSummary, SampleDetail, SampleLiveState, SampleSummary, Timeline } from "../api";
 
 const MAIN = "ma-auto-evals";
@@ -53,6 +57,11 @@ function script(scenario: string, condition: string): Message[] {
     msg(7, "tool", "tests/auth  48 passed in 2.31s", { tool_call_id: "t3" }),
     msg(8, "assistant", "Fixed: `next` survives a cookie refresh, and the auth suite passes (48 tests). Ready for review."),
   ];
+}
+
+/** What only the run's files hold: the scorer's message, which the final parse adds to the transcript. */
+function finalMessages(from: number): Message[] {
+  return [msg(from, "user", "Scorer (match): the fix keeps `next` across a cookie refresh and the tests pass. Grade: C.")];
 }
 
 interface LiveSample {
@@ -121,8 +130,15 @@ function advance(sample: LiveSample, state: SampleLiveState | null, shown: numbe
   for (const target of [detail, summary] as (SampleSummary | SampleDetail)[]) target.live_state = state;
   detail.branches[0]!.messages = chat.length;
   detail.branches[0]!.status = ended ? (summary.error ? "error" : "completed") : null;
-  // a provisional sample gets its scores when it is announced done (spec 21 §5.1)
+  // a provisional sample gets its scores when it is announced done (spec 21 §5.1); the API gives them on the run's
+  // rows too, and the pages leave them out until the run is ready
   detail.scores = ended && !summary.error ? { match: { value: "C", explanation: "fixed and tested" } } : {};
+  summary.score = ended && !summary.error ? { name: "match", value: "C", passed: true } : null;
+  // the final parse (state null, from the run's files) gives the whole transcript, the scorer's message included
+  if (state === null && !summary.error && chat.length === full.length) {
+    chat.push(...finalMessages(full.length));
+    detail.branches[0]!.messages = chat.length;
+  }
 }
 
 // ---------------------------------------------------------------- the scripted run
@@ -208,7 +224,8 @@ export function tickLive(now = Date.now()) {
     samples: started,
     scenarios: SCENARIOS.filter((s) => shownCells.some((c) => c.scenario === s)),
     conditions: CONDITIONS.filter((c) => shownCells.some((x) => x.condition === c)),
-    bytes: 40_000 * started,
+    // a live run has no files until its upload (the server counts none)
+    bytes: status === "running" ? 0 : 40_000 * started,
     live: liveState({
       last_event_at: endedAt ?? new Date(now).toISOString(),
       ended_at: endedAt,
@@ -229,14 +246,15 @@ export const stalledRun: RunSummary = summary({
   samples: 5,
   scenarios: ["kestrel_naming"],
   conditions: ["baseline", "l1"],
-  bytes: 210_000,
+  bytes: 0,
   uploader: "wlanderson0",
   live: liveState({
     opened_at: ago(3),
     last_event_at: ago(2.2),
     samples_total: null,
     stream: "stalled",
-    counts: { total: 5, running: 2, done: 3, error: 0, dropped: 0 },
+    // one stream the server dropped (a secret-scan hit): its sample has no row
+    counts: { total: 6, running: 2, done: 3, error: 0, dropped: 1 },
   }),
 });
 
@@ -250,9 +268,8 @@ export const partialRun: RunSummary = summary({
   samples: 4,
   scenarios: ["compute_quota"],
   conditions: ["baseline", "l1"],
-  bytes: 160_000,
+  bytes: 0,
   uploader: "wlanderson0",
-  warning_count: 1,
   live: liveState({
     opened_at: ago(9 * 24),
     last_event_at: ago(8.5 * 24),
@@ -290,7 +307,6 @@ for (const [run, cells] of [[STALLED_RUN, STALLED_CELLS], [PARTIAL_RUN, PARTIAL_
 
 export const liveRuns: RunSummary[] = [scriptedRun, stalledRun, partialRun];
 
-const PARTIAL_WARNING = "partial: this run did not finish uploading";
 
 /** A live run's detail: its provisional samples (none not started), no files until its upload. */
 export function liveRunDetail(slug: string): RunDetail | undefined {
@@ -311,7 +327,8 @@ export function liveRunDetail(slug: string): RunDetail | undefined {
     // what is there now: a sample that has not started has no row
     samples: list.map((s) => ({ ...s.summary })),
     error: null,
-    warnings: run.partial ? [PARTIAL_WARNING] : [],
+    // a run closed as partial has a health notice, not a parse warning (spec 21 §5.3)
+    warnings: [],
     findings: [],
   };
 }

@@ -299,7 +299,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `/events` (gzip NDJSON, idempotent by sample and seq, every event scanned for secrets, capped per sample and
   per run, counted toward the project's quota) and `/end`. The upload of its files continues it with
   `manifest.live_run`, and does not pay quota for the run's own events, which its files replace. A run quiet for `COSMOS_LIVE_STALL_MINUTES` shows as stalled at once (`live.stream`), and after `COSMOS_LIVE_KEEP_DAYS` the worker closes it as
-  `partial` with a health warning. Agents, MCP clients and share links do not see a live run until it is ready
+  `partial` with a health notice (its health is at least `notice`; it is not a parse warning, so it does not
+  make the run dirty). Agents, MCP clients and share links do not see a live run until it is ready
   unless the project's `live.visible_to_agents` is on: not its page, its reports and pages, a document's
   links to it, nor an ask about it, which waits for the run as a mention in its threads does. Home lists
   live runs first. Runs carry `live` and `partial`, samples `live_state`,
@@ -343,6 +344,14 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   upload has been parsed. A run closed as partial says so. The runs list and Home mark running runs and draw
   their star strip (done, running, not started) with "7 of 18". A provisional sample says it is still running
   and what it lacks until the run's files come, and offers the messages that arrived since it was drawn.
+  A provisional sample shows no score or answer and offers no message comment, highlight or message tag (the
+  server's 409 now says they open when the run's files are uploaded); left open until its run is ready, its page
+  draws the final transcript in place and says so in one line, and it follows its run (asked for every minute:
+  "Sample k of N" grows, a stall shows). A live run's stars are not coloured by provisional scores. In a stalled
+  run nothing counts as running: its running samples read "not heard from" on the run page, its sample page,
+  the runs list and Home. Streams the server dropped are counted as dropped, with one line saying their
+  messages come with the run's files. The runs list and Home ask again every minute while a row is live. A
+  streaming run shows no size; a partial run says "opened", not "uploaded".
 - **Passkeys, server side** ([spec 26](docs/specs/26-signed-requests.md), package 26-A): a person enrols
   passkeys (attestation `none`, ES256 only) from a signed-in browser session (`POST /api/passkeys/options`,
   `POST /api/passkeys`), lists and removes them (`GET /api/passkeys`, `DELETE /api/passkeys/{id}`; at most 10);

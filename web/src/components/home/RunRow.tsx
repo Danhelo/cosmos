@@ -16,14 +16,15 @@ import { Badge } from "../ui";
 export function RunRow({ run }: { run: ProjectHome["runs"][number] }) {
   const name = run.name ?? run.slug;
   const note = runNote(run);
-  // a live run (spec 21): finished samples dim, running in aurora, not started as rings
-  const live = run.status === "running" ? liveStrip(run.live) : null;
+  // a live run (spec 21): finished samples dim, running in aurora (not heard from, once stalled, dim), not
+  // started as rings
+  const live = run.status === "running" ? liveStrip(run) : null;
   return (
     <li>
       <Link to={`/runs/${encodeURIComponent(run.slug)}`} className="home-run">
         <span className="home-run-strip">
           {live ? (
-            <StarStrip counts={null} max={24} finished={live.none} running={live.running} pending={live.pending} />
+            <StarStrip counts={null} max={24} finished={live.none} quiet={live.quiet} running={live.running} pending={live.pending} />
           ) : (
             <StarStrip counts={run.status === "ready" && run.samples ? run.health?.samples : null} level={run.health?.level} max={24} pending={run.status === "parsing" && !run.stalled ? run.samples : 0} />
           )}

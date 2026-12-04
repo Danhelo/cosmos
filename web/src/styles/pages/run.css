@@ -119,8 +119,14 @@ a.run-pr:hover {
 .run-count-running dd {
   color: var(--aurora);
 }
-.run-count-heard dd {
+.run-count-heard dd,
+.run-count-quiet dd,
+.run-count-dropped dd {
   color: var(--fg-2);
+}
+/* the line under a live run's callout that names its dropped streams */
+.run-live-dropped {
+  margin: var(--s-8) 0 0;
 }
 .run-count-cell.is-zero dd {
   color: var(--fg-muted);

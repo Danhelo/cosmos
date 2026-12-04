@@ -72,7 +72,9 @@
   }
 
   /* shapes */
-  :is(.star-mark, .strip-star, .level-star):is([data-mark="clean"], [data-mark="none"], [data-mark="pass"], [data-mark="value"], [data-mark="applied"], [data-mark="running"]) {
+  /* a sample not heard from (a stalled run's, a dropped stream's) is a dim disc, as one finished without health:
+     nothing says it still runs */
+  :is(.star-mark, .strip-star, .level-star):is([data-mark="clean"], [data-mark="none"], [data-mark="pass"], [data-mark="value"], [data-mark="applied"], [data-mark="running"], [data-mark="quiet"]) {
     border-radius: 50%;
     background: currentColor;
   }

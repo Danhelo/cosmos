@@ -14,7 +14,8 @@ import { adapterLabel, ADAPTER_ORDER, gridLabels } from "../lib/adapters";
 import { activeCount, normalizePr, toggleValue } from "../lib/filters";
 import { plural, timeAgo, truncate } from "../lib/format";
 import { LEVELS, levelCountsText } from "../lib/health";
-import { liveStrip } from "../lib/liveRun";
+import { useLivePoll } from "../components/livePoll";
+import { listPollDelay, liveStrip } from "../lib/liveRun";
 import { groupByStudy, studyRole, type RunGroup } from "../lib/studies";
 import { hasRole, RUNS_KEYS } from "../lib/projects";
 import { carriesLabel, splitTagQuery } from "../lib/tags";
@@ -68,7 +69,7 @@ function CommitList({ project, pr, sha, onSelect }: { project: string; pr: strin
 /** A run still parsing whose sample count is known: that many not-started stars in its strip. A live run's
  * strip (spec 21) is drawn from its counts instead. */
 function pendingStars(run: RunSummary) {
-  if (run.status === "running") return liveStrip(run.live) ? 1 : 0;
+  if (run.status === "running") return liveStrip(run) ? 1 : 0;
   return run.status === "parsing" && !run.stalled ? run.samples : 0;
 }
 
@@ -80,8 +81,8 @@ function pendingStars(run: RunSummary) {
 function HealthCell({ run, total }: { run: RunSummary; total?: boolean }) {
   if (run.status === "ready") return <StarStrip counts={run.samples ? run.health?.samples : null} level={run.health?.level} total={total} />;
   // a live run: finished samples dim (no health yet), running in aurora, not started as dim rings
-  const strip = run.status === "running" ? liveStrip(run.live) : null;
-  if (strip) return <StarStrip counts={null} finished={strip.none} running={strip.running} pending={strip.pending} total={total} />;
+  const strip = run.status === "running" ? liveStrip(run) : null;
+  if (strip) return <StarStrip counts={null} finished={strip.none} quiet={strip.quiet} running={strip.running} pending={strip.pending} total={total} />;
   const pending = pendingStars(run);
   if (pending) return <StarStrip counts={null} pending={pending} total={total} />;
   return <RunStatusBadge status={run.status} stalled={run.stalled} live={run.live} />;
@@ -234,6 +235,8 @@ export function RunsPage() {
   const tag = typed.tag ?? filters.tag;
   const query = { ...filters, q: typed.tag ? typed.rest || undefined : filters.q, tag, pr: pr ?? undefined, project };
   const runs = useAsync(() => api.runs({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)]);
+  // live rows (spec 21) move on: the page asks again every minute while one is shown, never otherwise
+  useLivePoll((hidden) => listPollDelay(runs.data?.items, hidden), runs.reload);
   const counts = useHealthCounts(query);
   const prs = useAsync(() => api.prs(project), [project]);
   const vocabulary = useProjectTags(project);

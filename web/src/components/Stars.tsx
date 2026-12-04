@@ -25,11 +25,11 @@ export function LevelStar({ level }: { level: HealthLevel }) {
 /**
  * A run's samples as a strip of small stars, one per sample in level order (clean, notice, dirty), twelve to a
  * row; over `max` samples drawn to scale. For live runs, finished samples without health yet (dim discs), running
- * stars (aurora) and not started ones (dim rings) follow. `total` adds the count after the strip. Without counts
+ * stars (aurora) and not started ones (dim rings) follow; `quiet` ones (not heard from) are dim discs too. `total` adds the count after the strip. Without counts
  * it is a muted dash.
  */
-export function StarStrip({ counts, level, max = 24, total, finished = 0, pending = 0, running = 0 }: { counts: { clean: number; notice: number; dirty: number } | null | undefined; level?: HealthLevel | null; max?: number; total?: boolean; finished?: number; pending?: number; running?: number }) {
-  const all: StripCounts = { ...(counts ?? {}), none: finished, running, pending };
+export function StarStrip({ counts, level, max = 24, total, finished = 0, pending = 0, running = 0, quiet = 0 }: { counts: { clean: number; notice: number; dirty: number } | null | undefined; level?: HealthLevel | null; max?: number; total?: boolean; finished?: number; pending?: number; running?: number; quiet?: number }) {
+  const all: StripCounts = { ...(counts ?? {}), none: finished, quiet, running, pending };
   const strip = stripStars(all, max);
   if (!strip.total && !counts) return <span className="star-strip star-strip-none muted">–</span>;
   const name = stripName(all);

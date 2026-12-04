@@ -193,6 +193,10 @@
 .sample-provisional p.sample-provisional-new {
   margin-top: var(--s-8);
 }
+/* the line that says a provisional sample turned final and its transcript was drawn again */
+.sample-replaced {
+  margin: 0 0 var(--s-12);
+}
 /* the sample's own tags, under the outcome line */
 .sample-own-tags {
   margin: 0 0 var(--s-12);

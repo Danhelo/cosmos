@@ -33,6 +33,7 @@ import {
   type RequestStatus,
   type Role,
   type RunDetail,
+  type RunHealth,
   type RunSummary,
   type SampleDetail,
   type SampleSummary,
@@ -163,8 +164,13 @@ function healthDetail(slug: string): RunDetail | undefined {
     ...detail,
     tags: tg.namesOn("run", detail.slug),
     samples: detail.samples.map((s, i) => ({ ...s, health: { level: healths[i]!.level, flags: healths[i]!.flags }, score: score(s.id), tags: tg.namesOn("sample", String(s.id)) })),
-    health: runHealth(healths, detail.warnings?.length ?? 0, rulesOf(detail.project)),
+    health: partialNotice(detail, runHealth(healths, detail.warnings?.length ?? 0, rulesOf(detail.project))),
   };
+}
+
+/** A live run closed as partial is a health notice at least, as the server's `refresh_run_health` makes it. */
+function partialNotice(detail: RunDetail, health: RunHealth): RunHealth {
+  return detail.partial && health.level === "clean" ? { ...health, level: "notice" } : health;
 }
 
 function withHealth(run: RunSummary): RunSummary {
