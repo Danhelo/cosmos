@@ -135,12 +135,14 @@ a team without a repository just invites people. Linking a repository takes push
 
 cosmos is one Docker image (`ghcr.io/danhelo/cosmos`, amd64 and arm64) that runs as a web process and a worker,
 next to Postgres (16 or 17) and a blob store (a directory or an S3-compatible bucket). A 2-core, 4 GB VM holds
-thousands of typical runs. Three ways to run it, all ending in a first-run setup in the browser that claims the
-server, registers its GitHub App and creates the first project:
+thousands of typical runs. Setting one up for a team takes about fifteen minutes. Four ways to run it, all
+ending in a first-run setup in the browser that claims the server, registers its GitHub App and creates the
+first project:
 
 - one VM with `docker compose` and the bundled Caddy for TLS;
 - Coolify, or another reverse proxy that runs compose files;
-- your own Postgres and S3, with the image run twice (`serve` and `worker`).
+- your own Postgres and S3, with the image run twice (`serve` and `worker`);
+- without Docker, as a Python package next to your own Postgres.
 
 [Self-hosting guide](https://github.com/Danhelo/cosmos/blob/main/docs/self-hosting.md): setup, the GitHub App,
 projects and access, configuration, backups, upgrades and troubleshooting.

@@ -22,7 +22,7 @@ For operators.
 
 | Document | What it covers |
 | --- | --- |
-| [Self-hosting](self-hosting.md) | Who can sign in, three ways to deploy, the first-run setup, the GitHub App, projects and access, configuration, storage, backups, upgrades, troubleshooting |
+| [Self-hosting](self-hosting.md) | What you need, who can sign in, four ways to deploy, the first-run setup, bringing your team in, the GitHub App, projects and access, configuration, storage, backups, upgrades, troubleshooting |
 | [`deploy/.env.example`](../deploy/.env.example) | Every configuration variable, with its default and meaning |
 | [CI uploads](ci-upload.md) | Uploading from GitHub Actions (the action, the reusable workflow, OIDC without a stored secret) or any CI |
 | [Security policy](../SECURITY.md) | Reporting a vulnerability, and the security model |

@@ -898,7 +898,11 @@ def do_login(url: str, token: str | None, project: str | None = None) -> None:
     url = url.rstrip("/")
     if not re.match(r"https?://", url):
         _fail("--url must start with http:// or https://")
-    token = token or os.environ.get("COSMOS_TOKEN") or typer.prompt("API token", hide_input=True)
+    token = (
+        token
+        or os.environ.get("COSMOS_TOKEN")
+        or typer.prompt(f"API token (create one at {url}/settings/tokens)", hide_input=True)
+    )
     token = token.strip()
     if not token:
         _fail("empty token")
