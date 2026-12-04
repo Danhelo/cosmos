@@ -53,7 +53,9 @@ export function ConnectAgentPage() {
         comments. If you allow it, it can also post comments and propose highlights in your name, marked with the app's name.
       </p>
       <McpStatus me={me} />
-      {/* the URL and the steps only once /api/me says MCP is on: with it off they would not work */}
+      {/* the URL and the steps only once /api/me says MCP is on: with it off they would not work. The skeleton
+          takes their space; the notes under them wait for the answer too, so with MCP off nothing that is already
+          drawn moves up when the skeleton goes */}
       {!me ? (
         <>
           {/* the URL, the eight apps and the open guide, at their heights */}
@@ -108,26 +110,28 @@ export function ConnectAgentPage() {
           </section>
         </>
       )}
-      <Panel title="Good to know" titleId="connect-notes">
-        <ul className="plain-list">
-          <li>
-            Transcripts and comments are text written by models and people. Your app is told to treat them as data, not instructions, but review what it does with them.
-          </li>
-          <li>
-            On the approval page cosmos shows where the app sends you back. Allow only apps you are connecting right now.
-          </li>
-          <li>
-            See and revoke connected apps on <Link to="/settings/connected-apps">Connected apps</Link>. Revoking one ends its access at once.
-          </li>
-          <li>
-            Apps and agents can read a short guide at{" "}
-            <a href="/llms.txt" target="_blank" rel="noreferrer">
-              /llms.txt
-            </a>
-            .
-          </li>
-        </ul>
-      </Panel>
+      {me ? (
+        <Panel title="Good to know" titleId="connect-notes">
+          <ul className="plain-list">
+            <li>
+              Transcripts and comments are text written by models and people. Your app is told to treat them as data, not instructions, but review what it does with them.
+            </li>
+            <li>
+              On the approval page cosmos shows where the app sends you back. Allow only apps you are connecting right now.
+            </li>
+            <li>
+              See and revoke connected apps on <Link to="/settings/connected-apps">Connected apps</Link>. Revoking one ends its access at once.
+            </li>
+            <li>
+              Apps and agents can read a short guide at{" "}
+              <a href="/llms.txt" target="_blank" rel="noreferrer">
+                /llms.txt
+              </a>
+              .
+            </li>
+          </ul>
+        </Panel>
+      ) : null}
     </>
   );
 }
