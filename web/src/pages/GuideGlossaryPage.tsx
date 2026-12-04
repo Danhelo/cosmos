@@ -1,6 +1,6 @@
 import { PageHeader } from "../components/ui";
 import { useDocumentTitle } from "../hooks";
-import { GLOSSARY, GLOSSARY_GROUPS } from "../lib/glossary";
+import { GLOSSARY, GLOSSARY_GROUPS, MA_AUTO_EVALS_URL } from "../lib/glossary";
 import { GUIDE_CRUMB } from "../lib/guide";
 
 /** `/guide/glossary`: every word cosmos uses, from lib/glossary.ts (the same definitions the badges show). */
@@ -10,8 +10,11 @@ export function GuideGlossaryPage() {
     <>
       <PageHeader crumbs={[GUIDE_CRUMB, { label: "Glossary" }]} title="Glossary" meta={["The words cosmos uses, and what they mean"]} />
       <p className="guide-lede">
-        Most of cosmos works on any Inspect log. The last two groups are for runs from one framework: audits made with ma-auto-evals' orbit_audit, and the studies
-        of its L2 auditor. A word with a dotted underline anywhere in the app shows its definition here on hover or focus.
+        Most of cosmos works on any Inspect log. The last two groups are for runs from{" "}
+        <a href={MA_AUTO_EVALS_URL} target="_blank" rel="noopener noreferrer">
+          ma-auto-evals
+        </a>
+        , a research repository for automated auditing of multi-agent evals: audits made with its orbit_audit framework, and the studies of its L2 auditor. A word with a dotted underline anywhere in the app shows its definition here on hover or focus.
       </p>
       {GLOSSARY_GROUPS.map((group) => (
         <section key={group.id} className="glossary-group" aria-labelledby={`glossary-${group.id}`}>

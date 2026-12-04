@@ -19,7 +19,7 @@ export const RUNNERS: { id: AgentRunner; label: string; help: string }[] = [
   {
     id: "external",
     label: "External",
-    help: "Anything that speaks the inbox API or MCP (a Buzz agent, a script): cosmos only delivers the mentions.",
+    help: "Anything that speaks the inbox API or MCP (a chat bot, a script): cosmos only delivers the mentions.",
   },
 ];
 
@@ -206,7 +206,7 @@ export function turnSatellite(status: MentionStatus): SatelliteState {
 type Agentish = Extract<CommentAuthor, { kind: "agent" }>;
 
 /** Where a turn's agent runs (§2.6 `<where>`): "Claude Code on ada-park's machine" ("on your machine" for its
- * owner), "claude-sonnet-4-5 · hosted", "Buzz · run by ben-okafor". `via` is the runner that answered. An
+ * owner), "claude-sonnet-4-5 · hosted", "Scout · run by ben-okafor". `via` is the runner that answered. An
  * agent deleted since runs nowhere: what answered, then "deleted". */
 export function turnWhere(agent: Pick<Agentish, "runner" | "owner" | "model_label" | "deleted">, via: string | null | undefined, me: string | undefined): string {
   const how = (via && via !== "cosmos" ? via : "") || agent.model_label;

@@ -1656,7 +1656,12 @@ const filePathOf = (m: RegExpMatchArray) => m[2]!.split("/").map(decodeURICompon
 
 routes.unshift(
   ["GET", /^\/api\/runs\/([^/]+)\/reports$/, (m, q) => rp.runShelf(decodeURIComponent(m[1]!), reportLimit(q)) ?? notFound("run")],
-  ["GET", /^\/api\/studies\/([^/]+)\/reports$/, (m, q) => rp.studyShelf(decodeURIComponent(m[1]!), reportLimit(q)) ?? notFound("study")],
+  [
+    "GET",
+    /^\/api\/studies\/([^/]+)\/reports$/,
+    // Home's extra studies (./home) have nothing on their shelf
+    (m, q) => rp.studyShelf(decodeURIComponent(m[1]!), reportLimit(q)) ?? (extraStudyDetail(decodeURIComponent(m[1]!)) ? rp.emptyShelf(reportLimit(q)) : notFound("study")),
+  ],
   ["GET", /^\/api\/runs\/([^/]+)\/reports\/(.+)$/, (m) => rp.reportView(decodeURIComponent(m[1]!), filePathOf(m)) ?? notFound("report")],
   [
     "GET",

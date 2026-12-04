@@ -240,6 +240,9 @@ export const GLOSSARY: GlossaryEntry[] = [
 
 export const GLOSSARY_PATH = "/guide/glossary";
 
+/** The research repository whose frameworks (orbit_audit, the L2 auditor) get cosmos's extra views. */
+export const MA_AUTO_EVALS_URL = "https://github.com/wlanderson0/ma-auto-evals";
+
 const BY_ID = new Map(GLOSSARY.map((e) => [e.id, e]));
 
 /** The entry with this id; throws on an id the glossary lacks, so a typo fails in tests, not on a page. */

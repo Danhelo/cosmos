@@ -633,6 +633,11 @@ export function runShelf(slug: string, limit?: number): ReportShelf | undefined 
 }
 
 /** `GET /api/studies/{slug}/reports`: the current audit run's reports and the pages on the study. */
+/** A shelf with nothing on it (a study the mock has no files for). */
+export function emptyShelf(limit?: number): ReportShelf {
+  return shelf([], limit);
+}
+
 export function studyShelf(slug: string, limit?: number): ReportShelf | undefined {
   if (!studies.some((s) => s.slug === slug)) return undefined;
   if (slug !== STUDY) return shelf([], limit);

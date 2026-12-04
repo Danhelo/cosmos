@@ -843,7 +843,7 @@ export const projects: MockProject[] = [
     quota_bytes: Math.round(0.011 * GB),
     created_at: ago(120),
   },
-  { slug: "playground", name: "Playground", description: "", repos: [], settings: projectSettings(), quota_bytes: 0, created_at: ago(10) },
+  { slug: "playground", name: "Playground", description: "Ada's place to try an upload before it goes to a team's project.", repos: [], settings: projectSettings(), quota_bytes: 0, created_at: ago(10) },
 ];
 
 export const members: Record<string, ProjectMember[]> = {
@@ -1389,8 +1389,8 @@ export const agents: ProjectAgent[] = [
     ],
   }),
   mockAgent({
-    handle: "buzz-scout",
-    display_name: "Buzz scout",
+    handle: "chat-scout",
+    display_name: "Chat scout",
     runner: "external",
     description: "Ben's chat agent; reads the inbox over MCP.",
     owner: person("ben-okafor"),
