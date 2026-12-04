@@ -21,13 +21,18 @@ import { apiQuery, cellName, cellOf, cellSamplesQuery, countLabel, countOptions,
 /** URL keys of the table; changing one clears the picks. */
 const TABLE_KEYS: readonly string[] = RESULT_KEYS;
 
-export function ResultsTab({ run }: { run: RunDetail }) {
+export function ResultsTab({ run, onLanded }: { run: RunDetail; /** Told whether the table (or its error) is in. */ onLanded?: (landed: boolean) => void }) {
   const share = useShare();
   const reader = useReader();
   const [params, setParams] = useSearchParams();
   const query = readResultsQuery(params);
   const key = TABLE_KEYS.map((k) => params.get(k) ?? "\u0000").join("|");
   const state = useAsync(() => reader.results(run.slug, apiQuery(query)), [run.slug, reader, key], { keepPrevious: true });
+  const landed = Boolean(state.data || state.error);
+  useEffect(() => {
+    onLanded?.(landed);
+    return () => onLanded?.(false);
+  }, [landed, onLanded]);
   const update = (changes: Record<string, string | null>, keepPicks = false) =>
     setParams(
       (prev) => {

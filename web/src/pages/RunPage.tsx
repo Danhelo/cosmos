@@ -287,6 +287,8 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
   const [opened, setOpened] = useState<"reproduce" | "manifest" | "tag" | null>(null);
+  // the Results tab's table has landed (it loads on a request of its own, after the run)
+  const [resultsLanded, setResultsLanded] = useState(false);
   const pick = picking ? { selected: picked, toggle: (id: number) => setPicked((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id].slice(-2))) } : undefined;
   // The project's grid (settings.grid), else the run layout's; a project that cannot be read keeps the default.
   // A share link carries its project's grid.
@@ -588,7 +590,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                 <>
                   {ready ? (
                     project.loading && !project.data ? (
-                      <GridSkeleton rows={Math.min(8, new Set(run.samples.map((s) => s.scenario)).size || 3)} />
+                      <GridSkeleton rows={Math.min(8, new Set(run.samples.map((s) => s.scenario)).size || 3)} cols={new Set(run.samples.map((s) => s.condition)).size || 3} />
                     ) : tag && tagged.error ? (
                       <ErrorBox error={tagged.error} onRetry={tagged.reload} />
                     ) : tag && !tagged.data ? (
@@ -620,7 +622,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                   {ready && factors.length ? <FactorNote factors={factors} /> : null}
                 </>
               ) : tab === "results" ? (
-                <ResultsTab run={run} />
+                <ResultsTab run={run} onLanded={setResultsLanded} />
               ) : tab === "interventions" ? (
                 <RunInterventions run={run} />
               ) : (
@@ -633,7 +635,9 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
         </div>
         {wide ? aside("all") : null}
       </div>
-      {!wide ? (phone && !share ? aside("rest") : share ? aside("all", !phone) : null) : null}
+      {/* phones: the rest of the aside after the panel waits for the Results table, which is taller than its
+          placeholder, so the sections are not drawn only to be pushed down when it lands */}
+      {!wide ? (phone && !share ? (tab !== "results" || resultsLanded ? aside("rest") : null) : share ? aside("all", !phone) : null) : null}
       {!wide ? comments : null}
     </>
   );
