@@ -18,13 +18,13 @@ const SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 /** Deep links: each page loaded fresh, and what shows once it is in. */
 const DEEP = [
   ["projects", "/", "ul.project-grid .project-card"],
-  ["home", "/p/ma-auto-evals", "main .home-runs"],
-  ["runs", "/p/ma-auto-evals/runs", "table.table tbody tr"],
+  ["home", "/p/evals-lab", "main .home-runs"],
+  ["runs", "/p/evals-lab/runs", "table.table tbody tr"],
   ["run", "/runs/k7q2m4xa", ".grid-table"],
   ["transcript", "/samples/101", "[id^=msg-]"],
   ["branches", "/samples/101?tab=branches", ".react-flow__node"],
   ["study", "/studies/st4dy7ab", ".claim-card"],
-  ["project-settings", "/p/ma-auto-evals/settings", "main .section-nav"],
+  ["project-settings", "/p/evals-lab/settings", "main .section-nav"],
   ["account-settings", "/settings/tokens", "main h1"],
   ["admin", "/admin", "main h1"],
   ["guide", "/guide", ".guide-step"],
@@ -79,7 +79,7 @@ async function main() {
     }
 
     await step("client-side navigation, back and forward", async () => {
-      await page.goto(`${base}/p/ma-auto-evals/runs`);
+      await page.goto(`${base}/p/evals-lab/runs`);
       await page.waitForSelector("table.table tbody tr");
       await page.locator('table.table tbody tr a.row-link[href="/runs/k7q2m4xa"]').first().evaluate((a) => a.click());
       await page.waitForSelector(".grid-table, .grid-stacked");
@@ -145,7 +145,7 @@ async function main() {
     });
 
     await step("palette opens and goes somewhere", async () => {
-      await page.goto(`${base}/p/ma-auto-evals`);
+      await page.goto(`${base}/p/evals-lab`);
       await page.waitForSelector("main .home-runs");
       await page.keyboard.press("Control+k");
       await page.waitForSelector("[role=combobox]", { timeout: 5000 });

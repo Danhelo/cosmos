@@ -97,6 +97,11 @@
   color: var(--fg-muted);
   font-weight: 400;
 }
+@media (max-width: 720px) {
+  .sample-title-id {
+    display: none;
+  }
+}
 /* the factor values (an L2 variant's model and opening), inline after the title */
 .sample-factors {
   display: inline-flex;

@@ -72,7 +72,7 @@ scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.
                      e2e_checks.sh (the stack checks against throwaway stacks, as CI's e2e job runs them),
                      compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
                      OAuth flow), browser_check.cjs (Playwright check; browser_checks/ holds its kit, shell,
-                     palette, panel, reading, reports, contrast, motion and print modules,
+                     palette, panel, reading, reports, routes, contrast, motion and print modules,
                      theme.cjs and mock.cjs), github_app_check.py (the GitHub App
                      end to end, against tests/github_fake.py), setup_check.py (first-run setup),
                      agent_bridge_check.py (`cosmos agent run` against a running stack)
@@ -145,7 +145,7 @@ cancels a pull request's older run). Its jobs: `ruff check src tests scripts` an
 `pytest -q -n auto` on Python 3.11, 3.12 and 3.13 against a Postgres 17 service; the wheel installed alone (no
 server extra) to check the CLI; `npm ci`, `npm run lint`, `npm run build`, `npm run build:mock` and `npm run
 test` in `web/`; `scripts/e2e_checks.sh` (the smoke, MCP OAuth, agent bridge, GitHub App and setup checks
-against throwaway stacks); the kit, contrast, reading, motion and print browser checks against `dist-mock/`;
+against throwaway stacks); the kit, contrast, reading, routes, motion and print browser checks against `dist-mock/`;
 and a build of `deploy/Dockerfile` with the compose files validated. `make check` runs the local part. After changing
 `deploy/`, run the same compose check:
 

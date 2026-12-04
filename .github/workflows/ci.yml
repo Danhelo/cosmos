@@ -213,7 +213,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [kit, contrast, reading, motion, print]
+        check: [kit, contrast, reading, routes, motion, print]
     env:
       # The version the checks were written against; installed into a scratch folder, not web/package.json.
       PLAYWRIGHT_VERSION: "1.63.0"

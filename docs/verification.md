@@ -36,7 +36,7 @@ repository (for example `npm install -g playwright && npx playwright install chr
 # every route in both themes at 1280 and 390 px against the stack (takes about an hour)
 NODE_PATH=$(npm root -g) node scripts/browser_check.cjs --url http://localhost:8000 --out screens
 # each module alone against the mock build (npm run build:mock in web/ first); no server needed
-for m in kit shell palette panel reading reports contrast print; do
+for m in kit shell palette panel reading reports routes contrast print; do
   NODE_PATH=$(npm root -g) node scripts/browser_checks/$m.cjs --out "/tmp/checks/$m"
 done
 NODE_PATH=$(npm root -g) node scripts/browser_checks/motion.cjs --parts 1,2,3
@@ -64,7 +64,7 @@ uv run python scripts/setup_check.py --url http://localhost:8000 --fake http://1
   [ui.md](ui.md) in every file.
 - **CI** also builds the wheel and runs the CLI from it alone, runs `scripts/e2e_checks.sh` (the stack checks
   above against three throwaway stacks; `make e2e` locally, with `E2E_POSTGRES`), runs the kit, contrast,
-  reading, motion and print browser checks against the mock build, builds the image and validates the compose
+  reading, routes, motion and print browser checks against the mock build, builds the image and validates the compose
   files.
 - **Workflows** (`.github/workflows/lint-workflows.yml`): actionlint and zizmor on the workflows and the upload
   action, when they change. **CodeQL** (`codeql.yml`) scans the Python package and the web app.

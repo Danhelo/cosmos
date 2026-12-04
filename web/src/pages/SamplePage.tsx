@@ -443,9 +443,12 @@ function SampleHeader({ sample, run, order, runPending = false }: { sample: Samp
             <span className="mono">{breakable(sample.scenario)}</span>
             <span className="sample-title-sep"> / </span>
             <span className="mono">{breakable(sample.condition)}</span>
-            <span className="sample-title-sep"> / </span>
-            <span className="mono" title="The sample's id in its dataset">
-              {breakable(sample.sample_id)}
+            {/* the dataset's sample id; on phones it is left to Details, so the title keeps to one line */}
+            <span className="sample-title-id">
+              <span className="sample-title-sep"> / </span>
+              <span className="mono" title="The sample's id in its dataset">
+                {breakable(sample.sample_id)}
+              </span>
             </span>
             <span className="sample-title-sep"> / </span>
             <span className="mono">epoch {sample.epoch}</span>
