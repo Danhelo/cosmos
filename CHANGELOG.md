@@ -328,6 +328,7 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   A server restart or deploy of up to 5 minutes loses nothing: the plugin keeps trying while the queue holds
   what the eval adds, and sends it in order when cosmos is back.
   A run whose stream the server cut (the run's cap, the project's quota) is still ended, as `error`.
+  A task that fails without raising (Inspect returns its log with status `error`) ends the run as `error`.
   Processes started with `COSMOS_LIVE_RUN` and `COSMOS_RUN_KEY` join the run. `cosmos live open --manifest PATH`
   prints the two `export` lines for runners that start their evals in subprocesses, `cosmos live end` ends the
   run, `cosmos upload --live-run SLUG` (or `COSMOS_LIVE_RUN`, or `manifest.json`'s `live_run`) continues it,

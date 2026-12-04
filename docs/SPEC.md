@@ -5411,8 +5411,8 @@ never ends it. Otherwise the first `on_task_start` opens one (`POST /api/live-ru
 is set and has one; git in the working directory; `uploaded_with: "inspect"`; the project as the CLI resolves
 it), `client: {inspect, plugin}` and `samples_total` (the task's sample ids times its epochs, for a run of one
 task). It prints `cosmos: live at <url>` on stderr, puts both variables into `os.environ` for the processes the
-eval starts, and ends the run (`finished`; `error` when the run raised; `cancelled` on an interrupt or a
-cancellation) at `on_run_end` (at `on_eval_set_end` inside `eval_set()`), or as `error` at exit when neither
+eval starts, and ends the run (`finished`; `error` when the run raised or a log's status is `error`;
+`cancelled` on an interrupt or a cancellation, or a log's status `cancelled`) at `on_run_end` (at `on_eval_set_end` inside `eval_set()`), or as `error` at exit when neither
 came; then it takes the variables out again, so the next `eval()` of the process opens its own. A child forked
 from the process (`os.register_at_fork`) forgets the parent's stream: it never sends for it or ends it, and an
 eval it runs joins through the variables. A run that

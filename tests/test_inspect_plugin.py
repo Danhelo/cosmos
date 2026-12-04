@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import anyio
@@ -911,6 +912,33 @@ def test_the_end_state_follows_the_runs_exception() -> None:
     assert live.end_state(None) == "finished"
     assert live.end_state(KeyboardInterrupt()) == "cancelled"
     assert live.end_state(RuntimeError("boom")) == "error"
+
+
+def test_the_end_state_follows_the_logs_when_nothing_was_raised() -> None:
+    """Inspect returns a task that failed (or was cancelled) in its log, with no exception for the run."""
+    logs = [SimpleNamespace(status=status) for status in ("success", "error", "cancelled")]
+    assert live.end_state(None, logs) == "error"
+    assert live.end_state(None, logs[::2]) == "cancelled"
+    assert live.end_state(None, logs[:1]) == "finished"
+    assert live.end_state(None, []) == live.end_state(None, object()) == "finished"
+    assert live.end_state(KeyboardInterrupt(), logs[:1]) == "cancelled"
+
+
+def test_a_task_that_errors_ends_its_run_as_error(
+    fake: FakeCosmos, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    @solver
+    def broken() -> Solver:
+        async def solve(state: TaskState, generate: Generate) -> TaskState:
+            raise RuntimeError("the solver fails")
+
+        return solve
+
+    stream_to(monkeypatch, fake.url)
+    task = Task(name="broken", dataset=[Sample(id="one", input="x")], solver=[broken()])
+    [log] = eval(task, model="mockllm/model", log_dir=str(tmp_path), display="none")
+    assert log.status == "error"
+    assert fake.ended == ["error"]
 
 
 # --- the queue and the batches ----------------------------------------------------------------

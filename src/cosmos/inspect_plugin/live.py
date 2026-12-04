@@ -549,13 +549,20 @@ class Live:
         if self.in_eval_set and self.opener:
             self.sender.wake()  # the run ends at on_eval_set_end
             return
-        await anyio.to_thread.run_sync(self.end, end_state(getattr(data, "exception", None)))
+        state = end_state(getattr(data, "exception", None), getattr(data, "logs", None))
+        await anyio.to_thread.run_sync(self.end, state)
 
 
-def end_state(exception: BaseException | None) -> str:
-    """`finished`, `cancelled` (an interrupt or a cancellation) or `error`, from the run's exception."""
+def end_state(exception: BaseException | None, logs: Any = None) -> str:
+    """`finished`, `cancelled` (an interrupt or a cancellation) or `error`, from the run's exception, else from
+    its logs' status: Inspect returns a task that failed or was cancelled in its log rather than raising."""
     if exception is None:
-        return "finished"
+        statuses = set()
+        with contextlib.suppress(Exception):  # logs of an unknown shape: the run counts as finished
+            statuses = {getattr(log, "status", None) for log in logs or ()}
+        if "error" in statuses:
+            return "error"
+        return "cancelled" if "cancelled" in statuses else "finished"
     if isinstance(exception, KeyboardInterrupt):
         return "cancelled"
     if isinstance(exception, asyncio.CancelledError):
