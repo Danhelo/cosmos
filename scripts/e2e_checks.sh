@@ -15,8 +15,9 @@
 #      `cosmos setup-code` prints.
 #
 # E2E_WEB_DIST names a built web app (`npm run build` in web/) for the servers to serve; the smoke test checks
-# the app's pages are served, so it fails without one. Logs go to E2E_LOGS (default: a temp dir); a failing stack's server and worker logs are printed. Needs
-# psql, curl and the locked environment (`uv sync --locked`). Exits non-zero on the first failing check.
+# the app's pages are served, so it fails without one. Logs go to E2E_LOGS (default: a temp dir); a failing
+# stack's server and worker logs are printed. Needs psql, curl and the locked environment (`uv sync --locked`).
+# Exits non-zero on the first failing check.
 set -euo pipefail
 
 : "${E2E_POSTGRES:?set E2E_POSTGRES to a Postgres server URL, such as postgresql://cosmos:cosmos@127.0.0.1:5432}"

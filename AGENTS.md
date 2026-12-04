@@ -131,7 +131,7 @@ cancels a pull request's older run). Its jobs: `ruff check src tests scripts` an
 server extra) to check the CLI; `npm ci`, `npm run lint`, `npm run build`, `npm run build:mock` and `npm run
 test` in `web/`; `scripts/e2e_checks.sh` (the smoke, MCP OAuth, agent bridge, GitHub App and setup checks
 against throwaway stacks); the kit, contrast, reading, motion and print browser checks against `dist-mock/`;
-and a build of `deploy/Dockerfile` with the compose files validated. `just check` runs the local part. After changing
+and a build of `deploy/Dockerfile` with the compose files validated. `make check` runs the local part. After changing
 `deploy/`, run the same compose check:
 
 ```bash

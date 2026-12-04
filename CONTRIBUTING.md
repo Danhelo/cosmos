@@ -21,12 +21,27 @@ Security problems go through a private advisory, not an issue: see [`SECURITY.md
 ```bash
 uv sync                                               # Python 3.11+: the CLI and the server
 uv run ruff check . && uv run ruff format --check .
-uv run pytest -q                                      # starts a throwaway Postgres by itself
+uv run pytest -q -n auto                              # the tests on every core
 cd web && npm ci && npm run lint && npm run test && npm run build
 ```
 
-These are what CI runs (`.github/workflows/ci.yml`), plus a check that the CLI works from the wheel without the
-server extra, and an image build. `npm run dev:mock` runs the web app with no backend; the
+`make check` runs the same (the [`Makefile`](Makefile) lists the other shortcuts: `test`, `web`, `fixtures`,
+`e2e`). The tests need Postgres. With PostgreSQL installed (`initdb` and `pg_ctl` on `PATH`, or `PG_BIN` set to
+its `bin` folder), pytest starts a throwaway server by itself. Otherwise start one in Docker and point the
+tests at it:
+
+```bash
+docker run -d --name cosmos-test-pg -p 5432:5432 -e POSTGRES_USER=cosmos -e POSTGRES_PASSWORD=cosmos \
+  -e POSTGRES_DB=cosmos_test postgres:17
+export COSMOS_TEST_DATABASE_URL=postgresql+psycopg://cosmos:cosmos@localhost:5432/cosmos_test
+```
+
+Without either, the database tests fail and say so; `COSMOS_TEST_ALLOW_NO_DB=1` skips them instead, for a
+quick run that does not show the suite passes.
+
+CI (`.github/workflows/ci.yml`) runs these on Python 3.11, 3.12 and 3.13, plus a check that the CLI works from
+the wheel without the server extra, the end-to-end checks against real servers (`scripts/e2e_checks.sh`), the
+browser checks on the mock build and an image build. `npm run dev:mock` runs the web app with no backend; the
 [README](README.md) shows how to run the whole stack locally with a development login.
 
 ## Pull requests
