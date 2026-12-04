@@ -13,7 +13,9 @@ no data for new deps unless the call passes `{ keepPrevious: true }`.
 npm ci
 npm run dev        # http://localhost:5173, proxies /api and /auth to http://localhost:8000 (override with COSMOS_BACKEND)
 npm run dev:mock   # same UI against in-browser fixtures (src/mock/), no backend needed; ?mock_slow=1 delays
-                   # every request 800 ms (the brand star's loading turn); the mock study shows its
+                   # every request 800 ms (the brand star's loading turn); ?mock_jitter=SEED delays each
+                   # 40 to 1500 ms from a seeded generator, so answers land one by one in an order the
+                   # seed repeats (a layout shift that depends on that order); the mock study shows its
                    # conclusions by default, ?mock_blind=1 opens blind review (the veil), ?mock_seen=1
                    # closes it, ?mock_answered=all answers every claim
 npm run test       # vitest: pure helpers in src/lib/, the kit, and the style rules (src/lib/styles.test.ts)
