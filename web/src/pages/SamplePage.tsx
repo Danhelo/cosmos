@@ -179,6 +179,19 @@ function useSampleShortcuts(sample: SampleDetail, order: SampleSummary[], enable
 
 /** The sample before and after this one in the run grid's order, as two icon links (`.sample-steps`); at an end a
  * faint chevron in the link's place that is not a control. Left out in a health queue (its bar steps instead). */
+/** The steps' place while the run's order loads: their two faint ends, so the actions after them stay put. */
+function StepsHeld() {
+  return (
+    <span className="sample-steps" aria-hidden="true">
+      {[true, false].map((back) => (
+        <span key={String(back)} className="sample-step sample-step-none">
+          <Icon name="chevron-right" className={back ? "icon-flip" : undefined} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function Steps({ sample, order }: { sample: SampleDetail; order: SampleSummary[] }) {
   const at = order.findIndex((s) => s.id === sample.id);
   if (at < 0 || order.length < 2) return null;
@@ -307,7 +320,7 @@ function BranchShare({ project, sample, branch, onDone }: { project: ProjectDeta
 /** The ⋯ menu's and the palette's dialogs. */
 type Opened = "compare" | "reproduce" | "tag" | "branch-share" | null;
 
-function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDetail | null; order: SampleSummary[] }) {
+function SampleHeader({ sample, run, order, orderPending = false }: { sample: SampleDetail; run: RunDetail | null; order: SampleSummary[]; /** The run and its order are still loading. */ orderPending?: boolean }) {
   useEnterProject(sample.project);
   usePageFacts(sample.run_slug, sample.project);
   const share = useShare();
@@ -469,7 +482,7 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
         actions={
           <>
             {/* in a health queue the triage bar is the one prev/next (its steps keep the queue) */}
-            {!queue ? <Steps sample={sample} order={order} /> : null}
+            {!queue ? orderPending ? <StepsHeld /> : <Steps sample={sample} order={order} /> : null}
             {!share && sample.project ? <ShareButton project={project.data ?? sample.project} targetType="sample" targetId={String(sample.id)} place={where} rangeOf={only ? { sampleId: sample.id, branch: only } : undefined} /> : null}
             {/* a shared page has only its link to copy */}
             {share ? <CopyButton text={link} label="Copy link" className="sample-copy-link" /> : null}
@@ -577,7 +590,7 @@ export function SamplePage() {
   // while the next sample loads
   const [runSlug, setRunSlug] = useState<string | undefined>(undefined);
   if (data && data.run_slug !== runSlug) setRunSlug(data.run_slug);
-  const { run, order } = useRunOrder(runSlug);
+  const { run, order, pending: orderPending } = useRunOrder(runSlug);
   const me = useMe();
   // the one title format (lib/shell.ts documentTitle, as api/previews.py titles the link):
   // release_team / l1 / epoch 1 · <run> · <project> · cosmos; a shared page names the run only when it knows it
@@ -635,7 +648,7 @@ export function SamplePage() {
         <div className={cx("sample-body", arrive)}>
           <RailContext.Provider value={rail}>
             <SampleBarSlot.Provider value={slot}>
-              <SampleHeader sample={data} run={run} order={order} />
+              <SampleHeader sample={data} run={run} order={order} orderPending={orderPending} />
               {data.error ? (
                 <Callout tone="danger" role="alert" title="This sample raised an error" className="error-box sample-error-box">
                   <p id="sample-error" className="mono small">

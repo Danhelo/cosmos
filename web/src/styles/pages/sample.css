@@ -471,8 +471,10 @@ a.outcome-count:hover {
   display: none;
   margin-left: var(--s-16);
 }
-/* a finger's target for the line's links */
+/* a finger's target for the line's links; every item of the line is as tall, so a link that lands with a late
+   answer (the answer, the fold's "+n more") does not make its row taller */
 @media (hover: none) {
+  .outcome-item,
   .outcome-flag,
   .outcome-more,
   a.outcome-count,
