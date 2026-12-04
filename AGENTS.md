@@ -257,8 +257,8 @@ field, add it to the mock as well, so mock mode keeps working.
 
 ## Deploys
 
-The maintainer's server deploys from `main` automatically after CI passes, so merging a change is a deploy.
-Pushing a `vX.Y.Z` tag publishes a multi-arch image to GHCR and the `cosmos-evals` package to PyPI, and moves
+Servers are deployed by their operators, never from a coding task; the maintainer decides when their own server
+takes a change from `main`. Pushing a `vX.Y.Z` tag publishes a multi-arch image to GHCR and the `cosmos-evals` package to PyPI, and moves
 the `vX` tag (`release.yml`).
 
 Agents never deploy, push to `main`, push tags, or touch a server (no SSH, no commands against it, no `.env`

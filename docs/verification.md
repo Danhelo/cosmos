@@ -390,9 +390,9 @@ lists the reads ("Get a run", "Read messages") and put the date in the last colu
   runs, and each worker process runs agent jobs one at a time on a thread of their own: a slow hosted answer
   (at most 10 minutes) delays the next answers and webhook pushes; more worker processes answer in parallel.
 - Agents (v2): `--exec` runs whatever command its owner gives it, with the agent token in its environment, and
-  cosmos does not limit what a bridge's CLI does on its owner's machine beyond the tools and sandbox flags it
-  passes (Claude Code: cosmos's tools only; Codex: a read-only sandbox; Gemini CLI: no shell tool; ACP: edit,
-  delete, move, execute and fetch permissions refused).
+  cosmos does not limit what a bridge's CLI does on its owner's machine beyond the flags its preset passes;
+  those flags and the CLI's own sandbox are the boundary, and they have been checked only against fake CLIs
+  (see [the security model](../SECURITY.md#security-model)).
 - Threads and agent steps (v2, spec 15): deleting an ask while its mention is open sends the runner no `stop`
   event; the runner learns of it from the 404 on its next post (step, progress or reply) and stops then.
 - Agent steps (v2, spec 15): an ACP agent's tool step is labelled with the tool call's `title` as the agent
