@@ -5672,7 +5672,8 @@ run with `live` is finishing; a run with `partial` is partial.
 - **Status mark** (`RunStatusBadge` with `live`): "running" in aurora with a still dot (it does not pulse; the
   page's one live mark), "stalled" (notice), "waiting for files" (info); a partial run gets a "partial" badge
   (notice) beside its health. The runs list's status filter offers `running`.
-- **Run page**: the counted header of a run that is not ready and has `live.counts` reads samples done (of
+- **Run page**: the counted header of a run that is not final (neither `ready` nor `failed`: a final run's
+  `live.counts` is the last live view, not the run) and has `live.counts` reads samples done (of
   `samples_total` when known), running (dropped streams counted as running), errors when there are some, and
   last heard (`live.last_event_at`, else `opened_at`); the meta line says "started" instead of "uploaded" while
   it is `running`. A callout says what the state means: live (results, health and the baseline come after
@@ -5684,7 +5685,8 @@ run with `live` is finishing; a run with `partial` is partial.
   discs (no health yet), running ones in aurora, not started ones as dim rings. Home's note reads "running ·
   7 of 18" ("stalled", "7 samples" without a total) and "partial" before a partial run's level; the mock's
   Home puts live runs first, as the server does.
-- **Sample page**: a provisional sample (`live_state` set, its run not ready) has a callout: still running,
+- **Sample page**: a provisional sample (`live_state` set, its run neither `ready` nor `failed`: a final run's
+  leftover `running` sample is not running) has a callout: still running,
   finished while its run runs, ended with an error, or (its run closed as partial) partial; it names what the
   sample lacks until the run's files come (scores, health, the results row; comments on single messages open
   after it ends). When the sample's branches hold more messages than the transcript was drawn with, it says

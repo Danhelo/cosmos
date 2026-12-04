@@ -79,6 +79,17 @@ export function liveCounts(live: RunLive | null | undefined): LiveCounts | null 
   };
 }
 
+/** A run that is `ready` or `failed` is final: what its live view left behind (samples still `running`,
+ * `live.counts` as the stream last had them) is not running any more. */
+export function isFinal(status: RunStatus): boolean {
+  return status === "ready" || status === "failed";
+}
+
+/** The run's live counts while it is not final, else null (`live.counts` keeps the last live view). */
+export function runLiveCounts(run: LiveRunLike): LiveCounts | null {
+  return isFinal(run.status) ? null : liveCounts(run.live);
+}
+
 /** The star strip of a run that is not ready yet: finished samples dim (no health until the final parse),
  * running ones in aurora, not started ones as dim rings. Null without counts. */
 export function liveStrip(live: RunLive | null | undefined): StripCounts | null {
@@ -116,19 +127,20 @@ export function runPollDelay(run: LiveRunLike, hidden: boolean): number | null {
  */
 export function samplePollDelay(liveState: SampleLiveState | null | undefined, run: LiveRunLike | null, hidden: boolean): number | null {
   if (hidden || !liveState) return null;
-  if (run && (run.status === "ready" || run.status === "failed")) return null;
+  if (run && isFinal(run.status)) return null;
   if (run && liveRunState(run) === "stalled") return STALLED_POLL_MS;
   return LIVE_POLL_MS;
 }
 
 /** A provisional sample's state on its page: still running, finished while its run runs, or kept by a run
- * closed as partial. Null for a sample parsed from the run's files. */
+ * closed as partial. Null for a sample parsed from the run's files, and for one a final run (`ready`, `failed`)
+ * left behind: it is not running any more. */
 export type ProvisionalState = "running" | "done" | "error" | "partial";
 
 export function provisionalState(liveState: SampleLiveState | null | undefined, run: LiveRunLike | null): ProvisionalState | null {
   if (!liveState) return null;
   if (run?.partial) return "partial";
-  if (run && run.status === "ready") return null;
+  if (run && isFinal(run.status)) return null;
   return liveState;
 }
 

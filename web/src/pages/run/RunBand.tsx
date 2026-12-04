@@ -18,7 +18,7 @@ import { adapterBadges } from "../../lib/adapters";
 import { formatBytes, formatDate, timeAgo } from "../../lib/format";
 import { ciLabel } from "../../lib/github";
 import { LEVELS } from "../../lib/health";
-import { lastHeard, liveCounts, liveRunState } from "../../lib/liveRun";
+import { lastHeard, liveCounts, liveRunState, runLiveCounts } from "../../lib/liveRun";
 import { runsPath } from "../../lib/projects";
 import { provenance } from "../../lib/provenance";
 import { breakable } from "../../lib/wrap";
@@ -104,7 +104,7 @@ function RunCounts({ run, level, onLevel, audited }: { run: RunDetail; level: He
   const share = useShare();
   const phone = usePhone();
   const ready = run.status === "ready";
-  if (!ready && run.live?.counts) return <LiveCounts run={run} />;
+  if (runLiveCounts(run)) return <LiveCounts run={run} />;
   if (!ready) {
     return (
       <div className="run-counts run-counts-skeleton" aria-hidden="true">

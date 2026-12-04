@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunLive } from "../api";
-import { lastHeard, LIVE_POLL_MS, liveCounts, liveRunState, liveStrip, newMessages, provisionalNote, provisionalState, runPollDelay, samplePollDelay, STALLED_POLL_MS, UPLOAD_POLL_MS } from "./liveRun";
+import { isFinal, lastHeard, LIVE_POLL_MS, liveCounts, liveRunState, liveStrip, newMessages, provisionalNote, provisionalState, runLiveCounts, runPollDelay, samplePollDelay, STALLED_POLL_MS, UPLOAD_POLL_MS } from "./liveRun";
 
 const live = (over: Partial<RunLive> = {}): RunLive => ({
   opened_at: "2026-12-04T10:00:00Z",
@@ -59,6 +59,30 @@ describe("liveCounts", () => {
     expect(liveCounts(null)).toBeNull();
     expect(liveCounts(live({ counts: null }))).toBeNull();
     expect(liveStrip(live({ counts: null }))).toBeNull();
+  });
+});
+
+describe("what a final run's live view left behind", () => {
+  // a run closed as partial, or one whose upload failed to parse, keeps `live.counts` as the stream last had them
+  // and samples whose `live_state` is still `running`: none of it is running any more
+  const stale = live({ stream: "off", counts: { total: 3, running: 1, done: 1, error: 0, dropped: 1 } });
+
+  it("shows no live counts for a ready or failed run", () => {
+    expect(isFinal("ready") && isFinal("failed")).toBe(true);
+    expect(runLiveCounts({ status: "ready", partial: true, live: stale })).toBeNull();
+    expect(runLiveCounts({ status: "ready", live: stale })).toBeNull();
+    expect(runLiveCounts({ status: "failed", live: stale })).toBeNull();
+    expect(runLiveCounts({ status: "running", live: stale })?.running).toBe(2);
+    expect(runLiveCounts({ status: "uploading", live: stale })?.running).toBe(2);
+  });
+
+  it("never calls a leftover sample running", () => {
+    expect(provisionalState("running", { status: "ready", partial: true, live: stale })).toBe("partial");
+    expect(provisionalState("running", { status: "ready", live: stale })).toBeNull();
+    expect(provisionalState("running", { status: "failed", live: stale })).toBeNull();
+    expect(samplePollDelay("running", { status: "failed", live: stale }, false)).toBeNull();
+    expect(liveRunState({ status: "failed", live: stale })).toBeNull();
+    expect(runPollDelay({ status: "failed", live: stale }, false)).toBeNull();
   });
 });
 
