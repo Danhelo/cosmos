@@ -108,28 +108,28 @@ describe("the default rendering", () => {
 
   it("renders links: external in a new tab with the host as title, in-app through the router", () => {
     expect(html("[x](https://example.org/a)")).toBe('<div><p><a href="https://example.org/a" target="_blank" rel="noopener noreferrer nofollow ugc" title="example.org">x</a></p></div>');
-    expect(html("[x](/runs/abc?tab=files)")).toBe('<div><p><a href="/runs/abc?tab=files">x</a></p></div>');
+    expect(html("[x](/runs/abc?tab=files)")).toBe('<div><p><a href="/runs/abc?tab=files" data-discover="true">x</a></p></div>');
     expect(html("[x](#notes)")).toBe('<div><p><a href="#notes">x</a></p></div>');
   });
 
   it("renders citations as chips", () => {
     expect(html("/samples/12?branch=branch-1#msg-16 and https://cosmos.test/samples/12?branch=branch-1#msg-16")).toBe(
       // a message's chip peeks (CiteChip): its card names the message, so it carries no title
-      '<div><p>/samples/12?branch=branch-1#msg-16 and <a class="cite-chip" href="/samples/12?branch=branch-1#msg-16">#16</a></p></div>',
+      '<div><p>/samples/12?branch=branch-1#msg-16 and <a class="cite-chip" href="/samples/12?branch=branch-1#msg-16" data-discover="true">#16</a></p></div>',
     );
-    expect(html("[claim 3](/studies/st4dy7ab?tab=claims#claim-3)")).toContain('<a class="cite-chip" title="claim 3 of study st4dy7ab" href="/studies/st4dy7ab?tab=claims#claim-3">claim 3</a>');
+    expect(html("[claim 3](/studies/st4dy7ab?tab=claims#claim-3)")).toContain('<a class="cite-chip" title="claim 3 of study st4dy7ab" href="/studies/st4dy7ab?tab=claims#claim-3" data-discover="true">claim 3</a>');
   });
 
   it("keeps a thread's chip exactly as before, and drops the title only where a chip peeks", () => {
     // the chip above carries its title and no aria-describedby; a peeking chip carries neither at rest
     const cite = { kind: "message" as const, href: "/samples/12#msg-16", label: "#16", title: "message #16 of sample 12" };
     const peeking = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(CitationChip, { citation: cite, peek: () => "card" })));
-    expect(peeking).toBe('<a class="cite-chip" href="/samples/12#msg-16">#16</a>');
+    expect(peeking).toBe('<a class="cite-chip" href="/samples/12#msg-16" data-discover="true">#16</a>');
   });
 
   it("gives a message's chip no peek in a blind frame, nor where a click jumps to it in the page", () => {
     const text = "[#16](/samples/12?branch=branch-1#msg-16)";
-    const chip = '<a class="cite-chip" title="message #16 on branch-1 of sample 12" href="/samples/12?branch=branch-1#msg-16">#16</a>';
+    const chip = '<a class="cite-chip" title="message #16 on branch-1 of sample 12" href="/samples/12?branch=branch-1#msg-16" data-discover="true">#16</a>';
     const frame = createElement(ReaderContext.Provider, { value: blindReader(1, 1) }, createElement(Markdown, { text }));
     expect(renderToStaticMarkup(createElement(MemoryRouter, null, frame))).toContain(chip);
     const jumps = createElement(Markdown, { text, onCitation: () => true });

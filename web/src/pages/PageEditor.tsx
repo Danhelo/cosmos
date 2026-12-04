@@ -227,7 +227,9 @@ function EditExisting({ id }: { id: string }) {
 /** Where the editor does not open: the page itself, or a new page's study or run, in place of the editor. */
 function Away({ to }: { to: string }) {
   const navigate = useNavigate();
-  useEffect(() => navigate(to, { replace: true }), [navigate, to]);
+  useEffect(() => {
+    void navigate(to, { replace: true });
+  }, [navigate, to]);
   return null;
 }
 
