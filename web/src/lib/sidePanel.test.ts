@@ -91,10 +91,8 @@ describe("defaultOpen", () => {
       expect(defaultOpen(kind, 390, null)).toBe(false);
     }
   });
-  it("opens on Home and sample pages above 1100px, closed elsewhere", () => {
-    expect(defaultOpen("home", 1280, null)).toBe(true);
-    expect(defaultOpen("sample", 1101, null)).toBe(true);
-    for (const kind of ["list", "run", "study", "writeup", "other"] as const) expect(defaultOpen(kind, 1280, null)).toBe(false);
+  it("starts closed on every kind of page until the viewer opens it", () => {
+    for (const kind of ["home", "sample", "list", "run", "study", "writeup", "other"] as const) expect(defaultOpen(kind, 1280, null)).toBe(false);
   });
   it("takes the page's default over the kind's, and the stored choice over both", () => {
     expect(defaultOpen("study", 1280, null, false)).toBe(false);

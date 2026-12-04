@@ -725,8 +725,8 @@ Changed:
     "Return to the side" and "Close the panel". Opened by ⌘J or Ctrl+J, the page header's toggle
     (`button.panel-toggle`), the palette, the page and `?panel=threads|ask|details` (with spec 15's
     `thread`, `comment` and `ask`, all removed on close). Esc closes it unless focus is in a field holding
-    text; closing returns focus to the opener at once. Open by default above 1100px on Home and sample pages
-    only (a study page passes closed); the viewer's choice is kept per page kind in localStorage
+    text; closing returns focus to the opener at once. Closed by default (a page may pass open; none
+    does), so a first visit is not a third of the screen of empty threads; the viewer's choice is kept per page kind in localStorage
     `cosmos.panel.{kind}` and applies above 1100px. Shown on pages in a project's scope only. A page whose
     registration holds (a study the viewer is reviewing blind) shows its hold node in Threads and Ask, hides the
     count, and the palette has no Ask row for it. Above 1100px beside `main` (not at full width) its left edge
