@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import io
 import os
+import secrets
 import shutil
 import tempfile
 from collections.abc import Iterator
@@ -251,6 +252,29 @@ def fetch_blob(store: BlobStore, key: str, dest: Path) -> None:
             os.link(src, dest)
         except OSError:
             shutil.copyfile(src, dest)
+
+
+PROBE_PREFIX = ".cosmos-probe"
+"""Key prefix of the small file `probe` writes and deletes again."""
+
+
+def probe(store: BlobStore) -> str | None:
+    """None when the store keeps and returns a file and its staging folder takes one, else what went wrong
+    (no stored content in it)."""
+    key = f"{PROBE_PREFIX}-{secrets.token_hex(8)}"
+    data = secrets.token_bytes(64)
+    try:
+        with tempfile.NamedTemporaryFile(dir=store.staging_dir(), prefix=".probe-") as fh:
+            fh.write(data)
+        store.put_bytes(key, data)
+        if store.get_bytes(key) != data:
+            return "the file read back differs from the one written"
+        store.delete(key)
+        if store.exists(key):
+            return "the file could not be deleted"
+    except Exception as exc:  # noqa: BLE001 - any backend error (OSError, botocore) is the answer
+        return f"{exc.__class__.__name__}: {exc}"[:500]
+    return None
 
 
 def make_blob_store(settings: Settings) -> BlobStore:

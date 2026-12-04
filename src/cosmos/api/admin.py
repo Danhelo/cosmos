@@ -7,12 +7,13 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
 
 from cosmos.api.uploads import disk_usage
 from cosmos.auth import SettingsDep, SiteAdmin, revoke_access, utcnow
 from cosmos.db import DbSession
-from cosmos.models import Blob, Project, ProjectMember, Run, User
+from cosmos.models import Blob, Job, Project, ProjectMember, Run, User
 from cosmos.projects import effective_quota, is_site_admin, project_counts, usage_bytes
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -63,6 +64,30 @@ def projected_months_to_warn(used: int, total: int, warn_pct: float, bytes_per_m
     return round(remaining / bytes_per_month, 1)
 
 
+def queue_stats(db: Session) -> dict:
+    """The job queue at a glance: a dead or stuck worker shows as queued jobs growing old."""
+    now = utcnow()
+    queued, oldest = db.execute(
+        select(func.count(), func.min(Job.created_at)).where(
+            Job.status == "queued", or_(Job.run_after.is_(None), Job.run_after <= func.now())
+        )
+    ).one()
+    running = db.scalar(select(func.count()).select_from(Job).where(Job.status == "running"))
+    failed = db.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(Job.status == "failed", Job.finished_at >= now - timedelta(days=1))
+    )
+    finished = db.scalar(select(func.max(Job.finished_at)).where(Job.status == "done"))
+    return {
+        "queued": int(queued or 0),
+        "oldest_queued_seconds": round((now - oldest).total_seconds()) if oldest is not None else None,
+        "running": int(running or 0),
+        "failed_last_day": int(failed or 0),
+        "last_done_at": finished,
+    }
+
+
 @router.get("/stats")
 def stats(_: SiteAdmin, db: DbSession, settings: SettingsDep) -> dict:
     stored = Blob.storage_key.is_not(None)
@@ -91,6 +116,7 @@ def stats(_: SiteAdmin, db: DbSession, settings: SettingsDep) -> dict:
     )
     disk = disk_usage(settings.blob_dir)
     return {
+        "queue": queue_stats(db),
         "runs": runs,
         "blobs_bytes": int(blobs_bytes or 0),
         "disk": disk.as_dict(),

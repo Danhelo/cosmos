@@ -16,16 +16,20 @@ claims only those kinds, and the main loop never claims them.
 
 from __future__ import annotations
 
+import _thread
+import contextlib
 import logging
 import signal
 import tempfile
 import threading
+import time
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
+from typing import Any, Self
 
 import httpx
 from sqlalchemy import Select, delete, exists, func, not_, select, update
@@ -58,8 +62,21 @@ from cosmos.storage import BlobStore, fetch_blob, make_blob_store
 log = logging.getLogger(__name__)
 
 POLL_SECONDS = 2.0
-STALE_AFTER = timedelta(minutes=30)
+STALE_AFTER = jobs.OLD_STALE_AFTER
+"""A running job without a heartbeat (an older worker's) is taken for lost this long after it started; one
+with a heartbeat after `jobs.LEASE`."""
 STALE_CHECK_EVERY = timedelta(minutes=1)
+HEARTBEAT_SECONDS = 30.0
+"""How often the worker touches the jobs it runs and its heartbeat file; well under `jobs.LEASE`."""
+HEARTBEAT_FILE = Path(tempfile.gettempdir()) / "cosmos-worker.heartbeat"
+"""Touched after each heartbeat that reached the database; `cosmos worker --check` reads its age."""
+HEARTBEAT_MAX_AGE = 120.0
+"""`cosmos worker --check` fails when the heartbeat file is older than this (seconds)."""
+MAX_BACKOFF_SECONDS = 60.0
+"""The longest the worker waits before trying again after rounds that failed (the database is down)."""
+STOP_GRACE_SECONDS = 20.0
+"""How long a worker asked to stop lets the job in progress finish before it puts it back in the queue; under
+the compose file's `stop_grace_period` (30 s), so it happens before a SIGKILL."""
 UPLOAD_SWEEP_EVERY = timedelta(hours=1)
 """How often the worker soft-deletes abandoned uploads (`remove_stale_uploads`)."""
 PARSED_SUFFIXES = (".eval", ".json")
@@ -86,7 +103,9 @@ class SecretFound(ParseFailure):
 
 @contextmanager
 def _sessions(settings: Settings) -> Iterator[sessionmaker[Session]]:
-    engine = make_engine(settings.database_url)
+    engine = make_engine(
+        settings.database_url, pool_size=settings.db_pool_size, max_overflow=settings.db_max_overflow
+    )
     try:
         yield make_sessionmaker(engine)
     finally:
@@ -97,14 +116,22 @@ def _sessions(settings: Settings) -> Iterator[sessionmaker[Session]]:
 
 
 def materialize_run(
-    db: Session, store: BlobStore, run: Run, dest: Path, *, max_log_bytes: int | None = None
+    db: Session,
+    store: BlobStore,
+    run: Run,
+    dest: Path,
+    *,
+    max_log_bytes: int | None = None,
+    max_run_bytes: int | None = None,
 ) -> list[str]:
     """Write the run's parseable files under `dest` at their uploaded paths; returns those paths.
 
     Every file must have passed the secret scan (blobs stored before scanning covered `.eval` logs
     are scanned here), and no log may expand to more than `max_log_bytes`: the parser reads a `.eval`
     one sample at a time, but a single huge sample (or a `.json` file, read whole, whose size is
-    therefore its uncompressed size) would still kill the worker instead of failing the run.
+    therefore its uncompressed size) would still kill the worker instead of failing the run. All the logs
+    together may not expand to more than `max_run_bytes`, as the whole run's parse is held in memory until
+    it is loaded.
     """
     rows = db.execute(
         select(RunFile.path, Blob)
@@ -114,6 +141,7 @@ def materialize_run(
     ).all()
     root = dest.resolve()
     written = []
+    expanded = 0
     for path, blob in rows:
         if PurePosixPath(path).suffix.lower() not in PARSED_SUFFIXES:
             continue
@@ -125,7 +153,25 @@ def materialize_run(
         fetch_blob(store, blob.storage_key, target)
         _check_file(path, target, blob, max_log_bytes)
         written.append(path)
+        expanded += _expanded_size(path, target)
+        if max_run_bytes is not None and expanded > max_run_bytes:
+            mb = 1024 * 1024
+            raise ParseFailure(
+                f"the run's logs expand to more than {max_run_bytes // mb} MB together (COSMOS_MAX_RUN_MB), "
+                "more than the worker parses in one go; not parsed. Upload them as smaller runs, or ask the "
+                "admin to raise COSMOS_MAX_RUN_MB along with the worker's memory"
+            )
     return written
+
+
+def _expanded_size(path: str, local: Path) -> int:
+    """How many bytes the log takes once read: a `.eval`'s declared uncompressed size, a file's own size."""
+    if path.lower().endswith(".eval"):
+        try:
+            return zip_declared_size(local)
+        except (OSError, zipfile.BadZipFile):
+            pass  # unreadable: the parser makes it a warning
+    return local.stat().st_size
 
 
 def _check_file(path: str, local: Path, blob: Blob, max_log_bytes: int | None) -> None:
@@ -145,8 +191,21 @@ def _check_file(path: str, local: Path, blob: Blob, max_log_bytes: int | None) -
         pass  # the parser reports unreadable logs as warnings
 
 
+def _transient(exc: BaseException) -> bool:
+    """Whether a parse failed for a reason worth trying again: the disk or S3 (botocore's errors are not
+    OSErrors; checked by module, so the worker needs no boto3 unless it uses S3)."""
+    if isinstance(exc, OSError):
+        return True
+    return type(exc).__module__.split(".")[0] in ("botocore", "boto3") and not isinstance(exc, ParseFailure)
+
+
 def _check_parse(parsed: ParsedRun) -> None:
-    """A run with logs (`.eval`, or `.json` Inspect logs) but not one sample from them failed to parse."""
+    """A run with logs (`.eval`, or `.json` Inspect logs) but not one sample from them failed to parse. A run
+    without any log is loaded, with a warning saying it has no samples (it shows on the run page)."""
+    if not parsed.logs:
+        parsed.warnings.append(
+            "no Inspect logs (.eval, or .json Inspect logs) were found in this run, so it has no samples"
+        )
     if parsed.logs and not parsed.samples:
         detail = "\n".join(parsed.warnings[:20]) or "the logs contain no samples"
         raise ParseFailure(f"none of the {parsed.logs} log file(s) could be parsed:\n{detail}")
@@ -158,6 +217,7 @@ def process_job(
     job: Job,
     *,
     max_log_bytes: int | None = None,
+    max_run_bytes: int | None = None,
     settings: Settings | None = None,
 ) -> bool:
     """Parse and load the job's run. Returns True on success; failures are recorded on the run.
@@ -178,7 +238,9 @@ def process_job(
     db.commit()
     try:
         with tempfile.TemporaryDirectory(dir=store.staging_dir(), prefix="parse-") as tmp:
-            materialize_run(db, store, run, Path(tmp), max_log_bytes=max_log_bytes)
+            materialize_run(
+                db, store, run, Path(tmp), max_log_bytes=max_log_bytes, max_run_bytes=max_run_bytes
+            )
             db.commit()  # end the read transaction; parsing can take a while
             parsed = parse_run_dir(tmp)
         _check_parse(parsed)
@@ -202,7 +264,7 @@ def process_job(
         else:
             message = f"{type(exc).__name__}: {exc}"
             log.exception("parsing run %s failed", slug)
-        transient = isinstance(exc, OSError)  # storage hiccups are retried, parse errors are not
+        transient = _transient(exc)  # storage hiccups are retried, parse errors are not
         requeued = jobs.fail(db, job.id, message, retry=transient)
         # Locked, so another parse of the run that finished meanwhile is seen (and waited for).
         run = db.scalar(
@@ -356,108 +418,266 @@ def _on_run_ready(db: Session, settings: Settings, run: Run) -> None:
 # --- the loop -------------------------------------------------------------------------------
 
 
+class Stopping(BaseException):
+    """Raised in the main thread when the worker was asked to stop and its job did not end within
+    `STOP_GRACE_SECONDS`: the job is put back in the queue without counting the attempt (`run_worker`).
+    A BaseException, so the job's own `except Exception` does not record it as the job's failure."""
+
+
+class Heartbeat:
+    """Touches the jobs this worker runs (`jobs.heartbeat`) every `every` seconds, so `requeue_stale` tells a
+    long job from one whose worker is gone, and, after each beat that reached the database, the file
+    `cosmos worker --check` reads, so a container healthcheck sees a worker that cannot do its work."""
+
+    def __init__(
+        self,
+        sessions: sessionmaker[Session],
+        in_flight: list[jobs.InFlight],
+        path: Path | None = None,
+        every: float = HEARTBEAT_SECONDS,
+    ) -> None:
+        self.sessions = sessions
+        self.in_flight = in_flight
+        self.path = path
+        self.every = every
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self.run, name="cosmos-heartbeat", daemon=True)
+
+    def beat(self) -> bool:
+        ids = [f.job_id for f in self.in_flight if f.job_id is not None]
+        try:
+            with self.sessions() as db:
+                if ids:
+                    jobs.heartbeat(db, ids)
+                else:
+                    db.execute(select(1))
+        except Exception as exc:  # noqa: BLE001 - any failure means no beat; the next one tries again
+            log.warning("heartbeat: the database is not reachable (%s)", type(exc).__name__)
+            return False
+        if self.path is not None:
+            try:
+                self.path.touch()
+            except OSError as exc:
+                log.warning("heartbeat: cannot touch %s (%s)", self.path, exc)
+        return True
+
+    def run(self) -> None:
+        self.beat()
+        while not self.stop.wait(self.every):
+            self.beat()
+
+    def __enter__(self) -> Self:
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.stop.set()
+        self.thread.join(timeout=5)
+
+
+def heartbeat_age(path: Path = HEARTBEAT_FILE) -> float | None:
+    """Seconds since a worker on this machine last reached the database (its heartbeat file), or None when
+    no worker has written one."""
+    try:
+        return max(0.0, time.time() - path.stat().st_mtime)
+    except OSError:
+        return None
+
+
+@dataclass
+class _Rounds:
+    """When the main loop last ran each of its periodic tasks."""
+
+    stale_check: datetime | None = None
+    upload_sweep: datetime | None = None
+    mail: datetime | None = None
+
+
+def _periodic(sessions: sessionmaker[Session], settings: Settings, last: _Rounds) -> None:
+    """The main loop's periodic tasks, each when it is due: stale jobs, abandoned uploads, emails."""
+    now = utcnow()
+    if last.stale_check is None or now - last.stale_check >= STALE_CHECK_EVERY:
+        with sessions() as db:
+            stale = jobs.requeue_stale(db, STALE_AFTER)
+            if stale.requeued:
+                log.warning("requeued %d job(s) whose worker was lost", stale.requeued)
+            for run in db.scalars(select(Run).where(Run.id.in_(stale.failed))):
+                checks.queue_check(db, run)  # a CI run's check run says the parse failed
+            db.commit()
+            for run_id in stale.failed_runs:
+                if (run := db.get(Run, run_id)) is not None:
+                    log.warning("run %s failed: %s", run.slug, run.error)
+                    after_run(db, site_secrets.overlay(db, settings), run)
+        last.stale_check = now
+    if last.upload_sweep is None or now - last.upload_sweep >= UPLOAD_SWEEP_EVERY:
+        with sessions() as db:
+            remove_stale_uploads(db, settings.stale_upload_hours, now)
+        with sessions() as db:
+            live.sweep(db, now)  # the live feed's old events (spec 15 §4.7)
+            db.commit()
+        last.upload_sweep = now
+    if settings.mail_enabled and (last.mail is None or now - last.mail >= MAIL_EVERY):
+        with sessions() as db:
+            # re-checking repo access before an email needs the users' tokens, which are kept
+            # under the App the first-run setup stored when the environment names none
+            if sent := send_mail(db, site_secrets.overlay(db, settings)):
+                log.info("sent %d notification email(s)", sent)
+        last.mail = now
+
+
+def _one_job(
+    sessions: sessionmaker[Session], settings: Settings, store: BlobStore, in_flight: jobs.InFlight
+) -> bool:
+    """Claim and run one job of the main loop. Returns False when none is due. Raises Stopping when the worker
+    gives the job up (it is back in the queue then)."""
+    with sessions() as db:
+        job = jobs.claim(db, [jobs.PARSE, jobs.GITHUB_EVENT, jobs.GITHUB_CHECK]) or jobs.claim(
+            db, [jobs.HEALTH]
+        )
+        if job is None:
+            return False
+        in_flight.job_id = job.id
+        try:
+            if job.kind == jobs.PARSE:
+                log.info("job %d: parsing run %s", job.id, job.run_id)
+                process_job(
+                    db,
+                    store,
+                    job,
+                    max_log_bytes=settings.max_log_bytes,
+                    max_run_bytes=settings.max_run_bytes,
+                    settings=site_secrets.overlay(db, settings),
+                )
+            elif job.kind == jobs.HEALTH:
+                process_health_job(db, job)
+            else:
+                # An App registered through /setup is stored, not in the environment (environment wins).
+                process_github_job(db, site_secrets.overlay(db, settings), job)
+        except Stopping:
+            with contextlib.suppress(Exception):
+                db.rollback()
+            with sessions() as fresh:
+                if jobs.release(fresh, job.id):
+                    log.warning("job %d was still running as the worker stopped: queued again", job.id)
+            raise
+        finally:
+            in_flight.job_id = None
+    return True
+
+
 def run_worker(
     settings: Settings,
     *,
     once: bool = False,
     poll_interval: float = POLL_SECONDS,
     stop: threading.Event | None = None,
+    heartbeat_file: Path | None = HEARTBEAT_FILE,
+    heartbeat_every: float = HEARTBEAT_SECONDS,
+    stop_grace: float = STOP_GRACE_SECONDS,
 ) -> int:
     """Process jobs (parse, GitHub and health) until stopped (SIGTERM/SIGINT or `stop`), or with `once` until
     the queue is empty, and the agents' jobs on a thread of their own (with `once`, after the other jobs).
-    Returns the number of jobs processed."""
-    from cosmos.agents.jobs import InFlight, run_agents
+    Returns the number of jobs processed.
+
+    A database error does not end it: each round that fails is logged and tried again after a wait that
+    doubles up to `MAX_BACKOFF_SECONDS` (with `once`, it is raised). The agents' thread is started again if
+    it ever ends. A heartbeat thread keeps the leases of the jobs in flight and touches `heartbeat_file`
+    (not with `once`). Asked to stop in the middle of a job, it lets the job finish for `stop_grace` seconds,
+    then puts it back in the queue, attempt not counted, and exits."""
+    from cosmos.agents.jobs import run_agents
 
     check_credentials(settings)
     quiet_http_clients()  # httpx logs each URL at INFO, chat webhooks' (their secret) too
     stop = stop or threading.Event()
+    main = jobs.InFlight()
+    agent_job = jobs.InFlight()
+    giving_up = threading.Event()
+
+    def give_up() -> None:
+        if main.job_id is not None and not giving_up.is_set():
+            giving_up.set()
+            _thread.interrupt_main(signal.SIGINT)
+
+    def on_signal(signum: int, frame: object) -> None:
+        if giving_up.is_set():
+            if main.job_id is not None:
+                raise Stopping
+            return
+        if not stop.is_set():
+            log.info("stopping: finishing the job in progress (at most %.0f s)", stop_grace)
+            stop.set()
+            timer = threading.Timer(stop_grace, give_up)
+            timer.daemon = True
+            timer.start()
+
+    previous: dict[int, Any] = {}
     if not once and threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(sig, lambda *_: stop.set())
+            previous[sig] = signal.signal(sig, on_signal)
     # an agent's answer posted here (a hosted agent) notifies people as one posted through the API does
     agent_notify.set_notifier(notifications.agent_notifier(settings))
     store = make_blob_store(settings)
     processed = 0
-    last_stale_check: datetime | None = None
-    last_upload_sweep: datetime | None = None
-    last_mail: datetime | None = None
-    with _sessions(settings) as sessions:
-        agents = None
-        in_flight = InFlight()
-        if not once:
-            agents = threading.Thread(
-                target=run_agents,
-                args=(settings, sessions, store, stop),
-                kwargs={"poll_interval": poll_interval, "in_flight": in_flight},
-                name="cosmos-agents",
-                daemon=True,
-            )
-            agents.start()
-        while not stop.is_set():
-            now = utcnow()
-            if last_stale_check is None or now - last_stale_check >= STALE_CHECK_EVERY:
-                with sessions() as db:
-                    stale = jobs.requeue_stale(db, STALE_AFTER)
-                    if stale.requeued:
-                        log.warning("requeued %d stale job(s)", stale.requeued)
-                    for run in db.scalars(select(Run).where(Run.id.in_(stale.failed))):
-                        checks.queue_check(db, run)  # a CI run's check run says the parse failed
-                    db.commit()
-                    for run_id in stale.failed_runs:
-                        if (run := db.get(Run, run_id)) is not None:
-                            log.warning("run %s failed: %s", run.slug, run.error)
-                            after_run(db, site_secrets.overlay(db, settings), run)
-                last_stale_check = now
-            if last_upload_sweep is None or now - last_upload_sweep >= UPLOAD_SWEEP_EVERY:
-                with sessions() as db:
-                    remove_stale_uploads(db, settings.stale_upload_hours, now)
-                with sessions() as db:
-                    live.sweep(db, now)  # the live feed's old events (spec 15 §4.7)
-                    db.commit()
-                last_upload_sweep = now
-            if settings.mail_enabled and (last_mail is None or now - last_mail >= MAIL_EVERY):
-                with sessions() as db:
-                    # re-checking repo access before an email needs the users' tokens, which are kept
-                    # under the App the first-run setup stored when the environment names none
-                    if sent := send_mail(db, site_secrets.overlay(db, settings)):
-                        log.info("sent %d notification email(s)", sent)
-                last_mail = now
-            with sessions() as db:
-                job = jobs.claim(db, [jobs.PARSE, jobs.GITHUB_EVENT, jobs.GITHUB_CHECK]) or jobs.claim(
-                    db, [jobs.HEALTH]
+    last = _Rounds()
+    failures = 0
+    try:
+        with (
+            _sessions(settings) as sessions,
+            Heartbeat(sessions, [main, agent_job], None if once else heartbeat_file, heartbeat_every),
+        ):
+
+            def start_agents() -> threading.Thread:
+                thread = threading.Thread(
+                    target=run_agents,
+                    args=(settings, sessions, store, stop),
+                    kwargs={"poll_interval": poll_interval, "in_flight": agent_job},
+                    name="cosmos-agents",
+                    daemon=True,
                 )
-                if job is None:
+                thread.start()
+                return thread
+
+            agents = None if once else start_agents()
+            while not stop.is_set():
+                if agents is not None and not agents.is_alive() and not stop.is_set():
+                    log.error("the agents' thread ended unexpectedly; starting it again")
+                    agents = start_agents()
+                try:
+                    _periodic(sessions, settings, last)
+                    worked = _one_job(sessions, settings, store, main)
+                except Stopping:
+                    break
+                except Exception:
                     if once:
-                        break
-                    stop.wait(poll_interval)
+                        raise
+                    failures += 1
+                    wait = min(MAX_BACKOFF_SECONDS, poll_interval * 2**failures)
+                    log.exception("worker round failed (%d in a row); trying again in %.0f s", failures, wait)
+                    stop.wait(wait)
                     continue
-                if job.kind == jobs.PARSE:
-                    log.info("job %d: parsing run %s", job.id, job.run_id)
-                    process_job(
-                        db,
-                        store,
-                        job,
-                        max_log_bytes=settings.max_log_bytes,
-                        settings=site_secrets.overlay(db, settings),
-                    )
-                elif job.kind == jobs.HEALTH:
-                    process_health_job(db, job)
+                failures = 0
+                if worked:
+                    processed += 1
+                elif once:
+                    break
                 else:
-                    # An App registered through /setup is stored, not in the environment (environment wins).
-                    process_github_job(db, site_secrets.overlay(db, settings), job)
-                processed += 1
-        if once:
-            processed += run_agents(settings, sessions, store, stop, once=True)
-        elif agents is not None:
-            agents.join(timeout=AGENTS_JOIN_SECONDS)
-            # a model call or webhook still in flight is abandoned: its job goes back to the queue now for the
-            # next worker (the mention stays open), not after STALE_AFTER as a vanished worker's would
-            if agents.is_alive() and (job_id := in_flight.job_id) is not None:
-                with sessions() as db:
-                    if jobs.release(db, job_id):
-                        log.warning(
-                            "agent job %d was still running as the worker stopped: queued again", job_id
-                        )
+                    stop.wait(poll_interval)
+            if once:
+                processed += run_agents(settings, sessions, store, stop, once=True)
+            elif agents is not None:
+                agents.join(timeout=AGENTS_JOIN_SECONDS)
+                # a model call or webhook still in flight is abandoned: its job goes back to the queue now for
+                # the next worker (the mention stays open), not after the lease as a lost worker's would
+                if agents.is_alive() and (job_id := agent_job.job_id) is not None:
+                    with sessions() as db:
+                        if jobs.release(db, job_id):
+                            log.warning(
+                                "agent job %d was still running as the worker stopped: queued again", job_id
+                            )
+    finally:
+        giving_up.set()  # a timer that fires after this must not interrupt whatever runs next
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
     return processed
 
 

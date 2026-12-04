@@ -5,7 +5,7 @@ import { Async } from "../components/States";
 import { AttentionLinks } from "../components/Bell";
 import { Avatar, Badge, Button, Callout, cx, EmptyState, PageHeader, Panel, Select, useConfirm, useToast } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
-import { formatBytes, formatMonths, plural, timeAgo } from "../lib/format";
+import { formatBytes, formatMonths, plural, queueLine, timeAgo } from "../lib/format";
 import { isSiteAdmin, projectPath } from "../lib/projects";
 import { ADMIN_CRUMB, adminAttention } from "../lib/shell";
 
@@ -160,6 +160,12 @@ export function AdminPage() {
                     <div className="stat-value num">{formatMonths(s.projected_months_to_warn)}</div>
                     <div className="stat-label">until {warn}% disk at current growth</div>
                   </div>
+                  {s.queue ? (
+                    <div className="stat">
+                      <div className="stat-value num">{s.queue.queued}</div>
+                      <div className="stat-label">{queueLine(s.queue)}</div>
+                    </div>
+                  ) : null}
                 </div>
                 <DiskBar pct={s.disk.pct} warn={warn} refuse={refuse} />
                 <h3 className="sub-heading">Largest runs</h3>
