@@ -980,6 +980,10 @@ def test_sweep_marks_stalled_then_closes_as_partial(
     assert send(client, run, [event(3)]).status_code == 200
     assert run_row(db, slug).live["stream"] == "on"
 
+    worker.run_worker(settings, once=True)  # the provisional parse: its summary counts its warnings
+    before = run_row(db, slug).summary
+    assert before["warning_count"] == len(before["warnings"]) > 0  # info events and no `sample_init`
+
     later = utcnow() + timedelta(days=7, minutes=31)
     assert live_runs.sweep(db, settings, later)["closed"] == 1
     row = run_row(db, slug)
@@ -991,6 +995,8 @@ def test_sweep_marks_stalled_then_closes_as_partial(
     assert db.scalar(select(RunKey.expires_at)) is not None
     summary = uploader_client.get(f"/api/runs/{slug}").json()
     assert summary["partial"] is True and summary["status"] == "ready"
+    # the count holds the notice too
+    assert summary["warning_count"] == len(row.summary["warnings"]) == before["warning_count"] + 1
     assert send(client, run, [event(4)]).status_code in (401, 409)
 
 

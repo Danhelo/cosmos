@@ -316,8 +316,13 @@ def close_partial(db: Session, run: Run, now: datetime | None = None) -> None:
     run.partial = True
     run.ready_at = run.ready_at or now
     set_live(run, stream="off")
-    warnings = [*((run.summary or {}).get("warnings") or []), PARTIAL_WARNING]
-    run.summary = {**(run.summary or {}), "warnings": warnings}
+    summary = run.summary or {}
+    kept = summary.get("warnings") or []
+    warnings = [*kept, PARTIAL_WARNING]
+    # `warning_count` counts every warning (the list keeps the first few), and the API reads it first
+    count = summary.get("warning_count")
+    count = (count if isinstance(count, int) else len(kept)) + 1
+    run.summary = {**summary, "warnings": warnings, "warning_count": count}
     refresh_run_health(db, run, warnings=warnings)
     expire_keys(db, run.id, now)
     if not run.pinned:
