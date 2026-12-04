@@ -601,6 +601,16 @@ async function touchTargets(page, cfg, ctx) {
   if (!run.length) throw new Error("the run page has no actions in its header");
   const smallRun = run.filter((t) => t.h < 32);
   if (smallRun.length) throw new Error(`run page controls under 32px on a touch screen: ${JSON.stringify(smallRun)}`);
+  // the counted header's level buttons and a message's #n are at least 24px each way (WCAG 2.5.8)
+  const size = (selector) =>
+    page.$$eval(selector, (els) =>
+      els.filter((el) => el.getBoundingClientRect().width > 0).map((el) => ({ what: el.getAttribute("aria-label") || el.textContent.trim(), w: Math.round(el.getBoundingClientRect().width), h: Math.round(el.getBoundingClientRect().height) })),
+    );
+  const counts = (await size("button.run-count")).filter((t) => t.w < 24 || t.h < 24);
+  if (counts.length) throw new Error(`run count buttons under 24px on a touch screen: ${JSON.stringify(counts)}`);
+  await open(page, ctx, `/samples/${ctx.ids.rollSample}`, "a.msg-seq");
+  const seqs = (await size("a.msg-seq")).filter((t) => t.w < 24 || t.h < 24);
+  if (seqs.length) throw new Error(`message numbers under 24px on a touch screen: ${JSON.stringify(seqs.slice(0, 3))}`);
 }
 
 // Phones (spec 15 §2.15): the Threads tab, a thread with an agent's turn, the Ask tab and the Agents pages never

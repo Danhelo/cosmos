@@ -19,7 +19,7 @@ import { adapterBadges } from "../../lib/adapters";
 import { formatBytes, formatDate, timeAgo } from "../../lib/format";
 import { ciLabel } from "../../lib/github";
 import { runScore } from "../../lib/grid";
-import { formatNumber, LEVEL_LABEL, LEVELS } from "../../lib/health";
+import { LEVEL_LABEL, LEVELS } from "../../lib/health";
 import { runsPath } from "../../lib/projects";
 import { provenance } from "../../lib/provenance";
 import { breakable } from "../../lib/wrap";
@@ -140,7 +140,8 @@ function RunCounts({ run, level, onLevel, audited }: { run: RunDetail; level: He
                 {score.passed} <span className="run-count-slash">/</span> {score.scored}
               </>
             ) : (
-              formatNumber(score.mean)
+              // two places: the header's numbers share one row on a phone
+              score.mean.toFixed(2)
             )}
           </dd>
         </div>
