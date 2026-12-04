@@ -33,7 +33,13 @@ from cosmos.agents.service import agent_caller
 from cosmos.api.shapes import get_sample
 from cosmos.auth import utcnow
 from cosmos.config import Settings
-from cosmos.ingest.live import LiveEvalNames, parse_live_sample, renamed_logs, sample_keys_needed
+from cosmos.ingest.live import (
+    LiveEvalNames,
+    live_header,
+    parse_live_sample,
+    renamed_logs,
+    sample_keys_needed,
+)
 from cosmos.ingest.load import load_sample
 from cosmos.live_runs import queue_parse
 from cosmos.mcp import registry
@@ -475,6 +481,74 @@ def test_debounce_never_leaves_the_tail_unparsed(
     _due_now(db, slug)
     run_worker(settings, once=True)
     assert calls == [1]  # the end of the run found nothing left to parse
+
+
+def _as_the_plugin_sends(header: dict[str, Any]) -> dict[str, Any]:
+    """A header as the plugin sends it (`_as_logged`: a running eval's spec, `exclude_none`): without the
+    `*_args_passed` fields, which Inspect fills in only when it reads a log back. Inspect's own `EvalSpec`
+    validator adds them to the dict it is given."""
+    return {k: v for k, v in header.items() if k not in ("task_args_passed", "solver_args_passed")}
+
+
+def test_live_header_leaves_the_stored_header_as_it_is():
+    log = fixture_logs("swarm")[0]
+    header = _as_the_plugin_sends(log.header)
+    before = json.loads(json.dumps(header))
+    warnings: list[str] = []
+    live_header(header, log.header["task"], [], warnings.append)
+    assert warnings == [] and header == before
+
+
+def test_a_parse_with_nothing_new_settles_and_queues_nothing(
+    uploader_client: TestClient,
+    client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """With the header the plugin sends and Inspect's real validator: one parse marks the sample parsed
+    (`parsed_seq == last_seq`) and queues nothing; a later job reads nothing and queues nothing; a stalled
+    or ended run with nothing new is not parsed again."""
+    log = fixture_logs("swarm")[0]
+    sample = log.samples[0]
+    items = wire(sample, log.eval_path)
+    run = opened(uploader_client, {})
+    slug = run["run_slug"]
+    item = {**_sample_item(log, sample, "running"), "eval": _as_the_plugin_sends(log.header)}
+    post(client, run, "samples", json=[item])
+    send(client, run, items)
+    _parse(db, settings)
+    live = _live(db, slug)
+    assert live.last_seq == len(items) and live.parsed_seq == live.last_seq
+    assert _jobs(db, slug, "queued") == []
+
+    calls: list[int] = []
+    real = live_parse.parse_one
+    monkeypatch.setattr(
+        live_parse,
+        "parse_one",
+        lambda *a, **k: calls.append(1) or real(*a, **k),  # type: ignore[func-returns-value]
+    )
+    queue_parse(db, settings, run_id(db, slug))
+    db.commit()
+    _parse(db, settings)
+    assert calls == [] and _jobs(db, slug, "queued") == []
+
+    post(client, run, "samples", json=[_sample_item(log, sample, "done")])
+    _parse(db, settings)
+    assert calls == [1] and _jobs(db, slug, "queued") == []
+    live = _live(db, slug)
+    assert live.parsed_seq == live.last_seq
+
+    post(client, run, "end", json={"state": "finished"})
+    _parse(db, settings)
+    assert calls == [1] and _jobs(db, slug, "queued") == []
+    row = db.scalars(select(Run).where(Run.slug == slug)).one()
+    row.live = {**(row.live or {}), "stream": "stalled"}
+    queue_parse(db, settings, row.id)  # as a sample announced again would
+    db.commit()
+    _parse(db, settings)
+    assert calls == [1] and _jobs(db, slug, "queued") == []
 
 
 def _padded(sample: EvalSample, eval_path: str, pad: int) -> list[dict[str, Any]]:

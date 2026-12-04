@@ -318,7 +318,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   threads, message tags and highlights on a live sample answer 409 until its run is ready. One parse job reads
   at most `COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB` of events, least recently parsed samples first, and a large
   sample that keeps growing is parsed less often (`COSMOS_LIVE_PARSE_SECONDS` more for every 16 MB it holds),
-  so a big or hostile sample cannot exhaust the worker's memory or keep it re-reading.
+  so a big or hostile sample cannot exhaust the worker's memory or keep it re-reading. A sample with nothing
+  new is not read again, so a quiet, stalled or ended run costs the worker nothing.
 - **Live runs: the Inspect plugin and `cosmos live`** ([spec 21](docs/specs/21-live-runs.md), package 21-C;
   [docs/live-runs.md](docs/live-runs.md)): `pip install 'cosmos-evals[inspect]'` and `COSMOS_STREAM=1` stream
   an eval to cosmos while it runs: the run opens at the first task (`cosmos: live at <url>`), each sample's

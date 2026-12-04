@@ -326,10 +326,12 @@ def _apply(parent: dict[str, Any] | list[Any], key: str, op: Any, value: Any) ->
 # ------------------------------------------------------------------ the header
 def live_header(header: Any, task: str | None, events: list[Event], warn: Warn) -> EvalLog:
     """The log's header: the `EvalSpec` the sender announced (`live_evals`), else the smallest one that works,
-    named by the task the sender gave and the model of the sample's first model call."""
+    named by the task the sender gave and the model of the sample's first model call. `header` is left as it
+    is: Inspect's `EvalSpec` validator fills defaults into the dict it is given, and the caller compares the
+    stored header with the one it parsed under (`cosmos.live_parse.parse_one`)."""
     if isinstance(header, dict):
         try:
-            return EvalLog(eval=EvalSpec.model_validate(header))
+            return EvalLog(eval=EvalSpec.model_validate(copy.deepcopy(header)))
         except Exception as error:  # noqa: BLE001 - as in read_events
             warn(f"the log's header is not an Inspect eval spec ({_why(error)}); using the task name")
     else:
