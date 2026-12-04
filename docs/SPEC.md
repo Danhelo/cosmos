@@ -166,6 +166,7 @@ answers 404 `{"detail": "not found"}`; anywhere else it answers 400 `{"detail": 
 
 | Method + path | Body / query | Response |
 | --- | --- | --- |
+| GET `/auth/sign-in` (no auth) | `?next=` | the sign-in page (HTML), where the SPA sends a signed-out browser; 302 to `next` when already signed in; 302 to `/auth/login?next=` when neither GitHub sign-in nor dev login is on |
 | GET `/auth/login` (no auth) | `?next=` | 302 to GitHub |
 | GET `/auth/callback` (no auth) | `code,state` | sets cookie, 302 to next (v2: see "Sign-in changes" in "v2: Distribution") |
 | POST `/auth/logout` | | 204 |
@@ -411,7 +412,10 @@ Additions:
   and `COSMOS_ALLOWED_HOSTS` (400 otherwise). Cookie-authenticated POST/PUT/PATCH/DELETE must carry a
   same-origin `Origin` (or, without one, `Sec-Fetch-Site: same-origin|none`), else 403; bearer-token calls
   are unaffected. Responses over 1 KB are gzip-compressed (zip downloads excluded).
-- **Auth pages**: `GET /auth/signed-out` (where the SPA's Sign out lands; it does not start a new login);
+- **Auth pages**: `GET /auth/sign-in` (the front door: two sentences on what cosmos is, the server's host from
+  `PUBLIC_URL`, "Sign in with GitHub" to `/auth/login?next=`, a dev login button only when dev login is on, and
+  a link to the README; the SPA's 401 redirect lands here, not on `/auth/login`);
+  `GET /auth/signed-out` (where the SPA's Sign out lands; it does not start a new login);
   `/auth/login` without an OAuth app answers browsers (`Accept: text/html`) with an HTML page linking dev
   login when it is enabled.
 - **CLI**: `build_manifest` drops git `branch`/`message`/`dirty` when `--sha` names a commit other than the
@@ -3784,8 +3788,9 @@ documents the tokens, the kit, how to use them and the checks.
     complement of the CSS's 1100 breakpoint); pages use them, not literal queries.
 - **Server pages**: the share link's 404 page, the sign-in and access pages and the OAuth error page
   (`src/cosmos/page_style.py`) use the app's dark colours (the app's default; they cannot read a theme picked
-  in the app), its brand and its empty-state layout, inline
-  (their CSP is unchanged), and end with their one next step as a button: "Sign in to cosmos" on the 404 page
+  in the app), its brand, its Geist and IBM Plex Mono faces (served unhashed at `/fonts/` from
+  `web/public/fonts`; their CSP adds `font-src 'self'`, and without the built web app the system faces show)
+  and its empty-state layout, inline, and end with their one next step as a button: "Sign in to cosmos" on the 404 page
   of a share link, "Sign in again" when signed out (with GitHub sign-in) and on the no-access page (all
   `/auth/login?next=/`). A page with a list is left-aligned.
 - **Checks**:

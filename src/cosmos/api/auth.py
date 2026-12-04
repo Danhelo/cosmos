@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 router = APIRouter(tags=["auth"])
 
 
-PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'"
+PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; form-action 'none'"
 
 
 NO_ACCESS_TITLE = "You don't have access to any cosmos project"
@@ -101,6 +101,45 @@ def signed_out(settings: SettingsDep) -> HTMLResponse:
     if github_credentials(settings).login:
         return html_page("Signed out", body, action=SIGN_IN_AGAIN)
     return html_page("Signed out", body + _dev_login_hint(settings, "/"))
+
+
+README_URL = "https://github.com/Danhelo/cosmos#readme"
+
+SIGN_IN_TITLE = "Sign in to cosmos"
+
+
+@router.get("/auth/sign-in", include_in_schema=False)
+def sign_in(request: Request, db: DbSession, settings: SettingsDep, next: str | None = None) -> Response:
+    """The front door, where the app sends a signed-out browser: what cosmos is, this server's address, and
+    "Sign in with GitHub" (plus dev login where it is on). A browser already signed in goes on to `next`; a
+    server without GitHub sign-in hands over to `/auth/login`, which sets it up or explains."""
+    next_url = auth.safe_next(next)
+    if auth._authenticate(request, db, settings) is not None:
+        return RedirectResponse(next_url, status_code=302)
+    github_on = bool(github_credentials(settings, db).login)
+    if not github_on and not settings.dev_login_enabled:
+        return RedirectResponse("/auth/login?" + urlencode({"next": next_url}), status_code=302)
+    body = (
+        '<p class="lede">cosmos is a place to share and read Inspect eval logs: upload a folder of logs, then'
+        " browse every run, sample and transcript, compare runs and comment on them with your team.</p>"
+        f"<p>This server is <strong>{html.escape(settings.public_host)}</strong>. Sign in with the GitHub"
+        " account a project admin invited, or one that can read a repository linked to a project.</p>"
+    )
+    actions = []
+    if github_on:
+        actions.append(
+            page_style.button(
+                "/auth/login?" + urlencode({"next": next_url}), "Sign in with GitHub", primary=True
+            )
+        )
+    if settings.dev_login_enabled:
+        dev = "/auth/dev-login?" + urlencode({"login": "dev", "next": next_url})
+        actions.append(page_style.button(dev, "Sign in as dev (local)", primary=not github_on))
+    foot = f'New to cosmos? <a href="{html.escape(README_URL, quote=True)}">Read what it does and how to run it</a>.'
+    return HTMLResponse(
+        page_style.page(SIGN_IN_TITLE, body, icon="brand", action="".join(actions), foot=foot, tab="Sign in"),
+        headers={"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-store"},
+    )
 
 
 @router.get("/auth/login")

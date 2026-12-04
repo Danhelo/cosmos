@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, type AuditRow, type Claim, type Comparison, type ProjectDetail, type ProjectHome, type ProjectRequest, type QuoteEvidence, type ReviewQueue, type ReviewSample, type RunDetail, type RunsEvidence, type RunSummary, type SampleDetail, type SavedSearch, type SetupState, type StudyDetail, type StudyReveal, type Tag } from "../api";
+import { ApiError, loginUrl, type AuditRow, type Claim, type Comparison, type ProjectDetail, type ProjectHome, type ProjectRequest, type QuoteEvidence, type ReviewQueue, type ReviewSample, type RunDetail, type RunsEvidence, type RunSummary, type SampleDetail, type SavedSearch, type SetupState, type StudyDetail, type StudyReveal, type Tag } from "../api";
 import { savedPath } from "../lib/searchQuery";
 import { DEEP_SAMPLE, NO_BASELINE_RUN, setupMode, WIDE_RUN } from "./fixtures";
 import { mockRequest } from "./server";
 import { AUDIT_RUN, AUDIT_SAMPLE, resetStudyMock, STUDY } from "./studies";
+
+describe("signing in", () => {
+  it("sends a signed-out browser to the sign-in page, which carries where it was going", () => {
+    expect(loginUrl("/p/evals-lab/runs?q=a b")).toBe("/auth/sign-in?next=%2Fp%2Fevals-lab%2Fruns%3Fq%3Da%20b");
+  });
+});
 
 describe("mock projects from a GitHub App installation", () => {
   it("keeps the installation of a request and of a new project, as the server does", async () => {
