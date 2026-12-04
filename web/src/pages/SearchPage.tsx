@@ -187,7 +187,7 @@ function MessageSearch({ project }: { project: string }) {
   );
   // the message kinds and the saved searches: the left rail, or the filter sheet on a phone
   const kindsAndSaved = (
-    <FacetList label="Messages" facets={kindFacets} value={query.kind ?? ""} onPick={(kind) => apply({ kind: kind || undefined })} className="saved-searches" saved={savedFacets.facets} savedValue={saved.current?.id} onPickSaved={savedFacets.open} />
+    <FacetList label="Messages" facets={kindFacets} value={query.kind ?? ""} onPick={(kind) => apply({ kind: kind || undefined })} className="saved-searches" saved={savedFacets.facets} savedLoading={saved.loading ? 1 : undefined} savedValue={saved.current?.id} onPickSaved={savedFacets.open} />
   );
   const more = (
     <>
@@ -210,6 +210,9 @@ function MessageSearch({ project }: { project: string }) {
   const total = result?.total ?? hits.length;
   // the hits fade in once per query; a refetch for a filter keeps them still
   const arrive = useArrival(results.data !== undefined && !results.loading, q);
+  // the meta line and "Save search" wait for the count and the saved searches together, each in a held place, so
+  // the header and what sits under it stay put in whatever order the answers land
+  const metaReady = !saved.loading && (!q || result !== undefined);
 
   return (
     <div className="page page-split search-page">
@@ -223,7 +226,8 @@ function MessageSearch({ project }: { project: string }) {
         <PageHeader
           live
           title="Search"
-          meta={[
+          metaLoading={!metaReady}
+          meta={metaReady ? [
             result && q ? (total > hits.length ? `the best ${hits.length} of ${total.toLocaleString()} matching messages` : plural(total, "matching message")) : `Every message in every run of ${projectName}`,
             saved.current ? (
               <span key="saved" className="saved-as" id={SAVED_AS_ID}>
@@ -231,10 +235,16 @@ function MessageSearch({ project }: { project: string }) {
                 {saved.current.notify ? " · watching new runs" : ""}
               </span>
             ) : null,
-          ]}
+          ] : []}
           actions={
             <>
-              {runnable(query) && !saved.current ? <SaveSearch project={project} query={query} onSaved={saved.reload} /> : null}
+              {runnable(query) && saved.loading ? (
+                <span className="save-search-held" aria-hidden="true">
+                  <SaveSearch project={project} query={query} onSaved={saved.reload} />
+                </span>
+              ) : runnable(query) && !saved.current ? (
+                <SaveSearch project={project} query={query} onSaved={saved.reload} />
+              ) : null}
               <ButtonLink to={interventions} size="sm" variant="ghost" icon="filter" title="The auditor's interventions with these words, run and cell">
                 Search interventions
               </ButtonLink>

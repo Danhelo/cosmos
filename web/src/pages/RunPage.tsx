@@ -16,7 +16,7 @@ import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare
 import { axisOptions, gridAxes, type AxisKey, type GridChoice } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
 import { formatBytes, plural, pretty } from "../lib/format";
-import { gridColours, pickGridColour, pickScoreMeasure, readLastSample, scoreTargets, type GridColour } from "../lib/grid";
+import { gridColours, pickGridColour, pickScoreMeasure, readLastSample, sampleGrid, scoreTargets, type GridColour } from "../lib/grid";
 import { LEVEL_LABEL, levelFromParam, levelParam } from "../lib/health";
 import { compareHref } from "../lib/links";
 import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
@@ -348,6 +348,9 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   // the grid's axes: picked here (`?grid_rows=&grid_cols=`, a run with factors), else the project's or the run's
   const factors = run.factors ?? [];
   const choice: GridChoice = { factors, wanted: { rows: params.get("grid_rows"), cols: params.get("grid_cols") } };
+  // while the project's grid settings load: the grid's shape without them (an L2 run's factors, else scenario ×
+  // condition), what the grid draws unless the project picked other axes
+  const guess = project.loading && !project.data ? sampleGrid(run.samples, run.layout, null, choice) : null;
   const axes = gridAxes(run.layout, grid, choice);
   const setAxis = (which: "rows" | "cols", next: AxisKey) => {
     const other = which === "rows" ? axes.cols.key : axes.rows.key;
@@ -589,8 +592,8 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
               {tab === "samples" ? (
                 <>
                   {ready ? (
-                    project.loading && !project.data ? (
-                      <GridSkeleton rows={Math.min(8, new Set(run.samples.map((s) => s.scenario)).size || 3)} cols={new Set(run.samples.map((s) => s.condition)).size || 3} />
+                    guess ? (
+                      <GridSkeleton rows={Math.min(8, guess.rows.length || 3)} cols={guess.cols.length || 3} />
                     ) : tag && tagged.error ? (
                       <ErrorBox error={tagged.error} onRetry={tagged.reload} />
                     ) : tag && !tagged.data ? (

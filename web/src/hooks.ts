@@ -68,6 +68,11 @@ export function useAsync<T>(load: (signal: AbortSignal) => Promise<T>, deps: rea
 
 export const MeContext = createContext<Me | undefined>(undefined);
 export const useMe = () => useContext(MeContext);
+/** Whether the app has heard who is signed in (or that it could not ask). Pages wait for it (`PageOutlet`), so
+ * nothing that depends on who reads (Resolve, a tag's remove button, "on your machine") is drawn as a guess and
+ * then redrawn, moving what is under it. True outside the signed-in app (a share link). */
+export const MeKnownContext = createContext(true);
+export const useMeKnown = () => useContext(MeKnownContext);
 
 /** A page opened through a share link (`/s/<token>`): read-only, limited to what the link shows. */
 export interface Share {

@@ -654,14 +654,13 @@ def test_ci_runs_once_per_commit_and_tests_every_python() -> None:
     assert "COSMOS_TEST_DATABASE_URL" in python["env"]
     assert "npm run lint" in _runs(jobs["web"])
     assert "scripts/e2e_checks.sh" in _runs(jobs["e2e"])
-    assert jobs["browser"]["strategy"]["matrix"]["check"] == [
-        "kit",
-        "contrast",
-        "reading",
-        "routes",
-        "motion",
-        "print",
+    matrix = jobs["browser"]["strategy"]["matrix"]
+    assert matrix["check"] == ["kit", "contrast", "reading", "routes", "print"]
+    # motion, the longest, is four jobs: one per theme and width
+    assert matrix["include"] == [
+        {"check": "motion", "configs": name} for name in ("light-1280", "dark-1280", "light-390", "dark-390")
     ]
+    assert '--configs "$CONFIGS"' in _runs(jobs["browser"])
     assert 'scripts/browser_checks/$CHECK.cjs" --dist web/dist-mock' in _runs(jobs["browser"])
     assert re.fullmatch(r"\d+\.\d+\.\d+", jobs["browser"]["env"]["PLAYWRIGHT_VERSION"])
 

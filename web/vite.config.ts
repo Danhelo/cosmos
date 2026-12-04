@@ -36,7 +36,8 @@ function withoutMockFiles(): Plugin {
 
 /** The faces nearly every page sets its text in (src/styles/base.css), preloaded from index.html. Fetched only once
  * a page first uses them, they could land after the page's data and swap in under text already drawn: a layout
- * shift as lines rewrap (the placeholder held the space of the text in the fallback face). */
+ * shift as lines rewrap (the placeholder held the space of the text in the fallback face). src/main.tsx waits for
+ * the same faces (FIRST_FACES, at most 3 s) before the first render, so the first frame is drawn in them too. */
 const PRELOADED_FONTS = /^geist-sans-latin-(400|500|600)-normal|^ibm-plex-mono-latin-(400|500)-normal|^instrument-serif-latin-400-normal/;
 
 function preloadFonts(): Plugin {
