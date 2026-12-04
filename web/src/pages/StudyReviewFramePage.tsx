@@ -55,6 +55,7 @@ export function StudyReviewFramePage() {
       progress={queue && queue.total > 0 ? { total: queue.total, done: queue.answered.length, current: queue.claims.length > 0 } : null}
       action={back}
       frame
+      pending={!context.data && !context.error}
     />
   );
 

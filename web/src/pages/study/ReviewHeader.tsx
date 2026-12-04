@@ -25,6 +25,7 @@ export function ReviewHeader({
   progress,
   action,
   frame = false,
+  pending = false,
 }: {
   project: string | null;
   name: string | null;
@@ -32,6 +33,9 @@ export function ReviewHeader({
   action: ReactNode;
   /** The run frame: the bar's ends line up with the transcript's page under it. */
   frame?: boolean;
+  /** The progress is still loading: on phones the marks' row is held, one unseen mark tall, so the page under
+   * the header stays put when the marks land. */
+  pending?: boolean;
 }) {
   const phone = usePhone();
   // the run frame has no heading of its own: its title is the page's h1
@@ -62,6 +66,13 @@ export function ReviewHeader({
         </div>
       </div>
       {phone && drawn ? <div className="review-head-marks">{drawn}</div> : null}
+      {phone && pending && !progress ? (
+        <div className="review-head-marks" aria-hidden="true">
+          <span className="review-marks">
+            <span className="review-mark review-mark-held" />
+          </span>
+        </div>
+      ) : null}
     </header>
   );
 }
