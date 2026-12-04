@@ -6,6 +6,11 @@ sandbox, rule R18) · Depends on: [20](20-live-steering-security.md) (rules), [2
 [08](08-researcher-ux.md) (compare, reproduce), spec 15 of the redesign
 (threads, Inbox) · Migration: `0036_runners`
 
+Not built in cosmos 2.0.0. Built so far: nothing of this spec; the sandbox and check command that the
+`l2-followup` recipe waits for (22-S) are in ma-auto-evals. Not built: the runner and launch endpoints (23-A),
+`cosmos runner` (23-B), the web (23-C), the recipes in ma-auto-evals (23-D) and agent proposals (23-E).
+Steering from cosmos is not available yet, and neither is launching a run from it.
+
 ## Goal
 
 From a run, a sample or a study, a researcher starts new work without leaving cosmos: the same run with one

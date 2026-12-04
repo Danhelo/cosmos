@@ -5,6 +5,9 @@ Status: proposed 2026-11-12 · Depends on: [20](20-live-steering-security.md) (r
 [23](23-runner-launches.md) (launching a test), [12](12-l2-review.md) (studies, claims, blind review), spec 17
 of the redesign (study page) · Migration: `0037_hypotheses`, `0038_watches`
 
+Not built in cosmos 2.0.0. Built so far: nothing of this spec. Not built: hypotheses (24-A, 24-B) and watches
+(24-C). Steering from cosmos is not available yet, so "Hand to the auditor" has nothing to hand to.
+
 ## Goal
 
 Two small things that give the two-way work a home.

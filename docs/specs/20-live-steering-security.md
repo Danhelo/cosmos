@@ -2,6 +2,12 @@
 
 Status: proposed 2026-11-12 · Depends on: nothing (it is rules, not code) · Migration: none
 
+Rules, not code. Built so far in cosmos 2.0.0, and kept to these rules: live runs (21-A, 21-B, 21-C and
+minimal live state on the run and sample pages, off by default) and passkeys with the trust file on the
+machine (26-A, 26-B, off by default); in ma-auto-evals, the steering mailbox, the local `steer` command and
+the sandbox of spec 22 §5-§6. Not built: steering from cosmos (22), the runner and launches (23), hypotheses
+and watches (24), forks and the auditor's seat (25), the passkey pages and signed requests (26-C, 26-D).
+
 Specs 21 to 26 make cosmos two-way: a run is visible while it runs (21), people can talk to the L2 auditor
 and control a run (22), launch new runs from cosmos (23), keep hypotheses and watches (24), fork a
 transcript or sit in the auditor's seat (25), and sign what they send with a passkey (26). This spec holds
