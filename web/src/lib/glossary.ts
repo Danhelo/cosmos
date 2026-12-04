@@ -49,6 +49,13 @@ export const GLOSSARY: GlossaryEntry[] = [
   },
   { id: "epoch", term: "epoch", aka: ["e1", "e2"], group: "inspect", definition: "One repeat of a sample: Inspect runs each sample once per epoch. In the run grid's captions, e1 is epoch 1." },
   {
+    id: "live-run",
+    term: "live run, provisional, partial",
+    aka: ["running", "stalled"],
+    group: "inspect",
+    definition: "A run shown while its eval is still going. Its samples are provisional until the run's files are uploaded; a run whose stream stopped and whose files never came is closed as partial.",
+  },
+  {
     id: "score",
     term: "score, passed",
     group: "inspect",
