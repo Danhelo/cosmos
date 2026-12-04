@@ -257,7 +257,7 @@ The code works once and expires after 24 hours. Lost it? Restart `web`, or print
 5. **Storage:** check that the blob store keeps a file (it writes, reads back and deletes a small one).
 6. **Contact email** (optional): shown to people who sign in but cannot open any project yet.
 
-Every step stays on `/setup` for site admins (user menu → **Server setup**).
+Once the server has a site admin, the same steps are on **Admin → Server** (`/admin/server`).
 
 **Prefer environment variables?** Create the App by hand as in [GitHub App](#github-app) (or keep a GitHub
 OAuth app, as before v2) and set its variables and `COSMOS_ADMIN_LOGINS=<your-login>` in `.env`. Environment variables always win over what the setup stored, and
@@ -298,7 +298,7 @@ uv tool install cosmos-evals          # or: pipx install cosmos-evals, pip insta
 To try an unreleased change, install from the repository instead:
 `uv tool install git+https://github.com/Danhelo/cosmos`.
 
-Create a token in the web app under **API tokens** in the user menu (`/settings/tokens`), then:
+Create a token in the web app under **Settings → API tokens** in the account menu (`/settings/tokens`), then:
 
 ```bash
 cosmos login --url https://cosmos.example.org    # paste the token when asked; --project SLUG to pick one
@@ -320,7 +320,7 @@ From GitHub Actions, use the upload action (`uses: Danhelo/cosmos/action@v2`); s
 [`ci-upload.md`](ci-upload.md). With the [GitHub App](#github-app) installed on a repository, its workflows
 upload with their GitHub Actions OIDC token (no stored secret), and the App adds a `cosmos` check run to each
 uploaded commit and, if a project admin turns it on, a comment on the pull request. Each linked repository's
-options are under the project's **Settings → Repositories**. Servers without the App use an upload token.
+options are under the project's **Settings → Repositories & CI**. Servers without the App use an upload token.
 
 ## GitHub App
 
@@ -473,7 +473,7 @@ keep those logs private, or leave the path out of them.
 
 ## Feedback
 
-Every page has a **Feedback** button (in the user menu on phones) that sends a bug, an idea or a question,
+**Send feedback** in the account menu (and the command palette) sends a bug, an idea or a question,
 with the page details the sender sees and may trim, and optionally a screenshot. Site admins read and triage
 the reports on **Admin → Feedback**; senders follow theirs on **My feedback**. To turn reports into GitHub
 issues, install the GitHub App on a repository with Issues write (the App `/setup` registers asks for it) and
@@ -720,7 +720,7 @@ of runs, so keep the command's output as the record of why a run was deleted.
   so set that first.
 - **Logged in users bounce back to login, or see no projects:** they cannot read any linked repository and
   have no invite (with `COSMOS_PROJECT_CREATION=admin` they are refused at login), the GitHub App is not
-  installed on the repository (the project's **Settings → Repositories** says so), or, with the OAuth app,
+  installed on the repository (the project's **Settings → Repositories & CI** says so), or, with the OAuth app,
   an org restricts it. Invite them in the project's settings, or link a repository they can read.
 - **Webhooks fail in the App's "Advanced" tab:** 503 means `COSMOS_GITHUB_WEBHOOK_SECRET` is not set, 401
   that it differs from the App's webhook secret. Missed deliveries can be redelivered from there; `cosmos
