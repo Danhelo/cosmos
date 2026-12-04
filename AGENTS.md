@@ -162,7 +162,9 @@ dev group and the image installs with `--extra server`. So:
   entry for every user-visible change, under the unreleased version, with **Deploy notes** for migrations,
   reindexes and new variables.
 - A release is a `vX.Y.Z` tag that matches `__version__` and has a `## [X.Y.Z]` changelog section;
-  `release.yml` then publishes the image and the package and moves the `vX` tag. Only the owner pushes tags.
+  `release.yml` then runs all of CI, publishes the image and the package and moves the `vX` tag (a
+  pre-release or a backport moves no floating tag). Only the owner pushes tags; `docs/releasing.md` has the
+  steps.
 
 The upload action (`action/`) passes every input through `env`, never `${{ }}` inside `run:`, and its
 scripts must pass `bash -n`; `action-test.yml` runs it against a throwaway server.
