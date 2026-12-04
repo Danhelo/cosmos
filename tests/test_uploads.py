@@ -308,7 +308,10 @@ def test_a_nul_in_the_manifest_is_refused(uploader_client: TestClient, manifest:
 def test_size_conflict_with_existing_blob(uploader_client: TestClient):
     digest = sha(b"{}")
     ok = {"manifest": {}, "files": [{"path": "a.json", "sha256": digest, "size": 2}]}
-    assert uploader_client.post("/api/uploads", json=ok).status_code == 201
+    created = uploader_client.post("/api/uploads", json=ok)
+    assert created.status_code == 201
+    slug = created.json()["run_slug"]
+    assert uploader_client.put(f"/api/uploads/{slug}/blobs/{digest}", content=b"{}").status_code == 204
     bad = {"manifest": {}, "files": [{"path": "a.json", "sha256": digest, "size": 3}]}
     assert uploader_client.post("/api/uploads", json=bad).status_code == 400
 
