@@ -927,7 +927,18 @@ const routes: [string, RegExp, Handler][] = [
           if ((patch.settings.template ?? agent.settings.template) !== agent.settings.template || instructions.trim() !== before.trim())
             fail(403, `only ${owner} can change its instructions, as the agent runs on their API key`);
         }
+        if (!agent.is_owner) {
+          const width = { owner: 0, listed: 1, project: 2 };
+          const who = patch.settings.who_can_mention ?? agent.settings.who_can_mention;
+          const before = new Set(agent.settings.mention_logins ?? []);
+          const added = (patch.settings.mention_logins ?? []).some((login) => !before.has(login.trim().replace(/^@/, "").toLowerCase()));
+          if (width[who] > width[agent.settings.who_can_mention] || added)
+            fail(403, `settings.who_can_mention: only the owner of @${agent.handle} (${agent.owner?.login}) can let more people wake it, as it answers on their plan or key`);
+        }
+        if (patch.settings.mention_logins) patch.settings.mention_logins = [...new Set(patch.settings.mention_logins.map((login) => login.trim().replace(/^@/, "").toLowerCase()))].sort();
         agent.settings = { ...agent.settings, ...patch.settings, webhook_url: url };
+        const listed = agent.settings.who_can_mention === "listed" && (agent.settings.mention_logins ?? []).includes(fx.ME.login.toLowerCase());
+        agent.can_mention = agent.settings.who_can_mention === "project" || agent.is_owner || listed;
         agent.webhook = Boolean(url);
         if (url && !agent.webhook_secret_set) {
           agent.webhook_secret_set = true;
@@ -1355,6 +1366,11 @@ const routes: [string, RegExp, Handler][] = [
       for (const agent of new Set(woken)) {
         const state: MentionState = { id: nextMentionId++, handle: agent.handle, display_name: agent.display_name, status: "pending", progress: null, progress_at: null, note: null, answer_id: null, created_at: now() };
         comment.mention_states!.push(state);
+        if (!agent.can_mention) {
+          const who = agent.settings.who_can_mention === "owner" ? "its owner" : "its owner and listed people";
+          Object.assign(state, { status: "expired", note: `not woken: @${agent.handle} answers only ${who} (${agent.owner?.login} can change that)`, finished_at: now() });
+          continue;
+        }
         const url = `http://localhost:8000/${target_type === "run" ? `runs/${target_id}` : `samples/${target_id.split(":")[0]}`}`;
         fx.mentions.unshift({ id: state.id, agent: agent.handle, status: state.status, depth: 0, attempts: 0, note: null, progress: null, created_at: state.created_at, delivered_at: null, answer_id: null, comment: { id: comment.id, author: comment.author, body: text.slice(0, 300), deleted: false }, thread: { target_type, target_id, url } });
         simulateAgent(comment, state);

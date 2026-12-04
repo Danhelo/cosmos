@@ -308,6 +308,7 @@ def reply(
             agent=agent,
             parent_id=comment.id,
             answering_depth=mention.depth,
+            answering=mention,
             commit=False,
             ask=steps.ask_of(db, comment) if comment.target_type == "ask" else None,
         )

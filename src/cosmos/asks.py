@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from cosmos import live, notifications, threads
 from cosmos.agents import mentions, steps
-from cosmos.agents.service import OPEN_STATUSES, find_agent, utcnow
+from cosmos.agents.service import OPEN_STATUSES, find_agent, may_mention, utcnow
 from cosmos.config import Settings
 from cosmos.models import Agent, Ask, Comment, LiveStream, Mention, Project, Run, Sample, Study, User
 from cosmos.projects import Caller
@@ -400,12 +400,16 @@ def shown(db: Session, caller: Caller, ask_id: int) -> Ask:
     return ask
 
 
-def _agent(db: Session, project_id: int, handle: str) -> Agent:
+def _agent(db: Session, caller: Caller, project_id: int, handle: str) -> Agent:
     agent = None if NUL in handle else find_agent(db, project_id, handle.strip().lstrip("@"))
     if agent is None:
         raise HTTPException(422, f"agent: no agent @{handle.strip().lstrip('@')[:40]} in this project")
     if agent.disabled_at is not None:
         raise HTTPException(422, f"agent: @{agent.handle} is switched off")
+    if not may_mention(agent, caller.user):
+        raise HTTPException(
+            422, f"agent: @{agent.handle} answers only the people its owner ({agent.owner.login}) chose"
+        )
     return agent
 
 
@@ -426,7 +430,7 @@ def _question(db: Session, settings: Settings, caller: Caller, ask: Ask, agent: 
     posted = add_comment(db, caller, "ask", str(ask.id), body, settings=settings, ask=ask, commit=False)
     comment = db.get(Comment, posted["id"])
     assert comment is not None
-    mentions.create_mention(db, comment, agent, 0)
+    mentions.create_mention(db, comment, agent, 0, behalf=[caller.user])
     return comment
 
 
@@ -446,7 +450,7 @@ def create(
     `{ask, comments}`."""
     may_ask(caller)
     found = caller.project(project)
-    asked = _agent(db, found.id, agent)
+    asked = _agent(db, caller, found.id, agent)
     normalised, study = resolve_context(db, caller, found, context_type, context_id)
     check_veil(db, caller, study)
     url = check_url(context_url)

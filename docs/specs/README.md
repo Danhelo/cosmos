@@ -185,8 +185,8 @@ renumber its migration (and `down_revision`) before merging.
 | `0030_pages` | 16 |
 | `0031_study_reveals` | 17 |
 | `0032_agents_deleted` | 15 (deleting an agent) |
-| `0033_live_runs` | 21 |
-| `0034_passkeys` | 26 |
+| `0034_live_runs` | 21 |
+| `0035_passkeys` | 26 |
 | `0035_run_requests` | 22 |
 | `0036_runners` | 23 |
 | `0037_hypotheses`, `0038_watches` | 24 |

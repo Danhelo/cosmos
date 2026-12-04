@@ -1874,7 +1874,7 @@ This changes design.md's v1 "no public share links".
 | GET `/api/shared/{token}/comments` | anyone | `?run=`, `?sample=` or `?target_type=&target_id=` | `{items:[Comment], threads:[{target_type, target_id, status, resolved_at}]}` with `include_comments`, avatars null |
 | GET `/api/shared/{token}/runs/{slug}/reports`, `/api/shared/{token}/studies/{slug}/reports` | anyone | `?limit=` | the shelf, as the private reads ("Redesign: Reports"), with `include_files` |
 | GET `/api/shared/{token}/runs/{slug}/reports/{path}`, `/api/shared/{token}/studies/{slug}/writeup` | anyone | `?raw=1` on a report | `ReportView`, the file, or `ReportDoc`, with `include_files`; never veiled |
-| GET `/api/shared/{token}/runs/{slug}/frame?path=` | anyone | | `{url, expires_at, scripts}`, with `include_files` |
+| GET `/api/shared/{token}/runs/{slug}/frame?path=` | anyone | | `{url, expires_at, scripts, reader}`, with `include_files` |
 | GET `/api/shared/{token}/pages/{id}` | anyone | | `Page`, with `include_comments` |
 
 - `ShareLink {id, project, target_type, target_id, run_slug, run_name, sample ({id, scenario, condition,
@@ -2966,6 +2966,10 @@ The sample page (`/samples/:id`, and a shared sample under `/s/<token>`):
 
 The reading tools:
 
+- Tool call links (`lib/ranges.ts`): each tool call with an id has a "Copy link" beside its id, which copies the
+  message's link with `#call-<id>` (the id URL-encoded) in place of `#msg-<seq>`: the same page, view, branch
+  and agent. Opened, the transcript finds the message in the current view that makes that call, turns the hash
+  into its `#msg-<seq>` and scrolls the call into view; a call the view does not have leaves the page at its top.
 - Range links (`lib/ranges.ts`): `#msg-12-18` on a transcript selects messages 12 to 18 in either view (seqs
   run on from the channel posts into the model chat), scrolls to 12 and bands the range in the gutter;
   `#msg-12` is still one message. Shift-click on a message's `#` link extends the selection from the message
@@ -3139,7 +3143,9 @@ used only for that agent, never returned or logged.
   working|answered|acked|failed|expired, depth (default 0), attempts, created_at, delivered_at null,
   answered_comment_id → comments null, note null)`, indexed by `(agent_id, status)`. `0026_agent_steps` adds
   the status `stopped`, the mention's times, tokens and reads, and `agent_steps` ("v2: Threads, traces, Ask and
-  the live stream").
+  the live stream"). `0033_mention_behalf` adds `behalf jsonb null`: the user ids the mention was made on
+  behalf of (above); null on older rows, which count as made for their comment's author (an agent's comment:
+  its owner).
 - `agent_progress(mention_id pk → mentions, text, updated_at)`: the latest progress line only.
 - `agent_usage(agent_id, day, replies, input_tokens, output_tokens)`, primary key `(agent_id, day)`.
 - `jobs` adds `mention_id → mentions null` (the `agent_reply` and `agent_webhook` jobs).
@@ -3172,6 +3178,21 @@ used only for that agent, never returned or logged.
   the last hour expires new agent mentions with a note, and refuses another agent comment (429); an agent may
   post 30 comments an hour besides its replies; an agent with `settings.max_pending` (default 5) open mentions
   gets new ones `expired` with a note.
+- Who may wake an agent is its owner's choice, `settings.who_can_mention`: `project` (the default: anyone who
+  may comment in the project), `owner` (its owner only) or `listed` (its owner and the GitHub logins of
+  `settings.mention_logins`, at most 50, stored lower-cased and sorted; a login, so whoever holds it later and
+  can open the project inherits it). A mention is made on behalf of people, kept as `mentions.behalf` (user
+  ids; null in the list for cosmos): a person's comment, that person; cosmos's auto-triage, no one; `again`,
+  whoever asks again and everyone the first mention was made for; an agent's reply (inbox `reply`), its owner and everyone the mention it answers was made
+  for; an agent's comment that answers no mention (MCP `post_comment`), its owner, everyone behind its mentions
+  open anywhere or handed to it in the last hour (as the chain depth counts them) and the author of the comment
+  it replies to. So a question stays its asker's however many agents pass it on. Every one of them must be
+  allowed, or the mention row is `expired` at once with "not woken: @x answers only its owner (<owner> can
+  change that)" (or "its owner and listed people"). The comment is posted and the mention stays a chip either
+  way; project admins are not exempt, and a user since deleted counts as no one. A comment an agent only read
+  (one that mentions no agent) is not tracked, and a mention handed to it over an hour ago no longer counts
+  for its own comments. Narrowing the setting expires the agent's open mentions it no longer
+  allows, with the same note. Stored settings that no longer validate count as `owner`, never as `project`.
 - Open mentions (`pending`, `delivered`, `working`) expire after `COSMOS_AGENT_MENTION_HOURS` with "no answer
   within N hours" (the worker sweeps every minute). Disabling an agent expires its open mentions ("@x was
   disabled"); a mention whose comment or run was deleted expires when the agent next reads its inbox (or,
@@ -3320,8 +3341,8 @@ tool is registered (triage's regression step with `compare_runs` and its highlig
 incomplete scores, rejected and off-seat ops, regressions against the baseline, outliers across epochs, each
 with a link.
 
-**Auto-triage**: project setting `settings.agents.on_run_ready` (a handle of an enabled agent of the project;
-422 otherwise). When a run becomes ready for the first time (the same moment it is announced, `after_run`),
+**Auto-triage**: project setting `settings.agents.on_run_ready` (a handle of an enabled agent of the project
+with `who_can_mention: project`; 422 otherwise, and an agent narrowed later is skipped, with a log line). When a run becomes ready for the first time (the same moment it is announced, `after_run`),
 cosmos posts a run comment as itself (`author.kind = "system"`, `via = "cosmos"`): "New run ready. @<handle>
 please check it.", which mentions the agent and notifies nobody.
 
@@ -3332,7 +3353,7 @@ please check it.", which mentions the agent and notifies nobody.
 | GET `/api/projects/{slug}/agents` | member | `{items: [Agent]}`, enabled first; never a deleted agent |
 | POST `/api/projects/{slug}/agents` | uploader | `{handle, runner, display_name?, description?, model_label?, avatar_url?, settings?}` → 201 `{agent, token, webhook_secret}`: the caller owns it; the token once (null for a hosted agent); 409 for a handle a live agent has, or with 50 agents already (a switched-off agent counts, a deleted one does not) |
 | GET `/api/projects/{slug}/agents/{handle}` | member | `Agent` with `usage` (14 days), `highlights` and, for its owner and admins, `tokens` |
-| PATCH `/api/projects/{slug}/agents/{handle}` | owner or project admin | `{display_name?, description?, model_label?, avatar_url?, settings?, disabled?}` → `Agent` (plus `webhook_secret` once when a webhook URL is set for the first time). A hosted agent runs on its owner's key: anyone else may lower its `max_steps`, `max_output_tokens`, `daily_replies` and `daily_tokens` but not raise them, nor change its `template` or `instructions` (403). `disabled: false` on an agent a project admin disabled is 403 for anyone but a project admin |
+| PATCH `/api/projects/{slug}/agents/{handle}` | owner or project admin | `{display_name?, description?, model_label?, avatar_url?, settings?, disabled?}` → `Agent` (plus `webhook_secret` once when a webhook URL is set for the first time). A hosted agent runs on its owner's key: anyone else may lower its `max_steps`, `max_output_tokens`, `daily_replies` and `daily_tokens` but not raise them, nor change its `template` or `instructions` (403). Only its owner may let more people wake an agent (403 for a wider `who_can_mention`, or for adding to `mention_logins`); a project admin may narrow both. `disabled: false` on an agent a project admin disabled is 403 for anyone but a project admin |
 | DELETE `/api/projects/{slug}/agents/{handle}` | owner or project admin | 204; disabled at once (its tokens stop, its open mentions expire, its comments stay). An admin's disable sticks: its owner cannot undo it (`disabled_by`), and an admin disabling an agent its owner had disabled takes the disable over |
 | POST `/api/projects/{slug}/agents/{handle}/delete` | owner or project admin | 204; the agent is deleted for good ("Deleting an agent" below). 404 for an unknown or already deleted handle |
 | POST `/api/projects/{slug}/agents/{handle}/tokens` | owner | 201 `{id, prefix, created_at, token}`, shown once; older tokens work until revoked; 403 while a project admin's disable holds (unless the owner is a project admin) |
@@ -3341,15 +3362,15 @@ please check it.", which mentions the agent and notifies nobody.
 | PUT `/api/projects/{slug}/agents/{handle}/key` | owner | `{provider, model, api_key, base_url?}` → `Agent`; hosted agents only (422 otherwise); `base_url` only (and required) for `openai_compatible`, https unless `COSMOS_AGENT_PRIVATE_URLS`; a `model` (the label on every reply) or a `base_url` (shown to every member) that looks like a secret is 422 |
 | DELETE `/api/projects/{slug}/agents/{handle}/key` | owner | 204 |
 | GET `/api/projects/{slug}/mentions?agent=&status=&limit=&offset=` | member | `{items: [{id, agent, status, depth, attempts, note, progress, created_at, delivered_at, answer_id, comment{id, author, body (≤300; null once the comment is deleted), deleted}, thread{target_type, target_id, url}}], total}`, newest first; a deleted agent's mentions are not listed, and `?agent=` naming one is 404 |
-| GET `/api/projects/{slug}/mentionables` | member | `{items}`: the enabled agents (`kind, handle, name, avatar_url, model_label, owner, runner, status, description`), then the members (`kind, handle, name, avatar_url`) |
+| GET `/api/projects/{slug}/mentionables` | member | `{items}`: the enabled agents (`kind, handle, name, avatar_url, model_label, owner, runner, status, description, who_can_mention, can_mention`: whether the caller's mention would wake it), then the members (`kind, handle, name, avatar_url`) |
 
 `Agent`: `{handle, project, display_name, description, avatar_url, runner, model_label, owner{login, name,
 avatar_url}, status (online: seen in the last 2 minutes, or a hosted agent with a key; offline; disabled),
 last_seen_at, created_at, disabled_at, disabled_by{login, name, avatar_url} (null unless disabled, or its author
 was deleted), can_enable (disabled, and the caller may enable it again), settings{max_pending, max_steps, max_output_tokens, daily_replies,
-daily_tokens, template, instructions and webhook_url (owner and admins only)}, webhook, webhook_secret_set,
-key{provider, model, base_url, created_at, last_used_at} (never the key), usage_today, open_mentions,
-is_owner, can_edit}`. One agent (wherever `usage` comes with it) adds
+daily_tokens, template, who_can_mention, instructions, webhook_url and mention_logins (owner and admins
+only)}, webhook, webhook_secret_set, key{provider, model, base_url, created_at, last_used_at} (never the key),
+usage_today, open_mentions, is_owner, can_edit, can_mention (the caller's mention would wake it)}`. One agent (wherever `usage` comes with it) adds
 `highlights{confirmed, not_right, median_ms_to_confirm}` (spec 12 §12.4): of its live highlight proposals, how
 many a person confirmed and how many a member said were not right, and the median of `confirmed_at -
 created_at` over those that have a `confirmed_at` (null with none). Totals only, no per-member numbers; the
@@ -3375,7 +3396,8 @@ row stays, with `deleted_at` set, because what the agent wrote points at it:
 ### Frontend
 
 - Comment boxes (the composer of every thread, "v2: Threads, traces, Ask and the live stream") complete `@`
-  over `mentionables` (agents show their status, model label and owner; arrows, Enter or Tab, Escape). Bodies
+  over `mentionables` (agents show their status, model label and owner, and "answers only <owner>" when the
+  caller's mention would not wake them; arrows, Enter or Tab, Escape). Bodies
   render the safe Markdown subset (spec 15); the stored ranges render as chips. Under a comment that mentioned
   agents, each one's turn (spec 15, `.agent-turn`): its head has the agent's tile, name, an "agent" badge and
   where it ran ("<via> on <owner>'s machine", "<model> · hosted" or "<via or model label> · run by <owner>");
@@ -3555,7 +3577,7 @@ relays progress lines as before. `cosmos agent run` has no new options.
 | Method + path | Who | Body / query | Response |
 | --- | --- | --- | --- |
 | GET `/api/asks` | member | `project` (required), `context_type`, `context_id` | `{items: [AskSummary]}`: the caller's own asks, newest first, at most 50 with or without a context; `context_id` is compared with the stored id, which is normalised as a comment target is (a range is stored low–high) |
-| POST `/api/asks` | member, not a CI bot user, not a share link | `{project, agent (handle), context_type, context_id, context_url, body (1–20,000)}` | 201 `{ask: Ask, comments: [Comment]}`; 422 an unknown or switched-off agent, a body or URL that looks like a secret, a `context_url` that is not an in-app path (≤ 500, one leading `/`); 409 `{detail: "shown after you see the study", reason: "veiled"}`; 404 a context the caller cannot open |
+| POST `/api/asks` | member, not a CI bot user, not a share link | `{project, agent (handle), context_type, context_id, context_url, body (1–20,000)}` | 201 `{ask: Ask, comments: [Comment]}`; 422 an unknown or switched-off agent or one whose `who_can_mention` leaves the caller out, a body or URL that looks like a secret, a `context_url` that is not an in-app path (≤ 500, one leading `/`); 409 `{detail: "shown after you see the study", reason: "veiled"}`; 404 a context the caller cannot open |
 | GET `/api/asks/{id}` | its asker | | `{ask, comments}` with `mention_states` and `turn`; 409 `reason: "veiled"` while it is held (The veil, below) |
 | POST `/api/asks/{id}/messages` | its asker | `{body}` | 201 `Comment`; 409 while its mention is open, once moved, or `reason: "veiled"` |
 | POST `/api/asks/{id}/move` | its asker | `{target_type, target_id}` (a target the caller may comment on in the ask's project, not `ask`) | 200 `{thread: {target_type, target_id, url}}`; 409 while a mention is open or once moved, `reason: "veiled"`, or a `message` or `range` target on a live sample (spec 21 §5.4); into a block, the anchor is taken as a new block comment takes it: 422 `the page was deleted`, `no such block` or `this document already has 500 threads` |
@@ -4083,7 +4105,7 @@ layout and stands in for the export until it lands):
   objects) and, when there is one, `review.json`;
 - since spec 16 (all optional, so older audits still load): `writeup.md` at its root, the images under
   `figures/` and any other image the write-up embeds (at their paths in the audit), `report.html` (the audit's
-  `report.md`), `study/writeup.json` (`{final, body_line, facts, embeds, missing}`) and `study/figures.json`
+  `report.md`), `study/writeup.json` (`{final, body_line, question, facts, embeds, missing}`) and `study/figures.json`
   (per comparison figure: `path`, `a`, `b`, `scorer`, `field`, `rounds`, `measure`, `call`, `targets`); a
   malformed one is a warning naming it. A study's claims, write-up, shelf, name and brief all come from its
   **current audit run**: the newest ready run with `study_role = audit` (by `ready_at`, then id;
@@ -4160,7 +4182,10 @@ is `exp-<n>` and whose value looks like a run slug.
   run's sample id once it is ready, for the transcript), `experiments` (the search timeline, below), `ledger`
   (`ledger.json` as given), `conclusions`, `review`, `checks_tried` (spec 11's `result_checks` across the
   study's live runs) and `warnings` (`{section: message}`: the parse's, or for every section "The audit run has
-  not been uploaded yet." / "The audit run is <status>."), and `row_warnings` (`{section: [message]}`: problems
+  not been uploaded yet." / "The audit run is <status>."; and `writeup` when the current audit run lacks a file
+  its `study/writeup.json` or `study/figures.json` names: the write-up, an image it embeds that was a file, or a
+  comparison figure, at most three named, with how to send them again, since a CLI older than the reports
+  feature skipped `.md` and image files without a word), and `row_warnings` (`{section: [message]}`: problems
   with single rows of a file that was read, a claim or a proposed variant; see "v2: L2 claims"). With `blind=1`
   and claims the caller has not answered, `conclusions` and `review` are left out. 404 when the caller cannot
   open the study's project. A share link for a whole run reaches that run's study, read-only ("v2: L2 claims").
@@ -4966,9 +4991,9 @@ study yet is held by its manifest's `study`). Share links and agent tokens pass 
 
 | Method + path | Who | Response |
 | --- | --- | --- |
-| GET `/api/runs/{slug}/frame?path=` | anyone who can open the run | 200 `{url, expires_at, scripts: bool}`; 404 when the path is not a `report` file the caller reaches; 409 (the veil) |
+| GET `/api/runs/{slug}/frame?path=` | anyone who can open the run | 200 `{url, expires_at, scripts: bool, reader: bool}`; 404 when the path is not a `report` file the caller reaches; 409 (the veil) |
 | GET `/api/shared/{token}/runs/{slug}/frame?path=` | a link with `include_files` that reaches the file | the same; never veiled |
-| GET `/api/frames/{frame token}/{path}` | anyone holding the frame token | the report under the frame CSP, or an `image` of the same run |
+| GET `/api/frames/{frame token}/{path}?theme=` | anyone holding the frame token | the report under the frame CSP (with `theme=dark` or `light`, a bare report in the reader style), or an `image` of the same run |
 
 - **Frame token** `cosf_{payload}.{mac}` (base64url): run id, project id, user id or 0, share link id or 0 and
   the expiry; MAC HMAC-SHA256 with a key derived from `COSMOS_SECRET_KEY`, cut to 22 characters. It lives 8
@@ -4998,6 +5023,17 @@ study yet is held by its manifest's `study`). Share links and agent tokens pass 
   Images under `/api/frames/` carry `Cache-Control: private, no-store` and no `Cross-Origin-Resource-Policy` (an
   opaque origin is never same-origin). The SPA frames the URL as `<iframe sandbox="allow-scripts">` (`sandbox=""`
   with scripts off) and never listens for its messages.
+- **The reader style**: a report that brings no styles of its own (no `<style>`, no stylesheet `<link>`, no
+  `style` attribute on an element; comments and inline `<svg>` do not count), at most 4 MB, is bare HTML such
+  as L2's `report.html`, which a browser would show in its defaults. The frame URL answer says so (`reader:
+  true`). Asked with `?theme=dark` or `?theme=light` (anything else is 422), `/api/frames/` serves such a page
+  with a viewport `<meta>` and `<style data-cosmos="reader">` put first in its `<head>` (else after `<html>`,
+  else after the doctype, else first): the app's colours for that theme (`--surface`, `--surface-2`,
+  `--border`, `--border-strong`, `--fg`, `--fg-2`, `--fg-muted`, `--accent-fg`, `--selection` from
+  `tokens.css`), a 78ch measure, serif `h1`, rules under table rows and tables that scroll sideways, boxed code,
+  images that fit (`cosmos.reports.reader`). Nothing is fetched (system faces), the CSP and headers are the
+  same, and the page's own text is untouched. Without `theme`, and for any page with a style of its own, the
+  page is served as uploaded; the files endpoint and `Download` always serve it as uploaded.
 - **The scripts switch**: `ProjectSettings.reports = {scripts: bool = true}`, changed by project admins through
   `PATCH /api/projects/{slug}` (replaced as a whole, like `sharing`) and shown to every member. In project
   settings, General: the checkbox `Uploaded pages run their scripts`.
@@ -5029,14 +5065,17 @@ write-up's order, then by path), HTML (`report.html` first), then pages (newest 
 shelf's text exactly (`by the auditor · 2 figures, 1 table`, `uploaded · image`, `{author} · page`). Figure
 items never carry a counted rate. `StudyLink {slug, name, seen, blind, url}` sets `url` to the write-up route a
 client redirects to (the write-up and the images it embeds). `ReportDoc {key, source, title, author,
-created_at, updated_at, final, facts, blocks, total_blocks, refs, summary, pending, orphans, warnings,
+created_at, updated_at, final, question, facts, blocks, total_blocks, refs, summary, pending, orphans, warnings,
 computed_at}`; each `Block {id, kind, level, part: harness|body, source, lines, heading, spans, links, checks,
 image, figure, unfurl, threads}`.
 
 How a document is read (`cosmos.reports`, pure but for `service.py`):
 - **Blocks** follow spec 15's block grammar; a paragraph that is only an image is an `image` block (`figure` with a
   twin), one that is only a recognised reference an `unfurl` block. With `writeup.json`, the blocks before
-  `body_line` are `part: "harness"`, never checked and not rendered (the byline and `Audit facts` replace them).
+  `body_line` are `part: "harness"`, never checked and not rendered (the byline, the `Question` and `Audit facts` replace them).
+  `question` is `writeup.json`'s (the audit's question as markdown, at most 100,000 characters), or null for a
+  document without one and for an audit written before ma-auto-evals gave it its own section (whose facts carry
+  it as `Question`).
   At most 5,000 blocks per document (the rest are counted in `total_blocks`). Each block keeps the first 300
   characters of its nearest heading (`blocks.MAX_HEADING`), and an uploaded document's title (its first
   heading) the first 200 (`threads.MAX_TITLE`), so one long heading over thousands of blocks stays small.
@@ -5207,7 +5246,7 @@ plugin and the `cosmos live` commands (21-C) are "The Inspect plugin and the CLI
 holds the logic and two seams: `announce(db, kind, *, run, sample=None, data=None)` (it will write to the
 live feed of spec 15 §4.7, `cosmos.live.emit`, when the pages are built; empty until then) and `batch_stored(db, settings, live_sample)` (which queues the provisional parse).
 
-### Database (`0033_live_runs`)
+### Database (`0034_live_runs`)
 
 - `run_status` gains `running` (before `uploading`): a live run before an upload adopts it.
 - `runs.live jsonb null` (null for a run that never streamed): `{opened_at, ended_at, end_state, last_event_at,
@@ -5227,7 +5266,7 @@ live feed of spec 15 §4.7, `cosmos.live.emit`, when the pages are built; empty 
 - `live_evals(run_id → runs on delete cascade, eval_path text, header jsonb)`, primary key `(run_id,
   eval_path)`: the header of one log of a live run (Inspect's eval spec as its sender had it), which the
   provisional parse reads as the log's header. Deleted with the live samples when the final parse commits.
-- It revises `0032_agents_deleted` (it was written as `0032`, revising `0023`, and renumbered when the
+- It revises `0033_mention_behalf` (it was written as `0032`, revising `0023`, and renumbered when the
   redesign's `0024` to `0032` merged first). Its downgrade marks running runs `failed` first.
 
 ### HTTP API
@@ -5342,7 +5381,7 @@ sample, a batch and the end, and checks the key's refusals. The web mock exports
 
 ### Deploy
 
-`0033_live_runs` runs on start; no reindex. The proxy in front of cosmos must pass request bodies of 4 MB to
+`0034_live_runs` runs on start; no reindex. The proxy in front of cosmos must pass request bodies of 4 MB to
 `/api/live-runs/*/events`. The new variables have defaults.
 
 ### The Inspect plugin and the CLI (21-C)
@@ -5642,7 +5681,7 @@ README gives the layout).
   `verify_assertion` gives False; neither raises. No
   error text holds key material, a signature or a value that was sent.
 
-### Database (`0034_passkeys`)
+### Database (`0035_passkeys`)
 
 - `user_passkeys(id, user_id → users on delete cascade, credential_id bytea unique, public_key bytea (SPKI DER),
   alg integer (-7), name text, fingerprint text, backup_eligible bool default false, created_at, last_used_at
@@ -5654,7 +5693,7 @@ README gives the layout).
   `user_id`: the enrolment challenges handed out (their SHA-256), 5 minutes each, at most 5 open per person
   (asking for another drops the oldest), deleted when a registration names one (whether it then succeeds or
   not), and swept hourly by the worker.
-- It revises `0033_live_runs`.
+- It revises `0034_live_runs`.
 
 ### HTTP API
 
@@ -5793,6 +5832,6 @@ explains it in plain words.
 
 ### Deploy
 
-`0034_passkeys` runs on start; no reindex, no new variable. Browsers create passkeys only on a secure origin:
+`0035_passkeys` runs on start; no reindex, no new variable. Browsers create passkeys only on a secure origin:
 the site must be served over HTTPS on the host of `COSMOS_PUBLIC_URL` (or `http://localhost` for development),
 and that URL must be the one people open, since its host is the RP id and its origin is checked.

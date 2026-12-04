@@ -38,3 +38,30 @@ export function switchTheme(choice: ThemeChoice): void {
 export function nextTheme(choice: ThemeChoice): ThemeChoice {
   return choice === "system" ? "light" : choice === "light" ? "dark" : "system";
 }
+
+export type ResolvedTheme = "dark" | "light";
+
+/** The theme the page shows now: the one picked, or under Auto the system's. */
+export function resolvedTheme(): ResolvedTheme {
+  const chosen = document.documentElement.dataset.theme;
+  if (chosen === "light" || chosen === "dark") return chosen;
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+/** Calls `onChange` whenever the theme the page shows changes (a pick, or the system's under Auto); returns
+ * the way to stop. */
+export function watchTheme(onChange: (theme: ResolvedTheme) => void): () => void {
+  let last = resolvedTheme();
+  const check = () => {
+    const now = resolvedTheme();
+    if (now !== last) onChange((last = now));
+  };
+  const observer = new MutationObserver(check);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+  media?.addEventListener?.("change", check);
+  return () => {
+    observer.disconnect();
+    media?.removeEventListener?.("change", check);
+  };
+}

@@ -248,7 +248,7 @@ MCP_LOGGED_TOOLS = {"compare_cells"}  # not read-only (the check is logged), yet
 AGENT = {
     "handle", "project", "display_name", "description", "avatar_url", "runner", "model_label", "owner",
     "status", "last_seen_at", "created_at", "disabled_at", "disabled_by", "can_enable", "settings", "webhook",
-    "webhook_secret_set", "key", "usage_today", "open_mentions", "is_owner", "can_edit",
+    "webhook_secret_set", "key", "usage_today", "open_mentions", "is_owner", "can_edit", "can_mention",
 }  # fmt: skip
 AGENT_AUTHOR = {
     "kind", "login", "avatar_url", "handle", "display_name", "model_label", "runner", "owner", "disabled",
@@ -269,6 +269,7 @@ INBOX_ITEM = {
 }  # fmt: skip
 MENTIONABLE_AGENT = {
     "kind", "handle", "name", "avatar_url", "model_label", "owner", "runner", "status", "description",
+    "who_can_mention", "can_mention",
 }  # fmt: skip
 MENTIONABLE_USER = {"kind", "handle", "name", "avatar_url"}
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-06-18"}
@@ -3639,6 +3640,24 @@ def check_agents(
     smoke.status(
         uploader.patch(f"{base}/agents/{bridge}", json={"settings": {"max_pending": 0}}), 422, "limits"
     )
+    r = uploader.patch(f"{base}/agents/{bridge}", json={"settings": {"who_can_mention": "owner"}})
+    smoke.check(
+        r.status_code == 200
+        and r.json()["settings"]["who_can_mention"] == "owner"
+        and r.json()["can_mention"],
+        "an owner makes an agent answer only them",
+        r.text[:200],
+    )
+    offered = {m["handle"]: m for m in viewer.get(f"{base}/mentionables").json()["items"]}
+    smoke.check(
+        offered[bridge]["can_mention"] is False,
+        "the comment box tells a viewer an owner-only agent will not wake for them",
+    )
+    smoke.status(
+        uploader.patch(f"{base}/agents/{bridge}", json={"settings": {"who_can_mention": "project"}}),
+        200,
+        "the owner opens it to the project again",
+    )
     r = uploader.patch(
         f"{base}/agents/{external}", json={"settings": {"webhook_url": "https://hooks.example.invalid/c"}}
     )
@@ -4844,8 +4863,8 @@ REPORT_ITEM = {
     "updated_at", "counts", "figure", "image", "scripts", "threads", "veiled",
 }  # fmt: skip
 REPORT_DOC = {
-    "key", "source", "title", "author", "created_at", "updated_at", "final", "facts", "blocks", "total_blocks",
-    "refs", "summary", "pending", "orphans", "warnings", "computed_at",
+    "key", "source", "title", "author", "created_at", "updated_at", "final", "question", "facts", "blocks",
+    "total_blocks", "refs", "summary", "pending", "orphans", "warnings", "computed_at",
 }  # fmt: skip
 REPORT_BLOCK = {
     "id", "kind", "level", "part", "source", "lines", "heading", "spans", "links", "checks", "image", "figure",
@@ -4855,7 +4874,7 @@ PAGE = {
     "id", "project", "title", "target", "author", "edited_by", "via", "version", "created_at", "updated_at",
     "can_edit", "can_delete", "seen", "blind", "doc",
 }  # fmt: skip
-FRAME_URL = {"url", "expires_at", "scripts"}
+FRAME_URL = {"url", "expires_at", "scripts", "reader"}
 VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
 REPORT_CSP = (
     "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
@@ -5084,6 +5103,15 @@ def check_reports(
         == "camera=(), microphone=(), geolocation=(), usb=(), payment=()",
         "the frame's headers and CSP, without a cookie",
         dict(r.headers),
+    )
+    smoke.check(frame.get("reader") is True and b"data-cosmos" not in r.content, "a bare page, as uploaded")
+    r = anon.get(url, params={"theme": "light"})
+    smoke.check(
+        r.status_code == 200
+        and b'<style data-cosmos="reader">:root { color-scheme: light;' in r.content
+        and r.headers.get("content-security-policy") == FRAME_CSP.format(images=images),
+        "a bare page in the reader style, under the same CSP",
+        r.text[:200],
     )
     r = anon.get(f"/api/frames/{token}/figures/a.png")
     smoke.check(

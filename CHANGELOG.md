@@ -346,8 +346,28 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   commands work in the plain install; `cosmos.trust.Verifier`, which the live-run plugin and the runner will
   check signed requests with, needs the `inspect` or `runner` extra.
 
+- **Who can wake an agent** ([spec 05](docs/specs/05-agents.md)): an agent's owner chooses whether anyone in the
+  project, only they, or they and the GitHub logins they list can wake it with a mention ("Who can wake it" in
+  the agent's settings). Anyone else's mention stays in the thread with a note and does not wake it, and the
+  comment box shows "answers only <owner>" beforehand. An agent's mention counts as its owner's and, in a reply,
+  as that of whoever it is working for, carried down the chain, so nobody reaches an owner-only agent through
+  other agents. Only the owner can widen it; a project admin can narrow it, and narrowing it expires the open
+  mentions it no longer allows.
+
 ### Changed
 
+- **Long comments and agent answers** ([spec 15](docs/specs/15-threads-agents.md) §2.4): the cut text fades
+  out over its last lines and "Show more" / "Show less" sits under it with a chevron, instead of beside it;
+  "Show less" scrolls back to the answer's top. A finished agent answer in a thread has "Reply", which
+  addresses the agent in the reply box so the conversation can go on.
+- An L2 write-up shows the audit's question as its own section above `Audit facts`, as Markdown with its
+  paragraphs and lists, instead of one long row of the facts table, when the audit's `study/writeup.json` has a
+  `question` (ma-auto-evals writes it from now on). Older audits show as before. No migration or reindex.
+- **Uploaded HTML pages that bring no styles of their own** ([spec 16 §4.2](docs/specs/16-reports.md)), such as
+  L2's `report.html`, show in a reader style in the app's theme (night or daylight), with a readable measure,
+  ruled tables that scroll sideways, boxed code and images that fit, instead of the browser's defaults on white
+  paper. The frame URL answer gains `reader`, and `/api/frames/` takes `?theme=dark|light`. Pages with styles of
+  their own, the files endpoint and `Download` are unchanged. No migration or reindex.
 - The web app has a new look, the "night sky": an ink ground with a faint starfield, a starlight primary
   button, softer corners and Geist as its typeface (self-hosted, with Instrument Serif for display type). It
   starts dark until someone picks a theme in the account menu (Auto and Light stay there), and the server's own
@@ -522,6 +542,12 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   before it, no letter, digit, `_` or `-` after it). OpenAI's encrypted reasoning, which Inspect logs keep as a
   reasoning signature, is base64url and sometimes holds `-hf_` or `ghs_` followed by a long alphanumeric run, so
   uploads of runs on OpenAI reasoning models were refused.
+- Links to a tool call: a tool call's "Copy link" (beside its id) copies a `#call-<id>` link that opens the
+  transcript at the message making that call, in the same view (an agent's own conversation too).
+- A study whose audit run lacks its write-up says so. A `cosmos` CLI installed before the reports
+  feature skipped `writeup.md` and the figures without a word, so the study page showed `report.html` and no
+  write-up. The Write-up tab now names the files the audit's `study/writeup.json` and `study/figures.json`
+  expect and the run does not hold, and says to upgrade the CLI and upload the audit run again.
 
 ### Deploy notes
 
@@ -537,18 +563,18 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - Run `cosmos reindex` for existing Orbit runs to get the agents timeline (the `orbit` adapter is now
   version 2); until then they keep the timelines they were parsed with and the schedule records stay in their
   `info` timeline. No migration and no new variable.
-- `0033_live_runs` adds the `running` run status, `runs.live`, `runs.partial`, `samples.live_state` and the
+- `0034_live_runs` adds the `running` run status, `runs.live`, `runs.partial`, `samples.live_state` and the
   `run_keys`, `live_samples`, `live_evals` and `run_events` tables (live runs). No reindex. New variables, all with defaults:
   `COSMOS_LIVE_RUNS`, `COSMOS_LIVE_MAX_SAMPLE_MB`, `COSMOS_LIVE_MAX_RUN_MB`, `COSMOS_LIVE_STALL_MINUTES`,
   `COSMOS_LIVE_KEEP_DAYS`, `COSMOS_LIVE_PARSE_SECONDS` and `COSMOS_LIVE_RATE_PER_MINUTE`. The reverse proxy must
   accept 4 MB request bodies on `/api/live-runs/*/events`. It follows the redesign's migrations
   (`0024` to `0032`).
 - The provisional parse of live runs (21-B) needs no migration and no new variable: the worker reads
-  `COSMOS_LIVE_PARSE_SECONDS` (default 3), which `0033_live_runs`' deploy already added. No reindex.
+  `COSMOS_LIVE_PARSE_SECONDS` (default 3), which `0034_live_runs`' deploy already added. No reindex.
 - The live-run plugin and `cosmos live` (21-C) need no migration, reindex or server variable; the 4 MB proxy
   limit above covers the plugin's batches. Its variables (`COSMOS_STREAM`, `COSMOS_LIVE_RUN`, `COSMOS_RUN_KEY`,
   `COSMOS_LIVE_ROOT`) are set on the machine that runs the evals, never on the server.
-- `0034_passkeys` adds the `user_passkeys` and `passkey_challenges` tables (passkeys). No reindex and no new
+- `0035_passkeys` adds the `user_passkeys` and `passkey_challenges` tables (passkeys). No reindex and no new
   variable. Browsers make passkeys only on a secure origin: serve the site over HTTPS on the host of
   `COSMOS_PUBLIC_URL`, the address people open, since that host is the passkeys' RP id and its origin is
   checked at enrolment.
@@ -656,6 +682,10 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - The image now installs `cosmos-evals[server,s3]`; a custom image that runs `uv sync` needs `--extra server`.
 - Releases: PyPI trusted publishing must be configured once for `cosmos-evals` (publisher `Danhelo/cosmos`,
   workflow `release.yml`, environment `pypi`) before the first `v2.0.0` tag.
+- `0033_mention_behalf` adds `mentions.behalf` (whom a mention was made for). No backfill: older mentions
+  count as made for their comment's author. Who can wake an agent lives in `agents.settings`
+  (`who_can_mention`, `mention_logins`); agents keep waking for anyone in the project until their owner
+  changes it. No reindex, no new variable.
 
 ## [0.1.0] - v1, never tagged
 

@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from cosmos.agents.service import find_agent
+from cosmos.agents.service import find_agent, mention_refusal
 from cosmos.api.shapes import MAX_LIMIT
 from cosmos.auth import CallerDep, SettingsDep, SiteAdmin, user_token, utcnow
 from cosmos.config import Settings
@@ -512,6 +512,12 @@ def patch_project(
             if agent is None or agent.disabled_at is not None:
                 raise HTTPException(
                     422, f"settings.agents.on_run_ready: @{handle} is not an enabled agent of this project"
+                )
+            if mention_refusal(agent, [None]) is not None:
+                raise HTTPException(
+                    422,
+                    f"settings.agents.on_run_ready: @{handle} answers only the people its owner chose; "
+                    "its owner can open it to the project",
                 )
         project.settings = prefs.model_dump()
         derives = ("repo_role", "repo_admins_are_admins")

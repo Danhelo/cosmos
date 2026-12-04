@@ -82,6 +82,8 @@ def again(mention_id: int, caller: CallerDep, db: DbSession) -> dict:
         raise HTTPException(403, "only members who may comment here can ask again")
     if (why := inbox.gone(db, mention)) is not None:
         raise HTTPException(404, f"mention not found: {why}")
-    row = mentions.create_mention(db, comment, agent, mention.depth, again_of=mention)
+    # made for whoever asks again and whoever the first mention was for: a question stays its asker's
+    behalf = [caller.user, *mentions.users_of(db, mentions.behalf_of(mention))]
+    row = mentions.create_mention(db, comment, agent, mention.depth, behalf=behalf, again_of=mention)
     db.commit()
     return _state(db, caller, row)

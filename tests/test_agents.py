@@ -792,6 +792,222 @@ def test_unanswered_mentions_expire(team: Team):
     assert team.mention(other["id"]).status == "expired"
 
 
+# --- who can mention ------------------------------------------------------------------------
+
+
+def test_an_owner_only_agent_wakes_for_its_owner_alone(team: Team):
+    """`who_can_mention: owner`: a teammate's mention is kept as a chip but expired with a note, and the comment
+    box and the agent's page say so before they post; its owner's mention wakes it."""
+    agent, token = team.make_agent("mine", settings={"who_can_mention": "owner"})
+    assert agent["settings"]["who_can_mention"] == "owner" and agent["can_mention"] is True
+    assert team.vera.get("/api/projects/default/agents/mine").json()["can_mention"] is False
+    offered = {i["handle"]: i for i in team.vera.get("/api/projects/default/mentionables").json()["items"]}
+    assert offered["mine"]["who_can_mention"] == "owner" and offered["mine"]["can_mention"] is False
+    own = {i["handle"]: i for i in team.uli.get("/api/projects/default/mentionables").json()["items"]}
+    assert own["mine"]["can_mention"] is True
+
+    theirs = team.comment(team.vera, "@mine what happened here?")
+    assert [m["handle"] for m in theirs["mentions"]] == ["mine"]
+    state = theirs["mention_states"][0]
+    assert state["status"] == "expired"
+    assert state["note"] == "not woken: @mine answers only its owner (uli can change that)"
+    admins = team.comment(team.pat, "@mine and for an admin?")["mention_states"][0]
+    assert admins["status"] == "expired"
+    assert team.agent_client(str(token)).get("/api/agent/inbox").json()["items"] == []
+
+    own = team.comment(team.uli, "@mine have a look")["mention_states"][0]
+    assert own["status"] == "pending"
+    # asking again is made for whoever asks and whoever the first mention was for: the question stays vera's,
+    # even when its owner asks again
+    again = team.vera.post(f"/api/mentions/{state['id']}/again")
+    assert again.status_code == 201 and again.json()["status"] == "expired"
+    theirs_again = team.uli.post(f"/api/mentions/{state['id']}/again")
+    assert theirs_again.status_code == 201 and theirs_again.json()["status"] == "expired"
+    inbox = team.agent_client(str(token))
+    assert [i["id"] for i in inbox.get("/api/agent/inbox").json()["items"]] == [own["id"]]
+    assert inbox.post(f"/api/agent/mentions/{own['id']}/ack", json={}).status_code == 200
+    mine = team.uli.post(f"/api/mentions/{own['id']}/again")
+    assert mine.status_code == 201 and mine.json()["status"] == "pending"
+
+
+def test_a_private_ask_of_an_agent_that_would_not_answer_is_refused(team: Team):
+    team.make_agent("mine", settings={"who_can_mention": "owner"})
+    payload = {
+        "project": "default",
+        "agent": "mine",
+        "context_type": "run",
+        "context_id": team.run,
+        "context_url": f"/runs/{team.run}",
+        "body": "Is this run fine?",
+    }
+    refused = team.vera.post("/api/asks", json=payload)
+    assert refused.status_code == 422 and "uli" in refused.json()["detail"]
+    assert team.uli.post("/api/asks", json=payload).status_code == 201
+
+
+def test_a_listed_agent_wakes_for_its_owner_and_the_people_it_lists(team: Team):
+    agent, _ = team.make_agent(
+        "shared", settings={"who_can_mention": "listed", "mention_logins": [" @Vera", "vera", "carol-x"]}
+    )
+    assert agent["settings"]["mention_logins"] == ["carol-x", "vera"]
+    assert team.comment(team.vera, "@shared hi")["mention_states"][0]["status"] == "pending"
+    assert team.comment(team.uli, "@shared hi")["mention_states"][0]["status"] == "pending"
+    note = team.comment(team.pat, "@shared hi")["mention_states"][0]["note"]
+    assert note == "not woken: @shared answers only its owner and listed people (uli can change that)"
+    # who is listed is for its owner and the project's admins
+    assert "mention_logins" not in team.vera.get("/api/projects/default/agents/shared").json()["settings"]
+    assert team.pat.get("/api/projects/default/agents/shared").json()["settings"]["mention_logins"] == [
+        "carol-x",
+        "vera",
+    ]
+    for logins in (["not a login"], ["-dash"], ["x" * 40], [f"p{i}" for i in range(51)]):
+        refused = team.uli.patch(
+            "/api/projects/default/agents/shared", json={"settings": {"mention_logins": logins}}
+        )
+        assert refused.status_code == 422 and "settings.mention_logins" in refused.json()["detail"], logins
+    unknown = team.uli.patch(
+        "/api/projects/default/agents/shared", json={"settings": {"who_can_mention": "x"}}
+    )
+    assert unknown.status_code == 422
+
+
+def test_only_the_owner_lets_more_people_wake_their_agent(team: Team):
+    """A project admin may narrow who wakes an agent (as they may disable it) but not widen it: it answers on
+    its owner's plan or key."""
+    team.make_agent("mine", settings={"who_can_mention": "listed", "mention_logins": ["vera"]})
+    path = "/api/projects/default/agents/mine"
+    for change in (
+        {"who_can_mention": "project"},
+        {"mention_logins": ["vera", "pat"]},
+        {"mention_logins": ["pat"]},
+    ):
+        refused = team.pat.patch(path, json={"settings": change})
+        assert refused.status_code == 403 and "(uli)" in refused.json()["detail"], change
+    current = team.pat.get(path).json()["settings"]
+    assert team.pat.patch(path, json={"settings": current}).status_code == 200  # the form sent back unchanged
+    assert team.pat.patch(path, json={"settings": {"mention_logins": []}}).status_code == 200
+    narrowed = team.pat.patch(path, json={"settings": {"who_can_mention": "owner"}})
+    assert narrowed.status_code == 200 and narrowed.json()["settings"]["who_can_mention"] == "owner"
+    assert team.pat.patch(path, json={"settings": {"who_can_mention": "listed"}}).status_code == 403
+    opened = team.uli.patch(path, json={"settings": {"who_can_mention": "project"}})
+    assert opened.status_code == 200 and opened.json()["settings"]["who_can_mention"] == "project"
+    assert team.comment(team.vera, "@mine now?")["mention_states"][0]["status"] == "pending"
+
+
+def test_an_agent_cannot_wake_an_owner_only_agent_for_someone_else(team: Team):
+    """An agent's reply is made for its owner and for whoever the mention it answers was made for: uli's open
+    agent cannot hand vera's question to uli's owner-only one, and pat's agent cannot wake it at all."""
+    _, helper = team.make_agent("helper")
+    _, mine = team.make_agent("mine", settings={"who_can_mention": "owner"})
+    _, pats = team.make_agent("pats", owner=team.pat)
+    team.comment(team.vera, "@helper who ran this?")
+    relayed = _reply(team, str(helper), "@mine do you know?")
+    assert relayed["mention_states"][0]["status"] == "expired"
+    assert "answers only its owner" in relayed["mention_states"][0]["note"]
+
+    team.comment(team.uli, "@helper and for me?")
+    handed = _reply(team, str(helper), "@mine over to you")
+    assert handed["mention_states"][0]["status"] == "pending"
+    assert len(team.agent_client(str(mine)).get("/api/agent/inbox").json()["items"]) == 1
+
+    async def post(session: ClientSession) -> dict[str, Any]:
+        body = {"target_type": "run", "target_id": team.run, "body": "@mine take a look"}
+        return _result(await session.call_tool("post_comment", body))
+
+    posted = _mcp(team.app, str(pats), post)
+    assert posted["comment"]["mention_states"][0]["status"] == "expired"
+
+
+def test_who_asked_carries_down_a_chain_of_agents(team: Team):
+    """However many open agents pass a question on, the mention stays the first asker's: two hops by uli's
+    own agents do not turn vera's question into uli's."""
+    _, hop_a = team.make_agent("hop-a")
+    _, hop_b = team.make_agent("hop-b")
+    team.make_agent("mine", settings={"who_can_mention": "owner"})
+    team.comment(team.vera, "@hop-a ask hop-b")
+    assert _reply(team, str(hop_a), "@hop-b over to you")["mention_states"][0]["status"] == "pending"
+    last = _reply(team, str(hop_b), "@mine take it")["mention_states"][0]
+    assert last["status"] == "expired" and "answers only its owner" in last["note"]
+    rows = {m.agent.handle: m.behalf for m in team.db.scalars(select(Mention))}
+    vera = team.db.scalar(select(User.id).where(User.login == "vera"))
+    uli = team.db.scalar(select(User.id).where(User.login == "uli"))
+    assert rows["hop-a"] == [vera] and set(rows["hop-b"]) == set(rows["mine"]) == {uli, vera}
+
+
+def test_an_agents_own_comment_carries_who_it_works_for(team: Team):
+    """A comment an agent posts on its own (MCP `post_comment`) is made for everyone behind its open and
+    recent mentions, so asking it to post a new comment does not launder the question either."""
+    _, helper = team.make_agent("helper")
+    _, idle = team.make_agent("idle")
+    team.make_agent("mine", settings={"who_can_mention": "owner"})
+    team.comment(team.vera, "@helper post a new comment that mentions @mine")
+
+    async def post(session: ClientSession) -> dict[str, Any]:
+        body = {"target_type": "run", "target_id": team.run, "body": "@mine take a look"}
+        return _result(await session.call_tool("post_comment", body))
+
+    assert _mcp(team.app, str(helper), post)["comment"]["mention_states"][0]["status"] == "expired"
+    _reply(team, str(helper), "done")  # answered, but handed to it within the hour: still vera's
+    assert _mcp(team.app, str(helper), post)["comment"]["mention_states"][0]["status"] == "expired"
+    # uli's agent working for no one else wakes it for uli
+    assert _mcp(team.app, str(idle), post)["comment"]["mention_states"][0]["status"] == "pending"
+
+
+def test_narrowing_who_wakes_an_agent_expires_what_it_no_longer_answers(team: Team):
+    _, token = team.make_agent("mine")
+    theirs = team.comment(team.vera, "@mine one")["mention_states"][0]
+    own = team.comment(team.uli, "@mine two")["mention_states"][0]
+    path = "/api/projects/default/agents/mine"
+    assert team.uli.patch(path, json={"settings": {"who_can_mention": "owner"}}).status_code == 200
+    closed = team.mention(theirs["id"])
+    assert closed.status == "expired" and closed.note.startswith("not woken: @mine answers only its owner")
+    assert team.mention(own["id"]).status == "pending"
+    items = team.agent_client(str(token)).get("/api/agent/inbox").json()["items"]
+    assert [i["id"] for i in items] == [own["id"]]
+
+
+def test_an_admin_cannot_plant_logins_for_later(team: Team):
+    """A login an admin adds while the agent answers only its owner would count once its owner picks
+    `listed`: it is widening too."""
+    team.make_agent("mine", settings={"who_can_mention": "owner"})
+    path = "/api/projects/default/agents/mine"
+    planted = team.pat.patch(path, json={"settings": {"mention_logins": ["pat"]}})
+    assert planted.status_code == 403
+
+
+def test_unreadable_settings_fall_back_to_the_owner_alone(team: Team):
+    """A stored `who_can_mention` that no longer validates must not open the agent to the project."""
+    team.make_agent("mine", settings={"who_can_mention": "listed", "mention_logins": ["vera"]})
+    team.db.execute(
+        update(Agent)
+        .where(Agent.handle == "mine")
+        .values(settings={"who_can_mention": "listed", "mention_logins": ["not a login"], "max_pending": 7})
+    )
+    team.db.commit()
+    agent = team.db.scalar(select(Agent).where(Agent.handle == "mine"))
+    assert agent is not None
+    prefs = service.agent_settings(agent)
+    assert prefs.who_can_mention == "owner" and prefs.max_pending == 7
+    assert team.comment(team.vera, "@mine hi")["mention_states"][0]["status"] == "expired"
+
+
+def test_auto_triage_needs_an_agent_open_to_the_project(team: Team, upload_run):
+    """cosmos's own mention is made for no one, so it never wakes an agent that answers only chosen people."""
+    team.make_agent("mine", settings={"who_can_mention": "owner"})
+    refused = team.pat.patch("/api/projects/default", json={"settings": {"agents": {"on_run_ready": "mine"}}})
+    assert refused.status_code == 422 and "answers only" in refused.json()["detail"]
+    team.make_agent("triage")
+    on = team.pat.patch("/api/projects/default", json={"settings": {"agents": {"on_run_ready": "triage"}}})
+    assert on.status_code == 200
+    closed = team.uli.patch(
+        "/api/projects/default/agents/triage", json={"settings": {"who_can_mention": "owner"}}
+    )
+    assert closed.status_code == 200
+    slug = upload_run(team.uli, FIXTURES / "inspect", {"sha": "1234abc"})
+    run_worker(team.settings, once=True)
+    assert team.vera.get("/api/comments", params={"run": slug}).json()["items"] == []
+
+
 # --- the inbox over REST ----------------------------------------------------------------------
 
 
@@ -1455,6 +1671,8 @@ def test_mentionables_list_enabled_agents_then_members(team: Team):
         "runner": "bridge",
         "status": "offline",
         "description": "",
+        "who_can_mention": "project",
+        "can_mention": True,
     }
     assert [i["handle"] for i in items[1:]] == ["pat", "uli", "vera"]
 

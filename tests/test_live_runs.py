@@ -1112,8 +1112,8 @@ def test_an_abandoned_adoption_is_removed_as_any_abandoned_upload(
 
 
 def test_live_runs_migration_round_trip(engine: Engine, pg_url: str):
-    """0033 adds `running`, the live columns and tables; its downgrade fails running runs and takes them away."""
-    name = "cosmos_migration_0033"
+    """0034 adds `running`, the live columns and tables; its downgrade fails running runs and takes them away."""
+    name = "cosmos_migration_0034"
     admin = engine.execution_options(isolation_level="AUTOCOMMIT")
     try:
         with admin.connect() as conn:
@@ -1144,7 +1144,7 @@ def test_live_runs_migration_round_trip(engine: Engine, pg_url: str):
                 ),
                 {"p": project},
             )
-        migrations.downgrade(url, "0032")
+        migrations.downgrade(url, "0033")
         assert state() == (set(), ["uploading", "queued", "parsing", "ready", "failed"])
         with scratch.connect() as conn:
             status, error = conn.execute(text("SELECT status, error FROM runs WHERE slug = 'liverun1'")).one()

@@ -429,3 +429,32 @@ def test_veiled_study_reports(
     assert (
         uploader_client.get(f"/api/runs/{run.slug}/frame", params={"path": "report.html"}).status_code == 409
     )
+
+
+def test_reader_style(uploader_client: TestClient, viewer_client: TestClient, client: TestClient):
+    """A report with no styles of its own is `reader`, and `?theme=` serves it in the reader style under the
+    same CSP and headers; without a theme, and for a styled report, the page is served as uploaded."""
+    styled = b"<!doctype html><html><head><style>body{color:red}</style></head><body>styled</body></html>"
+    slug = send(uploader_client, {**FILES, "styled.html": styled})
+    made = mint(viewer_client, slug)
+    assert made["reader"] is True
+    plain = client.get(made["url"])
+    assert plain.content == REPORT
+    for theme, surface in (("dark", b"#0f1528"), ("light", b"#ffffff")):
+        page = client.get(made["url"], params={"theme": theme})
+        assert page.status_code == 200
+        assert page.content.startswith(b'<!doctype html><meta name="viewport"')
+        assert b'<style data-cosmos="reader">:root { color-scheme: ' + theme.encode() in page.content
+        assert b"--surface: " + surface in page.content and page.content.endswith(
+            REPORT[len(b"<!doctype html>") :]
+        )
+        assert page.headers["content-type"] == "text/html; charset=utf-8"
+        for name in ("content-security-policy", "x-frame-options", "x-content-type-options", *FRAME_HEADERS):
+            assert page.headers[name.lower()] == plain.headers[name.lower()], name
+    assert client.get(made["url"], params={"theme": "sepia"}).status_code == 422
+
+    own = mint(viewer_client, slug, "styled.html")
+    assert own["reader"] is False
+    assert client.get(own["url"], params={"theme": "dark"}).content == styled
+    image = client.get(f"{folder(made['url'])}/figures/a.png", params={"theme": "dark"})
+    assert image.content == PNG

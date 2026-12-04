@@ -692,6 +692,7 @@ def compute(db: Session, source: Source, origin: str | None) -> dict[str, Any]:
         "origin": origin,
         "title": heading_text(heading["source"])[:MAX_TITLE] if heading is not None else None,
         "final": meta.get("final") if isinstance(meta.get("final"), bool) else None,
+        "question": meta.get("question") if isinstance(meta.get("question"), str) else None,
         "facts": meta.get("facts") if source.meta is not None else None,
         "blocks": out_blocks,
         "total_blocks": total,
@@ -1074,6 +1075,7 @@ def document(
         "created_at": created_at,
         "updated_at": updated_at,
         "final": data.get("final"),
+        "question": data.get("question"),
         "facts": data.get("facts"),
         "blocks": blocks,
         "total_blocks": data["total_blocks"],
@@ -1412,6 +1414,37 @@ def has_writeup(db: Session, study: Study) -> bool:
         return False
     found = db.get(RunFile, (audit.id, WRITEUP))
     return found is not None and found.kind == "markdown"
+
+
+LEFT_OUT = (
+    "{files} named by the audit's study files {verb} not in this audit run. An older cosmos CLI skipped .md and "
+    "image files without saying so: upgrade it (uv tool upgrade cosmos-evals) and "
+    "upload the audit run's folder again; the newest audit run becomes the study's."
+)
+"""The study's `writeup` warning: the documents the audit meant to send that did not arrive."""
+
+
+def left_out(db: Session, run: Run) -> list[str]:
+    """The files the audit run's `study/writeup.json` and `study/figures.json` name (the write-up, the images it
+    embeds and the comparison figures) that the run does not hold, in that order."""
+    meta = _writeup_meta(run)
+    if meta is None and not _figure_entries(run):
+        return []
+    missing = set((meta or {}).get("missing") or [])
+    named = [WRITEUP] if meta is not None else []
+    named += [p for p in (meta or {}).get("embeds") or [] if p not in missing]
+    named += list(_figure_entries(run))
+    held = set(db.scalars(select(RunFile.path).where(RunFile.run_id == run.id)))
+    return [p for p in dict.fromkeys(named) if p not in held]
+
+
+def left_out_warning(db: Session, run: Run) -> str | None:
+    """`LEFT_OUT` for the run's missing documents (at most three named), or None when nothing is missing."""
+    paths = left_out(db, run)
+    if not paths:
+        return None
+    files = ", ".join(paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "")
+    return LEFT_OUT.format(files=files, verb="is" if len(paths) == 1 else "are")
 
 
 def shelf_count(db: Session, study: Study) -> int:

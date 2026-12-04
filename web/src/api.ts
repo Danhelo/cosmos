@@ -411,7 +411,7 @@ export interface StudyLedger {
   [key: string]: unknown;
 }
 
-export type StudySection = "claims" | "ledger" | "brief" | "decisions" | "proposed" | "launches" | "review";
+export type StudySection = "claims" | "ledger" | "brief" | "decisions" | "proposed" | "launches" | "review" | "writeup";
 
 export interface StudyDetail extends StudySummary {
   brief: string | null;
@@ -1589,7 +1589,13 @@ export interface AgentSettings {
   /** Its owner and the project's admins only. */
   instructions?: string;
   webhook_url?: string | null;
+  /** Whose mentions wake it: anyone in the project, its owner only, or its owner and `mention_logins`. */
+  who_can_mention: WhoCanMention;
+  /** With `listed`, the GitHub logins besides its owner's (lower-cased, sorted). Its owner and the project's admins only. */
+  mention_logins?: string[];
 }
+
+export type WhoCanMention = "project" | "owner" | "listed";
 
 export interface AgentUsage {
   replies: number;
@@ -1633,6 +1639,8 @@ export interface ProjectAgent {
   open_mentions: number;
   is_owner: boolean;
   can_edit: boolean;
+  /** The caller's mention would wake it (its `who_can_mention`). */
+  can_mention: boolean;
   /** One agent: 14 days of use. */
   usage?: (AgentUsage & { day: string })[];
   /** One agent: what became of its highlight proposals, totals only (no per-member numbers). */
@@ -1687,6 +1695,9 @@ export type Mentionable =
       runner: AgentRunner;
       status: ProjectAgent["status"];
       description: string;
+      who_can_mention: WhoCanMention;
+      /** The caller's mention would wake it. */
+      can_mention: boolean;
     }
   | { kind: "user"; handle: string; name: string | null; avatar_url: string | null };
 
@@ -3212,6 +3223,9 @@ export interface ReportDoc {
   created_at: string;
   updated_at: string | null;
   final: boolean | null;
+  /** The audit's question as markdown (writeup.json's `question`), shown above the facts; null for a document
+   * without one, and for an audit written before it had one (its facts then carry it as `Question`). */
+  question: string | null;
   facts: { name: string; value: string }[] | null;
   blocks: Block[];
   total_blocks: number;
@@ -3246,11 +3260,13 @@ export type ReportView =
     }
   | { kind: "html"; study: StudyLink | null; veiled?: false; path: string; file_url: string; size: number; author: ReportAuthor; created_at: string; scripts: boolean };
 
-/** `GET /api/runs/{slug}/frame`: where the frame loads from, and whether it runs scripts. */
+/** `GET /api/runs/{slug}/frame`: where the frame loads from, whether it runs scripts, and whether the page brings
+ * no styles of its own, so the frame shows it in cosmos's reader style (`?theme=` on the URL). */
 export interface FrameUrl {
   url: string;
   expires_at: string;
   scripts: boolean;
+  reader: boolean;
 }
 
 /** A page by a person or an agent (spec 16 §4.8). While `seen` is false its `doc` is null and `can_edit` false. */

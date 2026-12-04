@@ -28,7 +28,7 @@ import { growRange, HIGHLIGHT_EVENT, neighbour, step, type HighlightRequest } fr
 import { branchHref, messageHref, rangeHref } from "../../lib/links";
 import { useStream } from "../../lib/liveStream";
 import { byTarget, targetKey } from "../../lib/tags";
-import { extendRange, inRange, isSpan, parseRangeHash, rangeHash, rangeLabel, seqsInRange, type MessageRange } from "../../lib/ranges";
+import { callAnchor, callSeq, extendRange, inRange, isSpan, parseCallHash, parseRangeHash, rangeHash, rangeLabel, seqsInRange, type MessageRange } from "../../lib/ranges";
 import { collapseQuiet, foldScaffolding, interleave, messageForRevision, parseMessageHash, repeatedPrompts, type TranscriptItem } from "../../lib/revisions";
 import { registerReveal, scrollRestoring } from "../../lib/scrollMemory";
 import { closePanel, panelView, subscribePanel, usePanel, type AskContext, type PanelRegistration, type ThreadTarget } from "../../lib/sidePanel";
@@ -817,6 +817,16 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
     landed.current = true;
     if (highlightSeq === sharedRange.from && !bySeq.has(sharedRange.from)) void jumpTo(sharedRange.from);
   }, [sharedRange, loaded, highlightSeq, bySeq, jumpTo]);
+  // `#call-<id>` (a tool call's Copy link): go to the message that makes the call, then bring the call itself
+  // into view. jumpTo turns the hash into `#msg-<seq>`, so the scroll is not cancelled when the hash changes.
+  const callId = useMemo(() => parseCallHash(location.hash), [location.hash]);
+  useEffect(() => {
+    if (callId === null || !loaded) return;
+    const seq = callSeq(loaded.messages.items, callId);
+    if (seq === null) return;
+    void jumpTo(seq);
+    window.setTimeout(() => document.getElementById(callAnchor(callId))?.scrollIntoView({ block: "center" }), 120);
+  }, [callId, loaded, jumpTo]);
   const inShared = useCallback((seq: number) => sharedRange !== null && seq >= sharedRange.from && seq <= sharedRange.to, [sharedRange]);
 
   // Keyboard: j / k messages, n / p auditor events, [ / ] branches, c comment, h highlight (?: all keys).

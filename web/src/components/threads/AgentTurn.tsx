@@ -61,6 +61,8 @@ export interface TurnProps {
   onCitation?: (c: Citation) => boolean;
   /** "Save as a highlight" for this answer, when the thread or the answer names messages. */
   onHighlight?: (answer: Comment) => void;
+  /** "Reply" on a finished answer, in a thread: the reply box, addressed to this agent. */
+  onReply?: (handle: string) => void;
 }
 
 /**
@@ -71,7 +73,7 @@ export interface TurnProps {
  * stream: steps and the status apply as they arrive. On a share link (`readOnly`) it asks the
  * server nothing: the steps and the stream are members' endpoints, so the trace is its counted label.
  */
-export function AgentTurn({ state: given, answer, project, readOnly = false, link, onChanged, onDeleted, onCitation, onHighlight }: TurnProps) {
+export function AgentTurn({ state: given, answer, project, readOnly = false, link, onChanged, onDeleted, onCitation, onHighlight, onReply }: TurnProps) {
   const me = useMe();
   const agents = useProjectAgents(readOnly ? undefined : project);
   const [live, setLive] = useState<Partial<MentionState>>({});
@@ -259,6 +261,11 @@ export function AgentTurn({ state: given, answer, project, readOnly = false, lin
             ) : null
           ) : (
             <>
+              {answer && onReply && !state.deleted ? (
+                <button type="button" className="thread-button" onClick={() => onReply(state.handle)}>
+                  Reply
+                </button>
+              ) : null}
               {canHighlight ? (
                 <button type="button" className="thread-button" onClick={() => onHighlight!(answer!)}>
                   Save as a highlight

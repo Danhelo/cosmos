@@ -1,9 +1,10 @@
 // Reports (docs/specs/16): where a run file opens, the shelf's labels and thumbnails, the reason a figure is not
 // drawn from the logs, the write-up's checks line and a report's byline. Pure: the server sends the same labels,
 // and the mock builds its answers with these.
-import type { FigureTwin, PageDoc, ReportAuthor, ReportDoc, ReportItem, Role, RunFile } from "../api";
+import type { FigureTwin, FrameUrl, PageDoc, ReportAuthor, ReportDoc, ReportItem, Role, RunFile } from "../api";
 import { plural } from "./format";
 import { hasRole } from "./projects";
+import type { ResolvedTheme } from "./theme";
 
 const REPORT_KINDS: ReadonlySet<RunFile["kind"]> = new Set(["report", "image", "markdown"]);
 
@@ -199,4 +200,10 @@ export function editorState(role: Role | null, page?: Pick<PageDoc, "can_edit" |
   if (!page) return hasRole(role, "uploader") ? "editor" : "away";
   if (!page.seen || !page.can_edit) return "away";
   return !page.doc || page.doc.total_blocks > page.doc.blocks.length ? "away" : "editor";
+}
+
+/** The frame's address: a page in the reader style (it brings no styles of its own) is asked for in the theme the
+ * app shows, which the server dresses it in; any other page as it was uploaded. */
+export function frameSrc(url: FrameUrl, theme: ResolvedTheme): string {
+  return url.reader ? `${url.url}${url.url.includes("?") ? "&" : "?"}theme=${theme}` : url.url;
 }

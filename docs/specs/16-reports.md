@@ -212,8 +212,10 @@ the study write-up, another uploaded `.md`, or a page. The article carries `clas
   `{n} runs still parsing`, and no margin notes show.
 
 **Audit facts.** With `writeup.json`, the harness's part of `writeup.md` (its `# {name}: L2's write-up`
-heading, the `> **Draft:**` quote, the facts table, the sentence about the table and the `---`: every block
-before `body_line`) is **not rendered**. In its place, under the byline: the label `Audit facts` with the
+heading, the `> **Draft:**` quote, the `## Question` section, the facts table, the sentence about the table and
+the `---`: every block before `body_line`) is **not rendered**. In its place, under the byline: when
+`writeup.json` has a `question`, the label `Question` and the question as spec 15's Markdown (its paragraphs and
+lists kept; older audits have none and carry it as the `Question` fact); then the label `Audit facts` with the
 byline `from the audit harness` (`--text-13`, `--fg-muted`), then a compact two-column `.table` of
 `writeup.json`'s `facts` (sans `--text-13`, never serif: the harness is not a person). Facts are not checked;
 `Images that will not show` stays as given. Those blocks stay in the API's `blocks` (`part: "harness"`) only so
@@ -433,9 +435,12 @@ auditor's image` selected first.
 - Actions: `Open in a new tab` (§4.2) and `Download` (the `download` attribute). For project admins the palette
   adds `Change in settings` (to the project settings, §2.9).
 - The frame: `<iframe class="report-frame" sandbox="allow-scripts" src="{frame url}" title="{path}, uploaded
-  page" referrerpolicy="no-referrer">`; with scripts off, `sandbox=""`. Width: the main column. Height:
+  page" referrerpolicy="no-referrer">`; with scripts off, `sandbox=""`. For a page in the reader style (§4.2,
+  `reader`), `src` adds `?theme=` with the theme the app shows (the one picked, or the system's under Auto), the
+  box adds `report-frame-reader`, and a change of theme loads the frame again in the new one. Width: the main column. Height:
   `calc(100dvh - var(--report-frame-top))`, at least 480px (`--report-frame-top` is set in `reports.css`); the
-  page scrolls inside the frame. Background `--report-paper`, `--r-14`, 1px `--border`. The app never listens
+  page scrolls inside the frame. Background `--report-paper` (`--surface` in the reader style), `--r-14`, 1px
+  `--border`. The app never listens
   for messages from the frame.
 - With scripts off, the page shows as its HTML and CSS alone; its `<noscript>` content shows.
 - Loading: the frame's box is there at once (no jump), with `Loading the page` centred in `--fg-muted` until the
@@ -446,7 +451,8 @@ auditor's image` selected first.
   `Open in a new tab` first; the frame full width.
 - Keyboard: crumbs, `Open in a new tab`, `Download`, then the frame (Tab enters it and leaves after the page's
   last focusable element, as browsers do), then the rail.
-- Themes: the header follows the theme; the page inside keeps its own colours on `--report-paper`.
+- Themes: the header follows the theme. A page with styles of its own keeps its colours on `--report-paper`; a
+  bare page follows the theme in the reader style (§4.2).
 - Reading mode (§2.10) gives the frame the whole width; Print (§2.11) is not offered, and paper shows
   `Uploaded page not printed` in its place.
 
@@ -736,9 +742,9 @@ extends the same check to every path `veiled_file` names; this spec's routes bel
 
 | Method + path | Who | Response |
 | --- | --- | --- |
-| GET `/api/runs/{slug}/frame?path={path}` | anyone who can open the run | 200 `{url, expires_at, scripts: bool}`; 404 when the path is not a `report` file of the run; 409 `{detail: "shown after you see the study", reason: "veiled"}` as above |
+| GET `/api/runs/{slug}/frame?path={path}` | anyone who can open the run | 200 `{url, expires_at, scripts: bool, reader: bool}`; 404 when the path is not a `report` file of the run; 409 `{detail: "shown after you see the study", reason: "veiled"}` as above |
 | GET `/api/shared/{token}/runs/{slug}/frame?path={path}` | anyone, for a link with `include_files` that reaches the file (§7) | the same; 404 otherwise |
-| GET `/api/frames/{frame token}/{path}` | anyone holding the frame token | the file: an HTML page under the frame CSP, or an image |
+| GET `/api/frames/{frame token}/{path}?theme=` | anyone holding the frame token | the file: an HTML page under the frame CSP (with `theme`, a bare page in the reader style), or an image |
 
 - **Frame token**: `cosf_{payload}.{mac}`, base64url. Payload: run id, project id, user id or 0, share link id
   or 0, expiry (Unix seconds). MAC: HMAC-SHA256 with a key derived from `COSMOS_SECRET_KEY` (`hmac(secret_key,
@@ -784,6 +790,17 @@ extends the same check to every path `veiled_file` names; this spec's routes bel
   matches the CSP.
 - **"Open in a new tab"** opens the same frame URL in a new tab (`rel="noopener noreferrer"`), so the page has
   its images there too, under the same CSP.
+- **The reader style**: a report that brings no styles of its own (no `<style>`, no stylesheet `<link>`, no
+  `style` attribute on an element; comments and inline `<svg>` do not count), at most 4 MB, is bare HTML such
+  as L2's `report.html`, which a browser would show in its defaults. The frame URL answer says so (`reader:
+  true`). Asked with `?theme=dark` or `?theme=light` (anything else is 422), `/api/frames/` serves such a page
+  with a viewport `<meta>` and `<style data-cosmos="reader">` put first in its `<head>` (else after `<html>`,
+  else after the doctype, else first): the app's colours for that theme (`--surface`, `--surface-2`,
+  `--border`, `--border-strong`, `--fg`, `--fg-2`, `--fg-muted`, `--accent-fg`, `--selection` from
+  `tokens.css`), a 78ch measure, serif `h1`, rules under table rows and tables that scroll sideways, boxed code,
+  images that fit (`cosmos.reports.reader`). Nothing is fetched (system faces), the CSP and headers are the
+  same, and the page's own text is untouched. Without `theme`, and for any page with a style of its own, the
+  page is served as uploaded; the files endpoint and `Download` always serve it as uploaded.
 
 ### 4.3 Report reads
 

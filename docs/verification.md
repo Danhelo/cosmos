@@ -138,6 +138,23 @@ Not run again for this change: the other browser modules (no stylesheet and no s
 `browser_check.cjs` against a stack. `deletedAgent` is skipped on a stack, where it would take away the agent
 the other modules use.
 
+### Who can wake an agent
+
+Spec 05 (`settings.who_can_mention`, `mentions.behalf`, `0033`), checked on 2026-11-18 against a throwaway
+Postgres 17 and a local `cosmos serve` and `cosmos worker` with `COSMOS_DEV_LOGIN=true`.
+
+| Step | Result |
+| --- | --- |
+| `ruff check src tests scripts`, `ruff format --check` | clean |
+| `uv run pytest -q` | 2,210 passed, 2 skipped; then `test_agents`, `test_asks`, `test_agent_steps`, `test_hosted` and `test_jobs` again on the final code: 163 passed |
+| `npm run lint`, `npm run test`, `npm run build`, `npm run build:mock` in `web/` | clean; 1,132 vitest tests in 87 files |
+| `scripts/smoke_stack.py` against that stack, migrated to `0033` | 2,913 checks passed, 0 failed |
+| The mock build in Chromium at 1280 | the agent's settings show "Who can wake it" (wider choices disabled for someone other than its owner), the logins field for `listed`, and "answers only <owner>" on the Agents cards and the agent's page; no console error |
+
+An independent review tried to reach an owner-only agent through other agents: two hops of open agents, an
+agent's own `post_comment` while it worked for a teammate and within the hour after, and ask-again. Each now
+ends `expired` with the note; the tests that cover them are in `tests/test_agents.py` ("who can mention").
+
 ## v2: Secret rescan
 
 `cosmos rescan`, checked on 2026-10-30 as an upgrade: a throwaway Postgres 16 cluster, the build from just

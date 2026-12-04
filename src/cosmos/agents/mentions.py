@@ -21,6 +21,12 @@ Mentions of agents become rows in `mentions` (their inbox); mentions of people b
   expired with a note, and an agent's comment there is refused (429);
 - at most `settings.max_pending` open mentions per agent; more are expired with a note.
 
+Who may wake an agent is its owner's choice (`settings.who_can_mention`: anyone in the project, its owner
+only, or its owner and the people it lists). A mention is made on behalf of the person who wrote it; an
+agent's on behalf of its owner and everyone its work was asked for (`on_behalf`), kept on each mention
+(`behalf`) so it carries down a chain; cosmos's auto-triage on behalf of no one. Each must be allowed, or the
+mention is expired with a note, so nobody reaches someone's owner-only agent through other agents.
+
 Ranges (`start`, `end`) count Unicode code points of the stored body.
 """
 
@@ -39,7 +45,14 @@ from sqlalchemy.orm import Session, joinedload
 from cosmos import jobs
 from cosmos.agents import steps
 from cosmos.agents.notify import Notification, notify
-from cosmos.agents.service import OPEN_STATUSES, SYSTEM_VIA, agent_settings, find_agent, utcnow
+from cosmos.agents.service import (
+    OPEN_STATUSES,
+    SYSTEM_VIA,
+    agent_settings,
+    find_agent,
+    mention_refusal,
+    utcnow,
+)
 from cosmos.config import Settings
 from cosmos.models import Agent, AgentProgress, AgentStep, Ask, Comment, Mention, Page, Run, Sample, User
 from cosmos.notifications import is_ci_user
@@ -324,12 +337,93 @@ def release_held(db: Session, run: Run) -> int:
     return len(pending)
 
 
+def behalf_of(mention: Mention) -> list[int | None]:
+    """The user ids a mention was made for (None: cosmos); a mention from before they were kept counts as its
+    comment's author's (an agent's comment: its owner's)."""
+    if mention.behalf is not None:
+        return list(mention.behalf)
+    comment = mention.comment
+    if comment.author_agent is not None:
+        return [comment.author_agent.owner_id]
+    return [comment.author_id]
+
+
+def recent_mentions(db: Session, agent: Agent) -> list[Mention]:
+    """The agent's mentions open anywhere or handed to it in the last CHAIN_HOURS: those a comment it posts on
+    its own may be carrying on (as `chain_depth` counts them)."""
+    return list(
+        db.scalars(
+            select(Mention).where(
+                Mention.agent_id == agent.id,
+                or_(
+                    Mention.status.in_(OPEN_STATUSES),
+                    Mention.delivered_at > utcnow() - timedelta(hours=CHAIN_HOURS),
+                ),
+            )
+        )
+    )
+
+
+def on_behalf(
+    db: Session, comment: Comment, author: Agent | None, answering: Mention | None = None
+) -> list[User | None]:
+    """Whom the (flushed) comment's mentions are made for. A person's: that person; cosmos's own: no one
+    (None). An agent's: its owner and whoever the mention it answers (`answering`) was made for; a comment it
+    posts on its own (MCP `post_comment`) carries everyone behind its open and recent mentions
+    (`recent_mentions`) and the author of the comment it replies to, so a question passed from agent to agent
+    stays the asker's."""
+    if author is None:
+        return [comment.author]
+    ids: list[int | None] = [author.owner_id]
+    if answering is not None:
+        ids += behalf_of(answering)
+    else:
+        for mention in recent_mentions(db, author):
+            ids += behalf_of(mention)
+        parent = db.get(Comment, comment.parent_id) if comment.parent_id is not None else None
+        if parent is not None:
+            ids.append(parent.author_agent.owner_id if parent.author_agent is not None else parent.author_id)
+    return users_of(db, ids)
+
+
+def users_of(db: Session, ids: list[int | None]) -> list[User | None]:
+    """The users of `ids`, each once (None for cosmos, and for a user since deleted, who may wake no agent
+    that answers only chosen people)."""
+    return [db.get(User, i) if i is not None else None for i in dict.fromkeys(ids)]
+
+
+def expire_unwelcome(db: Session, agent: Agent) -> int:
+    """Expire the agent's open mentions that its `who_can_mention` no longer lets wake it (just narrowed),
+    each with its note. Flushes; returns how many."""
+    rows = list(
+        db.scalars(
+            select(Mention)
+            .where(Mention.agent_id == agent.id, Mention.status.in_(OPEN_STATUSES))
+            .with_for_update(of=Mention)
+        )
+    )
+    closed = 0
+    for mention in rows:
+        if (refusal := mention_refusal(agent, users_of(db, behalf_of(mention)))) is not None:
+            steps.close(db, mention, "expired", refusal)
+            closed += 1
+    return closed
+
+
 def create_mentions(
-    db: Session, comment: Comment, resolved: list[Resolved], *, author: Agent | None, depth: int
+    db: Session,
+    comment: Comment,
+    resolved: list[Resolved],
+    *,
+    author: Agent | None,
+    depth: int,
+    answering: Mention | None = None,
 ) -> list[Mention]:
-    """A mention row for each agent the (flushed) comment wakes, applying the loop guards; queues a hosted
-    agent's reply and a webhook push for each pending one, unless the comment is on a live run agents do not
-    see yet (`held_run`). Flushes."""
+    """A mention row for each agent the (flushed) comment wakes, made on behalf of `on_behalf` (`answering`:
+    the mention an agent's comment answers), applying the loop guards; queues a hosted agent's reply and a
+    webhook push for each pending one, unless the comment is on a live run agents do not see yet
+    (`held_run`). Flushes."""
+    behalf = on_behalf(db, comment, author, answering)
     thread_full = (
         agent_comments_in_thread(db, comment.project_id, comment.target_type, comment.target_id)
         >= THREAD_AGENT_COMMENTS_PER_HOUR
@@ -341,7 +435,7 @@ def create_mentions(
         if agent is None or agent.id in seen or _text_only(item, author):
             continue
         seen.add(agent.id)
-        rows.append(create_mention(db, comment, agent, depth, thread_full=thread_full))
+        rows.append(create_mention(db, comment, agent, depth, behalf=behalf, thread_full=thread_full))
     return rows
 
 
@@ -351,13 +445,14 @@ def create_mention(
     agent: Agent,
     depth: int,
     *,
+    behalf: list[User | None],
     thread_full: bool | None = None,
     again_of: Mention | None = None,
 ) -> Mention:
-    """One mention of `agent` on the comment, after the loop guards (a guard expires it at once, with its
-    note); a pending one queues the hosted reply and the webhook push, unless the comment is on a live run
-    agents do not see yet (`held_run`). `again_of`: the mention it asks again (spec 15 §4.10). Flushes and
-    writes the streams."""
+    """One mention of `agent` on the comment, made on behalf of `behalf` (`on_behalf`), after its owner's
+    choice of who may wake it and the loop guards (either expires it at once, with its note); a pending one
+    queues the hosted reply and the webhook push, unless the comment is on a live run agents do not see yet
+    (`held_run`). `again_of`: the mention it asks again (spec 15 §4.10). Flushes and writes the streams."""
     if thread_full is None:
         thread_full = (
             agent_comments_in_thread(db, comment.project_id, comment.target_type, comment.target_id)
@@ -366,7 +461,10 @@ def create_mention(
     row = Mention(project_id=comment.project_id, comment_id=comment.id, agent_id=agent.id, depth=depth)
     row.status, row.note = "pending", None
     row.again_of_id = again_of.id if again_of is not None else None
-    if depth > MAX_DEPTH:
+    row.behalf = list(dict.fromkeys(user.id if user is not None else None for user in behalf))
+    if (refusal := mention_refusal(agent, behalf)) is not None:
+        row.status, row.note = "expired", refusal
+    elif depth > MAX_DEPTH:
         row.status, row.note = (
             "expired",
             f"not woken: a chain of agent-to-agent mentions stops at depth {MAX_DEPTH}",
@@ -549,6 +647,9 @@ def on_run_ready(db: Session, settings: Settings, run: Run) -> Comment | None:
     agent = find_agent(db, run.project_id, handle)
     if agent is None or agent.disabled_at is not None:
         log.info("run %s: auto-triage agent @%s is missing or disabled", run.slug, handle)
+        return None
+    if mention_refusal(agent, [None]) is not None:
+        log.info("run %s: auto-triage agent @%s answers only the people its owner chose", run.slug, handle)
         return None
     body = f"New run ready. @{agent.handle} please check it."
     found = resolve(db, settings, run.project_id, body)

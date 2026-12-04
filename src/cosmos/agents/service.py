@@ -64,6 +64,10 @@ work (spec 15 §4.3 `activity`)."""
 LAST_ANSWERS = 20
 """Answers looked through for the newest one the caller may see."""
 TEMPLATES = ("triage", "explain", "diff", "judge")
+WHO_CAN_MENTION = ("project", "owner", "listed")
+LOGIN_PATTERN = r"^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$"
+"""A GitHub login, lower-cased."""
+MAX_MENTION_LOGINS = 50
 AVATAR_HOST = "avatars.githubusercontent.com"
 """The only avatar host the web app's CSP loads images from."""
 SYSTEM_VIA = "cosmos"
@@ -111,6 +115,23 @@ class AgentSettings(BaseModel):
     """Hosted: the owner's own instructions, after the template's."""
     webhook_url: str | None = Field(None, max_length=2000)
     """Gets `POST {event: "mention", mention_id}` for each new mention, signed (`webhooks`)."""
+    who_can_mention: Literal["project", "owner", "listed"] = "project"
+    """Whose mentions wake it: anyone who can comment in the project, its owner only, or its owner and the
+    people of `mention_logins` (`mention_refusal`)."""
+    mention_logins: list[str] = Field(default_factory=list, max_length=MAX_MENTION_LOGINS)
+    """With `listed`: the GitHub logins, besides its owner's, whose mentions wake it."""
+
+    @field_validator("mention_logins")
+    @classmethod
+    def _logins(cls, value: list[str]) -> list[str]:
+        logins: list[str] = []
+        for raw in value:
+            login = raw.strip().lstrip("@").lower()
+            if not re.fullmatch(LOGIN_PATTERN, login):
+                raise ValueError(f"{raw[:40]!r} is not a GitHub login")
+            if login not in logins:
+                logins.append(login)
+        return sorted(logins)
 
     @field_validator("webhook_url")
     @classmethod
@@ -126,18 +147,48 @@ class AgentSettings(BaseModel):
 
 
 def agent_settings(agent: Agent) -> AgentSettings:
-    """The agent's settings with defaults filled in; stored values that no longer validate are dropped."""
+    """The agent's settings with defaults filled in; a stored value that no longer validates is dropped, but
+    who may wake it falls back to its owner alone, never to the whole project."""
     stored = agent.settings if isinstance(agent.settings, dict) else {}
     known = {key: value for key, value in stored.items() if key in AgentSettings.model_fields}
     try:
         return AgentSettings.model_validate(known)
-    except ValidationError:
-        return AgentSettings()
+    except ValidationError as exc:
+        bad = {str(e["loc"][0]) for e in exc.errors() if e["loc"]}
+        kept = {key: value for key, value in known.items() if key not in bad}
+        if bad & {"who_can_mention", "mention_logins"}:
+            kept.update(who_can_mention="owner", mention_logins=[])
+        try:
+            return AgentSettings.model_validate(kept)
+        except ValidationError:
+            return AgentSettings(who_can_mention="owner")
 
 
 def merge_settings(agent: Agent, changes: dict[str, Any]) -> AgentSettings:
     """The agent's settings with `changes` applied; ValidationError when they do not validate."""
     return AgentSettings.model_validate({**agent_settings(agent).model_dump(), **changes})
+
+
+def may_mention(agent: Agent, user: User | None) -> bool:
+    """Whether a mention on `user`'s behalf wakes the agent under its `who_can_mention` (None: cosmos itself,
+    as auto-triage, which only an agent open to the project answers)."""
+    prefs = agent_settings(agent)
+    if prefs.who_can_mention == "project":
+        return True
+    if user is None:
+        return False
+    if user.id == agent.owner_id:
+        return True
+    return prefs.who_can_mention == "listed" and user.login.lower() in prefs.mention_logins
+
+
+def mention_refusal(agent: Agent, users: list[User | None]) -> str | None:
+    """Why a mention made on behalf of `users` (each must be allowed: `may_mention`) does not wake the agent,
+    as its note; None when it does."""
+    if all(may_mention(agent, user) for user in users):
+        return None
+    who = "its owner" if agent_settings(agent).who_can_mention == "owner" else "its owner and listed people"
+    return f"not woken: @{agent.handle} answers only {who} ({agent.owner.login} can change that)"
 
 
 # --- names ----------------------------------------------------------------------------------
@@ -542,6 +593,7 @@ def agent_json(
     if not editor:
         prefs.pop("webhook_url")
         prefs.pop("instructions")
+        prefs.pop("mention_logins")
     open_mentions = db.scalar(
         select(func.count())
         .select_from(Mention)
@@ -570,6 +622,7 @@ def agent_json(
         "open_mentions": open_mentions or 0,
         "is_owner": caller is not None and agent.owner_id == caller.user.id,
         "can_edit": editor,
+        "can_mention": caller is not None and caller.share is None and may_mention(agent, caller.user),
         "activity": activity(db, agent, key),
         "now": now_json(db, settings, agent, caller),
         "last_answer": last_answer_json(db, settings, agent, caller),

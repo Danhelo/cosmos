@@ -191,6 +191,12 @@
     gap: var(--s-8);
     max-width: 68ch;
   }
+  .writeup-question {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-8);
+    max-width: 68ch;
+  }
   .writeup-facts-head {
     margin: 0;
     font-size: var(--text-13);

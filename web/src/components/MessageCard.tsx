@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import type { Message, Rewrite, ToolCall } from "../api";
 import { parseAuthor, type AgentMark, type AuthorInfo, type AuthorTone } from "../lib/authors";
 import { markParts, type QuoteMark } from "../lib/highlights";
+import { callAnchor, callHash } from "../lib/ranges";
 import { isPrompt, longPrompt, promptPreview, type Provenance } from "../lib/revisions";
 import { argLines, callText, foldArgs } from "../lib/toolCalls";
 import { AgentDot } from "./AgentDot";
@@ -61,10 +62,10 @@ function Rewrites({ rewrites }: { rewrites: Rewrite[] }) {
   );
 }
 
-/** One tool call: its line (function, id, the call's link in cosmos), then what it carries. A `channel_post`'s
+/** One tool call: its line (function, id, Copy link to the call, the call's link in cosmos), then what it carries. A `channel_post`'s
  * message is shown as text, its other arguments behind "Show arguments"; another call shows its arguments in full
  * on a message with no text of its own, else their first three lines and "Show all". */
-function ToolCallItem({ call, hasText }: { call: ToolCall; hasText: boolean }) {
+function ToolCallItem({ call, hasText, permalink }: { call: ToolCall; hasText: boolean; permalink?: () => string }) {
   const links = useContext(ToolCallLinks);
   const [open, setOpen] = useState(false);
   const text = callText(call);
@@ -72,10 +73,14 @@ function ToolCallItem({ call, hasText }: { call: ToolCall; hasText: boolean }) {
   const link = call.id ? links.get(String(call.id)) : undefined;
   const fold = foldArgs(lines, hasText);
   return (
-    <li>
+    <li id={call.id ? callAnchor(String(call.id)) : undefined}>
       <span className="tool-call-line">
         <span className="tool-fn">{String(call.function ?? "tool")}</span>
         {call.id ? <span className="tool-call-id"> · {call.id}</span> : null}
+        {/* the message's link with `#call-<id>`: the same page, view and branch, opened at this call */}
+        {call.id && permalink ? (
+          <CopyButton text={() => `${permalink().split("#")[0]}${callHash(String(call.id))}`} label="Copy link" context={`to tool call ${call.id}`} className="tool-call-copy" icon />
+        ) : null}
         {link ? (
           <Link className="tool-call-link" to={link.to}>
             {link.label}
@@ -258,7 +263,7 @@ export const MessageCard = memo(function MessageCard({ message, highlighted, inR
       {message.tool_calls.length ? (
         <ul className="tool-calls">
           {message.tool_calls.map((call, i) => (
-            <ToolCallItem key={call.id ?? i} call={call} hasText={hasText} />
+            <ToolCallItem key={call.id ?? i} call={call} hasText={hasText} permalink={permalink} />
           ))}
         </ul>
       ) : null}
