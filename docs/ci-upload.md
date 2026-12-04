@@ -185,7 +185,8 @@ What cosmos checks, so a workflow cannot upload where it should not:
 The check run (and the PR comment) reads the run's health and its comparison with the project's baseline
 (the latest ready run on its default branch): titled like "18 samples · clean" or "2 regressions vs main", it
 fails when the run failed to parse or a `fail` regression rule fires, is neutral for notices and samples that
-are not clean, and succeeds otherwise. Its summary has the samples per scenario × condition, the health flags
+are not clean, and succeeds otherwise. The check names the health levels by their API values: `clean`,
+`notice` and `dirty` are the app's unflagged, warning and problem. Its summary has the samples per scenario × condition, the health flags
 and the regressions, with links to the run and the comparison.
 
 The run page shows where the run came from ("Via: GitHub Actions · cosmos #1234", linked to the workflow
