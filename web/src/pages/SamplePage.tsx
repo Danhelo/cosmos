@@ -563,7 +563,7 @@ export function SamplePage() {
   const reader = useReader();
   const share = useShare();
   const oneBranch = share?.info.target_type === "branch";
-  const sample = useAsync(() => reader.sample(id), [id, reader]);
+  const sample = useAsync((signal) => reader.sample(id, signal), [id, reader]);
   const { run, order, pending: runPending } = useRunOrder(sample.data?.run_slug);
   const me = useMe();
   const data = sample.data;

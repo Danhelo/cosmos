@@ -131,6 +131,7 @@ function MessageSearch({ project }: { project: string }) {
   const results = useAsync(
     () => (words.trim() ? api.search({ ...query, q: words, tag: typed.tag ?? undefined, mode: undefined, project, limit: LIMIT }) : Promise.resolve<SearchResult>({ items: [] })),
     [pageParams(query).toString(), project],
+    { keepPrevious: true },
   );
   /** Patch the URL (`undefined` removes a key). */
   const apply = (patch: Patch) => {

@@ -129,7 +129,7 @@ export function InterventionsPage() {
   const offset = Number(filters.offset ?? 0);
   const pr = normalizePr(filters.pr);
   const query = { ...filters, pr: pr ?? undefined, project };
-  const audit = useAsync(() => api.interventions({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)]);
+  const audit = useAsync(() => api.interventions({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)], { keepPrevious: true });
   const facets = audit.data?.facets;
   const runs = useProjectRuns(project);
   const prs = useAsync(() => api.prs(project), [project]);

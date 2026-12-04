@@ -791,6 +791,7 @@ function SharingTab({ project, admin, onSaved, onDiscard }: { project: ProjectDe
   const links = useAsync(
     () => (uploader ? api.shareLinks({ project: project.slug, status: all ? "all" : "live" }) : Promise.resolve({ items: [] })),
     [project.slug, uploader, all],
+    { keepPrevious: true },
   );
   const parsed = Number(days);
   const daysOk = forever || (Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_SHARE_DAYS);

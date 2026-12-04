@@ -453,14 +453,18 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   // Replayed ops are always fetched and filtered here, so the strip can say how many are hidden.
   const viewKey = `${sample.id}|${branchKey}|${kind}|${agent ?? ""}`;
   const [firstPage, setFirstPage] = useState<{ key: string; page: Page<Message> } | null>(null);
-  const state = useAsync(async () => {
-    const [messages, events] = await Promise.all([
-      allMessages(sample.id, branchKey, kind, (page) => setFirstPage({ key: viewKey, page }), agent, reader),
-      reader.events(sample.id, branchKey, true),
-    ]);
-    return { messages, events, key: viewKey };
-  }, [viewKey]);
-  const loaded = state.data?.key === viewKey ? state.data : undefined;
+  // a view left (another branch, kind or agent, another page) stops its downloads, and shows none of its data
+  const state = useAsync(
+    async (signal) => {
+      const [messages, events] = await Promise.all([
+        allMessages(sample.id, branchKey, kind, (page) => setFirstPage({ key: viewKey, page }), agent, reader, signal),
+        reader.events(sample.id, branchKey, true, signal),
+      ]);
+      return { messages, events };
+    },
+    [viewKey, reader],
+  );
+  const loaded = state.data;
   // A long transcript draws its first page while the rest loads.
   const messages = loaded?.messages ?? (firstPage?.key === viewKey ? firstPage.page : undefined);
   const events = loaded?.events ?? NO_EVENTS;

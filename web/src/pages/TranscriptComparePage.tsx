@@ -185,6 +185,7 @@ export function TranscriptComparePage() {
   const result = useAsync(
     () => (ready && details.data ? api.compareSamples({ a: refString({ sample: refA.sample, branch: branchA }), b: refString({ sample: refB.sample, branch: branchB }), kind, agent }) : Promise.resolve(null)),
     [ready, details.data, refA?.sample, refB?.sample, branchA, branchB, kind, agent],
+    { keepPrevious: true },
   );
   const data = result.data;
   useEnterProject(data?.samples.a.project);
