@@ -135,6 +135,25 @@ def main() -> int:
         reply = next((c for c in items if c.get("parent_id") == comment_id), None)
         return (comment.get("mention_states") or [{}])[0], reply
 
+    # a new bridge agent answers only its owner (it runs on their machine): the asker's mention is not woken
+    # until the owner lets the project wake it
+    settings = r.json()["agent"]["settings"]
+    check(
+        settings.get("who_can_mention") == "owner" and settings.get("auto_triage") is False,
+        "a new bridge agent answers only its owner",
+        settings,
+    )
+    state, _ = thread(ask(f"@{handle} are you there?"))
+    check(
+        state.get("status") == "expired" and str(state.get("note", "")).startswith("not woken"),
+        "the asker's mention of an owner-only agent is not woken",
+        state,
+    )
+    r = owner.patch(
+        f"/api/projects/{first}/agents/{handle}", json={"settings": {"who_can_mention": "project"}}
+    )
+    check(r.status_code == 200, "the owner lets the project wake the agent", r.text[:200])
+
     # --exec: this script answers through /mcp with the token from its environment
     asked = ask(f"@{handle} what state is this run in?")
     done = bridge("--exec", "--", sys.executable, str(Path(__file__).resolve()), "--answer")
