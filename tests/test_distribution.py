@@ -495,8 +495,8 @@ class _Installed:
                     "vcs_info": {"vcs": "git", "requested_revision": "v2.0.0", "commit_id": "0" * 40},
                 }
             ),
-            'uv tool install --force "cosmos-evals @ git+https://github.com/Danhelo/cosmos", '
-            'or pip install -U "cosmos-evals @ git+https://github.com/Danhelo/cosmos"',
+            'uv tool install --force "cosmos-evals @ git+https://github.com/Danhelo/cosmos", or pip install -U '
+            + '"cosmos-evals @ git+https://github.com/Danhelo/cosmos"',
         ),
         (
             json.dumps({"url": "file:///home/me/cosmos", "dir_info": {"editable": True}}),
@@ -615,7 +615,9 @@ def _workflows() -> dict[str, dict]:
 def test_every_workflow_pins_its_actions_and_keeps_expressions_out_of_shell() -> None:
     """Third-party actions by full commit SHA; inputs reach shell through env only; each job least-privilege."""
     for name, workflow in _workflows().items():
-        if set(workflow[True]) != {"workflow_call"}:  # only a reusable workflow's caller grants its permissions
+        if set(workflow[True]) != {
+            "workflow_call"
+        }:  # only a reusable workflow's caller grants its permissions
             assert workflow["permissions"] == {"contents": "read"}, name
         for job_name, job in workflow["jobs"].items():
             for step in job.get("steps", []):
@@ -719,7 +721,9 @@ def test_release_image_tags() -> None:
     """X.Y.Z always; X.Y, X and latest only for the newest stable release of its major version; nothing pushed
     by a run by hand, which only builds."""
     image = _yaml(".github/workflows/release.yml")["jobs"]["image"]
-    steps = {step.get("id") or step.get("name") or step["uses"].split("@")[0]: step for step in image["steps"]}
+    steps = {
+        step.get("id") or step.get("name") or step["uses"].split("@")[0]: step for step in image["steps"]
+    }
     tags = steps["meta"]["with"]["tags"].strip().splitlines()
     newest = "enable=${{ needs.check.outputs.newest == 'true' }}"
     assert tags == [
