@@ -1,6 +1,6 @@
 """cosmos: a self-hosted sharing platform for eval runs."""
 
-__version__ = "2.0.0.dev0"
+__version__ = "2.0.0"
 """The package version (PEP 440). A release tag `vX.Y.Z` must match it: release.yml checks."""
 
 MIN_CLI_VERSION = "2.0.0"

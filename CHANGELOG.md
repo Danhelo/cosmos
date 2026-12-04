@@ -6,7 +6,7 @@ the upload action `Danhelo/cosmos/action`, which share one version. Versions fol
 (they run when `web` and `worker` start), whether existing runs need `cosmos reindex`, and new or changed
 variables.
 
-## [2.0.0] - unreleased
+## [2.0.0] - 2026-12-04
 
 v2 turns cosmos from one team's server into something any lab can install and run.
 

@@ -1019,7 +1019,7 @@ export function me(): Me {
     projects: projects.map((p) => ({ slug: p.slug, name: p.name, role: ROLE })),
     project_creation: "approval",
     pending_requests: requests.filter((r) => r.status === "pending").length,
-    version: "2.0.0.dev0",
+    version: "2.0.0",
     min_cli: "2.0.0",
     feedback_updates: feedback.filter((f) => f.user.login === ME.login && f.unread).length,
     new_feedback: feedback.filter((f) => f.status === "new").length,

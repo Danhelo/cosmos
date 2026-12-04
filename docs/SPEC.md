@@ -2064,7 +2064,7 @@ setup that registers the GitHub App, and versions the CLI and server compare.
 ### Package
 
 - One uv project, published as **`cosmos-evals`**; the command stays `cosmos`. The version is
-  `cosmos.__version__` (PEP 440, `2.0.0.dev0` until the release), read by hatchling; a release tag must equal
+  `cosmos.__version__` (PEP 440, `2.0.0`; a `.devN` suffix between releases), read by hatchling; a release tag must equal
   `v` + that version (`release.yml` checks).
 - The base install is the CLI: `httpx`, `typer` and `zipfile-zstd` (Python < 3.14). `upload`, `import-drive`,
   `login` and `doctor` use only them and the pure modules `cosmos.scan` and `cosmos.logfiles`, so the secret
