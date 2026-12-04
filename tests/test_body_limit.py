@@ -21,6 +21,7 @@ def test_route_limits():
     assert route_limit("POST", "/api/runs/abc/annotations", 2 * MB) == 16 * MB
     assert route_limit("POST", "/api/feedback", 2 * MB) == 8 * MB
     assert route_limit("PUT", "/api/uploads/abc/blobs/" + "0" * 64, 2 * MB) is None
+    assert route_limit("POST", "/oauth/register", 2 * MB) is None
     # Only the PUT of a blob is left to its handler; a larger default raises every route.
     assert route_limit("POST", "/api/uploads/abc/blobs/" + "0" * 64, 2 * MB) == 2 * MB
     assert route_limit("POST", "/api/uploads", 64 * MB) == 64 * MB

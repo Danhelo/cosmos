@@ -21,9 +21,14 @@ from cosmos.github_app.webhooks import MAX_PAYLOAD_BYTES as WEBHOOK_BYTES
 
 MB = 1024 * 1024
 
-UNBOUNDED_ROUTES = ((("PUT",), re.compile(r"^/api/uploads/[^/]+/blobs/[^/]+$")),)
-"""Streamed to disk by the handler, which refuses more than the announced size (itself checked against
-`COSMOS_MAX_LOG_MB` and the project's quota)."""
+UNBOUNDED_ROUTES = (
+    # Streamed to disk by the handler, which refuses more than the announced size (itself checked against
+    # COSMOS_MAX_LOG_MB and the project's quota).
+    (("PUT",), re.compile(r"^/api/uploads/[^/]+/blobs/[^/]+$")),
+    # Read by the handler, at most 16 KB, refused with the error OAuth clients expect (RFC 7591).
+    (("POST",), re.compile(r"^/oauth/register$")),
+)
+"""Routes that bound their own body as they read it."""
 
 LARGE_ROUTES = (
     # The upload's manifest and file list: up to 50,000 entries.
