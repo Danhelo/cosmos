@@ -4,7 +4,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Comparison, HealthLevel, ProjectDetail, RunDetail, Tag } from "../../api";
-import { RunStatusBadge } from "../../components/Badges";
+import { PartialBadge, RunStatusBadge } from "../../components/Badges";
 import { HealthBadge } from "../../components/Health";
 import { useProjectTags } from "../../components/Highlights";
 import { ScopedLink } from "../../components/ScopedLink";
@@ -18,6 +18,7 @@ import { adapterBadges } from "../../lib/adapters";
 import { formatBytes, formatDate, timeAgo } from "../../lib/format";
 import { ciLabel } from "../../lib/github";
 import { LEVELS } from "../../lib/health";
+import { lastHeard, liveCounts, liveRunState } from "../../lib/liveRun";
 import { runsPath } from "../../lib/projects";
 import { provenance } from "../../lib/provenance";
 import { breakable } from "../../lib/wrap";
@@ -62,7 +63,7 @@ function runMeta(run: RunDetail): ReactNode[] {
     ) : null,
     ciLabel(run.source) ? <CiSourceLink key="via" run={run} /> : run.uploader ? <span key="uploader">{run.uploader}</span> : null,
     <span key="when" title={formatDate(run.created_at)}>
-      uploaded {timeAgo(run.created_at)}
+      {run.status === "running" ? "started" : "uploaded"} {timeAgo(run.created_at)}
     </span>,
     <span key="size" className="num">
       {formatBytes(run.bytes)}
@@ -103,6 +104,7 @@ function RunCounts({ run, level, onLevel, audited }: { run: RunDetail; level: He
   const share = useShare();
   const phone = usePhone();
   const ready = run.status === "ready";
+  if (!ready && run.live?.counts) return <LiveCounts run={run} />;
   if (!ready) {
     return (
       <div className="run-counts run-counts-skeleton" aria-hidden="true">
@@ -144,6 +146,81 @@ function RunCounts({ run, level, onLevel, audited }: { run: RunDetail; level: He
       ) : null}
     </dl>
   );
+}
+
+/** A live run's counted header (spec 21 §1), until its final parse: samples finished of the total ("12 of 18",
+ * or "12" while the total is not known), running, errors when there are some, and when cosmos last heard from
+ * it. The numbers change in place on each poll; they never count up. */
+function LiveCounts({ run }: { run: RunDetail }) {
+  const counts = liveCounts(run.live)!;
+  const heard = lastHeard(run.live);
+  return (
+    <dl className="run-counts run-counts-live" data-live={liveRunState(run) ?? undefined}>
+      <div className="run-count-cell run-count-samples">
+        <dt>samples done</dt>
+        <dd className="mono num">
+          {counts.finished}
+          {counts.total === null ? null : (
+            <>
+              {" "}
+              <span className="run-count-slash">/</span> {counts.total}
+            </>
+          )}
+        </dd>
+      </div>
+      <div className={cx("run-count-cell", "run-count-running", counts.running === 0 && "is-zero")}>
+        <dt>running</dt>
+        <dd className="mono num">{counts.running}</dd>
+      </div>
+      {counts.errors ? (
+        <div className="run-count-cell run-count-dirty">
+          <dt>{counts.errors === 1 ? "error" : "errors"}</dt>
+          <dd className="mono num">{counts.errors}</dd>
+        </div>
+      ) : null}
+      <div className="run-count-cell run-count-heard">
+        <dt>last heard</dt>
+        <dd className="num" title={formatDate(heard)}>
+          {timeAgo(heard)}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+/** The callout under a live run's band: what its state means and what it lacks until its files are uploaded. */
+function LiveCallout({ run }: { run: RunDetail }) {
+  const state = liveRunState(run);
+  const after = "Results, health and the baseline come after the run, when its files are uploaded.";
+  if (state === "running") {
+    return (
+      <Callout tone="info" role="status" title="This run is live" className="run-callout run-live-callout">
+        Samples appear as they start and finish, and what they show is provisional until the run's files are uploaded. {after} The page updates by itself.
+      </Callout>
+    );
+  }
+  if (state === "ended") {
+    return (
+      <Callout tone="info" role="status" title={`The run ${run.live?.end_state === "finished" || !run.live?.end_state ? "finished" : `ended (${run.live.end_state})`}`} className="run-callout run-live-callout">
+        It shows what arrived while it ran until its files are uploaded with <code>cosmos upload</code>. The page updates by itself.
+      </Callout>
+    );
+  }
+  if (state === "stalled") {
+    return (
+      <Callout tone="notice" role="status" title="This live run stalled" className="run-callout run-live-callout">
+        Nothing has arrived since {formatDate(lastHeard(run.live))}. It keeps what arrived; an upload of its files still continues it. Without one it is closed as partial.
+      </Callout>
+    );
+  }
+  if (state === "partial") {
+    return (
+      <Callout tone="notice" role="status" title="Partial: this run did not finish uploading" className="run-callout run-live-callout">
+        Its stream stopped and its files never came, so it keeps what arrived while it was live: samples may be missing, and the ones here may lack their scores and the end of their transcripts.
+      </Callout>
+    );
+  }
+  return null;
 }
 
 export interface RunBandProps {
@@ -206,7 +283,8 @@ export function RunBand({ run, project, overflow, pin, level, onLevel, audited, 
           badges={
             <>
               {pr}
-              {!ready || run.stalled ? <RunStatusBadge status={run.status} stalled={run.stalled} /> : null}
+              {!ready || run.stalled ? <RunStatusBadge status={run.status} stalled={run.stalled} live={run.live} /> : null}
+              {run.partial ? <PartialBadge /> : null}
               {run.health && ready ? <HealthBadge level={run.health.level} /> : null}
               <span className="run-marks" />
             </>
@@ -244,7 +322,9 @@ export function RunBand({ run, project, overflow, pin, level, onLevel, audited, 
           It still shows the data from its previous parse. <span className="mono small">{run.reindex_error}</span>
         </Callout>
       ) : null}
-      {stalled ? (
+      {run.status === "running" || run.partial ? (
+        <LiveCallout run={run} />
+      ) : stalled ? (
         <Callout tone="notice" role="status" title="This upload stalled" className="run-callout">
           Nothing has arrived for over an hour, so it was probably interrupted. {resumer} resume it by running the same <code>cosmos upload</code> again; an abandoned upload is deleted automatically.
         </Callout>

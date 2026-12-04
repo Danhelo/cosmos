@@ -38,6 +38,9 @@ import { SampleBarSlot } from "./sample/side";
 import { useStickyTop } from "./sample/stickyTop";
 import { TimelineTab } from "./sample/TimelineTab";
 import { TranscriptTab } from "./sample/TranscriptTab";
+import { messageTotal, ProvisionalNote } from "./sample/ProvisionalNote";
+import { useLivePoll } from "../components/livePoll";
+import { samplePollDelay } from "../lib/liveRun";
 
 // React Flow is only needed on the Branches tab.
 const BranchesTab = lazy(() => import("./sample/BranchesTab").then((m) => ({ default: m.BranchesTab })));
@@ -566,6 +569,14 @@ export function SamplePage() {
   const { run, order, pending: runPending } = useRunOrder(sample.data?.run_slug);
   const me = useMe();
   const data = sample.data;
+  // a provisional sample of a live run (spec 21) is asked for again until its run is final; the transcript is
+  // drawn again only when the reader asks ("Show them"), so nothing moves under them
+  useLivePoll((hidden) => samplePollDelay(data?.live_state, run, hidden), sample.reload);
+  const [drawn, setDrawn] = useState<{ id: string; seen: number; rev: number } | null>(null);
+  const current = data && String(data.id) === id ? data : undefined;
+  if (current && drawn?.id !== id) setDrawn({ id, seen: messageTotal(current), rev: 0 });
+  const seen = drawn?.id === id ? drawn.seen : current ? messageTotal(current) : 0;
+  const showNew = () => current && setDrawn({ id, seen: messageTotal(current), rev: (drawn?.rev ?? 0) + 1 });
   // the one title format (lib/shell.ts documentTitle, as api/previews.py titles the link):
   // release_team / l1 / epoch 1 · <run> · <project> · cosmos; a shared page names the run only when it knows it
   const projectName = share ? share.info.project.name : data && (me?.projects.find((p) => p.slug === data.project)?.name ?? data.project);
@@ -623,6 +634,7 @@ export function SamplePage() {
           <RailContext.Provider value={rail}>
             <SampleBarSlot.Provider value={slot}>
               <SampleHeader sample={data} run={run} order={order} runPending={runPending} />
+              <ProvisionalNote sample={data} run={run} seen={seen} onShow={showNew} />
               {data.error ? (
                 <Callout tone="danger" role="alert" title="This sample raised an error" className="error-box sample-error-box">
                   <p id="sample-error" className="mono small">
@@ -641,7 +653,7 @@ export function SamplePage() {
                 className={`tab-panel${tabs.length > 1 ? "" : " tab-panel-only"}`}
                 data-reading={tab === "transcript" || tab === "diff" ? "" : undefined}
               >
-                {tab === "transcript" ? <TranscriptTab sample={data} /> : null}
+                {tab === "transcript" ? <TranscriptTab key={drawn?.rev ?? 0} sample={data} /> : null}
                 {tab === "branches" ? (
                   <Suspense fallback={<Loading rows={6} />}>
                     <BranchesTab sample={data} />

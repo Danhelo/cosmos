@@ -115,6 +115,13 @@ a.run-pr:hover {
 .run-count-dirty dd {
   color: var(--danger-fg);
 }
+/* a live run's counted header (spec 21): running in aurora, the time last heard in the secondary text */
+.run-count-running dd {
+  color: var(--aurora);
+}
+.run-count-heard dd {
+  color: var(--fg-2);
+}
 .run-count-cell.is-zero dd {
   color: var(--fg-muted);
 }

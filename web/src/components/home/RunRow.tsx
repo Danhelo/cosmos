@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import type { ProjectHome } from "../../api";
 import { formatDate, timeAgo } from "../../lib/format";
 import { runNote } from "../../lib/home";
+import { liveStrip } from "../../lib/liveRun";
 import { StarStrip } from "../Stars";
 import { Badge } from "../ui";
 
@@ -15,11 +16,17 @@ import { Badge } from "../ui";
 export function RunRow({ run }: { run: ProjectHome["runs"][number] }) {
   const name = run.name ?? run.slug;
   const note = runNote(run);
+  // a live run (spec 21): finished samples dim, running in aurora, not started as rings
+  const live = run.status === "running" ? liveStrip(run.live) : null;
   return (
     <li>
       <Link to={`/runs/${encodeURIComponent(run.slug)}`} className="home-run">
         <span className="home-run-strip">
-          <StarStrip counts={run.status === "ready" && run.samples ? run.health?.samples : null} level={run.health?.level} max={24} pending={run.status === "parsing" && !run.stalled ? run.samples : 0} />
+          {live ? (
+            <StarStrip counts={null} max={24} finished={live.none} running={live.running} pending={live.pending} />
+          ) : (
+            <StarStrip counts={run.status === "ready" && run.samples ? run.health?.samples : null} level={run.health?.level} max={24} pending={run.status === "parsing" && !run.stalled ? run.samples : 0} />
+          )}
         </span>
         <span className="home-run-main">
           <span className="home-run-title">

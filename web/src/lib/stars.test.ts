@@ -134,6 +134,11 @@ describe("stripStars", () => {
     expect(stripName({ clean: 1, running: 1, pending: 2 })).toBe("4 samples: 1 clean, 1 running, 2 not started");
     expect(stripName({ clean: 11, notice: 6, dirty: 1 })).toBe("18 samples: 11 clean, 6 notice, 1 dirty");
   });
+
+  it("draws a live run's finished samples, which have no health yet, before the running ones", () => {
+    expect(stripStars({ none: 2, running: 1, pending: 1 }).levels).toEqual(["none", "none", "running", "pending"]);
+    expect(stripName({ none: 7, running: 2, pending: 9 })).toBe("18 samples: 7 done, 2 running, 9 not started");
+  });
 });
 
 describe("density", () => {

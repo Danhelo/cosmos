@@ -271,8 +271,10 @@ function Star({ s, model, choice, dense, generic, epochs, pick, queue, colour, s
   arrive: number | null;
 }) {
   // with nothing else to colour by, the stars are health's (dim until the run's health is computed)
-  const info = starMark(s, colour ?? "health", scored);
-  const name = starName(s, { generic, scored, tag });
+  // a provisional sample of a live run that is still running is drawn in aurora (spec 21 §1)
+  const status = s.live_state === "running" ? "running" : undefined;
+  const info = starMark(s, colour ?? "health", scored, status);
+  const name = starName(s, { generic, scored, tag, status });
   const classes = `sample-star${info.error ? " star-error" : ""}${info.limit ? " star-limit" : ""}${selected ? " is-selected" : ""}${arrive !== null ? ` arrive-star arrive-d${arrive}` : ""}`;
   const mark = <StarMark mark={info.mark} step={starStep(s.branches)} className={selected ? "star-selected" : undefined} live={selected && live} />;
   const caption = dense === "labelled" ? <StarCaption s={s} names={model.axes.custom ? chipNames(s, model.axes, choice.factors) : []} generic={generic} epochs={epochs} value={info.mark === "value" ? info.value : undefined} tag={tag} /> : null;
@@ -301,6 +303,7 @@ function Star({ s, model, choice, dense, generic, epochs, pick, queue, colour, s
 function StarCaption({ s, names, generic, epochs, value, tag }: { s: SampleSummary; names: string[]; generic: boolean; epochs: boolean; value?: string; tag: string | null }) {
   const { applied, rejected } = s.interventions;
   const extra: ReactNode[] = [];
+  if (s.live_state === "running") extra.push(<span key="live">running</span>);
   if (applied || rejected) extra.push(<span key="ops" className="num">{`${applied} / ${rejected}`}</span>);
   if (s.error) extra.push(<span key="err">error</span>);
   else if (s.limit_hit) extra.push(<span key="limit">{s.limit_hit.type} limit</span>);

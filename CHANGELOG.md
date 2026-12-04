@@ -330,6 +330,14 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   and `cosmos doctor` reports the plugin and what switches it on. A run key in the slug's place (the two
   variables swapped) is refused without being printed or sent. While a run is live, Reproduce gives the
   commands its finished run will give.
+- **Live runs in the web app** ([spec 21](docs/specs/21-live-runs.md), package 21-D, first version): a
+  `running` run shows a still aurora "running" mark (or "stalled", or "waiting for files" once it ended), its
+  counted header reads samples done of the total, running, errors and when cosmos last heard from it, and its
+  provisional samples fill the constellation, running ones in aurora. The page asks again every 5 seconds
+  (a stalled run every minute; never while the tab is hidden) and turns into the final run by itself when its
+  upload has been parsed. A run closed as partial says so. The runs list and Home mark running runs and draw
+  their star strip (done, running, not started) with "7 of 18". A provisional sample says it is still running
+  and what it lacks until the run's files come, and offers the messages that arrived since it was drawn.
 - **Passkeys, server side** ([spec 26](docs/specs/26-signed-requests.md), package 26-A): a person enrols
   passkeys (attestation `none`, ES256 only) from a signed-in browser session (`POST /api/passkeys/options`,
   `POST /api/passkeys`), lists and removes them (`GET /api/passkeys`, `DELETE /api/passkeys/{id}`; at most 10);

@@ -1701,7 +1701,26 @@ routes.unshift(
   ],
 );
 
+// Spec 21 (live runs): ./live moves the scripted live run on before every request, and a provisional sample has
+// no health until its run's final parse (a run closed as partial keeps what the sweep gave it).
+import * as live from "./live";
+
+routes.unshift([
+  "GET",
+  /^\/api\/samples\/(\d+)$/,
+  (m) => {
+    const own = live.liveSampleById(Number(m[1]));
+    const run = own ? fx.runs.find((r) => r.slug === own.detail.run_slug) : undefined;
+    if (!own || !own.detail.live_state || !run || run.status === "ready") return beforeLive(m);
+    return { ...own.detail, health: null, score: null, tags: tg.namesOn("sample", String(own.detail.id)) };
+  },
+]);
+function beforeLive(m: RegExpMatchArray): unknown {
+  return routes.find(([verbs, pattern], i) => i > 0 && verbs === "GET" && String(pattern) === String(/^\/api\/samples\/(\d+)$/))![2](m, new URLSearchParams(), undefined);
+}
+
 function dispatch(method: string, parsed: URL, body?: unknown): unknown {
+  live.tickLive();
   for (const [verbs, pattern, handler] of routes) {
     if (!verbs.split("|").includes(method)) continue;
     const match = parsed.pathname.match(pattern);

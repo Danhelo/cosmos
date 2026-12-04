@@ -2,9 +2,10 @@
 // line and doors, and a run row's note. Pure: pages/HomePage.tsx, components/home/ and pages/StudiesPage.tsx draw
 // what these return. Every word is a fixed label or a count; nothing here decides the veil (spec 17's `seen`
 // and `blind` do).
-import type { HomeStudy, InterventionCounts, ProjectHome, RunHealthSummary, StudySummary } from "../api";
+import type { HomeStudy, InterventionCounts, ProjectHome, RunHealthSummary, RunLive, RunStatus, StudySummary } from "../api";
 import { canReviewBlind } from "./blind";
 import { plural, timeAgo } from "./format";
+import { LIVE_LABEL, liveCounts, liveRunState } from "./liveRun";
 import { usd } from "./studies";
 
 /** Dollars as the board writes them: cents, and the further digits of a small amount only when they say something
@@ -15,7 +16,7 @@ export function dollars(value: number): string {
 }
 
 /** A piece of a line in one of the page's text tones. */
-export type Tone = "fg2" | "muted" | "danger" | "aurora";
+export type Tone = "fg2" | "muted" | "danger" | "notice" | "aurora";
 export interface Part {
   text: string;
   tone: Tone;
@@ -117,15 +118,26 @@ export function studyDoors(study: Pick<HomeStudy, "slug" | "audit" | "claims" | 
 }
 
 /** A run row's note: the status word while the run is not ready, else its worst level (none without samples),
- * then rejected ops. The status is a string, so a word added later ("running") passes through. */
-export function runNote(run: { status: string; stalled?: boolean; health?: RunHealthSummary | null; interventions?: InterventionCounts }): Part[] {
+ * then rejected ops. A live run (spec 21) says running in aurora, or stalled, with how many samples finished
+ * ("7 of 36"); a run closed as partial says so before its level. The status is a string, so a word added later
+ * passes through. */
+export function runNote(run: { status: string; stalled?: boolean; health?: RunHealthSummary | null; interventions?: InterventionCounts; live?: RunLive | null; partial?: boolean }): Part[] {
   const parts: Part[] = [];
-  if (run.status !== "ready") {
+  const live = liveRunState({ status: run.status as RunStatus, live: run.live, partial: run.partial });
+  if (run.status === "running") {
+    const state = live === "stalled" || live === "ended" ? live : "running";
+    parts.push({ text: LIVE_LABEL[state], tone: state === "stalled" ? "notice" : "aurora" });
+    const counts = liveCounts(run.live);
+    if (counts) parts.push({ text: counts.total === null ? counts.label : `${counts.finished} of ${counts.total}`, tone: "muted" });
+  } else if (run.status !== "ready") {
     const word = run.stalled ? "stalled" : run.status;
-    parts.push({ text: word, tone: word === "failed" ? "danger" : word === "running" ? "aurora" : "muted" });
-  } else if (run.health && run.health.samples.clean + run.health.samples.notice + run.health.samples.dirty > 0) {
-    const { clean, notice, dirty } = run.health.samples;
-    parts.push({ text: dirty > 0 ? `${dirty} dirty` : notice > 0 ? `${notice} with notices` : `${clean} clean`, tone: "fg2" });
+    parts.push({ text: word, tone: word === "failed" ? "danger" : "muted" });
+  } else {
+    if (live === "partial") parts.push({ text: "partial", tone: "notice" });
+    if (run.health && run.health.samples.clean + run.health.samples.notice + run.health.samples.dirty > 0) {
+      const { clean, notice, dirty } = run.health.samples;
+      parts.push({ text: dirty > 0 ? `${dirty} dirty` : notice > 0 ? `${notice} with notices` : `${clean} clean`, tone: "fg2" });
+    }
   }
   const rejected = run.interventions?.rejected ?? 0;
   if (rejected > 0) parts.push({ text: plural(rejected, "rejected op"), tone: "muted" });

@@ -5241,8 +5241,8 @@ rescan` once, so the paths of stored runs are scanned.
 [Spec 21](specs/21-live-runs.md), work package 21-A: a run cosmos knows about before its files are uploaded.
 This section is the server side: the store, the run key, the endpoints, adoption by the upload, the sweep and
 who sees a live run. The provisional parse (21-B) is "v2: Live runs, the provisional parse", the Inspect
-plugin and the `cosmos live` commands (21-C) are "The Inspect plugin and the CLI (21-C)" below. The pages
-(21-D) are not built yet: the app shows a live run as any run, with the `running` status. `cosmos.live_runs`
+plugin and the `cosmos live` commands (21-C) are "The Inspect plugin and the CLI (21-C)" below, and the pages
+(21-D, a first version) "v2: Live runs, the pages". `cosmos.live_runs`
 holds the logic and two seams: `announce(db, kind, *, run, sample=None, data=None)` (it will write to the
 live feed of spec 15 §4.7, `cosmos.live.emit`, when the pages are built; empty until then) and `batch_stored(db, settings, live_sample)` (which queues the provisional parse).
 
@@ -5643,6 +5643,51 @@ A parse reads and parses the whole sample. Measured in the test suite (`test_a_p
 2,401 events (600 model calls whose conversation grows to 1,200 messages of ~400 characters) are read from
 the database, parsed and loaded in about 1 s. A model call's input messages are validated once per message,
 not once per call. Each parse holds the run's row lock only while it loads.
+
+## v2: Live runs, the pages
+
+[Spec 21](specs/21-live-runs.md) §1 and §7, work package 21-D, a first version: the run page, the runs list,
+Home and the sample page read `live`, `partial` and `live_state` (no new endpoint or field). The state and the
+words are `web/src/lib/liveRun.ts` (pure, tested in `liveRun.test.ts`): a `running` run is running, stalled
+(`live.stream` `stalled`) or waiting for its files (`live.ended_at` set); an `uploading`, `queued` or `parsing`
+run with `live` is finishing; a run with `partial` is partial.
+
+- **Status mark** (`RunStatusBadge` with `live`): "running" in aurora with a still dot (it does not pulse; the
+  page's one live mark), "stalled" (notice), "waiting for files" (info); a partial run gets a "partial" badge
+  (notice) beside its health. The runs list's status filter offers `running`.
+- **Run page**: the counted header of a run that is not ready and has `live.counts` reads samples done (of
+  `samples_total` when known), running (dropped streams counted as running), errors when there are some, and
+  last heard (`live.last_event_at`, else `opened_at`); the meta line says "started" instead of "uploaded" while
+  it is `running`. A callout says what the state means: live (results, health and the baseline come after
+  the run), the run finished and waits for its files, stalled since when, or partial. The constellation shows
+  the provisional samples as they arrive; one whose `live_state` is `running` is an aurora star captioned
+  "running" (a ready run's samples, a partial run's included, are drawn without it). Results, Interventions,
+  Reproduce, Compare and Share wait for `ready`, as before.
+- **Runs list and Home**: a `running` run's star strip is drawn from `live.counts`: finished samples as dim
+  discs (no health yet), running ones in aurora, not started ones as dim rings. Home's note reads "running ·
+  7 of 18" ("stalled", "7 samples" without a total) and "partial" before a partial run's level; the mock's
+  Home puts live runs first, as the server does.
+- **Sample page**: a provisional sample (`live_state` set, its run not ready) has a callout: still running,
+  finished while its run runs, ended with an error, or (its run closed as partial) partial; it names what the
+  sample lacks until the run's files come (scores, health, the results row; comments on single messages open
+  after it ends). When the sample's branches hold more messages than the transcript was drawn with, it says
+  how many and "Show them" draws the transcript again; the transcript never moves by itself.
+- **Polling**: `live_runs.announce` does nothing yet, so the pages poll (`components/livePoll.ts`,
+  `useLivePoll`): the run page every 5 s while `running` (60 s when stalled) and every 3 s while uploading,
+  queued or parsing (60 s for a stalled upload), never for a `ready` or `failed` run; the sample page every 5 s
+  while the sample is provisional; neither while the tab is hidden, and both once at once when it shows again.
+  The run page turns into the final run in place when its status becomes `ready`.
+- **Mock**: `web/src/mock/live.ts` has a scripted run (`l7v3k9qz`) that advances on a timer from the page's
+  load (7 of 18 done and 2 running; a sample every 20 s, `?mock_live=fast` every 2 s, `?mock_live=hold` never),
+  then ends, is uploaded, parsed and ready; a stalled run without a known total (`l2s9t4hw`) and one closed
+  as partial (`l5p8r1dm`). `scripts/browser_checks/contrast.cjs` audits `run-live`, `run-live-stalled`,
+  `run-live-partial` and `sample-provisional` against the mock build.
+
+Not built yet: the live stream (spec 15's `useLive` with `run_live` and `sample_live`), following the
+transcript's tail and the "12 new" marker at its bottom edge, a new star's fade-in, Scores, Diff and Exposure
+reading "after the sample ends", Details' elapsed time, tokens so far and whose turn it is, a count of events
+(the API has none), and hiding the message and range anchors in the transcript (the server refuses them with
+409).
 
 ## v2: Passkeys and signed requests
 

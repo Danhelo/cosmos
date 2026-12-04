@@ -125,11 +125,13 @@ export function starName(sample: SampleSummary, opts: StarNameOptions = {}): str
   return name;
 }
 
-/** What one star of a strip stands for: a health level, or a live run's reserved states. */
-export type StripLevel = HealthLevel | "running" | "pending";
+/** What one star of a strip stands for: a health level, or a live run's states (`none`: finished, its health
+ * not computed until the final parse). */
+export type StripLevel = HealthLevel | "none" | "running" | "pending";
 
-/** The strip's order: clean, notice, dirty (the Main board), then running and not started. */
-export const STRIP_ORDER: readonly StripLevel[] = [...LEVELS, "running", "pending"];
+/** The strip's order: clean, notice, dirty (the Main board), then finished without health, running and not
+ * started. */
+export const STRIP_ORDER: readonly StripLevel[] = [...LEVELS, "none", "running", "pending"];
 
 export type StripCounts = Partial<Record<StripLevel, number>>;
 
@@ -161,15 +163,17 @@ export function stripStars(counts: StripCounts, max = 24): { levels: StripLevel[
   return { levels: spread(shares), total, scaled: true };
 }
 
-/** The strip's accessible name: `18 samples: 11 clean, 6 notice, 1 dirty`, then any running or not started. */
+/** The strip's accessible name: `18 samples: 11 clean, 6 notice, 1 dirty`, then any finished without health,
+ * running or not started. */
 export function stripName(counts: StripCounts): string {
   const levels: LevelCounts = { clean: counts.clean ?? 0, notice: counts.notice ?? 0, dirty: counts.dirty ?? 0 };
+  const finished = counts.none ?? 0;
   const running = counts.running ?? 0;
   const pending = counts.pending ?? 0;
-  if (!running && !pending) return levelCountsText(levels);
+  if (!finished && !running && !pending) return levelCountsText(levels);
   const done = LEVELS.filter((level) => levels[level]).map((level) => `${levels[level]} ${level}`);
-  const total = levels.clean + levels.notice + levels.dirty + running + pending;
-  const parts = [...done, ...(running ? [`${running} running`] : []), ...(pending ? [`${pending} not started`] : [])];
+  const total = levels.clean + levels.notice + levels.dirty + finished + running + pending;
+  const parts = [...done, ...(finished ? [`${finished} done`] : []), ...(running ? [`${running} running`] : []), ...(pending ? [`${pending} not started`] : [])];
   return `${plural(total, "sample")}: ${parts.join(", ")}`;
 }
 

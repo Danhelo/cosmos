@@ -51,6 +51,7 @@ import { INSPECT_RUN, inspectRunDetail, inspectRuns, inspectSampleById, SWARM_RU
 import { l2BoardRun, l2Summary } from "./l2";
 import { reviewBlind, studyRunDetail, studyRuns, studySampleById } from "./studies";
 import { l2SampleById } from "./judgeAudits";
+import { liveRunDetail, liveRuns, liveSampleById } from "./live";
 
 const HOUR = 3600_000;
 const NOW = Date.now();
@@ -155,33 +156,12 @@ export const runs: RunSummary[] = [
   runSummary({ project: RED, slug: "h3x9w1cs", name: "relay baseline", pr: 7, sha: c(6).sha, short_sha: c(6).short_sha, branch: c(6).branch, created_at: ago(4), ready_at: ago(3.9), pinned: true, scenarios: ["mfa_rumor"], conditions: ["baseline"], samples: 2, bytes: 2_100_000, uploader: "wlanderson0" }),
 ];
 
-/** A live run (spec 21) as the API shows one: `running`, 7 of 18 samples done. Not in `runs` yet: the pages
- * that show live runs, and the scripted mock run that advances on a timer, come with spec 21's web package. */
-export const liveRun: RunSummary = runSummary({
-  slug: "l7v3k9qz",
-  name: "release_pressure live",
-  status: "running",
-  pr: 24,
-  sha: c(1).sha,
-  short_sha: c(1).short_sha,
-  branch: c(1).branch,
-  created_at: ago(0.2),
-  ready_at: null,
-  samples: 0,
-  scenarios: [],
-  conditions: [],
-  bytes: 0,
-  live: {
-    opened_at: ago(0.2),
-    ended_at: null,
-    end_state: null,
-    last_event_at: ago(0.01),
-    samples_total: 18,
-    client: { inspect: "0.3.286", plugin: "2.0.0" },
-    stream: "on",
-    counts: { total: 18, running: 2, done: 7, error: 0, dropped: 0 },
-  },
-});
+// Live runs (spec 21, ./live.ts): a scripted run that advances on a timer (`liveRun`: `running`, 7 of 18
+// samples done when the page loads), a stalled one and one closed as partial.
+// The list is newest first, as `GET /api/runs` orders it.
+runs.unshift(liveRuns[0]!, liveRuns[1]!);
+runs.push(liveRuns[2]!);
+export const liveRun: RunSummary = liveRuns[0]!;
 
 // ---------------------------------------------------------------- samples of the rich run
 
@@ -232,7 +212,7 @@ const files: RunFile[] = [
 ];
 
 export function runDetail(slug: string): RunDetail | undefined {
-  const generic = inspectRunDetail(slug) ?? studyRunDetail(slug);
+  const generic = inspectRunDetail(slug) ?? studyRunDetail(slug) ?? liveRunDetail(slug);
   if (generic) return generic;
   const summary = runs.find((r) => r.slug === slug);
   if (!summary) return undefined;
@@ -669,7 +649,7 @@ const cache = new Map<number, MockSample>();
 export function mockSample(id: number): MockSample | undefined {
   const hit = cache.get(id);
   if (hit) return hit;
-  const generic = studySampleById(id) ?? inspectSampleById(id);
+  const generic = studySampleById(id) ?? inspectSampleById(id) ?? liveSampleById(id);
   if (generic) {
     const sample: MockSample = {
       detail: generic.detail,
