@@ -9,6 +9,7 @@ and lands on the request form; with `admin` they get the "You don't have access 
 from __future__ import annotations
 
 import html
+import ipaddress
 import logging
 import secrets
 from typing import Annotated
@@ -34,7 +35,7 @@ log = logging.getLogger(__name__)
 router = APIRouter(tags=["auth"])
 
 
-PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'"
+PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; form-action 'none'"
 
 
 NO_ACCESS_TITLE = "You don't have access to any cosmos project"
@@ -101,6 +102,45 @@ def signed_out(settings: SettingsDep) -> HTMLResponse:
     if github_credentials(settings).login:
         return html_page("Signed out", body, action=SIGN_IN_AGAIN)
     return html_page("Signed out", body + _dev_login_hint(settings, "/"))
+
+
+README_URL = "https://github.com/Danhelo/cosmos#readme"
+
+SIGN_IN_TITLE = "Sign in to cosmos"
+
+
+@router.get("/auth/sign-in", include_in_schema=False)
+def sign_in(request: Request, db: DbSession, settings: SettingsDep, next: str | None = None) -> Response:
+    """The front door, where the app sends a signed-out browser: what cosmos is, this server's address, and
+    "Sign in with GitHub" (plus dev login where it is on). A browser already signed in goes on to `next`; a
+    server without GitHub sign-in hands over to `/auth/login`, which sets it up or explains."""
+    next_url = auth.safe_next(next)
+    if auth._authenticate(request, db, settings) is not None:
+        return RedirectResponse(next_url, status_code=302)
+    github_on = bool(github_credentials(settings, db).login)
+    if not github_on and not settings.dev_login_enabled:
+        return RedirectResponse("/auth/login?" + urlencode({"next": next_url}), status_code=302)
+    body = (
+        '<p class="lede">cosmos is a place to share and read Inspect eval logs: upload a folder of logs, then'
+        " browse every run, sample and transcript, compare runs and comment on them with your team.</p>"
+        f"<p>This server is <strong>{html.escape(settings.public_host)}</strong>. Sign in with the GitHub"
+        " account a project admin invited, or one that can read a repository linked to a project.</p>"
+    )
+    actions = []
+    if github_on:
+        actions.append(
+            page_style.button(
+                "/auth/login?" + urlencode({"next": next_url}), "Sign in with GitHub", primary=True
+            )
+        )
+    if settings.dev_login_enabled:
+        dev = "/auth/dev-login?" + urlencode({"login": "dev", "next": next_url})
+        actions.append(page_style.button(dev, "Sign in as dev (local)", primary=not github_on))
+    foot = f'New to cosmos? <a href="{html.escape(README_URL, quote=True)}">Read what it does and how to run it</a>.'
+    return HTMLResponse(
+        page_style.page(SIGN_IN_TITLE, body, icon="brand", action="".join(actions), foot=foot, tab="Sign in"),
+        headers={"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-store"},
+    )
 
 
 @router.get("/auth/login")
@@ -200,6 +240,22 @@ def callback(
     return response
 
 
+def local_client(request: Request) -> bool:
+    """Whether the request comes from a loopback, private or link-local address (after the trusted proxy's
+    `X-Forwarded-For`, COSMOS_FORWARDED_ALLOW_IPS). Uvicorn over TCP always gives an address; a client that
+    has none (a Unix socket) is local. A host that is not an IP address (uvicorn passes on an `X-Forwarded-For`
+    entry such as `unknown` as it is) is not."""
+    if request.client is None:
+        return True
+    try:
+        address = ipaddress.ip_address((request.client.host or "").split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.is_loopback or address.is_private or address.is_link_local
+
+
 @router.get("/auth/dev-login")
 def dev_login(
     login: Annotated[str, Query(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9-]+$")],
@@ -220,6 +276,10 @@ def dev_login(
     """
     if not settings.dev_login_enabled:
         raise HTTPException(404, "Not Found")
+    if settings.forwarded_allow_ips == "*":  # any client could then name its own address
+        raise HTTPException(403, "dev login is off while COSMOS_FORWARDED_ALLOW_IPS is *")
+    if not local_client(request):
+        raise HTTPException(403, "dev login only answers requests from this machine or a private network")
     if role is not None and role not in PROJECT_ROLES:
         raise HTTPException(400, f"role must be one of {', '.join(PROJECT_ROLES)}")
     target = None

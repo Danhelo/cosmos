@@ -188,6 +188,10 @@ describe("wake rows", () => {
     expect(eventLine(ev({ event: "model", model: "mockllm/swarm", tokens: 1200 }))).toEqual({ text: "model call", code: "mockllm/swarm", extra: "1,200 tokens" });
     expect(eventLine(ev({ event: "tool", function: "shared_memory" }))).toEqual({ text: "tool call", code: "shared_memory", extra: null });
     expect(eventLine(ev({ source: "inspect_swarm", summary: "sent on shared_memory" }))).toEqual({ text: "swarm", code: null, extra: "sent on shared_memory" });
+    // inspect_swarm 0.4 writes its own event types; they read as the info events it wrote before
+    expect(eventLine(ev({ event: "communication", source: "inspect_swarm", summary: "sent on shared_memory" }))).toEqual({ text: "swarm", code: null, extra: "sent on shared_memory" });
+    expect(eventLabel(ev({ event: "swarm", source: "inspect_swarm", summary: "answer: react-2" }))).toBe("swarm · answer: react-2");
+    expect(eventKind(ev({ event: "communication", source: "inspect_swarm", summary: "delivered on shared_memory" }))).toBe("channel");
     expect(eventLine(ev({ record: "orbit_audit_branch", id: "branch-1", action: "started" }))).toEqual({ text: "branch started", code: "branch-1", extra: null });
   });
 });

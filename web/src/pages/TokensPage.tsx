@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { docUrl } from "../lib/docs";
 import { Link } from "react-router-dom";
 import { api, type ApiToken } from "../api";
 import { Command } from "../components/Command";
@@ -11,7 +12,7 @@ import { hasRole } from "../lib/projects";
 import { ACCOUNT_CRUMB } from "../lib/shell";
 
 /** The upload action, the reusable workflow and their inputs (docs/ci-upload.md). */
-const CI_UPLOAD_DOCS = "https://github.com/Danhelo/cosmos/blob/main/docs/ci-upload.md";
+const CI_UPLOAD_DOCS = docUrl("ci-upload.md");
 
 interface Created {
   name: string;

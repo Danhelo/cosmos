@@ -214,7 +214,7 @@ describe("agents in threads (spec 15 §2.3, §2.6, §2.10)", () => {
 
 describe("splitLogins", () => {
   it("reads logins as the server stores them", () => {
-    expect(splitLogins(" @Octocat, wlanderson0\n octocat,,")).toEqual(["octocat", "wlanderson0"]);
+    expect(splitLogins(" @Octocat, zoe-lin\n octocat,,")).toEqual(["octocat", "zoe-lin"]);
     expect(splitLogins("")).toEqual([]);
   });
 });
@@ -226,7 +226,7 @@ describe("mentionLimitText", () => {
     name: "Urania",
     avatar_url: null,
     model_label: "",
-    owner: "danhelo",
+    owner: "ada-park",
     runner: "external",
     status: "online",
     description: "",
@@ -239,8 +239,8 @@ describe("mentionLimitText", () => {
   });
 
   it("tells someone it will not wake for them who it answers", () => {
-    expect(mentionLimitText(agent("owner", false))).toBe("answers only danhelo");
-    expect(mentionLimitText(agent("listed", false))).toBe("answers only people danhelo chose");
+    expect(mentionLimitText(agent("owner", false))).toBe("answers only ada-park");
+    expect(mentionLimitText(agent("listed", false))).toBe("answers only people ada-park chose");
   });
 
   it("tells those it answers that it is limited", () => {

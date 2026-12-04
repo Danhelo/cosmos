@@ -1,6 +1,6 @@
 # 16 Reports: the shelf, images, HTML frames and the write-up page
 
-Status: proposed (night sky redesign) · Depends on: [14](14-shell-home-palette.md) (routes, side panel, palette,
+Status: built (in 2.0.0, night sky redesign) · Depends on: [14](14-shell-home-palette.md) (routes, side panel, palette,
 Home), [15](15-threads-agents.md) (Markdown renderer, citation chips, threads, MCP), [17](17-study-review.md)
 (the study page's Write-up tab, the veil, `cosmos.quotes`, `--side-a`/`--side-b`),
 [18](18-run-sample-pages.md) (run page), [19](19-motion-detail.md) (tokens, motion, checks) · Schema:
@@ -142,7 +142,7 @@ and `total`; the list density shows every item it got and, past 500, `All {n}` t
 | `/studies/:slug?tab=writeup` | the study's write-up (§2.3), inside spec 17's study page | `StudyWriteup` |
 | `/runs/:slug/reports/*` (the file's path) | a run's Markdown file (§2.3), an image (§2.4) or an HTML page (§2.5) | `pages/ReportPage.tsx` |
 | `/pages/:id` | a page by a person or an agent (§2.6) | `pages/ReportPage.tsx` (mode `page`) |
-| `/pages/new?study={slug}` or `?run={slug}`, `/pages/:id/edit` | the page editor (§2.6) | `pages/PageEditor.tsx` |
+| `/pages/new?study={slug}` or `?run={slug}`, `/pages/:id/edit` | the page editor (§2.6); `/pages/new` with neither (or both) says to add a page from a run's or a study's Reports | `pages/PageEditor.tsx` |
 | `/s/:token/runs/:slug/reports/*`, `/s/:token/pages/:id` (and the study tab under `/s/:token/studies/:slug`) | the same, read-only, through a share link (§7) | the same |
 
 **Redirects** (client, `replace`): `/runs/:slug/reports/writeup.md` of a study's current audit run goes to
@@ -430,8 +430,8 @@ auditor's image` selected first.
 `/runs/:slug/reports/{path}` for an HTML file (board: `Main.dc.html`, the shelf's HTML item).
 
 - Header row: the file name (mono `--text-14`), then the byline `Uploaded by {login} · {time ago} · {size}`
-  (`--text-13`, `--fg-muted`) and one status label (`--fg-muted`): `Scripts on · no network` or `Scripts off
-  in this project`.
+  (`--text-13`, `--fg-muted`) and one status label (`--fg-muted`): `Interactive: its scripts run, with no network
+  access` or `Static: scripts are off in this project`.
 - Actions: `Open in a new tab` (§4.2) and `Download` (the `download` attribute). For project admins the palette
   adds `Change in settings` (to the project settings, §2.9).
 - The frame: `<iframe class="report-frame" sandbox="allow-scripts" src="{frame url}" title="{path}, uploaded
@@ -763,7 +763,7 @@ extends the same check to every path `veiled_file` names; this spec's routes bel
   are refused as in `check_path`.
 - **HTML response headers**: `Content-Type: text/html; charset=utf-8`, `Referrer-Policy: no-referrer`,
   `Cache-Control: private, no-store`, `X-Frame-Options: SAMEORIGIN`, `X-Robots-Tag: noindex`,
-  `Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=()`, and the frame CSP, with
+  `X-DNS-Prefetch-Control: off`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=()`, and the frame CSP, with
   `{base}` the request's own scheme and host (`Host` is already checked against `COSMOS_ALLOWED_HOSTS`) and
   `{token}` the frame token:
 
@@ -867,7 +867,7 @@ StudyLink {                      // set for files of a study's audit runs
 
 ReportDoc {
   key: string,                   // the document key (§4.7), e.g. "study:st4dy7ab:writeup.md"
-  source: {run: {slug, name}, path, sha256, size} | {page: int},
+  source: {run: {slug, name}, path, sha256, size} | {page: int},  // sha256: its first 12 hex characters
   title: string | null,
   author: Author, created_at, updated_at: datetime | null,
   final: bool | null,            // writeup.json's final; null without it
@@ -1527,8 +1527,11 @@ which have daylight values.
   no directive that stops it. What it could carry out is what it can read: the page's own content, which its
   uploader wrote, its run's images, and the frame URL, a token that opens only that run's report and images for
   at most 8 hours, and only while its minting user still has the project or its link still opens. Frame
-  responses send `Referrer-Policy: no-referrer`. The project switch turns scripts off for teams that want no
-  running code at all.
+  responses send `Referrer-Policy: no-referrer` and `X-DNS-Prefetch-Control: off`. A script can also reach a
+  server of its choosing through WebRTC, which CSP does not govern either. So "no network" holds for the
+  page's own requests (fetch, XHR, WebSocket, images, styles, fonts, scripts, forms, pop-ups), not for leaving
+  the frame. The project switch turns scripts off for teams that want no running code at all (a clicked link
+  can still take a static page's frame elsewhere).
 - **No message channel.** The app never listens to messages from a frame; the frame's height is the layout's.
 - **Images.** Validated structurally before they are stored as images; type from the bytes, never from the
   name; trailing data refused (no polyglots); animated images refused; dimensions capped; served with

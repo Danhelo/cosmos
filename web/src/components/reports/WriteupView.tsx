@@ -16,7 +16,7 @@ import { copyFailed, copyText } from "../CopyButton";
 import { PrintedTime } from "../Print";
 import { useShortcuts } from "../Shortcuts";
 import { openThread } from "../threads/store";
-import { Avatar, Badge, Callout, cx, Icon, Markdown, useToast } from "../ui";
+import { Avatar, Badge, Callout, cx, DisplayText, Icon, Markdown, useToast } from "../ui";
 import { DocOutline } from "./DocOutline";
 import { MarginNotes } from "./MarginNotes";
 import { ReportBlock, type BlockContext } from "./ReportBlock";
@@ -403,7 +403,7 @@ export function WriteupView({ doc, selection, canComment, onCommentAway, onThrea
           <ul>
             {doc.orphans.map((o) => (
               <li key={o.comment_target_id} className="orphan-thread">
-                <blockquote className={o.kind === "heading" ? "serif" : undefined}>{o.excerpt}</blockquote>
+                <blockquote className={o.kind === "heading" ? "serif" : undefined}>{o.kind === "heading" ? <DisplayText text={o.excerpt} /> : o.excerpt}</blockquote>
                 <OrphanLink targetId={o.comment_target_id} />
               </li>
             ))}

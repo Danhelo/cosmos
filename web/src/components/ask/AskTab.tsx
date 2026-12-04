@@ -134,6 +134,7 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
   const gone = convo.error instanceof ApiError && convo.error.status === 404;
   useEffect(() => {
     if (gone) show(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- show is a new function each render; this runs when the conversation goes
   }, [gone]);
 
   // a conversation moved since its link was made: its thread now
@@ -142,6 +143,7 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
     if (!moved) return;
     show(null);
     openPanel("threads", threadKey(moved));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- show and openPanel are read when the conversation moves, not watched
   }, [moved]);
 
   // the agent of a new conversation: the one the viewer picked here, else the project's default
@@ -158,6 +160,7 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
     setPicked(null);
     show(null);
     setPending({ ...taken, key });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per question the palette offers; key and show are read then
   }, [offered]);
 
   const [sendError, setSendError] = useState<string>();
@@ -184,6 +187,7 @@ export function AskTab({ context, targets }: { context: AskContext; targets?: Th
       setDraft(draftKey, pending.text);
       setSendError(e instanceof Error ? e.message : String(e));
     });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- newDestination is rebuilt every render; it is read when a pending question is handled
   }, [pending, team, key]);
 
   const [moving, setMoving] = useState(false);

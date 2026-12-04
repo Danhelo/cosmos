@@ -231,8 +231,8 @@ def link_repos(
         if name not in offered:
             raise HTTPException(422, f"{name} is not in this installation, or you cannot read it")
         chosen.append(offered[name])
-    public = [repo["full_name"] for repo in chosen if repo.get("private") is False]
-    readable(db, settings, caller.user, public, site_admin=caller.site_admin)  # public ones take push access
+    # Reading a repo is not enough to link it: that takes push access (`readable`).
+    readable(db, settings, caller.user, [repo["full_name"] for repo in chosen], site_admin=caller.site_admin)
     check_unlinked(db, caller, [repo["full_name"] for repo in chosen], project.id)
     for repo in chosen:
         link = db.scalar(

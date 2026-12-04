@@ -325,8 +325,8 @@ export function paletteGroups(input: PaletteInput): PaletteGroup[] {
   const groups: PaletteGroup[] = [];
   const add = (id: PaletteGroupId, rows: PaletteRow[]) => rows.length && groups.push({ id, label: GROUP_LABELS[id], rows });
 
-  if (ask) add("ask", [askRow(ask, input.text)]);
   if (!text) {
+    if (ask) add("ask", [askRow(ask, input.text)]);
     if (!review) add("recent", input.recent ?? []);
     add("goto", goto);
     // the group's name says what its rows are: no kind word on them, only their keys
@@ -341,7 +341,12 @@ export function paletteGroups(input: PaletteInput): PaletteGroup[] {
     .map((m) => m.row);
   const server = review || text.length < 2 ? [] : (input.server ?? []);
   const rows = [...local, ...server];
+  // text that finds something here and is not a question is looking for it: the matches lead and the Ask row
+  // follows them (decided on the local matches, so the server's rows arriving never move the Ask row up)
+  const askFirst = !local.length || looksLikeQuestion(text);
+  if (ask && askFirst) add("ask", [askRow(ask, input.text)]);
   add("goto", rows.length ? rows : [{ id: "nothing", label: "Nothing found", still: true }]);
+  if (ask && !askFirst) add("ask", [askRow(ask, input.text)]);
   return groups;
 }
 
@@ -385,7 +390,8 @@ export function serverRows(project: string, text: string, found: FindResult | nu
   const rows: PaletteRow[] = [];
   if (found) {
     for (const s of found.studies) rows.push({ id: `study:${s.slug}`, label: s.name, icon: "flask", kind: "study", to: s.url });
-    for (const r of found.runs) rows.push({ id: `run:${r.slug}`, label: r.name || r.slug, icon: "grid", kind: "run", to: r.url });
+    // runs often share a name (a nightly job): the slug and the sample count tell them apart
+    for (const r of found.runs) rows.push({ id: `run:${r.slug}`, label: r.name || r.slug, secondary: r.name ? `${r.slug} · ${plural(r.samples, "sample")}` : plural(r.samples, "sample"), icon: "grid", kind: "run", to: r.url });
     for (const s of found.samples) rows.push({ id: `sample:${s.id}`, label: `${s.scenario} / ${s.condition} / epoch ${s.epoch}`, secondary: s.run_name || s.run, icon: "circle-dot", kind: "sample", to: s.url });
     for (const f of found.findings) rows.push({ id: `finding:${f.run}:${f.index}`, label: f.title, secondary: f.run_name || f.run, icon: "bulb", kind: "finding", to: f.url });
     for (const h of found.highlights) {

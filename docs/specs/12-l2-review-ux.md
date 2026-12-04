@@ -2,9 +2,9 @@
 
 The screens of [12](12-l2-review.md) and the Results tab of [11](11-l2-studies.md): what each shows, hides and
 logs, its layout at 1280 and 390 px, its keyboard path, and its empty and error states. Written 2026-11-06 for
-the direction Daniel approved: **Read is the default for everyone, and blind review is opt-in.** Built against
+the direction the maintainer approved: **Read is the default for everyone, and blind review is opt-in.** Built against
 `docs/ui.md`, `docs/design.md`, and in ma-auto-evals `docs/level2-interface.md` §6.2–6.5, §8 and
-`experiments/l2/claims.py` (`main` at `fbfe17b`, plus `sarah/l2-review-and-stops`). Where this note and
+`experiments/l2/claims.py` (`main` at `fbfe17b`, plus an L2 development branch, `l2-review-and-stops`). Where this note and
 spec 12's Contract differ, the Contract wins.
 
 ## 0. The model
@@ -19,7 +19,7 @@ spec 12's Contract differ, the Contract wins.
 
 ## 1. Citations: what claims carry today
 
-**Found (read only):** citations already exist. In ma-auto-evals `origin/main` (`fbfe17b`), and unchanged on the newer `sarah/l2-review-and-stops`, every claim in `claims.json` has an `evidence` list:
+**Found (read only):** citations already exist. In ma-auto-evals `origin/main` (`fbfe17b`), and unchanged on the newer `l2-review-and-stops` branch, every claim in `claims.json` has an `evidence` list:
 - `end_audit` refuses an empty list for every kind except `other`.
 - Each item is either `{"call": N}`, a call in `trace.jsonl` to `scores`, `transcript`, `find`, `run_python` or `list_runs`; or `{"variant", "epoch", "post", "quote"?}`, a post in a sample.
 - `existence` claims must cite posts with quotes of at least three words.
@@ -28,7 +28,7 @@ No separate `citations` field exists yet.
 
 **Design.**
 - **Citations are evidence, not verdicts.** They show in Read and stay visible in blind review.
-- **The source field:** cosmos reads `citations` if a claim has one; otherwise it reads `evidence`. That way Sarah can add a richer field later and older studies still work.
+- **The source field:** cosmos reads `citations` if a claim has one; otherwise it reads `evidence`. That way L2 can add a richer field later and older studies still work.
 - **How each citation resolves and renders:**
 
 | Citation | Resolves to | Rendered as (text only) | Opens |
@@ -109,7 +109,7 @@ H1 Review blind · claim 4 of 6   [Leave review]          ┌ claim 4 of 6      
 - the recount's verdict and p;
 - other people's answers;
 - L2's prose conclusions;
-- the draft review on `sarah/l2-review-and-stops` (the `review.json` critique, unchecked AI text).
+- the draft review on the `l2-review-and-stops` branch (the `review.json` critique, unchecked AI text).
 
 Shown: the claim's words and fields, the citations with raw k/n, and links to open each one in context. Opening a citation leaves the review route, so the review page keeps your place. "Open report" stays visible and isn't logged.
 
@@ -220,7 +220,7 @@ cosmos draws a seeded, stratified random sample.
 - **Time per claim:** it shows effort, not quality. Read it next to q₀ and q₁, never alone.
 - **Judge audit:** agreement with people bounds the judge's error only as well as people agree with each other. The audit page shows how often reviewers agreed on items labelled more than once.
 
-## 9. Decisions (settled with Daniel, 2026-11-06)
+## 9. Decisions (settled 2026-11-06)
 
 1. Nobody is blind by default. There are no assignments, no reviewer targets and no "reviewer N of 3". A per-user preference can make blind review the default.
 2. Fisher p is hidden only inside a blind review, for unanswered claims. It's shown everywhere else, the Results tab included.
@@ -247,7 +247,7 @@ cosmos draws a seeded, stratified random sample.
   - `highlights.rejected_by`, `highlights.rejected_at`.
   - API: `GET /api/studies/{slug}/claims?blind=1` omits the verdict, reasons, the recount's p and people's answers on claims the caller hasn't answered. Without `blind`, everything is returned.
 - **Assumed `claims.json` shape** (ma-auto-evals `fbfe17b`): `[{text, kind, <kind fields>, evidence: [{"call": N} | {"variant", "epoch", "post", "quote"?}], verdict, reasons}]`. cosmos reads `citations` when present, with the same item shapes, else `evidence`.
-  - **Confirm with Sarah:** whether a separate `citations` field is coming, and whether its items gain anything (for example a per-citation note or a resolved message id), which cosmos would render as text.
+  - **Confirm with the L2 maintainers:** whether a separate `citations` field is coming, and whether its items gain anything (for example a per-citation note or a resolved message id), which cosmos would render as text.
   - Post keys are matched on `post` seq within the variant's sample for that epoch.
 - **Mock and browser check:**
   - a study with 9 claims: 2 disagreeing, 1 `existence`, 1 unresolved citation;

@@ -382,7 +382,7 @@ function search(query: URLSearchParams) {
         if (query.get("tag") && !tg.messageCarries(s.run_slug ?? "", s.id, branch.summary.key, message.seq, query.get("tag")!)) continue;
         if (words.every((w) => text.includes(w))) {
           const headline = message.content.replace(new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi"), "\u0001$1\u0002");
-          hits.push({ message, project: run?.project ?? "ma-auto-evals", run_slug: s.run_slug ?? "k7q2m4xa", run_name: run?.name ?? null, sample_id: s.id, scenario: s.scenario, condition: s.condition, epoch: s.epoch, branch_key: branch.summary.key, headline });
+          hits.push({ message, project: run?.project ?? "evals-lab", run_slug: s.run_slug ?? "k7q2m4xa", run_name: run?.name ?? null, sample_id: s.id, scenario: s.scenario, condition: s.condition, epoch: s.epoch, branch_key: branch.summary.key, headline });
         }
       }
     }
@@ -895,6 +895,10 @@ const routes: [string, RegExp, Handler][] = [
         usage: [],
         tokens: [],
       });
+      // a new agent on its owner's machine answers only its owner, and auto-triage only once they opt in
+      if (input.runner === "bridge") agent.settings = { ...agent.settings, who_can_mention: "owner", auto_triage: false };
+      Object.assign(agent.settings, input.settings ?? {});
+      agent.can_mention = agent.settings.who_can_mention === "project" || agent.is_owner;
       fx.agents.push(agent);
       const token = input.runner === "hosted" ? null : agentToken(agent).token;
       return { agent, token, webhook_secret: null };
@@ -933,6 +937,8 @@ const routes: [string, RegExp, Handler][] = [
           const added = (patch.settings.mention_logins ?? []).some((login) => !before.has(login.trim().replace(/^@/, "").toLowerCase()));
           if (width[who] > width[agent.settings.who_can_mention] || added)
             fail(403, `settings.who_can_mention: only the owner of @${agent.handle} (${agent.owner?.login}) can let more people wake it, as it answers on their plan or key`);
+          if (patch.settings.auto_triage && agent.settings.auto_triage === false)
+            fail(403, `settings.auto_triage: only the owner of @${agent.handle} (${agent.owner?.login}) can let auto-triage wake it, as it answers on their plan or key`);
         }
         if (patch.settings.mention_logins) patch.settings.mention_logins = [...new Set(patch.settings.mention_logins.map((login) => login.trim().replace(/^@/, "").toLowerCase()))].sort();
         agent.settings = { ...agent.settings, ...patch.settings, webhook_url: url };
@@ -1650,7 +1656,12 @@ const filePathOf = (m: RegExpMatchArray) => m[2]!.split("/").map(decodeURICompon
 
 routes.unshift(
   ["GET", /^\/api\/runs\/([^/]+)\/reports$/, (m, q) => rp.runShelf(decodeURIComponent(m[1]!), reportLimit(q)) ?? notFound("run")],
-  ["GET", /^\/api\/studies\/([^/]+)\/reports$/, (m, q) => rp.studyShelf(decodeURIComponent(m[1]!), reportLimit(q)) ?? notFound("study")],
+  [
+    "GET",
+    /^\/api\/studies\/([^/]+)\/reports$/,
+    // Home's extra studies (./home) have nothing on their shelf
+    (m, q) => rp.studyShelf(decodeURIComponent(m[1]!), reportLimit(q)) ?? (extraStudyDetail(decodeURIComponent(m[1]!)) ? rp.emptyShelf(reportLimit(q)) : notFound("study")),
+  ],
   ["GET", /^\/api\/runs\/([^/]+)\/reports\/(.+)$/, (m) => rp.reportView(decodeURIComponent(m[1]!), filePathOf(m)) ?? notFound("report")],
   [
     "GET",

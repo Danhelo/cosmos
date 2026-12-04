@@ -2,7 +2,9 @@ name: Compat
 
 # Weekly (and on demand): parse the committed fixtures and a fresh inspect_swarm log with the latest
 # inspect_ai and inspect_swarm releases, so a format change upstream fails here before a real upload hits it.
-# The repository's own pin stays as it is; this job only upgrades its throwaway environment.
+# The repository's own lockfile stays as it is; this job only upgrades its throwaway environment.
+# A failed scheduled run opens an issue labelled `compat` (or comments on the open one), so it is seen;
+# docs/compatibility.md says which releases are supported.
 
 on:
   schedule:
@@ -35,15 +37,48 @@ jobs:
       - name: Install locked environment
         run: uv sync --locked
       - name: Upgrade to the latest inspect_ai and inspect_swarm
-        # The locked environment has both at their pins (inspect_swarm through the dev group); upgrade them
-        # past the pins in this environment only.
+        # The locked environment has both at their locked versions (inspect_swarm through the dev group);
+        # upgrade them, and what they need, in this environment only.
         run: |
           uv pip install --upgrade inspect-ai inspect-swarm
           uv pip show inspect-ai inspect-swarm
       - name: Write a fresh swarm log (scripted mockllm members, no network)
+        id: fresh
         run: uv run --no-sync python scripts/make_swarm_log.py "$RUNNER_TEMP/swarm"
+      # Runs even when the fresh log could not be written, so the committed fixtures are still checked.
       - name: Parse the committed fixtures and the fresh log
-        run: >-
-          uv run --no-sync python scripts/compat_check.py
-          tests/fixtures/mockrun tests/fixtures/rollback tests/fixtures/inspect
-          --swarm tests/fixtures/swarm --swarm "$RUNNER_TEMP/swarm"
+        if: ${{ !cancelled() }}
+        env:
+          FRESH_OK: ${{ steps.fresh.outcome == 'success' }}
+        run: |
+          fresh=()
+          if [ "$FRESH_OK" = true ]; then fresh=(--swarm "$RUNNER_TEMP/swarm"); fi
+          uv run --no-sync python scripts/compat_check.py \
+            tests/fixtures/mockrun tests/fixtures/rollback tests/fixtures/inspect \
+            --swarm tests/fixtures/swarm --swarm tests/fixtures/swarm-0.3 --swarm tests/fixtures/swarm-0.4 \
+            "${fresh[@]}"
+
+  report:
+    name: Open or update the compat issue
+    needs: [latest]
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or comment on the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Compat: the latest inspect_ai or inspect_swarm no longer parses"
+          body="The weekly compat job failed: $RUN_URL. See docs/compatibility.md for what it checks."
+          gh label create compat --color d93f0b --description "The weekly compat job" 2>/dev/null || true
+          number=$(gh issue list --label compat --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Failed again: $RUN_URL"
+          else
+            gh issue create --title "$title" --label compat --body "$body"
+          fi

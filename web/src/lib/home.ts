@@ -5,6 +5,7 @@
 import type { HomeStudy, InterventionCounts, ProjectHome, RunHealthSummary, StudySummary } from "../api";
 import { canReviewBlind } from "./blind";
 import { plural, timeAgo } from "./format";
+import { levelCount } from "./health";
 import { usd } from "./studies";
 
 /** Dollars as the board writes them: cents, and the further digits of a small amount only when they say something
@@ -125,7 +126,7 @@ export function runNote(run: { status: string; stalled?: boolean; health?: RunHe
     parts.push({ text: word, tone: word === "failed" ? "danger" : word === "running" ? "aurora" : "muted" });
   } else if (run.health && run.health.samples.clean + run.health.samples.notice + run.health.samples.dirty > 0) {
     const { clean, notice, dirty } = run.health.samples;
-    parts.push({ text: dirty > 0 ? `${dirty} dirty` : notice > 0 ? `${notice} with notices` : `${clean} clean`, tone: "fg2" });
+    parts.push({ text: dirty > 0 ? levelCount("dirty", dirty) : notice > 0 ? levelCount("notice", notice) : levelCount("clean", clean), tone: "fg2" });
   }
   const rejected = run.interventions?.rejected ?? 0;
   if (rejected > 0) parts.push({ text: plural(rejected, "rejected op"), tone: "muted" });

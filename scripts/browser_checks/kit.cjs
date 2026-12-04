@@ -253,7 +253,7 @@ async function gallery(context, origin, cfg, ctx, problem) {
   await page.keyboard.press("Enter");
   await page.waitForTimeout(100);
   check((await page.locator("dialog[open]").count()) === 1, "ConfirmDialog: Enter confirms before the name is typed");
-  await page.keyboard.type("orbit-dev");
+  await page.keyboard.type("playground");
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => !document.querySelector("dialog[open]"), null, { timeout: 3000 }).catch(() => undefined);
   check((await page.locator("dialog[open]").count()) === 0, "ConfirmDialog: Enter in its field with the name typed does not confirm");

@@ -79,7 +79,7 @@ export function isReadingPage(pathname: string): boolean {
   return /^\/samples\/[^/]+\/?$|^\/compare\/?$|^\/runs\/[^/]+\/reports(\/|$)/.test(pathname) || (/^\/pages\/[^/]+\/?$/.test(pathname) && !/^\/pages\/new\/?$/.test(pathname));
 }
 
-/** The sidebar's places, the same six in every project. */
+/** The sidebar's places: six, less Studies and Interventions in a project that has none (a plain Inspect one). */
 export type PlaceId = "home" | "studies" | "runs" | "interventions" | "highlights" | "agents";
 
 export interface Place {
@@ -96,17 +96,25 @@ export interface PlaceCounts {
   studies: number;
   runs: number;
   agents: number;
+  /** Interventions recorded in the project's runs (orbit_audit); absent from an older server. */
+  interventions?: number;
 }
 
+/**
+ * The places of project `slug`. Studies and Interventions are framework places (L2 studies, orbit_audit's
+ * ops): once the counts say the project has none they are left out, so an Inspect project's sidebar holds only
+ * what it can show. While the counts load every place is listed.
+ */
 export function places(slug: string, counts?: PlaceCounts): Place[] {
-  return [
+  const hidden = new Set<PlaceId>([...(counts && counts.studies === 0 ? ["studies" as const] : []), ...(counts?.interventions === 0 ? ["interventions" as const] : [])]);
+  return ([
     { id: "home", label: "Home", icon: "home", to: projectPath(slug) },
     { id: "studies", label: "Studies", icon: "flask", to: projectPath(slug, "/studies"), count: counts?.studies || undefined },
     { id: "runs", label: "Runs", icon: "grid", to: projectPath(slug, "/runs"), count: counts?.runs },
     { id: "interventions", label: "Interventions", icon: "swap", to: projectPath(slug, "/interventions") },
     { id: "highlights", label: "Highlights", icon: "highlighter", to: projectPath(slug, "/highlights") },
     { id: "agents", label: "Agents", icon: "orbit", to: projectPath(slug, "/agents"), count: counts?.agents || undefined },
-  ];
+  ] satisfies Place[]).filter((p) => !hidden.has(p.id));
 }
 
 /** The place `pathname` is in, in a project's scope: Runs also on a run's and a sample's page and on a judge

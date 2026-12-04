@@ -63,7 +63,7 @@ function Now({ agent, onChanged }: { agent: ProjectAgent; onChanged: () => void 
   const now = agent.now!;
   const thread = now.thread;
   // the mention's own state (its step and who may stop it) only where the viewer may open its thread
-  const state = useAsync(() => (thread ? api.mentionSteps(now.mention_id).then((s) => s.mention) : Promise.resolve(null)), [now.mention_id, thread !== null, now.step?.key, now.step?.status]);
+  const state = useAsync(() => (thread ? api.mentionSteps(now.mention_id).then((s) => s.mention) : Promise.resolve(null)), [now.mention_id, thread !== null, now.step?.key, now.step?.status], { keepPrevious: true });
   const stop = useAction();
   const mention = state.data;
   const line = mention ? turnLine(mention)?.text : null;
@@ -222,10 +222,11 @@ function AgentOf({ project, handle }: { project: string; handle: string }) {
   useDocumentTitle(name, [projectName(me, project), "Agents"]);
   const arrive = useArrival(agent !== undefined, `${project}/${handle}`);
   usePanel({ kind: "other", scope: { project }, context: { type: "project", id: project, url: agentPath(project, handle), label: "this project" } });
+  const reloadAgent = state.reload;
   const changed = useCallback(() => {
-    state.reload();
+    reloadAgent();
     setVersion((v) => v + 1);
-  }, [state.reload]);
+  }, [reloadAgent]);
   const crumbs = [{ label: "Agents", to: projectPath(project, "/agents") }, { label: `@${handle}` }];
 
   if (!agent) {

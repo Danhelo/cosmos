@@ -1,12 +1,22 @@
 """inspect_swarm (Meridian): a swarm of members replaces the task's solver.
 
-Checked against a real log, ``inspect_swarm`` 0.2.1 on ``inspect_ai`` 0.3.286 (tests/fixtures/swarm,
-written by scripts/make_swarm_log.py; the weekly compat job parses a fresh one with the latest releases).
-The records it writes (format ``version`` 1), as this adapter reads them:
+Checked against real logs from two formats (both written by scripts/make_swarm_log.py; the weekly compat job
+parses a fresh one with the latest releases):
+
+- ``inspect_swarm`` 0.4.4 on ``inspect_ai`` 0.3.294 (tests/fixtures/swarm-0.4): the evidence is ``swarm``
+  events (``kind``, ``member``, ``data``) and the channels' traffic ``communication`` events, both with
+  source ``inspect_swarm``; one timeline ``swarm`` holds a span per member; the store keeps
+  ``inspect_swarm:result_id``, the id of the ``result_record`` event that holds the result. 0.3.x wrote
+  the same records as info events (``type`` ``swarm_start``, ``result_record``, ...).
+- ``inspect_swarm`` 0.2.1 on ``inspect_ai`` 0.3.286 (tests/fixtures/swarm): info events only, a timeline
+  per member, and the result in the store as ``inspect_swarm:result``.
+
+The records (format ``version`` 1), as this adapter reads them:
 
 - a timeline per member, named after it (description ``Swarm member``), holding that member's agent span:
-  its model calls and tool spans;
-- store ``inspect_swarm:result``: ``members[{name, role, state, status, submitted, time, sandbox,
+  its model calls and tool spans; or (0.3 on) one timeline whose spans are named after the members;
+- the result, from store ``inspect_swarm:result`` or the ``result_record`` event the store's
+  ``inspect_swarm:result_id`` names: ``members[{name, role, state, status, submitted, time, sandbox,
   gate_checks, gate_passes, first_pass_time}]`` in roster order and ``final{mode, member, reason,
   provisional}``, ``member`` being the member whose output is the answer (``None`` without one). A
   member's ``status`` is how it ended: ``submitted``, ``unsubmitted``, ``stopped``, ``cancelled``,
@@ -21,15 +31,16 @@ The records it writes (format ``version`` 1), as this adapter reads them:
   ``longest_member_steps``, ``never_acted``, ``tools_unwired`` and ``members[{name, tokens, cost,
   running_time, gate_checks, gate_passes, comm{<channel>: {records, record_bytes, rejections{<control>:
   n}, reads, listings}}, waits, waits_by_outcome, wait_time, idle_time}]``;
-- info events with source ``inspect_swarm``: the ledger and the metrics again (``type`` ``ledger`` or
-  ``metrics`` and the record's fields; read when the store lacks the key), and evidence ``{version,
-  type, kind, member, span_id, ...}``: ``result`` (``member_result`` with the member's ``status``,
-  ``final`` with the chosen ``member``) and ``comm`` (``sent``, ``delivered``, ``read``, ``waited``: the
-  channels' traffic, which the metrics count).
+- events: the ledger and the metrics again (kind ``ledger`` or ``metrics``; read when the store lacks the
+  key), the result record, the start marker ``swarm_start``, and evidence: ``member_result`` (the
+  member's ``status``), ``final`` (the chosen ``member``) and the channels' traffic (``sent``,
+  ``delivered``, ``read``, ``waited``), which the metrics count. Before 0.3 the evidence was info events
+  ``{version, type, kind, member, ...}`` of ``type`` ``result`` (kinds ``member_result``, ``final``) and
+  ``comm``.
 
-A store key or an info event ``type`` other than these, or a record version other than 1, is a warning,
-never an exception. Older field names are still read where they are unambiguous (an ``answer`` member
-name, ``meter.tokens``, a ``members`` object keyed by name, totals under ``totals``).
+A store key or an event kind other than these, or a record version other than 1, is a warning, never an
+exception. Older field names are still read where they are unambiguous (an ``answer`` member name,
+``meter.tokens``, a ``members`` object keyed by name, totals under ``totals``).
 """
 
 from __future__ import annotations
@@ -46,8 +57,16 @@ from cosmos.ingest.output import ParsedSample, as_dict, brief
 SOURCE = "inspect_swarm"
 PREFIX = f"{SOURCE}:"
 RECORDS = ("result", "ledger", "metrics")
+EVENT_RECORDS = {"result_record": "result", "ledger": "ledger", "metrics": "metrics"}
+"""Event kinds that carry a record, and the record they carry."""
+RESULT_ID = f"{PREFIX}result_id"
+"""Store key (0.3 on) naming the ``result_record`` event that holds the result."""
 EVIDENCE = frozenset({"result", "comm"})
-"""Info event types that are evidence, not records: the store and the metrics already sum them up."""
+"""Event types that are evidence, not records: the store and the metrics already sum them up."""
+MARKERS = frozenset({"swarm_start", "world_report", "world_service"})
+"""Event kinds that say nothing the records do not: the swarm started, its world's own reports."""
+SWARM_EVENT = "swarm"
+COMM_EVENT = "communication"
 VERSIONS = frozenset({1})
 TOTALS = ("tokens", "cost", "wall_clock", "steps_to_answer", "longest_member_steps")
 COMM_FIELDS = ("records", "record_bytes", "reads", "listings")
@@ -59,7 +78,8 @@ class InspectSwarmAdapter:
 
     def detect(self, log: EvalLog, sample: EvalSample) -> bool:
         return any(str(key).startswith(PREFIX) for key in sample.store or {}) or any(
-            e.event == "info" and getattr(e, "source", None) == SOURCE for e in sample.events
+            e.event == SWARM_EVENT or (e.event == "info" and getattr(e, "source", None) == SOURCE)
+            for e in sample.events
         )
 
     def apply(self, ctx: SampleContext, out: ParsedSample) -> None:
@@ -67,10 +87,10 @@ class InspectSwarmAdapter:
         result, ledger, metrics = (records.get(kind, {}) for kind in RECORDS)
         members = _members(result, ledger, metrics, ctx)
         answer = _answer(result, evidence)
-        timelines = {t.name: t for t in ctx.sample.timelines or []}
+        spans = _member_spans(ctx, members)
         roster, conversations = [], []
         for name in members:
-            events = _timeline_events(timelines[name].root) if name in timelines else []
+            events = _timeline_events(spans[name]) if name in spans else []
             status = (
                 _member(result, name).get("status")
                 or evidence.get(name)
@@ -101,14 +121,17 @@ class InspectSwarmAdapter:
         ctx.sources.add(SOURCE)
 
     def _records(self, ctx: SampleContext) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-        """The three records, from the store first, else from their info events; and what the ``result``
+        """The three records, from the store first, else from their events; and what the ``result``
         evidence says: each member's ``status`` by name, and the chosen member under ``None``."""
         records: dict[str, dict[str, Any]] = {}
+        result_id: Any = None
         for key, value in (ctx.sample.store or {}).items():
             if not str(key).startswith(PREFIX):
                 continue
             kind = str(key)[len(PREFIX) :]
-            if kind not in RECORDS:
+            if key == RESULT_ID:
+                result_id = value
+            elif kind not in RECORDS:
                 ctx.warn(f"unknown inspect_swarm store key {key!r}")
             elif not isinstance(value, dict):
                 ctx.warn(f"inspect_swarm store key {key!r} is not an object: {brief(value)}")
@@ -116,43 +139,96 @@ class InspectSwarmAdapter:
                 _check_version(ctx, key, value)
                 records[kind] = value
         evidence: dict[Any, Any] = {}
+        results: list[dict[str, Any]] = []
         for _, event in ctx.events():
-            if event.event != "info" or getattr(event, "source", None) != SOURCE:
+            if (swarm := _swarm_event(event)) is None:
                 continue
-            data = as_dict(getattr(event, "data", None))
-            kind = _record_kind(data)
-            if kind in RECORDS:
+            kind, sub, member, data = swarm
+            if kind == "result_record":
+                results.append(data)
+            elif kind in EVENT_RECORDS:
                 if kind not in records:
                     _check_version(ctx, f"{kind} event", data)
                     records[kind] = {k: v for k, v in data.items() if k not in ("event", "type", "kind")}
             elif kind in EVIDENCE:
-                if kind == "result" and data.get("kind") == "member_result" and data.get("member"):
-                    evidence[data["member"]] = data.get("status")
-                elif kind == "result" and data.get("kind") == "final":
-                    evidence[None] = data.get("member")
-            else:
-                ctx.warn(f"unknown inspect_swarm event: {brief(getattr(event, 'data', None))}")
+                if kind == "result" and sub == "member_result" and member:
+                    evidence[member] = data.get("status")
+                elif kind == "result" and sub == "final":
+                    evidence[None] = member
+            elif kind not in MARKERS:
+                ctx.warn(f"unknown inspect_swarm event: {brief(_event_data(event))}")
+        if "result" not in records and (record := _result_record(ctx, results, result_id)) is not None:
+            _check_version(ctx, "result record", record)
+            records["result"] = record
         return records, evidence
+
+
+def _swarm_event(event: Any) -> tuple[str | None, Any, Any, dict[str, Any]] | None:
+    """An inspect_swarm event as ``(type, kind, member, data)``, or None for any other event.
+
+    A ``swarm`` event (0.4 on) is read as the info event an earlier inspect_swarm wrote for it: its
+    ``member_result`` and ``final`` kinds are ``result`` evidence. ``communication`` events are the
+    channels' traffic, which the metrics already count.
+    """
+    if getattr(event, "source", None) != SOURCE and event.event != SWARM_EVENT:
+        return None
+    if event.event == "info":
+        data = as_dict(getattr(event, "data", None))
+        return _record_kind(data), data.get("kind"), data.get("member"), data
+    if event.event == SWARM_EVENT:
+        data, kind = as_dict(getattr(event, "data", None)), getattr(event, "kind", None)
+        member = getattr(event, "member", None) or data.get("member")
+        if kind in ("member_result", "final"):
+            return "result", kind, member, data
+        return kind if isinstance(kind, str) else None, None, member, data
+    if event.event == COMM_EVENT:
+        return "comm", getattr(event, "kind", None), getattr(event, "agent", None), {}
+    return None
+
+
+def _event_data(event: Any) -> Any:
+    if event.event == SWARM_EVENT:
+        return {"kind": getattr(event, "kind", None), **as_dict(getattr(event, "data", None))}
+    return getattr(event, "data", None)
+
+
+def _result_record(
+    ctx: SampleContext, results: list[dict[str, Any]], result_id: Any
+) -> dict[str, Any] | None:
+    """The result record the store's ``result_id`` names, else the last one written (the outermost of
+    nested swarms), without its ``id``."""
+    if result_id is not None:
+        named = [r for r in results if r.get("id") == result_id]
+        if not named:
+            ctx.warn(f"the store names inspect_swarm result record {brief(result_id)}, which no event holds")
+            return None
+        results = named
+    if not results:
+        return None
+    return {k: v for k, v in results[-1].items() if k not in ("id", "type", "event")}
 
 
 def _annotate(event: Any) -> dict[str, Any] | None:
     """Timeline fields of an inspect_swarm event: its source and a one-line ``summary`` of what happened
     (``sent on shared_memory``, ``react-2 submitted``, ``answer: react-2``) instead of the raw record."""
-    data = getattr(event, "data", None)
-    if getattr(event, "source", None) != SOURCE or not isinstance(data, dict):
+    if event.event == "info" and not isinstance(getattr(event, "data", None), dict):
         return None
-    kind, sub = _record_kind(data), data.get("kind")
+    if (swarm := _swarm_event(event)) is None:
+        return None
+    kind, sub, member, data = swarm
+    if event.event == COMM_EVENT:
+        data = {"channel": getattr(event, "channel", None), "rejected": getattr(event, "rejected", None)}
     if kind == "comm":
         summary = f"{sub or 'comm'} on {data.get('channel') or 'a channel'}"
         if data.get("rejected"):
             summary += " (rejected)"
     elif kind == "result" and sub == "final":
-        summary = f"answer: {data['member']}" if data.get("member") else "no answer"
+        summary = f"answer: {member}" if member else "no answer"
     elif kind == "result":
-        summary = f"{data.get('member') or 'member'} {data.get('status') or 'finished'}"
+        summary = f"{member or 'member'} {data.get('status') or 'finished'}"
     else:
         summary = str(kind or "record")
-    return {"source": SOURCE, "summary": summary, "member": data.get("member")}
+    return {"source": SOURCE, "summary": summary, "member": member}
 
 
 def _check_version(ctx: SampleContext, what: str, record: dict[str, Any]) -> None:
@@ -193,10 +269,36 @@ def _members(
         for member in _member_list(record):
             names.setdefault(member["name"], None)
     for timeline in ctx.sample.timelines or []:
-        if timeline.name not in names and any(e.event == "model" for e in _timeline_events(timeline.root)):
+        if timeline.name in names or any(_find_span(timeline.root, name) for name in names):
+            continue  # a member's own timeline, or the swarm's, which holds the members' spans
+        if any(e.event == "model" for e in _timeline_events(timeline.root)):
             names.setdefault(timeline.name, None)
     names.pop("default", None)
     return list(names)
+
+
+def _member_spans(ctx: SampleContext, names: list[str]) -> dict[str, Any]:
+    """Each member's span: the root of the timeline named after it (0.2), else the span named after it in
+    a timeline that holds the whole swarm (0.3 on)."""
+    timelines = ctx.sample.timelines or []
+    spans = {t.name: t.root for t in timelines if t.name in names}
+    for name in names:
+        if name not in spans:
+            found = next((s for t in timelines if (s := _find_span(t.root, name)) is not None), None)
+            if found is not None:
+                spans[name] = found
+    return spans
+
+
+def _find_span(span: Any, name: str) -> Any:
+    """The first span below ``span`` (breadth first) named ``name``, else None."""
+    level = [span]
+    while level:
+        children = [item for s in level for item in getattr(s, "content", None) or [] if item.type == "span"]
+        if (found := next((c for c in children if getattr(c, "name", None) == name), None)) is not None:
+            return found
+        level = children
+    return None
 
 
 def _answer(result: dict[str, Any], evidence: dict[Any, Any]) -> str | None:

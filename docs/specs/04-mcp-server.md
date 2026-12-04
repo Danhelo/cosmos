@@ -1,6 +1,6 @@
 # 04 MCP server: any agent can read cosmos
 
-Status: proposed · Depends on: [01](01-projects.md) · Migration: `0008_oauth_mcp`
+Status: built (in 2.0.0; contract in [SPEC.md](../SPEC.md); the 2026-07-28 protocol revision is not supported yet) · Depends on: [01](01-projects.md) · Migration: `0008_oauth_mcp`
 
 ## Goal
 

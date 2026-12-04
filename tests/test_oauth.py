@@ -832,6 +832,23 @@ def test_cimd_cache_lifetime(flow: Flow):
         "fc00::1",
         "fe80::1",
         "224.0.0.1",
+        "64:ff9b::a00:5",  # NAT64 of 10.0.0.5
+        "64:ff9b::7f00:1",  # NAT64 of 127.0.0.1
+        "::a00:5",  # IPv4-compatible 10.0.0.5
+        "::7f00:1",
+        "2002:a00:5::1",  # 6to4 of 10.0.0.5
+        "::ffff:0:7f00:1",  # IPv4-translated (SIIT) 127.0.0.1
+        "::ffff:0:a00:1",  # IPv4-translated 10.0.0.1
+        "fec0::1",  # site-local (deprecated)
+        "64:ff9b:1::a00:5",  # local-use NAT64
+        "2001:db8::1",  # documentation
+        "2001::a00:5",  # Teredo
+        "100::1",  # discard-only
+        "ff0e::1",  # global multicast
+        "4000::1",  # outside global unicast
+        "240.0.0.1",  # reserved
+        "255.255.255.255",
+        "198.18.0.1",  # benchmarking
     ],
 )
 def test_ssrf_guard_refuses_private_addresses(flow: Flow, address: str):
@@ -847,6 +864,12 @@ def test_ssrf_guard_refuses_private_addresses(flow: Flow, address: str):
     backend = oauth._PublicOnlyBackend(lambda host: [address])
     with pytest.raises(httpcore.ConnectError):
         backend.connect_tcp("app.example", 443)
+
+
+def test_addresses_that_carry_a_public_ipv4_one_are_public():
+    assert oauth.is_public("64:ff9b::808:808") and oauth.is_public("::ffff:8.8.8.8")
+    assert oauth.is_public("::ffff:0:808:808") and oauth.is_public("2002:808:808::1")
+    assert oauth.is_public("2606:4700:4700::1111") and oauth.is_public("2a00:1450:4001::200e")
 
 
 def test_ssrf_guard_on_redirects_and_mixed_answers(flow: Flow):

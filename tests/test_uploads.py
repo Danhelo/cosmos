@@ -6,7 +6,7 @@ import json
 import zipfile
 
 import pytest
-from conftest import dev_login
+from conftest import collect_files, dev_login
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -72,9 +72,22 @@ def test_reupload_is_deduplicated(uploader_client: TestClient, upload_run, mockr
     body = response.json()
     assert body["missing"] == [] and body["run_slug"] != first
     assert body["url"] == f"http://testserver/runs/{body['run_slug']}"
+    assert body["same_as"] is None  # the same contents, but not the same files
     assert db.scalar(select(func.count()).select_from(Commit)) == 1
     finish = uploader_client.post(f"/api/uploads/{body['run_slug']}/finish")
     assert finish.json() == {"run_slug": body["run_slug"], "status": "queued", "url": body["url"]}
+
+
+def test_an_upload_of_the_same_files_names_the_run_that_has_them(
+    uploader_client: TestClient, upload_run, mockrun_dir, db
+):
+    first = upload_run(uploader_client, mockrun_dir, MANIFEST)
+    files = collect_files(mockrun_dir)
+    body = announce(uploader_client, files, MANIFEST).json()
+    assert body["same_as"] == {"slug": first, "url": f"http://testserver/runs/{first}"}
+    # the new run is still uploading: it is not offered to the next upload, the first one still is
+    files.pop(next(iter(files)))
+    assert announce(uploader_client, files, MANIFEST).json()["same_as"] is None  # one file fewer
 
 
 def test_put_verifies_hash_and_size(uploader_client: TestClient):
@@ -90,6 +103,38 @@ def test_put_verifies_hash_and_size(uploader_client: TestClient):
     assert uploader_client.post(f"/api/uploads/{slug}/finish").status_code == 200
     assert uploader_client.post(f"/api/uploads/{slug}/finish").json()["status"] == "queued"
     assert uploader_client.put(url, content=data).status_code == 204  # stored already: still a no-op
+
+
+def test_a_wrong_size_announced_first_does_not_block_the_file(uploader_client: TestClient, new_client):
+    """Someone who announces a file's hash with the wrong size and never sends it does not stop others from
+    uploading that file; once the bytes are stored, the size is the stored one."""
+    data = b'{"results": []}'
+    mallory = new_client("mallory", "uploader")
+    body = {"files": [{"path": "results.json", "sha256": sha(data), "size": len(data) + 5}]}
+    assert mallory.post("/api/uploads", json=body).status_code == 201
+    created = announce(uploader_client, {"results.json": data})
+    assert created.status_code == 201, created.text
+    slug = created.json()["run_slug"]
+    assert uploader_client.put(f"/api/uploads/{slug}/blobs/{sha(data)}", content=data).status_code == 204
+    again = mallory.post("/api/uploads", json=body)
+    assert again.status_code == 400 and "different size" in again.json()["detail"]
+
+
+def test_a_size_announced_later_does_not_break_a_pending_upload(uploader_client: TestClient, new_client, db):
+    """Someone who knows the hash of a file another project is about to send announces it with another size,
+    after that project's announcement: its PUT of the real bytes still lands, with their own size."""
+    data = b'{"results": [1, 2, 3]}'
+    slug = announce(uploader_client, {"results.json": data}).json()["run_slug"]
+    mallory = new_client("mallory", "uploader")
+    for size in (len(data) - 4, len(data) + 50):
+        body = {"files": [{"path": "results.json", "sha256": sha(data), "size": size}]}
+        assert mallory.post("/api/uploads", json=body).status_code in (200, 201)  # the second resumes
+    url = f"/api/uploads/{slug}/blobs/{sha(data)}"
+    assert uploader_client.put(url, content=b"x" * (len(data) + 51)).status_code == 413  # still bounded
+    assert uploader_client.put(url, content=b"x" * len(data)).status_code == 400  # and hashed
+    assert uploader_client.put(url, content=data).status_code == 204
+    assert uploader_client.post(f"/api/uploads/{slug}/finish").status_code == 200
+    assert db.get(Blob, sha(data), populate_existing=True).size == len(data)
 
 
 def test_unknown_blob_and_foreign_upload(uploader_client: TestClient, new_client):
@@ -293,7 +338,10 @@ def test_a_nul_in_the_manifest_is_refused(uploader_client: TestClient, manifest:
 def test_size_conflict_with_existing_blob(uploader_client: TestClient):
     digest = sha(b"{}")
     ok = {"manifest": {}, "files": [{"path": "a.json", "sha256": digest, "size": 2}]}
-    assert uploader_client.post("/api/uploads", json=ok).status_code == 201
+    created = uploader_client.post("/api/uploads", json=ok)
+    assert created.status_code == 201
+    slug = created.json()["run_slug"]
+    assert uploader_client.put(f"/api/uploads/{slug}/blobs/{digest}", content=b"{}").status_code == 204
     bad = {"manifest": {}, "files": [{"path": "a.json", "sha256": digest, "size": 3}]}
     assert uploader_client.post("/api/uploads", json=bad).status_code == 400
 

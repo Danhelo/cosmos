@@ -77,6 +77,31 @@ dialog::backdrop {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* a word with its definition (components/Term.tsx): the trigger keeps its text's colour with a dotted rule
+   under it, the card says the word and what it means */
+.term {
+  color: inherit;
+  text-decoration: underline dotted;
+  text-decoration-color: var(--fg-muted);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+.term:hover {
+  color: inherit;
+  text-decoration-color: currentColor;
+}
+.term-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  max-width: 320px;
+}
+.term-card-word {
+  font-weight: 600;
+}
+.term-card-text {
+  color: var(--fg-2);
+}
 /* content still loading (PeekLoad): a fixed size, so the card is placed once */
 .peek-loading {
   display: flex;

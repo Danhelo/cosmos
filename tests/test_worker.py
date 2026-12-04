@@ -3,21 +3,28 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
+import stat
 import threading
+import time
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 import respx
 from fastapi.testclient import TestClient
 from inspect_ai.log import read_eval_log, write_eval_log
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
-from cosmos import cli, jobs, notifications
+from cosmos import cli, jobs, notifications, worker
 from cosmos.auth import utcnow
 from cosmos.config import Settings
+from cosmos.db import make_engine, make_sessionmaker
 from cosmos.ingest import parse
 from cosmos.models import Blob, Job, Message, Project, Run, RunFile, Sample, User
 from cosmos.storage import make_blob_store
@@ -294,13 +301,16 @@ def test_runs_of_a_deleted_project_are_neither_parsed_nor_announced(
     assert db.scalars(select(Job.status).where(Job.run_id == run_row(db, queued).id)).all() == ["done"]
 
 
-def test_worker_stops_when_asked(settings: Settings, clean_db):
+def test_worker_stops_when_asked(settings: Settings, clean_db, tmp_path: Path):
     stop = threading.Event()
     stop.set()
-    assert run_worker(settings, stop=stop) == 0
+    beat = tmp_path / "heartbeat"
+    assert run_worker(settings, stop=stop, heartbeat_file=beat) == 0
     stop.clear()
     thread = threading.Thread(
-        target=run_worker, args=(settings,), kwargs={"stop": stop, "poll_interval": 0.05}
+        target=run_worker,
+        args=(settings,),
+        kwargs={"stop": stop, "poll_interval": 0.05, "heartbeat_file": beat},
     )
     thread.start()
     stop.set()
@@ -457,8 +467,18 @@ def test_cli_backup(uploader_client, upload_run, settings: Settings, monkeypatch
     dumps = list((tmp_path / "backup").glob("cosmos-*.dump"))
     lists = list((tmp_path / "backup").glob("blobs-*.tsv"))
     assert len(dumps) == 1 and dumps[0].read_bytes().startswith(b"PGDMP")
+    assert stat.S_IMODE(dumps[0].stat().st_mode) == 0o600 and stat.S_IMODE(lists[0].stat().st_mode) == 0o600
     lines = lists[0].read_text().splitlines()
     assert lines[0] == "sha256\tsize\tstorage_key" and len(lines) > 1
+
+
+def test_pg_dump_gets_the_password_in_its_environment(tmp_path: Path):
+    url = "postgresql+psycopg://cosmos:s3cr%40t@db.internal:5433/cosmos"
+    argv, env = cli.pg_dump_command(url, tmp_path / "x.dump")
+    assert env == {"PGPASSWORD": "s3cr@t"}
+    assert argv[-1] == "postgresql://cosmos@db.internal:5433/cosmos"
+    assert not any("s3cr" in part for part in argv)
+    assert cli.pg_dump_command("postgresql://cosmos@db/cosmos", tmp_path / "x.dump")[1] == {}
 
 
 def test_failed_reindex_keeps_a_ready_run_ready(
@@ -537,3 +557,428 @@ def test_unscanned_legacy_blob_with_a_secret_fails_the_run(
     assert served.status_code == 200 and served.content[:2] == b"PK"
     db.expire_all()
     assert db.get(Blob, other).scanned_at is not None
+
+
+def test_a_run_without_logs_is_ready_with_a_warning(
+    uploader_client: TestClient, upload_run, settings: Settings, db, tmp_path: Path
+):
+    folder = tmp_path / "notinspect"
+    folder.mkdir()
+    (folder / "hello.json").write_text('{"hello": "world"}')
+    slug = upload_run(uploader_client, folder, {})
+    assert run_worker(settings, once=True) == 1
+    run = run_row(db, slug)
+    assert run.status == "ready" and run.summary["samples"] == 0
+    warnings = uploader_client.get(f"/api/runs/{slug}").json()["warnings"]
+    assert any("no Inspect logs" in w for w in warnings)
+
+
+# --- staying up -----------------------------------------------------------------------------
+
+
+def _wait_for(condition: Callable[[], bool], seconds: float = 10.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.02)
+
+
+def _outage(real: Callable[..., Any], failures: int, calls: list[int]) -> Callable[..., Any]:
+    """`jobs.claim` that fails as if the database were down for its first `failures` calls."""
+
+    def claim(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) <= failures:
+            raise OperationalError("SELECT", {}, Exception("connection refused"))
+        return real(*args, **kwargs)
+
+    return claim
+
+
+def test_worker_survives_a_database_outage(
+    uploader_client: TestClient, upload_run, settings: Settings, db, tmp_path: Path, monkeypatch, caplog
+):
+    """A failing claim is logged and tried again after a wait; the worker then parses the waiting run."""
+    slug = upload_run(uploader_client, ROLLBACK, {})
+    calls: list[int] = []
+    monkeypatch.setattr(worker.jobs, "claim", _outage(jobs.claim, 2, calls))
+    stop = threading.Event()
+    kwargs = {"stop": stop, "poll_interval": 0.01, "heartbeat_file": tmp_path / "beat"}
+    thread = threading.Thread(target=run_worker, args=(settings,), kwargs=kwargs)
+    thread.start()
+    try:
+        _wait_for(lambda: run_row(db, slug).status == "ready")
+    finally:
+        stop.set()
+        thread.join(timeout=10)
+    assert not thread.is_alive()
+    assert "round failed (1 in a row)" in caplog.text  # the main loop's or the agents' thread's claim
+    # with --once (cron, tests) the error is raised, as before
+    calls.clear()
+    with pytest.raises(OperationalError):
+        run_worker(settings, once=True)
+
+
+def test_worker_started_while_the_database_is_down_keeps_trying(settings: Settings, tmp_path: Path, caplog):
+    down = settings.model_copy(update={"database_url": "postgresql+psycopg://cosmos:x@127.0.0.1:9/cosmos"})
+    stop = threading.Event()
+    beat = tmp_path / "beat"
+    kwargs = {"stop": stop, "poll_interval": 0.01, "heartbeat_file": beat, "heartbeat_every": 0.05}
+    thread = threading.Thread(target=run_worker, args=(down,), kwargs=kwargs)
+    thread.start()
+    try:
+        _wait_for(lambda: "worker round failed (2 in a row)" in caplog.text)
+        assert thread.is_alive()
+        assert not beat.exists()  # no heartbeat while the database is out of reach: unhealthy
+    finally:
+        stop.set()
+        thread.join(timeout=10)
+    assert not thread.is_alive()
+
+
+def test_agents_thread_survives_a_failing_claim(settings: Settings, clean_db, monkeypatch, caplog):
+    from cosmos.agents import jobs as agent_jobs
+
+    calls: list[int] = []
+    real = _outage(jobs.claim, 1, calls)
+    stop = threading.Event()
+
+    def claim(*args: Any, **kwargs: Any) -> Any:
+        if len(calls) >= 2:
+            stop.set()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(agent_jobs.jobs, "claim", claim)
+    engine = make_engine(settings.database_url)
+    try:
+        sessions = make_sessionmaker(engine)
+        store = make_blob_store(settings)
+        assert agent_jobs.run_agents(settings, sessions, store, stop, poll_interval=0.01) == 0
+    finally:
+        engine.dispose()
+    assert len(calls) >= 2  # it claimed again after the error instead of dying
+    assert "agent jobs: round failed (1 in a row)" in caplog.text
+
+
+def test_worker_restarts_an_agents_thread_that_ended(
+    settings: Settings, clean_db, tmp_path: Path, monkeypatch
+):
+    from cosmos.agents import jobs as agent_jobs
+
+    starts: list[int] = []
+
+    def short_lived(*args: Any, **kwargs: Any) -> int:
+        starts.append(1)  # ends at once, as a thread killed by a bug would
+        return 0
+
+    monkeypatch.setattr(agent_jobs, "run_agents", short_lived)
+    stop = threading.Event()
+    kwargs = {"stop": stop, "poll_interval": 0.01, "heartbeat_file": tmp_path / "beat"}
+    thread = threading.Thread(target=run_worker, args=(settings,), kwargs=kwargs)
+    thread.start()
+    try:
+        _wait_for(lambda: len(starts) >= 3)
+    finally:
+        stop.set()
+        thread.join(timeout=10)
+
+
+def test_heartbeat_file_and_check(settings: Settings, clean_db, tmp_path: Path, monkeypatch):
+    beat = tmp_path / "beat"
+    stop = threading.Event()
+    kwargs = {"stop": stop, "poll_interval": 0.01, "heartbeat_file": beat, "heartbeat_every": 0.05}
+    thread = threading.Thread(target=run_worker, args=(settings,), kwargs=kwargs)
+    thread.start()
+    try:
+        _wait_for(beat.exists)
+    finally:
+        stop.set()
+        thread.join(timeout=10)
+    age = worker.heartbeat_age(beat)
+    assert age is not None and age < 5
+    monkeypatch.setattr(worker, "HEARTBEAT_FILE", beat)
+    result = CliRunner().invoke(cli.app, ["worker", "--check"])
+    assert result.exit_code == 0, result.output
+    os.utime(beat, (time.time() - 600, time.time() - 600))
+    result = CliRunner().invoke(cli.app, ["worker", "--check"])
+    assert result.exit_code == 1 and "60" in result.output and "seconds ago" in result.output
+    beat.unlink()
+    result = CliRunner().invoke(cli.app, ["worker", "--check"])
+    assert result.exit_code == 1 and "no heartbeat" in result.output
+
+
+def test_the_heartbeat_file_is_the_workers_own(tmp_path: Path):
+    """In the shared temporary directory another local user could make the file and fake the worker's health:
+    it lives in a directory of the user's own, and a file or directory anyone else can write is not believed."""
+    assert worker.HEARTBEAT_FILE.parent.name == f"cosmos-{os.getuid()}"
+    beat = tmp_path / "own" / "worker.heartbeat"
+    worker.touch_private(beat)
+    assert stat.S_IMODE(beat.parent.stat().st_mode) == 0o700 and stat.S_IMODE(beat.stat().st_mode) == 0o600
+    assert worker.heartbeat_age(beat) is not None
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o777)
+    (shared / "worker.heartbeat").touch()
+    assert worker.heartbeat_age(shared / "worker.heartbeat") is None
+    with pytest.raises(PermissionError):
+        worker.touch_private(shared / "worker.heartbeat")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.touch()
+    (beat.parent / "linked").symlink_to(elsewhere)
+    assert worker.heartbeat_age(beat.parent / "linked") is None
+    with pytest.raises(OSError):
+        worker.touch_private(beat.parent / "linked")
+
+
+def test_heartbeat_keeps_a_long_job_from_being_requeued(settings: Settings, db, tmp_path: Path):
+    jobs.enqueue(db, jobs.GITHUB_EVENT)
+    db.commit()
+    job_id = jobs.claim(db).id
+    db.execute(
+        update(Job).values(
+            started_at=func.now() - timedelta(minutes=10), heartbeat_at=func.now() - timedelta(minutes=5)
+        )
+    )
+    db.commit()
+    in_flight = jobs.InFlight()
+    in_flight.hold(jobs.Claim.of(db.get(Job, job_id, populate_existing=True)))
+    engine = make_engine(settings.database_url)
+    try:
+        assert worker.Heartbeat(make_sessionmaker(engine), [in_flight], tmp_path / "beat").beat()
+    finally:
+        engine.dispose()
+    assert jobs.requeue_stale(db).requeued == 0
+    assert (tmp_path / "beat").exists()
+
+
+def test_stopping_mid_parse_puts_the_job_back(
+    uploader_client: TestClient, upload_run, settings: Settings, db, tmp_path: Path, monkeypatch
+):
+    """SIGTERM in the middle of a parse: the parse gets `stop_grace` seconds, then its job goes back to the
+    queue, its attempt not counted, and the worker exits."""
+    slug = upload_run(uploader_client, ROLLBACK, {})
+    parsing = threading.Event()
+
+    def slow(*args: Any, **kwargs: Any) -> bool:
+        parsing.set()
+        for _ in range(500):
+            time.sleep(0.02)
+        raise AssertionError("the parse was not stopped")
+
+    monkeypatch.setattr(worker, "process_job", slow)
+
+    def terminate() -> None:
+        parsing.wait(10)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    before = signal.getsignal(signal.SIGTERM)
+    killer = threading.Thread(target=terminate)
+    killer.start()
+    started = time.monotonic()
+    processed = run_worker(settings, poll_interval=0.01, heartbeat_file=tmp_path / "beat", stop_grace=0.3)
+    killer.join()
+    assert processed == 0 and time.monotonic() - started < 8
+    job = db.scalar(select(Job).where(Job.run_id == run_row(db, slug).id))
+    assert (job.status, job.attempts) == ("queued", 0)
+    assert signal.getsignal(signal.SIGTERM) is before  # the worker's handlers are taken back
+
+
+def test_heartbeat_marks_a_lost_lease(settings: Settings, db, tmp_path: Path):
+    """The job was requeued as this worker's heartbeats lapsed: the next beat says so (`InFlight.lost`)."""
+    jobs.enqueue(db, jobs.GITHUB_EVENT)
+    db.commit()
+    in_flight = jobs.InFlight()
+    in_flight.hold(jobs.Claim.of(jobs.claim(db)))
+    db.execute(
+        update(Job).values(
+            started_at=func.now() - timedelta(minutes=10), heartbeat_at=func.now() - timedelta(minutes=5)
+        )
+    )
+    db.commit()
+    assert jobs.requeue_stale(db).requeued == 1
+    jobs.claim(db)  # another worker holds it now
+    engine = make_engine(settings.database_url)
+    try:
+        assert worker.Heartbeat(make_sessionmaker(engine), [in_flight], tmp_path / "beat").beat()
+    finally:
+        engine.dispose()
+    assert in_flight.lost
+
+
+def test_a_parse_that_lost_its_lease_leaves_the_run_to_the_next_worker(
+    uploader_client: TestClient, upload_run, settings: Settings, db, monkeypatch
+):
+    """The job goes back to the queue while worker A parses (its lease ran out): A's load is rolled back and
+    nothing is announced; the worker that claims the job next loads the run."""
+    slug = upload_run(uploader_client, ROLLBACK, {})
+    real = worker.parse_run_dir
+    announced: list[str] = []
+    monkeypatch.setattr(worker, "after_run", lambda db, settings, run: announced.append(run.slug))
+
+    def lapsed(path: Any) -> Any:
+        with Session(db.get_bind()) as other:  # requeue_stale, on another worker
+            other.execute(update(Job).values(status="queued", heartbeat_at=None))
+            other.commit()
+        return real(path)
+
+    monkeypatch.setattr(worker, "parse_run_dir", lapsed)
+    store = make_blob_store(settings)
+    job = jobs.claim(db, [jobs.PARSE])
+    assert process_job(db, store, job, settings=settings) is False
+    run = run_row(db, slug)
+    assert run.ready_at is None and run.status != "ready" and announced == []
+    assert db.scalar(select(func.count()).select_from(Sample).where(Sample.run_id == run.id)) == 0
+    monkeypatch.setattr(worker, "parse_run_dir", real)
+    job = jobs.claim(db, [jobs.PARSE])
+    assert job.attempts == 2
+    assert process_job(db, store, job, settings=settings) is True
+    assert run_row(db, slug).status == "ready" and announced == [slug]
+    assert db.scalar(select(Job.status).where(Job.id == job.id)) == "done"
+
+
+def test_a_run_too_big_in_total_fails_at_once(
+    uploader_client: TestClient, upload_run, settings: Settings, db
+):
+    slug = upload_run(uploader_client, ROLLBACK, {})
+    run = run_row(db, slug)
+    job = jobs.claim(db, [jobs.PARSE])
+    assert job is not None
+    assert process_job(db, make_blob_store(settings), job, max_run_bytes=1000) is False
+    run = run_row(db, slug)
+    assert run.status == "failed" and "COSMOS_MAX_RUN_MB" in run.error
+    assert db.scalar(select(Job.status).where(Job.id == job.id)) == "failed"  # not retried
+
+
+def test_s3_errors_are_retried(uploader_client: TestClient, upload_run, settings: Settings, db, monkeypatch):
+    class EndpointConnectionError(Exception):
+        pass
+
+    EndpointConnectionError.__module__ = "botocore.exceptions"
+
+    def unreachable(*args: Any, **kwargs: Any) -> list[str]:
+        raise EndpointConnectionError("Could not connect to the endpoint URL")
+
+    monkeypatch.setattr(worker, "materialize_run", unreachable)
+    slug = upload_run(uploader_client, ROLLBACK, {})
+    job = jobs.claim(db, [jobs.PARSE])
+    assert job is not None
+    assert process_job(db, make_blob_store(settings), job) is False
+    assert run_row(db, slug).status == "queued"
+    assert db.scalar(select(Job.status).where(Job.id == job.id)) == "queued"
+
+
+# --- configuration and start-up -------------------------------------------------------------
+
+
+def test_nonsensical_settings_are_refused(settings: Settings):
+    base = settings.model_dump()
+    for change, said in (
+        ({"max_log_mb": 0}, "max_log_mb"),
+        ({"retention_days": 0}, "retention_days"),
+        ({"session_days": -1}, "session_days"),
+        ({"disk_warn_pct": 0}, "disk_warn_pct"),
+        ({"disk_warn_pct": 95, "disk_refuse_pct": 90}, "COSMOS_DISK_REFUSE_PCT"),
+        ({"storage": "s3", "s3_bucket": ""}, "COSMOS_S3_BUCKET"),
+        ({"db_pool_size": 0}, "db_pool_size"),
+        ({"max_run_mb": 0}, "max_run_mb"),
+    ):
+        with pytest.raises(ValueError, match=said):
+            Settings(**{**base, **change})
+    assert Settings(**{**base, "max_run_mb": 1, "max_log_mb": 8}).max_run_bytes == 8 * 1024 * 1024
+
+
+def test_server_commands_explain_a_bad_configuration_in_one_line(settings: Settings, monkeypatch):
+    runner = CliRunner()
+    base = settings.model_dump()
+
+    def bad(**change: Any) -> Callable[[], Settings]:
+        return lambda: Settings(**{**base, **change})
+
+    monkeypatch.setattr(cli, "_settings", bad(secret_key="", dev_login=False))
+    result = runner.invoke(cli.app, ["migrate"])
+    assert result.exit_code == 1 and "COSMOS_SECRET_KEY is required" in result.output, result.output
+    assert "Traceback" not in result.output and len(result.output.splitlines()) <= 3
+    monkeypatch.setattr(cli, "_settings", bad(max_log_mb=0))
+    result = runner.invoke(cli.app, ["worker", "--once"])
+    assert (
+        result.exit_code == 1
+        and "COSMOS_MAX_LOG_MB: Input should be greater than or equal to 1" in result.output
+    )
+    down = settings.model_copy(update={"database_url": "postgresql+psycopg://cosmos:pw@127.0.0.1:9/cosmos"})
+    monkeypatch.setattr(cli, "_settings", lambda: down)
+    result = runner.invoke(cli.app, ["migrate"])
+    assert result.exit_code == 1, result.output
+    assert "cannot reach the database at 127.0.0.1:9/cosmos" in result.output and "pw" not in result.output
+    assert len(result.output.splitlines()) <= 3
+
+
+def test_migrate_says_what_it_did(settings: Settings, clean_db, monkeypatch):
+    monkeypatch.setattr(cli, "_settings", lambda: settings)
+    result = CliRunner().invoke(cli.app, ["migrate"])
+    assert result.exit_code == 0 and "already up to date" in result.output, result.output
+
+
+def test_an_unwritable_blob_store_stops_the_start(settings: Settings, tmp_path: Path, monkeypatch):
+    blocked = tmp_path / "a-file"
+    blocked.write_text("not a folder")
+    monkeypatch.setattr(cli, "_settings", lambda: settings.model_copy(update={"blob_dir": blocked / "blobs"}))
+    result = CliRunner().invoke(cli.app, ["worker", "--once"])
+    assert (
+        result.exit_code == 1 and "cannot keep files" in result.output and "COSMOS_BLOB_DIR" in result.output
+    )
+
+
+def test_readyz_checks_the_database(client: TestClient, make_app, settings: Settings):
+    assert client.get("/readyz").json() == {"ok": True, "database": "ok"}
+    down = settings.model_copy(update={"database_url": "postgresql+psycopg://cosmos:pw@127.0.0.1:9/cosmos"})
+    with TestClient(make_app(down)) as offline:
+        response = offline.get("/readyz")
+        assert response.status_code == 503 and response.json() == {
+            "ok": False,
+            "database": "OperationalError",
+        }
+        assert offline.get("/healthz").status_code == 200  # liveness never touches the database
+
+
+def test_the_hourly_sweep_purges_what_nothing_needs(db: Session, settings: Settings, make_user):
+    """Expired web sessions, OAuth clients that never got a token, and jobs finished a month ago go; what is
+    still live stays. The worker's hourly sweep runs it."""
+    from cosmos.models import OAuthClient, OAuthGrant, WebSession
+    from cosmos.worker import purge_tables, run_worker
+
+    now = utcnow()
+    user = make_user("sam", "user")
+    db.add_all(
+        [
+            WebSession(id="old", user_id=user.id, expires_at=now - timedelta(minutes=1)),
+            WebSession(id="live", user_id=user.id, expires_at=now + timedelta(days=1)),
+        ]
+    )
+    stale = now - timedelta(days=2)
+    unused = OAuthClient(client_id="unused", kind="dcr", created_at=stale)
+    fresh = OAuthClient(client_id="fresh", kind="dcr", created_at=now)
+    used = OAuthClient(client_id="used", kind="dcr", created_at=stale, last_used_at=stale)
+    granted = OAuthClient(client_id="granted", kind="dcr", created_at=stale)
+    db.add_all([unused, fresh, used, granted])
+    db.flush()
+    db.add(OAuthGrant(client_id=granted.id, user_id=user.id, scope="", resource=settings.mcp_url))
+    month = now - jobs.FINISHED_KEPT - timedelta(hours=1)
+    db.add_all(
+        [
+            Job(kind="health", status="done", finished_at=month),
+            Job(kind="health", status="failed", finished_at=month),
+            Job(kind="health", status="done", finished_at=now),
+            Job(kind="health", status="queued"),
+        ]
+    )
+    db.commit()
+    assert purge_tables(db, now) == {"sessions": 1, "oauth_clients": 1, "jobs": 2}
+    db.commit()
+    assert set(db.scalars(select(WebSession.id))) == {"live"}
+    assert set(db.scalars(select(OAuthClient.client_id))) == {"fresh", "used", "granted"}
+    assert db.scalar(select(func.count()).select_from(Job)) == 2
+    db.add(WebSession(id="old2", user_id=user.id, expires_at=now - timedelta(minutes=1)))
+    db.commit()
+    run_worker(settings, once=True)
+    db.expire_all()
+    assert set(db.scalars(select(WebSession.id))) == {"live"}

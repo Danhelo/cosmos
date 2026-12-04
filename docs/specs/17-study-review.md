@@ -1,6 +1,6 @@
 # 17 Study page and blind review
 
-Status: proposed (night sky redesign), agreed with `redesign/RULINGS.md` · Depends on:
+Status: built (in 2.0.0, night sky redesign), agreed with `redesign/RULINGS.md` · Depends on:
 [14](14-shell-home-palette.md) (shell, review layout, side panel and its `hold`, palette, study list fields),
 [15](15-threads-agents.md) (safe Markdown renderer, `openThread`, the Threads tab), [16](16-reports.md) (`StudyWriteup`,
 `ReportsShelf`, the report views that show the veil), [18](18-run-sample-pages.md) (the transcript's blind

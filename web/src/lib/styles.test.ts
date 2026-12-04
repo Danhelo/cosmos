@@ -4,7 +4,7 @@
 // places break it. The rules: colours only from tokens.css, each domain colour only where it means its thing,
 // the type, radius and spacing scales, the three breakpoints, one disabled look, one ::backdrop, text rendered
 // as text (no dangerouslySetInnerHTML, AGENTS.md) and inline styles only for values that come from data
-// (INLINE_ALLOWED). web/package.json's dependencies stay those of the refresh base (PACKAGES). Motion (spec 19):
+// (INLINE_ALLOWED). The app ships only the runtime packages it names (RUNTIME), every version pinned. Motion (spec 19):
 // durations and easings are tokens, only transform and opacity animate, every animation and @keyframes is in
 // motion.css, loops run only without reduced motion, and nothing scrolls smoothly.
 import { readdirSync, readFileSync } from "node:fs";
@@ -15,26 +15,9 @@ import { describe, expect, it } from "vitest";
 const SRC = fileURLToPath(new URL("..", import.meta.url));
 const STYLES = join(SRC, "styles");
 
-/** web/package.json's dependencies at the refresh base (ee04e5f): the refresh adds none (docs/ui.md). */
-const PACKAGES = {
-  dependencies: {
-    "@tanstack/react-virtual": "3.13.12",
-    "@xyflow/react": "12.8.6",
-    "html-to-image": "1.11.11",
-    react: "18.3.1",
-    "react-dom": "18.3.1",
-    "react-router-dom": "6.30.6",
-  },
-  devDependencies: {
-    "@types/node": "22.18.0",
-    "@types/react": "18.3.31",
-    "@types/react-dom": "18.3.7",
-    "@vitejs/plugin-react": "4.7.0",
-    typescript: "5.9.3",
-    vite: "6.4.4",
-    vitest: "3.2.4",
-  },
-};
+/** The packages the app ships to browsers (web/package.json `dependencies`), by name: a new one is a decision, not
+ * a side effect of a feature. Versions move freely (security and Dependabot bumps), and dev tooling is free. */
+const RUNTIME = ["@tanstack/react-virtual", "@xyflow/react", "html-to-image", "react", "react-dom", "react-router-dom"];
 
 /**
  * The inline styles that stay, per file: values that come from data or from a measurement at run time, which a
@@ -359,9 +342,14 @@ describe("style rules", () => {
     expect(found, "use a token from tokens.css instead of a literal colour").toEqual([]);
   });
 
-  it("adds no npm dependency", () => {
-    const pkg = JSON.parse(readFileSync(join(SRC, "..", "package.json"), "utf8"));
-    expect({ dependencies: pkg.dependencies, devDependencies: pkg.devDependencies }).toEqual(PACKAGES);
+  it("ships only the runtime packages it names, each pinned to one version", () => {
+    const pkg = JSON.parse(readFileSync(join(SRC, "..", "package.json"), "utf8")) as {
+      dependencies: Record<string, string>;
+      devDependencies: Record<string, string>;
+    };
+    expect(Object.keys(pkg.dependencies).sort()).toEqual([...RUNTIME].sort());
+    const ranged = Object.entries({ ...pkg.dependencies, ...pkg.devDependencies }).filter(([, v]) => !/^\d+\.\d+\.\d+$/.test(v));
+    expect(ranged).toEqual([]);
   });
 
   it("keeps every rule in every file", () => {

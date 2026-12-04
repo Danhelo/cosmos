@@ -303,6 +303,32 @@ def test_the_link_is_found_by_repository_id_not_name(ci_client, ci, db, run_dir)
     assert announce(ci_client, run_dir, impostor).status_code == 403
 
 
+def test_a_reader_of_a_private_repo_cannot_claim_its_link(make_app, app_settings, github, db, run_dir):
+    """An outside collaborator who only reads a private repository cannot link it to a project of their own,
+    even where projects are created at once: it would make its pushers members of their project, send its CI
+    uploads there and keep its owners from linking it. Someone who pushes to it can."""
+    github.add_repo("org/secret", repo_id=50)
+    github.install(INSTALLATION, "org", ["org/secret"])
+    github.add_user("rita", reads=("org/secret",))
+    github.add_user("olga", writes=("org/secret",))
+    custom = app_settings.model_copy(update={"dev_login": False, "project_creation": "open"})
+    app = make_app(custom)
+    with TestClient(app) as rita, TestClient(app) as olga:
+        github_sign_in(rita, github, "rita")
+        claim = rita.post(
+            "/api/project-requests", json={"slug": "ritas", "name": "R", "repos": ["org/secret"]}
+        )
+        assert claim.status_code == 422 and "takes push access" in claim.json()["detail"]
+        github_sign_in(olga, github, "olga")
+        own = olga.post("/api/project-requests", json={"slug": "olgas", "name": "O", "repos": ["org/secret"]})
+        assert own.status_code == 201 and own.json()["status"] == "approved", own.text
+    with TestClient(app) as anyone:
+        uploaded = announce(anyone, run_dir, github.oidc_token("org/secret", repository_id="50"))
+    assert uploaded.status_code == 201, uploaded.text
+    run = db.scalar(select(Run).where(Run.slug == uploaded.json()["run_slug"]))
+    assert run.project.slug == "olgas"
+
+
 @pytest.mark.parametrize("how", ["approved request", "open creation", "cosmos create-project"])
 def test_a_project_made_without_the_repository_id_takes_ci_uploads(
     make_app, app_settings, github, db, run_dir, monkeypatch, how: str
@@ -312,7 +338,7 @@ def test_a_project_made_without_the_repository_id_takes_ci_uploads(
     the repository's id and default branch from GitHub, so the workflow's first upload works."""
     github.add_repo("org/evals", repo_id=11, default_branch="trunk")
     github.install(INSTALLATION, "org", ["org/evals"])
-    github.add_user("octo", reads=("org/evals",))
+    github.add_user("octo", writes=("org/evals",))
     if how == "cosmos create-project":
         monkeypatch.setattr(cli, "_settings", lambda: app_settings)
         cli.do_create_project("evals", "Evals", ["org/evals"], "")

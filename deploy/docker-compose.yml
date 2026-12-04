@@ -33,6 +33,7 @@ x-cosmos: &cosmos
     COSMOS_DATABASE_URL: postgresql+psycopg://cosmos:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/cosmos
     COSMOS_PUBLIC_URL: ${COSMOS_PUBLIC_URL:-http://localhost:8000}
     COSMOS_ALLOWED_HOSTS: ${COSMOS_ALLOWED_HOSTS:-}
+    COSMOS_FORWARDED_ALLOW_IPS: ${COSMOS_FORWARDED_ALLOW_IPS:-}
     COSMOS_SECRET_KEY: ${COSMOS_SECRET_KEY:-}
     COSMOS_SESSION_DAYS: ${COSMOS_SESSION_DAYS:-30}
     COSMOS_GITHUB_APP_ID: ${COSMOS_GITHUB_APP_ID:-}
@@ -72,7 +73,11 @@ x-cosmos: &cosmos
     COSMOS_DISK_WARN_PCT: ${COSMOS_DISK_WARN_PCT:-70}
     COSMOS_DISK_REFUSE_PCT: ${COSMOS_DISK_REFUSE_PCT:-90}
     COSMOS_MAX_LOG_MB: ${COSMOS_MAX_LOG_MB:-512}
+    COSMOS_MAX_RUN_MB: ${COSMOS_MAX_RUN_MB:-1024}
+    COSMOS_DB_POOL_SIZE: ${COSMOS_DB_POOL_SIZE:-5}
+    COSMOS_DB_MAX_OVERFLOW: ${COSMOS_DB_MAX_OVERFLOW:-10}
     COSMOS_STALE_UPLOAD_HOURS: ${COSMOS_STALE_UPLOAD_HOURS:-24}
+    COSMOS_MAX_REQUEST_MB: ${COSMOS_MAX_REQUEST_MB:-2}
     COSMOS_DEV_LOGIN: ${COSMOS_DEV_LOGIN:-false}
     COSMOS_MCP: ${COSMOS_MCP:-true}
     COSMOS_OAUTH_DCR: ${COSMOS_OAUTH_DCR:-true}
@@ -95,8 +100,13 @@ services:
     command: ["worker"]
     mem_limit: 1g
     stop_grace_period: 30s
+    # healthy while the worker reaches the database (it writes a heartbeat file every 30 s)
     healthcheck:
-      disable: true
+      test: ["CMD", "cosmos", "worker", "--check"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
 
   db:
     image: postgres:17-alpine

@@ -1,7 +1,8 @@
 /* Element defaults, focus, code and the small utilities (.muted, .small, .num, .sr-only, .show-sm, ...). */
 
-/* The fonts are self-hosted, latin subset, under the SIL Open Font License (assets/fonts: OFL-Geist.txt,
-   OFL-InstrumentSerif.txt, OFL.txt for Plex). Font faces sit outside the layers: they are not cascaded.
+/* The fonts are self-hosted, latin subset, under the SIL Open Font License (the texts ship with the app:
+   public/licenses/OFL-Geist.txt, OFL-InstrumentSerif.txt, OFL-IBMPlexMono.txt). Font faces sit outside the
+   layers: they are not cascaded.
 
    Geist 400, 500 and 600 is the UI's sans (--font); the 600 face also answers 700, so a bold is never
    synthesized. Instrument Serif 400 (and its italic) is the display serif (--serif). */
@@ -414,6 +415,22 @@ kbd {
   font-synthesis: none;
   text-wrap: balance;
   line-height: 1.2;
+}
+/* Ids and numbers inside serif display (DisplayText, and Markdown headings and leads): the serif draws 1 like l
+   and 0 like O, so an id takes the mono face and a number the sans face, both upright and unbolded. */
+.display-id {
+  font-family: var(--mono);
+  font-size: var(--text-inset);
+  font-weight: 400;
+  font-style: normal;
+  font-synthesis-weight: none;
+}
+.display-num {
+  font-family: var(--font);
+  font-size: var(--text-inset);
+  font-weight: 400;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
 }
 /* Authored body: comments, agent answers (14 in threads and panels), the write-up (.prose-lg, 16) */
 .prose {

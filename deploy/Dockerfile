@@ -28,7 +28,7 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON=/usr/local/bin/python3 \
     UV_PROJECT_ENVIRONMENT=/opt/venv
 WORKDIR /src
-COPY pyproject.toml uv.lock README.md LICENSE ./
+COPY pyproject.toml uv.lock README.md LICENSE THIRD_PARTY_NOTICES.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --extra server --extra s3 --no-install-project
 COPY src ./src
@@ -52,6 +52,8 @@ RUN if [ "$INSTALL_PG_CLIENT" = "true" ]; then \
 
 COPY --from=build /opt/venv /opt/venv
 COPY --from=web /web/dist /app/web/dist
+# The licence, and those of what the image bundles (the web app's fonts are in web/dist/licenses).
+COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/cosmos/
 COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/cosmos-entrypoint
 
 ENV PATH=/opt/venv/bin:$PATH \
@@ -65,7 +67,7 @@ WORKDIR /app
 USER cosmos:cosmos
 EXPOSE 8000
 
-# Only meaningful for `serve`; docker-compose.yml disables it for the worker.
+# Only meaningful for `serve`; docker-compose.yml gives the worker its own (`cosmos worker --check`).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
 

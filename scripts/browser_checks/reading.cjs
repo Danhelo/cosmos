@@ -10,7 +10,7 @@ const { checkContext } = require("./theme.cjs");
 
 // The mock build's facts (web/src/mock/): its API answers inside the app, so a page's fetch cannot read it.
 const MOCK_IDS = {
-  project: "ma-auto-evals",
+  project: "evals-lab",
   roll: "k7q2m4xa",
   rollSample: 101,
   rollPlain: 201,
@@ -18,7 +18,7 @@ const MOCK_IDS = {
   inspectSample: 501,
   swarmSample: 401,
   chatSample: 1015, // DEEP_SAMPLE: a model chat whose channel_post carries no content
-  review: "/p/ma-auto-evals/review/1/6",
+  review: "/p/evals-lab/review/1/6",
   reviewBranches: 1, // the masked sample of that item has one branch
   share: { sample: { token: "css_demo0001_0123456789abcdefghijklmnopqrstuv" } },
 };

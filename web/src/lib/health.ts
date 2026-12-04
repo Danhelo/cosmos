@@ -5,10 +5,37 @@ import { plural } from "./format";
 
 export const LEVELS: readonly HealthLevel[] = ["clean", "notice", "dirty"];
 
+/**
+ * What a level is called on screen. The API's words (clean, notice, dirty) stay on the wire; people read
+ * "unflagged", "warning" and "problem", which say nothing about a score (a run of wrong answers can be
+ * unflagged) and do not collide with git's dirty.
+ */
+export const LEVEL_LABEL: Record<HealthLevel, string> = { clean: "unflagged", notice: "warning", dirty: "problem" };
+
+/**
+ * A level in the app's own URLs (`?health=problem`, `?queue=health:warning`): its label, so a shared link reads
+ * as the page does. The API's word is still read (links made before the labels changed), and only the API sees
+ * it: `levelParam` writes the label, `levelFromParam` reads either.
+ */
+export function levelParam(level: HealthLevel): string {
+  return LEVEL_LABEL[level];
+}
+
+export function levelFromParam(value: string | null | undefined): HealthLevel | undefined {
+  if (!value) return undefined;
+  if ((LEVELS as readonly string[]).includes(value)) return value as HealthLevel;
+  return LEVELS.find((level) => LEVEL_LABEL[level] === value);
+}
+
+/** `n` samples at a level: “11 unflagged”, “1 warning”, “2 problems”. */
+export function levelCount(level: HealthLevel, n: number): string {
+  return level === "clean" ? `${n} unflagged` : plural(n, LEVEL_LABEL[level]);
+}
+
 export const LEVEL_HINT: Record<HealthLevel, string> = {
-  clean: "No health flags: the results can be trusted.",
-  notice: "Something worth a look, but the results stand.",
-  dirty: "Something went wrong: do not trust these results before checking the flags.",
+  clean: "No health flags: nothing in the log suggests the run went wrong. Says nothing about the score.",
+  notice: "A warning flag: something worth a look (a limit hit, an incomplete score), but the result stands.",
+  dirty: "A problem flag: something went wrong (an error, say). Check the flags before trusting the result.",
 };
 
 /** The worst of some levels (clean when there are none). */
@@ -23,11 +50,11 @@ export function conclusionLevel(conclusion: Conclusion): HealthLevel {
   return conclusion === "fail" ? "dirty" : conclusion === "notice" ? "notice" : "clean";
 }
 
-export const CONCLUSION_LABEL: Record<Conclusion, string> = { pass: "pass", notice: "notice", fail: "fail" };
+export const CONCLUSION_LABEL: Record<Conclusion, string> = { pass: "pass", notice: "warning", fail: "fail" };
 
 export function levelCountsText(counts: LevelCounts): string {
   const total = counts.clean + counts.notice + counts.dirty;
-  const parts = LEVELS.filter((level) => counts[level]).map((level) => `${counts[level]} ${level}`);
+  const parts = LEVELS.filter((level) => counts[level]).map((level) => levelCount(level, counts[level]));
   return `${plural(total, "sample")}${parts.length ? `: ${parts.join(", ")}` : ""}`;
 }
 
@@ -126,7 +153,7 @@ const INTERVENTION_LABEL: Record<string, string> = { applied: "ops applied", rej
 /** A cell metric as people read it: `score.judge.accuracy` is “judge · accuracy”. */
 export function metricLabel(metric: string): string {
   if (metric === "samples") return "samples";
-  if (metric === "dirty_rate") return "dirty rate";
+  if (metric === "dirty_rate") return "problem rate";
   if (metric.startsWith("score.")) return metric.slice(6).replace(/\./g, " · ");
   if (metric.startsWith("metric.")) return metric.slice(7);
   if (metric.startsWith("interventions.")) {
@@ -255,10 +282,10 @@ export function comparisonTitle(cmp: Pick<Comparison, "base" | "regressions">): 
 
 /**
  * A sample's page opened in a health level's queue (docs/SPEC.md "v2: Reading tools › Frontend", the sample
- * page's triage bar): `?queue=health:<level>`, the run's samples at that level in grid order.
+ * page's triage bar): `?queue=health:<level>` (its label), the run's samples at that level in grid order.
  */
 export function queueHref(sample: number, level: HealthLevel): string {
-  return `/samples/${sample}?queue=health:${level}`;
+  return `/samples/${sample}?queue=health:${levelParam(level)}`;
 }
 
 /** A run's grid narrowed to one scenario × condition (`?scenario=&condition=` on the run page). */

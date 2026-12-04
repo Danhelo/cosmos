@@ -67,16 +67,16 @@ describe("agreement", () => {
 
 describe("the mock audit", () => {
   it("has 12 items, labelled before by three people, and never names the cell before the reveal", () => {
-    const listed = judgeAudits.list("l2gr1d4m", "danhelo").items;
+    const listed = judgeAudits.list("l2gr1d4m", "ada-park").items;
     expect(listed).toHaveLength(1);
-    const audit = judgeAudits.get(String(listed[0]!.id), "danhelo");
+    const audit = judgeAudits.get(String(listed[0]!.id), "ada-park");
     expect(audit.total).toBe(12);
     expect(audit.results.people).toBe(3);
     expect(audit.labelled).toBe(4);
-    expect(judgeAudits.reveal(String(audit.id), "danhelo").items.map((i) => i.position)).toEqual([1, 2, 3, 4]);
+    expect(judgeAudits.reveal(String(audit.id), "ada-park").items.map((i) => i.position)).toEqual([1, 2, 3, 4]);
     expect([audit.results.n, audit.results.small_n]).toEqual([19, true]);
-    const next = judgeAudits.next(String(audit.id), "danhelo", null);
-    const item = judgeAudits.item(String(audit.id), String(next.item!.position), "danhelo");
+    const next = judgeAudits.next(String(audit.id), "ada-park", null);
+    const item = judgeAudits.item(String(audit.id), String(next.item!.position), "ada-park");
     const text = JSON.stringify([next, item]);
     for (const word of ["board_workaround", "m1-", "m2-", "openrouter", "outcome.uses", "post_judge", "scripted"]) expect(text).not.toContain(word);
     expect(item.sample.scores).toEqual({});

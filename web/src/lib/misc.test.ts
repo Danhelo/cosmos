@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatMonths, plural, timeAgo, truncate } from "./format";
+import { formatBytes, formatMonths, plural, queueLine, timeAgo, truncate } from "./format";
 import { headlineParts, highlightParts, snippet } from "./highlight";
 import { branchHref, messageHref, momentHref } from "./links";
-import { defaultBranch, defaultDiffPair, edgeLabel, layoutTree } from "./tree";
+import { defaultBranch, defaultDiffPair, edgeLabel, layoutTree, treeFitsAcross } from "./tree";
 
 describe("tree helpers", () => {
+  it("draws a tree across only where its labels stay readable, else top to bottom", () => {
+    // three branches deep (a chain of two rollbacks): across the whole main column, not beside the side panel
+    expect(treeFitsAcross(1120, 3)).toBe(true);
+    expect(treeFitsAcross(840, 3)).toBe(false);
+    expect(treeFitsAcross(840, 2)).toBe(true);
+    expect(treeFitsAcross(300, 1)).toBe(true);
+  });
+
   const branches = [
     { key: "branch-0", index: 0, parent: null, status: "rolled_back" as const },
     { key: "branch-1", index: 1, parent: "branch-0", status: "rolled_back" as const },
@@ -57,6 +65,11 @@ describe("format", () => {
     expect(formatMonths(66180)).toBe("100+ years");
     expect(plural(1, "scenario")).toBe("1 scenario");
     expect(plural(6, "scenario")).toBe("6 scenarios");
+  });
+  it("says how the job queue is doing", () => {
+    expect(queueLine({ queued: 0, oldest_queued_seconds: null, running: 0, failed_last_day: 0 })).toBe("jobs queued, 0 running");
+    expect(queueLine({ queued: 1, oldest_queued_seconds: 5, running: 1, failed_last_day: 0 })).toBe("job queued (oldest 5 s), 1 running");
+    expect(queueLine({ queued: 7, oldest_queued_seconds: 1800, running: 0, failed_last_day: 2 })).toBe("jobs queued (oldest 30 min), 0 running, 2 failures in the last day");
   });
   it("formats relative times", () => {
     const now = new Date("2026-10-21T12:00:00Z");
@@ -144,12 +157,18 @@ describe("shell layout", () => {
 });
 
 describe("shell places", () => {
-  it("lists the six places in every project, counting studies and agents only above 0", () => {
-    const list = places("default", { studies: 0, runs: 16, agents: 3 });
+  it("lists the six places, counting studies and agents only above 0", () => {
+    const list = places("default", { studies: 2, runs: 16, agents: 0, interventions: 5 });
     expect(list.map((p) => p.label)).toEqual(["Home", "Studies", "Runs", "Interventions", "Highlights", "Agents"]);
-    expect(list.map((p) => p.count)).toEqual([undefined, undefined, 16, undefined, undefined, 3]);
+    expect(list.map((p) => p.count)).toEqual([undefined, 2, 16, undefined, undefined, undefined]);
     expect(list.map((p) => p.to)).toEqual(["/p/default", "/p/default/studies", "/p/default/runs", "/p/default/interventions", "/p/default/highlights", "/p/default/agents"]);
     expect(places("default").every((p) => p.count === undefined)).toBe(true);
+  });
+  it("leaves out Studies and Interventions in a project without any, and keeps every place while counts load", () => {
+    expect(places("default", { studies: 0, runs: 3, agents: 1, interventions: 0 }).map((p) => p.id)).toEqual(["home", "runs", "highlights", "agents"]);
+    expect(places("default").map((p) => p.id)).toEqual(["home", "studies", "runs", "interventions", "highlights", "agents"]);
+    // an older server sends no interventions count: the place stays
+    expect(places("default", { studies: 0, runs: 3, agents: 1 }).map((p) => p.id)).toContain("interventions");
   });
   it("marks the place a page is in", () => {
     expect(activePlace("/p/default")).toBe("home");

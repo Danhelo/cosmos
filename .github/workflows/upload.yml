@@ -52,7 +52,8 @@ on:
       cosmos-ref:
         description: >-
           Git ref of cosmos-repository to install the CLI from. Set it to the same tag or SHA as the
-          `uses:` line: a reusable workflow cannot see the ref it was called at, so the default is `main`.
+          `uses:` line: a reusable workflow cannot see the ref it was called at, so the default is the
+          newest release tag (`main` before the first release).
         type: string
         required: false
         default: ""
@@ -117,8 +118,11 @@ jobs:
           COSMOS_REF: ${{ inputs.cosmos-ref }}
         run: |
           if [ -z "$COSMOS_REF" ]; then
-            echo "::warning::cosmos-ref is not set, so the CLI comes from the unpinned main branch; set it to the tag or SHA of the uses: line."
-            COSMOS_REF=main
+            # The newest release tag (vX.Y.Z, no pre-release), or main before the first release.
+            COSMOS_REF="$(git ls-remote --tags --refs "https://github.com/${COSMOS_REPOSITORY}" 'v*.*.*' \
+              | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
+            echo "::warning::cosmos-ref is not set, so the CLI comes from ${COSMOS_REF:-main}, the newest release; set it to the tag or SHA of the uses: line."
+            COSMOS_REF="${COSMOS_REF:-main}"
           fi
           uv tool install "cosmos-evals @ git+https://github.com/${COSMOS_REPOSITORY}@${COSMOS_REF}"
 

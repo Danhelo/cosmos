@@ -40,11 +40,43 @@ FRAME_TOKEN = "cosf_AAAAAQAAAAIAAAAAAAAAAGlnZ0A." + "Mac0" * 5 + "_-"
         ("Authorization: Bearer cosa_ab12cd34_" + "x7" * 16, "cosa_"),
         ("signed with cosw_" + "q4" * 20, "cosw_"),
         ("/api/frames/" + FRAME_TOKEN + "/report.html", "cosf_"),
+        ("AWS_ACCESS_KEY_ID=ASIA" + "ABCDEFGHIJKLMNOP", "ASIA…"),
+        ("XAI_API_KEY=xai-" + KEY * 2, "xai-"),
+        ('"api_key": "gsk_' + KEY + "WXYZ" * 5 + '"', "gsk_"),
+        ("together key tgp_v1_" + KEY, "tgp_v1_"),
+        ("fireworks: fw_" + KEY[:24], "fw_"),
+        ("REPLICATE_API_TOKEN=r8_" + KEY + "abcde", "r8_"),
+        ("Authorization: Bearer ya29." + KEY, "ya29."),
+        ("SLACK_BOT_TOKEN=xoxb-" + "1234567890-" + "0987654321-" + KEY[:24], "xox…"),
+        ("https://hooks.slack.com/services/" + "T0000FAKE/B0000FAKE/" + KEY[:24], "hooks.slack.com"),
+        ("git clone https://oauth2:glpat-" + KEY[:20] + "@gitlab.example/x.git", "glpat-"),
+        ("//registry.npmjs.org/:_authToken=npm_" + KEY + "WXYZ", "npm_"),
+        ("password = pypi-AgEIcHlwaS5vcmc" + KEY * 2, "pypi-"),
+        ("aws_secret_access_key = " + KEY + "abcd/+EF", "API key assignment"),
+        ('{"WANDB_API_KEY": "' + KEY + "01234567" + '"}', "API key assignment"),
+        ("export AZURE_OPENAI_API_KEY=" + KEY, "API key assignment"),
+        ('mistral_api_key=\\"' + KEY + '\\"', "API key assignment"),
     ],
 )
 def test_finds_each_pattern(text: str, label: str) -> None:
     assert scan_text(text) == label
     assert scan_text(text.encode()) == label
+
+
+@pytest.mark.parametrize("name", scan.KEY_NAMES)
+@pytest.mark.parametrize("case", [str.lower, str.upper])
+def test_every_key_name_passes_the_prefilter(name: str, case) -> None:
+    """`ASSIGNED` runs only on text holding one of its needles: each name, as it is matched, holds one."""
+    text = f'{{"{case(name)}": "{KEY}"}}'
+    assert scan_text(text) == "API key assignment"
+    assert scan.labels_in(text) == {"API key assignment"}
+
+
+def test_the_assignment_pattern_is_skipped_without_a_needle(monkeypatch: pytest.MonkeyPatch) -> None:
+    prefiltered = next(p for label, p in scan._COMPILED if label == "API key assignment")
+    calls = []
+    monkeypatch.setattr(prefiltered, "pattern", type("P", (), {"search": lambda self, b: calls.append(b)})())
+    assert scan_text(b"no key here " * 1000) is None and calls == []
 
 
 ESCAPED_SECRETS = [
@@ -110,12 +142,36 @@ def test_finds_secrets_in_json(secret: str, label: str, before: str, ascii_only:
         "cosa_ab12cd34",  # an agent token's prefix alone, as the Agents page lists it
         "mycosa_ab12cd34_" + "x7" * 16,  # 'cosa_' inside a word
         "cosf_short.mac",  # too short for a frame token
+        "the ASIAPACIFICREGIONSERVERS list",  # capitals, but no key id
+        "ASIA" + "ABCDEFGHIJKLMNOPQ",  # one character too long for a key id
+        "taxai-" + KEY * 2,  # 'xai-' inside a word
+        "gAAAAB-fw_" + KEY[:24] + "Zx",  # 'fw_' inside a base64url blob
+        "conf_fw_" + KEY[:24],  # 'fw_' after an underscore
+        "fw_version_2",
+        "r8_short",
+        "xoxo-gossip-girl-forever",
+        "npm_package_version",
+        "pypi-package-name",
+        "AWS_SECRET_ACCESS_KEY=<your-secret-access-key>",  # a placeholder
+        "WANDB_API_KEY=your_wandb_api_key_goes_right_here",
+        "set WANDB_API_KEY in your environment",
+        "MY_WANDB_API_KEY_FILE=" + KEY,  # another variable
         "xcosf_AAAAAQAAAAIAAAAAAAAAAGlnZ0A." + "Mac0" * 5 + "_-",  # 'cosf_' inside a word
         "",
     ],
 )
 def test_ignores_lookalikes(text: str) -> None:
     assert scan_text(text) is None
+
+
+@pytest.mark.parametrize(
+    "prefix", ["xai-", "fw_", "xoxb-", "hooks.slack.com/services/AAAAAAA/", "ASIA", "WANDB_API_KEY: "]
+)
+def test_a_file_of_new_prefixes_is_scanned_in_linear_time(prefix: str) -> None:
+    data = (prefix * (4_000_000 // len(prefix))).encode()
+    started = time.perf_counter()
+    assert scan.labels_in(data) == set()
+    assert time.perf_counter() - started < 5
 
 
 @pytest.mark.parametrize("prefix", ["cos_up_", "cosf_"])

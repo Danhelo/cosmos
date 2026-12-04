@@ -70,7 +70,7 @@ export function InboxPage() {
   const offset = Number(filters.offset ?? 0);
   const kind = KINDS.some((k) => k.kind === filters.kind) ? (filters.kind as NotificationKind) : undefined;
   const unreadOnly = filters.unread === "1";
-  const list = useAsync(() => api.notifications({ unread: unreadOnly || undefined, kind, limit: LIMIT, offset }), [unreadOnly, kind, offset]);
+  const list = useAsync(() => api.notifications({ unread: unreadOnly || undefined, kind, limit: LIMIT, offset }), [unreadOnly, kind, offset], { keepPrevious: true });
   const markAll = useAction();
   const toast = useToast();
   const open = useOpenNotification(bellChanged);
@@ -95,6 +95,8 @@ export function InboxPage() {
           ) : null
         }
         meta={[list.data ? plural(list.data.total, "notification") : null]}
+        // held while the list loads: on phones the actions sit under the meta line, not beside the title
+        metaLoading={!list.data && !list.error}
         actions={
           <>
             <Button size="sm" icon="check" onClick={readAll} disabled={!unread || markAll.busy} keepFocus>

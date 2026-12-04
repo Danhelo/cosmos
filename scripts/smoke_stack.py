@@ -6,7 +6,11 @@ Uses the four fixtures in the server's first project, uploading any that is not 
 `tests/fixtures/swarm`; for the studies checks also the L2 audit `tests/fixtures/l2-audit` (its audit run and
 two experiment runs).
 
-    uv run python scripts/smoke_stack.py --url http://localhost:8000
+    uv run python scripts/smoke_stack.py --url http://localhost:8000 [--project SLUG]
+
+The first project is the server's own (`default` on a fresh database). A server set up through `/setup`
+has deleted it: then the script uses a project `smoke`, made if it is not there, or the one `--project`
+names.
 
 Every SPEC endpoint is called and its response checked against the SPEC shapes. A second project gets a
 copy of the rollback fixture, and the checks make sure that nobody outside it can see it. Side effects on
@@ -67,6 +71,8 @@ STUDY_SUMMARY = {
     "slug", "project", "name", "created_at", "experiment_count", "audit", "spent_usd", "budget_usd", "claim_count",
     "question", "seen", "blind",
 }  # fmt: skip
+STUDY_ROW = STUDY_SUMMARY | {"audit_status", "claims_answered", "ended_at", "ready_at"}
+"""A row of the studies list: the summary, and how far the study's audit is."""
 STUDY_DETAIL = STUDY_SUMMARY | {
     "brief", "audit_sample", "experiments", "ledger", "conclusions", "review", "checks_tried", "warnings",
     "row_warnings", "claims_answered", "revealed_at", "has_writeup", "reports", "judge_audits",
@@ -84,8 +90,15 @@ REVIEW_FORBIDDEN = {
 }  # fmt: skip
 CLAIM_BLIND_HIDDEN = {"verdict", "reasons", "people"}
 CITATION = {"ref", "text", "resolved"}
+CITATION_OPTIONAL = {"reason"}
 CITATION_TARGET = {"kind", "url", "label"}
+CITATION_TARGET_OPTIONAL = {
+    "author", "branch", "cells", "channel", "earlier", "quote_found", "sample", "seq", "transcript",
+}  # fmt: skip
+"""What a resolved citation adds by its kind (a post, a call, a comparison)."""
 RECOUNT = {"measure", "count_as", "adopted_from", "call", "p", "holds", "agrees", "reason"}
+RECOUNT_OPTIONAL = {"a", "b", "incomplete", "k", "n", "variant"}
+"""A comparison's two cells (`a`, `b`), or one variant's count (`variant`, `k`, `n`), and `incomplete`."""
 ACCURACY = {"q0", "q1", "median_ms"}
 STUDY_LAUNCH = {
     "seq",
@@ -131,6 +144,7 @@ JUDGE_REVEAL_ITEM = {
 }  # fmt: skip
 ADMIN_STATS = {
     "runs", "blobs_bytes", "disk", "projected_months_to_warn", "per_run", "per_project", "warn_pct", "refuse_pct",
+    "queue",
 }  # fmt: skip
 CI_SOURCE = {"via", "repository", "workflow", "run_id", "run_attempt", "actor", "event", "pr", "url"}
 SAMPLE_SUMMARY = {
@@ -162,7 +176,7 @@ SEARCH_HIT = {
 }  # fmt: skip
 COMMENT = {
     "id", "author", "target_type", "target_id", "run_slug", "project", "body", "created_at", "edited_at",
-    "via", "parent_id", "mentions", "mention_states",
+    "via", "parent_id", "mentions", "mention_states", "study_slug", "thread_status", "turn",
 }  # fmt: skip
 ME = {
     "login", "name", "avatar_url", "role", "site_role", "projects", "project_creation", "pending_requests",
@@ -239,6 +253,7 @@ AGENT = {
     "handle", "project", "display_name", "description", "avatar_url", "runner", "model_label", "owner",
     "status", "last_seen_at", "created_at", "disabled_at", "disabled_by", "can_enable", "settings", "webhook",
     "webhook_secret_set", "key", "usage_today", "open_mentions", "is_owner", "can_edit", "can_mention",
+    "activity", "now", "last_answer", "via",
 }  # fmt: skip
 AGENT_AUTHOR = {
     "kind", "login", "avatar_url", "handle", "display_name", "model_label", "runner", "owner", "disabled",
@@ -247,15 +262,17 @@ AGENT_AUTHOR = {
 AGENT_TOOLS = {"inbox", "progress", "reply", "ack", "fail", "whoami"}
 MENTION_STATE = {
     "id", "handle", "display_name", "status", "progress", "progress_at", "note", "answer_id", "created_at",
-    "deleted",
+    "deleted", "step", "steps", "reads", "started_at", "finished_at", "input_tokens", "output_tokens",
+    "attempts", "stopped_by", "again_of", "private", "can_stop", "can_again",
 }  # fmt: skip
 MENTION_ROW = {
     "id", "agent", "status", "depth", "attempts", "note", "progress", "created_at", "delivered_at",
-    "answer_id", "comment", "thread",
+    "answer_id", "comment", "thread", "private", "hidden", "reads", "steps", "input_tokens", "output_tokens",
+    "stopped_by",
 }  # fmt: skip
 INBOX_ITEM = {
     "id", "status", "depth", "created_at", "comment", "thread", "run", "sample", "branch", "seq", "seq_to",
-    "from", "history",
+    "from", "history", "ask",
 }  # fmt: skip
 MENTIONABLE_AGENT = {
     "kind", "handle", "name", "avatar_url", "model_label", "owner", "runner", "status", "description",
@@ -310,15 +327,19 @@ class Smoke:
         self.url = url.rstrip("/")
         self.passed = 0
         self.failures: list[str] = []
-        self.extras: dict[str, set[str]] = {}
 
     def client(self, **kwargs: Any) -> httpx.Client:
         return httpx.Client(base_url=self.url, timeout=30, follow_redirects=False, **kwargs)
+
+    project: str | None = None
+    """The project that stands in for the server's first project (`--project`), else None."""
 
     def login(self, login: str, role: str, project: str | None = None) -> httpx.Client:
         """A dev-login session: `role=admin` without a project is a site admin; any other role is granted in
         `project`, else in the first project."""
         client = self.client()
+        if project is None and role != "admin":
+            project = self.project
         params = {"login": login, "role": role} | ({"project": project} if project else {})
         r = client.get("/auth/dev-login", params=params)
         self.check(r.status_code == 302 and "cosmos_session" in r.cookies, f"dev-login {login} as {role}")
@@ -335,18 +356,21 @@ class Smoke:
     def status(self, r: httpx.Response, expected: int, name: str) -> bool:
         return self.check(r.status_code == expected, name, f"-> {r.status_code} {r.text[:200]}")
 
-    def shape(self, obj: Any, keys: set[str], name: str) -> None:
+    def shape(self, obj: Any, keys: set[str], name: str, optional: set[str] = frozenset()) -> None:
+        """`obj` has every key of `keys`, and no key the SPEC does not list (`keys`, or `optional`: the keys
+        SPEC marks with `?`, present only sometimes)."""
         if not self.check(isinstance(obj, dict), f"{name} is an object", type(obj).__name__):
             return
         missing = keys - obj.keys()
         self.check(not missing, f"{name} has SPEC keys", f"missing {sorted(missing)}")
-        extra = set(obj.keys()) - keys
-        if extra:
-            self.extras.setdefault(name, set()).update(extra)
+        extra = set(obj.keys()) - keys - optional
+        self.check(not extra, f"{name} has no keys beyond SPEC", f"extra {sorted(extra)}")
 
-    def shapes(self, items: Iterable[Any], keys: set[str], name: str) -> None:
+    def shapes(
+        self, items: Iterable[Any], keys: set[str], name: str, optional: set[str] = frozenset()
+    ) -> None:
         for item in list(items)[:50]:
-            self.shape(item, keys, name)
+            self.shape(item, keys, name, optional)
 
 
 def github_url() -> str:
@@ -366,7 +390,10 @@ def upload_files(
     r = client.post("/api/uploads", json={"manifest": manifest, "files": entries})
     smoke.status(r, expected, "POST /api/uploads")
     body = r.json()
-    smoke.check({"run_slug", "missing", "url", "resumed"} <= body.keys(), "upload response shape", body)
+    smoke.shape(body, {"run_slug", "missing", "url", "resumed", "same_as"}, "upload response")
+    smoke.check(
+        body.get("same_as") is None or set(body["same_as"]) == {"slug", "url"}, "upload same_as", body
+    )
     smoke.check(body.get("resumed") is (expected == 200), "upload `resumed` flag", body.get("resumed"))
     return body["run_slug"], body["missing"]
 
@@ -1682,11 +1709,32 @@ def base64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
+def stand_in_project(smoke: Smoke) -> str | None:
+    """None while the server's first project is live; else (a server set up through `/setup` deletes it)
+    the project `smoke`, made by a site admin if it is not there yet."""
+    with smoke.client() as probe:
+        probe.get("/auth/dev-login", params={"login": "e2e-probe"})
+        if probe.get("/api/me").json().get("projects"):
+            return None
+    with smoke.client() as admin:
+        admin.get("/auth/dev-login", params={"login": "e2e-admin", "role": "admin"})
+        body = {"slug": "smoke", "name": "smoke", "description": "smoke test project"}
+        r = admin.post("/api/projects", json=body, headers={"Origin": smoke.url})
+        if r.status_code not in (201, 409):
+            raise SystemExit(
+                f"the first project is gone, and the project `smoke` could not be made: {r.text}"
+            )
+    print("the server's first project is gone: using the project `smoke`")
+    return "smoke"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", default="http://localhost:8000")
+    parser.add_argument("--project", help="the project to use as the first one (default: the server's own)")
     args = parser.parse_args()
     smoke = Smoke(args.url)
+    smoke.project = args.project or stand_in_project(smoke)
     anon = smoke.client()
 
     # --- unauthenticated -------------------------------------------------------------------
@@ -1719,6 +1767,32 @@ def main() -> int:
     )
     r = anon.get("/auth/signed-out")
     smoke.check(r.status_code == 200 and "Signed out" in r.text, "GET /auth/signed-out", r.status_code)
+    # the front door the SPA's 401 sends a signed-out browser to (SPEC "Auth pages")
+    r = anon.get("/auth/sign-in", params={"next": "/runs/x"})
+    host = smoke.url.split("://", 1)[-1]
+    smoke.check(
+        r.status_code == 200
+        and "text/html" in r.headers.get("content-type", "")
+        and "Sign in to cosmos" in r.text
+        and host in r.text
+        and "/auth/dev-login?login=dev&amp;next=%2Fruns%2Fx" in r.text
+        and "default-src 'none'" in r.headers.get("content-security-policy", "")
+        and r.headers.get("cache-control") == "no-store",
+        "GET /auth/sign-in is the front door, with the host and dev login",
+        f"-> {r.status_code} {r.headers.get('content-type')}",
+    )
+    r = anon.get("/auth/sign-in", params={"next": "//evil.example/x"})
+    smoke.check(
+        r.status_code == 200 and "evil.example" not in r.text, "/auth/sign-in keeps an off-site next out"
+    )
+    with smoke.client() as signed_in:
+        signed_in.get("/auth/dev-login", params={"login": "e2e-signin"})
+        r = signed_in.get("/auth/sign-in", params={"next": "/runs/x"})
+        smoke.check(
+            r.status_code == 302 and r.headers.get("location") == "/runs/x",
+            "/auth/sign-in sends a signed-in browser on to next",
+            f"-> {r.status_code} {r.headers.get('location')}",
+        )
     smoke.status(anon.get("/api/openapi.json"), 401, "OpenAPI schema needs a login")
     smoke.status(anon.get("/healthz", headers={"Host": "evil.example"}), 400, "unknown Host header refused")
     smoke.check(anon.get("/auth/callback").status_code in (400, 422), "GET /auth/callback without code")
@@ -1854,7 +1928,7 @@ def main() -> int:
 
     detail = admin.get(f"/api/runs/{mock['slug']}").json()
     smoke.shape(detail, RUN_DETAIL, "RunDetail")
-    smoke.shapes(detail["files"], {"path", "kind", "size"}, "RunDetail.files")
+    smoke.shapes(detail["files"], {"path", "kind", "size"}, "RunDetail.files", {"veiled"})
     smoke.shapes(detail["samples"], SAMPLE_SUMMARY, "SampleSummary")
     smoke.check(len(detail["files"]) == 37, "mockrun has 37 files", len(detail["files"]))
     smoke.check(detail["manifest"].get("pr") == 22, "manifest keeps pr", detail["manifest"])
@@ -2233,6 +2307,46 @@ def main() -> int:
         viewer.post("/api/uploads", json={"files": [file_entry(b"[]")]}), 403, "viewer cannot upload"
     )
 
+    # same_as: an upload of exactly the files of an earlier run names it, and goes ahead all the same
+    twin = json.dumps({"twin": time.time()}).encode()
+    announce = {"manifest": {"name": "smoke twin"}, "files": [file_entry(twin, "twin.json")]}
+    r = upload_only.post("/api/uploads", json=announce)
+    smoke.check(r.status_code == 201 and r.json()["same_as"] is None, "a first upload has no same_as", r.text)
+    twin_slug = r.json()["run_slug"]
+    upload_only.put(f"/api/uploads/{twin_slug}/blobs/{hashlib.sha256(twin).hexdigest()}", content=twin)
+    smoke.status(upload_only.post(f"/api/uploads/{twin_slug}/finish"), 200, "finish the first twin")
+    r = upload_only.post("/api/uploads", json=announce | {"manifest": {"name": "smoke twin again"}})
+    smoke.check(
+        r.status_code == 201
+        and r.json()["run_slug"] != twin_slug
+        and r.json()["same_as"] == {"slug": twin_slug, "url": f"{smoke.url}/runs/{twin_slug}"},
+        "the same files again: a new run whose same_as names the earlier one",
+        r.text,
+    )
+    for twin_run in (twin_slug, r.json().get("run_slug")):
+        smoke.status(admin.delete(f"/api/runs/{twin_run}"), 204, "admin deletes a twin")
+
+    # the request body cap (COSMOS_MAX_REQUEST_MB, default 2): 413 before the route reads or authenticates
+    over = b"x" * (2 * 1024 * 1024 + 1)
+    r = anon.post("/api/comments", content=over, headers={"Content-Type": "application/json"})
+    smoke.check(
+        r.status_code == 413 and "larger than" in r.json().get("detail", ""),
+        "a body over the cap is 413 by its Content-Length, before auth",
+        r.status_code,
+    )
+    r = viewer.post(
+        "/api/comments",
+        content=(over[i : i + 65536] for i in range(0, len(over), 65536)),
+        headers={"Content-Type": "application/json"},
+    )
+    smoke.status(r, 413, "a chunked body over the cap is cut off with 413")
+    r = upload_only.post(
+        "/api/uploads",
+        content=b'{"files": []' + b" " * (3 * 1024 * 1024) + b"}",
+        headers={"Content-Type": "application/json"},
+    )
+    smoke.check(r.status_code not in (413, 500), "POST /api/uploads takes more than the cap", r.status_code)
+
     report = b"<html><body><h1>report</h1><script>alert(1)</script></body></html>"
     report_files = {"report.html": report, "results.json": b"[]"}
     slug, missing = upload_files(smoke, upload_only, {"name": "smoke report", "pr": 99}, report_files)
@@ -2276,6 +2390,12 @@ def main() -> int:
         "admin stats",
     )
     smoke.shape(stats["disk"], {"total", "used", "free", "pct"}, "admin stats disk")
+    smoke.shape(
+        stats["queue"],
+        {"queued", "oldest_queued_seconds", "running", "failed_last_day", "last_done_at"},
+        "admin stats queue",
+    )
+    smoke.status(smoke.client().get("/readyz"), 200, "readyz answers 200 while the database is up")
     smoke.shapes(stats["per_run"], {"slug", "name", "project", "bytes"}, "admin per_run")
     smoke.shapes(
         stats["per_project"],
@@ -2360,8 +2480,6 @@ def main() -> int:
     smoke.status(uploader.get("/api/me"), 401, "session gone after logout")
 
     print(f"{smoke.passed} checks passed, {len(smoke.failures)} failed")
-    for name, extra in sorted(smoke.extras.items()):
-        print(f"  extra keys beyond SPEC on {name}: {', '.join(sorted(extra))}")
     for failure in smoke.failures:
         print(f"  FAIL {failure}")
     return 1 if smoke.failures else 0
@@ -2828,15 +2946,12 @@ THREAD_SUMMARY = {
 THREAD_LIST = {"items", "total", "counts", "truncated"}
 THREAD_STATE = {"target_type", "target_id", "status", "resolved_at", "resolved_by", "marks"}
 THREAD_MARK = {"action", "by", "comment_id", "at"}
-COMMENT_V15 = COMMENT | {"study_slug", "thread_status", "turn"}
+COMMENT_V15 = COMMENT
 STEP = {
     "key", "idx", "kind", "source", "label", "target", "status", "started_at", "finished_at", "input_tokens",
     "output_tokens",
 }  # fmt: skip
-MENTION_STATE_V15 = MENTION_STATE | {
-    "step", "steps", "reads", "started_at", "finished_at", "input_tokens", "output_tokens", "attempts",
-    "stopped_by", "again_of", "private", "can_stop", "can_again",
-}  # fmt: skip
+MENTION_STATE_V15 = MENTION_STATE
 TURN = {
     "mention_id",
     "started_at",
@@ -2847,10 +2962,8 @@ TURN = {
     "output_tokens",
     "attempts",
 }
-AGENT_V15 = AGENT | {"activity", "now", "last_answer", "via"}
-MENTION_ROW_V15 = MENTION_ROW | {
-    "private", "hidden", "reads", "steps", "input_tokens", "output_tokens", "stopped_by",
-}  # fmt: skip
+AGENT_V15 = AGENT
+MENTION_ROW_V15 = MENTION_ROW
 ASK = {"id", "project", "agent", "context", "created_at", "updated_at", "moved"}
 ASK_SUMMARY = ASK | {"first", "open"}
 LIVE_READ = {"stream", "events", "reset"}
@@ -3002,6 +3115,33 @@ def check_threads(
         smoke.shape(states[0], MENTION_STATE_V15, "MentionState (spec 15)")
         return posted.json()["id"], states[0].get("id", 0)
 
+    # a new bridge agent answers only its owner: someone else's mention is expired unwoken, their ask refused
+    _, refused = mention("are you there?")
+    row = next(
+        (
+            m
+            for m in viewer.get(f"{base}/mentions", params={"agent": handle}).json()["items"]
+            if m["id"] == refused
+        ),
+        {},
+    )
+    smoke.check(
+        row.get("status") == "expired" and str(row.get("note", "")).startswith("not woken"),
+        "a viewer's mention of an owner-only agent is expired, not woken",
+        row,
+    )
+    context = {"context_type": "run", "context_id": run_slug, "context_url": f"/runs/{run_slug}"}
+    r = viewer.post("/api/asks", json={"project": first, "agent": handle, "body": "Anything?"} | context)
+    smoke.check(
+        r.status_code == 422 and "chose" in r.text,
+        "an owner-only agent takes no ask from anyone else",
+        r.text,
+    )
+    smoke.status(
+        uploader.patch(f"{base}/agents/{handle}", json={"settings": {"who_can_mention": "project"}}),
+        200,
+        "its owner lets the project wake the agent",
+    )
     _, mid = mention("what is in this run?")
     steps = [
         {"key": "call-1", "kind": "think", "label": "Model call", "status": "running"},
@@ -3327,6 +3467,12 @@ def check_agents(
         "agent token format cosa_<prefix8>_<secret32>",
     )
     smoke.check(created["agent"]["owner"]["login"] == "e2e-uploader", "the creator owns the agent")
+    smoke.check(
+        {k: created["agent"]["settings"].get(k) for k in ("who_can_mention", "auto_triage")}
+        == {"who_can_mention": "owner", "auto_triage": False},
+        "a new bridge agent answers only its owner and takes no auto-triage",
+        created["agent"]["settings"],
+    )
     smoke.status(uploader.post(f"{base}/agents", json={"handle": bridge, "runner": "bridge"}), 409, "taken")
     smoke.status(
         uploader.post(f"{base}/agents", json={"handle": "Bad_Handle", "runner": "bridge"}), 422, "bad handle"
@@ -3405,9 +3551,14 @@ def check_agents(
         "the comment box tells a viewer an owner-only agent will not wake for them",
     )
     smoke.status(
+        admin.patch(f"{base}/agents/{bridge}", json={"settings": {"who_can_mention": "project"}}),
+        403,
+        "only its owner lets more people wake an agent",
+    )
+    smoke.status(
         uploader.patch(f"{base}/agents/{bridge}", json={"settings": {"who_can_mention": "project"}}),
         200,
-        "the owner opens it to the project again",
+        "the owner opens it to the project",
     )
     r = uploader.patch(
         f"{base}/agents/{external}", json={"settings": {"webhook_url": "https://hooks.example.invalid/c"}}
@@ -3477,7 +3628,9 @@ def check_agents(
     # --- the agent's side
     r = agent_client.get("/api/agent/me")
     smoke.status(r, 200, "GET /api/agent/me")
-    smoke.shape(r.json(), {"agent", "project", "owner", "mcp_url", "inbox_url", "tools"}, "agent whoami")
+    smoke.shape(
+        r.json(), {"agent", "project", "owner", "mcp_url", "inbox_url", "tools", "features"}, "agent whoami"
+    )
     smoke.check(
         r.json()["project"]["slug"] == first and "reply" in r.json()["tools"], "whoami names the project"
     )
@@ -3695,6 +3848,23 @@ def check_agents(
         admin.patch(base, json={"settings": {"agents": {"on_run_ready": f"nobody-{tag}"}}}),
         422,
         "auto-triage needs an agent of the project",
+    )
+    r = admin.patch(base, json={"settings": {"agents": {"on_run_ready": bridge}}})
+    smoke.check(
+        r.status_code == 422 and "auto-triage" in r.text,
+        "a new bridge agent takes no auto-triage until its owner switches it on",
+        r.text[:200],
+    )
+    smoke.status(
+        admin.patch(f"{base}/agents/{bridge}", json={"settings": {"auto_triage": True}}),
+        403,
+        "only its owner switches an agent's auto-triage on",
+    )
+    r = uploader.patch(f"{base}/agents/{bridge}", json={"settings": {"auto_triage": True}})
+    smoke.check(
+        r.status_code == 200 and r.json()["settings"]["auto_triage"] is True,
+        "the owner switches auto-triage on",
+        r.text[:200],
     )
     r = admin.patch(base, json={"settings": {"agents": {"on_run_ready": bridge}}})
     smoke.check(
@@ -4068,7 +4238,7 @@ def check_studies(
         ensure_fixture(smoke, admin, uploader, {"q": names["audit"]}, folder, {}, first)
     ensure_fixture(smoke, admin, uploader, {"q": names["exp-1"]}, audit / "exp-1", {}, first)
     items = admin.get(f"/api/projects/{first}/studies").json()["items"]
-    smoke.shapes(items, STUDY_SUMMARY, "StudySummary")
+    smoke.shapes(items, STUDY_ROW, "StudySummary")
     study = next((s for s in items if s["name"] == "mfa-fixture-audit"), None)
     if not smoke.check(study is not None, "the l2-audit fixture makes a study", [s["name"] for s in items]):
         return
@@ -4186,13 +4356,21 @@ def check_home(
     if smoke.status(r, 200, "GET /api/projects/{slug}/shell"):
         shell = r.json()
         smoke.shape(shell, SHELL, "GET /api/projects/{slug}/shell")
-        smoke.shape(shell["counts"], {"studies", "runs", "agents"}, "Shell.counts")
+        smoke.shape(shell["counts"], {"studies", "runs", "agents", "interventions"}, "Shell.counts")
         smoke.shapes(shell["agents"], {"handle", "display_name", "avatar_url", "activity"}, "Shell.agents")
         smoke.shapes(shell["pinned"], {"slug", "name", "status", "level"}, "Shell.pinned")
         smoke.check(
             len(shell["pinned"]) == min(5, shell["pinned_total"]), "at most 5 pinned runs listed", shell
         )
         smoke.check(shell["counts"]["agents"] == len(shell["agents"]), "counts.agents counts the agents")
+        recorded = viewer.get(
+            "/api/interventions", params={"project": first, "include_replayed": "true", "limit": 1}
+        ).json()["total"]
+        smoke.check(
+            shell["counts"]["interventions"] == recorded and recorded >= 1,
+            "counts.interventions counts the project's recorded ops, replayed ones too",
+            (shell["counts"]["interventions"], recorded),
+        )
     r = viewer.get(f"{base}/find", params={"q": "a"})
     if smoke.status(r, 200, "GET /api/projects/{slug}/find (short q)"):
         smoke.check(all(r.json().get(g) == [] for g in FIND), "a one-character q finds nothing", r.json())
@@ -4392,13 +4570,21 @@ def check_claims(
         return
     claims = {c["idx"]: c for c in r.json()["items"]}
     smoke.shapes(claims.values(), CLAIM, "Claim")
-    smoke.shapes([c for claim in claims.values() for c in claim["citations"]], CITATION, "Claim.citations")
+    smoke.shapes(
+        [c for claim in claims.values() for c in claim["citations"]],
+        CITATION,
+        "Claim.citations",
+        CITATION_OPTIONAL,
+    )
     smoke.shapes(
         [c["resolved"] for claim in claims.values() for c in claim["citations"] if c["resolved"]],
         CITATION_TARGET,
         "Citation.resolved",
+        CITATION_TARGET_OPTIONAL,
     )
-    smoke.shapes([c["recount"] for c in claims.values() if c["recount"]], RECOUNT, "Claim.recount")
+    smoke.shapes(
+        [c["recount"] for c in claims.values() if c["recount"]], RECOUNT, "Claim.recount", RECOUNT_OPTIONAL
+    )
     smoke.check(sorted(claims) == [1, 2, 3, 4, 5, 6], "the fixture has 6 claims", sorted(claims))
     smoke.check(
         not any("runs" in (c["recount"] or {}) for c in claims.values()),
@@ -6327,13 +6513,18 @@ def check_reading_tools(
     # link previews: nothing about the run for a logged-out client; the page's own title for a member
     run_title = roll_detail["name"] or f"Run {slug}"
     host = smoke.url.split("://", 1)[-1]
+    # the brand card and index.html's one description, the same on every page (SPEC "Link previews")
+    generic = {"og:site_name": host, "og:type": "website", "og:image": f"{smoke.url}/og.png"}
+    description = head_of(anon.get("/"))[1].get("og:description")
+    smoke.check(
+        bool(description) and "release_team" not in description, "the app's og:description is generic"
+    )
+    generic["og:description"] = description
     for path in (f"/runs/{slug}", f"/samples/{l1}", f"/compare?a={l1}&b={plain}"):
         r = anon.get(path)
         title, og = head_of(r)
         smoke.check(
-            r.status_code == 200
-            and title == "cosmos run"
-            and og == {"og:title": "cosmos run", "og:site_name": host, "og:type": "website"},
+            r.status_code == 200 and title == "cosmos run" and og == {"og:title": "cosmos run", **generic},
             f"logged out, {path} is only 'cosmos run'",
             (r.status_code, title, og),
         )
@@ -6401,7 +6592,9 @@ def check_reading_tools(
     ):
         title, og = head_of(admin.get(path))
         smoke.check(
-            title == f"{want} · cosmos" and og.get("og:title") == want, f"logged in, {path} is titled", title
+            title == f"{want} · cosmos" and og == {"og:title": want, **generic},
+            f"logged in, {path} is titled",
+            (title, og),
         )
     viewer_title = head_of(viewer.get("/projects/new"))[0]
     smoke.check(

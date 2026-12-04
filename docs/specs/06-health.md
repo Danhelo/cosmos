@@ -1,6 +1,6 @@
 # 06 Run health and comparison
 
-Status: proposed · Depends on: [01](01-projects.md); uses [03](03-inspect-ingest.md)'s `metrics` and
+Status: built (in 2.0.0; contract in [SPEC.md](../SPEC.md)) · Depends on: [01](01-projects.md); uses [03](03-inspect-ingest.md)'s `metrics` and
 `limit_hit` when present · Migration: `0009_health`
 
 ## Goal

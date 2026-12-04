@@ -43,6 +43,8 @@ from cosmos.models import (
 from cosmos.threads import with_thread
 from cosmos.worker import reindex, run_worker
 
+KEY = "test-secret-key-at-least-32-characters"
+
 FIXTURES = Path(__file__).parent / "fixtures"
 SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 SLACK = "https://hooks.slack.com/services/T000/B000/fakefakefake"
@@ -659,6 +661,11 @@ def test_webhook_targets_must_be_public(world: World, webhook: str, monkeypatch:
             assert not notifications.post_webhook(project, "a failure is logged, not raised")
             router.post(SLACK).mock(side_effect=httpx.ConnectError("down"))
             assert not notifications.post_webhook(project, "neither is this one")
+    # a name that resolves elsewhere by the time the webhook connects (DNS rebinding) is refused then
+    answers = iter([["93.184.216.34"], ["10.0.0.5"]])
+    monkeypatch.setattr(notifications, "_addresses", lambda host: next(answers))
+    assert not notifications.post_webhook(project, "rebound")
+    assert next(answers, None) is None  # checked before, and again as it connected
     assert notifications.webhook_body(DISCORD, "hi") == {"content": "hi"}
     assert notifications.webhook_body(SLACK, "hi") == {"text": "hi"}
 
@@ -1010,7 +1017,7 @@ def fake_smtp(monkeypatch: pytest.MonkeyPatch) -> type[FakeSMTP]:
 
 def smtp_settings(url: str) -> Settings:
     return Settings(
-        smtp_url=url, mail_from="cosmos@example.org", public_url="https://cosmos.example.org", secret_key="x"
+        smtp_url=url, mail_from="cosmos@example.org", public_url="https://cosmos.example.org", secret_key=KEY
     )
 
 

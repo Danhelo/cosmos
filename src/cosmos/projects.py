@@ -24,7 +24,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from cosmos.config import Settings
 from cosmos.github import RepoAccess, repo_access
@@ -32,6 +32,7 @@ from cosmos.health.rules import HealthRules
 from cosmos.models import (
     PROJECT_ROLES,
     Blob,
+    LoginPin,
     Project,
     ProjectInvite,
     ProjectMember,
@@ -210,8 +211,78 @@ class Opened:
     role: str
 
 
+def pin_login(db: Session, login: str, github_id: int) -> None:
+    """Remember the GitHub account first seen with `login`; a later account with the same login changes
+    nothing."""
+    db.execute(
+        insert(LoginPin)
+        .values(login=login.lower(), github_id=github_id)
+        .on_conflict_do_nothing(index_elements=["login"])
+    )
+
+
+def holds_listed_login(db: Session | None, user: User, entries: dict[str, int | None]) -> bool:
+    """Whether `user` holds an entry of COSMOS_ADMIN_LOGINS or COSMOS_ALLOWED_LOGINS (`entries`): their login
+    is listed and, with a `login:github_id` entry, their GitHub account is that one; with a bare login, it is
+    the account first seen with that login (`LoginPin`), so whoever registers a login GitHub freed later
+    gets nothing. A row with no GitHub account yet (a dev login, or made before its first sign-in) holds it
+    by login."""
+    key = user.login.lower()
+    if key not in entries:
+        return False
+    wanted = entries[key]
+    if wanted is not None:
+        return user.github_id == wanted
+    if user.github_id is None:
+        return True
+    pinned = db.get(LoginPin, key) if db is not None else None
+    return pinned is None or pinned.github_id == user.github_id
+
+
+@dataclass(frozen=True)
+class SiteAdmin:
+    """A site admin, and whether COSMOS_ADMIN_LOGINS covers them (`site_admins`)."""
+
+    login: str
+    github_id: int | None
+    covered: bool
+    """Their login is listed and they hold it (`holds_listed_login`)."""
+    suspect: bool
+    """Their login is listed bare, but the GitHub account first seen with it is another one: cosmos 1.x made
+    whoever signed in with a listed login a site admin, so a login GitHub freed and someone else registered
+    may have left this account a stored `site_admin` role."""
+
+
+def site_admins(db: Session, settings: Settings) -> list[SiteAdmin]:
+    """Every enabled site admin (a stored `site_admin` role, or a held COSMOS_ADMIN_LOGINS entry), by login.
+    Nothing is changed: an operator reviews those not `covered` (an admin promoted by hand is one too)."""
+    entries = settings.admin_login_entries
+    users = db.scalars(
+        select(User).where(
+            User.disabled.is_(False), (User.role == "site_admin") | (func.lower(User.login).in_(entries))
+        )
+    ).all()
+    found = []
+    for user in sorted(users, key=lambda u: u.login.lower()):
+        covered = holds_listed_login(db, user, entries)
+        if not covered and user.role != "site_admin":
+            continue
+        pin = db.get(LoginPin, user.login.lower())
+        suspect = (
+            not covered
+            and entries.get(user.login.lower(), 0) is None
+            and pin is not None
+            and user.github_id is not None
+            and pin.github_id != user.github_id
+        )
+        found.append(SiteAdmin(user.login, user.github_id, covered, suspect))
+    return found
+
+
 def is_site_admin(settings: Settings, user: User) -> bool:
-    return user.role == "site_admin" or user.login.lower() in settings.admin_login_set
+    if user.role == "site_admin":
+        return True
+    return holds_listed_login(object_session(user), user, settings.admin_login_entries)
 
 
 def project_roles(db: Session, settings: Settings, user: User) -> dict[int, Opened]:
@@ -226,7 +297,7 @@ def project_roles(db: Session, settings: Settings, user: User) -> dict[int, Open
         .order_by(Project.id)
     )
     opened = {project.id: Opened(project, role) for project, role in rows}
-    if user.login.lower() in settings.allowed_login_set:
+    if holds_listed_login(db, user, settings.allowed_login_entries):
         first = first_project(db)
         if first is not None and first.id not in opened:
             role = role_override(db, first.id, user.id) or ALLOWLIST_ROLE

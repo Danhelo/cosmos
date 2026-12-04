@@ -7,18 +7,20 @@ import type { Citation, Claim, ClaimJudgement, ClaimKind, ReviewCitation } from 
 import { Badge, Button, cx, IdentityChip, Kbd, useTouch, type AuthorTone as ChipTone } from "../../components/ui";
 import { parseAuthor, type AuthorTone } from "../../lib/authors";
 import { claimOutcome, JUDGEMENTS, judgementLabel, kindLine, OUTCOME_LABELS, VERDICTS } from "../../lib/claims";
+import { Term } from "../../components/Term";
 
 const CHIP_TONE: Record<AuthorTone, ChipTone> = { neutral: "agent", amber: "as", violet: "auditor", muted: "harness" };
 
 /** The full list shows this many citations, then `Show all {n} citations`. */
 const CITATIONS_SHOWN = 10;
 
-/** L2's verdict: a badge with a glyph and the word. */
-export function VerdictBadge({ verdict }: { verdict: NonNullable<Claim["verdict"]> }) {
+/** L2's verdict: a badge with a glyph and the word; `define` makes the word show its definition (never inside
+ * a link). */
+export function VerdictBadge({ verdict, define = false }: { verdict: NonNullable<Claim["verdict"]>; define?: boolean }) {
   const look = VERDICTS[verdict];
   return (
     <Badge tone={look.tone} variant={look.variant} glyph={look.glyph} size="sm">
-      {verdict}
+      {define ? <Term id={verdict === "lead" ? "lead" : "verdict"}>{verdict}</Term> : verdict}
     </Badge>
   );
 }

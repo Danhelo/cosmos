@@ -2,9 +2,12 @@
 
 Notes for coding agents working in this repository. People start at [`README.md`](README.md).
 
-cosmos is a self-hosted web app for sharing ma-auto-evals eval runs. The `cosmos` CLI uploads a run folder,
-a FastAPI server stores the files, a worker parses the Inspect `.eval` logs into Postgres, and a React app shows
-transcripts, branch trees, diffs, interventions and comments.
+cosmos is a self-hosted web app where a team uploads, reads and discusses [Inspect](https://inspect.aisi.org.uk/)
+eval logs. The `cosmos` CLI uploads a run folder, a FastAPI server stores the files, a worker parses the logs
+into Postgres, and a React app shows transcripts, comments and threads, plus branch trees, diffs and
+interventions for multi-agent audits written with orbit_audit
+([ma-auto-evals](https://github.com/wlanderson0/ma-auto-evals)). Terms are defined in
+[`docs/glossary.md`](docs/glossary.md).
 
 ## Layout
 
@@ -36,11 +39,12 @@ src/cosmos/
   page_style.py      the colours, brand and layout of the pages the server writes itself (404, sign-in, OAuth)
   agents/            agents in threads: mentions (the one @-mention parser), inbox, hosted runner, the
                      `cosmos agent run` bridge (bridge.py, acp.py: CLI-only, no server imports), templates/
-  api/               app.py (create_app) plus one router per area: runs, samples, uploads, comments, ...
+  api/               app.py (create_app) plus one router per area: runs, samples, uploads, comments, ...;
+                     body_limit.py (the request body limits, an ASGI middleware)
   cli.py             Typer app `cosmos`: upload, login, import-drive, doctor, agent run, and the server commands
   setup.py           first-run setup: the setup code and the GitHub App manifest flow
   site_secrets.py    values the server stores encrypted with SECRET_KEY (env vars win)
-web/                 React 18 + Vite + TypeScript app (see web/README.md)
+web/                 React 18 + React Router 7 + Vite 7 + TypeScript app (see web/README.md); eslint.config.js
   src/api.ts         typed client for the HTTP API
   src/lib/           helpers (pure except theme.ts) and their *.test.ts files; misc.test.ts covers several;
                      lib/fixtures/ holds API responses for tests (scripts/make_web_fixtures.py writes them)
@@ -49,8 +53,10 @@ web/                 React 18 + Vite + TypeScript app (see web/README.md)
   src/components/    the app's shared components (Layout, Sidebar, PhoneBar, Palette, SidePanel: the shell;
                      BrandMark, Sky, RouteMark; Stars, Veil; comments, share, ...); threads/, ask/, home/,
                      panel/ and reports/ hold the threads, Ask, Home, side panel and reports parts
-                     (reading comforts: ScrollMemory, ReadingMode, Print, CiteChip, ui/ColumnHandle, ui/Peek)
-  src/pages/         one file per route; pages/sample/ holds the transcript, comment panel, branch tree, diff;
+                     (reading comforts: ScrollMemory, ReadingMode, Print, CiteChip, ui/ColumnHandle, ui/Peek);
+                     ErrorBoundary.tsx (the app's, a page's and a part's error boundaries, PageOutlet)
+  src/pages/         one file per route, loaded lazily through pages/lazy.ts; pages/sample/ holds the transcript,
+                     comment panel, branch tree, diff;
                      run/, study/, agents/ and settings/ the parts of those pages
   src/styles/        index.css imports tokens.css (the only literal colours), base.css, ui/ (the kit),
                      shell.css, pages/ (one per page), print.css (the paper) and motion.css (every
@@ -59,21 +65,30 @@ web/                 React 18 + Vite + TypeScript app (see web/README.md)
 action/              the upload action (`uses: Danhelo/cosmos/action@v2`): action.yml, install.sh, upload.sh
 deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh,
                      github-app-manifest.json
+Makefile             shortcuts for the checks CI runs: check, lint, format, test, web, fixtures, e2e
 scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, make_l2_fixtures.py,
-                     make_l2_audit_fixture.py,
-                     make_web_fixtures.py, compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
+                     make_l2_audit_fixture.py, make_fisher_fixture.py, make_web_fixtures.py, make_guide_shots.cjs
+                     (the in-app guide's pictures), make_brand_images.cjs (og.png, the touch icon),
+                     e2e_checks.sh (the stack checks against throwaway stacks, as CI's e2e job runs them),
+                     compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
                      OAuth flow), browser_check.cjs (Playwright check; browser_checks/ holds its kit, shell,
-                     palette, panel, reading, reports, contrast, motion and print modules,
+                     palette, panel, reading, reports, routes, contrast, motion and print modules,
                      theme.cjs and mock.cjs), github_app_check.py (the GitHub App
                      end to end, against tests/github_fake.py), setup_check.py (first-run setup),
                      agent_bridge_check.py (`cosmos agent run` against a running stack)
 tests/               pytest; conftest.py documents the shared fixtures; support/ holds fake agents for the
                      bridge tests (an --exec script, an ACP agent)
-tests/fixtures/      mockrun, rollback, schedule and l2 run folders, l2-audit (a study: three runs), inspect (an Inspect eval set) and swarm (one log)
-docs/                design, SPEC, ui (tokens, kit, style checks), self-hosting, deploy-helos, ci-upload,
-                     verification; specs/ holds the v2 feature specs
-.github/workflows/   ci.yml, release.yml (image to GHCR, package to PyPI, major tag), upload.yml (reusable
-                     upload workflow), action-test.yml (the action against a throwaway server)
+tests/fixtures/      mockrun, rollback, schedule and l2 run folders, l2-audit (a study: three runs), inspect (an
+                     Inspect eval set), swarm, swarm-0.3 and swarm-0.4 (one log each), agent-streams (agent CLI
+                     event streams) and fisher_grid.json
+docs/                README (the map), design, SPEC, ui (tokens, kit, style checks), self-hosting, uploading,
+                     ci-upload, compatibility, releasing, glossary, known-limitations, verification;
+                     integrations/ (API, MCP, agents); specs/ holds the 2.0 feature specs; img/ the README's
+                     pictures
+.github/workflows/   ci.yml, release.yml (CI, then image to GHCR, package to PyPI, major tag), upload.yml
+                     (reusable upload workflow), action-test.yml (the action against a throwaway server),
+                     compat.yml (weekly: the newest inspect_ai and inspect_swarm), codeql.yml,
+                     lint-workflows.yml (actionlint and zizmor)
 ```
 
 ## docs/SPEC.md is the contract
@@ -91,11 +106,11 @@ Edit the section that describes the thing, or add to the lists at the end ("v1 a
 Keep the other places that repeat the contract in step:
 
 - a `COSMOS_*` variable: `src/cosmos/config.py`, `deploy/.env.example`, the `environment:` list in
-  `deploy/docker-compose.yml` (compose passes only the variables listed there), `docs/self-hosting.md`, and the
-  defaults paragraph in `docs/deploy-helos.md`;
+  `deploy/docker-compose.yml` (compose passes only the variables listed there) and `docs/self-hosting.md`;
 - an API shape: `web/src/api.ts`, the mock in `web/src/mock/`, and `scripts/smoke_stack.py`, which checks every
   SPEC endpoint against the SPEC shapes;
-- a known gap you close or find: "Known gaps" in `docs/verification.md`.
+- a known gap you close or find: "Known gaps" in `docs/verification.md`, and
+  `docs/known-limitations.md` when users or operators would notice it.
 
 [`docs/design.md`](docs/design.md) is the design agreed with the owner and says why things are the way they are.
 Do not change its decisions on your own.
@@ -107,7 +122,8 @@ Python, from the repository root:
 ```bash
 uv sync
 uv run ruff check . && uv run ruff format --check .
-uv run pytest -q
+uv run pytest -q -n auto        # the whole suite, one worker per core
+uv run pytest -q tests/test_x.py  # one file: no -n, a worker's own Postgres takes a few seconds to start
 ```
 
 Web, from `web/`:
@@ -116,17 +132,21 @@ Web, from `web/`:
 npm ci && npm run lint && npm run test && npm run build && npm run build:mock
 ```
 
-`npm run lint` is `tsc --noEmit`. `npm run test` runs vitest on `src/**/*.test.ts`, which includes
-`src/lib/styles.test.ts`: the style rules of [`docs/ui.md`](docs/ui.md) hold in every file (colours only from
+`npm run lint` is `tsc --noEmit` and then ESLint (`web/eslint.config.js`) with no warnings allowed. `npm run
+test` runs vitest on `src/**/*.test.ts`, which includes `src/lib/styles.test.ts`: the style rules of [`docs/ui.md`](docs/ui.md) hold in every file (colours only from
 `tokens.css`, the type, radius and spacing scales, three breakpoints, no `dangerouslySetInnerHTML`, inline
 styles only for the measured values it lists). Build pages from the kit (`web/src/components/ui/`) and put a
 rule in the stylesheet of what it styles; `scripts/browser_checks/contrast.cjs` fails on any text, field edge or
 status graphic under AA in either theme, at 1280 and 390 px, and runs alone against `dist-mock/`.
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) has four jobs. One runs `uv sync --locked`,
-`ruff check src tests scripts` and `pytest -q` against a Postgres 17 service. One builds the package and
-installs the wheel alone (no server extra) to check the CLI. One runs `npm ci`, `npm run build`,
-`npm run build:mock` and `npm run test` in `web/`. One builds `deploy/Dockerfile` and validates the compose files. After changing
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs once per commit: on every pull request, and on
+pushes to `main` only (a push to a branch with a pull request is tested by the pull request's run; a newer push
+cancels a pull request's older run). Its jobs: `ruff check src tests scripts` and `ruff format --check .`;
+`pytest -q -n auto` on Python 3.11, 3.12 and 3.13 against a Postgres 17 service; the wheel installed alone (no
+server extra) to check the CLI; `npm ci`, `npm run lint`, `npm run build`, `npm run build:mock` and `npm run
+test` in `web/`; `scripts/e2e_checks.sh` (the smoke, MCP OAuth, agent bridge, GitHub App and setup checks
+against throwaway stacks); the kit, contrast, reading, routes, motion and print browser checks against `dist-mock/`;
+and a build of `deploy/Dockerfile` with the compose files validated. `make check` runs the local part. After changing
 `deploy/`, run the same compose check:
 
 ```bash
@@ -140,7 +160,7 @@ naming, idioms and comment density.
 
 ## Packaging and releases
 
-The package is published to PyPI as `cosmos-evals`. Its plain install is the CLI: `httpx`, `typer` and
+The package's PyPI name is `cosmos-evals`. Its plain install is the CLI: `httpx`, `typer` and
 `zipfile-zstd` only. Everything the server needs is in the `server` extra, which `uv sync` installs through the
 dev group and the image installs with `--extra server`. So:
 
@@ -157,7 +177,9 @@ dev group and the image installs with `--extra server`. So:
   entry for every user-visible change, under the unreleased version, with **Deploy notes** for migrations,
   reindexes and new variables.
 - A release is a `vX.Y.Z` tag that matches `__version__` and has a `## [X.Y.Z]` changelog section;
-  `release.yml` then publishes the image and the package and moves the `vX` tag. Only the owner pushes tags.
+  `release.yml` then runs all of CI, publishes the image and the package and moves the `vX` tag (a
+  pre-release or a backport moves no floating tag). Only the maintainer pushes tags; `docs/releasing.md` has the
+  steps.
 
 The upload action (`action/`) passes every input through `env`, never `${{ }}` inside `run:`, and its
 scripts must pass `bash -n`; `action-test.yml` runs it against a throwaway server.
@@ -167,9 +189,14 @@ scripts must pass `bash -n`; `action-test.yml` runs it against a throwaway serve
 `pytest` needs no setup. [`tests/conftest.py`](tests/conftest.py) uses `COSMOS_TEST_DATABASE_URL` when it is
 set. Otherwise it starts a throwaway cluster with `initdb` and `pg_ctl` from `PG_BIN` (default: the newest
 `/usr/lib/postgresql/*/bin`, else `initdb` on `PATH`) in a temp dir on a free port, as the `postgres` user when
-the tests run as root, and removes it at the end. The schema comes from the real migrations, and the tables
-are truncated after each test that uses the database. Without any Postgres the DB tests are skipped, not
-failed: if pytest reports skips, set `PG_BIN` to a Postgres `bin` directory. The shared fixtures (`client`,
+the tests run as root, and removes it at the end. Under `pytest -n` (pytest-xdist) each worker gets its own
+database: its own cluster, or `<name>_<worker>` on the server `COSMOS_TEST_DATABASE_URL` names, made at the
+start and dropped at the end; so a test that makes a scratch database must give it a name no other test uses.
+The schema comes from the real migrations, and the tables are truncated after each test that uses the
+database. Without any Postgres the DB tests fail (set `PG_BIN` to a Postgres `bin` directory, or point
+`COSMOS_TEST_DATABASE_URL` at a server); `COSMOS_TEST_ALLOW_NO_DB=1` skips them instead and ends the run with a
+banner saying it is not a pass. pytest runs with `--strict-markers`, a 300 s per-test timeout (pytest-timeout)
+and deprecations raised by `cosmos` or the tests as errors (`pyproject.toml`). The shared fixtures (`client`,
 `uploader_client`, `upload_run`, `make_token` and others) are listed at the top of `conftest.py`.
 
 ## Migrations
@@ -214,10 +241,16 @@ SPEC.md, as the rule for chat message revisions does.
 - `tests/fixtures/annotations/rollback.jsonl`: L2 annotation records (comments and tags on all four target
   types, three kinds of author, one unresolvable target) on the `rollback` fixture, hand-written for
   `tests/test_tags.py` in the shape of `cosmos.annotations.Record`.
-- `tests/fixtures/swarm`: one real `inspect_swarm` log (three `react()` members; samples `answer` and `slow`,
-  stopped by a token limit), from [`scripts/make_swarm_log.py`](scripts/make_swarm_log.py) in this repository's
-  environment (`inspect_swarm` is in the dev group, never a runtime dependency):
-  `uv run python scripts/make_swarm_log.py tests/fixtures/swarm`, then delete the old log.
+- `tests/fixtures/swarm`, `swarm-0.3`, `swarm-0.4`: one real `inspect_swarm` log each (three `react()`
+  members; samples `answer` and `slow`, stopped by a token limit), written by `inspect_swarm` 0.2.1, 0.3.0
+  and 0.4.4, from [`scripts/make_swarm_log.py`](scripts/make_swarm_log.py). `swarm-0.4` comes from this
+  repository's environment (`inspect_swarm` is in the dev group, never a runtime dependency):
+  `uv run python scripts/make_swarm_log.py tests/fixtures/swarm-0.4`, then delete the old log; the older two
+  from a scratch environment their READMEs give.
+- `tests/fixtures/agent-streams`: what the Claude Code, Codex and Gemini CLIs print for one answer, written by
+  hand in their shapes for `tests/test_bridge.py`; its README says how.
+- `tests/fixtures/fisher_grid.json`: scipy's Fisher exact p on small tables for `tests/test_stats.py`, from
+  [`scripts/make_fisher_fixture.py`](scripts/make_fisher_fixture.py) with any Python that has scipy.
 - `tests/fixtures/l2`: a mock L2 experiment (4 variants of `board_workaround`, 2 models x 2 openings, x 3
   epochs) exported with ma-auto-evals' `experiments.l2.cosmos`, from
   [`scripts/make_l2_fixtures.py`](scripts/make_l2_fixtures.py) in an ma-auto-evals checkout of `main` at
@@ -253,17 +286,13 @@ field, add it to the mock as well, so mock mode keeps working.
 
 ## Deploys
 
-The first cosmos server, `https://cosmos.danhelo.com`, runs on helos-cloud as the Coolify project `cosmos`.
-Its image is built on the box from a checkout of `main`, and its compose file follows
-`deploy/docker-compose.yml` with the services renamed `cosmos-web`, `cosmos-worker` and `cosmos-db`. The box's
-own runbook and update script are the source of truth for that server;
-[`docs/deploy-helos.md`](docs/deploy-helos.md) is the general recipe. Pushing a `vX.Y.Z` tag publishes a multi-arch image to GHCR and
-the `cosmos-evals` package to PyPI, and moves the `vX` tag (`release.yml`).
+Servers are deployed by their operators, never from a coding task; the maintainer decides when their own server
+takes a change from `main`. Pushing a `vX.Y.Z` tag publishes a multi-arch image to GHCR and the `cosmos-evals` package to PyPI, and moves
+the `vX` tag (`release.yml`).
 
-Deploys happen only when the owner, Daniel, says go, and never from a coding task. In a coding task, do not
-deploy or redeploy, push to `main`, push tags, use Coolify, SSH into the server, run commands against it, or
-touch its `.env` or data. Your work ends at a change for review. If it needs a step at deploy time (a new
-variable, a reindex), say so in your report.
+Agents never deploy, push to `main`, push tags, or touch a server (no SSH, no commands against it, no `.env`
+or data). Your work ends at a change for review. If it needs a step at deploy time (a new variable, a
+migration, a reindex or rescan), say so under **Deploy notes** in `CHANGELOG.md` and in your report.
 
 ## Rules
 
@@ -290,4 +319,5 @@ variable, a reindex), say so in your report.
   environment, and `scripts/make_swarm_log.py`, which uses the dev group's `inspect_swarm`; keep
   `inspect_swarm` out of the CLI's dependencies and the `server` extra). ma-auto-evals never imports cosmos:
   it only writes `manifest.json` (`schema: "cosmos.manifest/1"`) for `cosmos upload` to read.
-- No AI or tool attribution anywhere: not in commits, PR descriptions, code comments or docs.
+- Commit messages and PR descriptions describe the change: a conventional prefix (`feat:`, `fix:`, `docs:`,
+  `test:`, `ci:`, `chore:`, `refactor:`) and a plain subject. No session links or "generated by" footers.

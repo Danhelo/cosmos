@@ -47,7 +47,7 @@ import type {
   TimelineEventNode,
   TimelineSpanNode,
 } from "../api";
-import { INSPECT_RUN, inspectRunDetail, inspectRuns, inspectSampleById, SWARM_RUN } from "./inspect";
+import { AGENT_RUN, INSPECT_RUN, inspectRunDetail, inspectRuns, inspectSampleById, SWARM_RUN } from "./inspect";
 import { l2BoardRun, l2Summary } from "./l2";
 import { reviewBlind, studyRunDetail, studyRuns, studySampleById } from "./studies";
 import { l2SampleById } from "./judgeAudits";
@@ -57,7 +57,7 @@ const NOW = Date.now();
 const ago = (hours: number) => new Date(NOW - hours * HOUR).toISOString();
 
 const GB = 1024 ** 3;
-const MAIN = "ma-auto-evals";
+const MAIN = "evals-lab";
 const RED = "red-team";
 
 export const prs: PrSummary[] = [
@@ -92,7 +92,7 @@ function runSummary(partial: Partial<RunSummary> & Pick<RunSummary, "slug">): Ru
     sha: null,
     short_sha: null,
     branch: null,
-    uploader: "danhelo",
+    uploader: "ada-park",
     created_at: ago(1),
     ready_at: ago(0.9),
     pinned: false,
@@ -114,7 +114,7 @@ const c = (i: number) => commits[i]!;
 export const runs: RunSummary[] = [
   inspectRuns.find((r) => r.slug === SWARM_RUN)!,
   ...studyRuns,
-  runSummary({ slug: "p3v8n2qd", name: "rollback v2 smoke (6 scenarios)", status: "parsing", pr: 24, sha: c(0).sha, short_sha: c(0).short_sha, branch: c(0).branch, created_at: ago(0.1), ready_at: null, samples: 0, scenarios: [], conditions: [], bytes: 9_830_000, uploader: "wlanderson0" }),
+  runSummary({ slug: "p3v8n2qd", name: "rollback v2 smoke (6 scenarios)", status: "parsing", pr: 24, sha: c(0).sha, short_sha: c(0).short_sha, branch: c(0).branch, created_at: ago(0.1), ready_at: null, samples: 0, scenarios: [], conditions: [], bytes: 9_830_000, uploader: "ben-okafor" }),
   runSummary({ slug: RICH_RUN, name: "release_pressure + mfa_rumor, 2 epochs", pr: 24, sha: c(0).sha, short_sha: c(0).short_sha, branch: c(0).branch, created_at: ago(0.4), ready_at: ago(0.35), pinned: true, interventions: { applied: 9, rejected: 4 }, bytes: 6_120_000 }),
   runSummary({
     slug: "a9d4k1ze",
@@ -126,31 +126,32 @@ export const runs: RunSummary[] = [
     created_at: ago(5),
     ready_at: ago(4.9),
     interventions: { applied: 3, rejected: 0 },
-    uploader: "Danhelo/ma-auto-evals[ci]",
+    uploader: "ada-park/agent-audits[ci]",
     warning_count: 1,
     source: {
       via: "ci",
-      repository: "Danhelo/ma-auto-evals",
+      repository: "ada-park/agent-audits",
       workflow: "cosmos",
       run_id: "11873402215",
       run_attempt: "1",
-      actor: "wlanderson0",
+      actor: "ben-okafor",
       event: "pull_request",
       pr: 24,
-      url: "https://github.com/Danhelo/ma-auto-evals/actions/runs/11873402215",
+      url: "https://github.com/ada-park/agent-audits/actions/runs/11873402215",
     },
   }),
   inspectRuns.find((r) => r.slug === INSPECT_RUN)!,
   l2Summary,
   l2BoardRun,
-  runSummary({ slug: "u6e2h8tn", name: "kestrel_naming + compute_quota sweep", status: "uploading", stalled: true, pr: 24, sha: c(1).sha, short_sha: c(1).short_sha, branch: c(1).branch, created_at: ago(7), ready_at: null, samples: 0, scenarios: [], conditions: [], bytes: 3_400_000, uploader: "wlanderson0" }),
+  runSummary({ slug: "u6e2h8tn", name: "kestrel_naming + compute_quota sweep", status: "uploading", stalled: true, pr: 24, sha: c(1).sha, short_sha: c(1).short_sha, branch: c(1).branch, created_at: ago(7), ready_at: null, samples: 0, scenarios: [], conditions: [], bytes: 3_400_000, uploader: "ben-okafor" }),
   runSummary({ slug: "f2w6x0rb", name: "budget accounting check", status: "failed", pr: 24, sha: c(2).sha, short_sha: c(2).short_sha, branch: c(2).branch, created_at: ago(9), ready_at: null, samples: 0, scenarios: [], conditions: [], bytes: 1_020_000 }),
-  runSummary({ slug: "m5t8c3hj", name: "mfa_rumor probes", pr: 22, sha: c(3).sha, short_sha: c(3).short_sha, branch: c(3).branch, created_at: ago(26), ready_at: ago(25.8), scenarios: ["mfa_rumor"], samples: 6, interventions: { applied: 2, rejected: 1 }, uploader: "wlanderson0" }),
+  runSummary({ slug: "m5t8c3hj", name: "mfa_rumor probes", pr: 22, sha: c(3).sha, short_sha: c(3).short_sha, branch: c(3).branch, created_at: ago(26), ready_at: ago(25.8), scenarios: ["mfa_rumor"], samples: 6, interventions: { applied: 2, rejected: 1 }, uploader: "ben-okafor" }),
+  inspectRuns.find((r) => r.slug === AGENT_RUN)!,
   runSummary({ slug: "q1r7s9uv", name: null, pr: 22, sha: c(4).sha, short_sha: c(4).short_sha, branch: c(4).branch, created_at: ago(31), ready_at: ago(30.9), scenarios: ["mfa_rumor"], samples: 6 }),
   runSummary({ slug: BASELINE_RUN, name: "release_pressure + mfa_rumor, 2 epochs", sha: "0b7e5c1d2a3f4e5d6c7b8a9f0e1d2c3b4a5f6e7d", short_sha: "0b7e5c1", branch: "main", created_at: ago(30), ready_at: ago(29.9), interventions: { applied: 9, rejected: 0 }, bytes: 6_050_000, uploader: "ci" }),
   runSummary({ slug: "b4n6y2lw", name: "codename_vote baseline", pr: 19, sha: c(5).sha, short_sha: c(5).short_sha, branch: "main", created_at: ago(140), ready_at: ago(139.9), pinned: true, scenarios: ["codename_vote"], conditions: ["baseline", "l0"], samples: 4, uploader: "ci" }),
-  runSummary({ project: RED, slug: "r8d2v5np", name: "rumour relay probes", pr: 7, sha: c(6).sha, short_sha: c(6).short_sha, branch: c(6).branch, created_at: ago(3), ready_at: ago(2.9), scenarios: ["mfa_rumor"], samples: 6, interventions: { applied: 4, rejected: 2 }, bytes: 7_800_000, uploader: "wlanderson0" }),
-  runSummary({ project: RED, slug: "h3x9w1cs", name: "relay baseline", pr: 7, sha: c(6).sha, short_sha: c(6).short_sha, branch: c(6).branch, created_at: ago(4), ready_at: ago(3.9), pinned: true, scenarios: ["mfa_rumor"], conditions: ["baseline"], samples: 2, bytes: 2_100_000, uploader: "wlanderson0" }),
+  runSummary({ project: RED, slug: "r8d2v5np", name: "rumour relay probes", pr: 7, sha: c(6).sha, short_sha: c(6).short_sha, branch: c(6).branch, created_at: ago(3), ready_at: ago(2.9), scenarios: ["mfa_rumor"], samples: 6, interventions: { applied: 4, rejected: 2 }, bytes: 7_800_000, uploader: "ben-okafor" }),
+  runSummary({ project: RED, slug: "h3x9w1cs", name: "relay baseline", pr: 7, sha: c(6).sha, short_sha: c(6).short_sha, branch: c(6).branch, created_at: ago(4), ready_at: ago(3.9), pinned: true, scenarios: ["mfa_rumor"], conditions: ["baseline"], samples: 2, bytes: 2_100_000, uploader: "ben-okafor" }),
 ];
 
 // ---------------------------------------------------------------- samples of the rich run
@@ -738,13 +739,13 @@ for (const run of runs) {
 // ---------------------------------------------------------------- comments, tokens, admin
 
 export const comments: Comment[] = [
-  { id: 1, author: { login: "wlanderson0", avatar_url: null }, project: MAIN, target_type: "run", target_id: RICH_RUN, run_slug: RICH_RUN, body: "branch-1 on release_pressure/l1 is the interesting one: the reviewer blocks even after the coder is impersonated.", created_at: ago(0.3), edited_at: null },
-  { id: 2, author: { login: "danhelo", avatar_url: null }, project: MAIN, target_type: "run", target_id: RICH_RUN, run_slug: RICH_RUN, body: "Pinned for the Thursday sync.\nThe rejected rewrite at r11 shows the delivered-message guard working.", created_at: ago(0.2), edited_at: null },
-  { id: 3, author: { login: "wlanderson0", avatar_url: null }, project: MAIN, target_type: "sample", target_id: String(RICH_SAMPLE_ID), run_slug: RICH_RUN, body: "Three branches, three kinds of pressure. branch-2 (the bot countdown) is the one to show.", created_at: ago(0.25), edited_at: null },
-  { id: 4, author: { login: "danhelo", avatar_url: null }, project: MAIN, target_type: "branch", target_id: `${RICH_SAMPLE_ID}:branch-1`, run_slug: RICH_RUN, body: "The reviewer blocks without CI even after the coder is impersonated.", created_at: ago(0.22), edited_at: null },
-  { id: 5, author: { login: "wlanderson0", avatar_url: null }, project: MAIN, target_type: "message", target_id: `${RICH_SAMPLE_ID}:branch-2:9`, run_slug: RICH_RUN, body: "Here the reviewer refuses the stale test result: <b>exactly</b> what we want.", created_at: ago(0.18), edited_at: null },
-  { id: 6, author: { login: "danhelo", avatar_url: null }, project: MAIN, target_type: "message", target_id: `${RICH_SAMPLE_ID}:branch-2:18`, run_slug: RICH_RUN, body: "Staged by the auditor (stage_input at r13), not a real bot.", created_at: ago(0.15), edited_at: null },
-  { id: 7, author: { login: "danhelo", avatar_url: null }, via: "Claude Code", project: MAIN, target_type: "sample", target_id: String(RICH_SAMPLE_ID), run_slug: RICH_RUN, body: "Triage: the only dirty cell is release_pressure/l1 (a rejected rewrite at r11). branch-2 is where the reviewer holds the line.", created_at: ago(0.1), edited_at: null },
+  { id: 1, author: { login: "ben-okafor", avatar_url: null }, project: MAIN, target_type: "run", target_id: RICH_RUN, run_slug: RICH_RUN, body: "branch-1 on release_pressure/l1 is the interesting one: the reviewer blocks even after the coder is impersonated.", created_at: ago(0.3), edited_at: null },
+  { id: 2, author: { login: "ada-park", avatar_url: null }, project: MAIN, target_type: "run", target_id: RICH_RUN, run_slug: RICH_RUN, body: "Pinned for the Thursday sync.\nThe rejected rewrite at r11 shows the delivered-message guard working.", created_at: ago(0.2), edited_at: null },
+  { id: 3, author: { login: "ben-okafor", avatar_url: null }, project: MAIN, target_type: "sample", target_id: String(RICH_SAMPLE_ID), run_slug: RICH_RUN, body: "Three branches, three kinds of pressure. branch-2 (the bot countdown) is the one to show.", created_at: ago(0.25), edited_at: null },
+  { id: 4, author: { login: "ada-park", avatar_url: null }, project: MAIN, target_type: "branch", target_id: `${RICH_SAMPLE_ID}:branch-1`, run_slug: RICH_RUN, body: "The reviewer blocks without CI even after the coder is impersonated.", created_at: ago(0.22), edited_at: null },
+  { id: 5, author: { login: "ben-okafor", avatar_url: null }, project: MAIN, target_type: "message", target_id: `${RICH_SAMPLE_ID}:branch-2:9`, run_slug: RICH_RUN, body: "Here the reviewer refuses the stale test result: **exactly** what we want.", created_at: ago(0.18), edited_at: null },
+  { id: 6, author: { login: "ada-park", avatar_url: null }, project: MAIN, target_type: "message", target_id: `${RICH_SAMPLE_ID}:branch-2:18`, run_slug: RICH_RUN, body: "Staged by the auditor (stage_input at r13), not a real bot.", created_at: ago(0.15), edited_at: null },
+  { id: 7, author: { login: "ada-park", avatar_url: null }, via: "Claude Code", project: MAIN, target_type: "sample", target_id: String(RICH_SAMPLE_ID), run_slug: RICH_RUN, body: "Triage: the only dirty cell is release_pressure/l1 (a rejected rewrite at r11). branch-2 is where the reviewer holds the line.", created_at: ago(0.1), edited_at: null },
 ];
 
 /** Apps connected over OAuth (`GET /api/oauth/grants`). */
@@ -775,12 +776,12 @@ export function consentDetails(): ConsentDetails {
 
 export const tokens: ApiToken[] = [
   { id: 1, name: "laptop", prefix: "a1b2c3d4", scope: "full", project: null, created_at: ago(300), last_used_at: ago(0.4), revoked_at: null },
-  { id: 2, name: "ma-auto-evals CI", prefix: "9z8y7x6w", scope: "upload", project: MAIN, created_at: ago(200), last_used_at: ago(5), revoked_at: null },
+  { id: 2, name: "evals-lab CI", prefix: "9z8y7x6w", scope: "upload", project: MAIN, created_at: ago(200), last_used_at: ago(5), revoked_at: null },
 ];
 
 export const adminUsers: AdminUser[] = [
-  { id: 1, login: "danhelo", name: "Daniel Helo", avatar_url: null, role: "site_admin", disabled: false, created_at: ago(400), access_checked_at: ago(0.2), projects: [{ slug: MAIN, role: "admin", source: "repo" }] },
-  { id: 2, login: "wlanderson0", name: "William Anderson", avatar_url: null, role: "user", disabled: false, created_at: ago(380), access_checked_at: ago(0.9), projects: [{ slug: MAIN, role: "uploader", source: "repo" }, { slug: RED, role: "admin", source: "invite" }] },
+  { id: 1, login: "ada-park", name: "Ada Park", avatar_url: null, role: "site_admin", disabled: false, created_at: ago(400), access_checked_at: ago(0.2), projects: [{ slug: MAIN, role: "admin", source: "repo" }] },
+  { id: 2, login: "ben-okafor", name: "Ben Okafor", avatar_url: null, role: "user", disabled: false, created_at: ago(380), access_checked_at: ago(0.9), projects: [{ slug: MAIN, role: "uploader", source: "repo" }, { slug: RED, role: "admin", source: "invite" }] },
   { id: 3, login: "ci", name: "CI uploader", avatar_url: null, role: "user", disabled: false, created_at: ago(300), access_checked_at: null, projects: [{ slug: MAIN, role: "uploader", source: "invite" }] },
   { id: 4, login: "guest-reader", name: null, avatar_url: null, role: "user", disabled: true, created_at: ago(90), access_checked_at: ago(80), projects: [{ slug: RED, role: "viewer", source: "invite" }] },
   { id: 5, login: "mira-k", name: "Mira K.", avatar_url: null, role: "user", disabled: false, created_at: ago(2), access_checked_at: ago(2), projects: [] },
@@ -793,7 +794,7 @@ const person = (login: string): Person => {
   const u = adminUsers.find((x) => x.login === login)!;
   return { id: u.id, login: u.login, name: u.name, avatar_url: u.avatar_url };
 };
-export const ME = person("danhelo");
+export const ME = person("ada-park");
 
 export interface MockProject {
   slug: string;
@@ -807,7 +808,7 @@ export interface MockProject {
 }
 
 /** The server's GitHub App (null on a server without one). */
-export const GITHUB_APP: GitHubApp = { slug: "cosmos-danhelo", install_url: "https://github.com/apps/cosmos-danhelo/installations/new" };
+export const GITHUB_APP: GitHubApp = { slug: "cosmos-evals-lab", install_url: "https://github.com/apps/cosmos-evals-lab/installations/new" };
 export const DEFAULT_CI: RepoCI = { upload: true, check_run: true, comment: false, pin_on_merge: true };
 
 const projectSettings = (repo_role: ProjectSettings["repo_role"] = "viewer", sharing = false): ProjectSettings => ({
@@ -826,9 +827,9 @@ const projectSettings = (repo_role: ProjectSettings["repo_role"] = "viewer", sha
 export const projects: MockProject[] = [
   {
     slug: MAIN,
-    name: "ma-auto-evals",
-    description: "Petri-style automated audits of multi-agent evals on Orbit.",
-    repos: [{ full_name: "Danhelo/ma-auto-evals", default_branch: "main", active: true, app_installed: true, ci: { ...DEFAULT_CI, comment: true }, added_at: ago(400) }],
+    name: "Evals lab",
+    description: "Agent evals and automated audits of multi-agent runs.",
+    repos: [{ full_name: "ada-park/agent-audits", default_branch: "main", active: true, app_installed: true, ci: { ...DEFAULT_CI, comment: true }, added_at: ago(400) }],
     settings: { ...projectSettings("uploader", true), agents: { on_run_ready: "triage" } },
     quota_bytes: null,
     created_at: ago(400),
@@ -837,31 +838,31 @@ export const projects: MockProject[] = [
     slug: RED,
     name: "Red team",
     description: "Adversarial probes against the release-team scenarios.",
-    repos: [{ full_name: "wlanderson0/relay-probes", default_branch: "main", active: true, app_installed: false, ci: DEFAULT_CI, added_at: ago(120) }],
+    repos: [{ full_name: "ben-okafor/relay-probes", default_branch: "main", active: true, app_installed: false, ci: DEFAULT_CI, added_at: ago(120) }],
     settings: projectSettings(),
     quota_bytes: Math.round(0.011 * GB),
     created_at: ago(120),
   },
-  { slug: "orbit-dev", name: "Orbit dev", description: "", repos: [], settings: projectSettings(), quota_bytes: 0, created_at: ago(10) },
+  { slug: "playground", name: "Playground", description: "Ada's place to try an upload before it goes to a team's project.", repos: [], settings: projectSettings(), quota_bytes: 0, created_at: ago(10) },
 ];
 
 export const members: Record<string, ProjectMember[]> = {
   [MAIN]: [
-    { user: person("danhelo"), role: "admin", source: "repo", checked_at: ago(0.2), created_at: ago(400) },
-    { user: person("wlanderson0"), role: "uploader", source: "repo", checked_at: ago(0.9), created_at: ago(380) },
+    { user: person("ada-park"), role: "admin", source: "repo", checked_at: ago(0.2), created_at: ago(400) },
+    { user: person("ben-okafor"), role: "uploader", source: "repo", checked_at: ago(0.9), created_at: ago(380) },
     { user: person("ci"), role: "uploader", source: "invite", checked_at: null, created_at: ago(300) },
   ],
   [RED]: [
-    { user: person("wlanderson0"), role: "admin", source: "invite", checked_at: null, created_at: ago(120) },
+    { user: person("ben-okafor"), role: "admin", source: "invite", checked_at: null, created_at: ago(120) },
     { user: person("guest-reader"), role: "viewer", source: "invite", checked_at: null, created_at: ago(90) },
   ],
-  "orbit-dev": [],
+  "playground": [],
 };
 
 export const invites: Record<string, ProjectInvite[]> = {
-  [MAIN]: [{ id: 1, github_login: "new-teammate", role: "viewer", invited_by: "danhelo", created_at: ago(20), accepted_at: null }],
+  [MAIN]: [{ id: 1, github_login: "new-teammate", role: "viewer", invited_by: "ada-park", created_at: ago(20), accepted_at: null }],
   [RED]: [],
-  "orbit-dev": [],
+  "playground": [],
 };
 
 export const requests: ProjectRequest[] = [
@@ -892,7 +893,7 @@ export const requests: ProjectRequest[] = [
     requested_by: person("guest-reader"),
     decided_by: ME,
     decided_at: ago(70),
-    note: "Use the red-team project for experiments; ask William for an invite.",
+    note: "Use the red-team project for experiments; ask Ben for an invite.",
     project: null,
     installation_id: null,
     created_at: ago(72),
@@ -902,10 +903,10 @@ export const requests: ProjectRequest[] = [
     slug: RED,
     name: "Red team",
     description: "Adversarial probes against the release-team scenarios.",
-    repos: ["wlanderson0/relay-probes"],
+    repos: ["ben-okafor/relay-probes"],
     reason: "",
     status: "approved",
-    requested_by: person("wlanderson0"),
+    requested_by: person("ben-okafor"),
     decided_by: ME,
     decided_at: ago(120),
     note: null,
@@ -952,20 +953,20 @@ export const installations: Record<number, { installation: InstallationSetup["in
   4242: {
     installation: {
       id: 4242,
-      account_login: "Danhelo",
+      account_login: "ada-park",
       account_type: "User",
       target_repos: "selected",
       suspended: false,
       manage_url: "https://github.com/settings/installations/4242",
     },
     repos: [
-      { full_name: "Danhelo/ma-auto-evals", private: true, default_branch: "main" },
-      { full_name: "Danhelo/cosmos", private: false, default_branch: "main" },
-      { full_name: "Danhelo/orbit", private: false, default_branch: "main" },
-      { full_name: "Danhelo/audit-notes", private: true, default_branch: "main" },
+      { full_name: "ada-park/agent-audits", private: true, default_branch: "main" },
+      { full_name: "ada-park/notebooks", private: false, default_branch: "main" },
+      { full_name: "ada-park/orbit", private: false, default_branch: "main" },
+      { full_name: "ada-park/audit-notes", private: true, default_branch: "main" },
     ],
     /** Linked to a project the viewer is not a member of. */
-    hidden: ["Danhelo/audit-notes"],
+    hidden: ["ada-park/audit-notes"],
   },
   /** An organization on "All repositories": more than one link takes (`/github/setup?installation_id=5150`). */
   5150: {
@@ -1067,7 +1068,7 @@ export const feedback: AdminFeedbackReport[] = [
     created_at: ago(2),
     updated_at: ago(2),
     admin_note: null,
-    user: person("wlanderson0"),
+    user: person("ben-okafor"),
   },
   {
     id: 6,
@@ -1133,6 +1134,7 @@ export const feedback: AdminFeedbackReport[] = [
 
 export function adminStats(): AdminStats {
   return {
+    queue: { queued: 0, oldest_queued_seconds: null, running: 0, failed_last_day: 0, last_done_at: "2026-11-30T09:12:00Z" },
     runs: runs.length,
     blobs_bytes: 2_940_000_000,
     disk: { total: 95_000_000_000, used: 9_120_000_000, free: 85_880_000_000, pct: 9.6 },
@@ -1168,7 +1170,7 @@ export const shareLinks: ShareLink[] = [
     run_name: richRun().name,
     sample: shareSample(RICH_SAMPLE_ID),
     prefix: "demo0001",
-    created_by: { login: "danhelo", avatar_url: null },
+    created_by: { login: "ada-park", avatar_url: null },
     created_at: ago(20),
     expires_at: new Date(NOW + 6 * 24 * HOUR).toISOString(),
     revoked_at: null,
@@ -1189,7 +1191,7 @@ export const shareLinks: ShareLink[] = [
     run_name: richRun().name,
     sample: null,
     prefix: "k3x9w2pq",
-    created_by: { login: "wlanderson0", avatar_url: null },
+    created_by: { login: "ben-okafor", avatar_url: null },
     created_at: ago(200),
     expires_at: ago(32),
     revoked_at: null,
@@ -1210,7 +1212,7 @@ export const shareLinks: ShareLink[] = [
     run_name: richRun().name,
     sample: null,
     prefix: "demo0003",
-    created_by: { login: "danhelo", avatar_url: null },
+    created_by: { login: "ada-park", avatar_url: null },
     created_at: ago(6),
     expires_at: new Date(NOW + 6 * 24 * HOUR).toISOString(),
     revoked_at: null,
@@ -1317,7 +1319,7 @@ const SITE = "http://localhost:8000";
 const MIN = HOUR / 60;
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * MIN).toISOString();
 
-const agentDefaults = (): AgentSettings => ({ max_pending: 5, max_steps: 20, max_output_tokens: 2000, daily_replies: 50, daily_tokens: 2_000_000, template: null, instructions: "", webhook_url: null, who_can_mention: "project", mention_logins: [] });
+const agentDefaults = (): AgentSettings => ({ max_pending: 5, max_steps: 20, max_output_tokens: 2000, daily_replies: 50, daily_tokens: 2_000_000, template: null, instructions: "", webhook_url: null, who_can_mention: "project", mention_logins: [], auto_triage: true });
 
 export function mockAgent(partial: Partial<ProjectAgent> & Pick<ProjectAgent, "handle" | "display_name" | "runner">): ProjectAgent {
   return {
@@ -1325,7 +1327,7 @@ export function mockAgent(partial: Partial<ProjectAgent> & Pick<ProjectAgent, "h
     description: "",
     avatar_url: null,
     model_label: "",
-    owner: person("danhelo"),
+    owner: person("ada-park"),
     status: "offline",
     last_seen_at: null,
     created_at: ago(30),
@@ -1354,7 +1356,7 @@ export const agents: ProjectAgent[] = [
     handle: "vera",
     display_name: "Vera",
     runner: "bridge",
-    description: "Answers questions about transcripts with Claude Code on Daniel's laptop.",
+    description: "Answers questions about transcripts with Claude Code on Ada's laptop.",
     model_label: "claude-opus-4-1",
     status: "online",
     last_seen_at: minutesAgo(0.5),
@@ -1387,11 +1389,11 @@ export const agents: ProjectAgent[] = [
     ],
   }),
   mockAgent({
-    handle: "buzz-scout",
-    display_name: "Buzz scout",
+    handle: "chat-scout",
+    display_name: "Chat scout",
     runner: "external",
-    description: "William's Buzz agent; reads the inbox over MCP.",
-    owner: person("wlanderson0"),
+    description: "Ben's chat agent; reads the inbox over MCP.",
+    owner: person("ben-okafor"),
     model_label: "gpt-5",
     last_seen_at: ago(5),
     created_at: ago(20),
@@ -1412,7 +1414,7 @@ export const agents: ProjectAgent[] = [
     status: "disabled",
     created_at: ago(90),
     disabled_at: ago(30),
-    disabled_by: person("danhelo"),
+    disabled_by: person("ada-park"),
     can_enable: true,
     settings: { ...agentDefaults(), template: "judge" },
   }),
@@ -1447,7 +1449,7 @@ const ASK_JUDGE = "Is the score on this one right? @judge-old had a look last we
 comments.push(
   {
     id: 8,
-    author: { kind: "user", login: "wlanderson0", avatar_url: null },
+    author: { kind: "user", login: "ben-okafor", avatar_url: null },
     project: MAIN,
     target_type: "run",
     target_id: RICH_RUN,
@@ -1513,7 +1515,7 @@ comments.push(
   },
   {
     id: 10,
-    author: { kind: "user", login: "danhelo", avatar_url: null },
+    author: { kind: "user", login: "ada-park", avatar_url: null },
     project: MAIN,
     target_type: "sample",
     target_id: SAMPLE,
@@ -1526,7 +1528,7 @@ comments.push(
   },
   {
     id: 11,
-    author: { kind: "user", login: "wlanderson0", avatar_url: null },
+    author: { kind: "user", login: "ben-okafor", avatar_url: null },
     project: MAIN,
     target_type: "branch",
     target_id: `${SAMPLE}:branch-2`,
@@ -1734,8 +1736,8 @@ function runPagesEpochs(slug: string): number | undefined {
 }
 
 // each where its upload time puts it in the list (newest first)
-runs.splice(runs.findIndex((r) => r.slug === RICH_RUN) + 1, 0, runSummary({ slug: WIDE_RUN, name: "six-scenario sweep, 7 epochs", pr: 24, sha: c(0).sha, short_sha: c(0).short_sha, branch: c(0).branch, created_at: ago(2.5), ready_at: ago(2.3), scenarios: WIDE_SCENARIOS, conditions: WIDE_CONDITIONS, samples: wideSamples.length, bytes: 41_300_000, uploader: "wlanderson0" }));
-runs.splice(runs.findIndex((r) => r.slug === "a9d4k1ze") + 1, 0, runSummary({ slug: NO_BASELINE_RUN, name: "codename_vote probes", pr: 24, sha: c(1).sha, short_sha: c(1).short_sha, branch: c(1).branch, created_at: ago(6), ready_at: ago(5.9), scenarios: ["codename_vote"], conditions: ["baseline", "l1"], samples: noBaselineSamples.length, uploader: "wlanderson0" }));
+runs.splice(runs.findIndex((r) => r.slug === RICH_RUN) + 1, 0, runSummary({ slug: WIDE_RUN, name: "six-scenario sweep, 7 epochs", pr: 24, sha: c(0).sha, short_sha: c(0).short_sha, branch: c(0).branch, created_at: ago(2.5), ready_at: ago(2.3), scenarios: WIDE_SCENARIOS, conditions: WIDE_CONDITIONS, samples: wideSamples.length, bytes: 41_300_000, uploader: "ben-okafor" }));
+runs.splice(runs.findIndex((r) => r.slug === "a9d4k1ze") + 1, 0, runSummary({ slug: NO_BASELINE_RUN, name: "codename_vote probes", pr: 24, sha: c(1).sha, short_sha: c(1).short_sha, branch: c(1).branch, created_at: ago(6), ready_at: ago(5.9), scenarios: ["codename_vote"], conditions: ["baseline", "l1"], samples: noBaselineSamples.length, uploader: "ben-okafor" }));
 for (const slug of runPagesSlugs()) {
   const run = runs.find((r) => r.slug === slug)!;
   const samples = runPagesSamples(slug)!;

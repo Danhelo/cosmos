@@ -19,7 +19,7 @@ export const RUNNERS: { id: AgentRunner; label: string; help: string }[] = [
   {
     id: "external",
     label: "External",
-    help: "Anything that speaks the inbox API or MCP (a Buzz agent, a script): cosmos only delivers the mentions.",
+    help: "Anything that speaks the inbox API or MCP (a chat bot, a script): cosmos only delivers the mentions.",
   },
 ];
 
@@ -50,17 +50,17 @@ export interface Preset {
 }
 
 export const PRESETS: Preset[] = [
-  { id: "claude", label: "Claude Code", tail: "-- claude", note: "Claude Code answers with your Claude login, on your machine." },
-  { id: "codex", label: "Codex", tail: "-- codex", note: "Codex answers with your ChatGPT login, in a read-only sandbox." },
-  { id: "gemini", label: "Gemini CLI", tail: "-- gemini", note: "Gemini CLI answers with your Google login." },
-  { id: "acp", label: "ACP agent", tail: "--acp -- my-acp-agent", note: "Any Agent Client Protocol agent over stdio (Goose, OpenCode, an ACP adapter…)." },
-  { id: "exec", label: "Your command", tail: "--exec -- ./answer.sh", note: "Gets the mention as JSON on stdin; what it prints is the reply." },
+  { id: "claude", label: "Claude Code", tail: "-- claude", note: "Claude Code answers with your Claude login and cosmos's tools only: its own file, shell and web tools are off, and your Claude settings files are not read." },
+  { id: "codex", label: "Codex", tail: "-- codex", note: "Codex answers with your ChatGPT login. Its shell, image viewer and web search are switched off and its sandbox is read-only; these are Codex's own settings, so a tool a newer Codex adds may not be covered." },
+  { id: "gemini", label: "Gemini CLI", tail: "-- gemini", note: "Gemini CLI answers with your Google login; its shell, file and web tools are switched off." },
+  { id: "acp", label: "ACP agent", tail: "--acp -- my-acp-agent", note: "Any Agent Client Protocol agent over stdio (Goose, OpenCode, an ACP adapter…). Its requests to read files, run commands or fetch are refused, but a tool it uses without asking is not: pick an agent that asks first." },
+  { id: "exec", label: "Your command", tail: "--exec -- ./answer.sh", note: "Gets the mention as JSON on stdin; what it prints is the reply. It runs with your permissions and can do whatever your command does." },
 ];
 
 export const TOKEN_ENV = "COSMOS_AGENT_TOKEN";
 
-/** How to get the cosmos CLI without a checkout (as the README says). */
-export const INSTALL_CLI = 'uv tool install "cosmos-evals @ git+https://github.com/Danhelo/cosmos"';
+/** How to get the cosmos CLI without a checkout: the `cosmos-evals` package on PyPI. */
+export const INSTALL_CLI = "uv tool install cosmos-evals";
 
 /** The line that puts the agent token where `cosmos agent run` reads it (`<token>` when it is not shown). */
 export function tokenLine(token?: string): string {
@@ -135,7 +135,7 @@ export const WHO_CAN_MENTION: { id: WhoCanMention; label: (owner: string, mine: 
   { id: "project", label: () => "Anyone in the project" },
 ];
 
-/** The GitHub logins of a "wlanderson0, @octocat" field, as the server stores them: lower-cased, without
+/** The GitHub logins of a "ben-okafor, @octocat" field, as the server stores them: lower-cased, without
  * `@`, each once, sorted. */
 export function splitLogins(text: string): string[] {
   const logins = text
@@ -146,7 +146,7 @@ export function splitLogins(text: string): string[] {
 }
 
 /** What the comment box says of an agent that answers only chosen people, or null when anyone wakes it:
- * "answers only danhelo" when the caller is not among them, "answers chosen people" when they are. */
+ * "answers only ada-park" when the caller is not among them, "answers chosen people" when they are. */
 export function mentionLimitText(item: Extract<Mentionable, { kind: "agent" }>): string | null {
   if (item.who_can_mention === "project") return null;
   if (!item.can_mention) return item.who_can_mention === "owner" ? `answers only ${item.owner}` : `answers only people ${item.owner} chose`;
@@ -205,8 +205,8 @@ export function turnSatellite(status: MentionStatus): SatelliteState {
 
 type Agentish = Extract<CommentAuthor, { kind: "agent" }>;
 
-/** Where a turn's agent runs (§2.6 `<where>`): "Claude Code on danhelo's machine" ("on your machine" for its
- * owner), "claude-sonnet-4-5 · hosted", "Buzz · run by wlanderson0". `via` is the runner that answered. An
+/** Where a turn's agent runs (§2.6 `<where>`): "Claude Code on ada-park's machine" ("on your machine" for its
+ * owner), "claude-sonnet-4-5 · hosted", "Scout · run by ben-okafor". `via` is the runner that answered. An
  * agent deleted since runs nowhere: what answered, then "deleted". */
 export function turnWhere(agent: Pick<Agentish, "runner" | "owner" | "model_label" | "deleted">, via: string | null | undefined, me: string | undefined): string {
   const how = (via && via !== "cosmos" ? via : "") || agent.model_label;
@@ -220,7 +220,7 @@ export function turnWhere(agent: Pick<Agentish, "runner" | "owner" | "model_labe
   return [how, `run by ${owner}`].filter(Boolean).join(" · ");
 }
 
-/** Who runs an agent, for the Ask tab (§2.10): "Runs on danhelo's machine", "Hosted here with your key". */
+/** Who runs an agent, for the Ask tab (§2.10): "Runs on ada-park's machine", "Hosted here with your key". */
 export function runnerPhrase(runner: AgentRunner, owner: string | null, me: string | undefined): string {
   const mine = !!me && owner === me;
   const whose = mine ? "your" : `${owner ?? "a former member"}'s`;

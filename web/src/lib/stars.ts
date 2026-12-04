@@ -2,7 +2,7 @@ import type { HealthLevel, LevelCounts, ResultValue, SampleSummary } from "../ap
 import { sampleTitle } from "./compare";
 import { truncate, plural } from "./format";
 import { opsTone, scoreMark, valueMark, type GridColour } from "./grid";
-import { flagInfo, LEVELS, levelCountsText } from "./health";
+import { flagInfo, LEVEL_LABEL, LEVELS, levelCount, levelCountsText } from "./health";
 import { carriesLabel } from "./tags";
 
 /**
@@ -103,7 +103,7 @@ export function starName(sample: SampleSummary, opts: StarNameOptions = {}): str
   const health = sample.health;
   if (health) {
     const flags = Object.keys(health.flags ?? {}).map((name) => flagInfo(name).label);
-    parts.push(`${health.level}${flags.length ? ` (${flags.join(", ")})` : ""}`);
+    parts.push(`${LEVEL_LABEL[health.level]}${flags.length ? ` (${flags.join(", ")})` : ""}`);
   }
   parts.push(plural(sample.branches, "branch", "branches"));
   const { applied, rejected } = sample.interventions;
@@ -161,13 +161,13 @@ export function stripStars(counts: StripCounts, max = 24): { levels: StripLevel[
   return { levels: spread(shares), total, scaled: true };
 }
 
-/** The strip's accessible name: `18 samples: 11 clean, 6 notice, 1 dirty`, then any running or not started. */
+/** The strip's accessible name: `18 samples: 11 unflagged, 6 warnings, 1 problem`, then any running or not started. */
 export function stripName(counts: StripCounts): string {
   const levels: LevelCounts = { clean: counts.clean ?? 0, notice: counts.notice ?? 0, dirty: counts.dirty ?? 0 };
   const running = counts.running ?? 0;
   const pending = counts.pending ?? 0;
   if (!running && !pending) return levelCountsText(levels);
-  const done = LEVELS.filter((level) => levels[level]).map((level) => `${levels[level]} ${level}`);
+  const done = LEVELS.filter((level) => levels[level]).map((level) => levelCount(level, levels[level]));
   const total = levels.clean + levels.notice + levels.dirty + running + pending;
   const parts = [...done, ...(running ? [`${running} running`] : []), ...(pending ? [`${pending} not started`] : [])];
   return `${plural(total, "sample")}: ${parts.join(", ")}`;

@@ -409,9 +409,58 @@ def mcp_servers(url: str, mention: int | None = None) -> dict[str, Any]:
     return {"mcpServers": {"cosmos": {"type": "http", "url": url, "headers": mcp_headers(mention)}}}
 
 
+CODEX_NO_TOOLS = (
+    "shell_tool",
+    "unified_exec",
+    "view_image",
+    "apps",
+    "plugins",
+    "remote_plugin",
+    "browser_use",
+    "browser_use_external",
+    "computer_use",
+    "in_app_browser",
+    "image_generation",
+)
+"""Codex's feature flags for its built-in tools that read the disk, reach the web or the owner's connected
+accounts: the shell (one-shot and interactive), the local image viewer, apps (connectors) and plugins, the
+browser and computer use, and image generation. Checked against Codex 0.174 (`codex features list`, and the
+tools `codex debug prompt-input` shows the model); Codex runs with `--strict-config`, so a flag a later
+version renames or drops stops the run rather than being ignored."""
+GEMINI_CORE_TOOLS = ("mcp_cosmos_*",)
+"""Gemini CLI's allow-list of tools (`tools.core`): cosmos's MCP tools and no built-in tool, whatever its
+name, so a built-in tool a later version adds is not enabled. Gemini CLI 0.72 enforces it as a policy that
+denies every other tool, MCP tools included, hence the cosmos server's tools are listed."""
+GEMINI_NO_TOOLS = (
+    "run_shell_command",
+    "read_file",
+    "read_many_files",
+    "list_directory",
+    "glob",
+    "grep_search",
+    "search_file_content",  # grep_search's name before
+    "write_file",
+    "replace",
+    "web_fetch",
+    "google_web_search",
+    "save_memory",
+    "activate_skill",
+    "invoke_agent",
+)
+"""Gemini CLI's built-in tools that touch the owner's files, run commands, reach the web or start a subagent:
+left out as well (`tools.exclude`), for a version that reads the allow-list differently."""
+GEMINI_SETTINGS_DIR = ".gemini"
+"""Where Gemini CLI reads a workspace's settings, in the agent's working directory."""
+
+
 class Claude(ProcessRunner):
     """Claude Code: `claude -p <prompt> --mcp-config <file> --allowedTools "mcp__cosmos__*"`, with only the
-    cosmos server (`--strict-mcp-config`) and its events as JSON lines (`--output-format stream-json`)."""
+    cosmos server (`--strict-mcp-config`) and its events as JSON lines (`--output-format stream-json`).
+
+    Whoever can mention the agent writes part of its prompt, so it gets cosmos's tools and nothing else: no
+    built-in tools (`--tools ""`: no Read, Grep, Bash, WebFetch...), none of the owner's settings files and
+    the allow rules in them (`--setting-sources ""`), and anything not allowed is denied rather than asked
+    (`--permission-mode dontAsk`)."""
 
     via = "Claude Code"
 
@@ -432,8 +481,14 @@ class Claude(ProcessRunner):
             "--mcp-config",
             str(config),
             "--strict-mcp-config",
+            "--tools",
+            "",
+            "--setting-sources",
+            "",
             "--allowedTools",
             "mcp__cosmos__*",
+            "--permission-mode",
+            "dontAsk",
             "--output-format",
             "stream-json",
             "--verbose",
@@ -489,8 +544,12 @@ class Claude(ProcessRunner):
 
 class Codex(ProcessRunner):
     """Codex: `codex exec <prompt>` with the cosmos server in a temporary CODEX_HOME. The owner's login
-    (`auth.json` in their CODEX_HOME, or ~/.codex) is linked in, never copied; shell commands Codex runs do
-    not see COSMOS_* variables; its sandbox is read-only."""
+    (`auth.json` in their CODEX_HOME, or ~/.codex) is linked in, never copied. Its config turns off the shell
+    tool, the image viewer, apps, plugins, browser and computer use, image generation (`CODEX_NO_TOOLS`) and
+    web search, and its sandbox is read-only (Codex's `apply_patch` cannot write). `--strict-config` makes an
+    unknown key stop the run instead of being ignored. Still, a deny-list: a built-in tool a later Codex version
+    adds is not covered until it is listed here. Shell commands, should one run anyway, do not see COSMOS_*
+    variables."""
 
     via = "Codex CLI"
 
@@ -505,6 +564,8 @@ class Codex(ProcessRunner):
         header = f'http_headers = {{ "{MENTION_HEADER}" = "{mention}" }}\n' if mention is not None else ""
         return (
             "# written by `cosmos agent run` for one mention; deleted afterwards\n"
+            'web_search = "disabled"\n'
+            "\n"
             "[mcp_servers.cosmos]\n"
             f"url = {json.dumps(url)}\n"
             f'bearer_token_env_var = "{TOKEN_ENV}"\n'
@@ -512,6 +573,8 @@ class Codex(ProcessRunner):
             "\n"
             "[shell_environment_policy]\n"
             'exclude = ["COSMOS_*"]\n'
+            "\n"
+            "[features]\n" + "".join(f"{name} = false\n" for name in CODEX_NO_TOOLS)
         )
 
     def launch(self, task: Task) -> Launch:
@@ -526,6 +589,7 @@ class Codex(ProcessRunner):
             *self.command,
             "exec",
             "--json",
+            "--strict-config",
             "--skip-git-repo-check",
             "--sandbox",
             "read-only",
@@ -588,9 +652,15 @@ class Codex(ProcessRunner):
 
 
 class Gemini(ProcessRunner):
-    """Gemini CLI: `gemini -p <prompt>` with a temporary settings file (GEMINI_CLI_SYSTEM_SETTINGS_PATH, so
-    the owner's own settings and login still apply) that adds the cosmos server, trusted, and leaves out the
-    shell tool."""
+    """Gemini CLI: `gemini -p <prompt>` with settings that add the cosmos server, trusted, allow no other MCP
+    server, allow no built-in tool (`tools.core`: `GEMINI_CORE_TOOLS`; `GEMINI_NO_TOOLS` left out as well)
+    and turn off tool discovery. The owner's login still applies.
+
+    The settings are written twice. As the workspace's settings (`.gemini/settings.json` in the working
+    directory, trusted for this run with GEMINI_CLI_TRUST_WORKSPACE, which wins over the owner's own
+    settings): Gemini CLI 0.72 reads a system settings file only when it and every directory above it are
+    owned by root and writable by nobody else, so it skips a temporary one. And as the system settings file
+    (GEMINI_CLI_SYSTEM_SETTINGS_PATH), which older versions read."""
 
     via = "Gemini CLI"
 
@@ -610,12 +680,25 @@ class Gemini(ProcessRunner):
                     "trust": True,
                 }
             },
-            "excludeTools": ["run_shell_command"],
+            "mcp": {"allowed": ["cosmos"]},
+            "tools": {
+                "core": list(GEMINI_CORE_TOOLS),
+                "exclude": list(GEMINI_NO_TOOLS),
+                "discoveryCommand": "",
+            },
+            # where Gemini CLI before settings v2 reads them
+            "coreTools": list(GEMINI_CORE_TOOLS),
+            "excludeTools": list(GEMINI_NO_TOOLS),
+            "toolDiscoveryCommand": "",
         }
 
     def launch(self, task: Task) -> Launch:
+        text = json.dumps(self.settings(task.mcp_url or "", task.mention), indent=2) + "\n"
         path = task.configdir / "gemini-settings.json"
-        path.write_text(json.dumps(self.settings(task.mcp_url or "", task.mention), indent=2) + "\n")
+        path.write_text(text)
+        workspace = task.workdir / GEMINI_SETTINGS_DIR
+        workspace.mkdir(exist_ok=True)
+        (workspace / "settings.json").write_text(text)
         argv = [
             *self.command,
             "-p",
@@ -625,7 +708,9 @@ class Gemini(ProcessRunner):
             "--allowed-mcp-server-names",
             "cosmos",
         ]
-        return Launch(argv, env={"GEMINI_CLI_SYSTEM_SETTINGS_PATH": str(path)})
+        return Launch(
+            argv, env={"GEMINI_CLI_SYSTEM_SETTINGS_PATH": str(path), "GEMINI_CLI_TRUST_WORKSPACE": "true"}
+        )
 
     def on_line(self, line: str) -> str | None:
         event = _json(line)

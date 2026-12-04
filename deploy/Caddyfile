@@ -2,5 +2,11 @@
 # Caddy then obtains and renews a TLS certificate automatically (ports 80 and 443 must reach this host).
 {$COSMOS_DOMAIN:localhost} {
 	encode zstd gzip
+	# The app refuses oversized bodies itself (COSMOS_MAX_REQUEST_MB); this stops them at the edge too. A file's
+	# bytes (PUT /api/uploads/<run>/blobs/<sha>) are bounded by the size its upload announced, so they pass.
+	@not_blob not path_regexp ^/api/uploads/[^/]+/blobs/[^/]+$
+	request_body @not_blob {
+		max_size 64MB
+	}
 	reverse_proxy web:8000
 }

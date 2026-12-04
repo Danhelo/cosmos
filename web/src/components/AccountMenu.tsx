@@ -2,6 +2,7 @@
 // admin, the theme, help, feedback and sign out. The phone Menu sheet lists the same items (`accountItems`).
 import { useState } from "react";
 import { api, type Me } from "../api";
+import { DOCS_URL } from "../lib/docs";
 import { GUIDE_PATH } from "../lib/guide";
 import { isSiteAdmin } from "../lib/projects";
 import { adminAttention, attentionText, type Attention } from "../lib/shell";
@@ -14,8 +15,6 @@ import { Avatar, Badge, cx, Icon, Menu, Popover, type IconName, type MenuItem, t
 const THEME_LABEL: Record<ThemeChoice, string> = { system: "Auto", light: "Light", dark: "Dark" };
 const THEME_ICON: Record<ThemeChoice, IconName> = { system: "monitor", light: "sun", dark: "moon" };
 const MOCK = import.meta.env.VITE_MOCK === "1";
-/** Where the account menu's "Docs" goes: the project's README, the user guide. */
-export const DOCS_URL = "https://github.com/Danhelo/cosmos#readme";
 
 /** The theme as one button that cycles Auto, Light and Dark (the focused and shared shells; the app has the same
  * choice in the account menu). */

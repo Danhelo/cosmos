@@ -6,7 +6,7 @@
 Each PATH is a run folder or a single log. A run fails when it has no samples or any parse warning (an
 unknown record, an adapter that raised, a timeline that could not be read). A ``--swarm`` run must also be
 read by the ``inspect_swarm`` adapter: every sample a roster of two members or more, each with a status, a
-conversation and a timeline; the ledger and metrics panels; ``swarm.tokens`` above zero; and one answer
+conversation and a timeline (or a span in one); the ledger and metrics panels; ``swarm.tokens`` above zero; and one answer
 member in the run. ``.github/workflows/compat.yml`` runs it with the latest ``inspect_ai`` and
 ``inspect_swarm`` against the committed fixtures and a log ``scripts/make_swarm_log.py`` has just written.
 
@@ -57,10 +57,22 @@ def check_swarm_sample(sample: ParsedSample) -> list[str]:
     talked = {m.agent for m in sample.agent_messages}
     if missing := [name for name in members if name not in talked]:
         problems.append(f"{where}: no conversation for {missing}")
-    timelines = {t["name"] for t in sample.timelines}
+    # a timeline per member (inspect_swarm 0.2), or one timeline with a span per member (0.3 on)
+    timelines = {t["name"] for t in sample.timelines} | {
+        node["name"] for t in sample.timelines for node in _spans(t["root"])
+    }
     if missing := [name for name in members if name not in timelines]:
         problems.append(f"{where}: no timeline for {missing}")
     return problems
+
+
+def _spans(node: dict) -> list[dict]:
+    """The spans below a timeline node, depth first."""
+    found = []
+    for item in node.get("items", []):
+        if item.get("type") == "span":
+            found += [item, *_spans(item)]
+    return found
 
 
 def check(path: Path, swarm: bool) -> list[str]:

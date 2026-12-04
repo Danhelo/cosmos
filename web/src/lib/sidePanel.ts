@@ -67,12 +67,12 @@ const WIDE = 1100;
 // ------------------------------------------------------------------ pure
 
 /** Whether the panel starts open: never at 1100px or under; above, the viewer's stored choice for the kind, else
- * the page's own default, else open on Home and sample pages. */
-export function defaultOpen(kind: PanelKind, width: number, stored: boolean | null, page?: boolean): boolean {
+ * the page's own default, else closed: a first visit gets the whole width, not a column of empty threads. The
+ * kind only keys the stored choice. */
+export function defaultOpen(_kind: PanelKind, width: number, stored: boolean | null, page?: boolean): boolean {
   if (width <= WIDE) return false;
   if (stored !== null) return stored;
-  if (page !== undefined) return page;
-  return kind === "home" || kind === "sample";
+  return page ?? false;
 }
 
 /** Whether the panel decides again (`decidePanel`): on a new page, and on the same page once the page's own

@@ -10,6 +10,7 @@ import { ScopedLink, useAppHref, useInScope } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
 import { openShortcutHelp, runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { PanelToggle } from "../components/SidePanel";
+import { PartBoundary } from "../components/ErrorBoundary";
 import { ErrorBox, Loading } from "../components/States";
 import { AddTagDialog, TagsPlaceholder, TargetTags, useTags } from "../components/Tags";
 import { Badge, buttonClass, Callout, cx, Icon, OverflowMenu, PageHeader, Skeleton, Tabs, tabId, useArrival, usePhone, useToast, type Crumb, type MenuEntry } from "../components/ui";
@@ -18,7 +19,7 @@ import { adapterBadges, hasChannelPosts, isAudited, limitLabel } from "../lib/ad
 import { sampleTitle } from "../lib/compare";
 import { plural } from "../lib/format";
 import { gridOrder, levelled, sampleGrid } from "../lib/grid";
-import { flagInfo } from "../lib/health";
+import { flagInfo, LEVEL_LABEL } from "../lib/health";
 import { healthQueue, nextSameLevel, queueSteps } from "../lib/keys";
 import { usePageOverflowActions, usePaletteActions } from "../lib/palette";
 import { runsPath } from "../lib/projects";
@@ -116,9 +117,9 @@ function useRunOrder(slug: string | undefined): { run: RunDetail | null; order: 
     // a shared page reads the project's grid from its link, as the shared run page does
     const grid = share ? share.info.project.grid : (await api.project(run.project).catch(() => null))?.settings.grid;
     return { slug, found: { run, order: gridOrder(sampleGrid(run.samples, run.layout, grid, { factors: run.factors })) } };
-  }, [slug, reader, share, reachable]);
+  }, [slug, reader, share, reachable], { keepPrevious: true });
   const found = state.data?.found;
-  // pending until an answer for this slug is in (the last one stays while the next loads)
+  // pending until an answer for this slug is in (the last run stays while the next one loads)
   return { run: found?.run ?? null, order: found?.order ?? [], pending: Boolean(slug) && reachable && state.data?.slug !== slug };
 }
 
@@ -178,6 +179,19 @@ function useSampleShortcuts(sample: SampleDetail, order: SampleSummary[], enable
 
 /** The sample before and after this one in the run grid's order, as two icon links (`.sample-steps`); at an end a
  * faint chevron in the link's place that is not a control. Left out in a health queue (its bar steps instead). */
+/** The steps' place while the run's order loads: their two faint ends, so the actions after them stay put. */
+function StepsHeld() {
+  return (
+    <span className="sample-steps" aria-hidden="true">
+      {[true, false].map((back) => (
+        <span key={String(back)} className="sample-step sample-step-none">
+          <Icon name="chevron-right" className={back ? "icon-flip" : undefined} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function Steps({ sample, order }: { sample: SampleDetail; order: SampleSummary[] }) {
   const at = order.findIndex((s) => s.id === sample.id);
   if (at < 0 || order.length < 2) return null;
@@ -224,7 +238,7 @@ function TriageBar({ sample, order }: { sample: SampleDetail; order: SampleSumma
     const icon = <Icon name="chevron-right" className={back ? "icon-flip" : undefined} />;
     const other = id === null ? undefined : byId.get(id);
     return other ? (
-      <ScopedLink to={sampleLink(other.id, raw)} className={buttonClass({ variant: "ghost", size: "sm", iconOnly: true })} aria-label={`${label} ${level} sample: ${sampleTitle(other)}`} title={`${label} (${key}): ${sampleTitle(other)}`}>
+      <ScopedLink to={sampleLink(other.id, raw)} className={buttonClass({ variant: "ghost", size: "sm", iconOnly: true })} aria-label={`${label} ${LEVEL_LABEL[level]} sample: ${sampleTitle(other)}`} title={`${label} (${key}): ${sampleTitle(other)}`}>
         {icon}
       </ScopedLink>
     ) : (
@@ -234,8 +248,8 @@ function TriageBar({ sample, order }: { sample: SampleDetail; order: SampleSumma
     );
   };
   return (
-    <nav className="triage-bar" aria-label={`The run's ${level} samples`}>
-      <HealthBadge level={level} label={`${level[0]!.toUpperCase()}${level.slice(1)} queue`} />
+    <nav className="triage-bar" aria-label={`The run's ${LEVEL_LABEL[level]} samples`}>
+      <HealthBadge level={level} label={`${LEVEL_LABEL[level][0]!.toUpperCase()}${LEVEL_LABEL[level].slice(1)} queue`} />
       <span className="triage-position">
         {at >= 0 ? (
           <>
@@ -246,11 +260,11 @@ function TriageBar({ sample, order }: { sample: SampleDetail; order: SampleSumma
             <span className="triage-long"> in this run</span>
           </>
         ) : ids.length ? (
-          <span title={`This sample is not ${level}; the queue has ${plural(ids.length, "sample")}`}>
-            <span className="triage-long">This sample is not {level}; the queue has {plural(ids.length, "sample")}</span>
+          <span title={`This sample is not ${LEVEL_LABEL[level]}; the queue has ${plural(ids.length, "sample")}`}>
+            <span className="triage-long">This sample is not {LEVEL_LABEL[level]}; the queue has {plural(ids.length, "sample")}</span>
             {/* phones: "–/11", the "k/M" of a sample outside the queue */}
             <span className="triage-short">
-              <span className="sr-only">This sample is not {level}: </span>–/<span className="num">{ids.length}</span>
+              <span className="sr-only">This sample is not {LEVEL_LABEL[level]}: </span>–/<span className="num">{ids.length}</span>
             </span>
           </span>
         ) : (
@@ -306,7 +320,7 @@ function BranchShare({ project, sample, branch, onDone }: { project: ProjectDeta
 /** The ⋯ menu's and the palette's dialogs. */
 type Opened = "compare" | "reproduce" | "tag" | "branch-share" | null;
 
-function SampleHeader({ sample, run, order, runPending = false }: { sample: SampleDetail; run: RunDetail | null; order: SampleSummary[]; /** The run is still loading. */ runPending?: boolean }) {
+function SampleHeader({ sample, run, order, orderPending = false }: { sample: SampleDetail; run: RunDetail | null; order: SampleSummary[]; /** The run and its order are still loading. */ orderPending?: boolean }) {
   useEnterProject(sample.project);
   usePageFacts(sample.run_slug, sample.project);
   const share = useShare();
@@ -434,14 +448,22 @@ function SampleHeader({ sample, run, order, runPending = false }: { sample: Samp
     <>
       <TriageBar sample={sample} order={order} />
       <PageHeader
-        // until the run lands the crumbs hold its slug alone; on phones its name and the sample's place take two lines
-        className={share ? "sample-head sample-head-shared" : cx("sample-head", runPending && "sample-head-run-pending")}
+        // on phones the run's name and the sample's place take a line each; until the run lands the crumbs hold its
+        // slug alone, so they keep both lines (in a queue the triage bar holds the place: one line)
+        className={share ? "sample-head sample-head-shared" : cx("sample-head", !queue && "sample-head-two-crumbs")}
         crumbs={crumbs.length ? crumbs : undefined}
         title={
           <span className="sample-title">
             <span className="mono">{breakable(sample.scenario)}</span>
             <span className="sample-title-sep"> / </span>
             <span className="mono">{breakable(sample.condition)}</span>
+            {/* the dataset's sample id; on phones it is left to Details, so the title keeps to one line */}
+            <span className="sample-title-id">
+              <span className="sample-title-sep"> / </span>
+              <span className="mono" title="The sample's id in its dataset">
+                {breakable(sample.sample_id)}
+              </span>
+            </span>
             <span className="sample-title-sep"> / </span>
             <span className="mono">epoch {sample.epoch}</span>
           </span>
@@ -460,7 +482,7 @@ function SampleHeader({ sample, run, order, runPending = false }: { sample: Samp
         actions={
           <>
             {/* in a health queue the triage bar is the one prev/next (its steps keep the queue) */}
-            {!queue ? <Steps sample={sample} order={order} /> : null}
+            {!queue ? orderPending ? <StepsHeld /> : <Steps sample={sample} order={order} /> : null}
             {!share && sample.project ? <ShareButton project={project.data ?? sample.project} targetType="sample" targetId={String(sample.id)} place={where} rangeOf={only ? { sampleId: sample.id, branch: only } : undefined} /> : null}
             {/* a shared page has only its link to copy */}
             {share ? <CopyButton text={link} label="Copy link" className="sample-copy-link" /> : null}
@@ -562,10 +584,14 @@ export function SamplePage() {
   const reader = useReader();
   const share = useShare();
   const oneBranch = share?.info.target_type === "branch";
-  const sample = useAsync(() => reader.sample(id), [id, reader]);
-  const { run, order, pending: runPending } = useRunOrder(sample.data?.run_slug);
-  const me = useMe();
+  const sample = useAsync((signal) => reader.sample(id, signal), [id, reader]);
   const data = sample.data;
+  // the run of the last sample shown: previous and next stay in one run, so its order is not asked for again
+  // while the next sample loads
+  const [runSlug, setRunSlug] = useState<string | undefined>(undefined);
+  if (data && data.run_slug !== runSlug) setRunSlug(data.run_slug);
+  const { run, order, pending: orderPending } = useRunOrder(runSlug);
+  const me = useMe();
   // the one title format (lib/shell.ts documentTitle, as api/previews.py titles the link):
   // release_team / l1 / epoch 1 · <run> · <project> · cosmos; a shared page names the run only when it knows it
   const projectName = share ? share.info.project.name : data && (me?.projects.find((p) => p.slug === data.project)?.name ?? data.project);
@@ -622,7 +648,7 @@ export function SamplePage() {
         <div className={cx("sample-body", arrive)}>
           <RailContext.Provider value={rail}>
             <SampleBarSlot.Provider value={slot}>
-              <SampleHeader sample={data} run={run} order={order} runPending={runPending} />
+              <SampleHeader sample={data} run={run} order={order} orderPending={orderPending} />
               {data.error ? (
                 <Callout tone="danger" role="alert" title="This sample raised an error" className="error-box sample-error-box">
                   <p id="sample-error" className="mono small">
@@ -641,15 +667,17 @@ export function SamplePage() {
                 className={`tab-panel${tabs.length > 1 ? "" : " tab-panel-only"}`}
                 data-reading={tab === "transcript" || tab === "diff" ? "" : undefined}
               >
-                {tab === "transcript" ? <TranscriptTab sample={data} /> : null}
-                {tab === "branches" ? (
-                  <Suspense fallback={<Loading rows={6} />}>
-                    <BranchesTab sample={data} />
-                  </Suspense>
-                ) : null}
-                {tab === "diff" ? <DiffTab sample={data} /> : null}
-                {tab === "exposure" ? <ExposureTab sample={data} /> : null}
-                {tab === "timeline" ? <TimelineTab sample={data} /> : null}
+                <PartBoundary label="This tab" resetKey={tab}>
+                  {tab === "transcript" ? <TranscriptTab sample={data} /> : null}
+                  {tab === "branches" ? (
+                    <Suspense fallback={<Loading rows={6} />}>
+                      <BranchesTab sample={data} />
+                    </Suspense>
+                  ) : null}
+                  {tab === "diff" ? <DiffTab sample={data} /> : null}
+                  {tab === "exposure" ? <ExposureTab sample={data} /> : null}
+                  {tab === "timeline" ? <TimelineTab sample={data} /> : null}
+                </PartBoundary>
               </div>
             </SampleBarSlot.Provider>
           </RailContext.Provider>

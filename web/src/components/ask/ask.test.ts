@@ -9,7 +9,7 @@ function summary(id: number, body: string, moved = false): AskSummary {
   return {
     id,
     project: "p",
-    agent: { handle: "vera", display_name: "Vera", avatar_url: null, runner: "bridge", owner: "danhelo" },
+    agent: { handle: "vera", display_name: "Vera", avatar_url: null, runner: "bridge", owner: "ada-park" },
     context: { type: "sample", id: "101", url: "/samples/101", label: "s / c / epoch 1" },
     created_at: "2026-11-12T11:00:00Z",
     updated_at: "2026-11-12T11:00:00Z",

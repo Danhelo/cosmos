@@ -8,6 +8,7 @@ logs), two figures and `report.html`.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import timedelta
 
 import conftest
@@ -271,6 +272,8 @@ def test_a_document_outside_a_study(uploader_client, upload_run, tmp_path):
     view = ok(uploader_client, f"/api/runs/{slug}/reports/notes.md")
     doc = view["doc"]
     assert view["study"] is None and doc["key"] == f"run:{slug}:notes.md"
+    notes = hashlib.sha256((folder / "notes.md").read_bytes()).hexdigest()
+    assert doc["source"]["sha256"] == notes[:12]  # never the whole hash, which reads the blob
     assert doc["author"]["kind"] == "uploader" and doc["refs"] == {}
     assert all(b["checks"] == [] and b["spans"] == [] for b in doc["blocks"])
     assert uploader_client.get("/api/studies/nope/writeup").status_code == 404

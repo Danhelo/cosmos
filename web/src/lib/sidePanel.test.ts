@@ -91,10 +91,8 @@ describe("defaultOpen", () => {
       expect(defaultOpen(kind, 390, null)).toBe(false);
     }
   });
-  it("opens on Home and sample pages above 1100px, closed elsewhere", () => {
-    expect(defaultOpen("home", 1280, null)).toBe(true);
-    expect(defaultOpen("sample", 1101, null)).toBe(true);
-    for (const kind of ["list", "run", "study", "writeup", "other"] as const) expect(defaultOpen(kind, 1280, null)).toBe(false);
+  it("starts closed on every kind of page until the viewer opens it", () => {
+    for (const kind of ["home", "sample", "list", "run", "study", "writeup", "other"] as const) expect(defaultOpen(kind, 1280, null)).toBe(false);
   });
   it("takes the page's default over the kind's, and the stored choice over both", () => {
     expect(defaultOpen("study", 1280, null, false)).toBe(false);
@@ -316,9 +314,12 @@ describe("a new page", () => {
     decidePanel("?panel=details", 390);
     expect(panelView()).toMatchObject({ open: true, tab: "details" });
   });
-  it("opens by default for its kind and width", () => {
+  it("starts closed, and opens by default only where the page asks, above 1100px", () => {
     fakeWindow(1280);
     registerPanel(run({ kind: "sample" }));
+    decidePanel("", 1280);
+    expect(panelView().open).toBe(false);
+    registerPanel(run({ kind: "sample", defaultOpen: true }));
     decidePanel("", 1280);
     expect(panelView().open).toBe(true);
     decidePanel("", 1000);

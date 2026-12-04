@@ -22,7 +22,7 @@ import { useBlockSelection, WriteupView } from "../components/reports/WriteupVie
 import { WriteupLoading } from "../components/reports/StudyWriteup";
 import { ErrorBox } from "../components/States";
 import { openThread } from "../components/threads/store";
-import { ButtonLink, EmptyState, OverflowMenu, PageHeader, Skeleton, useArrival, useConfirm, useToast, type Crumb, type MenuEntry } from "../components/ui";
+import { ButtonLink, DisplayText, EmptyState, OverflowMenu, PageHeader, Skeleton, useArrival, useConfirm, useToast, type Crumb, type MenuEntry } from "../components/ui";
 import { Veil } from "../components/Veil";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare } from "../hooks";
 import { formatBytes, formatDate } from "../lib/format";
@@ -235,7 +235,7 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
   } else {
     body = (
       <>
-        <PageHeader className="report-head report-head-doc" crumbs={crumbs} title={view.doc.title ? <span className="serif">{view.doc.title}</span> : <span className="mono">{breakable(name)}</span>} overflow={overflow} aside={readingToggle} />
+        <PageHeader className="report-head report-head-doc" crumbs={crumbs} title={view.doc.title ? <span className="serif"><DisplayText text={view.doc.title} /></span> : <span className="mono">{breakable(name)}</span>} overflow={overflow} aside={readingToggle} />
         <WriteupView doc={view.doc} selection={selection} canComment={canComment} railShowing={railShowing} onCommentAway={onCommentAway} onThreadAway={onThreadAway} outline={outline.fold} />
       </>
     );
@@ -490,7 +490,7 @@ function PageBody({ page, reload }: { page: PageDoc; reload: () => void }) {
       <PageHeader
         className="report-head report-head-page"
         crumbs={crumbs}
-        title={<span className="serif">{page.title}</span>}
+        title={<span className="serif"><DisplayText text={page.title} /></span>}
         actions={
           canEdit ? (
             <ButtonLink to={editHref}>

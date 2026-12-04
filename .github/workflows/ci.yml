@@ -1,25 +1,57 @@
 name: CI
 
+# Once per commit: a branch with a pull request is tested by its pull_request run, so push runs only on main
+# (a push to a PR branch would otherwise run the same commit twice, under a different ref).
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+  # release.yml runs every check on the tagged commit before it publishes anything
+  workflow_call:
 
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its older run; runs on main always finish, so every commit there
+# gets a result. The group is named here, not after github.workflow, which is the caller's name when
+# release.yml calls this workflow (the two would then wait on each other).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_NO_ENV_FILE: "1"
+  PYTHON_DOTENV_DISABLED: "1"
 
 jobs:
-  python:
-    name: Python (lint + tests)
+  lint:
+    name: Python lint (ruff check + format)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install locked environment
+        run: uv sync --locked
+      - name: Lint
+        run: uv run --locked ruff check src tests scripts
+      - name: Format
+        run: uv run --locked ruff format --check .
+
+  python:
+    name: Python tests (${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
     services:
       postgres:
         image: postgres:17
@@ -42,14 +74,33 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
           enable-cache: true
       - name: Install locked environment
         run: uv sync --locked
-      - name: Lint
-        run: uv run --locked ruff check src tests scripts
+      # A throwaway database needs no crash safety: without the disk syncs, as the local test cluster
+      # (tests/conftest.py), each commit costs no disk flush. All three settings apply on reload.
+      - name: Turn off the test database's disk syncs
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          for setting in "fsync = off" "synchronous_commit = off" "full_page_writes = off"; do
+            docker exec "$PG_CONTAINER" psql -U cosmos -d cosmos_test -qc "ALTER SYSTEM SET $setting"
+          done
+          docker exec "$PG_CONTAINER" psql -U cosmos -d cosmos_test -qc "SELECT pg_reload_conf()"
+          # The reload is asynchronous: wait until a new session sees it.
+          for _ in $(seq 20); do
+            if docker exec "$PG_CONTAINER" psql -U cosmos -d cosmos_test -Atc "SHOW fsync" | grep -qx off; then
+              exit 0
+            fi
+            sleep 0.5
+          done
+          echo "::error::fsync is still on"
+          exit 1
       - name: Tests
-        run: uv run --locked pytest -q --tb=short --durations=10
+        # -n auto: one pytest worker per core, each with its own database (tests/conftest.py); a test that
+        # hangs fails by name after pyproject.toml's per-test timeout.
+        run: uv run --locked pytest -q --tb=short --durations=10 -n auto
 
   cli:
     name: CLI package (without the server extra)
@@ -103,10 +154,100 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
+      # The web lint: `tsc --noEmit`, then ESLint with no warnings allowed (web/eslint.config.js).
+      - name: Lint
+        run: npm run lint
       - run: npm run build
       # mock mode (web/src/mock) compiles only with VITE_MOCK=1
       - run: npm run build:mock
       - run: npm run test
+
+  e2e:
+    name: End to end (API, MCP OAuth, agent bridge, GitHub App, setup)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cosmos
+          POSTGRES_PASSWORD: cosmos
+          POSTGRES_DB: cosmos
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cosmos -d cosmos"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install locked environment
+        run: uv sync --locked
+      - name: Build the web app the servers serve
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Three throwaway stacks and the checks against them
+        env:
+          E2E_POSTGRES: postgresql://cosmos:cosmos@127.0.0.1:5432
+          E2E_LOGS: ${{ runner.temp }}/e2e
+          E2E_WEB_DIST: ${{ github.workspace }}/web/dist
+        run: scripts/e2e_checks.sh
+
+  browser:
+    name: Browser check ${{ matrix.check }} on the mock build
+    runs-on: ubuntu-latest
+    # motion, the longest, takes about half an hour; each check runs in its own job, side by side
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [kit, contrast, reading, routes, motion, print]
+    env:
+      # The version the checks were written against; installed into a scratch folder, not web/package.json.
+      PLAYWRIGHT_VERSION: "1.63.0"
+      CHECK: ${{ matrix.check }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the mock app
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build:mock
+      - name: Install Playwright and Chromium
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          # An exact version, kept out of web/package.json (a web test pins its dependency list).
+          npm install --prefix "$RUNNER_TEMP/pw" --no-audit --no-fund --no-save "playwright@$PLAYWRIGHT_VERSION"
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Run the check
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/pw/node_modules"
+          node "scripts/browser_checks/$CHECK.cjs" --dist web/dist-mock --out "$RUNNER_TEMP/screens/$CHECK"
+      - name: Keep the screenshots and reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-check-${{ matrix.check }}
+          path: ${{ runner.temp }}/screens/
+          if-no-files-found: ignore
+          retention-days: 7
 
   image:
     name: Docker image (amd64 build check)

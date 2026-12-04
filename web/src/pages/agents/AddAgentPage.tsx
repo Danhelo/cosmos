@@ -27,7 +27,7 @@ function Choices({ project }: { project: string }) {
       </Link>
       <Link to={to("hosted")} className="agent-choice">
         <span className="agent-path-title">Host one here</span>
-        <span className="agent-path-text">Cosmos answers for the whole team with an API key you provide.</span>
+        <span className="agent-path-text">cosmos answers for the whole team with an API key you provide.</span>
       </Link>
       <Link to={to("external")} className="agent-choice">
         <span className="agent-path-title">External</span>

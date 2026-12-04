@@ -72,7 +72,7 @@ New:
 | --- | --- | --- | --- |
 | GET `/api/projects` | any user | | `{items:[ProjectSummary]}`: projects the caller can open |
 | POST `/api/projects` | site admin | `{slug, name, description?, repos?:[full_name]}` | 201 `ProjectDetail` |
-| POST `/api/project-requests` | any user | `{slug, name, description?, repos:[full_name], reason≤2000}` | 201 `ProjectRequest`; each repo must be readable by the requester |
+| POST `/api/project-requests` | any user | `{slug, name, description?, repos:[full_name], reason≤2000}` | 201 `ProjectRequest`; the requester must have push access to each repo |
 | GET `/api/project-requests` | any user (own) / site admin (all) | `?status=pending|approved|declined` | `{items:[ProjectRequest]}` |
 | POST `/api/project-requests/{id}/approve` | site admin | `{slug?, name?, quota_bytes?}` | 201 `ProjectDetail`; the requester becomes project admin |
 | POST `/api/project-requests/{id}/decline` | site admin | `{note?}` | `ProjectRequest` |
@@ -82,7 +82,7 @@ New:
 | GET `/api/projects/{slug}/members` | member | | `{items:[{user, role, source}], invites:[...]}` |
 | POST `/api/projects/{slug}/invites` | project admin | `{github_login, role}` | 201 |
 | PATCH/DELETE `/api/projects/{slug}/members/{user_id}` | project admin | `{role}` | member / 204 (repo members cannot be removed, only re-roled; removal = remove the repo link or their GitHub access) |
-| POST/DELETE `/api/projects/{slug}/repos` | project admin | `{full_name}` | the repo list (adding a repo checks that the caller can read it) |
+| POST/DELETE `/api/projects/{slug}/repos` | project admin | `{full_name}` | the repo list (adding a repo checks that the caller has push access to it, unless a site admin) |
 
 Shapes: `ProjectSummary {slug, name, description, role, runs:int, last_run_at, bytes, url}`;
 `ProjectDetail` = summary + `{repos:[{full_name, default_branch, active, app_installed}], settings, quota_bytes,
@@ -109,7 +109,7 @@ Changed:
 
 On a shared server a team does not create its own project: it asks, and a **site admin** approves. Site admins
 (`COSMOS_ADMIN_LOGINS`, or promoted on the admin page) are the server's operators, separate from project admins,
-who run one team's project. On cosmos.danhelo.com the site admins are Daniel and whoever he adds.
+who run one team's project. The first site admin is whoever claims the server at setup; they can add others.
 
 - A request names the slug, name, repos and a short reason. It is refused when a repo is already linked to
   another project (422 naming the project only if the requester can see it).
@@ -137,8 +137,7 @@ usage. The disk-wide warn/refuse percentages stay as they are.
 | `COSMOS_ACCESS_CHECK_MINUTES` | `60` | how long a repo-access check is trusted (1 to 1440) |
 | `COSMOS_PROJECT_CREATION` | `approval` | `approval` = anyone may request a project and a site admin approves it; `admin` = only site admins create projects and requests are refused; `open` = requests are approved automatically (for a self-hosted server inside one organisation) |
 
-Update `config.py`, `deploy/.env.example`, `deploy/docker-compose.yml`, `docs/self-hosting.md` and the
-defaults paragraph in `docs/deploy-helos.md`.
+Update `config.py`, `deploy/.env.example`, `deploy/docker-compose.yml`, and `docs/self-hosting.md`.
 
 ### CLI
 
@@ -180,8 +179,8 @@ defaults paragraph in `docs/deploy-helos.md`.
 
 ## Deploy notes
 
-The migration runs on start. Nothing else is needed for helos-cloud: `COSMOS_ACCESS_REPO` already names the
-repo, so the first project becomes `ma-auto-evals`. Two things change for people (as built, see SPEC.md "v2:
+The migration runs on start. Nothing else is needed on a server whose `COSMOS_ACCESS_REPO` already names a
+repo: the first project is named after it. Two things change for people (as built, see SPEC.md "v2:
 Projects"): v1 admins outside `COSMOS_ADMIN_LOGINS` become admins of that project, not site admins; and with
 the default `COSMOS_PROJECT_CREATION=approval` any GitHub account can sign in to request a project, where v1
 refused everyone without access to the repo. Set `COSMOS_PROJECT_CREATION=admin` to keep sign-in closed.

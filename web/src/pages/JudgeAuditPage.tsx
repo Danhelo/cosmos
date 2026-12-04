@@ -19,10 +19,11 @@ import { Badge, Button, ButtonLink, Callout, COLUMNS_QUERY, EmptyState, Kbd, Ove
 import { ReaderContext, useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { plural } from "../lib/format";
 import { auditLine, formatKappa, itemReady, LABELS, labelName } from "../lib/judgeAudits";
-import { projectPath, runsPath } from "../lib/projects";
+import { projectName, projectPath, runsPath } from "../lib/projects";
 import { countLabel } from "../lib/results";
 import { ItemNotFound } from "./NotFound";
 import { TranscriptTab, type BlindFrame } from "./sample/TranscriptTab";
+import { Term } from "../components/Term";
 
 const reviewPath = (project: string, audit: number | string, item?: number) => projectPath(project, `/review/${audit}${item ? `/${item}` : ""}`);
 
@@ -130,8 +131,8 @@ function Results({ audit }: { audit: JudgeAudit }) {
         {r.n && r.small_n ? (
           <>
             {" "}
-            <Badge tone="notice" size="sm" title="Fewer than 20 labels: agreement and κ can move a lot">
-              small n
+            <Badge tone="notice" size="sm">
+              <Term id="small-n" />
             </Badge>
           </>
         ) : null}
@@ -139,7 +140,7 @@ function Results({ audit }: { audit: JudgeAudit }) {
       {r.n ? (
         <ul className="audit-facts small">
           <li className="num">
-            {r.agree} of {r.n} yes-or-no labels agree with the judge · κ {formatKappa(r.kappa)}
+            {r.agree} of {r.n} yes-or-no labels agree with the judge · <Term id="kappa">κ</Term> {formatKappa(r.kappa)}
             {r.kappa === null ? <span className="muted"> (undefined: every label or every judge answer is the same)</span> : null}
           </li>
           <ErrorsLine what="Flagged where people say no" errors={r.flagged} />
@@ -262,8 +263,12 @@ function Cells({ audit }: { audit: JudgeAudit }) {
 export function JudgeAuditItemPage() {
   const { project = "", audit: id = "", item: position = "" } = useParams();
   useEnterProject(project);
-  useDocumentTitle("Judge audit item");
+  const me = useMe();
   const state = useAsync(() => api.judgeAuditItem(id, position), [id, position]);
+  const loaded = state.data;
+  // the item's place in the audit, as its header says, then the audit and the project
+  const step = loaded ? Math.min(loaded.audit.labelled + (loaded.item.label !== null ? 0 : 1), loaded.audit.total) : null;
+  useDocumentTitle(step !== null && loaded ? `Item ${step} of ${loaded.audit.total}` : "Judge audit item", [projectName(me, project), "Judge audit"]);
   const reader = useMemo(() => blindReader(id, position), [id, position]);
   const navigate = useNavigate();
   const back = reviewPath(project, id);
@@ -296,10 +301,10 @@ function ItemHead({ project, stop, step, total, more }: { project: string; stop:
         <Link to={projectPath(project)} className="brand" aria-label="cosmos home">
           <BrandMark />
         </Link>
-        <span className="audit-item-title num">
+        <h1 className="audit-item-title num">
           <span className="audit-item-name">Judge audit</span>
           {step !== undefined && total !== undefined ? <span className="audit-item-step"> · item {Math.min(step, total)} of {total}</span> : null}
-        </span>
+        </h1>
         <div className="audit-item-end">
           <Button size="sm" variant="secondary" onClick={stop}>
             Stop
@@ -391,7 +396,7 @@ function Frame({ project, data, ready, stop }: { project: string; data: JudgeAud
       ) : null}
     </div>
   );
-  const blind: BlindFrame = useMemo(() => ({ aside: question }), [question]);
+  const blind: BlindFrame = { aside: question };
   return (
     <>
       <ItemHead

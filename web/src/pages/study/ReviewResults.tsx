@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { api, type Claim } from "../../api";
 import { ErrorBox } from "../../components/States";
-import { Button, ButtonLink, Skeleton } from "../../components/ui";
+import { Button, ButtonLink, DisplayText, Skeleton } from "../../components/ui";
 import { useAsync } from "../../hooks";
 import { claimOutcome, judgementLabel, OUTCOME_TITLES, outcomeGroups, peopleLine, type ClaimOutcome } from "../../lib/claims";
 import { VerdictBadge } from "./ClaimParts";
@@ -26,7 +26,7 @@ function ResultRow({ slug, claim }: { slug: string; claim: Claim }) {
     <li>
       <Link to={`/studies/${encodeURIComponent(slug)}?tab=claims&claim=${claim.idx}`} className="review-result">
         <span className="review-result-idx mono">#{claim.idx}</span>
-        <span className="review-result-text">{claim.text || <span className="review-result-empty">The auditor gave no words for this claim.</span>}</span>
+        <span className="review-result-text">{claim.text ? <DisplayText text={claim.text} /> : <span className="review-result-empty">The auditor gave no words for this claim.</span>}</span>
         <span className="review-result-cells">
           <span className="review-result-cell">
             <span className="review-result-label">You</span>
