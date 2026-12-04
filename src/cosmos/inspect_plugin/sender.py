@@ -173,6 +173,9 @@ class Sender:
     TIMEOUT_SECONDS), read when the sender is made."""
     off: bool = False
     """The run's stream ended (refused key, the run not running): nothing more is queued or sent."""
+    cut: bool = False
+    """The run's stream was ended by an answer that leaves the run running (its cap, the project's quota):
+    `off`, but the run's end is still told (`end`), so the run does not stay open with a live key."""
 
     def __post_init__(self) -> None:
         self.max_events = self.max_events or MAX_QUEUE_EVENTS
@@ -282,12 +285,14 @@ class Sender:
                 self.on_drop(name)
         self.warn_once(kind, message)
 
-    def stop_run(self, message: str) -> None:
-        """The run's stream ends: everything queued goes, nothing more is sent."""
+    def stop_run(self, message: str, *, cut: bool = False) -> None:
+        """The run's stream ends: everything queued goes, nothing more is sent. `cut`: the run stays running
+        on the server, and its end is still told."""
         with self._cond:
             if self.off:
                 return
             self.off = True
+            self.cut = cut
             self._items.clear()
             self._held.clear()
             self._events = self._bytes = 0
@@ -433,12 +438,15 @@ class Sender:
             )
             return
         if status == 413 and f"run {self.slug}" in detail:
-            self.stop_run(f"the server ended this run's live stream (HTTP 413: {detail}); the eval goes on")
+            self.stop_run(
+                f"the server ended this run's live stream (HTTP 413: {detail}); the eval goes on", cut=True
+            )
             return
         if status == QUOTA_STATUS:  # an answer, not an outage: the status decides, not the detail's wording
             self.stop_run(
                 f"the project is over its storage quota on {self.url} (HTTP 507); this run's live stream ends "
-                "and the eval goes on, but the upload at the end will be refused too unless space is freed"
+                "and the eval goes on, but the upload at the end will be refused too unless space is freed",
+                cut=True,
             )
             return
         # 409, 413, 422 and the rest: the server refused what it was given for these samples

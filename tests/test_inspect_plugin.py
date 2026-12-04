@@ -184,7 +184,8 @@ class FakeCosmos:
 
     url: str = ""
     events: str = "ok"
-    """How POST …/events answers: `ok`, `500`, `slow` (waits `delay` seconds), `409`, `422`."""
+    """How POST …/events answers: `ok`, `500`, `slow` (waits `delay` seconds), `409`, `413-run` (the run's
+    cap), `507` (the project's quota)."""
     delay: float = 0.0
     opens: str = "ok"
     """How POST /api/live-runs answers: `ok` (201 with the run and its key) or `off` (the server's 409 while
@@ -237,6 +238,12 @@ class FakeCosmos:
                 return 409, {
                     "detail": f"run {SLUG} is ready, not running: it takes no more samples or events"
                 }
+            if self.events == "413-run":
+                return 413, {
+                    "detail": f"run {SLUG}: its events pass 2 MB unzipped (COSMOS_LIVE_MAX_RUN_UNZIPPED_MB)"
+                }
+            if self.events == "507":
+                return 507, {"detail": "the project is over its storage quota"}
             self.bodies.append(len(body))
             lines = [json.loads(line) for line in gzip.decompress(body).splitlines() if line.strip()]
             with self.lock:
@@ -633,6 +640,29 @@ def test_a_run_that_is_no_longer_running_ends_the_whole_stream(
     assert "ended this run's live stream (HTTP 409" in warning
     assert len([r for r in fake.requests if r[1].endswith("/events")]) == 1  # 409 is not retried
     assert fake.ended == []  # nothing more is sent for a run the server closed
+
+
+@pytest.mark.parametrize("mode", ["413-run", "507"])
+def test_a_run_cut_by_its_cap_or_the_quota_is_still_ended(
+    mode: str,
+    fake: FakeCosmos,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+    baseline: list[Any],
+) -> None:
+    """The run's cap (413) and the project's quota (507) end the run's stream but leave the run running on
+    the server: its end is still told, as `error` (it did not stream to its end), so it does not stay open
+    with a live key."""
+    fake.events = mode
+    stream_to(monkeypatch, fake.url)
+    log = run_eval(tmp_path)
+    assert log.status == "success" and outcome(log) == baseline
+    # not retried (a 413 for a body of several samples has each sample's events sent on their own first)
+    assert 1 <= len([r for r in fake.requests if r[1].endswith("/events")]) <= 4
+    assert fake.ended == [live.CUT_STATE] == ["error"]
+    [warning] = cosmos_lines(capfd.readouterr().err)
+    assert f"HTTP {mode[:3]}" in warning
 
 
 def test_a_secret_in_an_event_drops_only_that_samples_stream(

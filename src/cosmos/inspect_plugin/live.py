@@ -56,6 +56,9 @@ LIVE_ROOT = "COSMOS_LIVE_ROOT"
 MAX_HEADER_BYTES = 64 * 1024
 """A log's header (its eval spec) travels only when it is at most this big (the server's limit)."""
 MAX_ERROR_CHARS = 20_000
+CUT_STATE = "error"
+"""The end state of a run whose stream the server cut (its cap, the project's quota): `end` takes
+`finished`, `cancelled` or `error` only, and the run did not stream to its end."""
 EARLY_EVENTS = 100
 """At most this many events of a sample's transcript from before its start are sent."""
 NAME = re.compile(r"[A-Za-z0-9_-]+")
@@ -349,7 +352,9 @@ class Live:
         sender.flush(until=deadline - reserve)
         if self.opener and not self.ended:
             self.ended = True
-            if not sender.off:  # off: the server refused the key, or the run is no longer running
+            if sender.cut:  # the run's cap or the quota cut the stream: the run is told it ended, as `error`
+                sender.end(CUT_STATE, until=deadline)
+            elif not sender.off:  # off: the server refused the key, or the run is no longer running
                 sender.end(state, until=deadline)
         sender.close(wait=min(1.0, deadline - time.monotonic()))
         if self._exported is not None:

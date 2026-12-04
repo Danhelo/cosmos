@@ -74,7 +74,9 @@ never a server dependency. `tests/test_distribution.py` covers it.
   definition travels once per sample; later ones are references (§2.1).
 - **Scan first.** Each event's JSON text is scanned (`cosmos.scan.scan_text`) before it is queued; a hit
   ends that sample's stream (R9).
-- **End.** `on_run_end` posts the end state. `cosmos upload` (or the upload action) then sends the files
+- **End.** `on_run_end` posts the end state. A run whose stream the server cut while leaving it running (the
+  run's cap, 413; the quota, 507) is still ended, as `error`, the closest of the three states: it did not
+  stream to its end. `cosmos upload` (or the upload action) then sends the files
   with `manifest.live_run = <slug>`, and the same run moves on to `queued`.
 
 ### 2.1 The wire form

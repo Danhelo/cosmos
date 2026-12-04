@@ -5460,7 +5460,9 @@ running (or that live runs are off), 401 and 403 end the run's stream; 413 and 4
 stream (for a body of several samples, each sample's events are sent again on their own first); 507 (the
 project over its storage quota; the status decides, not the detail's wording) ends the run's stream with one
 warning line that says so and that the upload at the end will be refused too unless space is freed; nothing of
-those is retried. Hooks never wait for the network: a sample's end and a task's end only queue (the state goes
+those is retried. A 413 for the run's cap and a 507 leave the run running on the server, so its opener still
+ends it at the run's end, as `error` whatever the eval's own outcome (the stream did not reach the end; `end`
+has no state for a cut stream), which starts its key's 24 hours; after a 401, 403 or 409 nothing more is sent. Hooks never wait for the network: a sample's end and a task's end only queue (the state goes
 with the next batch). The one wait is at the run's end (`on_run_end`, `on_eval_set_end`, or exit): the last
 flush and `POST …/end` together take at most 10 seconds, in a worker thread, and every request and backoff of
 the sender gives up at that deadline; so a stuck or failing server costs the eval those 10 seconds once, never
