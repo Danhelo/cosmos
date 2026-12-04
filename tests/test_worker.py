@@ -537,3 +537,47 @@ def test_unscanned_legacy_blob_with_a_secret_fails_the_run(
     assert served.status_code == 200 and served.content[:2] == b"PK"
     db.expire_all()
     assert db.get(Blob, other).scanned_at is not None
+
+
+def test_the_hourly_sweep_purges_what_nothing_needs(db: Session, settings: Settings, make_user):
+    """Expired web sessions, OAuth clients that never got a token, and jobs finished a month ago go; what is
+    still live stays. The worker's hourly sweep runs it."""
+    from cosmos.models import OAuthClient, OAuthGrant, WebSession
+    from cosmos.worker import purge_tables, run_worker
+
+    now = utcnow()
+    user = make_user("sam", "user")
+    db.add_all(
+        [
+            WebSession(id="old", user_id=user.id, expires_at=now - timedelta(minutes=1)),
+            WebSession(id="live", user_id=user.id, expires_at=now + timedelta(days=1)),
+        ]
+    )
+    stale = now - timedelta(days=2)
+    unused = OAuthClient(client_id="unused", kind="dcr", created_at=stale)
+    fresh = OAuthClient(client_id="fresh", kind="dcr", created_at=now)
+    used = OAuthClient(client_id="used", kind="dcr", created_at=stale, last_used_at=stale)
+    granted = OAuthClient(client_id="granted", kind="dcr", created_at=stale)
+    db.add_all([unused, fresh, used, granted])
+    db.flush()
+    db.add(OAuthGrant(client_id=granted.id, user_id=user.id, scope="", resource=settings.mcp_url))
+    month = now - jobs.FINISHED_KEPT - timedelta(hours=1)
+    db.add_all(
+        [
+            Job(kind="health", status="done", finished_at=month),
+            Job(kind="health", status="failed", finished_at=month),
+            Job(kind="health", status="done", finished_at=now),
+            Job(kind="health", status="queued"),
+        ]
+    )
+    db.commit()
+    assert purge_tables(db, now) == {"sessions": 1, "oauth_clients": 1, "jobs": 2}
+    db.commit()
+    assert set(db.scalars(select(WebSession.id))) == {"live"}
+    assert set(db.scalars(select(OAuthClient.client_id))) == {"fresh", "used", "granted"}
+    assert db.scalar(select(func.count()).select_from(Job)) == 2
+    db.add(WebSession(id="old2", user_id=user.id, expires_at=now - timedelta(minutes=1)))
+    db.commit()
+    run_worker(settings, once=True)
+    db.expire_all()
+    assert set(db.scalars(select(WebSession.id))) == {"live"}

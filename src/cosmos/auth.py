@@ -276,6 +276,12 @@ def revoke_sessions(db: Session, user_id: int) -> None:
     db.execute(delete(WebSession).where(WebSession.user_id == user_id))
 
 
+def purge_expired_sessions(db: Session, now: datetime) -> int:
+    """Delete web sessions past their expiry (a session is refused then anyway); returns how many."""
+    result = db.execute(delete(WebSession).where(WebSession.expires_at < now))
+    return result.rowcount or 0
+
+
 def revoke_access(db: Session, user: User) -> None:
     """End every web session and forget the stored GitHub tokens."""
     revoke_sessions(db, user.id)

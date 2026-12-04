@@ -830,6 +830,25 @@ def check_authorization(
     )
 
 
+UNUSED_CLIENT_AFTER = timedelta(days=1)
+"""A client never used this long after it registered (or its metadata document was first fetched) is deleted:
+registration is anonymous, and an authorization code lives 10 minutes."""
+
+
+def purge_unused_clients(db: Session, now: datetime) -> int:
+    """Delete clients that never got a token and have no grant, UNUSED_CLIENT_AFTER after they appeared; their
+    codes go with them. Returns how many."""
+    has_grant = select(OAuthGrant.id).where(OAuthGrant.client_id == OAuthClient.id).exists()
+    result = db.execute(
+        delete(OAuthClient).where(
+            OAuthClient.last_used_at.is_(None),
+            OAuthClient.created_at < now - UNUSED_CLIENT_AFTER,
+            ~has_grant,
+        )
+    )
+    return result.rowcount or 0
+
+
 def has_approved(db: Session, client: OAuthClient, user_id: int) -> bool:
     """Whether the user approved the client before (a grant not revoked): only then does an error in an
     authorization request go back to the client's redirect URI rather than onto cosmos's error page, so

@@ -32,11 +32,11 @@ from sqlalchemy import Select, delete, exists, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from cosmos import jobs, live, notifications, saved_searches, site_secrets
+from cosmos import jobs, live, notifications, oauth, saved_searches, site_secrets
 from cosmos import threads as _threads  # noqa: F401  (registers the live kinds `live.sweep` clears)
 from cosmos.agents import notify as agent_notify
 from cosmos.api.uploads import idle_since
-from cosmos.auth import utcnow
+from cosmos.auth import purge_expired_sessions, utcnow
 from cosmos.claims import refresh_claims
 from cosmos.config import Settings
 from cosmos.db import make_engine, make_sessionmaker
@@ -414,6 +414,9 @@ def run_worker(
                 with sessions() as db:
                     live.sweep(db, now)  # the live feed's old events (spec 15 §4.7)
                     db.commit()
+                with sessions() as db:
+                    purge_tables(db, now)
+                    db.commit()
                 last_upload_sweep = now
             if settings.mail_enabled and (last_mail is None or now - last_mail >= MAIL_EVERY):
                 with sessions() as db:
@@ -516,6 +519,20 @@ def recompute_health(settings: Settings, *, slug: str | None = None, project: st
 def _live_projects() -> Select[tuple[int]]:
     """The ids of the projects not deleted: a deleted project's runs disappeared with it."""
     return select(Project.id).where(Project.deleted_at.is_(None))
+
+
+def purge_tables(db: Session, now: datetime) -> dict[str, int]:
+    """Delete rows nothing needs any more, which would otherwise grow without end: expired web sessions,
+    OAuth clients registered (anonymously) or fetched but never used, and jobs finished a month ago. Returns
+    how many of each; the caller commits."""
+    purged = {
+        "sessions": purge_expired_sessions(db, now),
+        "oauth_clients": oauth.purge_unused_clients(db, now),
+        "jobs": jobs.purge_finished(db, now),
+    }
+    if any(purged.values()):
+        log.info("purged %s", ", ".join(f"{n} {name}" for name, n in purged.items() if n))
+    return purged
 
 
 def remove_stale_uploads(db: Session, hours: int, now: datetime | None = None) -> int:

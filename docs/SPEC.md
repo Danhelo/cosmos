@@ -404,6 +404,9 @@ Additions:
   the compacted messages of a sample whose `.json` log is over it.
 - **Jobs**: `requeue_stale` fails a stale job that reached `MAX_ATTEMPTS` (its run becomes `failed`, or keeps
   `ready` with `reindex_error`) instead of requeueing it forever.
+- **Table sweep**: the same hourly worker sweep deletes rows nothing needs any more (`worker.purge_tables`):
+  web sessions past `expires_at`, OAuth clients (registered or fetched) that never got a token and hold no
+  grant a day after they appeared, with their codes, and `done` or `failed` jobs finished over 30 days ago.
 - **Abandoned uploads** (v1.1): a run's upload activity is its announce or latest resume (`created_at`) and each blob it receives
   (`blobs.scanned_at`, set by the PUT). A run still `uploading` with no activity for `STALE_UPLOAD_HOURS` is
   soft-deleted, like an admin delete (`cosmos compact` purges it with its unused blobs after 30 days), by the worker (checked at
