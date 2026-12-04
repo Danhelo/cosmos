@@ -218,7 +218,8 @@
 .decided {
   margin-top: var(--s-16);
 }
-/* while the requests load: a card's height per waiting request, then the decided line */
+/* while the requests load: a card's height per waiting request (taller where the card's text wraps more, below),
+   then the decided line */
 .request-skeleton {
   display: flex;
   flex-direction: column;
@@ -267,6 +268,10 @@
 @media (max-width: 720px) {
   .request-decision .form-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* a card's facts stack under their names on a phone: the placeholder takes that height (a typical card) */
+  .request-skeleton-cards .skeleton {
+    height: 317px;
   }
   .request-facts {
     grid-template-columns: minmax(0, 1fr);
@@ -517,6 +522,11 @@
   }
   .fb-context th {
     width: 84px;
+  }
+}
+@media (max-width: 480px) {
+  .request-skeleton-cards .skeleton {
+    height: 377px;
   }
 }
 }
