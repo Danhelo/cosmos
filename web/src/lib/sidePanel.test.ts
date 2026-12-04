@@ -314,9 +314,12 @@ describe("a new page", () => {
     decidePanel("?panel=details", 390);
     expect(panelView()).toMatchObject({ open: true, tab: "details" });
   });
-  it("opens by default for its kind and width", () => {
+  it("starts closed, and opens by default only where the page asks, above 1100px", () => {
     fakeWindow(1280);
     registerPanel(run({ kind: "sample" }));
+    decidePanel("", 1280);
+    expect(panelView().open).toBe(false);
+    registerPanel(run({ kind: "sample", defaultOpen: true }));
     decidePanel("", 1280);
     expect(panelView().open).toBe(true);
     decidePanel("", 1000);
