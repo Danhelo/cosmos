@@ -83,7 +83,7 @@ jobs:
   tests:
     name: CI on the tagged commit
     needs: [check]
-    uses: ./.github/workflows/ci.yml
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository] -- CI at the tagged commit
 
   build:
     name: Build the cosmos-evals sdist and wheel

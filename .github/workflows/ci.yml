@@ -227,6 +227,7 @@ jobs:
       - name: Install Playwright and Chromium
         run: |
           mkdir -p "$RUNNER_TEMP/pw"
+          # An exact version, kept out of web/package.json (a web test pins its dependency list).
           npm install --prefix "$RUNNER_TEMP/pw" --no-audit --no-fund --no-save "playwright@$PLAYWRIGHT_VERSION"
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
       - name: Run the checks
