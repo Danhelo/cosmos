@@ -1,5 +1,17 @@
 @import "tailwindcss";
 
+/* The hero's name is the first thing painted: hold it for its own face, never a fallback serif. */
+@font-face {
+  font-family: "Instrument Serif";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url("@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+    U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 /* The same night-sky values as cosmos (web/src/styles/tokens.css, dark theme). Colours come only from here. */
 @theme {
   --color-bg: #070a14;
@@ -27,6 +39,14 @@
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --ease-out-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --animate-rise: rise 0.9s var(--ease-out-soft) both;
+  @keyframes rise {
+    from {
+      opacity: 0;
+      translate: 0 16px;
+    }
+  }
 }
 
 @layer base {
@@ -45,9 +65,10 @@
   ::selection {
     background: color-mix(in srgb, var(--color-accent) 35%, transparent);
   }
+  /* One ring everywhere: 2px, 2px away, following the element's own radius where it has one. */
   :focus-visible {
     outline: 2px solid var(--color-accent);
-    outline-offset: 3px;
+    outline-offset: 2px;
     border-radius: 6px;
   }
   @media (prefers-reduced-motion: reduce) {
