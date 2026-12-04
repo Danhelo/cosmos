@@ -74,6 +74,9 @@ def test_unauthenticated_oversized_json_is_refused(client: TestClient):
     body = b'{"manifest": {"x": "' + b"a" * (33 * MB) + b'"}, "files": []}'
     response = anonymous.post("/api/uploads", content=body, headers={"Content-Type": "application/json"})
     assert response.status_code == 413
+    # refused on its Content-Length, before any route: with the security headers all the same
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert "content-security-policy" in response.headers
     response = anonymous.post(
         "/api/comments",
         content=iter([b"{", b" " * (3 * MB), b"}"]),
