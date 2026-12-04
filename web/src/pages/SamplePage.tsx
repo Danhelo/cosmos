@@ -307,7 +307,7 @@ function BranchShare({ project, sample, branch, onDone }: { project: ProjectDeta
 /** The ⋯ menu's and the palette's dialogs. */
 type Opened = "compare" | "reproduce" | "tag" | "branch-share" | null;
 
-function SampleHeader({ sample, run, order, runPending = false }: { sample: SampleDetail; run: RunDetail | null; order: SampleSummary[]; /** The run is still loading. */ runPending?: boolean }) {
+function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDetail | null; order: SampleSummary[] }) {
   useEnterProject(sample.project);
   usePageFacts(sample.run_slug, sample.project);
   const share = useShare();
@@ -435,8 +435,9 @@ function SampleHeader({ sample, run, order, runPending = false }: { sample: Samp
     <>
       <TriageBar sample={sample} order={order} />
       <PageHeader
-        // until the run lands the crumbs hold its slug alone; on phones its name and the sample's place take two lines
-        className={share ? "sample-head sample-head-shared" : cx("sample-head", runPending && "sample-head-run-pending")}
+        // on phones the run's name and the sample's place take a line each; until the run lands the crumbs hold its
+        // slug alone, so they keep both lines (in a queue the triage bar holds the place: one line)
+        className={share ? "sample-head sample-head-shared" : cx("sample-head", !queue && "sample-head-two-crumbs")}
         crumbs={crumbs.length ? crumbs : undefined}
         title={
           <span className="sample-title">
@@ -576,7 +577,7 @@ export function SamplePage() {
   // while the next sample loads
   const [runSlug, setRunSlug] = useState<string | undefined>(undefined);
   if (data && data.run_slug !== runSlug) setRunSlug(data.run_slug);
-  const { run, order, pending: runPending } = useRunOrder(runSlug);
+  const { run, order } = useRunOrder(runSlug);
   const me = useMe();
   // the one title format (lib/shell.ts documentTitle, as api/previews.py titles the link):
   // release_team / l1 / epoch 1 · <run> · <project> · cosmos; a shared page names the run only when it knows it
@@ -634,7 +635,7 @@ export function SamplePage() {
         <div className={cx("sample-body", arrive)}>
           <RailContext.Provider value={rail}>
             <SampleBarSlot.Provider value={slot}>
-              <SampleHeader sample={data} run={run} order={order} runPending={runPending} />
+              <SampleHeader sample={data} run={run} order={order} />
               {data.error ? (
                 <Callout tone="danger" role="alert" title="This sample raised an error" className="error-box sample-error-box">
                   <p id="sample-error" className="mono small">
