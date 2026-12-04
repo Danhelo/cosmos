@@ -702,7 +702,7 @@ The refresh was built in three packages, and the split still says where a change
 
 | Package | Owns |
 |---|---|
-| A: tokens, kit, checks | `styles/index.css`, `tokens.css`, `base.css`, `motion.css`, `print.css`, `ui/*.css`, `pages/dev-kit.css`; `components/ui/*` and the generic components (`Badges`, `Health`, `States`, `Forms`, `CopyButton`, `Command`, `Pager`, `DebouncedInput`, `Projects`, `Popover`); `pages/DevKitPage.tsx`; `lib/theme.ts`, `lib/wrap.tsx`, `lib/format.ts`, `lib/styles.test.ts`; `scripts/browser_checks/kit.cjs` and `contrast.cjs`; this file |
+| A: tokens, kit, checks | `styles/index.css`, `tokens.css`, `base.css`, `motion.css`, `print.css`, `ui/*.css`, `pages/dev-kit.css`; `components/ui/*` and the generic components (`Badges`, `Health`, `States`, `Forms`, `CopyButton`, `Command`, `Pager`, `DebouncedInput`, `Projects`); `pages/DevKitPage.tsx`; `lib/theme.ts`, `lib/wrap.tsx`, `lib/format.ts`, `lib/styles.test.ts`; `scripts/browser_checks/kit.cjs` and `contrast.cjs`; this file |
 | B: shell, lists, run, settings, admin, account | `shell.css`, `palette.css`, `side-panel.css`; `pages/{home,projects,studies,runs,run,run-compare,interventions,search,inbox,settings,admin,account,setup,guide}.css`; `App.tsx`, `hooks.ts`, `api.ts`, `mock/*`, `Layout.tsx` and the pages of those areas; `scripts/browser_checks/shell.cjs`, `palette.cjs` and `panel.cjs` |
 | C: reading | `pages/{sample,transcript,diff,branches,timeline,exposure,highlights,share,comments}.css` and `vendor/xyflow.css`; the sample page, its tabs, the transcript compare, highlights and shared pages and their components; `scripts/browser_checks/reading.cjs` |
 
