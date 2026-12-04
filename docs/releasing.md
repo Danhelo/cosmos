@@ -52,6 +52,19 @@ the image build, pushes nothing and skips the PyPI and major-tag jobs. Fix anyth
      **Deploy notes**.
 
    Merge it once CI is green, and wait for the CI run on `main` to finish green too.
+
+   Before merging, run the motion sweep on the release PR's commit (CI's motion job runs each page once at
+   the mock's usual speed, and a shift that depends on the order answers land can pass it and fail the next
+   run on `main`). In `web/`, `npm run build:mock`, then from the repository root, two at a time on a
+   4-core machine (each takes two to three hours):
+
+   ```bash
+   NODE_PATH=$(npm root -g) node scripts/browser_checks/motion.cjs --parts 2 --slow --repeat 3
+   NODE_PATH=$(npm root -g) node scripts/browser_checks/motion.cjs --parts 2 --jitter 1 --late-fonts 1000 --repeat 3
+   ```
+
+   Both must end with `0 problem(s)`. A problem names the page and, under `--jitter`, the `mock_jitter` seed
+   that shows it: open the page with that seed in `npm run dev:mock` to see the shift.
 2. **Tag.** From an up-to-date `main`:
 
    ```bash

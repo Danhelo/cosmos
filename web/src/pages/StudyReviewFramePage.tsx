@@ -103,7 +103,8 @@ export function StudyReviewFramePage() {
         ) : null}
         {frame.error ? (
           <ErrorBox error={frame.error} onRetry={frame.reload} />
-        ) : !data ? (
+        ) : !data || (!context.data && !context.error) ? (
+          // the claim's words wait with the sample: drawn after it, they pushed the transcript down
           <Loading rows={8} />
         ) : (
           <ReaderContext.Provider value={reader}>

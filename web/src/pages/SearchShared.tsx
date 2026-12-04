@@ -120,7 +120,7 @@ export function useSavedSearches(project: string, mode: "messages" | "events", q
   const saved = useAsync(() => api.savedSearches(project), [project]);
   const items = (saved.data?.items ?? []).filter((s) => (s.query.mode ?? "messages") === mode);
   const current = items.find((s) => sameQuery(s, query));
-  return { items, current, reload: saved.reload };
+  return { items, current, reload: saved.reload, loading: saved.data === undefined && !saved.error };
 }
 
 /** The rail's "Saved" entries: open one, watch it for new runs (the bell), or delete it after a confirmation. */

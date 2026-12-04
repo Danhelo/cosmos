@@ -17,7 +17,7 @@ export type SavedFacet = { id: string | number; label: ReactNode; /** Whether ne
  * The left rail of a list page: one section of values with counts (the active one marked), and optionally the
  * saved searches with a bell toggle.
  */
-export function FacetList({ label, facets, value, onPick, saved, savedValue, onPickSaved, loading, className }: {
+export function FacetList({ label, facets, value, onPick, saved, savedValue, onPickSaved, savedLoading, loading, className }: {
   /** The section label (also the group's accessible name). */
   label: string;
   facets: Facet[];
@@ -27,6 +27,8 @@ export function FacetList({ label, facets, value, onPick, saved, savedValue, onP
   saved?: SavedFacet[];
   savedValue?: string | number;
   onPickSaved?: (id: string | number) => void;
+  /** While the saved searches load: their heading and this many rows of still shapes. */
+  savedLoading?: number;
   /** While the values load: this many rows of still shapes in place of the list, so what sits under the
    * section stays put when they land. */
   loading?: number;
@@ -49,7 +51,12 @@ export function FacetList({ label, facets, value, onPick, saved, savedValue, onP
           ))}
         </ul>
       )}
-      {saved?.length ? (
+      {savedLoading ? (
+        <>
+          <h2 className="side-heading">Saved</h2>
+          <Skeleton variant="rows" rows={savedLoading} label="Loading saved searches" className="facet-skeleton" />
+        </>
+      ) : saved?.length ? (
         <>
           <h2 className="side-heading">Saved</h2>
           <ul className="pick-list facet-saved">

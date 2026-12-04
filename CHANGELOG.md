@@ -629,6 +629,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - A dialog stays open when a text selection ends on its backdrop.
 - Pages keep their place while they load on phones (the run's results, a sample's breadcrumbs, blind review,
   the inbox, Connect an agent), and the main fonts are preloaded so text does not rewrap when they arrive.
+- Pages no longer move while they load: the app waits for its text faces (at most 3 s) and for who is signed in
+  before drawing a page, and several pages draw their parts together. A pre-release motion sweep checks this
+  under slow and staggered answers (`docs/releasing.md`).
 - Settings, Guide and Admin keep their heading and section nav while a section loads; Guide and Glossary are
   in the command palette; a new page takes keyboard focus; the dimmest run-grid star meets AA on a selected
   tile in dark.

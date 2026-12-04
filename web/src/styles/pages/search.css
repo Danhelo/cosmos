@@ -31,6 +31,11 @@
 .search-more {
   margin: 0 0 var(--s-8);
 }
+/* the filter row's selects take one width whatever their options (the scenarios and conditions come with the
+   project's runs, the agents with the hits), so the row breaks, or not, the same way before and after they land */
+.search-filters .filter-bar-row select {
+  width: calc(var(--s-32) * 4);
+}
 
 /* ------------------------------------------------------------------ hits */
 
@@ -141,6 +146,11 @@
 
 .saved-as {
   color: var(--ok-fg);
+}
+/* "Save search" while the saved searches load: its place held, unseen, until they say whether it stays */
+.save-search-held {
+  display: contents;
+  visibility: hidden;
 }
 .save-search-form {
   display: flex;

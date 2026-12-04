@@ -7,7 +7,7 @@ import { Link } from "react-router-dom";
 import type { Highlight, MessageKind, ProjectTag } from "../../api";
 import { HighlightCard, HighlighterIcon, type HighlightDraft } from "../../components/Highlights";
 import type { AgentMark } from "../../lib/authors";
-import { DisclosureIcon } from "../../components/ui";
+import { DisclosureIcon, Skeleton } from "../../components/ui";
 import { plural } from "../../lib/format";
 import { floatTop, inView, marginColors, selectionDraft, type SelectionDraft } from "../../lib/highlights";
 import { HIGHLIGHT_EVENT, type HighlightRequest } from "../../lib/keys";
@@ -206,10 +206,11 @@ export function HighlightsBlock({ project, items, error, branchKey, kind, agent,
           ))}
         </ol>
       ) : null}
-      <p className="small hl-block-foot">
+      {/* the foot comes with the list: drawn alone first, it moved down under the list when the list came */}
+      {items || error ? <p className="small hl-block-foot">
         {elsewhere ? <span className="muted">{plural(elsewhere, "more highlight")} on other branches or views of this sample. </span> : null}
         {project ? <Link to={projectPath(project, `/highlights`)}>Open the board</Link> : null}
-      </p>
+      </p> : <Skeleton variant="rows" rows={1} label="Loading the highlights" />}
     </>
   );
   if (bare) return <div className="hl-block hl-block-bare">{list}</div>;

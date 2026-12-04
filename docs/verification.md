@@ -42,6 +42,10 @@ done
 NODE_PATH=$(npm root -g) node scripts/browser_checks/motion.cjs --parts 1,2,3
 # the placeholder-to-content shift of some pages, again and again, also with slow answers
 NODE_PATH=$(npm root -g) node scripts/browser_checks/motion.cjs --parts 2 --only '^(run-results|sample-l2)$' --repeat 5 --slow
+# the sweep before a release (docs/releasing.md): every page, slow answers, then staggered answers and late
+# fonts, three rounds each; two to three hours each, so run the two side by side
+NODE_PATH=$(npm root -g) node scripts/browser_checks/motion.cjs --parts 2 --slow --repeat 3
+NODE_PATH=$(npm root -g) node scripts/browser_checks/motion.cjs --parts 2 --jitter 1 --late-fonts 1000 --repeat 3
 ```
 
 The GitHub App and the first-run setup are checked against a fake GitHub (`tests/github_fake.py`):
@@ -174,7 +178,13 @@ lists the reads ("Get a run", "Read messages") and put the date in the last colu
 - Night sky redesign (v2): `motion.cjs` gates the placeholder-to-content layout shift at 0.02 on every page,
   with no allowances. Whether a page shifts can depend on when its answers and the text faces land (the mock
   answers in 120 to 240 ms at random), so one clean run proves little: `--only` picks pages, `--slow` gives
-  them the mock's slow answers (`?mock_slow=1`) and `--repeat N` runs the check N times. The 390 numbers come
+  them the mock's slow answers (`?mock_slow=1`: every request 800 ms, which keeps their order),
+  `--jitter [SEED]` staggered ones (`?mock_jitter=S`: each request 40 to 1500 ms from a generator seeded
+  with S, so the answers land one by one in an order of their own; a problem names its seed),
+  `--late-fonts MS` answers the font files MS later, and `--repeat N` runs the check N times. On the mock a
+  page counts as settled only once no request waits for its answer (`window.__mockPending`). CI's motion job
+  runs neither: the sweep of every page in all four configurations (slow, then staggered with late fonts,
+  three rounds each) takes hours, and is a step before a release (`docs/releasing.md`). The 390 numbers come
   from Playwright's touch emulation, whose input flag on shifts is erratic.
 - Live runs (v2, spec 21, packages 21-A, 21-B and 21-C): the server side, the provisional parse, the Inspect
   plugin and `cosmos live` are built. Of the live pages (21-D) only minimal live state on the run and sample
@@ -234,6 +244,9 @@ lists the reads ("Get a run", "Read messages") and put the date in the last colu
   machine the two accounts are one label: `cosmos keys trust` asks the server for the login as typed and
   adds no key while a key trusted for that label is not among the keys the server lists for the account
   asked about, so one label never holds both accounts' keys through the CLI.
+- Fonts (v2): the app waits for its preloaded faces before its first render, at most 3 s (`src/main.tsx`);
+  past that, text drawn in the fallback face can still rewrap when the face lands. Faces that are not
+  preloaded (the serif italic) swap in when first used.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.

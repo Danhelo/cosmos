@@ -742,6 +742,10 @@ naming the suspect ones, or a one-line note counting the others.
   of the page's own: a run's, sample's or study's project is the one the app read with it (`lib/scope.ts`;
   the API client notes the project of every run, sample and study it reads, and of every one in a list), and
   until it is known the sidebar shows still placeholders, never another project's places.
+- **Who reads.** In every layout of the signed-in app the page waits for `GET /api/me` (its loading rows in
+  `main`, `PageOutlet` and `MeKnownContext`), so what depends on the reader (Resolve, a tag's remove button,
+  "on your machine") is never drawn as a guess and redrawn; a failed `/api/me` lets the page draw. The first
+  render also waits for the preloaded text faces, at most 3 s (`src/main.tsx`).
 - **Shell** (docs/specs/14 §2; `components/Layout.tsx` is the frame: the skip link, `div.app` with
   `data-reading` on reading pages, the sidebar or the phone bar, `main#main` and the side panel). Three
   layouts (`shellLayout` in `lib/shell.ts`): the app shell, the focused shell (below) and the review layout.

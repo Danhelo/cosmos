@@ -1746,11 +1746,41 @@ function dispatch(method: string, parsed: URL, body?: unknown): unknown {
   throw new ApiError(404, `mock: no route for ${method} ${parsed.pathname}`);
 }
 
+const knobs = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
 /** `?mock_slow=1`: every request waits 800 ms, so a route load passes 300 ms and the brand star turns. */
-const SLOW = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mock_slow") === "1";
+const SLOW = knobs.get("mock_slow") === "1";
+/**
+ * `?mock_jitter=SEED`: each request waits 40 to 1500 ms, drawn in turn from a generator seeded with SEED, so a
+ * page's answers land in an order of their own (the same order for the same seed), not all together.
+ */
+const JITTER = knobs.has("mock_jitter") ? seeded(Number(knobs.get("mock_jitter")) || 1) : null;
+
+/** mulberry32: a small seeded generator of numbers in [0, 1). */
+function seeded(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The mock's requests still waiting for their answer (the browser checks wait for 0, `window.__mockPending`). */
+let pending = 0;
+const countPending = (by: number) => {
+  pending += by;
+  if (typeof window !== "undefined") (window as unknown as { __mockPending: number }).__mockPending = pending;
+};
 
 export async function mockRequest<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  await delay(SLOW ? 800 : 120 + Math.random() * 120);
+  countPending(1);
+  try {
+    await delay(SLOW ? 800 : JITTER ? 40 + JITTER() * 1460 : 120 + Math.random() * 120);
+  } finally {
+    countPending(-1);
+  }
   if (signal?.aborted) throw new DOMException("The request was aborted", "AbortError");
   const parsed = new URL(url, "http://mock.local");
   // What a share link shows: the private route's answer, kept to the link's target.
