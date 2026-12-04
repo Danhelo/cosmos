@@ -218,10 +218,12 @@ SPEC.md, as the rule for chat message revisions does.
 - `tests/fixtures/annotations/rollback.jsonl`: L2 annotation records (comments and tags on all four target
   types, three kinds of author, one unresolvable target) on the `rollback` fixture, hand-written for
   `tests/test_tags.py` in the shape of `cosmos.annotations.Record`.
-- `tests/fixtures/swarm`: one real `inspect_swarm` log (three `react()` members; samples `answer` and `slow`,
-  stopped by a token limit), from [`scripts/make_swarm_log.py`](scripts/make_swarm_log.py) in this repository's
-  environment (`inspect_swarm` is in the dev group, never a runtime dependency):
-  `uv run python scripts/make_swarm_log.py tests/fixtures/swarm`, then delete the old log.
+- `tests/fixtures/swarm`, `swarm-0.3`, `swarm-0.4`: one real `inspect_swarm` log each (three `react()`
+  members; samples `answer` and `slow`, stopped by a token limit), written by `inspect_swarm` 0.2.1, 0.3.0
+  and 0.4.4, from [`scripts/make_swarm_log.py`](scripts/make_swarm_log.py). `swarm-0.4` comes from this
+  repository's environment (`inspect_swarm` is in the dev group, never a runtime dependency):
+  `uv run python scripts/make_swarm_log.py tests/fixtures/swarm-0.4`, then delete the old log; the older two
+  from a scratch environment their READMEs give.
 - `tests/fixtures/l2`: a mock L2 experiment (4 variants of `board_workaround`, 2 models x 2 openings, x 3
   epochs) exported with ma-auto-evals' `experiments.l2.cosmos`, from
   [`scripts/make_l2_fixtures.py`](scripts/make_l2_fixtures.py) in an ma-auto-evals checkout of `main` at

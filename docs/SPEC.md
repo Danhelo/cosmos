@@ -994,14 +994,21 @@ behaviour.
   the cut ones stay in `info`. Timelines come in the
   order: the log's own (`auditor`), then `agents`, then `info`, with `-2`, `-3`, ... when a name is taken.
   Runs parsed before this have no agents timeline until `cosmos reindex`.
-- **inspect_swarm** (format `version` 1, checked against `inspect_swarm` 0.2.1 on `inspect_ai` 0.3.286; the
-  shapes are documented at the top of `adapters/inspect_swarm.py`):
-  - members, in roster order, from the store records `inspect_swarm:result` (`members[{name, role, state,
+- **inspect_swarm** (format `version` 1, checked against real logs of `inspect_swarm` 0.2.1 on `inspect_ai`
+  0.3.286, 0.3.0 on 0.3.287 and 0.4.4 on 0.3.294; the shapes are documented at the top of
+  `adapters/inspect_swarm.py`):
+  - members, in roster order, from the result (the store record `inspect_swarm:result` before 0.3; since,
+    the `result_record` event the store's `inspect_swarm:result_id` names: `members[{name, role, state,
     status, submitted, time, ...}]`, `final{mode, member, reason, provisional}`), `inspect_swarm:ledger` and
-    `inspect_swarm:metrics`, else from the info events of the same `type`; a member's `status` is how it
+    `inspect_swarm:metrics`, else from the events of the same kind (info events before 0.4, Inspect's
+    `swarm` events since; `swarm_start` is a marker, `communication` events the channels' traffic); a
+    member's `status` is how it
     ended (`submitted`, `unsubmitted`, `stopped`, `cancelled`, `errored`, `member_limit:<type>`, ...), and
     `final.member` is the `is_answer` member;
-  - each member's own conversation and model from its timeline (named after the member);
+  - each member's own conversation and model from its timeline (named after the member), or from its span
+    (named after it) in the one `swarm` timeline 0.3 and later save, which is kept as it is: a lane per
+    member; the `swarm` and `communication` events in it get the same one-line `summary` as the info
+    events before them;
   - panels `swarm.ledger` (`{version, caps, stop_reason, ended_by, interrupted, total_complete, tokens, cost,
     answer, members[{name, status, bridged, cancelled, calls, tokens, cost}]}`) and `swarm.metrics`
     (`{totals{tokens, cost, wall_clock, steps_to_answer, longest_member_steps}, never_acted?,
@@ -1128,9 +1135,10 @@ behaviour.
   models, no framework records (`scripts/make_inspect_fixtures.py`, in this repository's environment).
 - `tests/fixtures/swarm`: a real `inspect_swarm` 0.2.1 log, three `react()` members on a scripted `mockllm`
   model: sample `answer` (react-2 submits after reading the board) and `slow` (stopped by a 3,000 token
-  limit). `scripts/make_swarm_log.py` writes it in this repository's environment: `inspect_ai` is pinned at
-  0.3.286 and `inspect_swarm` 0.2.1 is in the dev group only (cosmos never imports it; see the fixture's
-  README).
+  limit). `tests/fixtures/swarm-0.3` and `swarm-0.4` hold the same task written by `inspect_swarm` 0.3.0 and
+  0.4.4. `scripts/make_swarm_log.py` writes them; the lockfile's releases (`inspect_ai` 0.3.294, and
+  `inspect_swarm` 0.4.4 in the dev group only: cosmos never imports it) write `swarm-0.4`, the others a
+  scratch environment (see each fixture's README).
 - `tests/fixtures/schedule`: real `experiments.run --mock` output from ma-auto-evals (`release_pressure`,
   `baseline` and `l1`, one epoch), whose logs carry Orbit's schedule records; its README gives the command
   and the ma-auto-evals commit. `tests/test_orbit_schedule.py` reads the agents timeline from it and from

@@ -1,4 +1,4 @@
-# swarm fixture
+# swarm fixture (inspect_swarm 0.2.1)
 
 A real `inspect_swarm` log (`inspect_swarm` 0.2.1 on `inspect_ai` 0.3.286), written by
 `scripts/make_swarm_log.py`: the task `swarm_quiz`, a leaderless swarm of three `react()` members
@@ -9,11 +9,15 @@ A real `inspect_swarm` log (`inspect_swarm` 0.2.1 on `inspect_ai` 0.3.286), writ
 - `slow`: the members keep writing until the sample's 3,000-token limit ends the swarm
   (`ended_by: sample_limit:token`, no answer).
 
-cosmos pins the same `inspect_ai` and has `inspect_swarm` in its dev group, so regenerate it in this
-repository's environment:
+This is the oldest format cosmos reads (the result in the store as `inspect_swarm:result`, a timeline per
+member, info events only). It is kept as it is so the format stays tested; `swarm-0.3` and `swarm-0.4` hold
+the same task written by later releases. To write it again, use a scratch environment with the old
+releases (`agent-client-protocol` below 1.0, which those `inspect_ai` releases need):
 
 ```bash
-uv run python scripts/make_swarm_log.py tests/fixtures/swarm
+uv venv /tmp/swarm-0.2 && VIRTUAL_ENV=/tmp/swarm-0.2 uv pip install \
+  inspect-ai==0.3.286 inspect-swarm==0.2.1 "agent-client-protocol<1"
+PYTHON_DOTENV_DISABLED=1 /tmp/swarm-0.2/bin/python scripts/make_swarm_log.py tests/fixtures/swarm
 ```
 
 Then delete the old log, and check `tests/test_adapters.py`, `tests/test_inspect_api.py`,

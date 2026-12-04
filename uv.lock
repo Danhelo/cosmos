@@ -644,7 +644,7 @@ requires-dist = [
     { name = "cryptography", marker = "extra == 'server'", specifier = ">=42" },
     { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
-    { name = "inspect-ai", marker = "extra == 'server'", specifier = "==0.3.286" },
+    { name = "inspect-ai", marker = "extra == 'server'", specifier = ">=0.3.291,<0.4" },
     { name = "jsonschema", marker = "extra == 'server'", specifier = ">=4.20" },
     { name = "mcp", marker = "extra == 'server'", specifier = ">=1.20,<2" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'server'", specifier = ">=3.2" },
@@ -661,7 +661,7 @@ provides-extras = ["s3", "server"]
 [package.metadata.requires-dev]
 dev = [
     { name = "cosmos-evals", extras = ["server"] },
-    { name = "inspect-swarm", specifier = "==0.2.1" },
+    { name = "inspect-swarm", specifier = "==0.4.4" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-xdist", specifier = ">=3.6" },
     { name = "respx", specifier = ">=0.21" },
@@ -1178,7 +1178,7 @@ wheels = [
 
 [[package]]
 name = "inspect-ai"
-version = "0.3.286"
+version = "0.3.294"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "agent-client-protocol" },
@@ -1223,23 +1223,24 @@ dependencies = [
     { name = "zipp" },
     { name = "zstandard" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e1/2d/6b88c050adf3c88f25ad02deab8a3da67d55eebed25d19ed83629335369f/inspect_ai-0.3.286.tar.gz", hash = "sha256:ce71524a938fb96951b8185364c1dfaa612ffe5c129afefb9488480d4b14287e", size = 36775635, upload-time = "2026-10-28T14:25:20.017Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/09/a9/b01e6aeb019c2e7960d7a8de041673dc0cc23d5b7cb686eeae5d6d929c19/inspect_ai-0.3.294.tar.gz", hash = "sha256:454e07c82eeccbad26012c6e76bd11f0f88556825afb3bc3a8b5393204c9dfaf", size = 8053420, upload-time = "2026-12-01T23:04:19.811Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6d/01/bb308a114fa0dec02a0d9d07075cc1eb16c1d7d35c4359dfa230747bcb0f/inspect_ai-0.3.286-py3-none-any.whl", hash = "sha256:f11c2afed84026507d902bbcc68e7a8ee95e8070786ba2914c880761e97a220f", size = 35508580, upload-time = "2026-10-28T14:25:16.574Z" },
+    { url = "https://files.pythonhosted.org/packages/ee/40/7ec4c8d25ca5d73f18f537dac7dfb3adbe6d5ea31d283378df80cb1cd1dc/inspect_ai-0.3.294-py3-none-any.whl", hash = "sha256:bb9793ffd1677d1dd929cba37b43b5143a02800ec380f15ced6fa26db842d592", size = 35993988, upload-time = "2026-12-01T23:04:16.215Z" },
 ]
 
 [[package]]
 name = "inspect-swarm"
-version = "0.2.1"
+version = "0.4.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "inspect-ai" },
     { name = "pydantic" },
+    { name = "shortuuid" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/06/c5/4b62f9eeec04601054eeeac42b258132fc1e30a7a0f35beb642b54fa89e7/inspect_swarm-0.2.1.tar.gz", hash = "sha256:7db8c93d148fc4923014339781df4f10318e1fa6f2110c814891a2cb2796c495", size = 84868, upload-time = "2026-10-28T16:21:18.873Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/be/d3ec45d198726addf4c4c8385abb03089a899b64dd74fca1ea71318f8c6a/inspect_swarm-0.4.4.tar.gz", hash = "sha256:9d31c67b49fc00d9ee8b0feb78ecd5037c57d3b21a6308dc151e7b8149d827fa", size = 201002, upload-time = "2026-12-01T20:57:38.416Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c4/96/2c92e69e7a1f8757f11a75635fec7585723423101c48e4700deeabb31372/inspect_swarm-0.2.1-py3-none-any.whl", hash = "sha256:82822278d249df49515386e1333719cd84311c07ecfed0c45696205ae2a8e01f", size = 97001, upload-time = "2026-10-28T16:21:17.641Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/08/fad7a87a991c71d030fe4d0c9c7e42b0481c71c5c460572d11ddf4ff9c9d/inspect_swarm-0.4.4-py3-none-any.whl", hash = "sha256:8149fc087b97784b27e6f72e02baefd5d3002c25a55268248a5bf962f3d3cd67", size = 224480, upload-time = "2026-12-01T20:57:36.934Z" },
 ]
 
 [[package]]

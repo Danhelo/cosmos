@@ -34,7 +34,7 @@ server = [
     "pydantic-settings>=2.3",
     "cryptography>=42",
     "python-multipart>=0.0.9",
-    "inspect-ai==0.3.286",
+    "inspect-ai>=0.3.291,<0.4",
     "mcp>=1.20,<2",
     "jsonschema>=4.20",
 ]
@@ -52,7 +52,7 @@ cosmos = "cosmos.cli:app"
 
 [dependency-groups]
 # `uv sync` installs the default groups, so development, CI and the e2e harness get the server too.
-dev = ["cosmos-evals[server]", "pytest>=8", "pytest-xdist>=3.6", "ruff>=0.5", "respx>=0.21", "inspect-swarm==0.2.1"]
+dev = ["cosmos-evals[server]", "pytest>=8", "pytest-xdist>=3.6", "ruff>=0.5", "respx>=0.21", "inspect-swarm==0.4.4"]
 
 [build-system]
 requires = ["hatchling"]

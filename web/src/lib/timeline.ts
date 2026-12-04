@@ -84,7 +84,8 @@ export function eventLabel(e: TimelineEventNode): string {
   if (e.record) return e.record.replace(/^orbit_audit_/, "").replace(/_/g, " ");
   if (e.event === "model") return `model call${e.model ? ` · ${e.model}` : ""}${e.tokens ? ` · ${e.tokens.toLocaleString()} tokens` : ""}`;
   if (e.event === "tool") return `tool call${e.function ? ` · ${e.function}` : ""}`;
-  if (e.event === "info" && e.source === "inspect_swarm" && e.summary) return `swarm · ${e.summary}`;
+  // inspect_swarm records: info events before 0.4, its own `swarm` and `communication` events since
+  if (e.source === "inspect_swarm" && e.summary) return `swarm · ${e.summary}`;
   if (e.event === "info" && (e.source || e.summary)) {
     const summary = e.summary ? ` · ${e.summary.length > 100 ? `${e.summary.slice(0, 99)}…` : e.summary}` : "";
     return `info${e.source ? ` · ${e.source}` : ""}${summary}`;
@@ -214,7 +215,7 @@ export function eventLine(e: TimelineEventNode): { text: string; code: string | 
   if (e.record) return { text: e.record.replace(/^orbit_audit_/, "").replace(/_/g, " "), code: null, extra: null };
   if (e.event === "model") return { text: "model call", code: e.model ?? null, extra: e.tokens ? `${e.tokens.toLocaleString()} tokens` : null };
   if (e.event === "tool") return { text: "tool call", code: e.function ?? null, extra: null };
-  if (e.event === "info" && e.source === "inspect_swarm" && e.summary) return { text: "swarm", code: null, extra: e.summary };
+  if (e.source === "inspect_swarm" && e.summary) return { text: "swarm", code: null, extra: e.summary };
   if (e.event === "info" && (e.source || e.summary)) {
     return { text: "info", code: e.source ?? null, extra: e.summary ? (e.summary.length > 100 ? `${e.summary.slice(0, 99)}…` : e.summary) : null };
   }

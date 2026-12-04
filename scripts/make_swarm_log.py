@@ -1,9 +1,13 @@
 """Write a real ``inspect_swarm`` log: three ``react()`` members on a scripted ``mockllm`` model.
 
-Runs in this repository's environment: ``inspect_swarm`` is in the dev group, on the pinned
-``inspect_ai`` (the weekly compat job, .github/workflows/compat.yml, runs it on the latest releases too):
+Runs in this repository's environment: ``inspect_swarm`` is in the dev group, on the locked ``inspect_ai``
+(the weekly compat job, .github/workflows/compat.yml, runs it on the latest releases too):
 
     uv run python scripts/make_swarm_log.py OUT_DIR
+
+It runs unchanged on ``inspect_swarm`` 0.2.1 to 0.4.4; the fixtures' READMEs give the scratch environments
+for the older ones (``inspect_ai`` before 0.3.291 fails to import with ``agent-client-protocol`` 1.0 or later,
+which its dependency range allows, so pin that below 1).
 
 No network and no key: the members' model is scripted. The log has two samples of the task
 ``swarm_quiz``:
