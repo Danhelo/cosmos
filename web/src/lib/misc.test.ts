@@ -2,9 +2,17 @@ import { describe, expect, it } from "vitest";
 import { formatBytes, formatMonths, plural, timeAgo, truncate } from "./format";
 import { headlineParts, highlightParts, snippet } from "./highlight";
 import { branchHref, messageHref, momentHref } from "./links";
-import { defaultBranch, defaultDiffPair, edgeLabel, layoutTree } from "./tree";
+import { defaultBranch, defaultDiffPair, edgeLabel, layoutTree, treeFitsAcross } from "./tree";
 
 describe("tree helpers", () => {
+  it("draws a tree across only where its labels stay readable, else top to bottom", () => {
+    // three branches deep (a chain of two rollbacks): across the whole main column, not beside the side panel
+    expect(treeFitsAcross(1120, 3)).toBe(true);
+    expect(treeFitsAcross(840, 3)).toBe(false);
+    expect(treeFitsAcross(840, 2)).toBe(true);
+    expect(treeFitsAcross(300, 1)).toBe(true);
+  });
+
   const branches = [
     { key: "branch-0", index: 0, parent: null, status: "rolled_back" as const },
     { key: "branch-1", index: 1, parent: "branch-0", status: "rolled_back" as const },
