@@ -402,7 +402,7 @@ async function main(argv) {
       const page = await context.newPage();
       page.on("pageerror", (err) => problems.push(`${name}: page error: ${err.message}`));
       const found = [];
-      await run(page, { name, ...options }, { base, out, ids: { project: "ma-auto-evals", study: "st4dy7ab" }, mock: true, timings: {}, problems: found });
+      await run(page, { name, ...options }, { base, out, ids: { project: "evals-lab", study: "st4dy7ab" }, mock: true, timings: {}, problems: found });
       await context.close();
       problems.push(...found);
       console.log(`palette.cjs@${name}: ${found.length ? `${found.length} problem(s)` : "ok"}`);

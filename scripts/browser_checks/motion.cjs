@@ -708,7 +708,7 @@ async function restComforts(browser, cfg, f, pages, options) {
           await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           // away within the app, then Back
           await page.evaluate(() => {
-            history.pushState(null, "", "/p/ma-auto-evals");
+            history.pushState(null, "", "/p/evals-lab");
             dispatchEvent(new PopStateEvent("popstate"));
           });
           await page.locator("main .home-runs, main h1").first().waitFor({ timeout: 15000 });

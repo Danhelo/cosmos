@@ -49,7 +49,7 @@ const CHECK_RUN = "reports check";
 // The mock's facts (web/src/mock/reports.ts, studies.ts, fixtures.ts).
 const MOCK = {
   mode: "mock",
-  project: "ma-auto-evals",
+  project: "evals-lab",
   study: "st4dy7ab",
   audit: "a7u2d1ts",
   run: "k7q2m4xa",

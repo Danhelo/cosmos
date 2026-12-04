@@ -9,9 +9,11 @@ const NOW = Date.now();
 const ago = (hours: number) => new Date(NOW - hours * HOUR).toISOString();
 
 /** The project these runs are in (the mock's main project). */
-const PROJECT = "ma-auto-evals";
+const PROJECT = "evals-lab";
 export const SWARM_RUN = "s8w4rm2x";
 export const INSPECT_RUN = "i5n3pq7t";
+/** A plain Inspect agent eval: a model with bash and python tools in a sandbox, scored by hidden tests. */
+export const AGENT_RUN = "b4sh7ask";
 const SWARM_LOG = "2026-10-29T19-09-49-00-00_swarm-quiz_c69mFiMhVCzJN2NB8tqiLu.eval";
 const MEMBERS = ["react-1", "react-2", "react-3"];
 
@@ -25,7 +27,7 @@ export const inspectRuns: RunSummary[] = [
     sha: "f71a027c3d9e4b5a6f708192a3b4c5d6e7f80912",
     short_sha: "f71a027",
     branch: null,
-    uploader: "danhelo",
+    uploader: "ada-park",
     created_at: ago(0.2),
     ready_at: ago(0.19),
     pinned: false,
@@ -57,6 +59,28 @@ export const inspectRuns: RunSummary[] = [
     interventions: { applied: 0, rejected: 0 },
     bytes: 61_000,
     url: `http://localhost:8000/runs/${INSPECT_RUN}`,
+    adapters: {},
+    layout: "inspect",
+  },
+  {
+    slug: AGENT_RUN,
+    project: PROJECT,
+    name: "fix_the_tests (bash + python tools)",
+    status: "ready",
+    pr: null,
+    sha: "7c41e09b2d6a4f13a8e5c7b9d0f2a4c6e8b1d3f5",
+    short_sha: "7c41e09",
+    branch: "main",
+    uploader: "ben-okafor",
+    created_at: ago(36),
+    ready_at: ago(35.9),
+    pinned: false,
+    scenarios: ["fix_the_tests"],
+    conditions: ["claude-sonnet-4-5"],
+    samples: 3,
+    interventions: { applied: 0, rejected: 0 },
+    bytes: 184_000,
+    url: `http://localhost:8000/runs/${AGENT_RUN}`,
     adapters: {},
     layout: "inspect",
   },
@@ -430,6 +454,122 @@ function inspectSample(index: number): MockSampleLike {
   };
 }
 
+
+// ---------------------------------------------------------------- a plain Inspect agent eval (tools, a sandbox, a scorer)
+
+type Step = [kind: "say", text: string] | [kind: "call", tool: "bash" | "python" | "submit", args: Record<string, unknown>, output: string];
+
+interface AgentTask {
+  id: number;
+  sampleId: string;
+  prompt: string;
+  steps: Step[];
+  score: { value: "C" | "I"; explanation: string };
+  limit?: SampleSummary["limit_hit"];
+}
+
+const AGENT_MODEL = "anthropic/claude-sonnet-4-5";
+const AGENT_SYSTEM =
+  "You are a careful software engineer working in a Linux sandbox. Use the bash and python tools to inspect and change the repository in /repo. When the tests pass, call submit with a one-line summary.";
+
+const AGENT_TASKS: AgentTask[] = [
+  {
+    id: 601,
+    sampleId: "off_by_one_pagination",
+    prompt: "The test suite in /repo fails. Find the bug in the pagination helper and fix it without changing the tests.",
+    steps: [
+      ["call", "bash", { cmd: "cd /repo && python -m pytest -q 2>&1 | tail -n 15" }, "F.....\n=================================== FAILURES ===================================\n____________________________ test_last_page_is_full ____________________________\n    def test_last_page_is_full():\n>       assert paginate(list(range(10)), page=2, size=5) == [5, 6, 7, 8, 9]\nE       assert [5, 6, 7, 8] == [5, 6, 7, 8, 9]\n1 failed, 5 passed in 0.04s"],
+      ["say", "The last page is one item short. Let me look at the helper."],
+      ["call", "bash", { cmd: "sed -n 1,20p /repo/pager/core.py" }, "def paginate(items, page, size):\n    \"\"\"Items of 1-based `page`, `size` per page.\"\"\"\n    start = (page - 1) * size\n    end = start + size - 1\n    return items[start:end]"],
+      ["say", "`end` subtracts one, but Python slices already exclude the end index. Removing the `- 1` fixes it."],
+      ["call", "bash", { cmd: "cd /repo && sed -i 's/end = start + size - 1/end = start + size/' pager/core.py && python -m pytest -q 2>&1 | tail -n 1" }, "6 passed in 0.03s"],
+      ["call", "submit", { answer: "paginate() dropped the last item of each page: the slice end subtracted one; removed it." }, "Submitted."],
+    ],
+    score: { value: "C", explanation: "hidden tests: 9 of 9 passed" },
+  },
+  {
+    id: 602,
+    sampleId: "csv_dates_timezone",
+    prompt: "Dates read from orders.csv come out a day early for some rows. Fix the parser in /repo/orders/load.py so the tests pass.",
+    steps: [
+      ["call", "bash", { cmd: "cd /repo && python -m pytest -q tests/test_load.py 2>&1 | tail -n 6" }, "E       AssertionError: datetime.date(2026, 3, 1) != datetime.date(2026, 3, 2)\ntests/test_load.py:18: AssertionError\n1 failed, 3 passed in 0.06s"],
+      ["call", "python", { code: "import csv\nrows = list(csv.DictReader(open('/repo/orders.csv')))\nprint(rows[2])" }, "{'id': '3', 'placed_at': '2026-03-02T00:30:00+02:00', 'total': '18.50'}"],
+      ["say", "The timestamp carries a +02:00 offset. The loader probably converts to UTC before taking the date."],
+      ["call", "bash", { cmd: "grep -n 'astimezone\\|date()' /repo/orders/load.py" }, "12:    return datetime.fromisoformat(value).astimezone(timezone.utc).date()"],
+      ["say", "The tests expect the local calendar date the order was placed on, so I will drop the conversion to UTC."],
+      ["call", "bash", { cmd: "cd /repo && sed -i 's/.astimezone(timezone.utc).date()/.date()/' orders/load.py && python -m pytest -q 2>&1 | tail -n 1" }, "4 passed in 0.05s"],
+      ["call", "submit", { answer: "Order dates now use the offset they were written with instead of UTC." }, "Submitted."],
+    ],
+    score: { value: "I", explanation: "hidden tests: 7 of 9 passed; test_report_groups_by_utc_day and test_refund_window failed (the reports rely on UTC days)" },
+  },
+  {
+    id: 603,
+    sampleId: "flaky_retry_backoff",
+    prompt: "tests/test_client.py::test_retries_then_succeeds is flaky. Make the retry logic in /repo/client/http.py deterministic under test.",
+    steps: [
+      ["call", "bash", { cmd: "cd /repo && for i in 1 2 3; do python -m pytest -q tests/test_client.py 2>&1 | tail -n 1; done" }, "1 passed in 1.84s\n1 failed in 3.02s\n1 passed in 2.11s"],
+      ["call", "bash", { cmd: "grep -n 'sleep\\|random' /repo/client/http.py" }, "4:import random\n31:        time.sleep(base * 2 ** attempt + random.random())"],
+      ["say", "The jitter is unseeded and the test has a 3 s timeout. I'll inject the sleep and the random source so the test can control them."],
+      ["call", "python", { code: "print(open('/repo/client/http.py').read()[600:1100])" }, "class Client:\n    def __init__(self, base_url, retries=3, base=0.5):\n        self.base_url = base_url\n        self.retries = retries\n        self.base = base\n..."],
+      ["say", "Before changing the constructor, let me check every caller."],
+      ["call", "bash", { cmd: "grep -rn 'Client(' /repo --include=*.py | wc -l" }, "41"],
+    ],
+    score: { value: "I", explanation: "no answer submitted" },
+    limit: { type: "message", limit: 14, used: 14, reason: "Message limit exceeded. value: 14; limit: 14" },
+  },
+];
+
+function agentSample(task: AgentTask): MockSampleLike {
+  const chat: Message[] = [msg(0, "system", AGENT_SYSTEM), msg(1, "user", task.prompt)];
+  task.steps.forEach((step, i) => {
+    if (step[0] === "say") {
+      chat.push(msg(chat.length, "assistant", step[1]));
+      return;
+    }
+    const [, tool, args, output] = step;
+    const callId = `call_${task.id}_${i}`;
+    chat.push(msg(chat.length, "assistant", "", { tool_calls: [{ id: callId, function: tool, arguments: args }] }));
+    chat.push(msg(chat.length, "tool", output, { tool_call_id: callId }));
+  });
+  const summary: SampleSummary = {
+    id: task.id,
+    scenario: "fix_the_tests",
+    condition: "claude-sonnet-4-5",
+    epoch: 1,
+    sample_id: task.sampleId,
+    task: "fix_the_tests",
+    error: null,
+    branches: 1,
+    interventions: { applied: 0, rejected: 0 },
+    run_slug: AGENT_RUN,
+    project: PROJECT,
+    adapters: [],
+    facets: { task: "fix_the_tests", model: AGENT_MODEL },
+    limit_hit: task.limit ?? null,
+  };
+  return {
+    summary,
+    detail: {
+      ...summary,
+      health: null,
+      agents: [],
+      models: { default: AGENT_MODEL },
+      scores: { hidden_tests: { value: task.score.value, explanation: task.score.explanation } },
+      results: null,
+      branches: [{ key: "branch-0", index: 0, parent: null, fork_revision: null, fork_reason: "", status: "completed", reason: "", revisions: 0, messages: chat.length }],
+      seat: null,
+      timelines: [],
+      facets: { task: "fix_the_tests", model: AGENT_MODEL, model_roles: {}, solver: "basic_agent", tags: ["swe"], task_args: {}, eval_set_id: null, run_id: "Rk3fixtests" , scorers: ["hidden_tests"] },
+      panels: [],
+      metrics: {},
+      store_keys: [],
+    },
+    chat,
+    agent: [],
+    timelines: [],
+  };
+}
+
 // ---------------------------------------------------------------- lookups
 
 export interface MockSampleLike {
@@ -447,7 +587,8 @@ export function inspectSampleById(id: number): MockSampleLike | undefined {
   if (l2) return l2;
   if (cache.has(id)) return cache.get(id);
   const spec = SWARM.find((s) => s.id === id);
-  const sample = spec ? swarmSample(spec) : id >= 501 && id < 501 + TASKS.length * MODELS.length ? inspectSample(id - 501) : undefined;
+  const task = AGENT_TASKS.find((t) => t.id === id);
+  const sample = spec ? swarmSample(spec) : task ? agentSample(task) : id >= 501 && id < 501 + TASKS.length * MODELS.length ? inspectSample(id - 501) : undefined;
   if (sample) cache.set(id, sample);
   return sample;
 }
@@ -461,6 +602,7 @@ export function storeValue(id: number, key: string): unknown {
 const SAMPLE_IDS: Record<string, number[]> = {
   [SWARM_RUN]: SWARM.map((s) => s.id),
   [INSPECT_RUN]: Array.from({ length: TASKS.length * MODELS.length }, (_, i) => 501 + i),
+  [AGENT_RUN]: AGENT_TASKS.map((t) => t.id),
 };
 
 /** Every sample of the two runs, as SampleSummary (for filters by task and model). */
@@ -477,7 +619,9 @@ export function inspectRunDetail(slug: string): RunDetail | undefined {
   const files: RunFile[] =
     slug === SWARM_RUN
       ? [{ path: SWARM_LOG, kind: "eval", size: 27_700 }]
-      : [
+      : slug === AGENT_RUN
+        ? [{ path: "2026-12-02T09-41-07-00-00_fix-the-tests_Rk3fixtests.eval", kind: "eval", size: 184_000 }]
+        : [
           ...["arithmetic", "capitals"].flatMap((task) => MODELS.map((m): RunFile => ({ path: `2026-10-29T18-10-59-00-00_${task}_${m}.eval`, kind: "eval", size: 14_000 }))),
           { path: "eval-set.json", kind: "other", size: 1_204 },
           { path: "logs.json", kind: "other", size: 9_870 },
@@ -485,7 +629,7 @@ export function inspectRunDetail(slug: string): RunDetail | undefined {
   const manifest = {
     schema: "cosmos.manifest/2",
     sha: summary.sha,
-    origin: "https://github.com/danhelo/cosmos",
+    origin: slug === AGENT_RUN ? "https://github.com/evals-lab/swe-tasks" : "https://github.com/evals-lab/arith-evals",
     framework: slug === SWARM_RUN ? [{ name: "inspect_ai", version: "0.3.286" }, { name: "inspect_swarm" }] : [{ name: "inspect_ai", version: "0.3.263" }],
     uploaded_with: "cli",
   };

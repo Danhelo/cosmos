@@ -44,12 +44,12 @@ describe("provenance", () => {
       provenance({
         schema: "cosmos.manifest/2",
         framework: [{ name: "inspect_ai", version: "0.3.263" }, { name: "inspect_swarm" }, { version: "1" }, "junk"],
-        origin: "https://github.com/danhelo/cosmos.git",
+        origin: "https://github.com/ada-park/cosmos.git",
         notes: "  first swarm run  ",
       }),
     ).toEqual([
       ["Framework", "inspect_ai 0.3.263, inspect_swarm"],
-      ["Repository", "github.com/danhelo/cosmos"],
+      ["Repository", "github.com/ada-park/cosmos"],
       ["Notes", "first swarm run"],
     ]);
     expect(provenance({ framework: [], origin: "", notes: " " })).toEqual([]);

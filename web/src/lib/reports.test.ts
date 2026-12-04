@@ -5,7 +5,7 @@ import { knownProject, noteParent, notePage, noteRunProject, noteStudyReport, re
 import { activePlace, shellScope } from "./shell";
 
 const AUDITOR: ReportAuthor = { kind: "auditor" };
-const UPLOADER: ReportAuthor = { kind: "uploader", login: "danhelo" };
+const UPLOADER: ReportAuthor = { kind: "uploader", login: "ada-park" };
 
 function facts(partial: Partial<LabelFacts> & Pick<LabelFacts, "kind">): LabelFacts {
   return { author: AUDITOR, counts: null, figure: null, veiled: false, ...partial };
@@ -54,7 +54,7 @@ describe("shelfLabel", () => {
   });
 
   it("names a page's author: an agent's display name, a person's login", () => {
-    expect(shelfLabel(facts({ kind: "page", author: { kind: "agent", handle: "vera", display_name: "Vera", owner: "danhelo" } }))).toBe("Vera · page");
+    expect(shelfLabel(facts({ kind: "page", author: { kind: "agent", handle: "vera", display_name: "Vera", owner: "ada-park" } }))).toBe("Vera · page");
     expect(shelfLabel(facts({ kind: "page", author: { kind: "user", login: "alice", avatar_url: null } }))).toBe("alice · page");
   });
 });
@@ -124,7 +124,7 @@ describe("checksLine", () => {
 
 describe("fileByline", () => {
   it("names the uploader, or the auditor for an audit run's files", () => {
-    expect(fileByline(UPLOADER)).toBe("Uploaded by danhelo");
+    expect(fileByline(UPLOADER)).toBe("Uploaded by ada-park");
     expect(fileByline(AUDITOR)).toBe("by the auditor");
   });
 });

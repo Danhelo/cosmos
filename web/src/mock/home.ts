@@ -48,7 +48,7 @@ function launch(seq: number, experiment: string, variants: [string, "launched" |
 
 const extras: MockStudy[] = [
   {
-    summary: { slug: PENDING_STUDY, project: "ma-auto-evals", name: "codename-vote-audit", created_at: ago(30), experiment_count: 1, audit: null, spent_usd: null, budget_usd: 1, claim_count: null },
+    summary: { slug: PENDING_STUDY, project: "evals-lab", name: "codename-vote-audit", created_at: ago(30), experiment_count: 1, audit: null, spent_usd: null, budget_usd: 1, claim_count: null },
     experiments: [],
     claims: [],
     ended_at: null,
@@ -155,7 +155,7 @@ function homeStudy(summary: StudySummary, since: string | null): HomeStudy {
 
 /** When the mock viewer was last in each project: ma-auto-evals an hour and a half ago, Red team a day ago, Orbit
  * dev never (Home reads "Latest"). */
-const SINCE: Record<string, string | null> = { "ma-auto-evals": ago(1.5), "red-team": ago(26), "orbit-dev": null };
+const SINCE: Record<string, string | null> = { "evals-lab": ago(1.5), "red-team": ago(26), "orbit-dev": null };
 
 /** `/home`: `runs` are the project's runs with their health, as `/api/runs` lists them. */
 export function homeOf(project: string, runs: RunSummary[], meta: ProjectHome["project"]): ProjectHome {

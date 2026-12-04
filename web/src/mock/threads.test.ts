@@ -15,7 +15,7 @@ describe("mock threads (spec 15 §4.1)", () => {
     const all = await mockRequest<ThreadPage>("GET", "/api/threads?sample=101&status=all");
     expect(all.items).toHaveLength(open.counts.open + open.counts.resolved);
     const resolved = all.items.find((t) => t.target_id === "101:branch-2:18")!;
-    expect(resolved).toMatchObject({ status: "resolved", resolved_by: { login: "wlanderson0" }, anchor: { sample: 101, branch: "branch-2", seq: 18 } });
+    expect(resolved).toMatchObject({ status: "resolved", resolved_by: { login: "ben-okafor" }, anchor: { sample: 101, branch: "branch-2", seq: 18 } });
     expect(resolved.url).toContain("panel=threads&thread=message%3A101%3Abranch-2%3A18#msg-18");
   });
 
@@ -23,7 +23,7 @@ describe("mock threads (spec 15 §4.1)", () => {
     await expect(mockRequest("GET", "/api/threads")).rejects.toMatchObject({ status: 400 });
     await expect(mockRequest("GET", "/api/threads?run=k7q2m4xa&sample=101")).rejects.toMatchObject({ status: 400 });
     await expect(mockRequest("GET", "/api/threads?run=nope")).rejects.toMatchObject({ status: 404 });
-    const project = await mockRequest<ThreadPage>("GET", "/api/threads?project=ma-auto-evals&limit=2");
+    const project = await mockRequest<ThreadPage>("GET", "/api/threads?project=evals-lab&limit=2");
     expect(project.items).toHaveLength(2);
     expect(project.total).toBeGreaterThan(2);
   });
@@ -51,7 +51,7 @@ describe("mock threads (spec 15 §4.1)", () => {
   it("resolves and reopens with marks, and a reply reopens", async () => {
     const target = { target_type: "branch", target_id: "101:branch-2" };
     const resolved = await mockRequest<ThreadState>("POST", "/api/threads/resolve", target);
-    expect(resolved).toMatchObject({ status: "resolved", resolved_by: { login: "danhelo" } });
+    expect(resolved).toMatchObject({ status: "resolved", resolved_by: { login: "ada-park" } });
     expect((await mockRequest<ThreadState>("POST", "/api/threads/resolve", target)).marks).toHaveLength(resolved.marks.length);
     const reopened = await mockRequest<ThreadState>("POST", "/api/threads/reopen", target);
     expect(reopened.marks.map((m) => m.action).slice(-2)).toEqual(["resolved", "reopened"]);
@@ -72,7 +72,7 @@ describe("mock agent turns (spec 15 §4.3)", () => {
     expect(answer.turn).toMatchObject({ reads: { samples: 1, messages: 31, runs: 1 }, input_tokens: 31_200 });
     const states = items.flatMap((c) => c.mention_states ?? []);
     expect(new Set(states.map((s) => s.status))).toEqual(new Set(["working", "answered", "failed", "stopped", "expired"]));
-    expect(states.find((s) => s.status === "stopped")).toMatchObject({ stopped_by: { login: "danhelo" }, can_stop: false, can_again: true });
+    expect(states.find((s) => s.status === "stopped")).toMatchObject({ stopped_by: { login: "ada-park" }, can_stop: false, can_again: true });
   });
 
   it("advances the working mention one step per poll and answers after six", async () => {
@@ -97,7 +97,7 @@ describe("mock agent turns (spec 15 §4.3)", () => {
   });
 
   it("stops an open mention once and asks again", async () => {
-    const asked = await mockRequest<AskConversation>("POST", "/api/asks", { project: "ma-auto-evals", agent: "vera", context_type: "project", context_id: "ma-auto-evals", context_url: "/p/ma-auto-evals", body: "What changed today?" });
+    const asked = await mockRequest<AskConversation>("POST", "/api/asks", { project: "evals-lab", agent: "vera", context_type: "project", context_id: "evals-lab", context_url: "/p/evals-lab", body: "What changed today?" });
     const id = asked.comments[0]!.mention_states![0]!.id;
     expect((await mockRequest<MentionState>("POST", `/api/mentions/${id}/stop`)).status).toBe("stopped");
     await expect(mockRequest("POST", `/api/mentions/${id}/stop`)).rejects.toMatchObject({ status: 409 });
@@ -108,38 +108,38 @@ describe("mock agent turns (spec 15 §4.3)", () => {
 
   it("adds activity to agents and the shell, and turn facts to mention rows", async () => {
     tick(true); // the pending ask-again above is delivered: @vera is at work again
-    const { items } = await mockRequest<{ items: ProjectAgent[] }>("GET", "/api/projects/ma-auto-evals/agents");
+    const { items } = await mockRequest<{ items: ProjectAgent[] }>("GET", "/api/projects/evals-lab/agents");
     expect(new Set(items.map((a) => a.activity))).toEqual(new Set(["working", "ready", "away", "needs_key", "off"]));
     expect(items.find((a) => a.handle === "triage")!.last_answer).toMatchObject({ thread: { target_type: "run" } });
     // one agent's page finds the same work as the list does (its highlight links read the origin)
     vi.stubGlobal("window", { location: { origin: "http://mock" } });
     const working = items.find((a) => a.activity === "working")!;
-    const one = await mockRequest<ProjectAgent>("GET", `/api/projects/ma-auto-evals/agents/${working.handle}`);
+    const one = await mockRequest<ProjectAgent>("GET", `/api/projects/evals-lab/agents/${working.handle}`);
     expect(one.activity).toBe("working");
     vi.unstubAllGlobals();
-    const shell = await mockRequest<ShellData>("GET", "/api/projects/ma-auto-evals/shell");
+    const shell = await mockRequest<ShellData>("GET", "/api/projects/evals-lab/shell");
     expect(shell.agents.find((a) => a.handle === "scribe")?.activity).toBe("needs_key");
-    const rows = await mockRequest<{ items: MentionRow[] }>("GET", "/api/projects/ma-auto-evals/mentions");
+    const rows = await mockRequest<{ items: MentionRow[] }>("GET", "/api/projects/evals-lab/mentions");
     expect(rows.items.some((r) => r.private)).toBe(true);
-    expect(rows.items.find((r) => r.comment.body?.includes("the PM's own"))).toMatchObject({ steps: 3, stopped_by: { login: "danhelo" } });
+    expect(rows.items.find((r) => r.comment.body?.includes("the PM's own"))).toMatchObject({ steps: 3, stopped_by: { login: "ada-park" } });
   });
 });
 
 describe("mock asks (spec 15 §4.5)", () => {
   it("lists the viewer's asks, one moved, and keeps them out of comments", async () => {
-    const { items } = await mockRequest<{ items: AskSummary[] }>("GET", "/api/asks?project=ma-auto-evals&context_type=sample&context_id=101");
+    const { items } = await mockRequest<{ items: AskSummary[] }>("GET", "/api/asks?project=evals-lab&context_type=sample&context_id=101");
     expect(items).toHaveLength(1);
     const ask = await mockRequest<AskConversation>("GET", `/api/asks/${items[0]!.id}`);
     expect(ask.comments.map((c) => c.target_type)).toEqual(["ask", "ask"]);
     expect(ask.comments[1]!.turn?.steps).toBe(3);
-    const all = await mockRequest<{ items: AskSummary[] }>("GET", "/api/asks?project=ma-auto-evals");
+    const all = await mockRequest<{ items: AskSummary[] }>("GET", "/api/asks?project=evals-lab");
     expect(all.items.some((a) => a.moved?.target_type === "sample")).toBe(true);
     await expect(mockRequest("GET", "/api/comments?target_type=ask&target_id=1")).rejects.toMatchObject({ status: 422 });
     await expect(mockRequest("GET", "/api/asks/999")).rejects.toMatchObject({ status: 404 });
   });
 
   it("refuses a study while reviewing blind, waits for the answer, moves and deletes", async () => {
-    const base = { project: "ma-auto-evals", agent: "triage", context_type: "sample", context_id: "101", context_url: "/samples/101", body: "Is the score right?" };
+    const base = { project: "evals-lab", agent: "triage", context_type: "sample", context_id: "101", context_url: "/samples/101", body: "Is the score right?" };
     resetStudyMock({ blind: true });
     await expect(mockRequest("POST", "/api/asks", { ...base, context_type: "study", context_id: "st4dy7ab", context_url: "/studies/st4dy7ab" })).rejects.toMatchObject({ status: 409 });
     resetStudyMock();
@@ -164,7 +164,7 @@ describe("mock asks (spec 15 §4.5)", () => {
 });
 
 describe("mock held asks and notifications (spec 15 §4.12)", () => {
-  const studyAsks = "/api/asks?project=ma-auto-evals&context_type=study&context_id=st4dy7ab";
+  const studyAsks = "/api/asks?project=evals-lab&context_type=study&context_id=st4dy7ab";
 
   it("shows the ask on the study by default", async () => {
     resetStudyMock();
@@ -185,7 +185,7 @@ describe("mock held asks and notifications (spec 15 §4.12)", () => {
     const mention = (await mockRequest<AskConversation>("GET", `/api/asks/${id}`)).comments[0]!.mention_states![0]!.id;
     resetStudyMock({ blind: true });
     expect((await mockRequest<{ items: AskSummary[] }>("GET", studyAsks)).items).toEqual([]);
-    expect((await mockRequest<{ items: AskSummary[] }>("GET", "/api/asks?project=ma-auto-evals")).items.some((a) => a.id === id)).toBe(false);
+    expect((await mockRequest<{ items: AskSummary[] }>("GET", "/api/asks?project=evals-lab")).items.some((a) => a.id === id)).toBe(false);
     const veiled = { status: 409, body: { detail: "shown after you see the study", reason: "veiled" } };
     await expect(mockRequest("GET", `/api/asks/${id}`)).rejects.toMatchObject(veiled);
     await expect(mockRequest("POST", `/api/asks/${id}/move`, { target_type: "study", target_id: "st4dy7ab" })).rejects.toMatchObject(veiled);
@@ -193,7 +193,7 @@ describe("mock held asks and notifications (spec 15 §4.12)", () => {
     await expect(mockRequest("GET", `/api/live/ask/${id}`)).rejects.toMatchObject({ status: 404 });
     await expect(mockRequest("GET", `/api/live/mention/${mention}`)).rejects.toMatchObject({ status: 404 });
     await expect(mockRequest("GET", `/api/mentions/${mention}/steps`)).rejects.toMatchObject({ status: 404 });
-    const rows = await mockRequest<{ items: MentionRow[] }>("GET", "/api/projects/ma-auto-evals/mentions");
+    const rows = await mockRequest<{ items: MentionRow[] }>("GET", "/api/projects/evals-lab/mentions");
     expect(rows.items.find((r) => r.id === mention)).toMatchObject({ private: true, comment: { author: null, body: null }, thread: { target_type: "ask", target_id: null, url: null } });
     // its notifications keep their title and place, not their text
     const notes = await mockRequest<{ items: AppNotification[] }>("GET", "/api/notifications?limit=50");
@@ -213,7 +213,7 @@ describe("mock held asks and notifications (spec 15 §4.12)", () => {
 
 describe("mock: deleting an agent (spec 15 §4.18)", () => {
   it("takes it out of the lists and keeps what it wrote under its name", async () => {
-    const base = "/api/projects/ma-auto-evals";
+    const base = "/api/projects/evals-lab";
     await mockRequest("POST", `${base}/agents`, { handle: "passing", runner: "bridge", display_name: "Passing" });
     const asked = await mockRequest<Comment>("POST", "/api/comments", { target_type: "run", target_id: "k7q2m4xa", body: "@passing a look?" });
     expect(asked.mention_states?.[0]).toMatchObject({ handle: "passing", status: "pending" });
@@ -240,7 +240,7 @@ describe("mock: deleting an agent (spec 15 §4.18)", () => {
 
 describe("mock live stream (spec 15 §4.7)", () => {
   it("is off, so the client polls; streams read after a cursor", async () => {
-    await expect(mockRequest("GET", "/api/live?project=ma-auto-evals")).rejects.toMatchObject({ status: 503 });
+    await expect(mockRequest("GET", "/api/live?project=evals-lab")).rejects.toMatchObject({ status: 503 });
     const thread = await mockRequest<LiveRead>("GET", "/api/live/thread/sample%3A101");
     expect(thread).toMatchObject({ stream: { kind: "thread", key: "sample:101" }, reset: false });
     await expect(mockRequest("GET", "/api/live/nope/1")).rejects.toMatchObject({ status: 404 });

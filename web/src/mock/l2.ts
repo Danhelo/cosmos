@@ -9,7 +9,7 @@ import type { CellComparison, CompareCellsBody, Factor, FactorLevel, Measure, Me
 import type { MockSampleLike } from "./inspect";
 import fixture from "../lib/fixtures/l2-results.json";
 
-const PROJECT = "ma-auto-evals";
+const PROJECT = "evals-lab";
 export const L2_RUN = "l2gr1d4m";
 const NOW = Date.now();
 const ago = (hours: number) => new Date(NOW - hours * 3600_000).toISOString();
@@ -41,7 +41,7 @@ export const l2Summary: RunSummary = {
   sha: "fbfe17bd736065544b64cd251913ed95c3642bf6",
   short_sha: "fbfe17b",
   branch: "main",
-  uploader: "danhelo",
+  uploader: "ada-park",
   created_at: ago(1.5),
   ready_at: ago(1.45),
   pinned: false,
@@ -338,7 +338,7 @@ export const l2BoardRun: RunSummary = {
   sha: "fbfe17bd736065544b64cd251913ed95c3642bf6",
   short_sha: "fbfe17b",
   branch: "main",
-  uploader: "danhelo",
+  uploader: "ada-park",
   created_at: ago(1.5),
   ready_at: ago(1.49),
   pinned: false,

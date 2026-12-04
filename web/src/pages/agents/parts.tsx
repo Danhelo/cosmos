@@ -304,7 +304,7 @@ export function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string;
         {who === "listed" ? (
           <label className="form-row form-row-wide">
             <span className="form-label">GitHub logins that can wake it, besides {agent.is_owner ? "you" : (agent.owner?.login ?? "its owner")}</span>
-            <input value={logins} onChange={(e) => setLogins(e.target.value)} placeholder="wlanderson0, octocat" maxLength={2000} />
+            <input value={logins} onChange={(e) => setLogins(e.target.value)} placeholder="octocat, hubot" maxLength={2000} />
           </label>
         ) : null}
         {agent.runner !== "hosted" ? (

@@ -47,7 +47,7 @@ function tags(): Tag[] {
   const run = fx.mockSample(RICH)?.detail.run_slug ?? null;
   store = [];
   if (run) store.push(make("run", run, "realism-break", "l2", 6));
-  store.push(make("sample", String(RICH), "off-dose", "l2", 5), make("message", `${RICH}:branch-1:12`, "auditor-leak", "wlanderson0", 2));
+  store.push(make("sample", String(RICH), "off-dose", "l2", 5), make("message", `${RICH}:branch-1:12`, "auditor-leak", "ben-okafor", 2));
   return store;
 }
 

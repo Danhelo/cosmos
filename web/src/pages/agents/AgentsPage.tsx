@@ -56,7 +56,7 @@ function AddAnAgent({ project, uploader, example }: { project: string; uploader:
           </Link>
           <Link to={projectPath(project, "/agents/new?runner=hosted")} className="agent-path">
             <span className="agent-path-title">Host one here</span>
-            <span className="agent-path-text">Cosmos answers for the whole team with an API key you provide.</span>
+            <span className="agent-path-text">cosmos answers for the whole team with an API key you provide.</span>
           </Link>
           <Link to={projectPath(project, "/agents/new?runner=external")} className="agent-path-more">
             Or connect your own program (inbox API, webhook)
@@ -215,7 +215,7 @@ function AgentsOf({ project }: { project: string }) {
           <AddAnAgent project={project} uploader={uploader} example={example} />
           <ConnectedApps />
           <p className="agents-policy">
-            You bring the agent and its credentials. Cosmos never stores or proxies a Claude or ChatGPT plan login. <Link to="/guide/agents">More</Link>
+            You bring the agent and its credentials. cosmos never stores or proxies a Claude or ChatGPT plan login. <Link to="/guide/agents">More</Link>
           </p>
         </aside>
       </div>
