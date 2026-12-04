@@ -50,6 +50,7 @@ STATIC_TITLES = {
     "/admin/server": f"Server · {ADMIN}",
     "/guide": "Getting started · Guide",
     "/guide/agents": "Connect an agent · Guide",
+    "/guide/glossary": "Glossary · Guide",
 }
 """Pages whose title names nothing stored, as the web app titles them (`useDocumentTitle` with the page's
 crumbs): the account settings (`/settings` opens Notifications) and site admin sections name their shell."""
@@ -210,6 +211,7 @@ def _tags(title: str | None, path: str, settings: Settings) -> str:
         f'<meta property="og:title" content="{html.escape(og_title)}" />',
         f'<meta property="og:site_name" content="{html.escape(settings.public_host)}" />',
         '<meta property="og:type" content="website" />',
+        f'<meta property="og:image" content="{html.escape(settings.public_url)}/og.png" />',
     ]
     return "\n    ".join(tags)
 

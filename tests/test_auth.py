@@ -482,6 +482,22 @@ def test_spa_index_has_no_inline_scripts():
     assert scripts and all("src=" in attrs and not body.strip() for attrs, body in scripts)
 
 
+def test_spa_index_describes_cosmos_to_previews_and_without_javascript():
+    """A pasted link and a home screen show what cosmos is (the brand card and icon are in web/public, and
+    the server adds og:image), and a browser without JavaScript says it needs it."""
+    web = Path(__file__).resolve().parents[1] / "web"
+    index = (web / "index.html").read_text()
+    assert '<meta name="description" content="cosmos is a place to share and read Inspect eval logs' in index
+    assert '<meta property="og:description"' in index
+    assert '<meta name="twitter:card" content="summary_large_image" />' in index
+    assert '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />' in index
+    assert "<noscript>cosmos is a web app and needs JavaScript." in index
+    for name, size in (("og.png", (1200, 630)), ("apple-touch-icon.png", (180, 180))):
+        png = (web / "public" / name).read_bytes()
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        assert (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")) == size, name
+
+
 def test_api_schema_needs_login_and_has_no_cdn_doc_pages(client: TestClient, viewer_client: TestClient):
     assert client.get("/api/docs").status_code == 404
     assert client.get("/api/openapi.json").status_code == 401

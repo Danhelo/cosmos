@@ -2841,7 +2841,8 @@ share link (spec 09): a shared page shows no "Compare with…", no "Two samples 
 ### Link previews
 
 Every page the server's SPA fallback serves gets its `<title>` and Open Graph tags (`og:title`,
-`og:site_name` = the server's host, `og:type` = `website`) from the route, with `Cache-Control: private,
+`og:site_name` = the server's host, `og:type` = `website`, `og:image` = `PUBLIC_URL/og.png`, the brand card
+in `web/public` that `scripts/make_brand_images.cjs` draws, the same for every page) from the route, with `Cache-Control: private,
 no-cache` and `Vary: Cookie, Authorization`. A request without a session (Slack's unfurler, for example), or
 for a page the caller cannot open, learns nothing: run, sample and compare pages are "cosmos run", every
 other page "cosmos". A logged-in browser gets the page's own document title (`api/previews.py`; the format
@@ -2855,7 +2856,7 @@ a runs filter in the query, such as `?pr=`, `Runs · <project>`), its pages `Run
 `<section> · Settings` (`Notifications` for `/settings`; `Connect an app · Connected apps · Settings`), site
 admin `<section> · Site admin` (`Overview`, `Users`, `Projects & requests`, `Feedback`, `Feedback #<id>`,
 `Server`), `GitHub App · Site admin` for a site admin (`GitHub App` for others), `Allow an app`
-(`/oauth/consent`), `Set up cosmos` (`/setup`), `Getting started · Guide` and `Connect an agent · Guide` (the
+(`/oauth/consent`), `Set up cosmos` (`/setup`), `Getting started · Guide`, `Connect an agent · Guide` and `Glossary · Guide` (the
 guide), and on `/projects/new` `New project` for a site admin, else
 `Create a project` when `COSMOS_PROJECT_CREATION=open`, else `Request a project`. A share link's pages
 (`/s/<token>/...`) are "cosmos run" for everyone, signed in or not. The web app sets the same titles once it
