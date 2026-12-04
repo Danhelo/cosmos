@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import os
@@ -69,6 +70,7 @@ SERVER_MODULES = (
 """What the server commands import; the `server` extra installs them."""
 SERVER_PANEL = "Server commands (need the server extra)"
 UPGRADE_HINT = "uv tool upgrade cosmos-evals, or pip install -U cosmos-evals"
+"""How to upgrade a CLI installed from PyPI; `upgrade_hint` says it for the other kinds of install."""
 
 
 class CliError(Exception):
@@ -102,13 +104,34 @@ def older_than(version: str, minimum: str) -> bool:
     return mine + (0,) * (width - len(mine)) < oldest + (0,) * (width - len(oldest))
 
 
+def upgrade_hint() -> str:
+    """How to upgrade this CLI. One installed from git is reinstalled from that repository (its default branch:
+    a pinned ref would give the same version again), and one installed from a checkout is updated there;
+    anything else, or an install whose record cannot be read, gets UPGRADE_HINT."""
+    try:
+        record = importlib.metadata.distribution("cosmos-evals").read_text("direct_url.json")
+        direct = json.loads(record) if record else {}
+    except (importlib.metadata.PackageNotFoundError, ValueError):
+        return UPGRADE_HINT
+    if not isinstance(direct, dict) or not isinstance(url := direct.get("url"), str):
+        return UPGRADE_HINT
+    vcs = direct.get("vcs_info")
+    if isinstance(vcs, dict) and isinstance(kind := vcs.get("vcs"), str):
+        source = f"cosmos-evals @ {kind}+{url}"
+        return f'uv tool install --force "{source}", or pip install -U "{source}"'
+    dir_info = direct.get("dir_info")
+    if isinstance(dir_info, dict) and dir_info.get("editable"):
+        return f"update the checkout it runs from ({url})"
+    return UPGRADE_HINT
+
+
 @functools.cache
 def _warn_outdated(minimum: str) -> None:
     """Once per process: this CLI is older than the server supports."""
     if older_than(__version__, minimum):
         _echo_err(
             f"warning: this cosmos CLI ({__version__}) is older than the server supports ({minimum} or "
-            f"newer); upgrade it: {UPGRADE_HINT}"
+            f"newer); upgrade it: {upgrade_hint()}"
         )
 
 
@@ -982,7 +1005,7 @@ def do_doctor(url: str | None, token: str | None, project: str | None) -> None:
         report.line(
             "warn",
             "server",
-            f"{url} runs cosmos {version}, which wants CLI {minimum} or newer: {UPGRADE_HINT}",
+            f"{url} runs cosmos {version}, which wants CLI {minimum} or newer: {upgrade_hint()}",
         )
     else:
         report.line("ok", "server", f"{url} (from {url_from}) runs cosmos {version}")

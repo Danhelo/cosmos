@@ -436,7 +436,7 @@ def test_doctor_old_cli_and_old_server(runner: CliRunner, monkeypatch: pytest.Mo
     result, _ = _doctor(runner, "--url", SERVER, "--token", TOKEN, health=_health("2.3.0", "2.1.0"))
     assert result.exit_code == 0, result.output
     assert _lines(result)["server"] == (
-        f"warn {SERVER} runs cosmos 2.3.0, which wants CLI 2.1.0 or newer: {cli.UPGRADE_HINT}"
+        f"warn {SERVER} runs cosmos 2.3.0, which wants CLI 2.1.0 or newer: {cli.upgrade_hint()}"
     )
 
     monkeypatch.setattr(cli, "__version__", __version__)
@@ -448,6 +448,59 @@ def test_doctor_old_cli_and_old_server(runner: CliRunner, monkeypatch: pytest.Mo
     lines = _lines(result)
     assert lines["server"].startswith("warn") and "too old to tell its version" in lines["server"]
     assert lines["token"] == "warn the server is too old to say whose token this is"
+
+
+class _Installed:
+    """A stand-in for the cosmos-evals distribution, with the direct_url.json an installer wrote (or none)."""
+
+    def __init__(self, direct_url: str | None) -> None:
+        self.direct_url = direct_url
+
+    def read_text(self, name: str) -> str | None:
+        return self.direct_url if name == "direct_url.json" else None
+
+
+@pytest.mark.parametrize(
+    ("direct_url", "hint"),
+    [
+        (None, cli.UPGRADE_HINT),
+        ("not json", cli.UPGRADE_HINT),
+        (
+            json.dumps(
+                {"url": "https://files.example/cosmos_evals-2.0.0-py3-none-any.whl", "archive_info": {}}
+            ),
+            cli.UPGRADE_HINT,
+        ),
+        (
+            json.dumps(
+                {
+                    "url": "https://github.com/Danhelo/cosmos",
+                    "vcs_info": {"vcs": "git", "requested_revision": "v2.0.0", "commit_id": "0" * 40},
+                }
+            ),
+            'uv tool install --force "cosmos-evals @ git+https://github.com/Danhelo/cosmos", '
+            'or pip install -U "cosmos-evals @ git+https://github.com/Danhelo/cosmos"',
+        ),
+        (
+            json.dumps({"url": "file:///home/me/cosmos", "dir_info": {"editable": True}}),
+            "update the checkout it runs from (file:///home/me/cosmos)",
+        ),
+    ],
+    ids=["pypi-no-record", "unreadable", "wheel-url", "git", "checkout"],
+)
+def test_upgrade_hint_fits_how_the_cli_was_installed(
+    monkeypatch: pytest.MonkeyPatch, direct_url: str | None, hint: str
+) -> None:
+    monkeypatch.setattr(cli.importlib.metadata, "distribution", lambda name: _Installed(direct_url))
+    assert cli.upgrade_hint() == hint
+
+
+def test_upgrade_hint_without_the_distribution(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(name: str) -> None:
+        raise cli.importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(cli.importlib.metadata, "distribution", missing)
+    assert cli.upgrade_hint() == cli.UPGRADE_HINT
 
 
 def test_doctor_without_url_or_token(runner: CliRunner) -> None:
@@ -566,7 +619,9 @@ def test_ci_runs_once_per_commit_and_tests_every_python() -> None:
     lint = _runs(jobs["lint"])
     assert "ruff check src tests scripts" in lint and "ruff format --check ." in lint
     python = jobs["python"]
-    supported = [c.rsplit(" :: ", 1)[1] for c in _pyproject()["project"]["classifiers"] if "Python :: 3." in c]
+    supported = [
+        c.rsplit(" :: ", 1)[1] for c in _pyproject()["project"]["classifiers"] if "Python :: 3." in c
+    ]
     assert python["strategy"]["matrix"]["python"] == supported == ["3.11", "3.12", "3.13"]
     assert python["timeout-minutes"] >= 25
     assert "pytest -q --tb=short --durations=10 -n auto" in _runs(python)
