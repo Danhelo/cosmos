@@ -354,7 +354,9 @@ export function ThreadView({ target, onBack, readOnly = false, summary, scope, t
             Try again
           </Button>
         </Callout>
-      ) : loaded.data === undefined ? (
+      ) : loaded.data === undefined || (!readOnly && !share && !me) ? (
+        // and until the app knows who is reading: a turn says "on your machine" to its agent's owner, and the
+        // longer "on ada-park's machine" drawn first would rewrap the turn's head when it changes
         <Skeleton rows={3} label="Loading the thread" />
       ) : (
         <>

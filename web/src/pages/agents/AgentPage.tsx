@@ -2,7 +2,7 @@
 // highlights; in the aside how to run it and, for those who may, its key, settings, tokens, switch and Delete.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ApiError, api, type MentionRow, type ProjectAgent } from "../../api";
+import { ApiError, api, type MentionRow, type Page, type ProjectAgent } from "../../api";
 import { Feedback, useAction } from "../../components/Forms";
 import { PanelToggle } from "../../components/SidePanel";
 import { Avatar, Button, Callout, DisclosureIcon, PageHeader, Panel, Satellite, Skeleton, useArrival, useConfirm, useToast } from "../../components/ui";
@@ -92,9 +92,19 @@ function Now({ agent, onChanged }: { agent: ProjectAgent; onChanged: () => void 
   );
 }
 
-function RecentWork({ project, handle, version, answered }: { project: string; handle: string; version: number; /** It has answered before, so its first page has rows. */ answered: boolean }) {
-  const [rows, setRows] = useState<MentionRow[]>();
-  const [total, setTotal] = useState(0);
+function RecentWork({ project, handle, version, answered, first }: {
+  project: string;
+  handle: string;
+  version: number;
+  /** It has answered before, so its first page has rows. */
+  answered: boolean;
+  /** The first page, loaded with the agent so the page draws once (when it could not be, the section loads it). */
+  first?: Page<MentionRow>;
+}) {
+  const [rows, setRows] = useState<MentionRow[] | undefined>(first?.items);
+  const [total, setTotal] = useState(first?.total ?? 0);
+  // the first page came with the agent: the first load is not needed
+  const given = useRef(first !== undefined);
   const [error, setError] = useState<Error>();
   const [busy, setBusy] = useState(false);
   // how many rows are shown, so a reload keeps the pages already opened
@@ -121,6 +131,10 @@ function RecentWork({ project, handle, version, answered }: { project: string; h
     [project, handle],
   );
   useEffect(() => {
+    if (given.current) {
+      given.current = false;
+      return;
+    }
     void load(0);
   }, [load, version]);
   let body;
@@ -214,7 +228,14 @@ function DeleteSection({ project, agent }: { project: string; agent: ProjectAgen
 
 function AgentOf({ project, handle }: { project: string; handle: string }) {
   const me = useMe();
-  const state = useAsync(() => api.agent(project, handle), [project, handle]);
+  // the agent and its first page of mentions together, so the page draws once with both: drawn apart, the
+  // mentions' placeholder took a guess at their height and the panels under it moved when they landed
+  const [first, setFirst] = useState<Page<MentionRow>>();
+  const state = useAsync(async () => {
+    const [found, mentions] = await Promise.all([api.agent(project, handle), api.mentions(project, { agent: handle, limit: PAGE }).catch(() => undefined)]);
+    setFirst(mentions);
+    return found;
+  }, [project, handle]);
   const [secret, setSecret] = useState<Secret>();
   const [version, setVersion] = useState(0);
   const agent = state.data;
@@ -294,7 +315,7 @@ function AgentOf({ project, handle }: { project: string; handle: string }) {
       <div className="agents-layout">
         <div className="agents-main">
           {agent.now ? <Now agent={agent} onChanged={changed} /> : null}
-          <RecentWork project={project} handle={agent.handle} version={version} answered={Boolean(agent.last_answer)} />
+          <RecentWork key={`${project}/${agent.handle}`} project={project} handle={agent.handle} version={version} answered={Boolean(agent.last_answer)} first={first} />
           <Section title="Use">
             <Usage agent={agent} />
           </Section>

@@ -6,7 +6,7 @@ import { Layout } from "./components/Layout";
 import { AccountShell, AdminSectionOrPage, AdminShell, GuideShell } from "./components/Shells";
 import { Loading } from "./components/States";
 import { ButtonLink, EmptyState } from "./components/ui";
-import { MeContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject, useDocumentTitle, useEnterProject, useMe } from "./hooks";
+import { MeContext, MeKnownContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject, useDocumentTitle, useEnterProject, useMe } from "./hooks";
 import {
   AddAgentPage, AdminFeedbackPage, AdminPage, AdminProjectsPage, AdminServerPage, AdminUsersPage, AgentPage, AgentsPage, ConnectAgentPage,
   ConnectedAppsPage, ConsentPage, GitHubSetupPage, GuideAgentsPage, GuideGlossaryPage, GuidePage, HighlightsPage, HomePage, InboxPage, InterventionsPage,
@@ -111,90 +111,93 @@ function SignedInApp() {
   const project = useMemo(() => ({ slug, enter }), [slug, enter]);
   return (
     <MeContext.Provider value={me}>
-      <ReloadMeContext.Provider value={reloadMe}>
-        <ProjectContext.Provider value={project}>
-          <Routes>
-            <Route element={<Layout />}>
-              <Route index element={<ProjectsPage />} />
-              <Route path="p/:project" element={<ProjectGate />}>
-                <Route index element={<ProjectHome />} />
-                <Route path="runs" element={<RunsPage />} />
-                <Route path="studies" element={<StudiesPage />} />
-                <Route path="agents" element={<AgentsPage />} />
-                <Route path="agents/new" element={<AddAgentPage />} />
-                <Route path="agents/:handle" element={<AgentPage />} />
-                <Route path="settings/agents" element={<ToAgents />} />
-                <Route path="interventions" element={<InterventionsPage />} />
-                <Route path="search" element={<SearchPage />} />
-                <Route path="highlights" element={<HighlightsPage />} />
-                <Route path="review/:audit" element={<JudgeAuditPage />} />
-                <Route path="review/:audit/:item" element={<JudgeAuditItemPage />} />
-                <Route path="settings" element={<ProjectSettingsPage />} />
-                <Route path="settings/:tab" element={<ProjectSettingsPage />} />
-              </Route>
-              <Route path="projects/new" element={<RequestProjectPage />} />
-              <Route
-                path="github/setup"
-                element={
-                  <AdminSectionOrPage>
-                    <GitHubSetupPage />
-                  </AdminSectionOrPage>
-                }
-              />
-              <Route path="runs/:slug" element={<RunPage />} />
-              <Route path="studies/:slug" element={<StudyPage />} />
-              <Route path="studies/:slug/review" element={<StudyReviewPage />} />
-              <Route path="studies/:slug/review/samples/:id" element={<StudyReviewFramePage />} />
-              <Route path="runs/:slug/compare" element={<RunComparePage />} />
-              <Route path="runs/:slug/reports/*" element={<ReportPage />} />
-              <Route path="pages/:id" element={<ReportPage mode="page" />} />
-              <Route path="pages/new" element={<PageEditor />} />
-              <Route path="pages/:id/edit" element={<PageEditor />} />
-              <Route path="samples/:id" element={<SamplePage />} />
-              <Route path="compare" element={<TranscriptComparePage />} />
-              <Route path="interventions" element={<ToCurrentProject page="interventions" />} />
-              <Route path="search" element={<ToCurrentProject page="search" />} />
-              <Route path="highlights" element={<ToCurrentProject page="highlights" />} />
-              <Route path="runs" element={<ToCurrentProject page="runs" />} />
-              <Route path="studies" element={<ToCurrentProject page="studies" />} />
-              <Route path="agents" element={<ToCurrentProject page="agents" />} />
-              <Route path="inbox" element={<InboxPage />} />
-              <Route path="settings" element={<AccountShell />}>
-                <Route index element={<Navigate to="/settings/notifications" replace />} />
-                <Route path="notifications" element={<NotificationSettingsPage />} />
-                <Route path="connected-apps" element={<ConnectedAppsPage />} />
-                <Route path="agents/connect" element={<ConnectAgentPage />} />
-                <Route path="tokens" element={<TokensPage />} />
-                <Route path="feedback" element={<MyFeedbackPage />} />
-                <Route path="*" element={<NotFound inShell />} />
-              </Route>
-              <Route path="guide" element={<GuideShell />}>
-                <Route index element={<GuidePage />} />
-                <Route path="agents" element={<GuideAgentsPage />} />
-                <Route path="glossary" element={<GuideGlossaryPage />} />
-                <Route path="*" element={<NotFound inShell />} />
-              </Route>
-              <Route path="oauth/consent" element={<ConsentPage />} />
-              <Route path="admin" element={<AdminShell />}>
-                <Route index element={<AdminPage />} />
-                <Route path="users" element={<AdminUsersPage />} />
-                <Route path="projects" element={<AdminProjectsPage />} />
-                <Route path="feedback" element={<AdminFeedbackPage />} />
-                <Route path="feedback/:id" element={<AdminFeedbackPage />} />
-                <Route path="server" element={<AdminServerPage />} />
-                <Route path="*" element={<NotFound inShell />} />
-              </Route>
-              {DevKitPage ? (
+      {/* pages wait for who is signed in (PageOutlet), so nothing that depends on it is drawn as a guess */}
+      <MeKnownContext.Provider value={me !== undefined || initial.error !== undefined}>
+        <ReloadMeContext.Provider value={reloadMe}>
+          <ProjectContext.Provider value={project}>
+            <Routes>
+              <Route element={<Layout />}>
+                <Route index element={<ProjectsPage />} />
+                <Route path="p/:project" element={<ProjectGate />}>
+                  <Route index element={<ProjectHome />} />
+                  <Route path="runs" element={<RunsPage />} />
+                  <Route path="studies" element={<StudiesPage />} />
+                  <Route path="agents" element={<AgentsPage />} />
+                  <Route path="agents/new" element={<AddAgentPage />} />
+                  <Route path="agents/:handle" element={<AgentPage />} />
+                  <Route path="settings/agents" element={<ToAgents />} />
+                  <Route path="interventions" element={<InterventionsPage />} />
+                  <Route path="search" element={<SearchPage />} />
+                  <Route path="highlights" element={<HighlightsPage />} />
+                  <Route path="review/:audit" element={<JudgeAuditPage />} />
+                  <Route path="review/:audit/:item" element={<JudgeAuditItemPage />} />
+                  <Route path="settings" element={<ProjectSettingsPage />} />
+                  <Route path="settings/:tab" element={<ProjectSettingsPage />} />
+                </Route>
+                <Route path="projects/new" element={<RequestProjectPage />} />
                 <Route
-                  path="dev/kit"
-                  element={<DevKitPage />}
+                  path="github/setup"
+                  element={
+                    <AdminSectionOrPage>
+                      <GitHubSetupPage />
+                    </AdminSectionOrPage>
+                  }
                 />
-              ) : null}
-              <Route path="*" element={<NotFound />} />
-            </Route>
-          </Routes>
-        </ProjectContext.Provider>
-      </ReloadMeContext.Provider>
+                <Route path="runs/:slug" element={<RunPage />} />
+                <Route path="studies/:slug" element={<StudyPage />} />
+                <Route path="studies/:slug/review" element={<StudyReviewPage />} />
+                <Route path="studies/:slug/review/samples/:id" element={<StudyReviewFramePage />} />
+                <Route path="runs/:slug/compare" element={<RunComparePage />} />
+                <Route path="runs/:slug/reports/*" element={<ReportPage />} />
+                <Route path="pages/:id" element={<ReportPage mode="page" />} />
+                <Route path="pages/new" element={<PageEditor />} />
+                <Route path="pages/:id/edit" element={<PageEditor />} />
+                <Route path="samples/:id" element={<SamplePage />} />
+                <Route path="compare" element={<TranscriptComparePage />} />
+                <Route path="interventions" element={<ToCurrentProject page="interventions" />} />
+                <Route path="search" element={<ToCurrentProject page="search" />} />
+                <Route path="highlights" element={<ToCurrentProject page="highlights" />} />
+                <Route path="runs" element={<ToCurrentProject page="runs" />} />
+                <Route path="studies" element={<ToCurrentProject page="studies" />} />
+                <Route path="agents" element={<ToCurrentProject page="agents" />} />
+                <Route path="inbox" element={<InboxPage />} />
+                <Route path="settings" element={<AccountShell />}>
+                  <Route index element={<Navigate to="/settings/notifications" replace />} />
+                  <Route path="notifications" element={<NotificationSettingsPage />} />
+                  <Route path="connected-apps" element={<ConnectedAppsPage />} />
+                  <Route path="agents/connect" element={<ConnectAgentPage />} />
+                  <Route path="tokens" element={<TokensPage />} />
+                  <Route path="feedback" element={<MyFeedbackPage />} />
+                  <Route path="*" element={<NotFound inShell />} />
+                </Route>
+                <Route path="guide" element={<GuideShell />}>
+                  <Route index element={<GuidePage />} />
+                  <Route path="agents" element={<GuideAgentsPage />} />
+                  <Route path="glossary" element={<GuideGlossaryPage />} />
+                  <Route path="*" element={<NotFound inShell />} />
+                </Route>
+                <Route path="oauth/consent" element={<ConsentPage />} />
+                <Route path="admin" element={<AdminShell />}>
+                  <Route index element={<AdminPage />} />
+                  <Route path="users" element={<AdminUsersPage />} />
+                  <Route path="projects" element={<AdminProjectsPage />} />
+                  <Route path="feedback" element={<AdminFeedbackPage />} />
+                  <Route path="feedback/:id" element={<AdminFeedbackPage />} />
+                  <Route path="server" element={<AdminServerPage />} />
+                  <Route path="*" element={<NotFound inShell />} />
+                </Route>
+                {DevKitPage ? (
+                  <Route
+                    path="dev/kit"
+                    element={<DevKitPage />}
+                  />
+                ) : null}
+                <Route path="*" element={<NotFound />} />
+              </Route>
+            </Routes>
+          </ProjectContext.Provider>
+        </ReloadMeContext.Provider>
+      </MeKnownContext.Provider>
     </MeContext.Provider>
   );
 }
