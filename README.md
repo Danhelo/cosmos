@@ -165,7 +165,7 @@ projects and access, configuration, backups, upgrades and troubleshooting.
 ## Status and roadmap
 
 2.0.0 is the first public release. It has been used by one research team since October 2026, on runs
-from ma-auto-evals and plain Inspect evals. Releases use semantic versioning from 2.0.0. The L2 study views
+from Rover (then called ma-auto-evals) and plain Inspect evals. Releases use semantic versioning from 2.0.0. The L2 study views
 follow L2's export format, which is still changing.
 
 In progress: live runs (watching an audit while it runs) and steering an audit from cosmos. What does not work
@@ -193,7 +193,7 @@ those agents follow, and it works as a guide for human contributors too.
 
 The server is Python (FastAPI, SQLAlchemy, Postgres, with Inspect's own log reader), the web app React and
 TypeScript, and the job queue is Postgres itself. cosmos began as the place to share
-[ma-auto-evals](https://github.com/wlanderson0/ma-auto-evals) multi-agent audits and grew into a server for any
+[Rover](https://github.com/wlanderson0/ma-auto-evals) (then called ma-auto-evals) multi-agent audits and grew into a server for any
 Inspect logs.
 
 ## License

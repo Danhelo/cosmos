@@ -70,4 +70,4 @@ reasons) is under "Known gaps" in [verification.md](verification.md#known-gaps).
   ([steering-keys.md](steering-keys.md)); nothing checks those signatures yet.
 - Steering an audit from cosmos, launching runs on a researcher's machine, hypotheses and watches are designed
   ([specs 22 to 24](specs/README.md)) and are not built.
-- Exporting people's labels and review answers back to ma-auto-evals.
+- Exporting people's labels and review answers back to Rover.

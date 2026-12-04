@@ -40,7 +40,7 @@ export function uploadCommands(origin: string, project: string | undefined | nul
     inspectRun: "inspect eval TASK.py --model PROVIDER/MODEL",
     dryRun: "cosmos upload ./logs --dry-run",
     upload: "cosmos upload ./logs",
-    /** One framework's runner, as an example: ma-auto-evals' offline audit (no model key, no cost). */
+    /** One framework's runner, as an example: Rover's offline audit (no model key, no cost). */
     frameworkRun: "uv run python -m orbit_audit.l1.run --mock --pr PR",
     frameworkUpload: "cosmos upload logs/live/RUN",
   };

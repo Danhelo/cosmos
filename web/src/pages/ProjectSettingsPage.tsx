@@ -140,7 +140,7 @@ function GeneralTab({ project, admin, onSaved, onDiscard }: { project: ProjectDe
         </fieldset>
         <h2 className="form-section-title">Run grid</h2>
         <p className="muted small form-intro">
-          How a run page groups its samples. By default multi-agent audits (ma-auto-evals runs) show Scenario × Condition and other Inspect runs Task × Model; choose both axes to use one grid for every
+          How a run page groups its samples. By default multi-agent audits (Rover runs) show Scenario × Condition and other Inspect runs Task × Model; choose both axes to use one grid for every
           run of the project.
         </p>
         <fieldset disabled={!admin || save.busy} className="form-grid">

@@ -33,7 +33,7 @@ class SampleFacts:
     warnings: int = 0
     """Parse warnings attributed to the sample."""
     results_missing: bool = False
-    """An ma-auto-evals sample without its results row."""
+    """A Rover sample without its results row."""
     rejected_ops: int = 0
     off_seat: int = 0
     """Applied ops that reached another agent than the auditor's seat."""

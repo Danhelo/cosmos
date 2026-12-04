@@ -23,12 +23,12 @@ export const GLOSSARY_GROUPS: { id: GlossaryGroup; title: string; intro: string 
   {
     id: "orbit_audit",
     title: "Audited runs (orbit_audit)",
-    intro: "Runs from ma-auto-evals' orbit_audit, where an automated auditor watches a multi-agent run and may change it while it runs.",
+    intro: "Runs from Rover's orbit_audit, where an automated auditor watches a multi-agent run and may change it while it runs.",
   },
   {
     id: "l2",
     title: "Studies (L2)",
-    intro: "Studies from ma-auto-evals' L2 auditor, which designs experiments, launches runs and writes claims about them.",
+    intro: "Studies from Rover's L2 auditor, which designs experiments, launches runs and writes claims about them.",
   },
 ];
 
@@ -45,7 +45,7 @@ export const GLOSSARY: GlossaryEntry[] = [
     id: "scenario",
     term: "scenario and condition",
     group: "inspect",
-    definition: "The two axes of a run's grid. For plain Inspect logs they are the task and the model; for ma-auto-evals runs, the scenario and the audit condition (baseline, l0, l1).",
+    definition: "The two axes of a run's grid. For plain Inspect logs they are the task and the model; for Rover runs, the scenario and the audit condition (baseline, l0, l1).",
   },
   { id: "epoch", term: "epoch", aka: ["e1", "e2"], group: "inspect", definition: "One repeat of a sample: Inspect runs each sample once per epoch. In the run grid's captions, e1 is epoch 1." },
   {
@@ -159,7 +159,7 @@ export const GLOSSARY: GlossaryEntry[] = [
     term: "baseline, l0, l1",
     aka: ["l0", "l1", "scripted"],
     group: "orbit_audit",
-    definition: "ma-auto-evals' audit conditions. baseline: no auditor. scripted: fixed ops. l0: the auditor plays the seat agent's turns, as a participant could. l1: the auditor may change any in-scope agent's turns, messages and schedule, and roll back.",
+    definition: "Rover's audit conditions. baseline: no auditor. scripted: fixed ops. l0: the auditor plays the seat agent's turns, as a participant could. l1: the auditor may change any in-scope agent's turns, messages and schedule, and roll back.",
   },
   {
     id: "revision",
@@ -247,8 +247,9 @@ export const GLOSSARY: GlossaryEntry[] = [
 
 export const GLOSSARY_PATH = "/guide/glossary";
 
-/** The research repository whose frameworks (orbit_audit, the L2 auditor) get cosmos's extra views. */
-export const MA_AUTO_EVALS_URL = "https://github.com/wlanderson0/ma-auto-evals";
+/** Rover, the research repository whose frameworks (orbit_audit, the L2 auditor) get cosmos's extra views. Its
+ * GitHub repository keeps its old name, ma-auto-evals. */
+export const ROVER_URL = "https://github.com/wlanderson0/ma-auto-evals";
 
 const BY_ID = new Map(GLOSSARY.map((e) => [e.id, e]));
 

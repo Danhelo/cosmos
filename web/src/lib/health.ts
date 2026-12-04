@@ -68,7 +68,7 @@ const FLAGS: Record<string, FlagInfo> = {
   limit: { label: "limit hit", hint: "An Inspect limit (tokens, time, messages, cost) stopped the sample." },
   incomplete_score: { label: "incomplete score", hint: "A score is “incomplete”, or a scorer the task declares left no score." },
   parse_warning: { label: "parse warnings", hint: "The parser skipped or could not attribute some of the sample's events." },
-  results_missing: { label: "no results row", hint: "An ma-auto-evals sample without its row in the results JSON." },
+  results_missing: { label: "no results row", hint: "A Rover sample without its row in the results JSON." },
   rejected_ops: { label: "rejected ops", hint: "Interventions the controller rejected." },
   off_seat: { label: "off-seat ops", hint: "Applied interventions on an agent other than the auditor's seat." },
   auditor_refused: { label: "auditor refused", hint: "Auditor turns where the auditor refused to queue an op." },

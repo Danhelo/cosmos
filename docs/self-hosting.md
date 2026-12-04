@@ -1,7 +1,7 @@
 # Self-hosting cosmos
 
 cosmos is a self-hosted server where a team uploads, reads and discusses [Inspect](https://inspect.aisi.org.uk/)
-eval logs (with extra views for the `orbit_audit` branches, rollbacks and interventions that ma-auto-evals
+eval logs (with extra views for the `orbit_audit` branches, rollbacks and interventions that Rover
 adds). Each release is published as one Docker image for `linux/amd64` and `linux/arm64`,
 `ghcr.io/danhelo/cosmos`, that runs as two processes:
 

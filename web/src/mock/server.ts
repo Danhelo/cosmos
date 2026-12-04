@@ -328,7 +328,7 @@ function reproduce(slug: string, sampleId?: number): Reproduce {
   return {
     lines: [...checkout, ...cells.map(([scenario, conditions, epochs]) => `uv run python -m experiments.run --scenario ${scenario} --conditions ${conditions} --epochs ${epochs}`)],
     notes: [
-      "The run was uploaded without the manifest experiments.run writes, so its exact command line is unknown: this is the ma-auto-evals runner for the run's scenarios and conditions.",
+      "The run was uploaded without the manifest experiments.run writes, so its exact command line is unknown: this is the Rover runner for the run's scenarios and conditions.",
       ...(sample ? ["Runs one epoch of this cell; models sample anew, so the transcript can differ."] : []),
       "This is a live run: it calls real models and costs money.",
       KEY_NOTE,

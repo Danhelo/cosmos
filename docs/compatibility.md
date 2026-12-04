@@ -38,7 +38,7 @@ library, and works whatever Inspect wrote the log.
 |---|---|---|
 | Plain Inspect (any solver, `react()` agents and handoffs) | every log `inspect_ai` reads | fixtures from 0.3.263 and 0.3.286 |
 | [inspect_swarm](https://pypi.org/project/inspect-swarm/) | format version 1 as written by 0.2, 0.3 and 0.4 | real logs from 0.2.1, 0.3.0 and 0.4.4; the latest weekly |
-| Orbit and orbit_audit (ma-auto-evals) | the run folders and records ma-auto-evals writes | its mock runs (`tests/fixtures/mockrun`, `rollback`, `schedule`) |
+| Orbit and orbit_audit (Rover) | the run folders and records Rover writes | its mock runs (`tests/fixtures/mockrun`, `rollback`, `schedule`) |
 
 A record an adapter does not know (a new event kind, a store key, a format version other than the one it
 reads) becomes a warning on the run page; the rest of the run still parses.

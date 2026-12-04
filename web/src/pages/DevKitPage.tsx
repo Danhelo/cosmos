@@ -307,7 +307,7 @@ function Kit() {
           <MetaBadge kind="adapter" value="inspect_swarm">
             inspect_swarm
           </MetaBadge>
-          <MetaBadge kind="framework">ma-auto-evals run</MetaBadge>
+          <MetaBadge kind="framework">Rover run</MetaBadge>
           <MetaBadge kind="layout">multi-agent</MetaBadge>
           <MetaBadge kind="model">openai/gpt-4.1-nano</MetaBadge>
           <span className="badge mock-badge">mock</span>
