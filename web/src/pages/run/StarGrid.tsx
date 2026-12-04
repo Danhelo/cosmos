@@ -331,9 +331,35 @@ function StarCaption({ s, names, generic, epochs, value, tag }: { s: SampleSumma
 }
 
 /** Still dim discs in the grid's place while the run or the project's grid settings load: a row of five per row
- * of the grid (three until the run is known), each as tall as the grid's. */
-export function GridSkeleton({ rows = 3 }: { rows?: number }) {
+ * of the grid (three until the run is known), each as tall as the grid's; on phones the stacked list's shape, a
+ * heading and a line per column for each row, so the sections under it stay put when the grid lands. */
+export function GridSkeleton({ rows = 3, cols = 3 }: { rows?: number; cols?: number }) {
   useEffect(() => routeLoads.begin(), []);
+  const phone = usePhone();
+  if (phone) {
+    return (
+      <div className="grid-wrap grid-compact grid-skeleton-stacked" role="status" aria-live="polite">
+        <span className="sr-only">Loading…</span>
+        <div className="grid-table grid-stacked" aria-hidden="true">
+          {Array.from({ length: rows }, (_, r) => (
+            <section key={r} className="grid-stacked-row">
+              <h3 className="mono">{"\u00a0"}</h3>
+              <ul>
+                {Array.from({ length: cols }, (_, c) => (
+                  <li key={c}>
+                    <span className="grid-stacked-col mono">{"\u00a0"}</span>
+                    <span className="grid-stars">
+                      <span className="grid-skeleton-star" />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="grid-skeleton" role="status" aria-live="polite">
       <span className="sr-only">Loading…</span>
