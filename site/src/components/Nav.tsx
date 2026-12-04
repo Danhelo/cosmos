@@ -45,8 +45,9 @@ export function Nav() {
     const prev = scrollY.getPrevious() ?? y;
     const down = y > prev;
     if (down !== turn.current.down) turn.current = { y: prev, down };
-    // The backing arrives only once the hero's sky has left the bar.
-    const nextScrolled = y > size.current.hero - 64;
+    // Over the hero the bar stays clear, so it never lies as a band across the sky; the backing comes in
+    // once the hero's words have faded (Hero.tsx FADE), before any story line reaches the bar.
+    const nextScrolled = y > size.current.hero * 0.5;
     let nextAway = shown.current.away;
     if (y < size.current.view * 0.5) nextAway = false;
     else if (Math.abs(y - turn.current.y) > TRAVEL) nextAway = down;
@@ -72,8 +73,9 @@ export function Nav() {
       <div
         aria-hidden="true"
         className={cn(
-          // Solid under the 64px row, then a short fade, so nothing on the page reads through the bar.
-          "absolute inset-x-0 top-0 h-28 bg-linear-to-b from-bg from-55% to-transparent",
+          // Solid under the 64px row, then a short fade that ends where the phone's copy begins (80px), so
+          // nothing reads through the bar and the bar never veils a headline.
+          "absolute inset-x-0 top-0 h-20 bg-linear-to-b from-bg from-80% to-transparent",
           "transition-opacity duration-300 ease-out-soft motion-reduce:transition-none",
           scrolled ? "opacity-100" : "opacity-0",
         )}
@@ -89,8 +91,11 @@ export function Nav() {
           <a href={links.rover} className={navLink}>
             GitHub
           </a>
-          <a href={links.cosmos} className={navLink}>
-            cosmos
+          {/* cosmos appears only on buttons and in its own ending: here, a quiet outlined pill. */}
+          <a href={links.cosmos} className={cn(navLink, "group px-1")}>
+            <span className="rounded-full border border-line-strong px-3 py-1.5 transition-colors duration-200 group-hover:border-fg-2/60">
+              cosmos
+            </span>
           </a>
         </div>
       </nav>

@@ -1,58 +1,81 @@
 /*
- * The world stage: one sticky, full-viewport pair of canvases (WebGL ground and sky under a 2D
- * overlay) that every beat draws into. One WebGL context for the whole journey.
+ * The world stage: one sticky, full-viewport pair of canvases (the WebGL ground under a 2D overlay) that
+ * every beat draws into. One WebGL context for the journey; the page's other one is the sky.
  *
- * The handoff: the journey's track starts over the hero's foot (App.tsx pulls it up by the foot's
- * height), and while the two overlap the stage is see-through there and its camera holds its horizon
- * exactly where the hero's horizon is on screen, drawing the hero's ridges with the hero's clock. So
- * the hero's landscape simply goes on below its edge, and once the hero has gone the camera tilts down
- * from that same horizon onto the valley.
+ * One sky: the stage never draws sky. Every frame it draws, it writes the sky's state (skyState.ts) from
+ * its own camera (horizon, lift, dusk, ridges, the copy's hush, the ending's fade) and draws the sky in
+ * the same frame, so the two can never be a frame apart. The ground is clear above the horizon and comes
+ * in over a long feather below it (worldShader.ts), premultiplied. While the stage slides in under the
+ * hero its ground is fully clear (groundIn 0): the hero's horizon is the sky canvas's, and only the
+ * overlay's thin lines are drawn; at the ending the ground goes clear again (fade 1) as the sky goes to
+ * the page colour. So no straight edge between two canvases ever shows.
  *
  * Time: the camera, the rover and the overlay follow a damped story time (a critically damped spring,
- * about 120 ms), so a notched wheel plays as motion rather than steps; the copy, focus and anchors
- * read the raw value. Jumps of more than a viewport (an anchor link) snap.
+ * about 120 ms), so a notched wheel plays as motion rather than steps; the copy, focus and anchors read
+ * the raw value. Jumps of more than a viewport (an anchor link) snap.
  *
  * Loop: runs only while the track is near the viewport, the tab is visible and motion is allowed. Once
  * nothing has moved for a moment it drops to an idle tick of about 18 frames a second, so the night keeps
- * breathing (twinkle, the land's slow drift, the headlights, the fires); scroll, the reader's controls
- * and resizes bring it back to full rate. Only the stage's rows on screen are shaded.
- * Under reduced motion there is no loop: one frame is drawn per scroll, resize or control change,
- * from story time snapped to the current beat's rest (a complete still per beat).
- * Without WebGL, or once its context is lost, the ground canvas is hidden behind a CSS night gradient
- * and the overlay draws the contour map itself, with every road, camp, tally and label.
+ * breathing; scroll, the reader's controls and resizes bring it back to full rate (and the hero's ridges
+ * keep it at full rate while they drift). Only the rows below the horizon are shaded.
+ * Under reduced motion there is no loop: one frame is drawn per scroll, resize or control change, from
+ * story time snapped to the current beat's rest (a complete still per beat).
+ * Without WebGL, or once its context is lost, the ground canvas is hidden, a CSS night gradient comes in
+ * under a long top mask, and the overlay draws the contour map itself.
  */
 import { type RefObject, useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
 
 import { LAYERS } from "./beats";
-import { ledgerBox } from "./beats/fork";
-import { type Camera, cameraAt, fovFor, heroLift, horizonAt, landAt, type Lead, pitchForHorizon, project } from "./camera";
-import { approachPose } from "./beats/base";
+import {
+  type Camera,
+  cameraAt,
+  fitPlan,
+  fitWeight,
+  fovFor,
+  groundInAt,
+  horizonAt,
+  horizonShare,
+  landAt,
+  type Lead,
+  pitchForHorizon,
+  project,
+} from "./camera";
 import { drawRover } from "./draw";
 import { drawFallbackGround, prepareFallbackGround } from "./fallbackGround";
-import type { Frame, Viewport } from "./frame";
+import { type Frame, emptyCamp, type Viewport } from "./frame";
 import { createFullscreenGl, MAX_DPR } from "./gl";
 import { useInViewport, useReduced } from "./hooks";
-import { clamp, smooth } from "./math";
-import { BEATS, beatAt, forkFromScroll, MOMENTS, STORY_END, stillTime } from "./story";
+import { clamp, lerp, smooth } from "./math";
+import { drawSky, HERO_EXIT, heroHorizon, heroStep, sky, SKY_T0, starsFor } from "./skyState";
+import {
+  BEATS,
+  beatAt,
+  conditionFromScroll,
+  copyWindow,
+  forkFromScroll,
+  MOMENTS,
+  STORY_END,
+  stillTime,
+  wayStopAt,
+} from "./story";
 import { controls, emit, emitFrame, subscribe } from "./store";
-import { CAMP_ORDER, CAMPS, FORK_POINT, type Vec2 } from "./world";
+import { CAMP_ORDER, CAMPS, type Vec2 } from "./world";
 import { WORLD_FRAG, WORLD_UNIFORMS } from "./worldShader";
 
 const PHONE = 720;
 /**
  * A frame budget: when the median gap between running frames over a window is above this (ms), drop
- * an octave and render at 0.75 scale. Slower than 30 Hz, so a display capped at 30 Hz (iOS Low Power)
- * is not taken for a slow machine. Gaps over WAKE_MS (the first frame after a wake, the idle tick) are
- * not counted. After UPGRADE_WINDOWS windows under FAST_MS, quality comes back, once.
+ * an octave and render at 0.75 scale. Gaps over WAKE_MS are not counted. After UPGRADE_WINDOWS windows
+ * under FAST_MS, quality comes back, once.
  */
 const SLOW_MS = 36;
 const FAST_MS = 18;
 const WAKE_MS = 50;
 const WINDOW = 40;
 const UPGRADE_WINDOWS = 3;
-/** While nothing moves, the world keeps breathing (twinkle, headlights, fires, the land) at this rate (ms). */
+/** While nothing moves, the world keeps breathing at this rate (ms). */
 const IDLE_FRAME_MS = 1000 / 18;
 /** Story time's spring (rad/s): critically damped, settles in about 120 ms. */
 const SPRING = 40;
@@ -60,132 +83,100 @@ const SPRING = 40;
 const FOLLOW = 14;
 /** After this long with nothing moving (ms), the loop drops to the idle rate. */
 const IDLE_MS = 1200;
-/** The hero's dusk foot (HorizonShader.tsx), as a share of its height; App.tsx overlaps the track by it. */
-const HERO_FOOT = 0.24;
-/** The hero's own constants (Hero.tsx): its lift at exit, the sky kept over the ridge, the clamp. */
-const HERO_EXIT = 0.6;
-const HERO_CLEAR_SKY = 64;
-const HERO_RIDGE_RISE = 0.02;
-/** The hero shader's clock starts at its still frame's time. */
-const HERO_T0 = 24;
-/** Phone: clearance (CSS px) the camps keep from the copy above and the ledger below. */
-const PHONE_CLEAR = 20;
-/** Clearance (CSS px) a camp's centre keeps above the ledger. */
-const LEDGER_CLEAR = 40;
-/** Desktop: clearance (CSS px) the camps and the fork keep from the frame's edges and the ledger. */
-const DESK_CLEAR = 44;
-/** During the tilt the rover never sinks below this screen height (viewport heights under the centre). */
-const ROVER_FLOOR = { desktop: -0.36, phone: -0.4 } as const;
-/** The points the map must show whole: the four camps and revision 17. */
-const MAP_POINTS: readonly Vec2[] = [...CAMP_ORDER.map((id) => [CAMPS[id].x, CAMPS[id].y] as const), FORK_POINT];
-
-type Page = {
-  heroTop: number;
-  heroH: number;
-  /** The hero's resting horizon, as a share of its height from the bottom (Hero.tsx measures the same). */
-  h0: number;
-  trackTop: number;
-};
-
-/** Reads the hero's geometry once per layout, the way Hero.tsx sets its horizon. */
-function readPage(track: HTMLElement): Page {
-  const y = window.scrollY;
-  const trackTop = track.getBoundingClientRect().top + y;
-  const hero = document.getElementById("top");
-  if (!hero) return { heroTop: 0, heroH: 0, h0: 0.3, trackTop };
-  const heroH = hero.offsetHeight;
-  const heroTop = hero.getBoundingClientRect().top + y;
-  let h0 = 0.3;
-  const actions = hero.querySelector<HTMLElement>('a[href="#team"]')?.parentElement ?? null;
-  if (actions && heroH > 0) {
-    let bottom = actions.offsetHeight;
-    let node: HTMLElement | null = actions;
-    while (node && node !== hero) {
-      bottom += node.offsetTop;
-      node = node.offsetParent as HTMLElement | null;
-    }
-    const room = 1 - (bottom + HERO_CLEAR_SKY) / heroH - HERO_RIDGE_RISE;
-    h0 = Math.round(clamp(room, 0.1, 0.3) * 1000) / 1000;
-  }
-  return { heroTop, heroH, h0, trackTop };
-}
+/** Clearance (CSS px) the map keeps from the copy and the frame's edges, beside and above/below. */
+/* Beside: the camps' names and padlocks stand out to the side of their points, so the sides keep room for them. */
+const CLEAR = { phone: { x: 74, y: 30 }, desktop: { x: 120, y: 54 } } as const;
+/** Desktop: room kept at the top for the nav. */
+const NAV_ROOM = 72;
+/** The map fills this share of its room at most (it zooms in to it, and out when it cannot fit). */
+const FILL = 0.86;
+/** It never zooms in by more than this (the valley would read as a close-up). */
+const MAX_ZOOM_IN = 0.72;
 
 /**
- * Keeps the map whole in the room it has. Phone: the copy sits on top, so the camps sit between the
- * copy column and the ledger, zooming out a little when they cannot fit and centred otherwise.
- * Desktop: the camps and revision 17 stay inside the frame and above the ledger when it is shown
- * under them (the record and the fork); the camera moves only as far as it must.
+ * Keeps the map whole in the room it has, by weight (0 leaves the camera alone). The room is the stage
+ * less the copy column (`viewport.quiet`, which holds the ledger too): below it on phone, right of it on
+ * desktop. The camera rises or comes down until the map's points (camera.ts fitPlan) fill
+ * FILL of the room, then shifts its optical centre so they sit in the room's middle. Deterministic from
+ * the frame's pose, so it can never drift or pop.
  */
-function fitMap(cam: Camera, v: Viewport, weight: number) {
+function fitMap(cam: Camera, v: Viewport, weight: number, points: readonly Vec2[]) {
   if (weight <= 0.001) return cam;
   const W = v.width;
   const H = v.height;
-  const clear = v.phone ? PHONE_CLEAR : DESK_CLEAR;
-  const top = v.phone ? v.quiet.y + v.quiet.h + PHONE_CLEAR : DESK_CLEAR;
-  const lb = ledgerBox;
-  const ledgerOn = lb.opacity > 0.05 && lb.h > 0;
+  const q = v.quiet;
+  const cl = v.phone ? CLEAR.phone : CLEAR.desktop;
+  const hasCopy = q.w > 1 && q.h > 1;
+  let top = v.phone ? (hasCopy ? q.y + q.h + cl.y : cl.y + 60) : NAV_ROOM;
+  const bottom = H - cl.y;
+  const left = !v.phone && hasCopy ? q.x + q.w + cl.x : cl.x;
+  const right = W - cl.x;
+  if (bottom - top < 80) top = bottom - 80;
+  const roomW = Math.max(40, right - left);
+  const roomH = Math.max(40, bottom - top);
   let c = cam;
-  // Zoom out until the span fits (each pass corrects for the last), then shift once.
   for (let i = 0; i < 6; i++) {
     let lo = Infinity;
     let hi = -Infinity;
-    let left = Infinity;
-    let right = -Infinity;
-    for (const [x, y] of v.phone ? MAP_POINTS.slice(0, 4) : MAP_POINTS) {
+    let l = Infinity;
+    let r = -Infinity;
+    for (const [x, y] of points) {
       const p = project(c, W, H, x, y);
       if (!p) return cam;
       lo = Math.min(lo, p.y);
       hi = Math.max(hi, p.y);
-      left = Math.min(left, p.x);
-      right = Math.max(right, p.x);
+      l = Math.min(l, p.x);
+      r = Math.max(r, p.x);
     }
-    // The ledger counts only where it lies under the map (on the phone it always spans the width).
-    const under = ledgerOn && (v.phone || (lb.x < right + 60 && lb.x + lb.w > left - 60));
-    // A camp keeps its whole mark (tent, fire, tally) clear of the ledger: the base layer hides a camp
-    // whose centre comes within 24 px of it.
-    const bottom = Math.min(H - clear, under ? lb.y - LEDGER_CLEAR : H - clear);
-    const span = hi - lo;
-    const room = Math.max(40, bottom - top);
-    if (span > room + 1 && i < 5) {
-      c = { ...c, z: c.z * (1 + (span / room - 1) * weight) };
-      continue;
-    }
-    // Phone: centre the camps in the room. Desktop: only bring back what lies outside it.
-    const shift = v.phone ? (top + bottom) / 2 - (lo + hi) / 2 : hi > bottom ? bottom - hi : lo < top ? top - lo : 0;
-    c = { ...c, sy: c.sy - (shift / H) * weight };
-    break;
+    const need = Math.max((hi - lo) / roomH, (r - l) / roomW) / FILL;
+    const zoom = Math.max(MAX_ZOOM_IN, need);
+    if (Math.abs(zoom - 1) < 0.004) break;
+    c = { ...c, z: c.z * zoom };
   }
-  return c;
+  const z = lerp(cam.z, c.z, weight);
+  c = { ...cam, z };
+  // Recentre with the weighted height: project the box's middle again.
+  const mid = (pts: readonly Vec2[]) => {
+    let lo = Infinity;
+    let hi = -Infinity;
+    let l = Infinity;
+    let r = -Infinity;
+    for (const [x, y] of pts) {
+      const p = project(c, W, H, x, y);
+      if (!p) return null;
+      lo = Math.min(lo, p.y);
+      hi = Math.max(hi, p.y);
+      l = Math.min(l, p.x);
+      r = Math.max(r, p.x);
+    }
+    return { x: (l + r) / 2, y: (lo + hi) / 2 };
+  };
+  const m = mid(points);
+  if (!m) return cam;
+  const dx = (left + right) / 2 - m.x;
+  const dy = (top + bottom) / 2 - m.y;
+  return { ...c, sx: c.sx + (dx / H) * weight, sy: c.sy - (dy / H) * weight };
 }
 
-/**
- * During the tilt down onto the valley, the camera keeps the rover in frame: if the keyframed camera
- * would leave it below `floor` (viewport heights under the centre), the camera stands back along the
- * road until it sits there, so the rover drives into Alice's camp in view as the map settles.
- */
-function keepRover(cam: Camera, ry: number, floor: number): Camera {
-  const cp = Math.cos(cam.pitch);
-  const sp = Math.sin(cam.pitch);
-  const dy = ry - cam.y;
-  const rz = -cam.z;
-  const zc = dy * cp - rz * sp;
-  if (zc < 0.05) return cam;
-  const v = (dy * sp + rz * cp) / zc / cam.fov + cam.sy;
-  if (v >= floor) return cam;
-  // Solve for the ground distance that puts the rover at the floor: (d sp - z cp) = t fov (d cp + z sp).
-  const t = floor - cam.sy;
-  const den = sp - t * cam.fov * cp;
-  if (den <= 1e-3) return cam;
-  const d = (cam.z * cp + t * cam.fov * cam.z * sp) / den;
-  return { ...cam, y: ry - d };
+/** Two cameras blended component by component (the same pose fitted to two sets of points). */
+function lerpCamera(a: Camera, b: Camera, t: number): Camera {
+  return {
+    x: lerp(a.x, b.x, t),
+    y: lerp(a.y, b.y, t),
+    z: lerp(a.z, b.z, t),
+    pitch: lerp(a.pitch, b.pitch, t),
+    fov: a.fov,
+    sx: lerp(a.sx, b.sx, t),
+    sy: lerp(a.sy, b.sy, t),
+  };
 }
 
 export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; quiet: RefObject<HTMLElement | null> }) {
   const glRef = useRef<HTMLCanvasElement>(null);
   const ovRef = useRef<HTMLCanvasElement>(null);
+  const fallbackRef = useRef<HTMLDivElement>(null);
   const reduced = useReduced();
-  // Only while some of the track is on screen (a hair inside, so a track that merely touches the
-  // viewport edge, above cosmos, runs no loop). The first frame is drawn on mount.
+  // Only while some of the track is on screen. The first frame is drawn on mount.
   const near = useInViewport(track, "-2px 0px");
   const [failed, setFailed] = useState(false);
   /** Draws one frame; true while something is still moving. */
@@ -217,34 +208,28 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       },
     });
     setFailed(engine === null);
-    // Without WebGL the overlay draws the contour map itself; trace it once, now.
     if (!engine) prepareFallbackGround();
 
     let viewport: Viewport = { width: 1, height: 1, phone: false, quiet: { x: 0, y: 0, w: 0, h: 0 } };
-    let page: Page = { heroTop: 0, heroH: 0, h0: 0.3, trackTop: 0 };
+    let trackTop = 0;
     let octaves = 5;
-    // The frame-time check: gaps between running frames (ms), and windows passed fast since a downgrade.
     const gaps = new Float32Array(WINDOW);
     let gapN = 0;
     let fastWindows = 0;
     let upgraded = false;
-    // Story time's unit: the track's own height over its length in viewports (Journey.tsx sets it), so
-    // the stage and the track can never disagree on what one viewport of scroll is.
+    // Story time's unit: the track's own height over its length in viewports (Journey.tsx sets it).
     let unit = window.innerHeight || 1;
-    // Reused every frame: the camps' uniform and the active layers.
     const campsU = new Float32Array(12);
     const active: (typeof LAYERS)[number][] = [];
     let last = performance.now();
     let clock = 0;
-    let ridgeClock = 0;
     let forkShown = 0;
-    let scrollCond: 0 | 1 = 0;
-    // The damped story time and its velocity, and the hero's own eased lift (replayed here).
     let sd: number | null = null;
     let sv = 0;
-    let heroProg = 0;
     let lastScene = NaN;
     let scrim = "";
+    /** The ground was cleared and nothing shaded since: no need to clear it again. */
+    let groundClear = false;
 
     const measure = () => {
       const parent = ov.parentElement;
@@ -263,13 +248,12 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
         phone: w < PHONE,
         quiet: q ? { x: q.left - box.left, y: q.top - box.top, w: q.width, h: q.height } : { x: 0, y: 0, w: 0, h: 0 },
       };
-      page = readPage(trackEl);
+      trackTop = trackEl.getBoundingClientRect().top + window.scrollY;
       unit = trackEl.offsetHeight > 0 ? trackEl.offsetHeight / (STORY_END + 1) : window.innerHeight || 1;
-      engine?.resize();
+      if (engine?.resize()) groundClear = false;
       lastScene = NaN;
     };
 
-    /** True while the loop is running at full rate (frames between wakes count toward the frame check). */
     let running = false;
     const draw = (full = false): boolean => {
       if (!alive) return false;
@@ -280,18 +264,17 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       if (!reduced) clock += dt;
       const W = viewport.width;
       const H = viewport.height;
-      const vh = H || window.innerHeight || 1;
+      const vh = window.innerHeight || H || 1;
       const scrollY = window.scrollY;
 
       // Story time, unclamped below 0 while the stage slides in under the hero (-1 at the viewport's foot).
-      const target = clamp((scrollY - page.trackTop) / unit, -1.5, STORY_END);
+      const target = clamp((scrollY - trackTop) / unit, -1.5, STORY_END);
       const raw = Math.max(0, target);
       let moving = false;
       if (sd === null || reduced || Math.abs(target - sd) > 1) {
         sd = target;
         sv = 0;
       } else {
-        // Exact step of a critically damped spring toward a target held for dt.
         const e = sd - target;
         const k = Math.exp(-SPRING * dt);
         const e1 = (e + (sv + SPRING * e) * dt) * k;
@@ -302,25 +285,21 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
           sv = 0;
         } else moving = true;
       }
-      // Under reduced motion each beat is one still, but only once the stage is pinned: while it is still
-      // coming in under the hero it shows the hero's own ridges and rover (the lead pose), never the map.
-      const sCopy = reduced ? stillTime(raw) : raw;
+      // Under reduced motion each beat is one still, but only once the stage is pinned.
+      // (Below 0 the copy follows the raw scroll: the first copy rides up with the stage into place.)
+      const sCopy = reduced ? (target < 0 ? target : stillTime(raw)) : target;
       const sCam = reduced ? (target < 0 ? target : stillTime(raw)) : sd;
       const s = Math.max(0, sCam);
       const beat = beatAt(s);
 
       // The reader's controls hold only inside their beats (judged on the raw scroll, as the copy is).
       const rawBeat = beatAt(sCopy).id;
-      if (rawBeat !== "record" && rawBeat !== "fork" && controls.forkTarget !== null) controls.forkTarget = null;
-      const cond: 0 | 1 = sCopy < MOMENTS.rumourAudited[0] ? 0 : 1;
-      if (cond !== scrollCond || rawBeat !== "rumour") {
-        scrollCond = cond;
-        if (controls.rumour !== null) controls.rumour = null;
-      }
-      const rumour = controls.rumour ?? cond;
+      if (rawBeat !== "spread" && controls.condition !== null) controls.condition = null;
+      if (rawBeat !== "ways" && controls.wayStop !== null) controls.wayStop = null;
+      if (rawBeat !== "rewind" && controls.forkTarget !== null) controls.forkTarget = null;
+      const condition = controls.condition ?? conditionFromScroll(s);
+      const wayStop = controls.wayStop ?? wayStopAt(s).id;
       const forkTarget = controls.forkTarget ?? forkFromScroll(s);
-      // Scroll drives f directly (already damped). The reader's target is followed closely, so a drag
-      // keeps the rover under the finger and the button's own ease is not smoothed twice.
       if (reduced || controls.forkTarget === null) forkShown = forkTarget;
       else {
         forkShown += (forkTarget - forkShown) * (1 - Math.exp(-FOLLOW * dt));
@@ -328,39 +307,38 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
         else moving = true;
       }
 
-      // The hero, replayed: its eased lift, where its horizon is on screen, and where its foot fades.
-      const heroBottom = page.heroTop + page.heroH - scrollY;
-      const heroShown = page.heroH > 0 && heroBottom > 0;
-      const stageTop = Math.max(0, page.trackTop - scrollY);
-      const s0 = page.heroH > 0 ? clamp((page.heroTop + page.heroH - page.trackTop) / unit, 0, 0.5) : 0;
-      const heroTarget = reduced ? 0 : HERO_EXIT * clamp((scrollY - page.heroTop) / Math.max(1, page.heroH));
-      // The hero eases its progress by 0.14 a frame; the same here, per 60 Hz frame.
-      heroProg = reduced ? heroTarget : heroProg + (heroTarget - heroProg) * (1 - Math.pow(0.86, dt * 60));
-      if (Math.abs(heroTarget - heroProg) < 5e-4) heroProg = heroTarget;
-      else moving = true;
-      if (heroShown && !reduced) ridgeClock += dt;
+      // The hero, replayed: its eased lift and where its horizon is on screen.
+      const hero = sky.hero;
+      const heroH = hero.height > 0 ? hero.height : vh;
+      const heroShown = scrollY < hero.top + heroH;
+      const stageTop = Math.max(0, trackTop - scrollY);
+      if (heroStep(dt, scrollY, reduced)) moving = true;
+      const s0 = clamp((hero.top + heroH - trackTop) / unit, 0, 0.5);
 
       const phone = W < PHONE;
       const fov = fovFor(phone);
-      const heroHorizon = (prog: number, heroTopOnScreen: number) =>
-        heroTopOnScreen + page.heroH * (1 - (page.h0 - 1.15 * heroLift(prog)));
-      const p0 = pitchForHorizon(heroHorizon(HERO_EXIT, -page.heroH) / vh, fov);
+      // The hero's horizon in px from the viewport's top, at a scroll position and progress.
+      const heroPx = (y: number, prog: number) => (1 - heroHorizon(y, vh, prog)) * vh;
       const lead: Lead = {
         s0,
-        p0: page.heroH > 0 ? p0 : 0.05,
-        pitch: heroShown ? pitchForHorizon((heroHorizon(heroProg, page.heroTop - scrollY) - stageTop) / vh, fov) : null,
-        prog: heroProg + (1 - HERO_EXIT) * smooth(s0, 0.85, sCam),
+        p0: pitchForHorizon(heroPx(hero.top + heroH, HERO_EXIT) / vh, fov),
+        pitch: heroShown ? pitchForHorizon((heroPx(scrollY, sky.heroProg) - stageTop) / vh, fov) : null,
+        prog: sky.heroProg + (1 - HERO_EXIT) * smooth(s0, MOMENTS.imagine.tilt[1], sCam),
       };
 
       const land = landAt(s);
       let cam = cameraAt(sCam, phone, W / Math.max(1, H), lead);
-      // The tilt keeps its protagonist: the rover on the approach road stays in frame until it parks.
-      if (s < 1.4) {
-        const q = approachPose(s);
-        cam = keepRover(cam, q.y, phone ? ROVER_FLOOR.phone : ROVER_FLOOR.desktop);
+      {
+        const plan = fitPlan(s);
+        const w = fitWeight(s, phone);
+        const a = fitMap(cam, viewport, w, plan.a);
+        cam = plan.mix > 0.001 ? lerpCamera(a, fitMap(cam, viewport, w, plan.b), plan.mix) : a;
       }
-      cam = fitMap(cam, viewport, smooth(0.6, 1, land) * smooth(1.1, 1.5, cam.pitch));
-      const sky = horizonAt(sCam, lead);
+      const hz = horizonAt(sCam, lead);
+      const fade = smooth(MOMENTS.cosmos.sky[0], MOMENTS.cosmos.sky[1], s);
+      // The ground stays fully clear until the stage is pinned (its top edge would be a straight line).
+      const groundIn = stageTop > 0 ? 0 : groundInAt(sCam, lead);
+
       const f: Frame = {
         s,
         t: reduced ? 0 : clock,
@@ -370,21 +348,25 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
         cam,
         project: (x, y, z = 0) => project(cam, W, H, x, y, z),
         land,
-        dusk: sky.dusk,
+        condition,
+        wayStop,
         fork: forkShown,
-        rumour,
-        rover: { path: null, l: 0, x: 0, y: 0, ang: 0, lift: 0, alpha: 0, live: true, reverse: false },
+        rover: { path: null, l: 0, x: 0, y: 0, ang: 0, lift: 0, alpha: 0, live: true, reverse: false, beam: 0 },
+        camps: { alice: emptyCamp(), bob: emptyCamp(), carol: emptyCamp(), dave: emptyCamp() },
+        lights: [],
+        roads: { town: 0, pod: 0, bridge: 0 },
+        roadsDrawn: { town: 1, pod: 1, bridge: 1 },
+        groundIn,
+        fade,
         warmth: { alice: 0, bob: 0, carol: 0, dave: 0 },
         ripple: { x: 0, y: 0, radius: 0, strength: 0 },
-        reached: { alice: 0, bob: 0, carol: 0, dave: 0 },
+        boxes: {},
       };
       active.length = 0;
       for (const layer of LAYERS) if (s >= layer.span[0] && s <= layer.span[1]) active.push(layer);
       for (const layer of active) layer.update?.(f);
 
-      // Weak machines: one octave less and three quarters of the pixels; back once if it runs fast
-      // again. Checked before drawing, since the resize clears the canvas and a cleared frame must never
-      // be shown. Only gaps between running frames count (not a wake from idle, not the idle tick).
+      // Weak machines: one octave less and three quarters of the pixels; back once if it runs fast again.
       const gap = dt * 1000;
       if (!reduced && engine && running && gap > 0 && gap < WAKE_MS) {
         gaps[gapN++] = gap;
@@ -394,6 +376,7 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
           if (octaves === 5 && median > SLOW_MS) {
             octaves = 4;
             engine.setQuality(0.75);
+            groundClear = false;
             fastWindows = 0;
           } else if (octaves === 4 && !upgraded) {
             fastWindows = median < FAST_MS ? fastWindows + 1 : 0;
@@ -401,58 +384,77 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
               octaves = 5;
               upgraded = true;
               engine.setQuality(1);
+              groundClear = false;
             }
           }
         }
       }
 
+      // The sky, in this same frame, from this camera.
+      const horizon = horizonShare(cam) - stageTop / vh;
+      const copyIn = smooth(copyWindow(BEATS[0]!).inA, copyWindow(BEATS[0]!).inB, sCopy);
+      const q = viewport.quiet;
+      sky.horizon = horizon;
+      sky.lift = hz.lift;
+      sky.dusk = hz.dusk;
+      sky.ridge = hz.ridge;
+      sky.quiet = { x: q.x, y: q.y + stageTop, w: q.w, h: q.h };
+      sky.hush = copyIn;
+      sky.side = phone ? 0 : copyIn;
+      sky.fade = fade;
+      sky.stars = starsFor(horizon, vh, hz.lift);
+      if (!reduced) {
+        sky.time = SKY_T0 + clock;
+        sky.ridgeT = SKY_T0 + clock;
+      } else {
+        sky.time = SKY_T0;
+        sky.ridgeT = SKY_T0;
+      }
+      sky.drivenAt = now;
+
       const gl = engine && engine.usable ? engine : null;
+      const alpha = groundIn * (1 - fade);
+      drawSky();
       if (gl) {
         const ps = gl.pixelScale;
-        const q = viewport.quiet;
-        // The stage is see-through over the hero's foot: clear at the foot's top, opaque 60% of the way down.
-        // Under reduced motion too: the hero rests, its horizon is the one the lead pose holds, and the
-        // rover in its foot is the stage's.
-        const foot = HERO_FOOT * page.heroH;
-        const clearAt = heroBottom - foot;
-        const solidAt = heroBottom - 0.4 * foot;
-        const toGl = (y: number) => (H - (y - stageTop)) * ps;
-        const veil = heroShown ? [toGl(clearAt), toGl(solidAt)] : [1e6, 1e6 - 1];
-        // Shade only the stage's rows that are on screen and not clear over the hero's foot: at the top
-        // of the page that is the bottom quarter, not the whole canvas under the hero's own shader.
-        const rowLo = Math.max(0, toGl(vh));
-        const rowHi = Math.min(glCanvas.height, heroShown ? veil[0]! + 2 : glCanvas.height);
-        for (let i = 0; i < 4; i++) {
-          const id = CAMP_ORDER[i]!;
-          campsU[i * 3] = CAMPS[id].x;
-          campsU[i * 3 + 1] = CAMPS[id].y;
-          campsU[i * 3 + 2] = f.warmth[id];
+        // Shade only the rows on screen that lie below the horizon (the feather starts at the horizon).
+        const hb = horizonShare(cam);
+        const rowLo = Math.max(0, (H - (vh - stageTop)) * ps);
+        const rowHi = Math.min(glCanvas.height, hb * H * ps + 2);
+        if (alpha <= 0 || rowHi <= rowLo) {
+          if (!groundClear) gl.clear();
+          groundClear = true;
+        } else {
+          groundClear = false;
+          for (let i = 0; i < 4; i++) {
+            const id = CAMP_ORDER[i]!;
+            campsU[i * 3] = CAMPS[id].x;
+            campsU[i * 3 + 1] = CAMPS[id].y;
+            campsU[i * 3 + 2] = f.warmth[id];
+          }
+          const r = f.rover;
+          gl.draw((g, u) => {
+            g.uniform2f(u.u_res, glCanvas.width, glCanvas.height);
+            g.uniform1f(u.u_px, ps);
+            g.uniform1f(u.u_time, f.t);
+            g.uniform3f(u.u_cam, cam.x, cam.y, cam.z);
+            g.uniform1f(u.u_pitch, cam.pitch);
+            g.uniform1f(u.u_fov, cam.fov);
+            g.uniform2f(u.u_shift, cam.sx, cam.sy);
+            g.uniform3fv(u.u_camps, campsU);
+            g.uniform4f(u.u_ripple, f.ripple.x, f.ripple.y, f.ripple.radius, f.ripple.strength);
+            g.uniform4f(u.u_quiet, q.x * ps, (H - q.y - q.h) * ps, q.w * ps, q.h * ps);
+            g.uniform1f(u.u_land, f.land);
+            g.uniform1f(u.u_octaves, octaves);
+            g.uniform1f(u.u_hush, copyIn);
+            g.uniform1f(u.u_groundIn, groundIn);
+            g.uniform1f(u.u_fade, fade);
+            g.uniform4f(u.u_beam, r.x, r.y, r.ang, r.alpha > 0.5 && r.live ? r.beam : 0);
+          }, [0, rowLo, glCanvas.width, rowHi - rowLo]);
         }
-        // The copy's hush follows the team's copy in (Journey.tsx TEAM_IN), so over the hero's foot the
-        // two pictures of one horizon agree.
-        const hush = smooth(0.08, 0.45, sCopy);
-        gl.draw((g, u) => {
-          g.uniform2f(u.u_res, glCanvas.width, glCanvas.height);
-          g.uniform1f(u.u_px, ps);
-          g.uniform1f(u.u_time, f.t);
-          g.uniform3f(u.u_cam, cam.x, cam.y, cam.z);
-          g.uniform1f(u.u_pitch, cam.pitch);
-          g.uniform1f(u.u_fov, cam.fov);
-          g.uniform2f(u.u_shift, cam.sx, cam.sy);
-          g.uniform3fv(u.u_camps, campsU);
-          g.uniform1f(u.u_dusk, f.dusk);
-          g.uniform4f(u.u_ripple, f.ripple.x, f.ripple.y, f.ripple.radius, f.ripple.strength);
-          g.uniform4f(u.u_quiet, q.x * ps, (H - q.y - q.h) * ps, q.w * ps, q.h * ps);
-          g.uniform1f(u.u_land, f.land);
-          g.uniform1f(u.u_octaves, octaves);
-          g.uniform1f(u.u_ridgeT, HERO_T0 + ridgeClock);
-          g.uniform1f(u.u_lift, sky.lift);
-          g.uniform1f(u.u_ridge, sky.ridge);
-          g.uniform2f(u.u_veil, veil[0]!, veil[1]!);
-          g.uniform1f(u.u_exit, smooth(8.1, 8.45, s));
-          g.uniform1f(u.u_hush, hush);
-        }, [0, rowLo, glCanvas.width, rowHi - rowLo]);
       }
+      // Without WebGL: the CSS night comes in with the ground and goes with it.
+      if (fallbackRef.current) fallbackRef.current.style.opacity = alpha.toFixed(3);
 
       ctx.clearRect(0, 0, W, H);
       if (!gl) drawFallbackGround(ctx, f);
@@ -467,25 +469,31 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
         s: sCopy,
         rover:
           rp && ahead ? { x: rp.x, y: rp.y, hx: (ahead.x - rp.x) / hl, hy: (ahead.y - rp.y) / hl, k: rp.k } : null,
+        boxes: f.boxes,
       });
-      const changed = controls.forkShown !== forkShown || controls.rumourShown !== rumour || controls.s !== sCopy;
+      const changed =
+        controls.forkShown !== forkShown ||
+        controls.conditionShown !== condition ||
+        controls.wayShown !== wayStop ||
+        controls.s !== sCopy;
       controls.forkShown = forkShown;
-      controls.rumourShown = rumour;
+      controls.conditionShown = condition;
+      controls.wayShown = wayStop;
       controls.s = sCopy;
       if (changed) emit();
 
-      // Phone: the scrim behind the copy (Journey.tsx) comes in with the first copy, so while the stage is
-      // still coming in under the hero it never lays a band of page colour over the hero's landscape.
-      const nextScrim = smooth(0.12, 0.36, sCopy).toFixed(3);
+      // Phone: the scrim behind the copy (Journey.tsx) comes in with the first copy.
+      // It goes with the land at the ending, so the night above the cosmos copy is not veiled.
+      const nextScrim = (copyIn * (1 - 0.8 * fade)).toFixed(3);
       if (nextScrim !== scrim) {
         scrim = nextScrim;
         trackEl.style.setProperty("--stage-scrim", scrim);
       }
 
-      // Still moving: the spring, a follow, or the scene changed. (The hero's ridges and the rest of the
-      // world drift on at the idle rate.)
       if (sCam !== lastScene) moving = true;
       lastScene = sCam;
+      // The hero's ridges drift: keep the full rate while they are on screen, so they never step.
+      if (!reduced && sky.ridge > 0.01 && horizon > -0.4 && horizon < 1.4) moving = true;
       return moving;
     };
     drawRef.current = draw;
@@ -499,10 +507,8 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
     if (ov.parentElement) ro.observe(ov.parentElement);
     ro.observe(trackEl);
     if (quiet.current) ro.observe(quiet.current);
-    const hero = document.getElementById("top");
-    if (hero) ro.observe(hero);
-    // Canvas lettering asks for its faces only when first drawn (the claim's serif italic, the mono):
-    // redraw when any face finishes loading, so a still frame never keeps a fallback face.
+    const heroEl = document.getElementById("top");
+    if (heroEl) ro.observe(heroEl);
     const onFonts = () => {
       measure();
       draw();
@@ -518,10 +524,7 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
     };
   }, [track, quiet, reduced]);
 
-  // The loop: only near the viewport, in a visible tab, with motion allowed. While something moves it
-  // draws every frame; once still for IDLE_MS it draws at the idle rate (IDLE_FRAME_MS), so the night
-  // keeps breathing (twinkle, the land's slow drift, the headlights, the fires) at little cost. Without
-  // the loop (reduced motion, off screen) each scroll or control change draws one frame on demand.
+  // The loop: only near the viewport, in a visible tab, with motion allowed.
   useEffect(() => {
     let raf = 0;
     let busyAt = 0;
@@ -554,7 +557,6 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       if (reduced) drawRef.current();
       else wake();
     };
-    // Control changes (a button, a key on the handle) must redraw even when no loop runs.
     const unsubscribe = subscribe(onScroll);
     wake();
     document.addEventListener("visibilitychange", onVisibility);
@@ -572,14 +574,15 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
   return (
     <div aria-hidden="true" className="absolute inset-0 overflow-hidden">
       {failed && (
-        // Over the hero's foot it fades in from clear, as the shader's own picture does.
-        <div className="absolute inset-0 bg-[radial-gradient(120%_60%_at_50%_72%,var(--color-surface-2)_0%,var(--color-bg)_75%)] [mask-image:linear-gradient(to_bottom,transparent,black_24svh)]" />
+        // The CSS night under the overlay's contour map, behind a long top mask so it never shows an edge.
+        <div
+          ref={fallbackRef}
+          className="absolute inset-0 bg-[radial-gradient(120%_60%_at_50%_72%,var(--color-surface-2)_0%,var(--color-bg)_75%)] [mask-image:linear-gradient(to_bottom,transparent,black_30vh)]"
+          style={{ opacity: 0 }}
+        />
       )}
       <canvas ref={glRef} className={cn("absolute inset-0 size-full", failed && "hidden")} />
       <canvas ref={ovRef} className="absolute inset-0 size-full touch-pan-y" />
     </div>
   );
 }
-
-/** Story time where each beat's anchor sits, for links and the rollback button's scroll. */
-export const ANCHORS = Object.fromEntries(BEATS.map((b) => [b.id, b.rest])) as Record<(typeof BEATS)[number]["id"], number>;

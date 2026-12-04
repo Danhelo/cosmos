@@ -28,6 +28,8 @@ export type FullscreenGl<U extends string> = {
    * limits the pixels shaded to that box; the rest of the canvas keeps what it had.
    */
   draw: (set: UniformSetter<U>, scissor?: readonly [number, number, number, number] | null) => void;
+  /** Alpha canvases: clears the whole canvas to transparent (a frame with nothing to shade). */
+  clear: () => void;
   /** Re-measures the parent; true when the backing store changed (and was cleared). */
   resize: () => boolean;
   /** 1 full resolution; lower to render fewer pixels on slow machines (the canvas is stretched). */
@@ -56,7 +58,11 @@ export function createFullscreenGl<U extends string>(
     onLost?: () => void;
     onRestored?: () => void;
     extensions?: readonly string[];
-    /** A canvas with an alpha channel (straight, not premultiplied), to blend over what lies under it. */
+    /**
+     * A canvas with an alpha channel, to blend over what lies under it. Premultiplied: the shader must
+     * write vec4(col * a, a). Every draw first clears the whole canvas to transparent, so rows outside the
+     * scissor never show a stale frame or undefined data.
+     */
     alpha?: boolean;
   } = {},
 ): FullscreenGl<U> | null {
@@ -67,7 +73,10 @@ export function createFullscreenGl<U extends string>(
       antialias: false,
       depth: false,
       stencil: false,
-      premultipliedAlpha: false,
+      // Premultiplied (the compositor's own format): a straight-alpha canvas is converted on the way to
+      // the screen, and on some GPUs at 8 bits, so translucent rows came out lighter than the same colour
+      // drawn opaque (the hero/stage seam). Opaque canvases are unaffected.
+      premultipliedAlpha: true,
       powerPreference: "default",
     });
   } catch {
@@ -75,6 +84,7 @@ export function createFullscreenGl<U extends string>(
   }
   if (!gl) return null;
   const g = gl;
+  const alpha = opts.alpha ?? false;
 
   let lost = false;
   let broken = false;
@@ -169,6 +179,11 @@ export function createFullscreenGl<U extends string>(
       // late callback from the first (a font load, a resize) would set uniforms on the wrong program.
       if (lost || broken || destroyed) return;
       set(g, loc);
+      if (alpha) {
+        g.disable(g.SCISSOR_TEST);
+        g.clearColor(0, 0, 0, 0);
+        g.clear(g.COLOR_BUFFER_BIT);
+      }
       if (scissor) {
         const [x, y, w, h] = scissor;
         if (w <= 0 || h <= 0) return;
@@ -176,6 +191,12 @@ export function createFullscreenGl<U extends string>(
         g.scissor(Math.floor(x), Math.floor(y), Math.ceil(w), Math.ceil(h));
       } else g.disable(g.SCISSOR_TEST);
       g.drawArrays(g.TRIANGLES, 0, 3);
+    },
+    clear() {
+      if (lost || broken || destroyed) return;
+      g.disable(g.SCISSOR_TEST);
+      g.clearColor(0, 0, 0, alpha ? 0 : 1);
+      g.clear(g.COLOR_BUFFER_BIT);
     },
     resize,
     setQuality(q) {

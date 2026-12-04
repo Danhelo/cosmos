@@ -40,7 +40,7 @@
 
   --ease-out-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
 
-  --animate-rise: rise 0.9s var(--ease-out-soft) both;
+  --animate-rise: rise 0.9s var(--ease-out-soft) backwards;
   @keyframes rise {
     from {
       opacity: 0;

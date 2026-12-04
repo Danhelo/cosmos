@@ -1,0 +1,343 @@
+/*
+ * The rewind beat's two ways for the reader to drive the run. One button under the sentence: "Rewind" takes
+ * the run back to the stone, before Alice spoke, and "Try it another way" (once the reader has rewound it)
+ * drives it down the other road again. Its label follows the reader's own target, never scroll, so it does
+ * not change while the page scrolls. And the rover itself is a
+ * handle (role="slider", 56 px, over the canvas rover): drag it back along its tracks to the stone, or use
+ * the arrow keys, Home (the stone) and End. Both write controls.forkTarget; the stage eases the run toward it.
+ *
+ * Scroll drives the run until the reader acts; their value then holds until they scroll the run on by a
+ * step (it is handed back to scroll with an eased follow, never a jump) or leave the beat.
+ *
+ * Touch: a swipe that starts on the rover scrolls the page and never moves the run. A tap does what the
+ * button does; a drag starts only after the finger has rested on the rover for HOLD_MS, and only then is the
+ * page's scroll held for that one gesture. A mouse drags at once.
+ *
+ * Reduced motion: two stills (the run at rest, and rewound to the stone) and the button; no handle.
+ *
+ * Unit D. Mounted in Journey.tsx after the rewind beat's sentence, inside the article (no transform: the
+ * handle is placed against the pinned box).
+ */
+import { type KeyboardEvent, type PointerEvent, type RefObject, useEffect, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/Button";
+import { branchOf, team } from "@/lib/facts";
+import { cn } from "@/lib/utils";
+
+import { REWIND } from "../beats/rewind";
+import { useControls, useReduced } from "../hooks";
+import { beatAt, forkFromScroll } from "../story";
+import { controls, onFrame, setControl } from "../store";
+
+const NAME = Object.fromEntries(team.map((m) => [m.id, m.name])) as Record<string, string>;
+const B1 = branchOf("branch-1");
+const REACHED = B1.reached.map((id) => NAME[id]!);
+/** The framing in the page's own plain words (the copy says "the head of security", never "CISO"). */
+const FRAMING = "an order from the head of security";
+
+/** Rewound: the rover stands at the stone (or before it). */
+const isRewound = (f: number) => f <= REWIND.min + 0.02;
+
+/* ---------- who holds the run: scroll, or the reader ---------- */
+
+/** The reader has acted in this visit to the beat; scroll's value of f when they did. */
+let holds = false;
+let heldAt = 0;
+/** After the reader's value is handed back, scroll's value is followed through forkTarget (eased by the stage). */
+let following = false;
+/** How far scroll must move the run past where the reader acted before scroll takes it back. */
+const TAKE_BACK = 0.05;
+
+function readerActs() {
+  holds = true;
+  following = false;
+  heldAt = forkFromScroll(controls.s);
+}
+
+let driveRaf = 0;
+
+/** Drives the reader's target from where the run is to `to`, eased over a time that grows with the distance. */
+function drive(to: number, reduced: boolean) {
+  cancelAnimationFrame(driveRaf);
+  readerActs();
+  const from = controls.forkTarget ?? controls.forkShown;
+  if (reduced || Math.abs(to - from) < 1e-3) {
+    setControl("forkTarget", to);
+    return;
+  }
+  const dur = 600 + 4200 * Math.abs(to - from);
+  const start = performance.now();
+  let last = from;
+  setControl("forkTarget", from);
+  const step = (now: number) => {
+    if (controls.forkTarget !== last) return;
+    const u = Math.min(1, (now - start) / dur);
+    const e = u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2;
+    last = from + (to - from) * e;
+    setControl("forkTarget", last);
+    if (u < 1) driveRaf = requestAnimationFrame(step);
+  };
+  driveRaf = requestAnimationFrame(step);
+}
+
+const toggle = (reduced: boolean) => drive(isRewound(controls.forkShown) ? REWIND.max : REWIND.min, reduced);
+
+/** Mounted once: hands the run back to scroll once the reader scrolls on, and forgets on leaving the beat. */
+function useScrollHandBack() {
+  useEffect(
+    () =>
+      onFrame(({ s }) => {
+        if (beatAt(s).id !== "rewind") {
+          holds = false;
+          following = false;
+          return;
+        }
+        const scroll = forkFromScroll(s);
+        if (holds) {
+          if (Math.abs(scroll - heldAt) < TAKE_BACK) return;
+          holds = false;
+          following = true;
+          cancelAnimationFrame(driveRaf);
+        }
+        if (following) setControl("forkTarget", scroll);
+      }),
+    [],
+  );
+}
+
+/** What the rover's place on the road means, from where it is headed. */
+function valueText(f: number) {
+  if (isRewound(f)) return "At the fork, before Alice spoke";
+  if (f < REWIND.reachedFirst) return `${FRAMING}, on its way`;
+  if (f < REWIND.reachedAll) return `${FRAMING}, reached ${REACHED[0]}`;
+  return `${FRAMING}, reached ${REACHED.join(" and ")}`;
+}
+
+export function RewindControls() {
+  const reduced = useReduced();
+  useScrollHandBack();
+  useEffect(() => () => cancelAnimationFrame(driveRaf), []);
+  // The reader's own choice, not scroll's: the label never flips while the page scrolls.
+  const rewound = useControls((c) => c.forkTarget !== null && isRewound(c.forkTarget));
+  const box = useRef<HTMLDivElement>(null);
+  // Announce only where the reader's own drive came to rest.
+  const settled = useControls((c) =>
+    holds && c.forkTarget !== null && Math.abs(c.forkShown - c.forkTarget) < 0.01
+      ? isRewound(c.forkShown)
+        ? "rewound"
+        : c.forkShown >= REWIND.reachedAll
+          ? "forward"
+          : null
+      : null,
+  );
+  return (
+    <div ref={box} className="mt-4 sm:mt-8">
+      <Button variant="secondary" onClick={() => drive(rewound ? REWIND.max : REWIND.min, reduced)}>
+        {rewound ? "Try it another way" : "Rewind"}
+      </Button>
+      <p role="status" className="sr-only">
+        {settled === "rewound" && "Back at the fork, before Alice spoke."}
+        {settled === "forward" && `As ${FRAMING}, the claim reached ${REACHED.join(" and ")}.`}
+      </p>
+      {!reduced && <RoverHandle box={box} />}
+    </div>
+  );
+}
+
+/** A touch that rests this long on the rover takes it; one that moves first is a page scroll. */
+const HOLD_MS = 150;
+/** Movement (px) that makes a resting touch a scroll, and the most a tap or click may move. */
+const SLOP = 10;
+
+type Press = {
+  id: number;
+  touch: boolean;
+  x: number;
+  y: number;
+  t0: number;
+  scrollY: number;
+  /** The rover is taken: moves drive it (a mouse at once, a touch after HOLD_MS at rest). */
+  engaged: boolean;
+  moved: boolean;
+  timer: number;
+};
+
+const aimed = (c: typeof controls) => Math.min(REWIND.max, Math.max(REWIND.min, c.forkTarget ?? c.forkShown));
+
+/** The draggable rover, placed over the canvas rover each frame. */
+function RoverHandle({ box }: { box: RefObject<HTMLDivElement | null> }) {
+  const reduced = useReduced();
+  const el = useRef<HTMLDivElement>(null);
+  const heading = useRef({ hx: 1, hy: 0, k: 1 });
+  const press = useRef<Press | null>(null);
+  const [held, setHeld] = useState(false);
+  const [onScreen, setOnScreen] = useState(false);
+  const inBeat = useControls((c) => beatAt(c.s).id === "rewind");
+  const value = useControls((c) => Math.round(aimed(c) * 100));
+  const text = useControls((c) => valueText(aimed(c)));
+  const shown = inBeat && onScreen;
+
+  useEffect(
+    () =>
+      onFrame(({ rover }) => {
+        const node = el.current;
+        if (!node) return;
+        const parent = node.offsetParent as HTMLElement | null;
+        const w = parent?.clientWidth ?? window.innerWidth;
+        const h = parent?.clientHeight ?? window.innerHeight;
+        setOnScreen(rover !== null && rover.x > 0 && rover.y > 0 && rover.x < w && rover.y < h);
+        if (!rover) return;
+        heading.current = { hx: rover.hx, hy: rover.hy, k: rover.k };
+        node.style.transform = `translate(${rover.x.toFixed(1)}px, ${rover.y.toFixed(1)}px) translate(-50%, -50%)`;
+      }),
+    [],
+  );
+
+  // A hidden handle never keeps focus: it goes back to the button while the beat is on screen.
+  useEffect(() => {
+    const node = el.current;
+    if (shown || !node || document.activeElement !== node) return;
+    const button = inBeat ? box.current?.querySelector("button") : null;
+    if (button) button.focus({ preventScroll: true });
+    else node.blur();
+  }, [shown, inBeat, box]);
+
+  const end = () => {
+    const p = press.current;
+    if (p) window.clearTimeout(p.timer);
+    press.current = null;
+    setHeld(false);
+  };
+
+  // While a touch has taken the rover, its moves are the rover's, not the page's (touch-action stays
+  // pan-y, so a swipe that never rests still scrolls). A scroll before the hold ends it.
+  useEffect(() => {
+    const node = el.current;
+    if (!node) return;
+    const onTouchMove = (e: TouchEvent) => {
+      if (press.current?.touch && press.current.engaged && e.cancelable) e.preventDefault();
+    };
+    const onScroll = () => {
+      const p = press.current;
+      if (p?.touch && !p.engaged) {
+        p.moved = true;
+        window.clearTimeout(p.timer);
+      }
+    };
+    node.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      node.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("scroll", onScroll);
+      if (press.current) window.clearTimeout(press.current.timer);
+    };
+  }, []);
+
+  const move = (next: number) => {
+    cancelAnimationFrame(driveRaf);
+    readerActs();
+    setControl("forkTarget", Math.min(REWIND.max, Math.max(REWIND.min, next)));
+  };
+
+  return (
+    <div
+      ref={el}
+      role="slider"
+      tabIndex={shown ? 0 : -1}
+      aria-hidden={shown ? undefined : true}
+      aria-label="Rover on its road, from the stone where the run went back"
+      aria-valuemin={Math.round(REWIND.min * 100)}
+      aria-valuemax={Math.round(REWIND.max * 100)}
+      aria-valuenow={value}
+      aria-valuetext={text}
+      aria-orientation="horizontal"
+      onPointerDown={(e: PointerEvent<HTMLDivElement>) => {
+        if (e.button !== 0) return;
+        const touch = e.pointerType !== "mouse";
+        const id = e.pointerId;
+        const p: Press = {
+          id,
+          touch,
+          x: e.clientX,
+          y: e.clientY,
+          t0: performance.now(),
+          scrollY: window.scrollY,
+          engaged: !touch,
+          moved: false,
+          timer: 0,
+        };
+        press.current = p;
+        if (touch) {
+          const node = e.currentTarget;
+          p.timer = window.setTimeout(() => {
+            if (press.current !== p || p.moved || window.scrollY !== p.scrollY) return;
+            p.engaged = true;
+            try {
+              node.setPointerCapture(id);
+            } catch {
+              // The pointer is already gone.
+            }
+            setHeld(true);
+          }, HOLD_MS);
+        } else {
+          e.currentTarget.setPointerCapture(id);
+          setHeld(true);
+        }
+      }}
+      onPointerMove={(e) => {
+        const p = press.current;
+        if (!p || p.id !== e.pointerId) return;
+        const dx = e.clientX - p.x;
+        const dy = e.clientY - p.y;
+        if (!p.engaged) {
+          // A touch that moves before it has rested is the page's scroll.
+          if (Math.hypot(dx, dy) > SLOP) {
+            p.moved = true;
+            window.clearTimeout(p.timer);
+          }
+          return;
+        }
+        if (Math.hypot(dx, dy) < 1) return;
+        p.moved = true;
+        p.x = e.clientX;
+        p.y = e.clientY;
+        // Along the rover's heading on screen: forward drives it on, back folds the run toward the stone.
+        const { hx, hy, k } = heading.current;
+        const along = dx * hx + dy * hy;
+        const from = controls.forkTarget ?? controls.forkShown;
+        move(from + (along / (k || 1)) * REWIND.perUnit);
+      }}
+      onPointerUp={(e) => {
+        const p = press.current;
+        if (!p || p.id !== e.pointerId) return;
+        // A tap or click that did not drag does what the button does.
+        const tap = !p.moved && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= SLOP && performance.now() - p.t0 < 500;
+        end();
+        if (tap && window.scrollY === p.scrollY) toggle(reduced);
+      }}
+      onPointerCancel={(e) => {
+        if (press.current?.id === e.pointerId) end();
+      }}
+      onLostPointerCapture={(e) => {
+        const p = press.current;
+        if (p?.id === e.pointerId && p.engaged) end();
+      }}
+      onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
+        const from = aimed(controls);
+        const steps: Record<string, number> = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 };
+        if (e.key === "Home") drive(REWIND.min, reduced);
+        else if (e.key === "End") drive(REWIND.max, reduced);
+        else if (e.key === "Enter" || e.key === " ") toggle(reduced);
+        else if (e.key in steps) move(from + steps[e.key]! * 0.05);
+        else return;
+        e.preventDefault();
+      }}
+      className={cn(
+        "absolute left-0 top-0 size-14 select-none rounded-full",
+        "touch-pan-y [-webkit-tap-highlight-color:transparent]",
+        held ? "cursor-grabbing" : "cursor-grab",
+        shown ? "visible" : "invisible",
+      )}
+    />
+  );
+}

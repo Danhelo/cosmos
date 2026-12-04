@@ -12,6 +12,7 @@
  */
 import { ink } from "./draw";
 import type { Frame } from "./frame";
+import { RAVINE, RAVINE_WIDTH } from "./world";
 
 const f32 = Math.fround;
 const fract = (x: number) => f32(x - Math.floor(x));
@@ -58,17 +59,35 @@ function fbm(x: number, y: number) {
   return v;
 }
 
-/** The shader's ground height at (x, y). */
+/** Distance from (x, y) to the ravine's centre line (worldShader.ts ravine). */
+function ravine(x: number, y: number) {
+  let d = Infinity;
+  for (let i = 1; i < RAVINE.length; i++) {
+    const [ax, ay] = RAVINE[i - 1]!;
+    const [bx, by] = RAVINE[i]!;
+    const px = x - ax;
+    const py = y - ay;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const h = Math.max(0, Math.min(1, (px * dx + py * dy) / (dx * dx + dy * dy)));
+    d = Math.min(d, Math.hypot(px - dx * h, py - dy * h));
+  }
+  return d;
+}
+
+/** The shader's ground height at (x, y): the fbm, a broad basin under the camps and the ravine's trough. */
 export function ground(x: number, y: number) {
   const h = fbm(f32(f32(x * f32(0.075)) + f32(3.1)), f32(f32(y * f32(0.075)) + f32(7.7)));
-  const s = Math.max(0, Math.min(1, (y + 70) / 65));
-  const valley = Math.exp(-((x / 6.5) ** 2)) * s * s * (3 - 2 * s);
-  return h - 0.22 * valley;
+  const bx = x / 10;
+  const by = (y - 7) / 9;
+  const basin = Math.exp(-(bx * bx + by * by));
+  const rv = ravine(x, y) / RAVINE_WIDTH;
+  return h - 0.16 * basin - 0.3 * Math.exp(-rv * rv);
 }
 
 /** The shader draws a line wherever ground * 26 crosses a whole number; every fifth is heavier. */
 const SCALE = 26;
-const GRID = { nx: 180, ny: 120, x0: -20, x1: 20, y0: -8, y1: 26 } as const;
+const GRID = { nx: 200, ny: 140, x0: -22, x1: 22, y0: -10, y1: 30 } as const;
 const MAX_LEVELS = 14;
 
 type Contour = { major: boolean; lines: Float32Array[] };
@@ -183,7 +202,8 @@ export function prepareFallbackGround() {
 export function drawFallbackGround(ctx: CanvasRenderingContext2D, f: Frame) {
   if (f.cam.pitch <= 1.0) return;
   prepareFallbackGround();
-  const fadeIn = Math.min(1, (f.cam.pitch - 1.0) / 0.3) * (0.6 + 0.4 * f.land);
+  const fadeIn = Math.min(1, (f.cam.pitch - 1.0) / 0.3) * (0.6 + 0.4 * f.land) * f.groundIn * (1 - f.fade);
+  if (fadeIn <= 0.001) return;
   const minor = new Path2D();
   const major = new Path2D();
   for (const c of contours!) {

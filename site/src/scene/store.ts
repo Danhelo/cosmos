@@ -1,35 +1,38 @@
 /*
- * The reader's controls, shared between DOM components (buttons, the rover handle) and the stage
- * loop without React renders per frame. Plain mutable values plus a subscribe for components that
- * must re-render when a value changes (a button label, the ledger rows).
+ * The reader's controls, shared between DOM components (buttons, rows, the rover handles) and the stage
+ * loop without React renders per frame. Plain mutable values plus a subscribe for components that must
+ * re-render when a value changes (a button label, the list's active row).
+ *
+ * Rule: a DOM label reads only the shown values (conditionShown, wayShown, forkShown, s), which the
+ * stage writes every frame from what it drew, so a label can never be stale. Leaving a beat resets its
+ * control to null (the stage does it).
+ *
+ * Contract (foundation; owned by unit A, additive changes only).
  */
-import { FORK_PHASES } from "./story";
+import type { WayStop } from "./story";
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
 
 export const controls = {
-  /**
-   * Rumour condition chosen by the reader with the phrase in the sentence, or null to follow scroll
-   * (first half of the beat: no auditor; second half: the auditor speaks through Alice).
-   * Scroll crossing the beat's midpoint, or leaving the beat, resets it to null.
-   */
-  rumour: null as 0 | 1 | null,
-  /**
-   * The reader's target for rollback progress f, or null to follow scroll. Set by the
-   * "Roll back to revision 17" button, the rover handle (drag or keys). Leaving the fork and record
-   * beats resets it to null.
-   */
+  /** spread: the reader's "Without Rover / With Rover" choice, or null to follow scroll (with Rover). */
+  condition: null as 0 | 1 | null,
+  /** ways: the row the reader pressed or focused, or null to follow scroll. */
+  wayStop: null as WayStop | null,
+  /** rewind: the reader's target for rollback progress f (button, drag, keys), or null to follow scroll. */
   forkTarget: null as number | null,
-  /** The f the stage actually drew last frame (eased). Read-only for components. */
+
+  /** Shown values: what the stage drew last frame. Read-only for components. */
+  conditionShown: 1 as 0 | 1,
+  wayShown: "seat" as WayStop,
   forkShown: 0,
-  /** The rumour condition the stage drew last frame. Read-only for components. */
-  rumourShown: 0 as 0 | 1,
-  /** Story time the stage drew last frame. Read-only for components. */
+  /** Story time the stage drew last frame (raw scroll, or the still under reduced motion). */
   s: 0,
 };
 
-export function setControl<K extends "rumour" | "forkTarget">(key: K, value: (typeof controls)[K]) {
+type ControlKey = "condition" | "wayStop" | "forkTarget";
+
+export function setControl<K extends ControlKey>(key: K, value: (typeof controls)[K]) {
   if (controls[key] === value) return;
   controls[key] = value;
   emit();
@@ -47,14 +50,7 @@ export function subscribe(listener: Listener) {
   };
 }
 
-/** The rollback phase a value of f is in. */
-export function forkPhase(f: number): "branch-0" | "replay" | "branch-1" {
-  if (f < FORK_PHASES.branch0End) return "branch-0";
-  if (f < FORK_PHASES.replayEnd) return "replay";
-  return "branch-1";
-}
-
-/* Per-frame listeners (for DOM that follows the canvas, like the rover handle). */
+/* Per-frame listeners (for DOM that follows the canvas, like the rover handles). */
 export type FrameInfo = {
   s: number;
   /** Rover position in CSS px relative to the stage, or null when off-screen or hidden. */
@@ -67,6 +63,8 @@ export type FrameInfo = {
     /** CSS px per ground unit at the rover, to turn a drag into road length. */
     k: number;
   } | null;
+  /** The screen boxes layers published this frame (Frame.boxes), e.g. the fork figure for the cosmos frame. */
+  boxes: Readonly<Record<string, { x: number; y: number; w: number; h: number }>>;
 };
 const frameListeners = new Set<(info: FrameInfo) => void>();
 export function onFrame(cb: (info: FrameInfo) => void) {

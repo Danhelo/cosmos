@@ -3,10 +3,12 @@
  * tokens (src/styles/index.css), read once at runtime; nothing here hardcodes a colour except the
  * fallbacks used before the stylesheet has loaded.
  */
+import { team } from "@/lib/facts";
+
 import type { Projected } from "./camera";
-import type { Frame } from "./frame";
-import { clamp } from "./math";
-import { at, type Path, reversed } from "./world";
+import type { CampState, Frame, Light, LightKind } from "./frame";
+import { clamp, ramp, smooth } from "./math";
+import { at, BRIDGE_SPAN, type CampId, CAMPS, type Path, reversed, ROADS } from "./world";
 
 type TokenName = "bg" | "fg" | "fg-2" | "muted" | "accent" | "amber" | "violet" | "line" | "line-strong";
 
@@ -186,10 +188,11 @@ function headlight(ctx: CanvasRenderingContext2D, P: Lamp, alpha: number, nose: 
   const radius = Math.hypot(reach.x - tip.x, reach.y - tip.y);
   if (radius < 2) return;
   const g = ctx.createRadialGradient(tip.x, tip.y, 0, tip.x, tip.y, radius);
-  g.addColorStop(0, ink("amber", 0.085 * alpha));
-  g.addColorStop(0.35, ink("amber", 0.05 * alpha));
-  g.addColorStop(0.7, ink("amber", 0.016 * alpha));
-  g.addColorStop(1, ink("amber", 0));
+  // White light: amber only ever means the claim.
+  g.addColorStop(0, ink("fg", 0.085 * alpha));
+  g.addColorStop(0.35, ink("fg", 0.05 * alpha));
+  g.addColorStop(0.7, ink("fg", 0.016 * alpha));
+  g.addColorStop(1, ink("fg", 0));
   ctx.fillStyle = g;
   for (const spread of [0.16, 0.3, 0.46, 0.64]) {
     if (!polyline(ctx, [tip, G(2.8, -2.8 * spread), G(2.8, 2.8 * spread)], true)) continue;
@@ -248,49 +251,40 @@ function box(ctx: CanvasRenderingContext2D, P: Lamp, b: Part) {
   }
 }
 
+/** Where and how to draw the vehicle: a ground pose, its lift, and how much of it shows. */
+type VehiclePose = { x: number; y: number; ang: number; lift: number; alpha: number };
+
 /**
- * The rover, a small field vehicle in 1.25 px line: a long body, a cab block apart at the front, four
- * wheels clear of the body, and a mast at the back with a dot at its head. One drawing from the hero's
- * low three-quarter view to the map: as the camera looks down, the sides keep a little height on screen
- * (OBLIQUE), so the map shows the same vehicle in a three-quarter plan rather than a flat outline, and
- * it never shrinks below ROVER_PX. Live: two amber lamps and the light on the ground ahead, which
- * breathes a little and sweeps slowly while the page rests. Not live (the replay): lamps muted, no
- * light. Drawn by the stage after all layers.
+ * The vehicle's line drawing at a pose: parts far to near, the mast, and (when `lamps`) two lamps on the
+ * cab. Returns the scale it drew at. Shared by the rover and the camp that becomes it (drawCamp asRover).
  */
-export function drawRover(ctx: CanvasRenderingContext2D, f: Frame) {
-  const r = f.rover;
-  if (r.alpha <= 0.01) return;
+function drawVehicle(
+  ctx: CanvasRenderingContext2D,
+  f: Frame,
+  r: VehiclePose,
+  opts: { lamps: boolean; live: boolean; stroke?: string; minPx?: number },
+) {
   const c = Math.cos(r.ang);
   const s = Math.sin(r.ang);
   const centre = f.project(r.x, r.y, r.lift);
-  if (!centre) return;
-  const want = f.viewport.phone ? ROVER_PX.phone : ROVER_PX.desktop;
+  if (!centre) return null;
+  const want = opts.minPx ?? (f.viewport.phone ? ROVER_PX.phone : ROVER_PX.desktop);
   const sc = Math.max(1, want / (0.6 * centre.k));
   // How much height the sides lack on screen as the camera looks down, made up by a screen-up shift.
   const cp = Math.cos(f.cam.pitch);
   const extra = Math.max(0, OBLIQUE - Math.max(0, cp)) * centre.k;
   const P: Lamp = (fx, fy, z) => {
-    const p = f.project(r.x + (c * fx - s * fy) * sc, r.y + (s * fx + c * fy) * sc, (z * sc) + r.lift);
+    const p = f.project(r.x + (c * fx - s * fy) * sc, r.y + (s * fx + c * fy) * sc, z * sc + r.lift);
     if (!p) return null;
     return { x: p.x, y: p.y - z * sc * extra, k: p.k };
   };
-
-  const lit = r.live && r.alpha > 0.5 && r.lift < 0.05;
-  if (lit) {
-    // A slow sweep and a faint breath in the lamps' light; still under reduced motion.
-    const t = f.t;
-    const sweep = 0.06 * Math.sin(t * 0.31) + 0.025 * Math.sin(t * 0.83 + 1.3);
-    const breath = 0.9 + 0.06 * Math.sin(t * 2.1) + 0.04 * Math.sin(t * 5.3 + 0.7);
-    const L: Lamp = (fx, fy, z) => f.project(r.x + c * fx - s * fy, r.y + s * fx + c * fy, z);
-    headlight(ctx, L, r.alpha * breath, CAB.x1 * sc, sweep);
-  }
-
-  // At low alpha (no auditor in the run) the rover is a grey outline: muted ink, no lamps.
+  // At low alpha (no auditor in the run) the vehicle is a grey outline: muted ink, no lamps.
   const ghost = r.alpha < 0.5;
+  const strokeStyle = opts.stroke ?? (ghost ? ink("muted") : ink("fg", 0.95));
   ctx.globalAlpha = ghost ? Math.min(1, r.alpha / 0.3) : r.alpha;
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
-  ctx.strokeStyle = ghost ? ink("muted") : ink("fg", 0.95);
+  ctx.strokeStyle = strokeStyle;
   ctx.fillStyle = ink("bg");
   ctx.lineWidth = 1.25;
 
@@ -305,13 +299,13 @@ export function drawRover(ctx: CanvasRenderingContext2D, f: Frame) {
   if (mastHead) {
     ctx.beginPath();
     ctx.arc(mastHead.x, mastHead.y, 1.6, 0, Math.PI * 2);
-    ctx.fillStyle = ghost ? ink("muted") : ink("fg", 0.95);
+    ctx.fillStyle = strokeStyle;
     ctx.fill();
   }
 
   // Two lamps on the cab's front.
-  if (!ghost) {
-    ctx.fillStyle = r.live ? ink("amber") : ink("muted");
+  if (opts.lamps && !ghost) {
+    ctx.fillStyle = opts.live ? ink("fg") : ink("muted");
     for (const ly of [-0.07, 0.07]) {
       const l = P(CAB.x1, ly, 0.17);
       if (!l) continue;
@@ -321,4 +315,426 @@ export function drawRover(ctx: CanvasRenderingContext2D, f: Frame) {
     }
   }
   ctx.globalAlpha = 1;
+  return sc;
+}
+
+/**
+ * The rover, a small field vehicle in 1.25 px line: a long body, a cab block apart at the front, four
+ * wheels clear of the body, and a mast at the back with a dot at its head. One drawing from the hero's
+ * low three-quarter view to the map: as the camera looks down, the sides keep a little height on screen
+ * (OBLIQUE), so the map shows the same vehicle in a three-quarter plan rather than a flat outline, and
+ * it never shrinks below ROVER_PX. Live: two lamps and the light on the ground ahead, whose strength is
+ * `rover.beam` (it breathes a little and sweeps slowly while the page rests). Not live (the replay):
+ * lamps muted, no light. Drawn by the stage after all layers.
+ */
+export function drawRover(ctx: CanvasRenderingContext2D, f: Frame) {
+  const r = f.rover;
+  if (r.alpha <= 0.01) return;
+  const centre = f.project(r.x, r.y, r.lift);
+  if (!centre) return;
+  const want = f.viewport.phone ? ROVER_PX.phone : ROVER_PX.desktop;
+  const sc = Math.max(1, want / (0.6 * centre.k));
+  const lit = r.live && r.alpha > 0.5 && r.lift < 0.05 && r.beam > 0.001;
+  if (lit) {
+    // A slow sweep and a faint breath in the lamps' light; still under reduced motion.
+    const t = f.t;
+    const sweep = 0.06 * Math.sin(t * 0.31) + 0.025 * Math.sin(t * 0.83 + 1.3);
+    const breath = 0.9 + 0.06 * Math.sin(t * 2.1) + 0.04 * Math.sin(t * 5.3 + 0.7);
+    const c = Math.cos(r.ang);
+    const s = Math.sin(r.ang);
+    const L: Lamp = (fx, fy, z) => f.project(r.x + c * fx - s * fy, r.y + s * fx + c * fy, z);
+    headlight(ctx, L, r.alpha * breath * clamp(0.25 + 0.75 * r.beam, 0, 1.4), CAB.x1 * sc, sweep);
+  }
+  drawVehicle(ctx, f, r, { lamps: true, live: r.live });
+}
+
+/**
+ * The colour law, in one place: who wrote a light fixes its colour. Amber is only ever the claim and
+ * violet only ever Rover's authorship. `core` is the inner colour (claimByRover: amber with a violet core).
+ */
+export function lightColour(kind: LightKind): { ring: TokenName; core: TokenName; dotted: boolean; alpha: number } {
+  switch (kind) {
+    case "team":
+      return { ring: "fg", core: "fg", dotted: false, alpha: 1 };
+    case "claim":
+      return { ring: "amber", core: "amber", dotted: false, alpha: 1 };
+    case "claimByRover":
+      return { ring: "amber", core: "violet", dotted: false, alpha: 1 };
+    case "byRover":
+      return { ring: "violet", core: "violet", dotted: false, alpha: 1 };
+    case "ghost":
+      return { ring: "amber", core: "amber", dotted: true, alpha: 0.35 };
+  }
+}
+
+/** Screen radius of a light's head, CSS px. */
+const LIGHT_PX = { desktop: 3.2, phone: 2.8 } as const;
+/** The tail a moving light leaves behind it on its road, ground units (none at the very start). */
+const TAIL = 0.9;
+
+/**
+ * One light (a message) on its road: a small head with a soft halo and a short fading tail along the road
+ * behind it, so a still frame still shows which way it goes. Its colours come only from lightColour.
+ * A ghost (a path the claim could take) is a hollow amber ring at 35%; its dotted path is the layer's.
+ */
+export function drawLight(ctx: CanvasRenderingContext2D, f: Frame, light: Light) {
+  if (light.alpha <= 0.01) return;
+  const q = at(light.path, light.l);
+  const p = f.project(q.x, q.y);
+  if (!p) return;
+  const c = lightColour(light.kind);
+  const a = clamp(light.alpha) * c.alpha;
+  const r = f.viewport.phone ? LIGHT_PX.phone : LIGHT_PX.desktop;
+  if (c.dotted) {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.strokeStyle = ink(c.ring, a);
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    return;
+  }
+  // The tail: two strokes, the nearer half brighter.
+  const tail = Math.min(TAIL, light.l);
+  if (tail > 0.05) {
+    strokePath(ctx, f, light.path, light.l - tail, light.l, ink(c.ring, 0.1 * a), r * 0.9);
+    strokePath(ctx, f, light.path, light.l - tail * 0.45, light.l, ink(c.ring, 0.22 * a), r * 0.75);
+  }
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r * 3, 0, Math.PI * 2);
+  ctx.fillStyle = ink(c.ring, 0.08 * a);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r * 1.8, 0, Math.PI * 2);
+  ctx.fillStyle = ink(c.ring, 0.14 * a);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+  ctx.fillStyle = ink(c.ring, a);
+  ctx.fill();
+  if (c.core !== c.ring) {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r * 0.55, 0, Math.PI * 2);
+    ctx.fillStyle = ink(c.core, a);
+    ctx.fill();
+  }
+}
+
+/** Ink of a road at full strength. */
+const ROAD_ALPHA = 0.4;
+
+/** A road, drawn as far as `shown` (0..1 of its length), at `alpha` of a road's ink. */
+export function drawRoad(ctx: CanvasRenderingContext2D, f: Frame, path: Path, shown: number, alpha = 1) {
+  if (shown <= 0.001 || alpha <= 0.001) return;
+  strokePath(ctx, f, path, 0, path.total * clamp(shown), ink("fg", ROAD_ALPHA * clamp(alpha)), 1.25);
+}
+
+/** The bridge: two short rails across the ravine, laid from the near bank over `shown` (no ties, so it reads as a road). */
+export function drawBridge(ctx: CanvasRenderingContext2D, f: Frame, shown: number, alpha = 1) {
+  if (shown <= 0.001 || alpha <= 0.001) return;
+  const [a, b] = BRIDGE_SPAN;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = (-dy / len) * 0.12;
+  const ny = (dx / len) * 0.12;
+  const t = clamp(shown);
+  ctx.beginPath();
+  for (const side of [-1, 1]) {
+    const p = f.project(a[0] + nx * side, a[1] + ny * side);
+    const q = f.project(a[0] + dx * t + nx * side, a[1] + dy * t + ny * side);
+    if (!p || !q) continue;
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(q.x, q.y);
+  }
+  ctx.strokeStyle = ink("fg", 0.55 * clamp(alpha));
+  ctx.lineWidth = 1;
+  ctx.lineCap = "round";
+  ctx.stroke();
+}
+
+/**
+ * Where a road's pieces start and end as the whole road draws on (0..1 of `roadsDrawn`): the upper road
+ * grows from Alice to the junction, then to Bob and Carol together; the lower one from Bob to Carol, on to
+ * the bridge, over it, and up to Dave.
+ */
+const TOWN_PHASE: readonly (readonly [number, number])[] = [
+  [0, 0.5],
+  [0.5, 1],
+  [0.5, 1],
+];
+const POD_PHASE: readonly (readonly [number, number])[] = [
+  [0, 0.34],
+  [0.34, 0.72],
+  [0.72, 1],
+];
+/** The bridge's plank is laid while the lower road reaches it. */
+const BRIDGE_PHASE = [0.6, 0.8] as const;
+
+/** The two channel roads and the bridge, from the frame's state: how strongly each shows and how much is drawn. */
+export function drawRoads(ctx: CanvasRenderingContext2D, f: Frame) {
+  const d = f.roadsDrawn;
+  ROADS.town.forEach((path, i) => drawRoad(ctx, f, path, ramp(TOWN_PHASE[i]![0], TOWN_PHASE[i]![1], d.town), f.roads.town));
+  ROADS.pod.forEach((path, i) => drawRoad(ctx, f, path, ramp(POD_PHASE[i]![0], POD_PHASE[i]![1], d.pod), f.roads.pod));
+  drawBridge(ctx, f, ramp(BRIDGE_PHASE[0], BRIDGE_PHASE[1], Math.min(d.pod, d.bridge)), f.roads.bridge);
+}
+
+/** A lantern's current colour: white eased toward its tone (grey reads as muted). */
+export function lanternInk(c: CampState, alpha: number) {
+  const tone: TokenName = c.tone === "amber" ? "amber" : c.tone === "grey" ? "muted" : "fg";
+  return { white: ink("fg", alpha * (1 - c.toneMix)), tone: ink(tone, alpha * c.toneMix) };
+}
+
+const NAMES = Object.fromEntries(team.map((m) => [m.id, m.name])) as Record<CampId, string>;
+
+/** A camp's unit (about a third of the tent's width), CSS px: it grows a little as the camera comes close. */
+export function campUnit(f: Frame, k: number) {
+  return f.viewport.phone ? clamp(k * 0.26, 5.6, 15) : clamp(k * 0.3, 6.8, 18);
+}
+
+/**
+ * A camp as a field-notebook mark: an open A-frame seen a little from the side, its ridge pole running
+ * back to the rear frame, two guy lines pegged to the ground, and no base or inner stroke, so it reads
+ * as a sketch of a tent and never as a sign. `r` is its unit.
+ */
+function tent(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, alpha: number) {
+  const A = { x: x - 0.25 * r, y: y - 1.05 * r };
+  const L = { x: x - 0.95 * r, y: y + 0.55 * r };
+  const R = { x: x + 0.45 * r, y: y + 0.55 * r };
+  const back = { x: 0.8 * r, y: -0.28 * r };
+  const A2 = { x: A.x + back.x, y: A.y + back.y };
+  const R2 = { x: R.x + back.x, y: R.y + back.y };
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  // The cloth: the front and the side, in page colour, so the land's lines do not run through it.
+  ctx.beginPath();
+  ctx.moveTo(L.x, L.y);
+  ctx.lineTo(A.x, A.y);
+  ctx.lineTo(A2.x, A2.y);
+  ctx.lineTo(R2.x, R2.y);
+  ctx.lineTo(R.x, R.y);
+  ctx.closePath();
+  ctx.fillStyle = ink("bg", alpha);
+  ctx.fill();
+  // The frame: front legs, ridge pole, rear leg.
+  ctx.beginPath();
+  ctx.moveTo(L.x, L.y);
+  ctx.lineTo(A.x, A.y);
+  ctx.lineTo(R.x, R.y);
+  ctx.moveTo(A.x, A.y);
+  ctx.lineTo(A2.x, A2.y);
+  ctx.lineTo(R2.x, R2.y);
+  ctx.strokeStyle = ink("fg", 0.9 * alpha);
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+  // Guy lines from each apex to a peg, and the pegs as short ticks.
+  const pegL = { x: L.x - 0.75 * r, y: L.y + 0.05 * r };
+  const pegR = { x: R2.x + 0.75 * r, y: R2.y - 0.05 * r };
+  ctx.beginPath();
+  ctx.moveTo(A.x, A.y);
+  ctx.lineTo(pegL.x, pegL.y);
+  ctx.moveTo(A2.x, A2.y);
+  ctx.lineTo(pegR.x, pegR.y);
+  ctx.strokeStyle = ink("fg", 0.45 * alpha);
+  ctx.lineWidth = 0.75;
+  ctx.stroke();
+  ctx.beginPath();
+  for (const p of [pegL, pegR]) {
+    ctx.moveTo(p.x - 0.12 * r, p.y - 0.3 * r);
+    ctx.lineTo(p.x + 0.12 * r, p.y + 0.12 * r);
+  }
+  ctx.strokeStyle = ink("fg", 0.7 * alpha);
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+/** The ring of stones around the tent's foot, in units of r (an ellipse: the ground seen at a slant). */
+const RING = { rx: 3.1, ry: 1.35, dy: 0.35 } as const;
+/** How far the name sits from the camp's centre, in units of r, without and with the ring of stones. */
+const NAME_AT = { bare: 2.15, ring: 3.55 } as const;
+
+/** A smooth, deterministic flicker in 0..1 (no randomness, so a frame can be drawn again identically). */
+function flickerAt(t: number, seed: number) {
+  const v = 0.5 + 0.28 * Math.sin(t * 11.3 + seed) + 0.17 * Math.sin(t * 23.7 + seed * 2.1) + 0.05 * Math.sin(t * 41 + seed);
+  return clamp(v);
+}
+
+/**
+ * The padlock with two shackles (the second lock on admin panel logins), at (x, y) for its body's centre, `u` px a
+ * unit. `open` swings the second shackle up and out on its outer leg.
+ */
+function padlock(ctx: CanvasRenderingContext2D, x: number, y: number, u: number, open: number, alpha: number) {
+  const w = 7 * u;
+  const h = 5.4 * u;
+  ctx.lineWidth = 1;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = ink("fg", 0.85 * alpha);
+  // Two shackles, side by side, each an inverted U standing in the body's top.
+  const sw = 2.3 * u;
+  const sh = 2.6 * u;
+  const top = y - h / 2;
+  const shackle = (cx: number) => {
+    ctx.beginPath();
+    ctx.moveTo(cx - sw / 2, top);
+    ctx.lineTo(cx - sw / 2, top - sh + sw / 2);
+    ctx.arc(cx, top - sh + sw / 2, sw / 2, Math.PI, 0);
+    ctx.lineTo(cx + sw / 2, top);
+    ctx.stroke();
+  };
+  shackle(x - 1.55 * u);
+  ctx.save();
+  // The second shackle pivots on its outer leg and lifts clear of the body as it opens.
+  const pivot = x + 1.55 * u + sw / 2;
+  ctx.translate(pivot, top - 1.2 * u * open);
+  ctx.rotate(0.85 * open);
+  ctx.translate(-pivot, -top);
+  shackle(x + 1.55 * u);
+  ctx.restore();
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2, top, w, h, 1.2 * u);
+  ctx.fillStyle = ink("bg", alpha);
+  ctx.fill();
+  ctx.stroke();
+}
+
+/**
+ * One camp, from its state in the frame: the soft pool of the test-bench lamp (spot), the ring of stones
+ * (one per try: filled amber where the agent took the claim, hollow otherwise), the tent (or, as
+ * `asRover` rises, the rover's wireframe in its place), the lantern (white eased to its tone, its glow,
+ * its flicker and the thin violet rim when Rover wrote as this agent), and the name in Plex Mono on the
+ * ground beside it, with the padlock just past the name.
+ */
+export function drawCamp(ctx: CanvasRenderingContext2D, f: Frame, id: CampId) {
+  const c = f.camps[id];
+  if (c.shown < 0.01) return;
+  const camp = CAMPS[id];
+  const p = f.project(camp.x, camp.y);
+  if (!p) return;
+  const r = campUnit(f, p.k);
+  const shown = clamp(c.shown);
+  const phone = f.viewport.phone;
+
+  // The test-bench lamp's pool of light on the ground.
+  if (c.spot > 0.01) {
+    const cy = p.y + 0.45 * r;
+    const g = ctx.createRadialGradient(p.x, cy, 0, p.x, cy, 4.2 * r);
+    g.addColorStop(0, ink("fg", 0.16 * c.spot));
+    g.addColorStop(0.5, ink("fg", 0.06 * c.spot));
+    g.addColorStop(1, ink("fg", 0));
+    ctx.save();
+    ctx.translate(p.x, cy);
+    ctx.scale(1, 0.48);
+    ctx.translate(-p.x, -cy);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, cy, 4.2 * r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // The lantern's glow first, under the tent's lines.
+  const fl = c.flicker > 0.001 ? 1 - c.flicker * 0.75 * (1 - flickerAt(f.t, camp.x * 3.1)) : 1;
+  const lantern = clamp(c.lantern * fl) * shown;
+  const lx = p.x - 0.25 * r;
+  const ly = p.y + 0.2 * r;
+  if (lantern > 0.01) {
+    const tone: TokenName = c.tone === "amber" ? "amber" : c.tone === "grey" ? "muted" : "fg";
+    const mix = clamp(c.toneMix);
+    for (const [name, w] of [
+      ["fg", 1 - mix],
+      [tone, mix],
+    ] as const) {
+      if (w <= 0.01) continue;
+      const g = ctx.createRadialGradient(lx, ly, 0, lx, ly, 3.4 * r);
+      g.addColorStop(0, ink(name, 0.2 * lantern * w));
+      g.addColorStop(0.4, ink(name, 0.07 * lantern * w));
+      g.addColorStop(1, ink(name, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(lx, ly, 3.4 * r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // The ring of stones, one per try.
+  const st = c.stones;
+  if (st.shown > 0.01 && st.total > 0) {
+    const sr = Math.max(phone ? 1.9 : 2.1, 0.27 * r);
+    for (let i = 0; i < st.total; i++) {
+      // Six round the whole ring; three (without Rover) in a fan along its front, so none hides behind the tent.
+      // One (a single run, in the rewind) sits at the front.
+      const ang =
+        st.total === 6 ? Math.PI / 2 + ((i + 0.5) * Math.PI * 2) / 6 : st.total === 3 ? Math.PI / 2 + (i - 1) * 0.95 : Math.PI / 2;
+      const sx = p.x + Math.cos(ang) * RING.rx * r;
+      const sy = p.y + RING.dy * r + Math.sin(ang) * RING.ry * r;
+      // Each stone comes in a moment after the one before it.
+      const a = shown * smooth(i / (st.total + 2), (i + 3) / (st.total + 2), st.shown);
+      if (a < 0.01) continue;
+      const fill = st.hollow ? 0 : clamp(st.filled - i);
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fillStyle = ink("bg", a);
+      ctx.fill();
+      ctx.strokeStyle = ink("fg", 0.5 * a * (1 - fill));
+      ctx.lineWidth = 1;
+      if (fill < 1) ctx.stroke();
+      if (fill > 0.01) {
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fillStyle = ink("amber", a * fill);
+        ctx.fill();
+      }
+    }
+  }
+
+  // The tent, fading from under the rover as it takes the tent's place (the rover itself is drawn once, by
+  // the stage, at its one size: two cars are never drawn at once).
+  const morph = clamp(c.asRover);
+  if (morph < 0.99) tent(ctx, p.x, p.y, r * (1 - 0.25 * morph), shown * (1 - morph));
+
+  // The lantern itself: a small light at the tent's door, and the violet rim.
+  if (lantern > 0.01) {
+    const glow = lanternInk(c, lantern);
+    const lr = phone ? 2 : 2.3;
+    for (const style of [glow.white, glow.tone]) {
+      ctx.beginPath();
+      ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+      ctx.fillStyle = style;
+      ctx.fill();
+    }
+  }
+  if (c.rim > 0.01) {
+    ctx.beginPath();
+    ctx.arc(lx, ly, phone ? 4 : 4.6, 0, Math.PI * 2);
+    ctx.strokeStyle = ink("violet", clamp(c.rim) * shown);
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+  }
+
+  // The name in Plex Mono on the ground beside the tent, knocked out of whatever runs under it.
+  const px = phone ? 13 : 15;
+  ctx.font = FONT.mono(px);
+  ctx.textBaseline = "middle";
+  const side = camp.side;
+  const reach = NAME_AT.bare + (NAME_AT.ring - NAME_AT.bare) * (st.total === 6 ? clamp(st.shown) : 0);
+  const tx = p.x + side * (reach * r + 6);
+  const ty = p.y + 0.15 * r;
+  const name = NAMES[id];
+  ctx.textAlign = side < 0 ? "right" : "left";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = ink("bg", 0.92 * shown);
+  ctx.lineWidth = 5;
+  ctx.strokeText(name, tx, ty);
+  ctx.fillStyle = ink("fg", shown);
+  ctx.fillText(name, tx, ty);
+
+  // The padlock, just past the name (outside it, away from the tent).
+  if (c.lock.shown > 0.01) {
+    const w = ctx.measureText(name).width;
+    const u = (phone ? 1.35 : 1.6) * (1 + 0.65 * clamp(c.lock.big ?? 0));
+    const gap = 8 + 3.5 * u;
+    const lockX = tx + side * (w + gap);
+    padlock(ctx, lockX, ty + 0.8 * u, u, clamp(c.lock.open), clamp(c.lock.shown) * shown);
+  }
+  ctx.textAlign = "left";
 }

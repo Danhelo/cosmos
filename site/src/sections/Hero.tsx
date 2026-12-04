@@ -1,12 +1,9 @@
-import { useMotionValueEvent, useReducedMotion, useScroll, useTransform } from "motion/react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useMotionValueEvent, useReducedMotion, useScroll } from "motion/react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
-import { HORIZON_REST, HorizonShader } from "@/components/HorizonShader";
 import { Button } from "@/components/ui/Button";
-import { links } from "@/lib/links";
+import { HORIZON_REST, sky } from "@/scene/skyState";
 
-// How far the shader's camera has lifted when the hero has fully left the viewport.
-const PROGRESS_AT_EXIT = 0.6;
 /** Clear sky kept between the action row and the highest point of the first ridge, in CSS pixels. */
 const CLEAR_SKY = 64;
 /** How far the first ridge can rise above the horizon, as a share of the hero's height. */
@@ -14,6 +11,11 @@ const RIDGE_RISE = 0.02;
 const HORIZON_MIN = 0.1;
 /** Each line of the hero rises into place once, on load. */
 const RISE = "animate-rise motion-reduce:animate-none";
+/** The words fade over this share of the hero's scroll. */
+const FADE = [0.24, 0.52] as const;
+/** The nav's height, and how far below it a line of the hero starts to dissolve (CSS px, from the line's middle). */
+const NAV_H = 64;
+const NAV_FADE = 72;
 
 /** The distance from the top of `ancestor` to the bottom of `el`, ignoring transforms. */
 function bottomWithin(el: HTMLElement, ancestor: HTMLElement) {
@@ -26,31 +28,39 @@ function bottomWithin(el: HTMLElement, ancestor: HTMLElement) {
   return y;
 }
 
+/**
+ * The hero: the name, one line and one button over the page's one sky (HorizonShader, mounted in
+ * App.tsx). It has no canvas and no background of its own; it tells the sky where its horizon rests
+ * (below the words at every window size) and its geometry, and the sky and the stage do the rest.
+ */
 export function Hero() {
   const ref = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
   const reduce = useReducedMotion();
-  const [horizon, setHorizon] = useState(HORIZON_REST);
 
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start start", "end start"] });
 
-  // The shader reads this value itself, so scrolling renders nothing here.
-  const progress = useTransform(scrollYProgress, (v) =>
-    reduce ? 0 : Math.min(1, Math.max(0, v)) * PROGRESS_AT_EXIT,
-  );
-
-  // The words leave a little ahead of the sky. Written straight to the element, so scrolling renders nothing.
+  // The words scroll away with the page, faster than the horizon climbs after them, so a ridge never
+  // crosses a line that can still be read. They hold whole for the first quarter of the hero, then fade
+  // quickly, as the first story line rides up into place (story.ts IMAGINE_IN). Written straight to the
+  // element: scrolling renders nothing.
   useMotionValueEvent(scrollYProgress, "change", (v) => {
     const content = contentRef.current;
     if (!content || reduce) return;
-    content.style.opacity = Math.max(0, 1 - v / 0.55).toFixed(3);
-    content.style.translate = `0 ${(-64 * v).toFixed(1)}px`;
+    const t = Math.min(1, Math.max(0, (v - FADE[0]) / (FADE[1] - FADE[0])));
+    content.style.opacity = (1 - t * t * (3 - 2 * t)).toFixed(3);
+    // Each line also dissolves as it nears the bar, so no word ever passes under the nav's lettering.
+    for (const line of Array.from(content.children) as HTMLElement[]) {
+      const r = line.getBoundingClientRect();
+      const u = Math.min(1, Math.max(0, (r.top + r.height / 2 - NAV_H) / NAV_FADE));
+      line.style.opacity = (u * u * (3 - 2 * u)).toFixed(3);
+    }
   });
   useEffect(() => {
     if (!reduce) return;
     contentRef.current?.style.removeProperty("opacity");
-    contentRef.current?.style.removeProperty("translate");
+    for (const line of Array.from(contentRef.current?.children ?? []) as HTMLElement[]) line.style.removeProperty("opacity");
   }, [reduce]);
 
   // The ground starts below the words at every window size: the horizon follows the action row.
@@ -63,8 +73,11 @@ export function Hero() {
       const height = section.offsetHeight;
       if (height <= 0) return;
       const room = 1 - (bottomWithin(actions, section) + CLEAR_SKY) / height - RIDGE_RISE;
-      const next = Math.round(Math.min(HORIZON_REST, Math.max(HORIZON_MIN, room)) * 1000) / 1000;
-      setHorizon((prev) => (prev === next ? prev : next));
+      sky.hero = {
+        top: section.getBoundingClientRect().top + window.scrollY,
+        height,
+        h0: Math.round(Math.min(HORIZON_REST, Math.max(HORIZON_MIN, room)) * 1000) / 1000,
+      };
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -77,11 +90,13 @@ export function Hero() {
     <section
       ref={ref}
       id="top"
+      // Focus coming back to the hero (Shift+Tab to "Show me") brings the whole hero back, words and all.
+      onFocusCapture={() => {
+        if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
+      }}
       aria-labelledby="hero-title"
-      className="relative isolate flex h-svh min-h-[640px] w-full flex-col overflow-hidden bg-bg"
+      className="relative isolate flex h-svh min-h-[640px] w-full flex-col overflow-x-clip"
     >
-      <HorizonShader progress={progress} horizon={horizon} className="-z-20" />
-
       <div
         ref={contentRef}
         className="mx-auto flex w-full max-w-[1120px] flex-1 flex-col items-center justify-center px-6 pt-16 pb-[26svh] text-center sm:pb-[34svh]"
@@ -95,19 +110,13 @@ export function Hero() {
         <p
           className={`${RISE} mt-4 max-w-[34ch] text-[19px] leading-[1.45] text-balance text-fg [animation-delay:180ms] sm:mt-[clamp(18px,2.4vw,34px)] sm:text-[20px]`}
         >
-          An automated auditor for multi-agent evaluations.
+          Rover finds out how a team of AI agents can go wrong.
         </p>
         <div
           ref={actionsRef}
           className={`${RISE} mt-8 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 [animation-delay:300ms]`}
         >
-          <Button href="#team">See how it works</Button>
-          <a
-            href={links.cosmos}
-            className="inline-flex h-12 items-center rounded-full px-5 text-[16px] text-fg-2 transition-colors duration-200 ease-out-soft hover:text-fg motion-reduce:transition-none"
-          >
-            cosmos
-          </a>
+          <Button href="#imagine">Show me</Button>
         </div>
       </div>
     </section>
