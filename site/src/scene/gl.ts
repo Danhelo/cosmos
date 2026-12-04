@@ -18,8 +18,16 @@ export type FullscreenGl<U extends string> = {
   readonly pixelScale: number;
   /** True while the context is lost (between webglcontextlost and a successful restore). */
   readonly lost: boolean;
-  /** Draws one frame. Does nothing while the context is lost. */
-  draw: (set: UniformSetter<U>) => void;
+  /**
+   * True when a frame can be drawn: the context is live and its program linked. False while lost, and
+   * for good once a restore failed to rebuild the program (the caller keeps its fallback).
+   */
+  readonly usable: boolean;
+  /**
+   * Draws one frame. Does nothing unless usable. `scissor` (device px, x and y from the bottom-left)
+   * limits the pixels shaded to that box; the rest of the canvas keeps what it had.
+   */
+  draw: (set: UniformSetter<U>, scissor?: readonly [number, number, number, number] | null) => void;
   /** Re-measures the parent; true when the backing store changed (and was cleared). */
   resize: () => boolean;
   /** 1 full resolution; lower to render fewer pixels on slow machines (the canvas is stretched). */
@@ -69,6 +77,7 @@ export function createFullscreenGl<U extends string>(
   const g = gl;
 
   let lost = false;
+  let broken = false;
   let destroyed = false;
   let quality = 1;
   let prog: WebGLProgram | null = null;
@@ -112,8 +121,17 @@ export function createFullscreenGl<U extends string>(
   };
   const onRestored = () => {
     if (destroyed) return;
+    // A restore that cannot rebuild the program (a GPU reset that left it unable to link) stays lost
+    // for good: the caller is told again, so it keeps its fallback instead of drawing with no program.
+    if (!init()) {
+      broken = true;
+      opts.onLost?.();
+      return;
+    }
     lost = false;
-    if (init()) opts.onRestored?.();
+    resize();
+    g.viewport(0, 0, canvas.width, canvas.height);
+    opts.onRestored?.();
   };
   canvas.addEventListener("webglcontextlost", onLost);
   canvas.addEventListener("webglcontextrestored", onRestored);
@@ -141,13 +159,22 @@ export function createFullscreenGl<U extends string>(
       return pixelScale;
     },
     get lost() {
-      return lost;
+      return lost || broken;
     },
-    draw(set) {
+    get usable() {
+      return !lost && !broken && !destroyed;
+    },
+    draw(set, scissor) {
       // A destroyed engine never draws: under StrictMode a second engine owns the same context, and a
       // late callback from the first (a font load, a resize) would set uniforms on the wrong program.
-      if (lost || destroyed) return;
+      if (lost || broken || destroyed) return;
       set(g, loc);
+      if (scissor) {
+        const [x, y, w, h] = scissor;
+        if (w <= 0 || h <= 0) return;
+        g.enable(g.SCISSOR_TEST);
+        g.scissor(Math.floor(x), Math.floor(y), Math.ceil(w), Math.ceil(h));
+      } else g.disable(g.SCISSOR_TEST);
       g.drawArrays(g.TRIANGLES, 0, 3);
     },
     resize,

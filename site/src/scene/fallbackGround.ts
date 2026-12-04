@@ -177,7 +177,8 @@ export function prepareFallbackGround() {
 
 /**
  * Strokes the contour map onto the overlay when the camera looks down onto the map (pitch above 1),
- * before any layer draws. Lines under the copy column drop to 40%, as in the shader.
+ * before any layer draws. The shader's ink: fg at 12% in 0.75 px, every fifth line at 18% in 1 px, and
+ * nearly silent (10%) under the copy column.
  */
 export function drawFallbackGround(ctx: CanvasRenderingContext2D, f: Frame) {
   if (f.cam.pitch <= 1.0) return;
@@ -203,16 +204,17 @@ export function drawFallbackGround(ctx: CanvasRenderingContext2D, f: Frame) {
   }
   const q = f.viewport.quiet;
   const stroke = (k: number) => {
-    ctx.lineWidth = 1;
     ctx.lineJoin = "round";
-    ctx.strokeStyle = ink("accent", 0.14 * k * fadeIn);
+    ctx.lineWidth = 0.75;
+    ctx.strokeStyle = ink("fg", 0.12 * k * fadeIn);
     ctx.stroke(minor);
-    ctx.strokeStyle = ink("accent", 0.22 * k * fadeIn);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = ink("fg", 0.18 * k * fadeIn);
     ctx.stroke(major);
   };
   ctx.save();
   if (q.w > 0 && q.h > 0) {
-    // Outside the column at full strength (even-odd clip: the viewport minus the column), inside at 40%.
+    // Outside the column at full strength (even-odd clip: the viewport minus the column), inside at 10%.
     const outside = new Path2D();
     outside.rect(0, 0, f.viewport.width, f.viewport.height);
     outside.rect(q.x, q.y, q.w, q.h);
@@ -223,7 +225,7 @@ export function drawFallbackGround(ctx: CanvasRenderingContext2D, f: Frame) {
     ctx.beginPath();
     ctx.rect(q.x, q.y, q.w, q.h);
     ctx.clip();
-    stroke(0.4);
+    stroke(0.1);
   } else stroke(1);
   ctx.restore();
 }

@@ -1,7 +1,8 @@
 /*
  * Unit "sky": the L2 sentence. It arrives with the sky, once the camera's tilt is under way
- * (SENTENCE_IN), then its six step words light in turn with story time, in step with the runs
- * above (beats/sky.ts STEP_AT). Then the command, which copies when pressed.
+ * (SENTENCE_IN). Each of its six step words lights as the sky above shows that step (beats/sky.ts
+ * STEP_AT): the run lifted, other runs laid out, driven, analysed, the run reviewed, the claims
+ * checked. Scrolling back unlights them. Then the command, which copies when pressed.
  */
 import { useEffect, useRef } from "react";
 

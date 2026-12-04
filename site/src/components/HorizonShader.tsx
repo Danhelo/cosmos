@@ -118,7 +118,9 @@ void main() {
   float lift = pr * pr * (3.0 - 2.0 * pr);
   float dusk = 1.0 - smoothstep(0.0, 0.7, pr);
 
-  float horizon = u_horizon - lift * 1.15 + m.y * 0.006;
+  // The land takes no pointer parallax: the world stage draws the same ridges under the hero's foot
+  // and carries them on below its edge, and it has no pointer, so a parallax here would split them in two.
+  float horizon = u_horizon - lift * 1.15;
   float alt = max(uv.y - horizon, 0.0);
   // The glow sits right of centre; on a narrow screen it stays inside the frame.
   float gx = min(0.17 * aspect, 0.32) - m.x * 0.01;
@@ -165,10 +167,10 @@ void main() {
   for (int i = 0; i < 5; i++) {
     float fi = float(i);
     float k = fi / 4.0;
-    float base = horizon - 0.03 - k * k * 0.25 - lift * k * 0.55 + m.y * k * 0.01;
+    float base = horizon - 0.03 - k * k * 0.25 - lift * k * 0.55;
     float amp = mix(0.05, 0.13, k);
     float freq = mix(3.0, 1.0, k) * widen;
-    float shift = u_time * mix(0.004, 0.034, k * k) + m.x * mix(0.004, 0.05, k) + fi * 17.3;
+    float shift = u_time * mix(0.004, 0.034, k * k) + fi * 17.3;
     float seed = fi * 31.7;
     float r = dune(p.x * freq + shift, seed);
     float r2 = dune((p.x + px) * freq + shift, seed);
@@ -446,7 +448,12 @@ function createHorizon(canvas: HTMLCanvasElement, initialProgress: number, initi
     if (settling) {
       mouse.x += (targetMouse.x - mouse.x) * 0.04;
       mouse.y += (targetMouse.y - mouse.y) * 0.04;
-      shownProgress = still ? progress : shownProgress + (progress - shownProgress) * 0.14;
+      // The altitude eases by time, not by frame (0.14 per 60 Hz frame): the world stage
+      // (src/scene/Stage.tsx) replays the same ease to hold its horizon on this one, so the two
+      // agree at any frame rate and the handoff never shows two horizons.
+      const k = 1 - Math.pow(0.86, dt * 60);
+      shownProgress = reduce ? progress : shownProgress + (progress - shownProgress) * k;
+      if (Math.abs(progress - shownProgress) < 5e-4) shownProgress = progress;
       dirty = true;
     }
 

@@ -27,8 +27,13 @@ const of = ([a, n]: readonly [number, number]) => `${a} of ${n}`;
 
 const PHRASE_TEXT = { 0: "no auditor", 1: "the auditor" } as const;
 
-const PHRASE =
-  "relative cursor-pointer bg-transparent p-0 text-fg underline decoration-line-strong decoration-dotted underline-offset-[5px] transition-[text-decoration-color] duration-150 ease-[var(--ease-out-soft)] hover:decoration-fg-2 after:absolute after:inset-x-[-4px] after:inset-y-[-13px] after:content-['']";
+/**
+ * The phrase is the page's one kind of control, an outline pill like "Roll back to revision 17", set in
+ * the sentence at the sentence's size. Its hit area reaches 44 px tall without moving the line. Its focus
+ * ring sits on its own border, so the words and the comma on either side stay readable.
+ */
+const PILL = "inline-block rounded-full border px-[0.5em] leading-[1.3]";
+const PHRASE = `${PILL} relative cursor-pointer focus-visible:outline-offset-0 whitespace-nowrap border-line-strong bg-transparent text-fg transition-[border-color,background-color] duration-200 ease-[var(--ease-out-soft)] hover:border-muted hover:bg-fg/[0.06] active:bg-fg/[0.1] motion-reduce:transition-none after:absolute after:inset-x-[-6px] after:inset-y-[-10px] after:content-['']`;
 
 /** The sentence face without its top margin, for the paragraphs stacked in one cell. */
 const FLUSH = `${BODY.replace("mt-5 ", "")} col-start-1 row-start-1`;
@@ -101,13 +106,13 @@ export function RumourCopy({ titleId }: { titleId: string }) {
             className={`${FLUSH} invisible`}
           >
             {lead(c)}
-            <span className="whitespace-nowrap">{PHRASE_TEXT[c]}</span>
+            <span className={`${PILL} whitespace-nowrap border-transparent`}>{PHRASE_TEXT[c]}</span>
             {result(c)}
           </p>
         ))}
         <p className={FLUSH}>
           <span ref={leadRef}>{lead(cond)}</span>
-          <button type="button" aria-describedby={hintId} onClick={toggle} className={`${PHRASE} whitespace-nowrap`}>
+          <button type="button" aria-describedby={hintId} onClick={toggle} className={PHRASE}>
             {PHRASE_TEXT[cond]}
           </button>
           <span ref={changing}>{result(cond)}</span>

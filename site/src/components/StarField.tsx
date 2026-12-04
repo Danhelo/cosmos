@@ -379,15 +379,27 @@ function createField(
  * A quiet starfield for the cosmos section. Stars drift slowly, twinkle, and lean a
  * little toward the pointer. It fills its positioned parent, draws behind the content
  * and takes no pointer events. Behind the `quiet` element the stars thin out, so small
- * text over the sky stays sharp.
+ * text over the sky stays sharp. It runs only while it is on screen, its tab is visible and its
+ * parent says it shows (`active`).
  */
-export function StarField({ className, quiet }: { className?: string; quiet?: RefObject<HTMLElement | null> }) {
+export function StarField({
+  className,
+  quiet,
+  active: shown = true,
+}: {
+  className?: string;
+  quiet?: RefObject<HTMLElement | null>;
+  /** False while the field is hidden by its parent (opacity 0): the loop stops and scrolls are ignored. */
+  active?: boolean;
+}) {
   const reduceMotion = useReducedMotion();
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fieldRef = useRef<Field | null>(null);
   const [supported, setSupported] = useState(true);
   const [active, setActive] = useState(false);
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -420,7 +432,7 @@ export function StarField({ className, quiet }: { className?: string; quiet?: Re
     document.addEventListener("visibilitychange", sync);
     // The canvas is pinned while the content scrolls over it, so both are measured again after a scroll.
     const onScroll = () => {
-      if (onScreen) field.invalidateRect();
+      if (onScreen && shownRef.current) field.invalidateRect();
     };
     window.addEventListener("scroll", onScroll, { passive: true });
 
@@ -438,14 +450,14 @@ export function StarField({ className, quiet }: { className?: string; quiet?: Re
   useEffect(() => {
     const field = fieldRef.current;
     if (!field) return;
-    const run = active && !reduceMotion;
+    const run = active && shown && !reduceMotion;
     field.setStill(reduceMotion === true);
     field.setRunning(run);
     if (!run) field.render();
-  }, [active, reduceMotion, supported]);
+  }, [active, shown, reduceMotion, supported]);
 
   useEffect(() => {
-    if (!active || reduceMotion) return;
+    if (!active || !shown || reduceMotion) return;
     // The field sits behind the content and takes no events itself, so it listens on the window.
     // The handlers only store what happened: the canvas is measured in the frame loop, never here.
     const onMove = (event: PointerEvent) => {
@@ -460,7 +472,7 @@ export function StarField({ className, quiet }: { className?: string; quiet?: Re
       document.documentElement.removeEventListener("pointerleave", onLeave);
       onLeave();
     };
-  }, [active, reduceMotion]);
+  }, [active, shown, reduceMotion]);
 
   return (
     <div ref={hostRef} aria-hidden className={cn("pointer-events-none absolute inset-0 overflow-clip", className)}>

@@ -120,6 +120,7 @@ export function horizonAt(s: number, lead: Lead) {
   const end = smooth(7.6, 8.4, s);
   const dusk = 1 - smooth(0, 0.7, lead.prog) + 0.42 * end;
   const lift = lerp(heroLift(lead.prog), 0.3, smooth(7.25, 8.2, s));
-  const ridge = 1 - smooth(lead.s0 + 0.12, lead.s0 + 0.5, s) * (1 - smooth(7.45, 8.2, s));
+  // The ridges hand over to the contour map across most of the tilt, so the two line systems overlap.
+  const ridge = 1 - smooth(lead.s0 + 0.1, lead.s0 + 0.75, s) * (1 - smooth(7.45, 8.2, s));
   return { dusk, lift, ridge };
 }

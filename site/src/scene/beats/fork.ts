@@ -3,15 +3,18 @@
  *
  * f (Frame.fork, 0..1) is the run's progress, by FORK_PHASES:
  * - 0 .. B0, live: up the trunk (the shared history) past revision 17 and down branch-0 to its end.
- *   In the record beat the rover stops partway up the trunk: the rejected attempt, which leaves no road.
- * - B0 .. B1, the rollback: branch-0 stays where it ended, its rover parked there as a grey outline.
- *   A new run starts from Alice's camp with its lights off and re-runs the trunk up to 17 on a dotted
+ *   In the record beat the rover stops partway up the trunk and tries a turn it is refused: the rejected
+ *   attempt, which leaves no road and no mark (`attempt`, at REJECTED_AT).
+ * - B0 .. B1, the rollback: branch-0 stays where it ended, its rover greyed to an outline there, which
+ *   gives way to a small end tick once branch-1 is under way. A new run starts from Alice's camp with its lights off and re-runs the trunk up to 17 on a dotted
  *   line (the replay makes no model calls), as the cosmos chart draws it.
  * - B1 .. 1, live on branch-1, drawn only as the rover drives it. The rover reaches Carol, then the
  *   claim crosses pod to Dave (facts.ts fork: branch-1 reached Carol and Dave).
  *
- * Scroll drives f through `forkScroll`. The fork beat rests with the rover at branch-0's end, lights on,
- * so the reader is the one who rolls back; scrolling past the rest does it for a reader who has not.
+ * Scroll drives f through `forkScroll`: branch-0, a short park at its end (the reader may roll back
+ * there), then the rollback over most of a viewport, the replay given four tenths of it. The fork beat
+ * rests on the finished fork, held for 0.3 before its copy fades, so the fork and its sentence are seen
+ * together; the button there shows branch-0 again. Reduced motion holds that same still.
  *
  * Lettering: the revision 17 milepost (violet, the auditor's hand) once the rover reaches it, and one
  * label per road, its framing, in serif italic along the calmest stretch that clears everything else.
@@ -39,8 +42,8 @@ const LIVE0 = trunk.total + branch0.total;
 const B0 = FORK_PHASES.branch0End;
 const B1 = FORK_PHASES.replayEnd;
 /** The rover reaches Carol at the end of branch-1 here; then the claim crosses pod to Dave. */
-const B1_DRIVE = 0.85;
-const POD_END = 0.985;
+export const B1_DRIVE = 0.85;
+export const POD_END = 0.985;
 /** Share of the replay spent handing over: the old rover greys out, the new one appears at Alice. */
 const HANDOFF = 0.14;
 /** Where the record beat's rover stops on the trunk (its rejected attempt), as a share of the trunk. */
@@ -55,19 +58,36 @@ const NAMES = Object.fromEntries(team.map((m) => [m.id, m.name])) as Record<(typ
 const SCROLL = {
   /** Record beat: up the trunk to the stop. */
   drive: [record.from + 0.1, record.rest - 0.2] as const,
-  /** Fork beat: on from the stop past 17 and down branch-0, parked well before the rest. */
-  branch0: [forkBeat.from + 0.05, forkBeat.rest - 0.35] as const,
-  /** Past the rest: a reader who has not rolled back sees it done as the copy leaves. */
-  rollback: [forkBeat.rest, forkBeat.to] as const,
+  /** Fork beat: on from the stop past 17 and down branch-0 to its end. */
+  branch0: [forkBeat.from + 0.05, forkBeat.from + 0.4] as const,
+  /** Parked at branch-0's end until here, then the rollback, finished 0.28 before the rest. */
+  rollback: [forkBeat.from + 0.52, forkBeat.rest - 0.28] as const,
 };
-/** The rejected attempt is written once the rover has stopped. */
-export const REJECTED_AT = record.rest - 0.17;
+/** Share of the scrolled rollback given to the replay (it is 0.15 of f, but the moment to see). */
+const REPLAY_SHARE = 0.42;
+
+/**
+ * The rejected attempt, in the record beat once the rover has stopped: it turns its nose toward a
+ * spur that is never drawn, is stopped short at REJECTED_AT (the ledger's line types in that frame,
+ * and the operation lights in the legend), then backs onto the trunk before the rest.
+ */
+export const REJECTED_AT = record.rest - 0.14;
+const ATTEMPT = { out: REJECTED_AT - 0.06, back: [REJECTED_AT + 0.035, REJECTED_AT + 0.11] as const };
+
+/** How far the rover is into its refused turn at story time s (0 on the trunk, 1 stopped). */
+function attempt(s: number) {
+  // Accelerating into the turn, halted at once at REJECTED_AT; eased back.
+  const out = ramp(ATTEMPT.out, REJECTED_AT, s);
+  return out * out * (1 - smooth(ATTEMPT.back[0], ATTEMPT.back[1], s));
+}
 
 /** Scroll's value of f at story time s (the reader's controls may hold another). */
 export function forkScroll(s: number) {
   if (s < forkBeat.from) return F_STOP * smooth(SCROLL.drive[0], SCROLL.drive[1], s);
-  if (s < forkBeat.rest) return lerp(F_STOP, B0, smooth(SCROLL.branch0[0], SCROLL.branch0[1], s));
-  return lerp(B0, 1, smooth(SCROLL.rollback[0], SCROLL.rollback[1], s));
+  if (s < SCROLL.rollback[0]) return lerp(F_STOP, B0, smooth(SCROLL.branch0[0], SCROLL.branch0[1], s));
+  // Eased in and out over the whole rollback; inside it, the replay's share of the scroll, then branch-1's.
+  const u = smooth(SCROLL.rollback[0], SCROLL.rollback[1], s);
+  return u < REPLAY_SHARE ? lerp(B0, B1, u / REPLAY_SHARE) : lerp(B1, 1, (u - REPLAY_SHARE) / (1 - REPLAY_SHARE));
 }
 
 export type ForkState = {
@@ -112,14 +132,15 @@ export function forkState(f: number): ForkState {
 
 /**
  * Where the ledger's rows sit on the stage (CSS px, stage-relative) and how visible they are,
- * written by the Ledger component: the roads end above it and the camera keeps the camps clear of it.
+ * written by the Ledger component: the overlay is cleared under it and the camera keeps the camps clear of it.
  */
 export const ledgerBox = { x: 0, y: 0, w: 0, h: 0, opacity: 0 };
 
 /** The rover handle's state, written by ForkControls: a held rover lifts a little off the ground. */
 export const handleState = { held: false };
 
-type Box = { x: number; y: number; w: number; h: number };
+/** A screen box; `round` marks a point on a road, tested against a label's own rotated outline. */
+type Box = { x: number; y: number; w: number; h: number; round?: boolean };
 const overlaps = (a: Box, b: Box) =>
   b.w > 0 && a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 const grow = (b: Box, m: number): Box => ({ x: b.x - m, y: b.y - m, w: b.w + 2 * m, h: b.h + 2 * m });
@@ -133,22 +154,36 @@ let lastT = 0;
 const ROCK_DELAY = 0.15;
 const ROCK_SECONDS = 0.8;
 
-/** The old run's rover, parked at branch-0's end from the rollback on. */
-function ghostPose(st: ForkState, fade: number): RoverPose | null {
+/**
+ * The old run's rover at branch-0's end from the rollback on: solid to a grey outline as the rollback
+ * takes it out of the run, fainter through the replay, then gone as branch-1 gets under way, leaving
+ * the end tick. (drawRover draws alpha under 0.5 as the outline at alpha / 0.3.)
+ */
+function ghostPose(st: ForkState, f: number, fade: number): RoverPose | null {
   if (st.phase === "branch-0") return null;
   const end = at(branch0, branch0.total);
-  return {
-    path: branch0,
-    l: branch0.total,
-    x: end.x,
-    y: end.y,
-    ang: end.ang,
-    lift: 0,
-    // From solid to the grey outline as the rollback takes it out of the run.
-    alpha: lerp(1, 0.3, st.hand) * fade,
-    live: false,
-    reverse: false,
-  };
+  const outline = lerp(0.3, 0.105, ramp(HANDOFF, 1, st.r));
+  const alpha = (st.hand < 1 ? lerp(1, 0.3, st.hand) : outline) * (1 - smooth(B1, B1 + 0.12, f)) * fade;
+  return { path: branch0, l: branch0.total, x: end.x, y: end.y, ang: end.ang, lift: 0, alpha, live: false, reverse: false };
+}
+
+/** A short muted tick across branch-0 where it ended: what is left of the old run's rover. */
+function endTick(ctx: CanvasRenderingContext2D, f: Frame, alpha: number) {
+  const q = at(branch0, branch0.total);
+  const p = f.project(q.x, q.y);
+  const back = f.project(q.x - Math.cos(q.ang) * 0.2, q.y - Math.sin(q.ang) * 0.2);
+  if (!p || !back) return;
+  const hl = Math.hypot(p.x - back.x, p.y - back.y) || 1;
+  const nx = -(p.y - back.y) / hl;
+  const ny = (p.x - back.x) / hl;
+  ctx.beginPath();
+  ctx.moveTo(p.x - nx * 6, p.y - ny * 6);
+  ctx.lineTo(p.x + nx * 6, p.y + ny * 6);
+  ctx.strokeStyle = ink("muted", alpha);
+  ctx.lineWidth = 1.5;
+  ctx.lineCap = "round";
+  ctx.setLineDash([]);
+  ctx.stroke();
 }
 
 export const forkLayer: Layer = {
@@ -182,6 +217,17 @@ export const forkLayer: Layer = {
         const l = onTrunk ? st.d : st.b0;
         const q = at(path, l);
         f.rover = { path, l, x: q.x, y: q.y, ang: q.ang, lift: 0, alpha: 1, live: true, reverse: false };
+        // The refused attempt: nose turned off the trunk toward a spur that is never drawn, a short way
+        // out (in screen px, so it reads the same at every zoom), then back.
+        const a = f.beat === "record" ? attempt(f.s) : 0;
+        if (a > 0) {
+          const p = f.project(q.x, q.y);
+          const unit = p ? 1 / p.k : 0;
+          const turn = 0.62 * a;
+          f.rover.ang = q.ang - turn;
+          f.rover.x += (Math.cos(q.ang - turn / 2) * 6 + Math.sin(q.ang) * 9) * unit * a;
+          f.rover.y += (Math.sin(q.ang - turn / 2) * 6 - Math.cos(q.ang) * 9) * unit * a;
+        }
       } else if (st.phase === "replay") {
         // The new run, lights off: it re-runs the shared history from Alice's camp up to 17.
         const q = at(trunk, st.rd);
@@ -192,7 +238,7 @@ export const forkLayer: Layer = {
       }
 
       // The ledger is lettering, so the rover never drives behind it: it fades out over the 26 px above
-      // the rule (on desktop, Alice's camp and the trunk's foot sit under the ledger).
+      // the rule (on the phone the trunk's foot runs down under it).
       const lb = ledgerBox;
       if (lb.opacity > 0.01 && lb.w > 0) {
         const p = f.project(f.rover.x, f.rover.y);
@@ -249,12 +295,17 @@ export const forkLayer: Layer = {
   },
   draw(ctx, f) {
     const land = f.land;
-    if (land < 0.01 || f.fork <= 0) return;
+    if (land < 0.01) return;
+    if (f.fork <= 0) {
+      clearUnderLedger(ctx, f);
+      return;
+    }
     const st = forkState(f.fork);
     // Lettering and the old rover leave first when the camera tilts up to the sky; roads go with the land.
     const lettered = land * (1 - smooth(forkBeat.to, forkBeat.to + 0.3, f.s));
 
-    underLedger(ctx, f, (c) => {
+    {
+      const c = ctx;
       // The replay: branch-1's copy of the shared history, dotted beside the trunk up to where the new
       // run has re-read it. It stays once branch-1 runs live, as cosmos draws branch-1.
       if (st.phase !== "branch-0" && st.rd > 0) {
@@ -271,73 +322,70 @@ export const forkLayer: Layer = {
       }
       // branch-1: exists only from the replay's end, as far as the rover has driven it.
       if (st.phase === "branch-1") strokePath(c, f, branch1, 0, st.b1, ink("amber", 0.95 * land), 2.25);
-    });
+    }
+    clearUnderLedger(ctx, f);
 
     // The claim crossing pod from Carol to Dave, on the channel the rumour used.
     if (st.pod > 0) podLight(ctx, f, st.pod, land);
 
-    const ghost = ghostPose(st, 1 - smooth(forkBeat.to, forkBeat.to + 0.3, f.s));
+    const leaving = 1 - smooth(forkBeat.to, forkBeat.to + 0.3, f.s);
+    const ghost = ghostPose(st, f.fork, leaving);
     if (ghost && ghost.alpha > 0.01) drawRover(ctx, { ...f, rover: ghost });
+    const tick = st.phase === "branch-0" ? 0 : smooth(0.4, 1, st.hand) * land * leaving;
+    if (tick > 0.01) endTick(ctx, f, tick);
 
     if (lettered < 0.01) return;
     const placed: Box[] = [];
     // Labels hold still while the rover drives on: they keep clear of everything but the moving rover,
     // and appear only once it has passed them.
-    const fixed = obstacles(ctx, f, ghost);
+    const fixed = labelObstacles(ctx, f, ghost);
 
     // The milepost of revision 17, once the rover first reaches it. Placed first: the auditor's mark.
     const post = st.phase === "branch-0" ? smooth(trunk.total - 0.05, trunk.total + 0.4, st.d) : 1;
     if (post > 0.01) milepost(ctx, f, post * lettered, fixed, placed);
 
     // One label per road: how the claim was framed on it. branch-0's goes muted once it is rolled back.
-    const px = f.viewport.phone ? 15 : 16;
-    roadLabel(ctx, f, branch0, FRAMING.branch0, ink(st.hand > 0.5 ? "muted" : "fg-2", lettered), px, fixed, placed, st.b0);
-    if (st.phase === "branch-1") roadLabel(ctx, f, branch1, FRAMING.branch1, ink("fg-2", lettered), px, fixed, placed, st.b1);
+    // Each keeps clear of the other roads as far as they are drawn, so no label lies across a trail.
+    const px = f.viewport.phone ? 14 : 16;
+    const trunkBoxes = roadBoxes(f, trunk, Math.min(st.d, trunk.total));
+    const b1Boxes = st.phase === "branch-1" ? roadBoxes(f, branch1, st.b1).concat(roadBoxes(f, LINKS.carolDave, st.pod > 0 ? LINKS.carolDave.total : 0)) : [];
+    const muted = ink(st.hand > 0.5 ? "muted" : "fg-2", lettered);
+    if (st.phase === "branch-1") {
+      // branch-1's label first: it is the live road, and the branch-0 label finds room around it.
+      // On a phone's small map the fork's own roads crowd its first stretch; its head margin covers them.
+      const others = f.viewport.phone ? [] : [...trunkBoxes, ...roadBoxes(f, branch0, branch0.total)];
+      roadLabel(ctx, f, branch1, FRAMING.branch1, ink("fg-2", lettered), px, [...fixed, ...others], placed, st.b1);
+    }
+    roadLabel(ctx, f, branch0, FRAMING.branch0, muted, px, [...fixed, ...trunkBoxes, ...b1Boxes], placed, st.b0);
   },
 };
 
-/** The overlay's own scratch canvas, for roads that must end cleanly above the ledger. */
-let scratch: HTMLCanvasElement | null = null;
+/** Height of the soft edge above the ledger, and the gap left clear between it and the top rule. */
+const EDGE = 24;
+const GAP = 12;
 
 /**
- * Draws `paint` so that nothing it draws passes behind the ledger: over the ledger's width, the
- * strokes fade out across the 24 px above its top rule and stop 12 px above it.
+ * Nothing on the overlay passes behind the ledger: over its width, whatever the layers so far have drawn
+ * (the roads, the approach road, a trail) fades out across the EDGE px above its top rule and is gone
+ * from GAP px above it. One erase on the overlay, as strong as the ledger is shown; the ground under it
+ * is the WebGL canvas and stays.
  */
-function underLedger(ctx: CanvasRenderingContext2D, f: Frame, paint: (c: CanvasRenderingContext2D) => void) {
+function clearUnderLedger(ctx: CanvasRenderingContext2D, f: Frame) {
   const lb = ledgerBox;
-  if (lb.opacity < 0.01 || lb.w <= 0 || typeof document === "undefined") {
-    paint(ctx);
-    return;
-  }
-  const canvas = ctx.canvas as HTMLCanvasElement;
-  scratch ??= document.createElement("canvas");
-  if (scratch.width !== canvas.width || scratch.height !== canvas.height) {
-    scratch.width = canvas.width;
-    scratch.height = canvas.height;
-  }
-  const c = scratch.getContext("2d");
-  if (!c) {
-    paint(ctx);
-    return;
-  }
-  c.setTransform(1, 0, 0, 1, 0, 0);
-  c.clearRect(0, 0, scratch.width, scratch.height);
-  c.setTransform(ctx.getTransform());
-  paint(c);
-  // Erase: transparent at 36 px above the rule, fully erased from 12 px above it down.
-  const top = lb.y - 12;
-  const fade = c.createLinearGradient(0, top - 24, 0, top);
-  fade.addColorStop(0, "rgba(0,0,0,0)");
-  fade.addColorStop(1, `rgba(0,0,0,${lb.opacity.toFixed(3)})`);
-  c.globalCompositeOperation = "destination-out";
-  c.fillStyle = fade;
-  c.fillRect(lb.x - 16, top - 24, lb.w + 32, 24);
-  c.fillStyle = `rgba(0,0,0,${lb.opacity.toFixed(3)})`;
-  c.fillRect(lb.x - 16, top, lb.w + 32, f.viewport.height - top + 4);
-  c.globalCompositeOperation = "source-over";
+  if (lb.opacity < 0.01 || lb.w <= 0) return;
+  const bx = lb.x - 16;
+  const bw = lb.w + 32;
+  const top = lb.y - GAP;
+  const o = lb.opacity.toFixed(3);
   ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.drawImage(scratch, 0, 0);
+  ctx.globalCompositeOperation = "destination-out";
+  const fade = ctx.createLinearGradient(0, top - EDGE, 0, top);
+  fade.addColorStop(0, "rgba(0,0,0,0)");
+  fade.addColorStop(1, `rgba(0,0,0,${o})`);
+  ctx.fillStyle = fade;
+  ctx.fillRect(bx, top - EDGE, bw, EDGE);
+  ctx.fillStyle = `rgba(0,0,0,${o})`;
+  ctx.fillRect(bx, top, bw, f.viewport.height - top + 4);
   ctx.restore();
 }
 
@@ -393,7 +441,7 @@ function podLight(ctx: CanvasRenderingContext2D, f: Frame, u: number, land: numb
 }
 
 /** What labels must keep clear of: the copy, the ledger, the parked old rover and every camp. */
-function obstacles(ctx: CanvasRenderingContext2D, f: Frame, ghost: RoverPose | null): Box[] {
+function labelObstacles(ctx: CanvasRenderingContext2D, f: Frame, ghost: RoverPose | null): Box[] {
   const out: Box[] = [];
   const q = f.viewport.quiet;
   if (q.w > 0) out.push(grow(q, 12));
@@ -415,8 +463,21 @@ function obstacles(ctx: CanvasRenderingContext2D, f: Frame, ghost: RoverPose | n
     if (!p) continue;
     const r = clamp(p.k * 0.2, 3.5, 6.5);
     const w = ctx.measureText(NAMES[id]).width + r + 14;
-    // The name may sit on either side (the base layer chooses), so both are kept clear.
-    out.push({ x: p.x - w, y: p.y - r * 1.6 - 4, w: 2 * w, h: r * 2.4 + 10 });
+    // The tent, and the name on the camp's own side (the side the base layer letters it on).
+    out.push({ x: p.x - r * 1.6, y: p.y - r * 1.6 - 4, w: r * 3.2, h: r * 2.4 + 10 });
+    out.push({ x: c.side < 0 ? p.x - w : p.x, y: p.y - r * 1.6 - 4, w, h: r * 2.4 + 10 });
+  }
+  return out;
+}
+
+/** Small boxes along a road's drawn stretch on screen, for labels to keep clear of. */
+function roadBoxes(f: Frame, path: Path, upTo: number): Box[] {
+  const out: Box[] = [];
+  const r = 5;
+  for (let l = 0; l <= upTo + 1e-6; l += 0.15) {
+    const q = at(path, Math.min(l, upTo));
+    const p = f.project(q.x, q.y);
+    if (p) out.push({ x: p.x - r, y: p.y - r, w: 2 * r, h: 2 * r, round: true });
   }
   return out;
 }
@@ -485,26 +546,70 @@ function roadLabel(
   upTo = path.total,
 ) {
   ctx.font = FONT.serifItalic(px);
+  // The placement depends only on where the road and the things to avoid are on screen: it is kept
+  // until the camera moves a pixel or an obstacle moves, so a still or scrolling-only frame reuses it.
+  const end = f.project(at(path, path.total).x, at(path, path.total).y);
+  const startP = f.project(at(path, 0).x, at(path, 0).y);
+  if (!end || !startP) return;
+  const key = [startP.x, startP.y, end.x, end.y, f.viewport.width, f.viewport.height, px]
+    .concat(...[...avoid, ...placed].map((b) => [b.x, b.y, b.w, b.h]))
+    .map((n) => Math.round(n))
+    .join(",");
+  const hit = labelCache.get(text);
+  const best = hit && hit.key === key ? hit.best : placeLabel(ctx, f, path, text, px, avoid, placed);
+  if (!hit || hit.key !== key) labelCache.set(text, { key, best });
+  if (!best) return;
+  // Lettered only once the rover has driven past it, so the name never runs ahead of the road.
+  const shown = smooth(best.end + 0.2, best.end + 0.9, upTo);
+  if (shown < 0.01) return;
+  placed.push(best.box);
+  ctx.globalAlpha = shown;
+  ctx.save();
+  ctx.translate(best.x, best.y);
+  ctx.rotate(best.ang);
+  ctx.fillStyle = style;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, 0, 0);
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
+type Placement = { cost: number; x: number; y: number; ang: number; box: Box; end: number };
+const labelCache = new Map<string, { key: string; best: Placement | null }>();
+
+/** The search behind roadLabel: the calmest clear chord along the road, or null when none clears. */
+function placeLabel(
+  ctx: CanvasRenderingContext2D,
+  f: Frame,
+  path: Path,
+  text: string,
+  px: number,
+  avoid: Box[],
+  placed: Box[],
+): Placement | null {
   const width = ctx.measureText(text).width;
   // The road on screen, sampled densely enough to measure its bend under a label.
   const pts: { x: number; y: number }[] = [];
   for (let l = 0; l <= path.total + 1e-6; l += 0.05) {
     const q = at(path, l);
     const p = f.project(q.x, q.y);
-    if (!p) return;
+    if (!p) return null;
     pts.push({ x: p.x, y: p.y });
   }
   const run = [0];
   for (let i = 1; i < pts.length; i++) run.push(run[i - 1]! + Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y));
   const total = run[run.length - 1]!;
   const need = width + 8;
-  if (total < need + 40) return;
+  // Room kept clear at the fork (the milepost) and at the road's end (the rover): less on a phone's map.
+  const [head, tail] = f.viewport.phone ? [10, 14] : [24, 28];
+  if (total < need + head + tail) return null;
 
-  let best: { cost: number; x: number; y: number; ang: number; box: Box; end: number } | null = null;
+  let best: Placement | null = null;
   let j = 0;
   // Leave the fork and the road's end clear: the milepost and the rover live there.
   for (let i = 0; i < pts.length; i += 2) {
-    if (run[i]! < 24 || run[i]! + need > total - 28) continue;
+    if (run[i]! < head || run[i]! + need > total - tail) continue;
     while (j < pts.length - 1 && run[j]! - run[i]! < need) j++;
     const a = pts[i]!;
     const b = pts[j]!;
@@ -527,26 +632,30 @@ function roadLabel(
       const hw = (Math.abs(Math.cos(ang)) * width + Math.abs(Math.sin(ang)) * px) / 2;
       const hh = (Math.abs(Math.sin(ang)) * width + Math.abs(Math.cos(ang)) * px) / 2;
       const box = { x: mx - hw, y: my - hh, w: 2 * hw, h: 2 * hh };
-      const hits = [...avoid, ...placed].filter((o) => overlaps(box, o)).length;
-      const cost = (inView(box, f) ? 0 : 1000) + hits * 400 + bend * 6 + steep * steep * 40 + (side < 0 ? 0 : 1);
+      // Road points against the label's own rotated outline (its upright box would be far too big on a
+      // slanted label); everything else against the box.
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      let hits = 0;
+      let near = 0;
+      for (const o of [...avoid, ...placed]) {
+        if (!o.round) {
+          if (overlaps(box, o)) hits++;
+          continue;
+        }
+        const dx = o.x + o.w / 2 - mx;
+        const dy = o.y + o.h / 2 - my;
+        const u = Math.abs(dx * ca + dy * sa) - width / 2 - o.w / 2;
+        const v = Math.abs(-dx * sa + dy * ca) - px / 2 - o.h / 2;
+        if (u < 0 && v < 0) hits++;
+        // Closer to another road than to its own reads as that road's label.
+        else if (u < 10 && v < 14) near++;
+      }
+      const cost = (inView(box, f) ? 0 : 1000) + hits * 400 + Math.min(near, 8) * 30 + bend * 6 + steep * steep * 40 + (side < 0 ? 0 : 1);
       if (!best || cost < best.cost) best = { cost, x: mx, y: my, ang, box, end: j * 0.05 };
     }
   }
-  if (!best || best.cost >= 400) return;
-  // Lettered only once the rover has driven past it, so the name never runs ahead of the road.
-  const shown = smooth(best.end + 0.2, best.end + 0.9, upTo);
-  if (shown < 0.01) return;
-  placed.push(best.box);
-  ctx.globalAlpha = shown;
-  ctx.save();
-  ctx.translate(best.x, best.y);
-  ctx.rotate(best.ang);
-  ctx.fillStyle = style;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(text, 0, 0);
-  ctx.restore();
-  ctx.globalAlpha = 1;
+  return best && best.cost < 400 ? best : null;
 }
 
 /** For DOM controls: progress clamped to the fork beat's own range. */

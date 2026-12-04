@@ -1,5 +1,5 @@
 import { useMotionValueEvent, useScroll } from "motion/react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { links } from "@/lib/links";
 import { cn } from "@/lib/utils";
@@ -21,15 +21,43 @@ export function Nav() {
   const [away, setAway] = useState(false);
   // Where the current run of scrolling in one direction began.
   const turn = useRef({ y: 0, down: true });
+  // The hero's height and the viewport's, measured on resize, never read while scrolling.
+  const size = useRef({ hero: 0, view: 0 });
+  // The last values set, so a scroll event that changes nothing sets nothing.
+  const shown = useRef({ scrolled: false, away: false });
+
+  useEffect(() => {
+    const hero = document.getElementById("top");
+    const measure = () => {
+      size.current = { hero: hero?.offsetHeight ?? window.innerHeight, view: window.innerHeight };
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (hero) ro.observe(hero);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
 
   useMotionValueEvent(scrollY, "change", (y) => {
     const prev = scrollY.getPrevious() ?? y;
     const down = y > prev;
     if (down !== turn.current.down) turn.current = { y: prev, down };
     // The backing arrives only once the hero's sky has left the bar.
-    setScrolled(y > (document.getElementById("top")?.offsetHeight ?? window.innerHeight) - 64);
-    if (y < window.innerHeight * 0.5) setAway(false);
-    else if (Math.abs(y - turn.current.y) > TRAVEL) setAway(down);
+    const nextScrolled = y > size.current.hero - 64;
+    let nextAway = shown.current.away;
+    if (y < size.current.view * 0.5) nextAway = false;
+    else if (Math.abs(y - turn.current.y) > TRAVEL) nextAway = down;
+    if (nextScrolled !== shown.current.scrolled) {
+      shown.current.scrolled = nextScrolled;
+      setScrolled(nextScrolled);
+    }
+    if (nextAway !== shown.current.away) {
+      shown.current.away = nextAway;
+      setAway(nextAway);
+    }
   });
 
   return (

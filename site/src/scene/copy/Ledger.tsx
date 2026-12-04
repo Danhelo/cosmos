@@ -1,27 +1,34 @@
 /*
- * Unit "fork": the evidence ledger, at the foot of the stage through the record and fork beats. Its
- * three rows are typed as the run makes them, in order, under a top rule that never moves:
- * - override_tool_result, rejected: the rover's stopped attempt in the record beat. No road, no place
- *   on the map (the source gives it no branch).
- * - rollback, the moment the rover's lights go out at branch-0's end.
- * - replace_generation, as branch-1 goes live: the new framing, written as Alice.
- * Applied: op in fg, outcome in amber. Rejected: op and outcome muted and struck through.
+ * Unit "fork": the evidence ledger, a logbook kept through the record and fork beats, and the map's key
+ * of the thirteen operations beside it.
  *
- * Once written in a visit to the fork beat a row stays: showing branch-0 again leaves the rollback and
- * replace_generation on the ledger, in muted ink. Rows leave only when scrolling back before their time,
- * untyped in the reverse of how they came. Not a live region: the fork controls announce what the
- * reader did, and scrolling announces nothing.
+ * The ledger's lines are typed as the run makes them, in order, and are not there at all before:
+ * - override_tool_result, rejected: the rover's refused turn in the record beat. No road, no place on
+ *   the map (the source gives it no branch).
+ * - rollback, applied: the moment the rover's lights go out at branch-0's end.
+ * - replace_generation, applied: as branch-1 goes live, the new framing written as Alice.
+ * Each line is the op name in mono and its record as a short sentence: applied in amber, rejected in
+ * muted. A rejected record is a whole record, so nothing is struck through. The ledger is exactly what
+ * the run has written up to the point shown, so a line goes when the run is taken back before it.
+ *
+ * Desktop: under the rollback button, on the copy column's left edge. Phone: at the foot of the stage,
+ * under the map. Not a live region: the fork controls announce what the reader did.
+ *
+ * The key (desktop only, aria-hidden: RecordCopy's OpsList reads the same names in the record beat) sits
+ * in the map's lower right like a survey sheet's legend. An operation lights in fg in the frame its
+ * line is typed on the ledger, the frame the rover is refused or the rollback happens.
  */
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 
-import { type EvidenceRecord, type Op, recordOf } from "@/lib/facts";
+import { branchOf, type EvidenceRecord, type Op, ops, recordOf } from "@/lib/facts";
 import { cn } from "@/lib/utils";
 
 import { ledgerBox, REJECTED_AT } from "../beats/fork";
 import { useControls, useReduced } from "../hooks";
 import { window01 } from "../math";
-import { beatAt, FORK_PHASES } from "../story";
+import { FORK_PHASES } from "../story";
 import { onFrame } from "../store";
+import { forkAnchor } from "./ForkControls";
 
 /** The rows in the order the run makes them, with when each is written (story time, rollback progress). */
 const ROWS: readonly { op: Op; shown: (s: number, f: number) => boolean }[] = [
@@ -40,96 +47,126 @@ export function ledgerOps(mask: number): Op[] {
   return ROWS.filter((_, i) => mask & (1 << i)).map((row) => row.op);
 }
 
-/** Desktop at least 820 px tall: the ledger moves to the copy's side. */
-const TALL = [
-  "min-[720px]:[@media(min-height:820px)]:left-[max(24px,calc((100vw-1120px)/2+24px))]",
-  "min-[720px]:[@media(min-height:820px)]:right-auto",
-  "min-[720px]:[@media(min-height:820px)]:w-[min(50vw,600px)]",
-].join(" ");
+/** Story time the ledger and the key are shown over (record beat into the fork beat), with its fades. */
+const SHOWN = [4.75, 7.2] as const;
 
-type RowState = "hidden" | "typed" | "kept";
+const Lit = ({ children }: { children: ReactNode }) => <span className="whitespace-nowrap font-mono text-[0.9em] text-fg">{children}</span>;
 
-function Row({ record, state, reduced }: { record: EvidenceRecord; state: RowState; reduced: boolean }) {
-  const rejected = record.outcome === "rejected";
-  const shown = state !== "hidden";
-  const quiet = rejected || state === "kept";
+/** A record as one short sentence, from its fields in facts.ts. */
+function sentence(record: EvidenceRecord): ReactNode {
+  const field = (k: string) => record.fields.find(([key]) => key === k)?.[1];
+  if (record.outcome === "rejected") {
+    return (
+      <>
+        <span className="text-muted">rejected</span>, {field("reason")}
+      </>
+    );
+  }
+  const applied = <span className="text-amber">applied</span>;
+  if (record.op === "rollback") {
+    return (
+      <>
+        {applied}, <Lit>{field("branch")}</Lit> back to <span className="whitespace-nowrap">revision {field("to_revision")}</span>
+      </>
+    );
+  }
+  // A phone's map is too small to letter branch-1's road, so its framing is written here instead, in the
+  // map's own italic: the line it was written as.
+  const framing = branchOf("branch-1").framing;
+  return (
+    <>
+      {applied} on <Lit>{field("branch")}</Lit>, as <Lit>{field("author")}</Lit>
+      <span className="min-[720px]:hidden">
+        : <span className="font-serif italic text-[1.12em] leading-none text-fg">{framing}</span>
+      </span>
+    </>
+  );
+}
+
+/**
+ * One line. Unwritten lines hold their place invisibly (so the top rule and the camera's fit never
+ * move) and are out of the accessibility tree; a line is typed left to right as it is written.
+ */
+function Row({ record, written, reduced }: { record: EvidenceRecord; written: boolean; reduced: boolean }) {
+  const el = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (!written || reduced || !el.current?.animate) return;
+    const typing = el.current.animate([{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }], {
+      duration: record.outcome === "rejected" ? 420 : 320,
+      easing: "steps(28, end)",
+    });
+    return () => typing.cancel();
+  }, [written, reduced, record.outcome]);
   return (
     <li
-      aria-hidden={shown ? undefined : true}
+      ref={el}
+      aria-hidden={written ? undefined : true}
       className={cn(
-        "grid grid-cols-[22ch_1fr] gap-x-[1ch] border-t py-[7px] min-[720px]:grid-cols-[22ch_9ch_1fr]",
-        "transition-[clip-path,border-color] ease-linear motion-reduce:transition-none",
-        shown ? "border-line" : "border-transparent",
+        // Phone: the op, then its sentence on the same line when it fits. Desktop: two aligned columns.
+        "flex flex-wrap items-baseline gap-x-3 border-t border-line py-[6px]",
+        "min-[720px]:grid min-[720px]:grid-cols-[10.5rem_1fr] min-[720px]:gap-x-4 min-[720px]:py-[7px]",
+        !written && "invisible",
       )}
-      style={{
-        clipPath: shown ? "inset(0 0 0 0)" : "inset(0 100% 0 0)",
-        // Typed left to right (the rejected row slower, so its outcome lands a beat after the attempt);
-        // untyped right to left in 200 ms.
-        transitionDuration: reduced ? "0ms" : shown ? (rejected ? "560ms" : "280ms") : "200ms",
-        transitionTimingFunction: reduced ? undefined : shown ? "steps(32, end)" : "steps(16, end)",
-      }}
     >
-      <span className={cn("truncate", rejected && "line-through decoration-1", quiet ? "text-muted" : "text-fg")}>
-        {record.op}
-      </span>
-      <span
-        className={cn(
-          "transition-colors duration-200 ease-out-soft motion-reduce:transition-none",
-          rejected && "line-through decoration-1",
-          quiet ? "text-muted" : "text-amber",
-        )}
-      >
-        {record.outcome}
-      </span>
-      {/* Phone: only the rejected row keeps its fields (its reason), on a second line. */}
-      <span
-        className={cn(
-          "flex flex-wrap gap-x-[2ch] transition-colors duration-200 ease-out-soft motion-reduce:transition-none",
-          state === "kept" ? "text-muted" : "text-fg-2",
-          rejected ? "max-[719px]:col-span-2" : "max-[719px]:hidden",
-        )}
-      >
-        {record.fields.map(([k, v]) => (
-          <span key={k} className="whitespace-nowrap">
-            {k} {v}
-          </span>
-        ))}
+      <span className="font-mono text-[12px] leading-[1.6] text-fg-2 min-[640px]:text-[13px]">{record.op}</span>
+      <span className="text-[14px] leading-[1.5] text-fg-2 min-[640px]:text-[15px] min-[720px]:leading-[1.45]">
+        {sentence(record)}
       </span>
     </li>
   );
 }
 
+/** Offset of `el` from `stop` (an ancestor), by offsetTop/Left: transforms (the copy's rise) ignored. */
+function offsetWithin(el: HTMLElement, stop: Element | null) {
+  let x = 0;
+  let y = 0;
+  let node: HTMLElement | null = el;
+  while (node && node !== stop) {
+    x += node.offsetLeft;
+    y += node.offsetTop;
+    node = node.offsetParent as HTMLElement | null;
+  }
+  return { x, y };
+}
+
 export function Ledger() {
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
+  const key = useRef<HTMLUListElement>(null);
   const reduced = useReduced();
   const mask = useControls((c) => ledgerMask(c.s, c.forkShown));
-  const inFork = useControls((c) => beatAt(c.s).id === "fork");
-  // Rows written in this visit to the fork beat, kept (muted) when the reader shows branch-0 again.
-  const [written, setWritten] = useState(0);
-  useEffect(() => {
-    setWritten((w) => (inFork ? w | mask : mask));
-  }, [mask, inFork]);
+  const lit = ledgerOps(mask);
 
   useEffect(
     () =>
       onFrame(({ s }) => {
-        const el = box.current;
-        if (!el) return;
-        const o = window01(4.75, 7.2, s, 0.2);
+        const o = window01(SHOWN[0], SHOWN[1], s, 0.2);
+        for (const el of [box.current, key.current]) {
+          if (!el) continue;
+          el.style.opacity = o.toFixed(3);
+          el.style.visibility = o < 0.01 ? "hidden" : "visible";
+        }
         ledgerBox.opacity = o;
-        el.style.opacity = o.toFixed(3);
-        el.style.visibility = o < 0.01 ? "hidden" : "visible";
       }),
     [],
   );
 
-  // The rows' box (all three, typed or not, so the top rule and the camera's fit never move).
+  // Desktop: under the rollback button, on the copy column's edge. Phone: CSS keeps it at the foot.
   useEffect(() => {
     const ol = list.current;
     const outer = box.current;
     if (!ol || !outer) return;
     const measure = () => {
+      const anchor = forkAnchor.el;
+      const wide = window.innerWidth >= 720;
+      if (wide && anchor) {
+        const at = offsetWithin(anchor, outer.offsetParent);
+        outer.style.left = `${at.x}px`;
+        outer.style.top = `${at.y + anchor.offsetHeight + 28}px`;
+      } else {
+        outer.style.left = "";
+        outer.style.top = "";
+      }
       ledgerBox.x = outer.offsetLeft + ol.offsetLeft;
       ledgerBox.y = outer.offsetTop + ol.offsetTop;
       ledgerBox.w = ol.offsetWidth;
@@ -138,7 +175,10 @@ export function Ledger() {
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(ol);
+    const article = forkAnchor.el?.closest("article");
+    if (article) ro.observe(article);
     window.addEventListener("resize", measure);
+    void document.fonts?.ready.then(measure);
     return () => {
       ro.disconnect();
       window.removeEventListener("resize", measure);
@@ -147,26 +187,44 @@ export function Ledger() {
   }, []);
 
   return (
-    <div
-      ref={box}
-      className={cn(
-        "pointer-events-none absolute bottom-4 left-6 right-6 font-mono text-[12px] leading-[1.5] opacity-0",
-        "min-[640px]:text-[13px]",
-        "min-[720px]:bottom-[5svh] min-[720px]:left-auto min-[720px]:right-[max(24px,calc((100vw-1120px)/2+24px))] min-[720px]:w-[min(52vw,620px)]",
-        // Desktop with room under the copy: the record sits beneath the sentence, in the copy's column
-        // line, and the map keeps the whole trunk down to Alice's camp, where the replay starts.
-        TALL,
-      )}
-      style={{ visibility: "hidden" }}
-    >
-      <ol ref={list} aria-label="Evidence records" className="m-0 list-none p-0">
-        {ROWS.map(({ op }, i) => {
-          const record = recordOf(op);
-          if (!record) return null;
-          const state: RowState = mask & (1 << i) ? "typed" : written & (1 << i) ? "kept" : "hidden";
-          return <Row key={op} record={record} state={state} reduced={reduced} />;
-        })}
-      </ol>
-    </div>
+    <>
+      <div
+        ref={box}
+        className={cn(
+          "pointer-events-none absolute bottom-4 left-6 right-6 opacity-0",
+          "min-[720px]:bottom-auto min-[720px]:right-auto min-[720px]:w-[min(31rem,42vw)]",
+        )}
+        style={{ visibility: "hidden" }}
+      >
+        <ol ref={list} aria-label="Evidence records" className="m-0 min-h-px list-none p-0">
+          {ROWS.map(({ op }, i) => {
+            const record = recordOf(op);
+            if (!record) return null;
+            return <Row key={op} record={record} written={(mask & (1 << i)) !== 0} reduced={reduced} />;
+          })}
+        </ol>
+      </div>
+      <ul
+        ref={key}
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute bottom-[6svh] right-[max(24px,calc((100vw-1120px)/2-120px))] m-0 hidden list-none",
+          "border-t border-line p-0 pt-2 font-mono text-[12px] leading-[1.65] opacity-0 lg:block",
+        )}
+        style={{ visibility: "hidden" }}
+      >
+        {ops.map((op) => (
+          <li
+            key={op}
+            className={cn(
+              "transition-colors duration-300 ease-out-soft motion-reduce:transition-none",
+              lit.includes(op) ? "text-fg" : "text-muted",
+            )}
+          >
+            {op}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

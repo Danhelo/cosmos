@@ -12,7 +12,7 @@
  * Pattern reference (structure only, to fetch and adapt when the 21st.dev quota allows):
  * "Scroll 01" by felipemenezes098, https://21st.dev/@felipemenezes098/components/scroll-01
  */
-import { type FocusEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FocusEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Ledger } from "@/scene/copy/Ledger";
 import { ForkControls, RoverHandle } from "@/scene/copy/ForkControls";
@@ -38,15 +38,27 @@ const SCRIM =
   `calc(100% - ${SCRIM_FADE}px), transparent)`;
 
 /**
- * The team's copy arrives during the tilt down onto the valley, as the hero's sky lifts away, so the
- * first headline follows the hero within a viewport instead of waiting for the map to settle.
+ * The team's copy arrives during the tilt down onto the valley, once the hero's ridges have mostly
+ * dissolved (so no ridge line runs through the headline), and is whole before the map settles.
  */
-const TEAM_IN: readonly [number, number] = [0.14, 0.5];
+const TEAM_IN: readonly [number, number] = [0.3, 0.7];
+
+/**
+ * The world leads, the words follow: each later beat's copy starts to arrive this long (story time)
+ * after its beat begins, so the camera has already begun to move when the sentence appears. Every
+ * rest point lies at least 0.4 past its beat's start, so an anchor still lands on full copy.
+ */
+const COPY_LAG = 0.1;
 
 function opacityOf(beat: Beat, s: number, reduced: boolean) {
-  if (beat.id !== "team" || reduced) return copyOpacity(beat, s, reduced);
-  return smooth(TEAM_IN[0], TEAM_IN[1], s) * (1 - smooth(Math.max(beat.rest, beat.to - 0.3), beat.to, s));
+  if (reduced) return copyOpacity(beat, s, reduced);
+  const out = beat.id === "l2" ? 1 : 1 - smooth(Math.max(beat.rest, beat.to - 0.3), beat.to, s);
+  if (beat.id === "team") return smooth(TEAM_IN[0], TEAM_IN[1], s) * out;
+  return smooth(beat.from + COPY_LAG, beat.from + COPY_LAG + 0.3, s) * out;
 }
+
+/** The ids a link can land on inside the track. */
+const BEAT_IDS: ReadonlySet<string> = new Set(BEATS.map((b) => b.id));
 
 /** Each beat's copy. Headlines and sentences are final; units own the components inside. */
 function copyFor(id: BeatId): ReactNode {
@@ -146,6 +158,33 @@ export function Journey() {
     return () => window.removeEventListener("resize", update);
   }, []);
 
+  // A deep link (/#rumour) opened cold: the browser tries the fragment before the anchors have their
+  // pixel tops, finds nothing and stays at the top. Once vh is known (the anchors are placed, before
+  // paint) land on the beat's rest instantly, and again when the page comes back from the back/forward
+  // cache. The browser's own restored position is switched off for that jump so the two cannot fight.
+  const landed = useRef(false);
+  useLayoutEffect(() => {
+    if (vh === null) return;
+    const land = () => {
+      const id = decodeURIComponent(window.location.hash.slice(1));
+      if (!BEAT_IDS.has(id)) return false;
+      const el = document.getElementById(id);
+      if (!el) return false;
+      if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+      window.scrollTo({ top: Math.round(el.getBoundingClientRect().top + window.scrollY), behavior: "instant" });
+      return true;
+    };
+    if (!landed.current) {
+      landed.current = true;
+      land();
+    }
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) land();
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, [vh]);
+
   // Phone only: the scrim behind the copy follows the visible beat's height (column top + copy + the fade).
   useEffect(() => {
     const el = beatEls.current[active];
@@ -220,11 +259,14 @@ export function Journey() {
         ))}
         <div className="sticky top-0 overflow-hidden" style={{ height: vh ? `${vh}px` : "100svh" }}>
           <Stage track={track} quiet={column} />
+          {/* The stage sets --stage-scrim on the track from story time: the scrim waits for the first copy,
+              so the hero's landscape runs on under it unbanded. */}
           <div
             ref={scrim}
             aria-hidden="true"
+            data-scrim=""
             className="pointer-events-none absolute inset-x-0 top-0 min-[720px]:hidden"
-            style={{ backgroundImage: SCRIM }}
+            style={{ backgroundImage: SCRIM, opacity: "var(--stage-scrim, 1)" }}
           />
           {layer(BEATS.slice(0, -1), column)}
           {/* Between the fork's copy and L2's, so the reading and Tab order is the rollback sentence, its

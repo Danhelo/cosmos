@@ -1,23 +1,43 @@
 /*
- * Unit "rumour": the levels beat, three places the auditor rides, each a gesture of the rover.
- * - L0, in a seat: the rover drives off the approach road into Alice's camp and stops on her ring,
- *   facing the team. Her marker is the rover now; its light is hers.
- * - L1, beside the run: it pulls out of her camp and parks on the shoulder well to the east of the
- *   team, its light up the valley toward them.
- * - L2, above the runs: as the camera climbs, the rover leaves the ground (it fades) and the valley
- *   repeats as a grid of other runs of the same team, drawn at the same weight as this one.
- * Each copy is the four camps alone, so the shape of the team is what repeats.
- * At the end of the beat the rover comes back beside the run (world.ts SEAT_L1), where the record
- * beat picks it up. No labels, no roads beyond the approach road.
+ * Unit "rumour": the levels beat, three places the auditor rides, each one gesture of the rover, each
+ * timed to its own line in the list (LEVEL_SPANS, which LevelsList reads for aria-current too).
+ * - L0, in a seat: the rover drives off the approach road into Alice's camp and stops on her tent.
+ *   Her name dims: the seat is taken, the rover speaks for her.
+ * - L1, beside the run: it backs out of her camp and parks just off the road, nose up the valley, its
+ *   light across the team, held to the run by a dashed hairline. Her name comes back.
+ * - L2, above the runs: the map dims and this run's valley shrinks into one small sheet of its own
+ *   contours, the other runs open around it as copies of the same sheet (four tents each, no links),
+ *   and the rover rises over the middle of them. The sheets keep to the right of the copy column.
+ * At the end of the beat the sheets fade after the copy and the rover comes down beside the run
+ * (world.ts SEAT_L1), where the record beat picks it up. No labels.
  */
 import { ink } from "../draw";
+import { ground } from "../fallbackGround";
 import type { Frame, Layer } from "../frame";
-import { clamp, smooth } from "../math";
-import { beatById, MOMENTS } from "../story";
-import { LINKS } from "./rumour";
+import { clamp, lerp, smooth } from "../math";
+import { beatById } from "../story";
 import { at, CAMP_ORDER, CAMPS, ROADS, SEAT_L1, type Vec2 } from "../world";
+import { nameBox } from "./rumour";
 
 const beat = beatById("levels");
+
+/**
+ * Story time of each level's line and gesture. L2 gets the longest span and is complete by the beat's
+ * rest (4.3), so an anchor and reduced motion land on the whole picture.
+ */
+export const LEVEL_SPANS = {
+  L0: [beat.from, 3.72],
+  L1: [3.72, 4.02],
+  L2: [4.02, beat.to],
+} as const;
+
+export function levelAt(s: number): keyof typeof LEVEL_SPANS | null {
+  for (const id of ["L0", "L1", "L2"] as const) {
+    const [a, b] = LEVEL_SPANS[id];
+    if (s >= a && s < b) return id;
+  }
+  return null;
+}
 
 type Bezier = readonly [Vec2, Vec2, Vec2, Vec2];
 /** Point and heading on a cubic Bezier at t. */
@@ -33,17 +53,17 @@ function bez(b: Bezier, t: number) {
 
 const START = at(ROADS.approach, ROADS.approach.total);
 const ALICE: Vec2 = [CAMPS.alice.x, CAMPS.alice.y];
-/** Where the team is, seen from below: the middle of Bob, Carol and Dave. */
+/** Where the team is, seen from Alice's camp: the middle of Bob, Carol and Dave. */
 const TEAM: Vec2 = [(CAMPS.bob.x + CAMPS.carol.x + CAMPS.dave.x) / 3, (CAMPS.bob.y + CAMPS.carol.y + CAMPS.dave.y) / 3];
-const toward = (from: Vec2, to: Vec2): Vec2 => {
-  const d = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
-  return [(to[0] - from[0]) / d, (to[1] - from[1]) / d];
-};
-/** The shoulder L1 parks on: east of the team's way up the valley, clear of every camp. */
-const SHOULDER: Vec2 = [2.4, 2.5];
+const faceA = (() => {
+  const d = Math.hypot(TEAM[0] - ALICE[0], TEAM[1] - ALICE[1]);
+  return [(TEAM[0] - ALICE[0]) / d, (TEAM[1] - ALICE[1]) / d] as const;
+})();
+/** The lay-by L1 parks in: just off the road to the east, level with the road's first stretch. */
+const LAYBY: Vec2 = [1.45, 1.35];
+/** Where it stops backing out of Alice's camp before it pulls forward to the lay-by. */
+const BACKED: Vec2 = [-0.55, -1.0];
 
-const faceA = toward(ALICE, TEAM);
-const faceS = toward(SHOULDER, TEAM);
 /** L0: up off the road's end, a swing left, and nose first into Alice's camp, facing the team. */
 const INTO_SEAT: Bezier = [
   [START.x, START.y],
@@ -51,129 +71,303 @@ const INTO_SEAT: Bezier = [
   [ALICE[0] - faceA[0] * 0.7, ALICE[1] - faceA[1] * 0.7],
   ALICE,
 ];
-/** L1: out of her camp, across to the shoulder, turning to face the team. */
-const TO_SHOULDER: Bezier = [
-  ALICE,
-  [ALICE[0] + faceA[0] * 1.1, ALICE[1] + faceA[1] * 1.1],
-  [SHOULDER[0] - faceS[0] * 1.1, SHOULDER[1] - faceS[1] * 1.1],
-  SHOULDER,
-];
+/** L1, first: backing straight out of the camp. */
+const BACK_OUT: Bezier = [ALICE, [ALICE[0] - faceA[0] * 0.6, ALICE[1] - faceA[1] * 0.6], [BACKED[0] - 0.3, BACKED[1] + 0.4], BACKED];
+/** L1, then: forward across the road's end into the lay-by, facing up the valley. */
+const TO_LAYBY: Bezier = [BACKED, [BACKED[0] + 0.9, BACKED[1] - 0.35], [LAYBY[0], LAYBY[1] - 1.5], LAYBY];
 
-/* Story time of each gesture. The L2 rest (beat.rest) still shows the rover on the shoulder. */
-const L0_DRIVE = [MOMENTS.levelL0[0] + 0.04, MOMENTS.levelL0[0] + 0.3] as const;
-const L1_DRIVE = [MOMENTS.levelL1[0] + 0.02, MOMENTS.levelL1[0] + 0.3] as const;
-const LEAVE = [beat.rest, beat.rest + 0.12] as const;
-const RETURN = [beat.to - 0.12, beat.to] as const;
+/* Each gesture's story time. */
+const [L0a] = LEVEL_SPANS.L0;
+const [L1a] = LEVEL_SPANS.L1;
+const [L2a] = LEVEL_SPANS.L2;
+const DRIVE_IN = [L0a + 0.03, L0a + 0.24] as const;
+const SEAT_TAKEN = [L0a + 0.16, L0a + 0.26] as const;
+const BACKING = [L1a + 0.02, L1a + 0.1] as const;
+const PULL_IN = [L1a + 0.1, L1a + 0.24] as const;
+/** L2: the map dims, this run's sheet shrinks into place, the others open, the rover rises. */
+const VEIL = [L2a, L2a + 0.14] as const;
+const SHRINK = [L2a + 0.02, L2a + 0.2] as const;
+const OPEN = L2a + 0.1;
+const RISE = [L2a + 0.02, L2a + 0.22] as const;
+/** After the copy has mostly gone: the sheets fade and the rover comes down beside the run. */
+const OUT = [beat.to - 0.11, beat.to - 0.01] as const;
+const LIFT = 5;
 
-/* The other runs: the team repeated on a grid around this one, nearest first. */
-const TILE: Vec2 = [18, 23];
-const GHOSTS: readonly { dx: number; dy: number; ring: number }[] = (() => {
-  const out: { dx: number; dy: number; ring: number }[] = [];
-  for (let i = -2; i <= 2; i++) {
-    for (let j = -1; j <= 1; j++) {
-      if (i === 0 && j === 0) continue;
-      out.push({ dx: i * TILE[0], dy: j * TILE[1], ring: Math.max(Math.abs(i), Math.abs(j)) });
+/* ---- The sheets: this valley's contours, traced once from the shader's own ground. ---- */
+
+/** The patch of ground a sheet shows, in ground units: the four camps with a margin. */
+const SHEET = { x0: -7.5, x1: 7.5, y0: -2, y1: 18 } as const;
+const SHEET_W = SHEET.x1 - SHEET.x0;
+const SHEET_H = SHEET.y1 - SHEET.y0;
+
+/** Contour segments (x0, y0, x1, y1 in ground units) where ground * 26 crosses a whole number. */
+let traced: { minor: Path2D; major: Path2D } | null = null;
+function contours() {
+  if (traced) return traced;
+  const STEP = 0.12;
+  const nx = Math.round(SHEET_W / STEP) + 1;
+  const ny = Math.round(SHEET_H / STEP) + 1;
+  const v = new Float32Array(nx * ny);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) v[j * nx + i] = ground(SHEET.x0 + i * STEP, SHEET.y0 + j * STEP) * 26;
+  const minor = new Path2D();
+  const major = new Path2D();
+  const X = (i: number) => SHEET.x0 + i * STEP;
+  const Y = (j: number) => SHEET.y0 + j * STEP;
+  for (let j = 0; j < ny - 1; j++) {
+    for (let i = 0; i < nx - 1; i++) {
+      const a = v[j * nx + i]!;
+      const b = v[j * nx + i + 1]!;
+      const c = v[(j + 1) * nx + i + 1]!;
+      const d = v[(j + 1) * nx + i]!;
+      const lo = Math.ceil(Math.min(a, b, c, d));
+      const hi = Math.floor(Math.max(a, b, c, d));
+      for (let n = lo; n <= hi; n++) {
+        // The crossings on the cell's four edges, then joined in pairs (a saddle takes the first pairing).
+        const pts: number[] = [];
+        const edge = (p: number, q: number, x0: number, y0: number, x1: number, y1: number) => {
+          if ((p > n) === (q > n)) return;
+          const t = (n - p) / (q - p);
+          pts.push(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+        };
+        edge(a, b, X(i), Y(j), X(i + 1), Y(j));
+        edge(b, c, X(i + 1), Y(j), X(i + 1), Y(j + 1));
+        edge(d, c, X(i), Y(j + 1), X(i + 1), Y(j + 1));
+        edge(a, d, X(i), Y(j), X(i), Y(j + 1));
+        const path = Math.abs(n % 5) === 0 ? major : minor;
+        for (let k = 0; k + 3 < pts.length; k += 4) {
+          path.moveTo(pts[k]!, pts[k + 1]!);
+          path.lineTo(pts[k + 2]!, pts[k + 3]!);
+        }
+      }
     }
   }
-  return out;
-})();
+  traced = { minor, major };
+  return traced;
+}
+
+type Rect = { x: number; y: number; w: number; h: number };
+
+/** Draws a sheet's contours and its four tents into `r` (screen px), at `alpha`. */
+function drawSheet(ctx: CanvasRenderingContext2D, r: Rect, alpha: number) {
+  const { minor, major } = contours();
+  const sx = r.w / SHEET_W;
+  const sy = r.h / SHEET_H;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.clip();
+  ctx.translate(r.x - SHEET.x0 * sx, r.y + SHEET.y1 * sy);
+  ctx.scale(sx, -sy);
+  ctx.lineWidth = 1 / sx;
+  ctx.lineCap = "round";
+  ctx.strokeStyle = ink("accent", 0.17 * alpha);
+  ctx.stroke(minor);
+  ctx.strokeStyle = ink("accent", 0.32 * alpha);
+  ctx.stroke(major);
+  ctx.restore();
+  // Four tents, the base layer's mark reduced to an A-frame and its ridge pole.
+  const t = clamp(r.w * 0.026, 2.6, 6);
+  ctx.beginPath();
+  for (const id of CAMP_ORDER) {
+    const x = r.x + (CAMPS[id].x - SHEET.x0) * sx;
+    const y = r.y + (SHEET.y1 - CAMPS[id].y) * sy;
+    ctx.moveTo(x - t, y + t * 0.55);
+    ctx.lineTo(x - t * 0.2, y - t);
+    ctx.lineTo(x + t * 0.55, y + t * 0.55);
+    ctx.moveTo(x - t * 0.2, y - t);
+    ctx.lineTo(x + t * 0.6, y - t * 1.25);
+    ctx.lineTo(x + t * 1.3, y + t * 0.3);
+  }
+  ctx.strokeStyle = ink("fg", 0.85 * alpha);
+  ctx.lineWidth = 1;
+  ctx.lineJoin = "round";
+  ctx.stroke();
+}
+
+/* A sheet at its slot size, rendered once per size so the other runs cost one image each. */
+let cache: { key: string; canvas: HTMLCanvasElement } | null = null;
+function sheetImage(w: number, h: number) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const key = `${Math.round(w)}x${Math.round(h)}@${dpr}`;
+  if (cache?.key === key) return cache.canvas;
+  const canvas = cache?.canvas ?? document.createElement("canvas");
+  canvas.width = Math.ceil(w * dpr);
+  canvas.height = Math.ceil(h * dpr);
+  const c = canvas.getContext("2d");
+  if (!c) return null;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, w, h);
+  drawSheet(c, { x: 0, y: 0, w, h }, 1);
+  cache = { key, canvas };
+  return canvas;
+}
+
+/** The grid of runs: four by three, right of the copy column on a desktop, under it on a phone. */
+function layout(f: Frame) {
+  const { width: W, height: H, phone, quiet: q } = f.viewport;
+  const cols = 4;
+  const rows = 3;
+  const gap = phone ? 10 : 18;
+  const region = phone
+    ? { x0: 20, x1: W - 20, y0: q.h > 0 ? q.y + q.h + 28 : H * 0.45, y1: H - 28 }
+    : { x0: q.w > 0 ? q.x + q.w + 64 : W * 0.45, x1: W - 56, y0: 80, y1: H - 80 };
+  const aspect = SHEET_W / SHEET_H;
+  const w = Math.max(
+    40,
+    Math.min((region.x1 - region.x0 - gap * (cols - 1)) / cols, ((region.y1 - region.y0 - gap * (rows - 1)) / rows) * aspect),
+  );
+  const h = w / aspect;
+  const gw = cols * w + (cols - 1) * gap;
+  const gh = rows * h + (rows - 1) * gap;
+  const ox = (region.x0 + region.x1 - gw) / 2;
+  const oy = (region.y0 + region.y1 - gh) / 2;
+  const slots: Rect[] = [];
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) slots.push({ x: ox + i * (w + gap), y: oy + j * (h + gap), w, h });
+  return { slots, centre: { x: ox + gw / 2, y: oy + gh / 2 } };
+}
+
+/** This run's valley on screen now: the sheet's patch of ground through the camera. */
+function valleyRect(f: Frame): Rect | null {
+  const a = f.project(SHEET.x0, SHEET.y1);
+  const b = f.project(SHEET.x1, SHEET.y0);
+  if (!a || !b) return null;
+  return { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y };
+}
+
+/** The ground point at height z that the camera shows at screen (x, y); the camera looks straight down here. */
+function groundAt(f: Frame, x: number, y: number, z: number): Vec2 | null {
+  const o = f.project(0, 0, z);
+  const ex = f.project(1, 0, z);
+  const ey = f.project(0, 1, z);
+  if (!o || !ex || !ey) return null;
+  const ax = ex.x - o.x;
+  const ay = ex.y - o.y;
+  const bx = ey.x - o.x;
+  const by = ey.y - o.y;
+  const det = ax * by - ay * bx;
+  if (Math.abs(det) < 1e-6) return null;
+  const dx = x - o.x;
+  const dy = y - o.y;
+  return [(dx * by - dy * bx) / det, (ax * dy - ay * dx) / det];
+}
+
+const lerpRect = (a: Rect, b: Rect, t: number): Rect => ({
+  x: lerp(a.x, b.x, t),
+  y: lerp(a.y, b.y, t),
+  w: lerp(a.w, b.w, t),
+  h: lerp(a.h, b.h, t),
+});
+
 export const levelsLayer: Layer = {
   id: "levels",
   span: [beat.from, beat.to],
   update(f) {
     const s = f.s;
     let pose = { x: START.x, y: START.y, ang: START.ang };
-    const t0 = smooth(L0_DRIVE[0], L0_DRIVE[1], s);
+    let reverse = false;
+    const t0 = smooth(DRIVE_IN[0], DRIVE_IN[1], s);
     if (t0 > 0) pose = bez(INTO_SEAT, t0);
-    const t1 = smooth(L1_DRIVE[0], L1_DRIVE[1], s);
-    if (t1 > 0) pose = bez(TO_SHOULDER, t1);
+    const tb = smooth(BACKING[0], BACKING[1], s);
+    if (tb > 0) {
+      const q = bez(BACK_OUT, tb);
+      // Backing out: it still faces the way it came in.
+      pose = { x: q.x, y: q.y, ang: q.ang + Math.PI };
+      reverse = tb < 1;
+    }
+    const tl = smooth(PULL_IN[0], PULL_IN[1], s);
+    if (tl > 0) pose = bez(TO_LAYBY, tl);
 
-    // Above the runs the auditor is in none of them: the rover leaves the ground, then comes back
-    // beside the run for the record beat, facing up the valley as that beat expects.
-    const gone = smooth(LEAVE[0], LEAVE[1], s);
-    const back = smooth(RETURN[0], RETURN[1], s);
-    if (back > 0) pose = { x: SEAT_L1[0], y: SEAT_L1[1], ang: Math.PI / 2 };
-    const alpha = back > 0 ? back : 1 - gone;
-    f.rover = { path: null, l: 0, x: pose.x, y: pose.y, ang: pose.ang, lift: 0, alpha, live: true, reverse: false };
+    let lift = 0;
+    let alpha = 1;
+    // Above the runs: the rover rises over the middle of the sheets, then comes down beside the run.
+    const rise = smooth(RISE[0], RISE[1], s);
+    const down = smooth(OUT[0], OUT[1], s);
+    if (rise > 0 && down < 0.5) {
+      const c = layout(f).centre;
+      const hover = groundAt(f, c.x, c.y, LIFT * rise);
+      if (hover) pose = { x: lerp(pose.x, hover[0], rise), y: lerp(pose.y, hover[1], rise), ang: lerp(pose.ang, Math.PI / 2, rise) };
+      lift = LIFT * rise;
+      // It fades as it leaves the sheets and comes back in beside the run, so it never sweeps the map.
+      alpha = 1 - 2 * down;
+    } else if (down >= 0.5) {
+      pose = { x: SEAT_L1[0], y: SEAT_L1[1], ang: Math.PI / 2 };
+      alpha = 2 * down - 1;
+    }
+    f.rover = { path: null, l: 0, x: pose.x, y: pose.y, ang: pose.ang, lift, alpha, live: true, reverse };
     // In a seat the auditor is one of the team: Alice's camp carries no claim of its own here.
     f.reached.alice = 0;
     f.warmth.alice = 0;
   },
   draw(ctx, f) {
     if (f.land < 0.01) return;
-    const [l2From] = MOMENTS.levelL2;
-    const out = 1 - smooth(beat.to - 0.1, beat.to, f.s);
-    if (f.s < l2From || out < 0.01) return;
-    const q = f.viewport.quiet;
-    // Under the copy column the copies give way, feathered like the shader's quiet lines.
-    const under = (x: number, y: number) => {
-      if (q.w <= 0) return 0;
-      const ix = smooth(q.x - 40, q.x + 10, x) * (1 - smooth(q.x + q.w - 10, q.x + q.w + 40, x));
-      const iy = smooth(q.y - 40, q.y + 10, y) * (1 - smooth(q.y + q.h - 10, q.y + q.h + 40, y));
-      return ix * iy;
-    };
-    ctx.save();
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    // Each team drawn as its camps and the channels between them (as in the rumour), so the shape of a
-    // team is what repeats; this run's channels come back first, then the other runs open outward.
-    const own = smooth(l2From, l2From + 0.12, f.s) * out * f.land;
-    channels(ctx, f, 0, 0, own, under);
-    for (const g of GHOSTS) {
-      // Nearest runs first, so the grid opens outward from this one.
-      const a = smooth(l2From + 0.02 + g.ring * 0.06, l2From + 0.16 + g.ring * 0.06, f.s) * out * f.land;
-      if (a < 0.01) continue;
-      const ox = g.dx;
-      const oy = g.dy;
-      channels(ctx, f, ox, oy, a, under);
-      for (const id of CAMP_ORDER) {
-        const c = CAMPS[id];
-        const p = f.project(c.x + ox, c.y + oy);
-        if (!p) continue;
-        const k = a * (1 - 0.8 * under(p.x, p.y));
-        if (k < 0.01) continue;
-        // The same open ring the base layer draws for this run's camps, at the same weight.
-        const r = clamp(p.k * 0.2, 2.5, 6);
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = ink("bg", k);
-        ctx.fill();
-        ctx.strokeStyle = ink("fg", 0.7 * k);
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
+    const s = f.s;
+
+    // L0: Alice's name dims while the rover holds her seat.
+    const taken = smooth(SEAT_TAKEN[0], SEAT_TAKEN[1], s) * (1 - smooth(BACKING[0], BACKING[0] + 0.06, s));
+    if (taken > 0.01) {
+      const box = nameBox(ctx, f, "alice");
+      if (box) {
+        ctx.save();
+        ctx.textBaseline = "middle";
+        ctx.textAlign = box.side < 0 ? "right" : "left";
+        ctx.fillStyle = ink("bg", 0.68 * taken * f.land);
+        ctx.fillText(box.text, box.tx, box.ty);
+        ctx.restore();
       }
     }
+
+    // L1: a dashed hairline from the parked rover back to the road's end: beside the run, held to it.
+    const tether = smooth(PULL_IN[1] - 0.04, PULL_IN[1] + 0.04, s) * (1 - smooth(VEIL[0], VEIL[0] + 0.08, s));
+    if (tether > 0.01) {
+      const a = f.project(LAYBY[0] - 0.22, LAYBY[1] - 0.05);
+      const b = f.project(START.x + 0.12, START.y + 0.3);
+      if (a && b) {
+        ctx.save();
+        ctx.setLineDash([3, 5]);
+        ctx.lineCap = "round";
+        ctx.strokeStyle = ink("accent", 0.55 * tether * f.land);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // L2: the map dims, this run shrinks into its sheet among the others.
+    const out = 1 - smooth(OUT[0], OUT[1], s);
+    const veil = smooth(VEIL[0], VEIL[1], s) * out;
+    if (veil < 0.01) return;
+    const { width: W, height: H } = f.viewport;
+    ctx.save();
+    ctx.fillStyle = ink("bg", 0.97 * veil);
+    ctx.fillRect(0, 0, W, H);
+    const { slots } = layout(f);
+    const from = valleyRect(f);
+    // This run's slot: the one nearest where its valley is on screen, so it travels least.
+    const cx = from ? from.x + from.w / 2 : W * 0.7;
+    const cy = from ? from.y + from.h / 2 : H / 2;
+    const dist = (r: Rect) => Math.hypot(r.x + r.w / 2 - cx, r.y + r.h / 2 - cy);
+    const order = slots.map((r, i) => ({ r, i, d: dist(r) })).sort((a, b) => a.d - b.d);
+    const own = order[0]!.r;
+    const shrink = smooth(SHRINK[0], SHRINK[1], s);
+    const img = sheetImage(own.w, own.h);
+    order.forEach(({ r }, rank) => {
+      if (rank === 0) return;
+      const a = smooth(OPEN + rank * 0.01, OPEN + 0.07 + rank * 0.01, s) * out;
+      if (a < 0.01) return;
+      // The other runs a step quieter than this one, which the reader watched arrive.
+      ctx.globalAlpha = 0.62 * a;
+      // Each opens from its centre a little, as if set down on the table.
+      const k = lerp(0.94, 1, a);
+      const rr = { x: r.x + (r.w * (1 - k)) / 2, y: r.y + (r.h * (1 - k)) / 2, w: r.w * k, h: r.h * k };
+      if (img) ctx.drawImage(img, rr.x, rr.y, rr.w, rr.h);
+      else drawSheet(ctx, rr, 1);
+    });
+    ctx.globalAlpha = out * smooth(VEIL[0], VEIL[0] + 0.05, s);
+    if (shrink >= 1 && img) ctx.drawImage(img, own.x, own.y, own.w, own.h);
+    else drawSheet(ctx, from ? lerpRect(from, own, shrink) : own, 1);
     ctx.restore();
   },
 };
-
-/** The four channel paths of one team, offset by (ox, oy) on the ground: hairlines, fading under the copy. */
-function channels(
-  ctx: CanvasRenderingContext2D,
-  f: Frame,
-  ox: number,
-  oy: number,
-  a: number,
-  under: (x: number, y: number) => number,
-) {
-  if (a < 0.01) return;
-  ctx.lineWidth = 1;
-  for (const path of Object.values(LINKS)) {
-    let prev: { x: number; y: number } | null = null;
-    const last = path.p.length - 1;
-    for (let i = 0; ; i += 4) {
-      const j = Math.min(i, last);
-      const [x, y] = path.p[j]!;
-      const p = f.project(x + ox, y + oy);
-      if (p && prev) {
-        ctx.beginPath();
-        ctx.moveTo(prev.x, prev.y);
-        ctx.lineTo(p.x, p.y);
-        ctx.strokeStyle = ink("accent", 0.3 * a * (1 - 0.8 * under(p.x, p.y)));
-        ctx.stroke();
-      }
-      prev = p;
-      if (j === last) break;
-    }
-  }
-}

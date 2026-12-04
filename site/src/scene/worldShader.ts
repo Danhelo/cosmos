@@ -36,6 +36,7 @@ export const WORLD_UNIFORMS = [
   "u_ridge",
   "u_veil",
   "u_exit",
+  "u_hush",
 ] as const;
 
 export type WorldUniform = (typeof WORLD_UNIFORMS)[number];
@@ -76,6 +77,8 @@ uniform float u_ridge;
 // device-px rows (from the bottom) where the stage goes from clear (x) to opaque (y), over the hero's foot
 uniform vec2 u_veil;
 uniform float u_exit;
+// 0..1 how present the copy column is: the hush under it (lines, ridges, stars) follows the copy in
+uniform float u_hush;
 
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);
@@ -101,6 +104,8 @@ float dune(float x,float seed){
 
 void main(){
   vec2 fc=gl_FragCoord.xy;
+  // Over the hero's foot, rows above the veil's clear edge are fully see-through: shade nothing there.
+  if(fc.y>u_veil.x){gl_FragColor=vec4(0.);return;}
   vec2 uv=(fc-0.5*u_res)/u_res.y-u_shift;
   float aspect=u_res.x/max(u_res.y,1.);
   float cp=cos(u_pitch),sp=sin(u_pitch);
@@ -125,7 +130,9 @@ void main(){
   // The copy column, feathered over about 48 px so it is never a box.
   float fe=48.*u_px;
   vec2 qa=smoothstep(u_quiet.xy-fe,u_quiet.xy+fe*.25,fc)*(1.-smoothstep(u_quiet.xy+u_quiet.zw-fe*.25,u_quiet.xy+u_quiet.zw+fe,fc));
-  float quiet=qa.x*qa.y*step(1.,u_quiet.z);
+  float quiet=qa.x*qa.y*step(1.,u_quiet.z)*u_hush;
+  // Desktop: the whole copy side (left of the column's right edge, top to bottom) is hushed too.
+  float side=u_hush*step(.05,u_shift.x)*step(1.,u_quiet.z)*(1.-smoothstep(u_quiet.x+u_quiet.z-40.*u_px,u_quiet.x+u_quiet.z+160.*u_px,fc.x));
 
   // Sky: the hero's zenith navy easing into the lighter blue at the horizon, and its dusk.
   vec3 col=mix(low,zenith,1.-exp(-alt*3.4));
@@ -151,32 +158,50 @@ void main(){
     }
   } else {
     float t=u_cam.z/(-el);
-    float fog=clamp(1.-exp(-t*0.014),0.,1.);
+    // Thin air: the ground keeps its lines far out, so while the camera tilts the land reads in
+    // perspective all the way to the horizon instead of a blank band.
+    float fog=clamp(1.-exp(-t*0.009),0.,1.);
     // Far off, the ground goes to the colour the sky has at the horizon, so the two meet without an edge.
     vec3 far=mix(zenith*1.25,col,smoothstep(-.12,0.,el));
     vec3 g=zenith*1.1;
     if(fog<0.985){
       vec2 p=u_cam.xy+t*d.xy;
       float h=ground(p);
-      float n=h*26.;
+      // The land breathes: the contour levels creep upward very slowly (one level in about a minute),
+      // so a resting map is never a still image. Frozen under reduced motion (u_time stays 0).
+      float n=h*26.+u_time*.016;
       float w=fwidth(n);
-      float l=1.-clamp(abs(fract(n-.5)-.5)/max(w,1e-4),0.,1.);
+      // Distance to the nearest contour in device px, and a stroke of a set width in CSS px:
+      // 0.75 px for the contours, 1 px for every fifth (the index contours).
+      float dist=abs(fract(n-.5)-.5)/max(w,1e-4);
       float major=step(abs(mod(floor(n+.5),5.)),.5);
-      // Lines closer than about a pixel and a half fade out instead of shimmering.
-      float fade=clamp(1.-w*1.25,0.,1.);
-      // Index contours: every fifth line heavier and a touch brighter.
-      vec3 lineCol=mix(vec3(0.115,0.14,0.24),vec3(0.24,0.285,0.46),major);
+      float hw=mix(.75,1.,major)*u_px*.5;
+      float l=clamp(hw+.5-dist,0.,1.)*min(1.,hw*2.);
+      // Lines closer than about a pixel and a half fade out instead of shimmering; the index contours,
+      // five times as far apart, hold on five times as far, so in the distance only they remain.
+      float fade=clamp(1.-w*mix(1.25,.3,major),0.,1.);
+      // Terrain is the quietest ink on the page: fg at 10% for contours, 16% for index contours, so the
+      // story's strokes (roads, trails, camps) always carry at least three times its contrast.
+      // (12% and 18%: at the 1.5 DPR cap a 0.75 px line covers one device pixel at most.)
+      vec3 fgc=vec3(.925,.937,.98);
+      float ink=mix(.12,.18,major);
       float warm=0.;
       for(int i=0;i<4;i++){vec3 c=u_camps[i];vec2 dc=p-c.xy;warm+=c.z*exp(-dot(dc,dc)/5.);}
       // The rumour's front: a thin warm band travelling outward through the land.
       float rd=length(p-u_ripple.xy);
       warm=clamp(warm+u_ripple.w*exp(-pow((rd-u_ripple.z)/0.6,2.)),0.,1.);
-      lineCol=mix(lineCol,amber*.85,warm*.75);
+      // Warmth turns the lines amber and lifts them, so a camp that took the claim up glows in its land.
+      vec3 lineCol=mix(fgc,amber,warm*.9);
+      ink=mix(ink,.42,warm*.8);
       // Relief: the lines are strongest where the camera looks and ease off toward the edges.
       vec2 fq=uv*vec2(.75,1.);
-      float focus=1.-.5*smoothstep(.2,.85,length(fq));
-      float q=1.-.62*quiet;
-      g+=lineCol*l*fade*mix(.42,1.,major)*q*focus*mix(.6,1.,u_land);
+      float focus=1.-.45*smoothstep(.25,.9,length(fq));
+      // Under the copy the land nearly goes quiet, and the copy side stays hushed, so no index
+      // contour runs through a headline.
+      float q=(1.-.9*quiet)*(1.-.55*side);
+      // While the camera tilts (the map not yet down) the land is lit a little brighter, so it is the
+      // ground the eye follows from the ridges to the map; it settles to terrain ink as the map lands.
+      g=mix(g,lineCol,min(1.,l*fade*ink*q*focus*mix(1.8,1.,u_land)));
     }
     col=mix(g,far,fog);
   }
@@ -207,14 +232,17 @@ void main(){
       // Solid like the hero's while the ridges are whole; as they dissolve, each fill also thins out
       // below its crest, so the map comes up from the foot of the frame rather than all at once.
       float below=max(hh-uv.y,0.);
-      float cover=(1.-smoothstep(-aa,aa,dd))*u_ridge*exp(-below*(1.-u_ridge)*7.);
+      // The fills go in the first third of the dissolve (five stacked fills, even faint, hide the land);
+      // the lines linger, so for most of the tilt the ridges' lines and the contours share the ground.
+      float fillK=smoothstep(.86,1.,u_ridge);
+      float cover=(1.-smoothstep(-aa,aa,dd))*fillK*exp(-below*(1.-fillK)*10.);
       col=mix(col,fill,cover);
       vec3 lc=mix(lineCool,warmCol,warmth*.85);
       float strength=mix(.20,.42,k);
       float half_w=mix(.5,.7,k);
       float line=1.-smoothstep(half_w-aa,half_w+aa,abs(dd));
       float bloom=exp(-abs(dd)/mix(3.,6.,k))*.08;
-      col+=lc*(line+bloom)*strength*u_ridge;
+      col+=lc*(line+bloom)*strength*u_ridge*(1.-.8*quiet)*(1.-.4*side);
     }
   }
 
