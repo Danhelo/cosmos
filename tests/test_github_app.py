@@ -51,8 +51,8 @@ INSTALLATION = 9
 
 @pytest.fixture
 def world(github: FakeGitHub, db: Session) -> FakeGitHub:
-    """org/evals (private, the App installed) linked to the first project; octo reads it, and pushes to the
-    public org/open."""
+    """org/evals (private, the App installed) linked to the first project; octo pushes to it, to org/other and
+    to the public org/open."""
     evals = github.add_repo("org/evals", repo_id=11)
     github.add_repo("org/other", repo_id=12)
     github.add_repo("org/secret", repo_id=13)
@@ -61,7 +61,7 @@ def world(github: FakeGitHub, db: Session) -> FakeGitHub:
     github.add_repo("org/no-app", repo_id=16)
     github.install(INSTALLATION, "org", ["org/evals", "org/other", "org/secret", "org/open"])
     github.add_user(
-        "octo", reads=("org/evals", "org/other", "org/open-no-app", "org/no-app"), writes=("org/open",)
+        "octo", reads=("org/open-no-app", "org/no-app"), writes=("org/evals", "org/other", "org/open")
     )
     db.add(
         ProjectRepo(
@@ -285,7 +285,7 @@ def test_an_unreadable_app_key_stops_the_start_not_every_request(make_app, app_s
 @pytest.mark.parametrize(
     ("repo", "readable"),
     [
-        ("org/evals", True),  # private, App installed, octo reads it
+        ("org/evals", True),  # private, App installed, octo pushes to it
         ("org/open", True),  # public, App installed
         ("org/no-app", False),  # private, octo reads it, App not installed: GitHub answers 404
         ("org/open-no-app", False),  # public: any token reads it, so the App's installation decides
@@ -312,28 +312,29 @@ def test_repo_access_means_the_app_is_installed_and_the_user_reads_it(
         assert "cosmos GitHub App is not installed" in response.json()["detail"]
 
 
-def test_a_public_repo_is_linked_only_by_someone_who_can_push_to_it(
+def test_a_repo_is_linked_only_by_someone_who_can_push_to_it(
     app_client, make_app, app_settings, world, db, make_project
 ):
-    """Anyone reads a public repository, so reading it does not show it is yours: with the App, a link also
-    decides where the repository's CI uploads go. Linking a public repo takes push access (or a site admin);
-    a private one, read access, as before."""
+    """Reading a repository does not show it is yours (anyone reads a public one; an outside collaborator may
+    read a private one), and with the App a link also decides who opens the project and where the
+    repository's CI uploads go. So linking any repo takes push access, or a site admin."""
     db.execute(delete(ProjectRepo))
     db.commit()
     world.add_user("octo", reads=("org/evals", "org/other", "org/open"))
     sign_in(app_client, world)
     grant(db, 1, octo(db).id, "admin")
     db.commit()
-    refused = app_client.post("/api/projects/default/repos", json={"full_name": "org/open"})
-    assert refused.status_code == 422
-    assert refused.json()["detail"] == "org/open is public: linking it takes push access to it on GitHub"
     setup = f"/api/github/installations/{INSTALLATION}/link"
-    assert app_client.post(setup, json={"project": "default", "repos": ["org/open"]}).status_code == 422
-    request = {"slug": "open", "name": "Open", "repos": ["org/open"]}
-    assert app_client.post("/api/project-requests", json=request).status_code == 422
-    assert app_client.post("/api/projects/default/repos", json={"full_name": "org/evals"}).status_code == 201
+    for repo in ("org/open", "org/evals"):
+        refused = app_client.post("/api/projects/default/repos", json={"full_name": repo})
+        assert refused.status_code == 422
+        assert refused.json()["detail"] == f"linking {repo} takes push access to it on GitHub"
+        assert app_client.post(setup, json={"project": "default", "repos": [repo]}).status_code == 422
+        request = {"slug": "mine", "name": "Mine", "repos": [repo]}
+        assert app_client.post("/api/project-requests", json=request).status_code == 422
 
-    world.add_user("octo", reads=("org/evals", "org/other"), writes=("org/open",))
+    world.add_user("octo", reads=("org/other",), writes=("org/evals", "org/open"))
+    assert app_client.post("/api/projects/default/repos", json={"full_name": "org/evals"}).status_code == 201
     assert app_client.post("/api/projects/default/repos", json={"full_name": "org/open"}).status_code == 201
     with TestClient(make_app(app_settings)) as admin:  # a site admin decides which teams get projects
         dev_login(admin, "ada", "admin")

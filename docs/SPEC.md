@@ -2270,12 +2270,12 @@ fails only the App's own calls (as GitHub not answering).
   names) takes CI uploads at once. Best effort: nothing without an App, or when GitHub does not answer (the
   setup page, `cosmos github-sync` and the installation webhooks fill it in later). A link made while the
   installation is suspended is inactive.
-- Linking a **public** repository (adding a repo link, a project request, the setup page's link) also takes
-  push access to it (`permissions.push`, `maintain` or `admin` of `GET /repos/{r}`), except for site admins:
-  anyone can read a public repository, and a link decides who opens the project and, with the App, where the
-  repository's CI uploads, check runs and comments go. Otherwise 422 "X is public: linking it takes push
-  access to it on GitHub". A private repository needs read access, as before. A dev login without a GitHub
-  token is trusted (local instances only).
+- Linking a repository, public or private (adding a repo link, a project request, the setup page's link),
+  takes push access to it (`permissions.push`, `maintain` or `admin` of `GET /repos/{r}`), except for site
+  admins: anyone can read a public repository and an outside collaborator may read a private one, while a
+  link decides who opens the project and, with the App, where the repository's CI uploads, check runs and
+  comments go, so it is not for whoever reads the repo and links it first. Otherwise 422 "linking X takes
+  push access to it on GitHub". A dev login without a GitHub token is trusted (local instances only).
 
 ### Webhooks
 

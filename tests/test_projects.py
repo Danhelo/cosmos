@@ -357,9 +357,14 @@ def test_adding_a_repo_checks_that_the_caller_can_read_it(make_app, settings, ma
                 "full_name": "Org/Open",
                 "id": 77,
                 "default_branch": "trunk",
-                "permissions": {"admin": False},
+                "permissions": {"admin": False, "push": True},
             },
         )
+        router.get(f"{API}/repos/org/readonly").respond(
+            200, json={"full_name": "org/readonly", "private": True, "permissions": {"pull": True}}
+        )
+        reader = client.post("/api/projects/default/repos", json={"full_name": "org/readonly"})
+        assert reader.status_code == 422 and "takes push access" in reader.json()["detail"]
         refused = client.post("/api/projects/default/repos", json={"full_name": "org/secret"})
         assert refused.status_code == 422 and "cannot read org/secret" in refused.json()["detail"]
         router.get(f"{API}/repos/acme/private-evals").respond(404)
@@ -743,7 +748,9 @@ def test_request_repos_must_be_readable(make_app, settings, make_user, make_proj
         client.cookies.set(auth.SESSION_COOKIE, auth.create_session(db, custom, user))
         db.commit()
         router.get(f"{API}/repos/org/x").respond(404)
-        router.get(f"{API}/repos/org/y").respond(200, json={"full_name": "Org/Y"})
+        router.get(f"{API}/repos/org/y").respond(
+            200, json={"full_name": "Org/Y", "permissions": {"push": True}}
+        )
         refused = client.post("/api/project-requests", json=REQUEST)
         assert refused.status_code == 422 and "cannot read org/x" in refused.json()["detail"]
         # a repo they cannot read answers the same whether another project links it or not
