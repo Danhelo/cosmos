@@ -206,15 +206,21 @@ jobs:
         run: scripts/e2e_checks.sh
 
   browser:
-    name: Browser check ${{ matrix.check }} on the mock build
+    name: Browser check ${{ matrix.check }}${{ matrix.configs && format(' ({0})', matrix.configs) || '' }} on the mock build
     runs-on: ubuntu-latest
-    # motion, the longest, takes about half an hour; each check runs in its own job, side by side
-    timeout-minutes: 50
+    # each check runs in its own job, side by side; motion, the longest, runs one job per configuration
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        check: [kit, contrast, reading, routes, motion, print]
+        check: [kit, contrast, reading, routes, print]
+        include:
+          - { check: motion, configs: light-1280 }
+          - { check: motion, configs: dark-1280 }
+          - { check: motion, configs: light-390 }
+          - { check: motion, configs: dark-390 }
     env:
+      CONFIGS: ${{ matrix.configs }}
       # The version the checks were written against; installed into a scratch folder, not web/package.json.
       PLAYWRIGHT_VERSION: "1.63.0"
       CHECK: ${{ matrix.check }}
@@ -239,12 +245,13 @@ jobs:
       - name: Run the check
         run: |
           export NODE_PATH="$RUNNER_TEMP/pw/node_modules"
-          node "scripts/browser_checks/$CHECK.cjs" --dist web/dist-mock --out "$RUNNER_TEMP/screens/$CHECK"
+          node "scripts/browser_checks/$CHECK.cjs" --dist web/dist-mock --out "$RUNNER_TEMP/screens/$CHECK" \
+            ${CONFIGS:+--configs "$CONFIGS"}
       - name: Keep the screenshots and reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: browser-check-${{ matrix.check }}
+          name: browser-check-${{ matrix.check }}${{ matrix.configs && format('-{0}', matrix.configs) || '' }}
           path: ${{ runner.temp }}/screens/
           if-no-files-found: ignore
           retention-days: 7
