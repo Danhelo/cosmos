@@ -1274,6 +1274,9 @@ Rules:
   answers; 16 KB; proxies are not used; a transport of its own per fetch; no database connection held while
   it runs) and caches it as long as its `Cache-Control` or `Expires` allows, at most 24 hours (not at all when
   they say nothing). Fetches are limited to 30 an hour per user and 120 an hour per host (per server process).
+  "Public" is an allow rule (`oauth.is_public`): an IPv4 address global by IANA's registry and not multicast,
+  an IPv6 address that carries one (mapped, IPv4-translated `::ffff:0:a.b.c.d`, NAT64, IPv4-compatible, 6to4,
+  Teredo) judged by it, and any other IPv6 address only inside global unicast `2000::/3`, never site-local.
   A host that does not resolve, or resolves to a private address, gets one message ("cannot be fetched from a
   public address"; the log has the reason), so the answer tells nothing about the server's network. The
   document's `client_id` must equal the URL, it may not carry a secret and its `token_endpoint_auth_method`
