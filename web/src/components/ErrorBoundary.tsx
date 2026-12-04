@@ -4,7 +4,7 @@
 // A failed chunk after a deploy reloads the page once, then says a new version is available.
 import { Component, Suspense, useEffect, type ErrorInfo, type ReactNode } from "react";
 import { Outlet, useLocation } from "react-router-dom";
-import { useShare } from "../hooks";
+import { useMeKnown, useShare } from "../hooks";
 import { claimChunkReload, crashMessage, isChunkLoadError } from "../lib/crash";
 import { recordError } from "../lib/feedback";
 import { Loading } from "./States";
@@ -168,10 +168,12 @@ export function PageLoading() {
 
 /** A layout's outlet: the page under a RouteBoundary, its code loaded behind PageLoading. */
 export function PageOutlet({ onFeedback }: { onFeedback?: () => void }) {
+  // the page waits until the app knows who reads it (hooks.ts, MeKnownContext)
+  const known = useMeKnown();
   return (
     <RouteBoundary onFeedback={onFeedback}>
       <Suspense fallback={<PageLoading />}>
-        <Outlet />
+        {known ? <Outlet /> : <PageLoading />}
       </Suspense>
     </RouteBoundary>
   );

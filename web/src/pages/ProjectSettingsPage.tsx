@@ -702,7 +702,9 @@ function TagsTab({ project, editor, onDiscard }: { project: ProjectDetail; edito
           {editor ? <SaveBar dirty={dirty} busy={save.busy} blocked={problems.some(Boolean)} label="Save tags" onDiscard={onDiscard} error={save.error} /> : null}
         </fieldset>
       )}
-      {undefinedTags.length ? (
+      {/* what is in use shows with the editor, not before it: drawn under the loading rows, it would move down
+          when the editor takes their place */}
+      {rows !== undefined && undefinedTags.length ? (
         <>
           <h3 className="sub-heading">Also in use</h3>
           <p className="small muted">Tags on highlights, runs, samples, branches or messages that are not in the vocabulary{editor ? "; click one to add it" : ""}.</p>
@@ -721,7 +723,7 @@ function TagsTab({ project, editor, onDiscard }: { project: ProjectDetail; edito
           </ul>
         </>
       ) : null}
-      <TagUses project={project.slug} items={loaded.data?.items ?? []} />
+      {rows !== undefined ? <TagUses project={project.slug} items={loaded.data?.items ?? []} /> : null}
     </form>
   );
 }
