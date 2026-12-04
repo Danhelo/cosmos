@@ -67,7 +67,7 @@ Everything stays inside this repo root. No absolute paths, no imports of `orbit_
 | `COSMOS_PUBLIC_URL` | `http://localhost:8000` | used in OAuth callback and printed run URLs |
 | `COSMOS_SECRET_KEY` | (required, no default in prod) | signs session cookies; at least 32 characters (the server refuses to start otherwise), except on a local dev-login instance without GitHub sign-in |
 | `COSMOS_GITHUB_CLIENT_ID` / `COSMOS_GITHUB_CLIENT_SECRET` | | OAuth app |
-| `COSMOS_ACCESS_REPO` | `` | e.g. `wlanderson0/ma-auto-evals`: anyone with read access may log in |
+| `COSMOS_ACCESS_REPO` | `` | e.g. `ada-park/evals-lab`: anyone with read access may log in |
 | `COSMOS_ALLOWED_LOGINS` | `` | comma list, always allowed |
 | `COSMOS_ADMIN_LOGINS` | `` | comma list, get admin role on login |
 | `COSMOS_STORAGE` | `disk` | `disk` or `s3` |
@@ -4971,7 +4971,7 @@ nothing here carries a claim outcome, a verdict, a recount or another person's a
   the side margins, so no star sits behind text.
 - **Mock** (`web/src/mock/home.ts`): `ma-auto-evals` has a study (`st4dy7ab`: ended, 9 claims, none answered by
   the mock viewer, shown until they start blind review, a write-up), seven pinned runs and three agents (working, ready, away);
-  `orbit-dev` has none (its Home is the first-run panel, each command on one row with its Copy).
+  `playground` has none (its Home is the first-run panel, each command on one row with its Copy).
 
 ### Fixtures and checks
 

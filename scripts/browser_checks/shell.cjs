@@ -1776,8 +1776,8 @@ function runMockChecks(phone) {
 }
 
 /** What the mock's data says (web/src/mock/home.ts): ma-auto-evals' newest study, shown and never reviewed blind, with a write-up
- * and items on its shelf; Orbit dev, a project with no run. */
-const MOCK_IDS = { project: "evals-lab", roll: "k7q2m4xa", empty: "orbit-dev", inspect: "i5n3pq7t", regressed: "k7q2m4xa" };
+ * and items on its shelf; Playground, a project with no run. */
+const MOCK_IDS = { project: "evals-lab", roll: "k7q2m4xa", empty: "playground", inspect: "i5n3pq7t", regressed: "k7q2m4xa" };
 /** The mock's share link to the rich run and its study's audit run (web/src/mock: fixtures.ts, studies.ts). */
 const MOCK_SHARE_RUN = "css_demo0003_0123456789abcdefghijklmnopqrstuv";
 const MOCK_AUDIT_RUN = "a7u2d1ts";

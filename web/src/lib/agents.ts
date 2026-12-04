@@ -135,7 +135,7 @@ export const WHO_CAN_MENTION: { id: WhoCanMention; label: (owner: string, mine: 
   { id: "project", label: () => "Anyone in the project" },
 ];
 
-/** The GitHub logins of a "wlanderson0, @octocat" field, as the server stores them: lower-cased, without
+/** The GitHub logins of a "ben-okafor, @octocat" field, as the server stores them: lower-cased, without
  * `@`, each once, sorted. */
 export function splitLogins(text: string): string[] {
   const logins = text
@@ -146,7 +146,7 @@ export function splitLogins(text: string): string[] {
 }
 
 /** What the comment box says of an agent that answers only chosen people, or null when anyone wakes it:
- * "answers only danhelo" when the caller is not among them, "answers chosen people" when they are. */
+ * "answers only ada-park" when the caller is not among them, "answers chosen people" when they are. */
 export function mentionLimitText(item: Extract<Mentionable, { kind: "agent" }>): string | null {
   if (item.who_can_mention === "project") return null;
   if (!item.can_mention) return item.who_can_mention === "owner" ? `answers only ${item.owner}` : `answers only people ${item.owner} chose`;
@@ -205,8 +205,8 @@ export function turnSatellite(status: MentionStatus): SatelliteState {
 
 type Agentish = Extract<CommentAuthor, { kind: "agent" }>;
 
-/** Where a turn's agent runs (§2.6 `<where>`): "Claude Code on danhelo's machine" ("on your machine" for its
- * owner), "claude-sonnet-4-5 · hosted", "Buzz · run by wlanderson0". `via` is the runner that answered. An
+/** Where a turn's agent runs (§2.6 `<where>`): "Claude Code on ada-park's machine" ("on your machine" for its
+ * owner), "claude-sonnet-4-5 · hosted", "Buzz · run by ben-okafor". `via` is the runner that answered. An
  * agent deleted since runs nowhere: what answered, then "deleted". */
 export function turnWhere(agent: Pick<Agentish, "runner" | "owner" | "model_label" | "deleted">, via: string | null | undefined, me: string | undefined): string {
   const how = (via && via !== "cosmos" ? via : "") || agent.model_label;
@@ -220,7 +220,7 @@ export function turnWhere(agent: Pick<Agentish, "runner" | "owner" | "model_labe
   return [how, `run by ${owner}`].filter(Boolean).join(" · ");
 }
 
-/** Who runs an agent, for the Ask tab (§2.10): "Runs on danhelo's machine", "Hosted here with your key". */
+/** Who runs an agent, for the Ask tab (§2.10): "Runs on ada-park's machine", "Hosted here with your key". */
 export function runnerPhrase(runner: AgentRunner, owner: string | null, me: string | undefined): string {
   const mine = !!me && owner === me;
   const whose = mine ? "your" : `${owner ?? "a former member"}'s`;

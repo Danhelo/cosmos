@@ -1,7 +1,7 @@
 // Mock data for the shell and Home (spec 14 §4.2, §6.4): what `/home`, `/shell`, `/find` and the studies list's
 // new fields answer, shaped as the server makes them. ma-auto-evals' newest study is the L2 study of ./studies
 // (ended, nine claims, shown until blind review starts; it has an older study whose audit is not uploaded); Red
-// team's newest study is reviewed (every claim answered blind); Orbit dev has none. Seven of ma-auto-evals' runs are pinned; it has five agents
+// team's newest study is reviewed (every claim answered blind); Playground has none. Seven of ma-auto-evals' runs are pinned; it has five agents
 // (./fixtures and @scribe from ./threads), four switched on, one of them working.
 import type { AgentActivity, FindResult, HomeStudy, ProjectHome, RunSummary, ShellData, StudyBlind, StudyDetail, StudySummary } from "../api";
 import * as fx from "./fixtures";
@@ -155,7 +155,7 @@ function homeStudy(summary: StudySummary, since: string | null): HomeStudy {
 
 /** When the mock viewer was last in each project: ma-auto-evals an hour and a half ago, Red team a day ago, Orbit
  * dev never (Home reads "Latest"). */
-const SINCE: Record<string, string | null> = { "evals-lab": ago(1.5), "red-team": ago(26), "orbit-dev": null };
+const SINCE: Record<string, string | null> = { "evals-lab": ago(1.5), "red-team": ago(26), "playground": null };
 
 /** `/home`: `runs` are the project's runs with their health, as `/api/runs` lists them. */
 export function homeOf(project: string, runs: RunSummary[], meta: ProjectHome["project"]): ProjectHome {

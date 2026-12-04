@@ -52,7 +52,7 @@ const SHOTS = [
   {
     // the first-run panel of a project without runs: the upload commands and the CI option
     name: "upload",
-    url: "/p/orbit-dev",
+    url: "/p/playground",
     ready: "main .first-run",
     clip: (page) => around(page, ["main .first-run"], { pad: 8 }),
   },
