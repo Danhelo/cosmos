@@ -22,8 +22,16 @@ from test_trust import LIFETIME, NOW, signed
 from typer.testing import CliRunner
 
 from cosmos import MIN_CLI_VERSION, cli, signing, trust
+from cosmos.config import Settings
 from cosmos.models import User
 from cosmos.signing import b64url, b64url_decode
+
+
+@pytest.fixture
+def settings(settings: Settings) -> Settings:
+    """Passkeys on: a server has them off unless COSMOS_PASSKEYS is set."""
+    return settings.model_copy(update={"passkeys": True})
+
 
 SERVER = "http://testserver"
 OTHER = "https://other.example"
@@ -120,6 +128,25 @@ def test_trust_ones_own_key_by_its_fingerprint(runner: CliRunner, server: Server
     again = run_trust(runner, server, "daniel", fp(server.mac))
     assert again.exit_code == 0 and "already trusted" in again.stdout
     assert trust.TRUST_HINT not in again.stdout
+
+
+def test_a_server_with_passkeys_off(
+    runner: CliRunner,
+    server: Server,
+    isolated_env: Path,
+    make_app: Callable[..., FastAPI],
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """COSMOS_PASSKEYS off (the server's default): the command stops with the server's reason, trusts
+    nothing and writes no file."""
+    off = TestClient(make_app(settings.model_copy(update={"passkeys": False})), base_url=SERVER)
+    off.headers["Authorization"] = f"Bearer {server.token}"
+    monkeypatch.setattr(cli, "_client", lambda url, token: off)
+    result = run_trust(runner, server, "daniel", fp(server.mac))
+    assert result.exit_code == 1
+    assert "HTTP 404: passkeys are turned off on this server (COSMOS_PASSKEYS)" in ANSI.sub("", result.output)
+    assert server.token not in result.output and not isolated_env.exists()
 
 
 def test_without_login_it_is_the_tokens_own(

@@ -33,6 +33,12 @@ from cosmos.models import LiveSample, Run, Sample
 from cosmos.worker import run_worker
 
 
+@pytest.fixture
+def settings(settings: Settings) -> Settings:
+    """Live runs on: a server has them off unless COSMOS_LIVE_RUNS is set (spec 20, R16)."""
+    return settings.model_copy(update={"live_runs": True})
+
+
 def _copies(tmp_path: Path, names: list[str]) -> tuple[Path, dict[str, LiveLog]]:
     source = next(p for p in sorted((FIXTURES / "inspect").glob("*.eval")) if "capitals" in p.name)
     root = tmp_path / "run"

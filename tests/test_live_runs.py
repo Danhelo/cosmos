@@ -57,6 +57,13 @@ from cosmos.projects import usage_bytes
 from cosmos.scan import scan_text
 from cosmos.worker import run_worker
 
+
+@pytest.fixture
+def settings(settings: Settings) -> Settings:
+    """Live runs on: a server has them off unless COSMOS_LIVE_RUNS is set (spec 20, R16)."""
+    return settings.model_copy(update={"live_runs": True})
+
+
 FIXTURES = Path(__file__).parent / "fixtures"
 EVAL = "release_team/l1/log.eval"
 KEY = r"cosk_[a-z0-9]{8}_[a-z0-9]{32}"
@@ -534,6 +541,32 @@ def test_run_cap_refuses_the_batch(make_app, settings: Settings, db: Session):
     response = send(capped, run, [event(1, sample="s2", blob=noise())])
     assert response.status_code == 413 and "COSMOS_LIVE_MAX_RUN_MB" in response.json()["detail"]
     assert stored(db, run["run_slug"]) == 1
+
+
+def test_unzipped_sample_cap_drops_its_stream(make_app, settings: Settings, db: Session):
+    """Events that compress to almost nothing are capped by what they expand to: what the worker's parse of
+    the sample reads and holds."""
+    capped = custom_client(make_app, settings, "uli", live_max_sample_unzipped_mb=1)
+    run = opened(capped)
+    assert send(capped, run, [event(1, blob="x" * 600 * 1024)]).status_code == 200
+    live = db.scalar(select(LiveSample))
+    assert live.unzipped_bytes > 600 * 1024 and live.bytes < 16 * 1024
+    response = send(capped, run, [event(2, blob="x" * 600 * 1024)])
+    assert response.status_code == 413
+    assert "COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB" in response.json()["detail"]
+    db.expire_all()
+    assert db.scalar(select(LiveSample.state)) == "dropped" and stored(db, run["run_slug"]) == 1
+    assert send(capped, run, [event(3)]).json() == {"accepted": 0, "duplicate": 0, "ignored": 1}
+
+
+def test_unzipped_run_cap_refuses_the_batch(make_app, settings: Settings, db: Session):
+    capped = custom_client(make_app, settings, "uli", live_max_run_unzipped_mb=1)
+    run = opened(capped)
+    assert send(capped, run, [event(1, blob="x" * 600 * 1024)]).status_code == 200
+    response = send(capped, run, [event(1, sample="s2", blob="x" * 600 * 1024)])
+    assert response.status_code == 413 and "COSMOS_LIVE_MAX_RUN_UNZIPPED_MB" in response.json()["detail"]
+    assert stored(db, run["run_slug"]) == 1
+    assert db.scalar(select(LiveSample.id).where(LiveSample.sample_id == "s2")) is None  # nothing of it kept
 
 
 def test_events_count_toward_the_quota(uploader_client: TestClient, client: TestClient, db: Session):

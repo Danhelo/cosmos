@@ -2,8 +2,10 @@
 
 With the cosmos plugin for Inspect switched on, a run appears in cosmos when it starts, its samples fill in as
 they run, and the upload at the end replaces everything with the finished logs. The plugin is off unless you
-switch it on. The contract is [`docs/specs/21-live-runs.md`](specs/21-live-runs.md) and the "v2: Live runs"
-section of [`SPEC.md`](SPEC.md).
+switch it on. The server must have live runs switched on too (`COSMOS_LIVE_RUNS=true`; off by default): while
+they are off, the plugin prints one line saying the server refused to open a live run and the eval goes on
+without streaming. The contract is [`docs/specs/21-live-runs.md`](specs/21-live-runs.md) and the "v2: Live
+runs" section of [`SPEC.md`](SPEC.md).
 
 ## Switch it on
 

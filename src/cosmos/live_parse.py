@@ -10,6 +10,13 @@ Nothing changed, nothing is read: a parse reads the whole sample again, so it is
 show anything new. A parse that raises counts as parsed too (its warning says so): the same events would
 raise again.
 
+The work of one job is bounded. A sample holds at most COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB of events (the
+endpoint drops its stream past that), and one job reads at most that much in all (`due`, least recently
+parsed first; the first sample is always read): the rest wait for the next job, which is queued at once. A
+large sample is parsed again less often: it waits COSMOS_LIVE_PARSE_SECONDS more after its last parse for
+every PARSE_STEP_BYTES it holds, so a sample that keeps growing costs the worker about the same bytes a second
+whatever its size, not a whole re-read every few seconds.
+
 First the names of the run's logs across the run (`rename_logs`: `keep_evals_apart` over the headers known so
 far, as the final parse names them); the samples of a log whose names changed are parsed again.
 
@@ -30,12 +37,14 @@ from __future__ import annotations
 import gzip
 import logging
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import DateTime, delete, exists, func, literal, select
 from sqlalchemy.orm import Session
 
 from cosmos import jobs
+from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.ingest.live import (
     LiveEvalNames,
@@ -61,6 +70,9 @@ LIVE_STATE = {"running": "running", "done": "done", "error": "error", "dropped":
 it stays running until the upload's files replace it."""
 MAX_SAMPLE_WARNINGS = 50
 """Warnings kept per live sample in the run's summary."""
+PARSE_STEP_BYTES = 16 * 1024 * 1024
+"""A live sample is parsed again COSMOS_LIVE_PARSE_SECONDS later than the job's own spacing for every this
+many unzipped bytes it holds (a smaller one waits for nothing more)."""
 
 
 def process_live_parse(db: Session, settings: Settings, job: Job) -> bool:
@@ -100,9 +112,30 @@ def changed(db: Session, run_id: int) -> list[int]:
     )
 
 
+def due(db: Session, settings: Settings, run_id: int, now: datetime) -> list[tuple[int, int]]:
+    """`(id, unzipped bytes)` of the changed live samples of the run whose wait since their last parse is over
+    (COSMOS_LIVE_PARSE_SECONDS for every PARSE_STEP_BYTES they hold), least recently parsed first."""
+    waited = func.extract("epoch", literal(now, DateTime(timezone=True)) - LiveSample.parsed_at)
+    wait = settings.live_parse_seconds * (LiveSample.unzipped_bytes // PARSE_STEP_BYTES)
+    return [
+        (live_id, int(size))
+        for live_id, size in db.execute(
+            select(LiveSample.id, LiveSample.unzipped_bytes)
+            .where(
+                LiveSample.run_id == run_id,
+                LiveSample.last_seq > LiveSample.parsed_seq,
+                LiveSample.parsed_at.is_(None) | (waited >= wait),
+            )
+            .order_by(LiveSample.parsed_at.asc().nulls_first(), LiveSample.id)
+        )
+    ]
+
+
 def parse_changed(db: Session, settings: Settings, run_id: int) -> int:
-    """Parse and load each changed live sample of the run, committing each; returns how many were loaded.
-    When more arrived meanwhile, another parse is queued (the tail is never left unparsed)."""
+    """Parse and load the changed live samples of the run that are due, at most
+    COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB of events in all (the first one whatever its size), committing each;
+    returns how many were loaded. When any changed sample is left (more arrived meanwhile, it waits, or it did
+    not fit), another parse is queued (the tail is never left unparsed)."""
     run = db.get(Run, run_id)
     if run is None or run.deleted_at is not None or run.status not in PARSED_WHILE:
         db.commit()
@@ -110,10 +143,12 @@ def parse_changed(db: Session, settings: Settings, run_id: int) -> int:
     results = _has_results(run.manifest)
     names = rename_logs(db, run, results=results)
     released: list[int] = []
-    loaded = sum(
-        parse_one(db, run_id, live_id, results=results, names=names, released=released)
-        for live_id in changed(db, run_id)
-    )
+    loaded = read = 0
+    for live_id, size in due(db, settings, run_id, utcnow()):
+        if read and read + size > settings.live_max_sample_unzipped_bytes:
+            break  # the job's share is read; the rest go to the next job
+        read += size
+        loaded += parse_one(db, run_id, live_id, results=results, names=names, released=released)
     _delete_released(db, run_id, released)
     if changed(db, run_id):
         queue_parse(db, settings, run_id)
@@ -306,6 +341,7 @@ def parse_one(
     )
     if seen == len(rows) and live.state == state and header_now == header:
         live.parsed_seq = max(live.parsed_seq, upto)
+    live.parsed_at = utcnow()
     # else a batch below `upto`, the sample's end or its log's header landed while it parsed: the mark stays
     # where it is (`live_runs.parse_again` lowered it, or `parse_logs_again` found the sample not yet parsed
     # and left it), so the next parse reads them

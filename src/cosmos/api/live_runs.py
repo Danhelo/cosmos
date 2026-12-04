@@ -6,8 +6,10 @@ Opening is an upload: any upload caller (session, token of either scope, CI OIDC
 The other three endpoints take the run key only (`Authorization: Bearer cosk_…`), which opens that one run
 and nothing else; they are rate-limited per key (COSMOS_LIVE_RATE_PER_MINUTE), not toward the user's limit.
 Every event is scanned for secrets before anything of its batch is stored (spec 20, rule R9); a hit names the
-pattern, never the match, and ends that sample's stream. Stored events are capped per sample and per run
-(COSMOS_LIVE_MAX_SAMPLE_MB, COSMOS_LIVE_MAX_RUN_MB) and count toward the project's quota.
+pattern, never the match, and ends that sample's stream. Stored events are capped per sample and per run, as
+stored (gzip: COSMOS_LIVE_MAX_SAMPLE_MB, COSMOS_LIVE_MAX_RUN_MB) and as received (unzipped, which is what the
+provisional parse reads: COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB, COSMOS_LIVE_MAX_RUN_UNZIPPED_MB), and count toward
+the project's quota.
 """
 
 from __future__ import annotations
@@ -414,18 +416,34 @@ def store_events(db: Session, settings: Settings, key: RunKey, slug: str, body: 
 
     for sample_key, rows in new.items():
         sample = samples[sample_key]
+        unzipped = sum(len(by_sample[sample_key][seq]) for seq in rows)
         if sample.bytes + sum(len(data) for data in rows.values()) > settings.live_max_sample_bytes:
-            _drop(db, run, sample)
-            raise HTTPException(
-                413,
-                f"{_where(sample_key)}: its events pass {settings.live_max_sample_mb} MB "
-                "(COSMOS_LIVE_MAX_SAMPLE_MB); this sample's stream is dropped",
-            )
+            cap, name = settings.live_max_sample_mb, "COSMOS_LIVE_MAX_SAMPLE_MB"
+        elif sample.unzipped_bytes + unzipped > settings.live_max_sample_unzipped_bytes:
+            cap, name = settings.live_max_sample_unzipped_mb, "COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB"
+        else:
+            continue
+        _drop(db, run, sample)
+        raise HTTPException(
+            413, f"{_where(sample_key)}: its events pass {cap} MB ({name}); this sample's stream is dropped"
+        )
     adding = sum(len(data) for rows in new.values() for data in rows.values())
-    held = db.scalar(select(func.coalesce(func.sum(LiveSample.bytes), 0)).where(LiveSample.run_id == run.id))
+    adding_unzipped = sum(len(by_sample[key][seq]) for key, rows in new.items() for seq in rows)
+    held, held_unzipped = db.execute(
+        select(
+            func.coalesce(func.sum(LiveSample.bytes), 0),
+            func.coalesce(func.sum(LiveSample.unzipped_bytes), 0),
+        ).where(LiveSample.run_id == run.id)
+    ).one()
     if int(held or 0) + adding > settings.live_max_run_bytes:
         raise HTTPException(
             413, f"run {slug}: its events pass {settings.live_max_run_mb} MB (COSMOS_LIVE_MAX_RUN_MB)"
+        )
+    if int(held_unzipped or 0) + adding_unzipped > settings.live_max_run_unzipped_bytes:
+        raise HTTPException(
+            413,
+            f"run {slug}: its events pass {settings.live_max_run_unzipped_mb} MB unzipped "
+            "(COSMOS_LIVE_MAX_RUN_UNZIPPED_MB)",
         )
     limit = effective_quota(settings, run.project)
     if (
@@ -449,6 +467,7 @@ def store_events(db: Session, settings: Settings, key: RunKey, slug: str, body: 
         accepted += len(inserted)
         duplicate += len(rows) - len(inserted)
         sample.bytes += sum(len(rows[seq]) for seq in inserted)
+        sample.unzipped_bytes += sum(len(by_sample[sample_key][seq]) for seq in inserted)
         sample.last_seq = max(sample.last_seq, *inserted) if inserted else sample.last_seq
         if inserted:
             parse_again(db, sample.id, min(inserted))  # a late batch, below what was parsed, is parsed too

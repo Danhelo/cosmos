@@ -123,13 +123,18 @@ class Settings(BaseSettings):
     """Serve the live stream (`/api/live`, Server-Sent Events); off, the web app polls every 4 s (for a proxy
     that buffers streams)."""
 
-    live_runs: bool = True
-    """Serve the live-run endpoints (`/api/live-runs`, docs/specs/21-live-runs.md); off, opening a live run
-    and sending to one is refused with 409."""
+    live_runs: bool = False
+    """Serve the live-run endpoints (`/api/live-runs`, docs/specs/21-live-runs.md); off (the default, spec 20
+    R16), opening a live run and sending to one is refused with 409."""
     live_max_sample_mb: int = Field(64, ge=1, le=100_000)
     """Stored event bytes (gzip) per live sample before its stream is dropped."""
     live_max_run_mb: int = Field(1024, ge=1, le=1_000_000)
     """Stored event bytes (gzip) per live run before its batches are refused."""
+    live_max_sample_unzipped_mb: int = Field(256, ge=1, le=100_000)
+    """Event bytes as received (unzipped) per live sample before its stream is dropped: what one provisional
+    parse of the sample reads and holds."""
+    live_max_run_unzipped_mb: int = Field(4096, ge=1, le=1_000_000)
+    """Event bytes as received (unzipped) per live run before its batches are refused."""
     live_stall_minutes: int = Field(30, ge=1, le=7 * 24 * 60)
     """A `running` run that received no batch, sample or end for this long shows as stalled."""
     live_keep_days: int = Field(7, ge=1, le=365)
@@ -139,6 +144,10 @@ class Settings(BaseSettings):
     """Least time between two provisional parses of one live sample."""
     live_rate_per_minute: int = Field(120, ge=1, le=100_000)
     """Requests one run key may make per minute (per server process); not counted toward its user's limit."""
+    passkeys: bool = False
+    """Serve the passkey endpoints (`/api/passkeys*`, `/api/users/{login}/passkeys`,
+    docs/specs/26-signed-requests.md); off (the default, until the web app can enrol a key), they answer
+    404."""
 
     @field_validator("github_auth", "github_app_private_key_file", mode="before")
     @classmethod
@@ -201,6 +210,14 @@ class Settings(BaseSettings):
     @property
     def live_max_run_bytes(self) -> int:
         return self.live_max_run_mb * 1024 * 1024
+
+    @property
+    def live_max_sample_unzipped_bytes(self) -> int:
+        return self.live_max_sample_unzipped_mb * 1024 * 1024
+
+    @property
+    def live_max_run_unzipped_bytes(self) -> int:
+        return self.live_max_run_unzipped_mb * 1024 * 1024
 
     @property
     def mail_enabled(self) -> bool:

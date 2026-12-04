@@ -323,7 +323,7 @@ def _delete_events(db: Session, run_id: int) -> None:
             RunEvent.live_sample_id.in_(select(LiveSample.id).where(LiveSample.run_id == run_id))
         )
     )
-    db.execute(update(LiveSample).where(LiveSample.run_id == run_id).values(bytes=0))
+    db.execute(update(LiveSample).where(LiveSample.run_id == run_id).values(bytes=0, unzipped_bytes=0))
 
 
 @contextmanager

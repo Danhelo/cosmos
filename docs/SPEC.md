@@ -5259,8 +5259,10 @@ live feed of spec 15 §4.7, `cosmos.live.emit`, when the pages are built; empty 
   its SHA-256 and shown once. `expires_at` is null while the run is live and set to 24 hours after it ends.
 - `live_samples(id, run_id → runs on delete cascade, eval_path, task null, sample_id text, epoch int, state enum
   live_sample_state ('running', 'done', 'error', 'dropped'), started_at, ended_at null, last_seq bigint,
-  bytes bigint, parsed_seq bigint, sample_fk → samples on delete set null null)`, unique `(run_id, eval_path,
-  sample_id, epoch)`. `bytes` is the stored (gzip) size of its events.
+  bytes bigint, unzipped_bytes bigint, parsed_seq bigint, parsed_at null, sample_fk → samples on delete set
+  null null)`, unique `(run_id, eval_path, sample_id, epoch)`. `bytes` is the stored (gzip) size of its
+  events, `unzipped_bytes` their size as received (what a provisional parse reads), `parsed_at` when the
+  provisional parse last read it.
 - `run_events(live_sample_id → live_samples on delete cascade, seq bigint, data bytea)`, primary key
   `(live_sample_id, seq)`: one event as received, gzip-compressed.
 - `live_evals(run_id → runs on delete cascade, eval_path text, header jsonb)`, primary key `(run_id,
@@ -5275,7 +5277,8 @@ live feed of spec 15 §4.7, `cosmos.live.emit`, when the pages are built; empty 
 the uploader role in the manifest's project. The three other routes take the run key alone (`Authorization:
 Bearer cosk_…`), which reaches that one run and nothing else; they are limited per key to
 `COSMOS_LIVE_RATE_PER_MINUTE` requests a minute (429 with `Retry-After`), not toward the user's limit. All four
-answer 409 while `COSMOS_LIVE_RUNS` is off. A key that is missing, unknown or expired gets 401, a key of another
+answer 409 while `COSMOS_LIVE_RUNS` is off, which is the default (spec 20, R16: a site admin switches live
+runs on). A key that is missing, unknown or expired gets 401, a key of another
 run 403, a deleted run 404, and a run that is no longer `running` 409 (except `end`). A key is worth no more
 than its opener's access: 403 once the user who opened the run is disabled or no longer an uploader in its
 project, or the project is deleted (a CI run: once its repository's link is gone, inactive or takes no uploads).
@@ -5300,8 +5303,10 @@ project, or the project is deleted (a CI run: once its repository's link is gone
   Idempotent by `(sample, seq)`: a seq stored already, or twice in the batch, counts as `duplicate`. Every line
   is scanned before anything is stored: a hit refuses the whole batch with 422 naming the pattern and drops that
   sample (its later events are not stored and count as `ignored`). A secret in a line's sample key (`eval_path` or `sample_id`) refuses
-  the batch with 422 naming the line and the pattern, and nothing is stored, not even the sample. Past `COSMOS_LIVE_MAX_SAMPLE_MB` of stored events the sample is dropped
-  (413); past `COSMOS_LIVE_MAX_RUN_MB` for the run, 413; over the project's quota, 507. An event for a sample
+  the batch with 422 naming the line and the pattern, and nothing is stored, not even the sample. Past `COSMOS_LIVE_MAX_SAMPLE_MB` of stored events (gzip), or
+  `COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB` of events as received (unzipped), the sample is dropped (413, naming
+  the cap); past `COSMOS_LIVE_MAX_RUN_MB` or `COSMOS_LIVE_MAX_RUN_UNZIPPED_MB` for the run, 413 (naming the
+  cap); over the project's quota, 507. An event for a sample
   not announced creates it as `running`. 400 for a body that is not gzip or a line of another shape.
 - `POST /api/live-runs/{slug}/end` `{state: "finished"|"cancelled"|"error"}` → `{status}`. Sets
   `live.end_state` and `live.ended_at` once and starts the key's 24 hours; on a run that is no longer running it
@@ -5365,7 +5370,8 @@ its message, which for a database error holds a sender's data), and the sweeps a
 
 ### Configuration
 
-`COSMOS_LIVE_RUNS` (default true), `COSMOS_LIVE_MAX_SAMPLE_MB` (64), `COSMOS_LIVE_MAX_RUN_MB` (1024),
+`COSMOS_LIVE_RUNS` (default false: spec 20, R16), `COSMOS_LIVE_MAX_SAMPLE_MB` (64), `COSMOS_LIVE_MAX_RUN_MB`
+(1024), `COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB` (256), `COSMOS_LIVE_MAX_RUN_UNZIPPED_MB` (4096),
 `COSMOS_LIVE_STALL_MINUTES` (30), `COSMOS_LIVE_KEEP_DAYS` (7), `COSMOS_LIVE_PARSE_SECONDS` (3, read by 21-B)
 and `COSMOS_LIVE_RATE_PER_MINUTE` (120). The scanner recognises run keys (`cosk_`).
 
@@ -5382,7 +5388,7 @@ sample, a batch and the end, and checks the key's refusals. The web mock exports
 ### Deploy
 
 `0034_live_runs` runs on start; no reindex. The proxy in front of cosmos must pass request bodies of 4 MB to
-`/api/live-runs/*/events`. The new variables have defaults.
+`/api/live-runs/*/events`. The new variables have defaults; live runs stay off until `COSMOS_LIVE_RUNS=true` is set.
 
 ### The Inspect plugin and the CLI (21-C)
 
@@ -5521,7 +5527,15 @@ runs, parsed from the events received so far, and the final upload replaces them
   batch, and a sample announced `done`/`error` lowers it below `last_seq` (its last parse reads its scores and
   output), in SQL on the row as it is now (`live_runs.parse_again`). A sample with nothing new is not read (a
   parse reads the whole sample again), and a parse that raised counts as parsed (its warning says so), so the
-  same events are not parsed again until something changes. When more arrived during the job, it queues the next one. A finished job deletes the
+  same events are not parsed again until something changes. When more arrived during the job, it queues the next one.
+- One job's work is bounded. It reads the changed samples that are due, least recently parsed first
+  (`live_parse.due`), and stops once it has read `COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB` of events in all (by
+  `unzipped_bytes`; the first sample is always read, and the endpoint keeps every sample under that cap); the
+  rest are left for the next job, which it queues. A sample parsed before waits `COSMOS_LIVE_PARSE_SECONDS`
+  more for every 16 MB it holds unzipped (`live_parse.PARSE_STEP_BYTES`; a smaller one waits for nothing more)
+  since its last parse (`parsed_at`), so a large sample that keeps growing is read about as many bytes a
+  second as a small one, not whole every few seconds; while it waits, the job is queued again and reads
+  nothing. A finished job deletes the
   run's older finished `live_parse` jobs; the final parse (`forget_events`) deletes the rest.
 - A run whose final parse has started (`parsing`, `ready`, `failed`), or that was deleted, is left alone: the
   provisional rows are loaded only while the run is `running`, `uploading` or `queued`, checked under the
@@ -5634,8 +5648,9 @@ not once per call. Each parse holds the run's row lock only while it loads.
 
 [Spec 26](specs/26-signed-requests.md), work package 26-A: passkeys on the server and the module every signed
 request is checked with; 26-B: the trust file, `cosmos keys` and the machine's Verifier (below). The pages
-(26-C) and the wiring into requests and launches (26-D) are not built yet. A passkey here signs requests; it
-is never a way to sign in.
+(26-C) and the wiring into requests and launches (26-D) are not built yet, so the endpoints are behind
+`COSMOS_PASSKEYS` (default false): off, every route below answers 404 `passkeys are turned off on this server
+(COSMOS_PASSKEYS)`, before any other check. A passkey here signs requests; it is never a way to sign in.
 
 ### The signing module (`cosmos.signing`)
 
@@ -5757,7 +5772,8 @@ challenges, ten keys, listing and removal, the members' list for each caller typ
 check, nothing sensitive in responses or logs, the CBOR reader, the origin and RP id, and `check_request`.
 `tests/support/webauthn_fake.py` is the software authenticator they use. `tests/test_steering_rules.py` gains
 R17's server half. `smoke_stack.py` enrols a key with the fake, lists it, reads the members' list with a
-session, a token and a run key, declares it trusted, removes it, and checks the refusals of each caller type.
+session, a token and a run key, declares it trusted, removes it, and checks the refusals of each caller type;
+against a server with `COSMOS_PASSKEYS` off it checks the 404 only.
 The web mock answers the six endpoints.
 
 ### Trust on the machine (26-B: `cosmos.trust`, `cosmos keys`)
@@ -5832,6 +5848,6 @@ explains it in plain words.
 
 ### Deploy
 
-`0035_passkeys` runs on start; no reindex, no new variable. Browsers create passkeys only on a secure origin:
+`0035_passkeys` runs on start; no reindex. `COSMOS_PASSKEYS` (default false) turns the endpoints on. Browsers create passkeys only on a secure origin:
 the site must be served over HTTPS on the host of `COSMOS_PUBLIC_URL` (or `http://localhost` for development),
 and that URL must be the one people open, since its host is the RP id and its origin is checked.

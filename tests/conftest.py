@@ -10,7 +10,9 @@ Database
 
 App
     settings        Settings for tests (dev login on, blobs in tmp_path, http public URL). Override fields
-                    with `settings.model_copy(update={...})` and build your own app with `make_app`.
+                    with `settings.model_copy(update={...})` and build your own app with `make_app`. Live
+                    runs and passkeys are off, as on a server by default: a module that uses them overrides
+                    `settings` with them on (as test_live_runs.py and test_passkeys.py do).
     make_app        factory: make_app(settings=None) -> FastAPI (truncation is handled for you).
     app / client    the app and an anonymous TestClient.
     new_client      factory: new_client(login=None, role="uploader", project=None) -> TestClient, logged in via

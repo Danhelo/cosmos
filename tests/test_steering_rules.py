@@ -5,6 +5,8 @@ to a running program and get their tests here with specs 22 and 23. The detailed
 `tests/test_live_runs.py`, whose helpers these use.
 """
 
+# ruff: noqa: F811 (live is a fixture of test_live_runs)
+
 from __future__ import annotations
 
 import os
@@ -30,6 +32,12 @@ from test_live_runs import (  # noqa: F401 (live is a fixture)
 from cosmos.config import Settings
 from cosmos.mcp import registry
 from cosmos.models import LiveSample, Run
+
+
+@pytest.fixture
+def settings(settings: Settings) -> Settings:
+    """Live runs and passkeys on: a server has both off unless COSMOS_LIVE_RUNS and COSMOS_PASSKEYS are set."""
+    return settings.model_copy(update={"live_runs": True, "passkeys": True})
 
 
 def test_r9_both_sides_scan_every_batch(uploader_client: TestClient, client: TestClient, db: Session):
@@ -64,7 +72,7 @@ def test_r13_events_have_a_ceiling(make_app, settings: Settings, db: Session):
 
 
 def test_r15_live_is_members_only(
-    live: Live,  # noqa: F811 (the fixture of test_live_runs)
+    live: Live,
     app: FastAPI,
     db: Session,
     uploader_client: TestClient,
@@ -80,7 +88,9 @@ def test_r15_live_is_members_only(
 
 
 def test_r16_off_until_switched_on(make_app, settings: Settings, uploader_client: TestClient, db: Session):
-    """The site switch COSMOS_LIVE_RUNS turns every live-run endpoint off."""
+    """The site switch COSMOS_LIVE_RUNS is off unless a site admin sets it, and off it turns every live-run
+    endpoint off."""
+    assert Settings.model_fields["live_runs"].default is False
     run = opened(uploader_client)
     off = custom_client(make_app, settings, "uli", live_runs=False)
     assert off.post("/api/live-runs", json={"manifest": {}}).status_code == 409

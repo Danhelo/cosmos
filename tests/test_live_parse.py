@@ -53,6 +53,13 @@ from cosmos.models import (
 )
 from cosmos.worker import run_worker
 
+
+@pytest.fixture
+def settings(settings: Settings) -> Settings:
+    """Live runs on: a server has them off unless COSMOS_LIVE_RUNS is set (spec 20, R16)."""
+    return settings.model_copy(update={"live_runs": True})
+
+
 FIXTURES = Path(__file__).parent / "fixtures"
 FOLDERS = {
     # the manifest the live run is opened with, as ma-auto-evals writes it: `scenarios` says results will
@@ -468,6 +475,105 @@ def test_debounce_never_leaves_the_tail_unparsed(
     _due_now(db, slug)
     run_worker(settings, once=True)
     assert calls == [1]  # the end of the run found nothing left to parse
+
+
+def _padded(sample: EvalSample, eval_path: str, pad: int) -> list[dict[str, Any]]:
+    """The sample's events on the wire, then one info event of `pad` bytes (it compresses to almost nothing:
+    what the parse reads is what counts)."""
+    items = wire(sample, eval_path)
+    info = InfoEvent(source="bench", data={"pad": "x" * pad}).model_dump(mode="json", exclude_none=True)
+    return [
+        *items,
+        {"sample": items[0]["sample"], "seq": len(items) + 1, "event": livewire.pack(info, set())},
+    ]
+
+
+def _reads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The live samples each `parse_one` from now on reads, in order."""
+    read: list[int] = []
+    real = live_parse.parse_one
+    monkeypatch.setattr(
+        live_parse,
+        "parse_one",
+        lambda db, run_id, live_id, **k: read.append(live_id) or real(db, run_id, live_id, **k),
+    )
+    return read
+
+
+def test_one_job_reads_at_most_the_unzipped_cap(
+    uploader_client: TestClient,
+    client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A parse job reads at most COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB of events in all, least recently parsed
+    samples first (the first whatever its size); the others wait for the next job, which is queued. A sample
+    with nothing new is not read again."""
+    log = next(log for log in fixture_logs("inspect") if "capitals" in log.eval_path)
+    run = opened(uploader_client, {})
+    slug, rid = run["run_slug"], run_id(db, run["run_slug"])
+    for n, sample in enumerate(log.samples[:2]):
+        announce(client, run, log, sample, "running", header=n == 0)
+        send(client, run, _padded(sample, log.eval_path, 700 * 1024))
+    first, second = db.scalars(select(LiveSample.id).where(LiveSample.run_id == rid).order_by(LiveSample.id))
+    assert all(_live_row(db, i).unzipped_bytes > 700 * 1024 for i in (first, second))
+    assert all(
+        _live_row(db, i).bytes < 64 * 1024 for i in (first, second)
+    )  # gzip: the stored size says little
+
+    capped = settings.model_copy(update={"live_max_sample_unzipped_mb": 1})
+    read = _reads(monkeypatch)
+    assert live_parse.parse_changed(db, capped, rid) == 1
+    assert read == [first]
+    assert live_parse.changed(db, rid) == [second] and len(_jobs(db, slug, "queued")) == 1
+    live_parse.parse_changed(db, capped, rid)
+    assert read == [first, second] and live_parse.changed(db, rid) == []
+
+    live_parse.parse_changed(db, capped, rid)  # nothing new: nothing is read
+    assert read == [first, second]
+
+
+def test_a_large_sample_waits_longer_between_parses(
+    uploader_client: TestClient,
+    client: TestClient,
+    db: Session,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A sample is parsed again COSMOS_LIVE_PARSE_SECONDS later for every PARSE_STEP_BYTES it holds, so a
+    large one that keeps growing is not read whole every few seconds; once its wait is over it is."""
+    monkeypatch.setattr(live_parse, "PARSE_STEP_BYTES", 100 * 1024)
+    log = next(log for log in fixture_logs("inspect") if "capitals" in log.eval_path)
+    sample = log.samples[0]
+    items = _padded(sample, log.eval_path, 700 * 1024)  # 7 steps: 21 s at 3 s each
+    run = opened(uploader_client, {})
+    slug, rid = run["run_slug"], run_id(db, run["run_slug"])
+    announce(client, run, log, sample, "running", header=True)
+    send(client, run, items)
+    read = _reads(monkeypatch)
+    live_parse.parse_changed(db, settings, rid)  # never parsed: read at once
+    assert len(read) == 1 and _live(db, slug).parsed_at is not None
+
+    more = InfoEvent(source="bench", data={"n": 1}).model_dump(mode="json", exclude_none=True)
+    send(client, run, [{"sample": items[0]["sample"], "seq": len(items) + 1, "event": more}])
+    live_parse.parse_changed(db, settings, rid)
+    assert len(read) == 1  # its wait is not over: not read, but another job is queued for it
+    assert live_parse.changed(db, rid) == [_live(db, slug).id] and len(_jobs(db, slug, "queued")) == 1
+
+    db.execute(
+        update(LiveSample).values(parsed_at=utcnow() - timedelta(seconds=7 * settings.live_parse_seconds))
+    )
+    db.commit()
+    live_parse.parse_changed(db, settings, rid)
+    assert len(read) == 2 and _live(db, slug).parsed_seq == len(items) + 1
+
+
+def _live_row(db: Session, live_id: int) -> LiveSample:
+    db.expire_all()
+    row = db.get(LiveSample, live_id)
+    assert row is not None
+    return row
 
 
 def test_a_parse_that_raises_counts_as_parsed(

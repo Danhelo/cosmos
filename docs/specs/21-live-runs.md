@@ -160,6 +160,8 @@ today.
 | `COSMOS_LIVE_RUNS` | `false` | Site switch for this spec's endpoints (off until a site admin turns it on) |
 | `COSMOS_LIVE_MAX_SAMPLE_MB` | `64` | Stored event bytes per sample before its stream is dropped |
 | `COSMOS_LIVE_MAX_RUN_MB` | `1024` | The same per run |
+| `COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB` | `256` | Event bytes as received (unzipped) per sample before its stream is dropped: what one provisional parse reads, and the most one parse job reads in all |
+| `COSMOS_LIVE_MAX_RUN_UNZIPPED_MB` | `4096` | The same per run |
 | `COSMOS_LIVE_STALL_MINUTES` | `30` | Quiet time after which a `running` run shows as stalled |
 | `COSMOS_LIVE_KEEP_DAYS` | `7` | A stalled run with no upload is closed as partial; after this many more days its events are deleted and only the parsed rows stay |
 | `COSMOS_LIVE_PARSE_SECONDS` | `3` | Least time between two provisional parses of one sample |

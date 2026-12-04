@@ -18,12 +18,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from test_home import add_run
-from test_live_runs import (  # noqa: F401 (live is a fixture)
+from test_live_runs import (  # noqa: F401 (live and settings are fixtures)
     FIXTURES,
     Live,
     live,
     principals,
     run_row,
+    settings,
     tool,
 )
 

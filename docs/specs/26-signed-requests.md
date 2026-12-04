@@ -172,6 +172,8 @@ Two things this spec first left open, as 26-A built them:
 
 - These endpoints are behind the site switch `COSMOS_PASSKEYS` (default off).
 - `Passkey`: `{id, name, fingerprint, backup_eligible, created_at, last_used_at}`.
+- As built: every route above is behind the site switch `COSMOS_PASSKEYS` (default `false`, 404 while off)
+  until 26-C and 26-D are built.
 - Passkeys are never accepted for signing in, and enrolling one needs no re-authentication: a key enrolled
   through a stolen session is trusted by no machine until someone runs `cosmos keys trust` on it.
 - At most 10 keys per person.

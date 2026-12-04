@@ -434,15 +434,22 @@ deletes them. The proxy in front of cosmos must pass request bodies up to 4 MB o
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `COSMOS_LIVE_RUNS` | `true` | serve the live-run endpoints; `false` refuses them (409) for the whole server |
+| `COSMOS_LIVE_RUNS` | `false` | serve the live-run endpoints; off (the default) they are refused (409) for the whole server, and the Inspect plugin and `cosmos live open` say so and the eval goes on without streaming |
 | `COSMOS_LIVE_MAX_SAMPLE_MB` | `64` | stored event bytes (gzip) per sample before its stream is dropped |
 | `COSMOS_LIVE_MAX_RUN_MB` | `1024` | the same per run: further batches are refused |
+| `COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB` | `256` | event bytes as received (unzipped) per sample before its stream is dropped: what the worker's provisional parse of the sample reads, and the most one parse job reads in all |
+| `COSMOS_LIVE_MAX_RUN_UNZIPPED_MB` | `4096` | the same per run: further batches are refused |
 | `COSMOS_LIVE_STALL_MINUTES` | `30` | a running run with nothing new for this long shows as stalled |
 | `COSMOS_LIVE_KEEP_DAYS` | `7` | a stalled run no upload took over is closed as partial after this many days: ready, its rows kept, its events deleted (a pinned run keeps them until unpinned) |
 | `COSMOS_LIVE_PARSE_SECONDS` | `3` | least time between two provisional parses of one live sample |
 | `COSMOS_LIVE_RATE_PER_MINUTE` | `120` | requests per run key per minute, per server process; not counted toward the user's limit |
 
 The worker's hourly pass marks stalled runs and closes the partial ones, so no cron is needed for that.
+
+`COSMOS_PASSKEYS` (default `false`) serves the passkey endpoints of
+[spec 26](specs/26-signed-requests.md) (`/api/passkeys*` and `/api/users/{login}/passkeys`); off, they answer
+404. Leave it off until the web app can enrol a key: until then nothing on the server uses them, and
+`cosmos keys trust` reports the 404.
 
 ## Agents (MCP)
 

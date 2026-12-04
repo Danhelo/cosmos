@@ -599,9 +599,14 @@ class LiveSample(Base):
     """The highest `seq` stored."""
     bytes: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     """Bytes of its stored event rows (gzip, as stored): the per-sample cap counts these."""
+    unzipped_bytes: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    """Bytes of its stored events as received (unzipped): what a provisional parse of it reads. The unzipped
+    caps count these, and the parse spaces out the parses of a large sample by them."""
     parsed_seq: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     """The mark below which the provisional parse has seen every event (spec 21 §5.1): the highest `seq` it
     read, lowered by a batch stored below it and by the sample's end (`live_runs.parse_again`)."""
+    parsed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """When its last provisional parse read it."""
     sample_fk: Mapped[int | None] = mapped_column(ForeignKey("samples.id", ondelete="SET NULL"))
     """Its provisional `samples` row, once parsed."""
 

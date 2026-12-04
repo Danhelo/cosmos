@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from conftest import bearer
+from conftest import bearer, dev_login
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
@@ -26,6 +26,14 @@ from cosmos.config import Settings
 from cosmos.models import OAuthClient, OAuthGrant, PasskeyChallenge, Run, User, UserPasskey
 from cosmos.signing import b64url, b64url_decode
 from cosmos.webauthn import RegistrationError, cbor_decode
+
+
+@pytest.fixture
+def settings(settings: Settings) -> Settings:
+    """Passkeys on, and live runs for the run-key cases: a server has both off unless
+    COSMOS_PASSKEYS and COSMOS_LIVE_RUNS are set."""
+    return settings.model_copy(update={"passkeys": True, "live_runs": True})
+
 
 ORIGIN = "http://testserver"
 RP_ID = "testserver"
@@ -249,6 +257,41 @@ def test_session_only(
         response = getattr(client, method)(path, headers=bearer(token), **kwargs)
         assert response.status_code == 403, path
         assert "session" in response.json()["detail"]
+
+
+def test_off_unless_switched_on(
+    make_app: Callable[..., FastAPI], settings: Settings, uploader_client: TestClient, db: Session
+) -> None:
+    """COSMOS_PASSKEYS is off by default (the web app cannot enrol a key yet); off, every route answers 404
+    before any other check, to a session and a run key alike, and changes nothing."""
+    assert Settings.model_fields["passkeys"].default is False
+    key = enrolled(uploader_client, Authenticator(62))
+    run = open_run(uploader_client)
+    off = TestClient(make_app(settings.model_copy(update={"passkeys": False})))
+    dev_login(off, "uli", "uploader")
+    calls = [
+        ("post", "/api/passkeys/options", {}, {}),
+        ("post", "/api/passkeys", {"name": "k", "response": {}}, {}),
+        ("get", "/api/passkeys", None, {}),
+        ("delete", f"/api/passkeys/{key['id']}", None, {}),
+        ("get", "/api/users/uli/passkeys?project=default", None, {}),
+        ("get", "/api/users/uli/passkeys?project=default", None, bearer(run["run_key"])),
+        ("post", "/api/passkeys/trusted", {"fingerprints": [key["fingerprint"]], "machine": "m"}, {}),
+        (
+            "post",
+            "/api/passkeys/trusted",
+            {"fingerprints": [key["fingerprint"]], "machine": "m"},
+            bearer(run["run_key"]),
+        ),
+    ]
+    for method, path, body, headers in calls:
+        kwargs = {"json": body} if body is not None else {}
+        response = getattr(off, method)(path, headers=headers, **kwargs)
+        assert response.status_code == 404, (method, path)
+        assert response.json()["detail"] == "passkeys are turned off on this server (COSMOS_PASSKEYS)"
+    db.expire_all()
+    row = db.get(UserPasskey, key["id"])
+    assert row.revoked_at is None and row.declared_at is None
 
 
 def test_same_origin_check(uploader_client: TestClient) -> None:

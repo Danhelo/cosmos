@@ -28,7 +28,8 @@ COSMOS_GITHUB_WEBHOOK_SECRET is set here too (the same as the server's), signed 
 
 The passkey checks (docs/SPEC.md "v2: Passkeys and signed requests") enrol one key for e2e-uploader with the
 software authenticator of tests/support/webauthn_fake.py and remove it again; they need the server's
-COSMOS_PUBLIC_URL to be `--url`.
+COSMOS_PUBLIC_URL to be `--url`, and COSMOS_PASSKEYS on (off, the default, they check the 404 only). The live
+run checks need COSMOS_LIVE_RUNS on (off, the default, they check the 409 only).
 """
 
 from __future__ import annotations
@@ -1267,6 +1268,10 @@ def check_passkeys(
     rp_id = urlsplit(smoke.url).hostname or ""
     auth = Authenticator(secrets.randbits(128) + 1)
     r = uploader.post("/api/passkeys/options", json={})
+    if r.status_code == 404 and "COSMOS_PASSKEYS" in r.text:
+        smoke.check(True, "POST /api/passkeys/options: passkeys are off on this server (404)")
+        smoke.status(viewer.get("/api/passkeys"), 404, "GET /api/passkeys while passkeys are off")
+        return
     if not smoke.status(r, 200, "POST /api/passkeys/options"):
         return
     options = r.json()
@@ -1326,10 +1331,11 @@ def check_passkeys(
         ):
             r = tokened.request(method, url, json=body)
             smoke.status(r, 403, f"{method} {url} refuses an API token")
-        smoke.status(
-            tokened.post("/api/passkeys/trusted", json={"fingerprints": [], "machine": "x"}),
-            401,
-            "POST /api/passkeys/trusted refuses an API token",
+        r = tokened.post("/api/passkeys/trusted", json={"fingerprints": [], "machine": "x"})
+        smoke.check(
+            r.status_code == 401 or (r.status_code == 409 and "COSMOS_LIVE_RUNS" in r.text),
+            "POST /api/passkeys/trusted refuses an API token (401; 409 while live runs are off)",
+            r.status_code,
         )
     smoke.status(viewer.delete(f"/api/tokens/{made.json().get('id')}"), 204, "revoke the smoke token")
     for name, bogus in (

@@ -5,8 +5,8 @@
 - `runs.live` (jsonb, null for a run that never streamed) and `runs.partial` (a stalled live run closed
   without an upload).
 - `run_keys`: the run key (`cosk_…`, stored hashed) that sends one live run's samples and events.
-- `live_samples` (enum `live_sample_state`): the samples a live run's sender announced, and what their stored
-  events add up to.
+- `live_samples` (enum `live_sample_state`): the samples a live run's sender announced, what their stored
+  events add up to (gzip and unzipped), and when the provisional parse last read each.
 - `live_evals`: the header (Inspect's eval spec) of each log of a live run, as its sender announced it.
 - `run_events`: each event as received (gzip of its NDJSON line), by `(live_sample_id, seq)`, deleted when
   the run's final parse commits.
@@ -83,7 +83,9 @@ def upgrade() -> None:
         sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_seq", sa.BigInteger(), server_default=sa.text("0"), nullable=False),
         sa.Column("bytes", sa.BigInteger(), server_default=sa.text("0"), nullable=False),
+        sa.Column("unzipped_bytes", sa.BigInteger(), server_default=sa.text("0"), nullable=False),
         sa.Column("parsed_seq", sa.BigInteger(), server_default=sa.text("0"), nullable=False),
+        sa.Column("parsed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("sample_fk", sa.Integer(), nullable=True),
         sa.ForeignKeyConstraint(
             ["run_id"], ["runs.id"], name=op.f("fk_live_samples_run_id_runs"), ondelete="CASCADE"

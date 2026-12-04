@@ -40,7 +40,15 @@ from inspect_ai.solver import Generate, Solver, TaskState, generate, solver, use
 from inspect_ai.tool import Tool, tool
 
 from cosmos import livewire, logfiles
+from cosmos.config import Settings
 from cosmos.inspect_plugin import CosmosLive, live, sender
+
+
+@pytest.fixture
+def settings(settings: Settings) -> Settings:
+    """Live runs on: a server has them off unless COSMOS_LIVE_RUNS is set (spec 20, R16)."""
+    return settings.model_copy(update={"live_runs": True})
+
 
 ROOT = Path(__file__).resolve().parents[1]
 KEY = "cosk_abcdefgh_" + "k" * 32
@@ -178,6 +186,9 @@ class FakeCosmos:
     events: str = "ok"
     """How POST …/events answers: `ok`, `500`, `slow` (waits `delay` seconds), `409`, `422`."""
     delay: float = 0.0
+    opens: str = "ok"
+    """How POST /api/live-runs answers: `ok` (201 with the run and its key) or `off` (the server's 409 while
+    COSMOS_LIVE_RUNS is off)."""
     keyed: str = "ok"
     """How every request with the run key answers first: `ok` (as above), `500`, or `hang` (no answer until
     the test ends)."""
@@ -203,6 +214,8 @@ class FakeCosmos:
             self.requests.append((handler.command, path, dict(handler.headers), body))
         if path == "/api/live-runs":
             self.opened.append(json.loads(body))
+            if self.opens == "off":
+                return 409, {"detail": "live runs are turned off on this server (COSMOS_LIVE_RUNS)"}
             return 201, {"run_slug": SLUG, "url": f"{self.url}/runs/{SLUG}", "run_key": KEY}
         if handler.headers.get("authorization") != f"Bearer {KEY}":
             return 401, {"detail": "a live run's endpoints need its run key"}
@@ -398,6 +411,26 @@ def assert_same_events(streamed: list[dict[str, Any]], logged: list[dict[str, An
     assert [e["uuid"] for e in streamed if e["event"] in calls] == [
         e["uuid"] for e in logged if e["event"] in calls
     ]
+
+
+def test_a_server_with_live_runs_off_leaves_the_eval_alone(
+    fake: FakeCosmos,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+    baseline: list[Any],
+) -> None:
+    """COSMOS_LIVE_RUNS is off on a server unless its admin turns it on (spec 20, R16): the plugin asks once,
+    says why in one line, sends nothing more, and the eval decides as it would without it."""
+    fake.opens = "off"
+    stream_to(monkeypatch, fake.url)
+    log = run_eval(tmp_path)
+    assert log.status == "success" and outcome(log) == baseline
+    assert len(fake.opened) == 1 and [r[1] for r in fake.requests] == ["/api/live-runs"]
+    [warning] = cosmos_lines(capfd.readouterr().err)
+    assert "refused to open a live run (HTTP 409" in warning and "COSMOS_LIVE_RUNS" in warning
+    assert warning.endswith("not streaming, the eval goes on")
+    assert "COSMOS_LIVE_RUN" not in os.environ
 
 
 def test_the_server_down_leaves_the_eval_alone(

@@ -18,6 +18,14 @@ import respx
 from typer.testing import CliRunner
 
 from cosmos import __version__, cli
+from cosmos.config import Settings
+
+
+@pytest.fixture
+def settings(settings: Settings) -> Settings:
+    """Live runs on: a server has them off unless COSMOS_LIVE_RUNS is set (spec 20, R16)."""
+    return settings.model_copy(update={"live_runs": True})
+
 
 SERVER = "https://cosmos.test"
 TOKEN = "cos_abcdefgh_" + "y" * 32

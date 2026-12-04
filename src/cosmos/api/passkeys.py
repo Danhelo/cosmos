@@ -6,6 +6,9 @@ an OAuth app or a share link cannot add a key. A key enrolled through a stolen s
 machine until someone runs `cosmos keys trust` on it, so enrolment asks for no re-authentication (§3.2).
 The RP id is PUBLIC_URL's host and the origin its scheme and host (`cosmos.passkeys`). Responses and errors
 never hold a credential id, a challenge or key bytes, except the public key of the members' list.
+
+Every route answers 404 while COSMOS_PASSKEYS is off (the default until the web app can enrol a key and
+requests are signed: spec 26's packages 26-C and 26-D).
 """
 
 from __future__ import annotations
@@ -28,7 +31,15 @@ from cosmos.ratelimit import RateLimited
 from cosmos.scan import scan_text
 from cosmos.webauthn import RegistrationError, client_challenge, verify_registration
 
-router = APIRouter(tags=["passkeys"])
+OFF = "passkeys are turned off on this server (COSMOS_PASSKEYS)"
+
+
+def passkeys_on(settings: SettingsDep) -> None:
+    if not settings.passkeys:
+        raise HTTPException(404, OFF)
+
+
+router = APIRouter(tags=["passkeys"], dependencies=[Depends(passkeys_on)])
 
 ENROL_PER_HOUR = 20
 """Calls a person may make to the options endpoint, and as many to the create endpoint, in an hour."""

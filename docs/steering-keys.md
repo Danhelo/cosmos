@@ -4,7 +4,9 @@ When you steer a live run (a note to the auditor, a pause, a budget raise) or la
 runner, your browser signs the request with a passkey: Touch ID, Windows Hello, your phone or a security key.
 The program on the researcher's machine checks that signature itself before it does anything. It accepts only
 keys that the machine's owner said, on that machine, they trust. This page is about that list and the three
-commands that change it. The details are in [spec 26](specs/26-signed-requests.md).
+commands that change it. The details are in [spec 26](specs/26-signed-requests.md). The server serves
+passkeys only with `COSMOS_PASSKEYS=true` (off by default, until the web app can enrol a key); while they are
+off, `cosmos keys trust` stops with the server's 404.
 
 ## Why you compare a fingerprint
 

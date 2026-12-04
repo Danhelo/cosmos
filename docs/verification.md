@@ -1121,7 +1121,11 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   When both logs of a retried eval streamed without headers and the headers come later, the later log's
   sample moves from its path row to the one row, and a thread written on the path row loses its sample. One
   `live_parse` job parses every changed sample of its run one after another, so a run with many samples
-  streaming at once is parsed a sample at a time.
+  streaming at once is parsed a sample at a time. Each parse still reads its sample whole (it is not
+  incremental): what bounds the worker is the unzipped cap per sample and per job and the longer wait of a
+  large sample (`COSMOS_LIVE_MAX_SAMPLE_UNZIPPED_MB`, `live_parse.PARSE_STEP_BYTES`), so a large sample's
+  provisional rows lag its events by up to `COSMOS_LIVE_PARSE_SECONDS` for every 16 MB it holds (48 s at the
+  default 256 MB).
 - Integers the adapters read (`as_int`, such as an `orbit_audit_intervention` record's `sequence`) are not
   checked against the 32-bit columns they go into: one past 2^31 makes the database refuse the sample's rows.
   The provisional parse (21-B) turns that into a warning on the one sample; the final parse of an upload
