@@ -93,6 +93,7 @@ def prompt(message: dict) -> None:
     update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t2", "status": "completed"})
     ask(100, session, "execute", "rm -rf /")
     ask(101, session, "read", "Read notes.txt")
+    ask(108, session, "search", "Search ~/.ssh")
     ask(103, session, "other", "mcp__cosmos__get_run")  # Claude's ACP adapter names MCP tools so
     ask(104, session, "other", '{"run": "x"}', call_id="get_sample-1730000000")  # Gemini CLI: in the id
     ask(105, session, "other", "mcp__slack__post_message")
