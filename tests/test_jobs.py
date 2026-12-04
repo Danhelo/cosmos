@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import timedelta
 
 import pytest
 from alembic.autogenerate import compare_metadata
@@ -140,14 +139,28 @@ def test_fail_without_retry(db: Session):
 
 
 def test_requeue_stale(db: Session):
-    job_id = jobs.enqueue(db, jobs.PARSE).id
+    """A running job goes back to the queue once its heartbeat is older than the lease, however long ago it
+    started; one without a heartbeat (an older worker's) half an hour after it started."""
+    job_id = jobs.enqueue(db, jobs.GITHUB_EVENT).id
     db.commit()
-    jobs.claim(db)
-    assert jobs.requeue_stale(db, timedelta(minutes=30)) == jobs.Stale(0, [])
+    assert jobs.claim(db).heartbeat_at is not None
+    assert jobs.requeue_stale(db) == jobs.Stale(0, [])
+    # a long parse whose worker keeps touching it is not taken for a dead one
     db.execute(update(Job).values(started_at=text("now() - interval '2 hours'")))
     db.commit()
-    assert jobs.requeue_stale(db, timedelta(minutes=30)) == jobs.Stale(1, [])
+    assert jobs.heartbeat(db, [job_id]) == 1
+    assert jobs.requeue_stale(db) == jobs.Stale(0, [])
+    db.execute(update(Job).values(heartbeat_at=text("now() - interval '3 minutes'")))
+    db.commit()
+    assert jobs.requeue_stale(db) == jobs.Stale(1, [])
+    assert jobs.heartbeat(db, [job_id]) == 0  # queued: nothing to touch
     assert jobs.claim(db).id == job_id
+    db.execute(update(Job).values(heartbeat_at=None, started_at=text("now() - interval '10 minutes'")))
+    db.commit()
+    assert jobs.requeue_stale(db) == jobs.Stale(0, [])
+    db.execute(update(Job).values(started_at=text("now() - interval '2 hours'")))
+    db.commit()
+    assert jobs.requeue_stale(db) == jobs.Stale(1, [])
 
 
 def test_requeue_stale_gives_up_on_a_job_that_keeps_killing_its_worker(db: Session):
@@ -157,23 +170,24 @@ def test_requeue_stale_gives_up_on_a_job_that_keeps_killing_its_worker(db: Sessi
     db.commit()
     ids = [jobs.enqueue(db, jobs.PARSE, run.id).id for run in (queued, ready)]
     db.commit()
-    for attempt in range(1, jobs.MAX_ATTEMPTS + 1):
+    for attempt in range(1, jobs.LOST_PARSE_ATTEMPTS + 1):
         for _ in ids:
             assert jobs.claim(db) is not None
-        db.execute(update(Job).values(started_at=text("now() - interval '2 hours'")))
+        db.execute(update(Job).values(heartbeat_at=text("now() - interval '1 hour'")))
         db.commit()
-        stale = jobs.requeue_stale(db, timedelta(minutes=30))
-        if attempt < jobs.MAX_ATTEMPTS:
+        stale = jobs.requeue_stale(db)
+        if attempt < jobs.LOST_PARSE_ATTEMPTS:  # a parse that killed its worker twice fails at once
             assert stale == jobs.Stale(2, [])
     # the run that never was ready fails, to be announced; the ready one keeps its rows
     assert stale == jobs.Stale(0, [queued.id], [queued.id])
     assert jobs.claim(db) is None
     failed = db.scalars(select(Job).where(Job.id.in_(ids)).execution_options(populate_existing=True)).all()
-    assert {(j.status, j.attempts) for j in failed} == {("failed", jobs.MAX_ATTEMPTS)}
+    assert {(j.status, j.attempts) for j in failed} == {("failed", jobs.LOST_PARSE_ATTEMPTS)}
     assert "worker died" in failed[0].error
     db.refresh(queued)
     db.refresh(ready)
-    assert queued.status == "failed" and "worker died while processing this job (3 attempts)" in queued.error
+    assert queued.status == "failed" and "worker died while processing this job (2 attempts)" in queued.error
+    assert "more memory" in queued.error
     assert ready.status == "ready" and "worker died" in ready.summary["reindex_error"]
     assert ready.summary["samples"] == 3
 
@@ -621,3 +635,24 @@ def test_redesign_migrations_round_trip(engine: Engine, pg_url: str):
         assert enum("comment_target") == [*old_targets, *new_targets]
         with scratch.connect() as conn:
             assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+
+
+def test_upgrade_reports_the_migrations_it_applied(engine: Engine, pg_url: str):
+    name = "cosmos_migration_count"
+    admin = engine.execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+            conn.execute(text(f"CREATE DATABASE {name}"))
+    except DBAPIError as exc:  # a COSMOS_TEST_DATABASE_URL role without CREATEDB
+        pytest.skip(f"cannot create a scratch database: {type(exc.orig).__name__}")
+    url = make_url(pg_url).set(database=name).render_as_string(hide_password=False)
+    try:
+        first = migrations.upgrade(url, "0032")
+        assert len(first) == 32 and first[0] == "0001" and first[-1] == "0032"
+        rest = migrations.upgrade(url)
+        assert rest[0] == "0033" and rest[-1] == migrations.current_revision(url)
+        assert migrations.upgrade(url) == []
+    finally:
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)"))

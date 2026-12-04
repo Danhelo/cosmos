@@ -1133,6 +1133,7 @@ export const feedback: AdminFeedbackReport[] = [
 
 export function adminStats(): AdminStats {
   return {
+    queue: { queued: 0, oldest_queued_seconds: null, running: 0, failed_last_day: 0, last_done_at: "2026-11-30T09:12:00Z" },
     runs: runs.length,
     blobs_bytes: 2_940_000_000,
     disk: { total: 95_000_000_000, used: 9_120_000_000, free: 85_880_000_000, pct: 9.6 },
@@ -1317,7 +1318,7 @@ const SITE = "http://localhost:8000";
 const MIN = HOUR / 60;
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * MIN).toISOString();
 
-const agentDefaults = (): AgentSettings => ({ max_pending: 5, max_steps: 20, max_output_tokens: 2000, daily_replies: 50, daily_tokens: 2_000_000, template: null, instructions: "", webhook_url: null, who_can_mention: "project", mention_logins: [] });
+const agentDefaults = (): AgentSettings => ({ max_pending: 5, max_steps: 20, max_output_tokens: 2000, daily_replies: 50, daily_tokens: 2_000_000, template: null, instructions: "", webhook_url: null, who_can_mention: "project", mention_logins: [], auto_triage: true });
 
 export function mockAgent(partial: Partial<ProjectAgent> & Pick<ProjectAgent, "handle" | "display_name" | "runner">): ProjectAgent {
   return {

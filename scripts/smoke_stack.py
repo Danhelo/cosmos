@@ -131,6 +131,7 @@ JUDGE_REVEAL_ITEM = {
 }  # fmt: skip
 ADMIN_STATS = {
     "runs", "blobs_bytes", "disk", "projected_months_to_warn", "per_run", "per_project", "warn_pct", "refuse_pct",
+    "queue",
 }  # fmt: skip
 CI_SOURCE = {"via", "repository", "workflow", "run_id", "run_attempt", "actor", "event", "pr", "url"}
 SAMPLE_SUMMARY = {
@@ -2276,6 +2277,12 @@ def main() -> int:
         "admin stats",
     )
     smoke.shape(stats["disk"], {"total", "used", "free", "pct"}, "admin stats disk")
+    smoke.shape(
+        stats["queue"],
+        {"queued", "oldest_queued_seconds", "running", "failed_last_day", "last_done_at"},
+        "admin stats queue",
+    )
+    smoke.status(smoke.client().get("/readyz"), 200, "readyz answers 200 while the database is up")
     smoke.shapes(stats["per_run"], {"slug", "name", "project", "bytes"}, "admin per_run")
     smoke.shapes(
         stats["per_project"],

@@ -50,11 +50,11 @@ export interface Preset {
 }
 
 export const PRESETS: Preset[] = [
-  { id: "claude", label: "Claude Code", tail: "-- claude", note: "Claude Code answers with your Claude login, on your machine." },
-  { id: "codex", label: "Codex", tail: "-- codex", note: "Codex answers with your ChatGPT login, in a read-only sandbox." },
-  { id: "gemini", label: "Gemini CLI", tail: "-- gemini", note: "Gemini CLI answers with your Google login." },
-  { id: "acp", label: "ACP agent", tail: "--acp -- my-acp-agent", note: "Any Agent Client Protocol agent over stdio (Goose, OpenCode, an ACP adapter…)." },
-  { id: "exec", label: "Your command", tail: "--exec -- ./answer.sh", note: "Gets the mention as JSON on stdin; what it prints is the reply." },
+  { id: "claude", label: "Claude Code", tail: "-- claude", note: "Claude Code answers with your Claude login and cosmos's tools only: its own file, shell and web tools are off, and your Claude settings files are not read." },
+  { id: "codex", label: "Codex", tail: "-- codex", note: "Codex answers with your ChatGPT login. Its shell, image viewer and web search are switched off and its sandbox is read-only; these are Codex's own settings, so a tool a newer Codex adds may not be covered." },
+  { id: "gemini", label: "Gemini CLI", tail: "-- gemini", note: "Gemini CLI answers with your Google login; its shell, file and web tools are switched off." },
+  { id: "acp", label: "ACP agent", tail: "--acp -- my-acp-agent", note: "Any Agent Client Protocol agent over stdio (Goose, OpenCode, an ACP adapter…). Its requests to read files, run commands or fetch are refused, but a tool it uses without asking is not: pick an agent that asks first." },
+  { id: "exec", label: "Your command", tail: "--exec -- ./answer.sh", note: "Gets the mention as JSON on stdin; what it prints is the reply. It runs with your permissions and can do whatever your command does." },
 ];
 
 export const TOKEN_ENV = "COSMOS_AGENT_TOKEN";

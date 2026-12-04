@@ -620,6 +620,11 @@ def upload_files(client: httpx.Client, manifest: dict[str, Any], files: list[Loc
     total = sum(f.size for f in missing)
     resumed = " (resuming its unfinished upload)" if created.get("resumed") else ""
     _echo_err(f"run {slug}{resumed}: {len(missing)} of {len(by_hash)} blob(s) to send ({_human(total)})")
+    if same := created.get("same_as"):
+        _echo_err(
+            f"note: run {same.get('slug')} already has exactly these files ({same.get('url')}); "
+            "uploading them again makes another run"
+        )
     # The run exists from here on: a failure leaves it unfinished, and the same command resumes it.
     then = f"; run {slug} is kept: run the same command again to resume it"
     try:
@@ -700,6 +705,11 @@ def do_upload(
     if not collected.files:
         _fail(f"no {', '.join(ALLOWED_SUFFIXES)} files found under {run_dir}")
     logs = [f.abspath for f in collected.files if is_log(f.abspath)]
+    if not logs:
+        _echo_err(
+            f"warning: no Inspect logs (.eval, or .json that starts like an Inspect log) under {run_dir}: "
+            "the run will have no samples"
+        )
     manifest = build_manifest(
         run_dir, pr=pr, sha=sha, branch=branch, name=name, use_git=use_git, source=source, logs=logs
     )
@@ -1223,17 +1233,71 @@ def server_command(name: str | None = None) -> Callable[[Callable[..., Any]], Ca
                     f"(missing {', '.join(missing)}): pip install 'cosmos-evals[server]'"
                 )
                 raise typer.Exit(1)
-            return fn(*args, **kwargs)
+            try:
+                return fn(*args, **kwargs)
+            except Exception as exc:
+                if (message := setup_problem(exc)) is None:
+                    raise
+                _echo_err(f"error: {message}")
+                raise typer.Exit(1) from None
 
         return app.command(name, rich_help_panel=SERVER_PANEL)(checked)
 
     return register
 
 
+def setup_problem(exc: BaseException) -> str | None:
+    """A short message for a server command that failed because of its configuration (a COSMOS_* variable
+    with a bad value) or a database it cannot reach; None for any other error (shown with its traceback)."""
+    from pydantic import ValidationError
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError, OperationalError
+
+    if isinstance(exc, ValidationError):
+        problems = []
+        for error in exc.errors():
+            message = str(error.get("msg", "")).removeprefix("Value error, ")
+            field = ".".join(str(part) for part in error.get("loc", ()))
+            problems.append(f"COSMOS_{field.upper()}: {message}" if field else message)
+        return "the configuration is not valid:\n  " + "\n  ".join(problems)
+    if isinstance(exc, ArgumentError):
+        return f"COSMOS_DATABASE_URL is not a database URL ({exc})"
+    if isinstance(exc, OperationalError):
+        try:
+            url = make_url(_settings().database_url)
+            where = f"{url.host or 'localhost'}:{url.port or 5432}/{url.database or ''}"
+        except Exception:  # noqa: BLE001 - the message must not fail in turn
+            where = "COSMOS_DATABASE_URL"
+        reason = str(exc.orig or exc).strip().splitlines()[0][:300] if (exc.orig or exc) else ""
+        return (
+            f"cannot reach the database at {where}: {reason}\n"
+            "  Check that Postgres is running and that COSMOS_DATABASE_URL points at it "
+            "(the default, host `db`, only works inside the compose stack)."
+        )
+    return None
+
+
 def _settings() -> Any:
     from cosmos.config import get_settings
 
     return get_settings()
+
+
+def check_store(settings: Any) -> None:
+    """At start: exit with a clear message when the blob store cannot keep a file (an unwritable
+    COSMOS_BLOB_DIR, a missing bucket), instead of failing every upload later."""
+    from cosmos.storage import make_blob_store, probe
+
+    where = f"bucket {settings.s3_bucket}" if settings.storage == "s3" else str(settings.blob_dir)
+    if (problem := probe(make_blob_store(settings))) is not None:
+        hint = (
+            "check COSMOS_S3_BUCKET, COSMOS_S3_ENDPOINT and the AWS credentials"
+            if settings.storage == "s3"
+            else "set COSMOS_BLOB_DIR to a folder this user can write (the default, /data/blobs, is the "
+            "compose stack's volume)"
+        )
+        _echo_err(f"error: the blob store ({where}) cannot keep files: {problem}\n  {hint}")
+        raise typer.Exit(1)
 
 
 def announce_setup(settings: Any) -> None:
@@ -1280,6 +1344,7 @@ def serve(
             "to a built web/dist (cd web && npm ci && npm run build), or install a cosmos-evals release, "
             "which includes it."
         )
+    check_store(settings)
     announce_setup(settings)
     uvicorn.run(
         "cosmos.api.app:create_app",
@@ -1296,16 +1361,41 @@ def serve(
 @server_command()
 def worker(
     once: Annotated[bool, typer.Option("--once", help="Process queued jobs, then exit.")] = False,
+    check: Annotated[
+        bool,
+        typer.Option(
+            "--check",
+            help="Healthcheck: exit 0 when a worker on this machine reached the database in the last "
+            "2 minutes, 1 otherwise.",
+        ),
+    ] = False,
 ) -> None:
     """Run the background worker (parses uploaded runs)."""
     import logging
 
+    from cosmos import worker as worker_mod
     from cosmos.github_app.credentials import CredentialsError
     from cosmos.worker import run_worker
 
+    if check:
+        age = worker_mod.heartbeat_age(worker_mod.HEARTBEAT_FILE)
+        if age is None:
+            _echo_err(f"unhealthy: no heartbeat at {worker_mod.HEARTBEAT_FILE}; is `cosmos worker` running?")
+            raise typer.Exit(1)
+        if age > worker_mod.HEARTBEAT_MAX_AGE:
+            _echo_err(
+                f"unhealthy: the worker last reached the database {age:.0f} seconds ago "
+                "(is the database up? see the worker's log)"
+            )
+            raise typer.Exit(1)
+        typer.echo(f"ok: the worker reached the database {age:.0f} seconds ago")
+        return
+
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    settings = _settings()
+    check_store(settings)
     try:
-        processed = run_worker(_settings(), once=once)
+        processed = run_worker(settings, once=once)
     except CredentialsError as exc:
         _echo_err(f"error: {exc}")
         raise typer.Exit(1) from None
@@ -1318,8 +1408,14 @@ def migrate() -> None:
     """Upgrade the database schema to the latest version."""
     from cosmos.migrations import upgrade
 
-    upgrade(_settings().database_url)
-    typer.echo("database is up to date")
+    applied = upgrade(_settings().database_url)
+    if applied:
+        plural = "" if len(applied) == 1 else "s"
+        typer.echo(
+            f"applied {len(applied)} migration{plural} ({applied[0]} to {applied[-1]}); the database is up to date"
+        )
+    else:
+        typer.echo("the database was already up to date")
 
 
 def do_reindex(slug: str | None) -> None:
@@ -1549,6 +1645,19 @@ def _libpq_url(database_url: str) -> str:
     return re.sub(r"^postgresql\+\w+://", "postgresql://", database_url)
 
 
+def pg_dump_command(database_url: str, dump: Path) -> tuple[list[str], dict[str, str]]:
+    """`pg_dump`'s command line and the environment it adds: the password goes in PGPASSWORD, never on the
+    command line, where anyone on the machine could read it in the process list."""
+    from sqlalchemy.engine import URL, make_url
+
+    url = make_url(_libpq_url(database_url))
+    env = {"PGPASSWORD": url.password} if url.password else {}
+    plain = URL.create(
+        url.drivername, url.username, None, url.host, url.port, url.database, url.query
+    ).render_as_string(hide_password=False)
+    return ["pg_dump", "--format=custom", "--no-owner", f"--file={dump}", plain], env
+
+
 def do_backup(out_dir: Path) -> None:
     from sqlalchemy import select
 
@@ -1559,20 +1668,25 @@ def do_backup(out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     dump = out_dir / f"cosmos-{stamp}.dump"
+    argv, env = pg_dump_command(settings.database_url, dump)
+    # the dump holds users, encrypted tokens and every transcript: readable by its owner only
+    old_umask = os.umask(0o077)
     try:
-        subprocess.run(
-            ["pg_dump", "--format=custom", "--no-owner", f"--file={dump}", _libpq_url(settings.database_url)],
-            check=True,
-        )
-    except FileNotFoundError:
-        _fail("pg_dump not found on PATH")
-    except subprocess.CalledProcessError as exc:
-        _fail(f"pg_dump failed with exit code {exc.returncode}")
-    blob_list = out_dir / f"blobs-{stamp}.tsv"
-    with session_scope(settings.database_url) as db, blob_list.open("w") as fh:
-        fh.write("sha256\tsize\tstorage_key\n")
-        for blob in db.scalars(select(Blob).order_by(Blob.sha256)):
-            fh.write(f"{blob.sha256}\t{blob.size}\t{blob.storage_key or ''}\n")
+        try:
+            subprocess.run(argv, check=True, env={**os.environ, **env})
+        except FileNotFoundError:
+            _fail("pg_dump not found on PATH")
+        except subprocess.CalledProcessError as exc:
+            _fail(f"pg_dump failed with exit code {exc.returncode}")
+        blob_list = out_dir / f"blobs-{stamp}.tsv"
+        with session_scope(settings.database_url) as db, blob_list.open("w") as fh:
+            fh.write("sha256\tsize\tstorage_key\n")
+            for blob in db.scalars(select(Blob).order_by(Blob.sha256)):
+                fh.write(f"{blob.sha256}\t{blob.size}\t{blob.storage_key or ''}\n")
+    finally:
+        os.umask(old_umask)
+    for path in (dump, blob_list):
+        path.chmod(0o600)
     typer.echo(f"wrote {dump} and {blob_list}")
     if settings.storage == "disk":
         typer.echo(f"copy blobs from {settings.blob_dir} (e.g. rsync -a) to complete the backup")

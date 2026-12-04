@@ -1225,6 +1225,8 @@ class Job(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     run_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     """A queued retry is not claimed before then (`cosmos.jobs.fail`); null: at once."""
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """While running: when its worker last showed it is still at it (`cosmos.jobs.heartbeat`)."""
 
 
 class Feedback(Base):

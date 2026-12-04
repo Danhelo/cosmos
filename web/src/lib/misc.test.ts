@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatMonths, plural, timeAgo, truncate } from "./format";
+import { formatBytes, formatMonths, plural, queueLine, timeAgo, truncate } from "./format";
 import { headlineParts, highlightParts, snippet } from "./highlight";
 import { branchHref, messageHref, momentHref } from "./links";
 import { defaultBranch, defaultDiffPair, edgeLabel, layoutTree } from "./tree";
@@ -57,6 +57,11 @@ describe("format", () => {
     expect(formatMonths(66180)).toBe("100+ years");
     expect(plural(1, "scenario")).toBe("1 scenario");
     expect(plural(6, "scenario")).toBe("6 scenarios");
+  });
+  it("says how the job queue is doing", () => {
+    expect(queueLine({ queued: 0, oldest_queued_seconds: null, running: 0, failed_last_day: 0 })).toBe("jobs queued, 0 running");
+    expect(queueLine({ queued: 1, oldest_queued_seconds: 5, running: 1, failed_last_day: 0 })).toBe("job queued (oldest 5 s), 1 running");
+    expect(queueLine({ queued: 7, oldest_queued_seconds: 1800, running: 0, failed_last_day: 2 })).toBe("jobs queued (oldest 30 min), 0 running, 2 failures in the last day");
   });
   it("formats relative times", () => {
     const now = new Date("2026-10-21T12:00:00Z");

@@ -72,6 +72,9 @@ x-cosmos: &cosmos
     COSMOS_DISK_WARN_PCT: ${COSMOS_DISK_WARN_PCT:-70}
     COSMOS_DISK_REFUSE_PCT: ${COSMOS_DISK_REFUSE_PCT:-90}
     COSMOS_MAX_LOG_MB: ${COSMOS_MAX_LOG_MB:-512}
+    COSMOS_MAX_RUN_MB: ${COSMOS_MAX_RUN_MB:-1024}
+    COSMOS_DB_POOL_SIZE: ${COSMOS_DB_POOL_SIZE:-5}
+    COSMOS_DB_MAX_OVERFLOW: ${COSMOS_DB_MAX_OVERFLOW:-10}
     COSMOS_STALE_UPLOAD_HOURS: ${COSMOS_STALE_UPLOAD_HOURS:-24}
     COSMOS_DEV_LOGIN: ${COSMOS_DEV_LOGIN:-false}
     COSMOS_MCP: ${COSMOS_MCP:-true}
@@ -95,8 +98,13 @@ services:
     command: ["worker"]
     mem_limit: 1g
     stop_grace_period: 30s
+    # healthy while the worker reaches the database (it writes a heartbeat file every 30 s)
     healthcheck:
-      disable: true
+      test: ["CMD", "cosmos", "worker", "--check"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
 
   db:
     image: postgres:17-alpine

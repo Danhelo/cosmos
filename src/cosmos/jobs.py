@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from cosmos.models import Job, Run
@@ -24,8 +24,24 @@ GITHUB_EVENT = "github_event"
 GITHUB_CHECK = "github_check"
 """Bring a CI run's check run and PR comment up to date (`cosmos.github_app.checks`)."""
 MAX_ATTEMPTS = 3
+LEASE = timedelta(minutes=2)
+"""A running job whose worker has not touched it (`heartbeat`) for this long lost its worker (`requeue_stale`);
+the worker touches its jobs every `cosmos.worker.HEARTBEAT_SECONDS`."""
+LOST_PARSE_ATTEMPTS = 2
+"""A parse job whose worker was lost this many times fails (`requeue_stale`): a run that kills its worker
+twice (out of memory, most likely) would do so every time."""
+OLD_STALE_AFTER = timedelta(minutes=30)
+"""The same, for a job with no heartbeat (claimed by a worker of a version without them): after it started."""
 RETRY_AFTER = timedelta(seconds=30)
 """A retried job waits this long after its first attempt, ten times as long after each later one (`fail`)."""
+
+
+class InFlight:
+    """The job a worker thread is running (None between jobs): its heartbeat keeps the job's lease, and a
+    stopping worker that cannot wait for it to end puts it back in the queue (`cosmos.worker.run_worker`)."""
+
+    def __init__(self) -> None:
+        self.job_id: int | None = None
 
 
 def enqueue(db: Session, kind: str, run_id: int | None = None, *, mention_id: int | None = None) -> Job:
@@ -65,12 +81,33 @@ def claim(db: Session, kinds: Sequence[str] | None = None) -> Job | None:
     job = db.scalar(
         update(Job)
         .where(Job.id == candidate)
-        .values(status="running", started_at=func.now(), finished_at=None, attempts=Job.attempts + 1)
+        .values(
+            status="running",
+            started_at=func.now(),
+            heartbeat_at=func.now(),
+            finished_at=None,
+            attempts=Job.attempts + 1,
+        )
         .returning(Job)
         .execution_options(synchronize_session=False, populate_existing=True)
     )
     db.commit()
     return job
+
+
+def heartbeat(db: Session, job_ids: Sequence[int]) -> int:
+    """Show that this worker is still running these jobs (those still `running`). Commits; returns how many
+    it touched."""
+    if not job_ids:
+        return 0
+    touched = db.execute(
+        update(Job)
+        .where(Job.id.in_(job_ids), Job.status == "running")
+        .values(heartbeat_at=func.now())
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    db.commit()
+    return touched or 0
 
 
 def finish(db: Session, job_id: int) -> None:
@@ -132,24 +169,41 @@ class Stale:
 
 
 def requeue_stale(
-    db: Session, older_than: timedelta = timedelta(minutes=30), *, max_attempts: int = MAX_ATTEMPTS
+    db: Session,
+    older_than: timedelta = OLD_STALE_AFTER,
+    *,
+    lease: timedelta = LEASE,
+    max_attempts: int = MAX_ATTEMPTS,
 ) -> Stale:
-    """Put `running` jobs whose worker vanished (started before the cutoff) back in the queue.
+    """Put `running` jobs whose worker vanished back in the queue: their heartbeat is older than `lease`, or,
+    for a job without one (a worker of an older version), it started before `older_than`.
 
-    A job that already used `max_attempts` probably killed its worker (e.g. out of memory on a huge
-    log) and would do so forever: it fails instead, and so does its run (for a parse job) unless the run
+    A job that already used `max_attempts` (a parse job: `LOST_PARSE_ATTEMPTS`) probably killed its worker
+    (e.g. out of memory on a huge run) and would do so forever: it fails instead, and so does its run (for a parse job) unless the run
     is `ready` (a reindex that died leaves the previous rows in place). Such a run is in `failed_runs`, to be
     announced, by the rule `cosmos.worker.process_job` uses for the runs it fails: a run without an error yet,
     or a job that was retried (its earlier attempts' error was never announced).
     """
-    stale = (Job.status == "running", Job.started_at < func.now() - older_than)
+    lost = or_(
+        Job.heartbeat_at < func.now() - lease,
+        and_(Job.heartbeat_at.is_(None), Job.started_at < func.now() - older_than),
+    )
+    stale = (Job.status == "running", lost)
+    gave_up = or_(
+        Job.attempts >= max_attempts,
+        and_(Job.kind == PARSE, Job.attempts >= min(LOST_PARSE_ATTEMPTS, max_attempts)),
+    )
     dead = db.execute(
         update(Job)
-        .where(*stale, Job.attempts >= max_attempts)
+        .where(*stale, gave_up)
         .values(
             status="failed",
             finished_at=func.now(),
-            error=func.concat("the worker died while processing this job (", Job.attempts, " attempts)"),
+            error=func.concat(
+                "the worker died while processing this job (",
+                Job.attempts,
+                " attempts); a run this large may need more memory than the worker has",
+            ),
         )
         .returning(Job.kind, Job.run_id, Job.error, Job.attempts)
         .execution_options(synchronize_session=False)

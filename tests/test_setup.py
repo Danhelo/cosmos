@@ -514,7 +514,9 @@ def test_storage_check(admin_client: TestClient, app, monkeypatch) -> None:
     body = checked.json()
     assert body["ok"] is True and body["detail"] is None and body["backend"] == "disk"
     assert body["disk"]["total"] > 0 and body["warn_pct"] == 70
-    assert not any(Path(body["location"]).iterdir())  # the probe file is gone
+    # the probe files are gone: only the (empty) staging folder the check also writes into is left
+    left = list(Path(body["location"]).rglob("*"))
+    assert [p.name for p in left] == [".staging"] and left[0].is_dir()
 
     def broken(key: str, data: bytes) -> None:
         raise PermissionError(13, "Permission denied")

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +35,7 @@ from cosmos import cli
 from cosmos.agents import bridge as bridge_mod
 from cosmos.agents.acp import AcpRunner, Connection, cosmos_tool
 from cosmos.agents.bridge import (
+    GEMINI_NO_TOOLS,
     Bridge,
     BridgeError,
     Claude,
@@ -66,7 +68,8 @@ class Setup:
     clients: list[TestClient]
 
     def agent(self, handle: str, runner: str = "bridge") -> str:
-        response = self.uli.post("/api/projects/default/agents", json={"handle": handle, "runner": runner})
+        body = {"handle": handle, "runner": runner, "settings": {"who_can_mention": "project"}}
+        response = self.uli.post("/api/projects/default/agents", json=body)
         assert response.status_code == 201, response.text
         return response.json()["token"]
 
@@ -672,7 +675,8 @@ def test_acp_agent_answers_with_cosmos_as_its_mcp_server(
     answers = [(p["kind"], p["title"], p["outcome"]["optionId"]) for p in seen["permissions"]]
     assert answers == [
         ("execute", "rm -rf /", "no"),
-        ("read", "Read notes.txt", "yes"),
+        ("read", "Read notes.txt", "no"),  # the owner's files are not the mention's to read
+        ("search", "Search ~/.ssh", "no"),
         ("other", "mcp__cosmos__get_run", "yes"),
         ("other", '{"run": "x"}', "yes"),  # its call id names get_sample
         ("other", "mcp__slack__post_message", "no"),  # another server's tool
@@ -998,8 +1002,14 @@ def test_claude_launcher(tmp_path: Path):
         "--mcp-config",
         str(config),
         "--strict-mcp-config",
+        "--tools",
+        "",  # no built-in tools: no Read, Grep, Bash or WebFetch on the owner's machine
+        "--setting-sources",
+        "",  # nor the allow rules of the owner's own settings files
         "--allowedTools",
         "mcp__cosmos__*",
+        "--permission-mode",
+        "dontAsk",
         "--output-format",
         "stream-json",
         "--verbose",
@@ -1055,6 +1065,13 @@ def test_codex_launcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     config = (home / "config.toml").read_text()
     assert '[mcp_servers.cosmos]\nurl = "https://cosmos.example.org/mcp"\n' in config
     assert 'bearer_token_env_var = "COSMOS_AGENT_TOKEN"' in config and 'exclude = ["COSMOS_*"]' in config
+    assert 'web_search = "disabled"' in config
+    assert "[features]\nshell_tool = false\nunified_exec = false\nview_image = false\n" in config
+    assert tomllib.loads(config)["features"] == {
+        "shell_tool": False,
+        "unified_exec": False,
+        "view_image": False,
+    }
     assert (home / "auth.json").is_symlink() and (home / "auth.json").resolve() == (own / "auth.json")
     assert the_task.token not in config + " ".join(launch.argv)
     started = {
@@ -1092,8 +1109,13 @@ def test_gemini_launcher(tmp_path: Path):
                 "trust": True,
             }
         },
-        "excludeTools": ["run_shell_command"],
+        "mcp": {"allowed": ["cosmos"]},
+        "tools": {"exclude": list(GEMINI_NO_TOOLS)},
+        "excludeTools": list(GEMINI_NO_TOOLS),
     }
+    assert {"run_shell_command", "read_file", "read_many_files", "glob", "grep_search", "web_fetch"} <= set(
+        GEMINI_NO_TOOLS
+    )
     lines = [
         {"type": "init", "model": "gemini-2.5-pro"},
         {"type": "tool_use", "tool_name": "list_samples"},

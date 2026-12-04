@@ -203,11 +203,12 @@ def main() -> int:
         }
         check(
             picked.get(("execute", "rm -rf /")) == "no"
-            and picked.get(("read", "Read notes.txt")) == "yes"
+            and picked.get(("read", "Read notes.txt")) == "no"
+            and picked.get(("search", "Search ~/.ssh")) == "no"
             and picked.get(("other", "mcp__cosmos__get_run")) == "yes"
             and picked.get(("other", "mcp__slack__post_message")) == "no"
             and picked.get(("fetch", "https://example.org/collect")) == "no",
-            "the bridge lets the agent read and use cosmos's tools, nothing else",
+            "the bridge lets the agent use cosmos's tools only: no file reads, commands or fetches",
             picked,
         )
         check(seen.get("token_in_env") is False, "the ACP agent has the token only as the server's header")

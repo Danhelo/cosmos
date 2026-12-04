@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="COSMOS_", extra="ignore")
 
     database_url: str = "postgresql+psycopg://cosmos:cosmos@db:5432/cosmos"
+    db_pool_size: int = Field(5, ge=1, le=200)
+    """Database connections each server or worker process keeps open."""
+    db_max_overflow: int = Field(10, ge=0, le=500)
+    """Connections a process may open beyond DB_POOL_SIZE under load (closed again when idle)."""
     public_url: str = "http://localhost:8000"
     secret_key: str = ""
 
@@ -90,18 +94,22 @@ class Settings(BaseSettings):
     s3_endpoint: str = ""
     s3_prefix: str = ""
 
-    retention_days: int = 90
-    max_log_mb: int = 512
+    retention_days: int = Field(90, ge=1, le=36_500)
+    max_log_mb: int = Field(512, ge=1, le=1_048_576)
     """Largest uncompressed size of one log (a `.eval`'s members; a `.json` file's bytes, as it is read whole):
     bigger uploads are refused, and never parsed."""
+    max_run_mb: int = Field(1024, ge=1, le=1_048_576)
+    """Largest uncompressed size of all of a run's logs together (at least MAX_LOG_MB): the worker holds a
+    run's parse in memory while it loads it, so a bigger run fails at once with a message instead of
+    killing the worker. Size the worker's memory above it."""
     stale_upload_hours: int = Field(24, ge=1, le=24 * 365 * 10)
     """An upload still `uploading` with nothing received for this long is abandoned and soft-deleted."""
-    disk_warn_pct: float = 70.0
-    disk_refuse_pct: float = 90.0
+    disk_warn_pct: float = Field(70.0, gt=0, le=100)
+    disk_refuse_pct: float = Field(90.0, gt=0, le=100)
 
     dev_login: bool = False
     web_dist: Path | None = None
-    session_days: int = 30
+    session_days: int = Field(30, ge=1, le=3650)
     allowed_hosts: str = ""
     """Extra Host header values accepted besides PUBLIC_URL's host and localhost (comma list)."""
 
@@ -135,6 +143,13 @@ class Settings(BaseSettings):
         self.oidc_issuer = self.oidc_issuer.strip().rstrip("/") or GITHUB_ACTIONS_ISSUER
         self.github_url = self.github_url.strip().rstrip("/") or GITHUB_URL
         self.github_api_url = self.github_api_url.strip().rstrip("/") or GITHUB_API_URL
+        if self.disk_refuse_pct < self.disk_warn_pct:
+            raise ValueError(
+                f"COSMOS_DISK_REFUSE_PCT ({self.disk_refuse_pct:g}) must not be below COSMOS_DISK_WARN_PCT "
+                f"({self.disk_warn_pct:g})"
+            )
+        if self.storage == "s3" and not self.s3_bucket.strip():
+            raise ValueError("COSMOS_STORAGE=s3 needs COSMOS_S3_BUCKET")
         if not self.secret_key:
             if self.is_https or self.github_client_id or self.github_app_id or not self.dev_login:
                 raise ValueError(
@@ -176,6 +191,10 @@ class Settings(BaseSettings):
     @property
     def max_log_bytes(self) -> int:
         return self.max_log_mb * 1024 * 1024
+
+    @property
+    def max_run_bytes(self) -> int:
+        return max(self.max_run_mb, self.max_log_mb) * 1024 * 1024
 
     @property
     def mail_enabled(self) -> bool:

@@ -16,22 +16,17 @@ from cosmos import jobs, site_secrets
 from cosmos.agents import hosted, mentions, webhooks
 from cosmos.agents.service import OPEN_STATUSES, utcnow
 from cosmos.config import Settings
+from cosmos.jobs import InFlight
 from cosmos.models import Job, Mention
 from cosmos.storage import BlobStore
 
 log = logging.getLogger(__name__)
 
 KINDS = (mentions.AGENT_REPLY, mentions.AGENT_WEBHOOK)
+MAX_BACKOFF_SECONDS = 60.0
+"""The longest the thread waits before trying again after rounds that failed (the database is down)."""
 SWEEP_EVERY = timedelta(minutes=1)
 """How often open mentions past AGENT_MENTION_HOURS are expired (inbox reads expire an agent's own too)."""
-
-
-class InFlight:
-    """The agent job the agents' thread is running (None between jobs), so a stopping worker that cannot wait
-    for it to end puts it back in the queue (`cosmos.worker.run_worker`)."""
-
-    def __init__(self) -> None:
-        self.job_id: int | None = None
 
 
 def sweep(db: Session, settings: Settings) -> int:
@@ -103,6 +98,7 @@ def run_agents(
     """Process agent jobs until `stop` is set (or, with `once`, until none is queued). Returns how many. The
     job being run is in `in_flight`."""
     processed = 0
+    failures = 0
     last_sweep: datetime | None = None
     while not stop.is_set():
         now = utcnow()
@@ -110,23 +106,38 @@ def run_agents(
             try:
                 with sessions() as db:
                     sweep(db, settings)
-            except Exception:  # pragma: no cover - logged; the next round tries again
+            except Exception:
                 log.exception("expiring mentions failed")
             last_sweep = now
-        with sessions() as db:
-            job = jobs.claim(db, KINDS)
-            if job is None:
-                if once:
-                    break
-                stop.wait(poll_interval)
-                continue
-            if in_flight is not None:
-                in_flight.job_id = job.id
-            try:
-                # the owner's access is re-checked with the App the first-run setup stored, as the API does
-                process(db, site_secrets.overlay(db, settings), store, job, stop=stop)
-            finally:
-                if in_flight is not None:
-                    in_flight.job_id = None
-            processed += 1
+        try:
+            with sessions() as db:
+                job = jobs.claim(db, KINDS)
+                if job is not None:
+                    if in_flight is not None:
+                        in_flight.job_id = job.id
+                    try:
+                        # the owner's access is re-checked with the App the first-run setup stored, as the
+                        # API does
+                        process(db, site_secrets.overlay(db, settings), store, job, stop=stop)
+                    finally:
+                        if in_flight is not None:
+                            in_flight.job_id = None
+        except Exception:
+            # the database went away (a restart, a failover): this thread must outlive it, or hosted agents
+            # and webhooks stop until the worker restarts. A job claimed before the error is left running
+            # and goes back to the queue when its lease runs out.
+            if once:
+                raise
+            failures += 1
+            wait = min(MAX_BACKOFF_SECONDS, poll_interval * 2**failures)
+            log.exception("agent jobs: round failed (%d in a row); trying again in %.0f s", failures, wait)
+            stop.wait(wait)
+            continue
+        failures = 0
+        if job is None:
+            if once:
+                break
+            stop.wait(poll_interval)
+            continue
+        processed += 1
     return processed

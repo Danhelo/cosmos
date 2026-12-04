@@ -11,7 +11,8 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from sqlalchemy.exc import DataError
+from sqlalchemy import text
+from sqlalchemy.exc import DataError, SQLAlchemyError
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import Response
@@ -142,7 +143,7 @@ class SecurityHeaders:
             return
         path: str = scope["path"]
         frameable = bool(FRAMEABLE.match(path))
-        is_api = path.startswith(("/api/", "/auth/")) or path == "/healthz"
+        is_api = path.startswith(("/api/", "/auth/")) or path in ("/healthz", "/readyz")
         is_api = is_api or (path.startswith(SERVER_PATHS) and not path.startswith(SPA_PATHS))
         shared = bool(SHARED.match(path))
 
@@ -302,7 +303,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=live_lifespan,  # the live stream's pump, one per process (spec 15 §4.7)
     )
     app.state.settings = settings
-    app.state.engine = make_engine(settings.database_url)
+    app.state.engine = make_engine(
+        settings.database_url, pool_size=settings.db_pool_size, max_overflow=settings.db_max_overflow
+    )
     app.state.sessionmaker = make_sessionmaker(app.state.engine)
     app.state.blob_store = make_blob_store(settings)
     app.state.rate_limiter = RateLimiter(settings.rate_limit_per_minute, 60)
@@ -354,6 +357,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "min_cli": MIN_CLI_VERSION,
             "uploads": list(filetypes.UPLOAD_SUFFIXES),
         }
+
+    @app.get("/readyz", include_in_schema=False)
+    def readyz(request: Request) -> JSONResponse:
+        """Readiness: 200 when the database answers, 503 when it does not (`/healthz` only says the process
+        is up, and stays cheap for a liveness probe)."""
+        try:
+            with request.app.state.sessionmaker() as db:
+                db.execute(text("SELECT 1"))
+        except SQLAlchemyError as exc:
+            return JSONResponse({"ok": False, "database": type(exc).__name__}, status_code=503)
+        return JSONResponse({"ok": True, "database": "ok"})
 
     @app.get("/api/openapi.json", include_in_schema=False)
     def openapi_schema(_: CurrentUser) -> dict:

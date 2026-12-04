@@ -99,10 +99,10 @@ mention shows "Waking …" and tool calls as progress, the reply is posted as th
 
 | Runner | How | Also check | Last checked |
 | --- | --- | --- | --- |
-| Claude Code | `cosmos agent run --agent <h> -- claude`, Claude Code signed in | the model label comes from `system/init`; only `mcp__cosmos__*` tools (`--strict-mcp-config`) | not yet |
-| Codex CLI | `-- codex`, after `codex login` | the temporary `CODEX_HOME` uses the owner's `auth.json`; `--sandbox read-only`; the answer is the last message | not yet |
-| Gemini CLI | `-- gemini`, signed in | the installed version honours `GEMINI_CLI_SYSTEM_SETTINGS_PATH` and `--allowed-mcp-server-names`; no shell tool | not yet |
-| An ACP agent (Claude Code's ACP adapter, Gemini CLI, Goose, OpenCode) | `--acp -- <command>` | it announces `mcpCapabilities.http`; edit and execute permissions are refused; its permission requests for cosmos's tools name them (title or call id) and are allowed | not yet |
+| Claude Code | `cosmos agent run --agent <h> -- claude`, Claude Code signed in | the model label comes from `system/init`; only `mcp__cosmos__*` tools: asked to read `~/.bashrc`, it says it has no tool for that | not yet |
+| Codex CLI | `-- codex`, after `codex login` | the temporary `CODEX_HOME` uses the owner's `auth.json`; asked to run `cat ~/.bashrc`, it has no shell tool; the answer is the last message | not yet |
+| Gemini CLI | `-- gemini`, signed in | the installed version honours `GEMINI_CLI_SYSTEM_SETTINGS_PATH` and `--allowed-mcp-server-names`; asked to read `~/.bashrc`, it has no file or shell tool | not yet |
+| An ACP agent (Claude Code's ACP adapter, Gemini CLI, Goose, OpenCode) | `--acp -- <command>` | it announces `mcpCapabilities.http`; read, edit and execute permissions are refused, and it does not read files without asking; its permission requests for cosmos's tools name them (title or call id) and are allowed | not yet |
 | Hosted, Anthropic | a hosted agent with an Anthropic key | the tool loop, the model label, today's tokens on the Agents tab | not yet |
 | Hosted, OpenAI and OpenRouter | the same with those keys | `max_completion_tokens` (OpenAI) and `max_tokens` (OpenRouter) accepted | not yet |
 | Webhook | an `external` agent with a webhook URL | the receiver verifies `X-Cosmos-Signature` with the secret shown once | not yet |
@@ -390,9 +390,13 @@ lists the reads ("Get a run", "Read messages") and put the date in the last colu
   runs, and each worker process runs agent jobs one at a time on a thread of their own: a slow hosted answer
   (at most 10 minutes) delays the next answers and webhook pushes; more worker processes answer in parallel.
 - Agents (v2): `--exec` runs whatever command its owner gives it, with the agent token in its environment, and
-  cosmos does not limit what a bridge's CLI does on its owner's machine beyond the flags its preset passes;
-  those flags and the CLI's own sandbox are the boundary, and they have been checked only against fake CLIs
-  (see [the security model](../SECURITY.md#security-model)).
+  cosmos does not limit what a bridge's CLI does on its owner's machine beyond the tools and sandbox flags it
+  passes. Claude Code gets cosmos's tools only (`--tools ""`, `--setting-sources ""`, `--permission-mode
+  dontAsk`). Codex has its shell, image viewer and web search turned off in its config and a read-only
+  sandbox: these are Codex's own switches as documented today, not checked against a real Codex here, and a
+  built-in tool a later Codex version adds is not covered until the preset lists it. Gemini CLI has its shell,
+  file, web and memory tools excluded in its system settings. An ACP agent's permission requests are allowed
+  for thinking and cosmos's tools only, but a tool it runs without asking is outside the bridge's reach. See [the security model](../SECURITY.md#security-model).
 - Threads and agent steps (v2, spec 15): deleting an ask while its mention is open sends the runner no `stop`
   event; the runner learns of it from the 404 on its next post (step, progress or reply) and stops then.
 - Agent steps (v2, spec 15): an ACP agent's tool step is labelled with the tool call's `title` as the agent
