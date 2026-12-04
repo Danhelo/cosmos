@@ -31,8 +31,8 @@ from urllib.parse import urlsplit, urlunsplit
 from cosmos.scan import scan_text
 
 RUNNER = ("uv", "run", "python", "-m", "experiments.run")
-"""The ma-auto-evals runner; `argv` in its manifest is what followed these words."""
-RUNNER_REPO = "ma-auto-evals"
+"""The Rover runner; `argv` in its manifest is what followed these words."""
+RUNNER_REPO = "ma-auto-evals"  # Rover's GitHub repository keeps its old name; the logs name it
 NARROWED = ("--scenario", "--conditions", "--condition", "--epochs")
 """Runner flags a sample's command sets itself."""
 DROPPED = ("--out", "--results-name", "--no-manifest")
@@ -77,7 +77,7 @@ SPEC_KEYS = (
 """What `command` reads of an eval spec, besides the models of its roles, its revision and its config."""
 NO_ARGV_NOTE = (
     "The run was uploaded without the manifest experiments.run writes, so its exact command line is unknown: "
-    "this is the ma-auto-evals runner for the run's scenarios and conditions."
+    "this is the Rover runner for the run's scenarios and conditions."
 )
 KEY_NOTE = (
     "Set your model API keys yourself: cosmos never shows model arguments or environment variables, "

@@ -67,7 +67,7 @@ only needed when the format they record changes:
   runs the first); `swarm` and `swarm-0.3`, from older inspect_swarm releases, in the scratch environment their
   READMEs give.
 - `rollback`, `schedule`, `mockrun`, `l2` and `l2-audit` come from
-  [ma-auto-evals](https://github.com/wlanderson0/ma-auto-evals) and need a checkout of it next to this one
+  [Rover](https://github.com/wlanderson0/ma-auto-evals) and need a checkout of it next to this one
   (with its pinned Orbit); AGENTS.md "Test fixtures" gives each command.
 
 After regenerating, run the tests that read them and update their expectations on purpose.

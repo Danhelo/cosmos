@@ -328,6 +328,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 
 ### Changed
 
+- ma-auto-evals is now called **Rover**: the guide, the glossary, the Studies page, project settings, the
+  reproduce note, the MCP and connect descriptions and the docs say Rover. Its GitHub repository keeps the name
+  `wlanderson0/ma-auto-evals`, so links, the runner check on a log's origin and project slugs are unchanged.
 - **Long comments and agent answers** ([spec 15](docs/specs/15-threads-agents.md) §2.4): the cut text fades
   out over its last lines and "Show more" / "Show less" sits under it with a chevron, instead of beside it;
   "Show less" scrolls back to the answer's top. A finished agent answer in a thread has "Reply", which

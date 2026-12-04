@@ -79,7 +79,7 @@ def revoke_grant(grant_id: int, caller: AccountCaller, db: DbSession) -> Respons
 LLMS_TXT = """\
 # cosmos
 
-> cosmos hosts multi-agent eval runs (Inspect logs from Orbit, ma-auto-evals and other frameworks) so
+> cosmos hosts multi-agent eval runs (Inspect logs from Orbit, Rover and other frameworks) so
 > researchers and their agents can read them: runs, samples, transcripts, the auditor's interventions,
 > branch trees after rollbacks, health and comments. Access follows the person's projects.
 
