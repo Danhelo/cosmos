@@ -4,7 +4,10 @@
 // browser_check.cjs calls run() once per configuration (it is in REFRESH_CHECKS) with the tour's pages; alone,
 // against a mock build (`npm run build:mock`):
 //   node scripts/browser_checks/motion.cjs [--dist web/dist-mock] [--configs light-1280,...] [--only REGEX]
-//                                          [--parts 1,2,3]
+//                                          [--parts 1,2,3] [--slow] [--repeat N]
+// --only picks the pages of parts 1 and 2 by label; --slow opens those pages with the mock's slow answers
+// (`?mock_slow=1`: every request 800 ms, so a placeholder is drawn before any data lands); --repeat runs the
+// whole check N times (a shift that depends on when answers land shows on some runs only).
 // It visits contrast.cjs's page list (PAGES with a server, MOCK_PAGES alone); a page of the list that does not
 // load is a problem, so coverage cannot shrink unseen. An init script on every page records animationstart and
 // transitionrun events (target, name or property, computed duration), calls to document.startViewTransition,
@@ -20,8 +23,8 @@
 //    1000 ms later the only running animations are up to four twinkle on .sky-star (none in light, at 390 or
 //    with [data-reading] on the page) and at most one live loop (orbit on a live satellite or twinkle on a live
 //    selected star). Layout shift without recent input from settle to rest stays under 0.02, and the shift from
-//    the second navigation to settle (placeholder to content) is at most 0.02 (SHIFT_ALLOWED lists the pages
-//    left over that line, each with its configuration, its number and why); it is printed per page too.
+//    the second navigation to settle (placeholder to content) is at most 0.02 on every page; it is printed per
+//    page too.
 // 3. Movements (motion on, every configuration): content arrival, menus, dialogs, the palette, the side
 //    panel, the drawn figure, the tab marker, the theme's view transition, the sample stars' stagger and a
 //    still sky beside reading, each with its keyframes and duration token.
@@ -38,22 +41,6 @@ const STATE_MS = 3000;
 // how long a surface (the palette, the side panel) gets to show up before its step is a problem
 const PRESENT_MS = 600;
 const SHIFT_GATE = 0.02;
-// Pages whose placeholder cannot take the space of what replaces it without changing the loaded page, by label:
-// the configurations they are allowed in, the most they may shift there, and why. Anything else over
-// SHIFT_GATE from navigation to settle is a problem, and so is one of these over its own number.
-const SHIFT_ALLOWED = {
-  // 0.082 at 1280 in both themes: the placeholder is shaped for MCP on (the MCP URL's panel above the app picker);
-  // whether MCP is off is known only when /api/me answers, so with it off that panel's space closes up
-  "connect-agent-mcp-off": { configs: ["dark-1280", "light-1280"], max: 0.09, reason: "MCP on or off is unknown until /api/me" },
-  // 0.072 at 390 in both themes: until the run lands the crumbs hold two lines (a run's name and the sample's place
-  // take two on a phone); this run's short name fits on one, so the header closes up by a line
-  "sample-l2": { configs: ["dark-390", "light-390"], max: 0.08, reason: "the run's name, which decides one or two crumb lines, comes with the run" },
-  // 0.038 at 390 in both themes: as sample-l2, an Inspect run's short name
-  "transcript-inspect": { configs: ["dark-390", "light-390"], max: 0.045, reason: "the run's name, which decides one or two crumb lines, comes with the run" },
-  // 0.049 at 390 in both themes: the judge's audit line comes on its own request after the results, and whether
-  // "Audit this judge…" wraps under the scorer depends on it
-  "run-results": { configs: ["dark-390", "light-390"], max: 0.055, reason: "the judge's audit line arrives on its own request" },
-};
 const REST_MS = 1000;
 
 const CONFIGS = [
@@ -364,8 +351,7 @@ async function atRest(page, f, label, url, selector) {
   const resting = sum(shifts.filter((s) => s.at >= settledAt));
   if (resting >= SHIFT_GATE) f.problem(where, `layout shift ${resting} from settle to rest (under ${SHIFT_GATE})`);
   const arrival = sum(shifts.filter((s) => s.at < settledAt));
-  const allowed = SHIFT_ALLOWED[label]?.configs.includes(f.cfg.name) ? SHIFT_ALLOWED[label].max : SHIFT_GATE;
-  if (arrival > allowed) f.problem(where, `layout shift ${arrival} from placeholder to content (at most ${allowed})`);
+  if (arrival > SHIFT_GATE) f.problem(where, `layout shift ${arrival} from placeholder to content (at most ${SHIFT_GATE})`);
   f.shifts.push(`${label} ${arrival} (${Date.now() - t0} ms to settle)`);
 }
 
@@ -834,25 +820,30 @@ async function main(argv) {
   const only = arg("only") ? new RegExp(arg("only")) : null;
   const names = (arg("configs") || CONFIGS.map((c) => c.name).join(",")).split(",");
   const parts = (arg("parts") || "1,2,3").split(",").map(Number);
+  const slow = argv.includes("--slow");
+  const repeat = Math.max(1, Number(arg("repeat") || 1));
   const { chromium } = require("playwright");
   const server = await serve(dist);
   const base = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch();
   const problems = [];
   try {
-    for (const cfg of CONFIGS.filter((c) => names.includes(c.name))) {
-      // the movements read pages by label, so they get the whole list whatever --only picks
-      const all = MOCK_PAGES.map(([label, url, selector]) => [label, `${base}${url}`, selector]);
-      const pages = all.filter(([label]) => !only || only.test(label));
-      const f = await check(browser, cfg, pages, { parts: parts.filter((p) => p !== 3), mock: true });
-      if (parts.includes(3)) {
-        const g = await check(browser, cfg, all, { parts: [3], mock: true });
-        f.problems.push(...g.problems);
-        for (const [step, n] of g.steps) f.steps.set(step, (f.steps.get(step) ?? 0) + n);
+    for (let round = 0; round < repeat; round++) {
+      for (const cfg of CONFIGS.filter((c) => names.includes(c.name))) {
+        // the movements read pages by label, so they get the whole list whatever --only picks
+        const all = MOCK_PAGES.map(([label, url, selector]) => [label, `${base}${url}`, selector]);
+        const slowed = (url) => (slow ? `${url}${url.includes("?") ? "&" : "?"}mock_slow=1` : url);
+        const pages = all.filter(([label]) => !only || only.test(label)).map(([label, url, selector]) => [label, slowed(url), selector]);
+        const f = await check(browser, cfg, pages, { parts: parts.filter((p) => p !== 3), mock: true });
+        if (parts.includes(3)) {
+          const g = await check(browser, cfg, all, { parts: [3], mock: true });
+          f.problems.push(...g.problems);
+          for (const [step, n] of g.steps) f.steps.set(step, (f.steps.get(step) ?? 0) + n);
+        }
+        report(f);
+        for (const p of f.problems) console.log(`  PROBLEM ${p}`);
+        problems.push(...f.problems);
       }
-      report(f);
-      for (const p of f.problems) console.log(`  PROBLEM ${p}`);
-      problems.push(...f.problems);
     }
   } finally {
     await browser.close();
