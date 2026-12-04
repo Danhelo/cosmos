@@ -282,7 +282,8 @@ label "auditor as <x>", `auditor` = violet. Dark/light themes. No raw HTML rende
 
 - `pytest -q` runs offline. DB tests use a throwaway Postgres: fixture starts one with `initdb`/`pg_ctl` from
   `PG_BIN` (default: the newest `/usr/lib/postgresql/*/bin`, else `initdb` on `PATH`) in a tmp dir on a free port, or uses
-  `COSMOS_TEST_DATABASE_URL` if set. Skip DB tests cleanly if neither is available. `pytest -n` (pytest-xdist)
+  `COSMOS_TEST_DATABASE_URL` if set. If neither is available the DB tests fail, unless
+  `COSMOS_TEST_ALLOW_NO_DB=1`, which skips them and ends the run with a banner. `pytest -n` (pytest-xdist)
   gives each worker its own cluster, or its own database `<name>_<worker>` on the `COSMOS_TEST_DATABASE_URL`
   server; CI runs `-n auto`.
 - Fixtures: `tests/fixtures/mockrun` (real mock output, 6 scenarios × 3 conditions, no rollbacks),

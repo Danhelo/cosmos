@@ -173,7 +173,10 @@ the tests run as root, and removes it at the end. Under `pytest -n` (pytest-xdis
 database: its own cluster, or `<name>_<worker>` on the server `COSMOS_TEST_DATABASE_URL` names, made at the
 start and dropped at the end; so a test that makes a scratch database must give it a name no other test uses.
 The schema comes from the real migrations, and the tables are truncated after each test that uses the
-database. Without any Postgres the DB tests are skipped, not failed: if pytest reports skips, set `PG_BIN` to a Postgres `bin` directory. The shared fixtures (`client`,
+database. Without any Postgres the DB tests fail (set `PG_BIN` to a Postgres `bin` directory, or point
+`COSMOS_TEST_DATABASE_URL` at a server); `COSMOS_TEST_ALLOW_NO_DB=1` skips them instead and ends the run with a
+banner saying it is not a pass. pytest runs with `--strict-markers`, a 300 s per-test timeout (pytest-timeout)
+and deprecations raised by `cosmos` or the tests as errors (`pyproject.toml`). The shared fixtures (`client`,
 `uploader_client`, `upload_run`, `make_token` and others) are listed at the top of `conftest.py`.
 
 ## Migrations

@@ -3,7 +3,8 @@
 Database
     pg_url          (session) URL of a migrated throwaway Postgres: `COSMOS_TEST_DATABASE_URL` if set, else a
                     cluster started with initdb/pg_ctl from `PG_BIN` (default: newest /usr/lib/postgresql/*/bin)
-                    on a free port in a temp dir. DB tests are skipped when neither is available. Under
+                    on a free port in a temp dir. When neither is available the DB tests fail, unless
+                    COSMOS_TEST_ALLOW_NO_DB=1, which skips them and ends the run with a banner. Under
                     `pytest -n` (xdist) each worker gets its own: a cluster of its own, or a database
                     `<name>_<worker>` on the server `COSMOS_TEST_DATABASE_URL` names (made, and dropped at the
                     end). A test that makes a scratch database gives it a name no other test uses.
@@ -189,13 +190,13 @@ def pg_url() -> Iterator[str]:
     if not url:
         bin_dir = _pg_bin()
         if bin_dir is None:
-            pytest.skip("no Postgres available (set COSMOS_TEST_DATABASE_URL or PG_BIN)")
+            _no_postgres("no Postgres available (set COSMOS_TEST_DATABASE_URL or PG_BIN)")
         cluster = _TempCluster(bin_dir)
         try:
             url = cluster.start()
         except (subprocess.SubprocessError, OSError) as exc:
             cluster.stop()
-            pytest.skip(f"could not start a temporary Postgres: {exc}")
+            _no_postgres(f"could not start a temporary Postgres: {exc}")
     try:
         upgrade(url)
         _truncate(create_engine(url, poolclass=NullPool))
@@ -205,6 +206,39 @@ def pg_url() -> Iterator[str]:
             cluster.stop()
         if worker_db is not None:
             _drop_database(url)
+
+
+ALLOW_NO_DB = "COSMOS_TEST_ALLOW_NO_DB"
+NO_DB_SKIP = "no Postgres for the DB tests"
+"""The start of the skip reason of a DB test skipped under COSMOS_TEST_ALLOW_NO_DB=1."""
+
+
+def _no_postgres(reason: str) -> None:
+    """No database for the DB tests: they fail (more than half the suite would otherwise skip and the run
+    still pass), unless COSMOS_TEST_ALLOW_NO_DB=1 says to skip them; the run then ends with a banner."""
+    if os.environ.get(ALLOW_NO_DB) == "1":
+        pytest.skip(f"{NO_DB_SKIP}: {reason}")
+    pytest.fail(
+        f"{reason}. The DB tests need Postgres (see CONTRIBUTING.md); "
+        f"set {ALLOW_NO_DB}=1 to skip them instead",
+        pytrace=False,
+    )
+
+
+def pytest_terminal_summary(terminalreporter: Any, exitstatus: int, config: pytest.Config) -> None:
+    """A banner when DB tests were skipped for want of Postgres: such a run is not a pass."""
+    skipped = [
+        report
+        for report in terminalreporter.stats.get("skipped", [])
+        if isinstance(report.longrepr, tuple) and NO_DB_SKIP in str(report.longrepr[-1])
+    ]
+    if skipped:
+        terminalreporter.write_sep("!", f"{len(skipped)} DB tests SKIPPED: no Postgres", red=True, bold=True)
+        terminalreporter.write_line(
+            f"{ALLOW_NO_DB}=1 skipped every test that needs the database: this run does not show the suite "
+            "passes. Start Postgres (see CONTRIBUTING.md) and run the tests again.",
+            red=True,
+        )
 
 
 def _admin_engine(url: str) -> Engine:

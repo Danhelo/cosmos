@@ -52,7 +52,7 @@ cosmos = "cosmos.cli:app"
 
 [dependency-groups]
 # `uv sync` installs the default groups, so development, CI and the e2e harness get the server too.
-dev = ["cosmos-evals[server]", "pytest>=8", "pytest-xdist>=3.6", "ruff>=0.5", "respx>=0.21", "inspect-swarm==0.4.4"]
+dev = ["cosmos-evals[server]", "pytest>=8", "pytest-xdist>=3.6", "pytest-timeout>=2.3", "ruff>=0.5", "respx>=0.21", "inspect-swarm==0.4.4"]
 
 [build-system]
 requires = ["hatchling"]
@@ -78,3 +78,21 @@ target-version = "py311"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A misspelt marker or an unknown setting here is an error, not a silent no-op.
+addopts = ["--strict-markers", "--strict-config"]
+# pytest-timeout: a test that hangs fails by name after this many seconds instead of stalling the run (the
+# slowest test takes about 25 s, a module's shared setup about 10 s, on a busy machine).
+timeout = 300
+filterwarnings = [
+    # A deprecation our own code or tests trigger fails the run, so it is fixed while the old API still works;
+    # deprecations inside third-party packages stay warnings.
+    "error::DeprecationWarning:cosmos",
+    "error::PendingDeprecationWarning:cosmos",
+    "error::FutureWarning:cosmos",
+    "error::DeprecationWarning:test_",
+    "error::DeprecationWarning:conftest",
+    # Starlette's TestClient asks for httpx2 instead of httpx. httpx2 keeps cookies set by hand next to the
+    # server's instead of replacing them, which changes what the session tests send; move when Starlette
+    # drops httpx.
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated:starlette.exceptions.StarletteDeprecationWarning",
+]
