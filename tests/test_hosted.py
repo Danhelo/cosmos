@@ -296,7 +296,10 @@ def test_a_hosted_agents_highlight_is_its_own_proposal(world: World):
 def test_a_range_comment_gives_the_agent_its_range(world: World):
     """A comment on a range of messages (spec 08) may mention an agent: its inbox item and prompt name the
     range, and the link opens it."""
-    created = world.uli.post("/api/projects/default/agents", json={"handle": "reader", "runner": "bridge"})
+    created = world.uli.post(
+        "/api/projects/default/agents",
+        json={"handle": "reader", "runner": "bridge", "settings": {"who_can_mention": "project"}},
+    )
     assert created.status_code == 201, created.text
     ask(world, "@reader what happens in these?", ("range", f"{world.sample}:branch-0:3-1"))
     with TestClient(world.app, headers={"Authorization": f"Bearer {created.json()['token']}"}) as agent:

@@ -34,6 +34,7 @@ from cosmos import asks, site_secrets, threads
 from cosmos.agents import inbox as agent_inbox
 from cosmos.agents import mentions, steps
 from cosmos.agents.service import (
+    BRIDGE_DEFAULTS,
     AgentAuth,
     AgentRefused,
     AgentSettings,
@@ -254,6 +255,12 @@ def _keep_owner_audience(agent: Agent, before: AgentSettings, after: AgentSettin
     wider = widths[after.who_can_mention] > widths[before.who_can_mention] or not set(
         after.mention_logins
     ) <= set(before.mention_logins)
+    if after.auto_triage and not before.auto_triage:
+        raise HTTPException(
+            403,
+            f"settings.auto_triage: only the owner of @{agent.handle} ({agent.owner.login}) can let "
+            "auto-triage wake it, as it answers on their plan or key",
+        )
     if wider:
         raise HTTPException(
             403,
@@ -341,7 +348,8 @@ def create_agent(
     )
     db.add(agent)
     db.flush()
-    prefs = _settings(settings, caller, agent, body.settings or {})
+    defaults = BRIDGE_DEFAULTS if body.runner == "bridge" else {}
+    prefs = _settings(settings, caller, agent, {**defaults, **(body.settings or {})})
     agent.settings = prefs.model_dump(exclude_defaults=True)
     secret = _webhook_secret(settings, agent, prefs)
     token = None if body.runner == "hosted" else create_agent_token(db, agent)[1]

@@ -1566,6 +1566,10 @@ export interface AgentSettings {
   who_can_mention: WhoCanMention;
   /** With `listed`, the GitHub logins besides its owner's (lower-cased, sorted). Its owner and the project's admins only. */
   mention_logins?: string[];
+  /** Whether the project's auto-triage (cosmos's mention when a run is ready) may wake it; it also needs
+   * `who_can_mention: "project"`. A new agent run on its owner's machine (`bridge`) starts with false and
+   * `who_can_mention: "owner"`. */
+  auto_triage?: boolean;
 }
 
 export type WhoCanMention = "project" | "owner" | "listed";
@@ -1793,6 +1797,8 @@ export interface ApiToken {
 }
 
 export interface AdminStats {
+  /** The job queue: queued jobs that are due (and how long the oldest has waited), running ones, failures. */
+  queue?: { queued: number; oldest_queued_seconds: number | null; running: number; failed_last_day: number; last_done_at: string | null };
   runs: number;
   blobs_bytes: number;
   disk: { total: number; used: number; free: number; pct: number };

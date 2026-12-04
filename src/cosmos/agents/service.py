@@ -120,6 +120,9 @@ class AgentSettings(BaseModel):
     people of `mention_logins` (`mention_refusal`)."""
     mention_logins: list[str] = Field(default_factory=list, max_length=MAX_MENTION_LOGINS)
     """With `listed`: the GitHub logins, besides its owner's, whose mentions wake it."""
+    auto_triage: bool = True
+    """Whether the project's auto-triage (cosmos's own mention when a run is ready) may wake it, besides
+    `who_can_mention` being `project`."""
 
     @field_validator("mention_logins")
     @classmethod
@@ -164,6 +167,12 @@ def agent_settings(agent: Agent) -> AgentSettings:
             return AgentSettings(who_can_mention="owner")
 
 
+BRIDGE_DEFAULTS: dict[str, Any] = {"who_can_mention": "owner", "auto_triage": False}
+"""The settings a new `bridge` agent starts with unless its owner sets others: it runs on its owner's machine,
+so only its owner wakes it, and an uploaded run (whose transcripts anyone who can upload writes) wakes it only
+once its owner opts in. Stored on the agent (they are not the defaults), so agents made before keep theirs."""
+
+
 def merge_settings(agent: Agent, changes: dict[str, Any]) -> AgentSettings:
     """The agent's settings with `changes` applied; ValidationError when they do not validate."""
     return AgentSettings.model_validate({**agent_settings(agent).model_dump(), **changes})
@@ -173,13 +182,25 @@ def may_mention(agent: Agent, user: User | None) -> bool:
     """Whether a mention on `user`'s behalf wakes the agent under its `who_can_mention` (None: cosmos itself,
     as auto-triage, which only an agent open to the project answers)."""
     prefs = agent_settings(agent)
+    if user is None:
+        return prefs.who_can_mention == "project" and prefs.auto_triage
     if prefs.who_can_mention == "project":
         return True
-    if user is None:
-        return False
     if user.id == agent.owner_id:
         return True
     return prefs.who_can_mention == "listed" and user.login.lower() in prefs.mention_logins
+
+
+def triage_refusal(agent: Agent) -> str | None:
+    """Why the project's auto-triage cannot wake the agent, or None when it can."""
+    prefs = agent_settings(agent)
+    if prefs.who_can_mention != "project":
+        return (
+            f"@{agent.handle} answers only the people its owner chose; its owner can open it to the project"
+        )
+    if not prefs.auto_triage:
+        return f"@{agent.handle} does not take auto-triage; its owner can switch that on in its settings"
+    return None
 
 
 def mention_refusal(agent: Agent, users: list[User | None]) -> str | None:
@@ -187,7 +208,10 @@ def mention_refusal(agent: Agent, users: list[User | None]) -> str | None:
     as its note; None when it does."""
     if all(may_mention(agent, user) for user in users):
         return None
-    who = "its owner" if agent_settings(agent).who_can_mention == "owner" else "its owner and listed people"
+    prefs = agent_settings(agent)
+    if prefs.who_can_mention == "project":  # only cosmos's own auto-triage mention is refused
+        return f"not woken: @{agent.handle} does not take auto-triage ({agent.owner.login} can change that)"
+    who = "its owner" if prefs.who_can_mention == "owner" else "its owner and listed people"
     return f"not woken: @{agent.handle} answers only {who} ({agent.owner.login} can change that)"
 
 
