@@ -44,6 +44,7 @@ For contributors and maintainers.
 | Document | What it covers |
 | --- | --- |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Prerequisites, the checks, fixtures, how changes are proposed |
+| [Releasing](releasing.md) | The maintainer's steps to cut a release |
 | [AGENTS.md](../AGENTS.md) | The repository's layout, commands and rules, written for coding agents and useful to everyone |
 | [Build contract](SPEC.md) | The contract the code is built against: configuration, database, HTTP API, CLI, routes (a base plus amendments; later sections win) |
 | [Design decisions](design.md) | The agreed design and why things are the way they are |
