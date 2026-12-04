@@ -939,7 +939,7 @@ async function healthAnchor(page, cfg, ctx) {
   // each flagged sample's link names its cell in a title (the link's text is the cell's short form)
   const untitled = await page.locator(".needs-look a.look-sample:not([title])").count();
   if (untitled) throw new Error(`${untitled} flagged sample links in Needs a look have no title`);
-  const bare = links.filter((href) => !/[?&]queue=health:(notice|dirty|clean)\b/.test(href));
+  const bare = links.filter((href) => !/[?&]queue=health:(warning|problem|unflagged|notice|dirty|clean)\b/.test(href));
   if (bare.length) throw new Error(`flagged samples without their queue: ${bare.join(", ")}`);
 }
 
@@ -1318,7 +1318,7 @@ async function runAside(page, cfg, ctx) {
 // Desktop: a list page's filter row keeps Clear on the row of its controls (no lone control on a second row).
 // Clear shows only while a filter is set, so each list opens filtered.
 async function filterRow(page, cfg, ctx) {
-  for (const url of [`/p/${ctx.ids.project}/runs?health=dirty`, `/p/${ctx.ids.project}/interventions?outcome=rejected`]) {
+  for (const url of [`/p/${ctx.ids.project}/runs?health=problem`, `/p/${ctx.ids.project}/interventions?outcome=rejected`]) {
     await open(page, ctx, url, "main .filter-bar-row");
     const tops = await page.locator("main .filter-bar-row").first().evaluate((row) =>
       [...row.children].filter((el) => el.getBoundingClientRect().width > 0).map((el) => ({ what: el.className || el.tagName, top: Math.round(el.getBoundingClientRect().top), bottom: Math.round(el.getBoundingClientRect().bottom) })),

@@ -1598,8 +1598,10 @@ GitHub App's check run shows for a run, from its auto comparison:
 ### Frontend
 
 - Labels: the app names the levels "unflagged", "warning" and "problem" (`LEVEL_LABEL` in
-  `web/src/lib/health.ts`) and the `dirty_rate` metric "problem rate"; the values in the API, the MCP tools,
-  `?health=`, `?queue=health:` and stored health stay `clean`, `notice` and `dirty`.
+  `web/src/lib/health.ts`) and the `dirty_rate` metric "problem rate"; the values in the API, the MCP tools
+  and stored health stay `clean`, `notice` and `dirty`. The app's own URLs (the runs list's and the run
+  grid's `?health=`, a sample's `?queue=health:`) write the label and read the label or the API's word
+  (`levelParam`, `levelFromParam`), so older links keep working.
 - Badges: `clean` (ok green, a circle with a check), `notice` (notice amber, a triangle) and `dirty` (danger
   red, an octagon with a cross), always with the word (its label). Spec 18's star marks draw the same levels as shapes
   (`StarMark`: a clean star, an open notice ring, a dirty diamond; `StarStrip` for a run's counts, `LevelStar`
@@ -2931,9 +2933,9 @@ The sample page (`/samples/:id`, and a shared sample under `/s/<token>`):
   commands that run one epoch of the sample's cell again), **Copy link** ("Link copied" as a toast) and **Add a
   tag…**. A shared page shows **Copy link** only. A sample that is not there is a calm "Sample not found" page
   with a way back, like a run.
-- **Triage bar.** A sample opened with `?queue=health:<level>` (`clean`, `notice` or `dirty`; anything else
-  shows nothing; the run's Needs a look links so) has a bar above its header: the level's badge ("Notice
-  queue"), "n of N in this run" (or "This sample is not notice; the queue has N samples"), previous and next in
+- **Triage bar.** A sample opened with `?queue=health:<level>` (`unflagged`, `warning` or `problem`, or the API's `clean`, `notice` or `dirty`; anything else
+  shows nothing; the run's Needs a look links so) has a bar above its header: the level's badge ("Warning
+  queue"), "n of N in this run" (or "This sample is not warning; the queue has N samples"), previous and next in
   the queue (the links keep the parameter, as `e` and `Shift+E` do) and **Back to run**. The bar holds the
   position, so the header leaves its ‹ n of N › out. On phones the bar is one row: the badge, "n/N" ("–/N"
   outside the queue), the steps and an arrow back to the run.

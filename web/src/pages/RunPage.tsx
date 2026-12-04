@@ -17,7 +17,7 @@ import { axisOptions, gridAxes, type AxisKey, type GridChoice } from "../lib/ada
 import { sampleTitle } from "../lib/compare";
 import { formatBytes, plural, pretty } from "../lib/format";
 import { gridColours, pickGridColour, pickScoreMeasure, readLastSample, scoreTargets, type GridColour } from "../lib/grid";
-import { LEVEL_LABEL, LEVELS } from "../lib/health";
+import { LEVEL_LABEL, levelFromParam, levelParam } from "../lib/health";
 import { compareHref } from "../lib/links";
 import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
 import { canPin, projectName, projectPath, runsPath } from "../lib/projects";
@@ -320,7 +320,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
 
   const [params, setParams] = useSearchParams();
   const wanted = params.get("health");
-  const level = LEVELS.includes(wanted as HealthLevel) ? (wanted as HealthLevel) : null;
+  const level = levelFromParam(wanted) ?? null;
   const setParam = (key: string, value: string | null) =>
     setParams(
       (prev) => {
@@ -336,7 +336,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
     setParams(
       (prev) => {
         const out = new URLSearchParams(prev);
-        if (next) out.set("health", next);
+        if (next) out.set("health", levelParam(next));
         else out.delete("health");
         out.delete("tab");
         return out;
