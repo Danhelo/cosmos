@@ -241,7 +241,13 @@ def test_the_spec_lists_every_server_command_and_router() -> None:
     routers = re.search(r"routers: (.*?)\n    deps\.py", spec, re.DOTALL)
     assert routers is not None
     api = Path(cli.__file__).parent / "api"
-    expected = {p.name for p in api.glob("*.py")} - {"__init__.py", "app.py", "deps.py", "shapes.py"}
+    expected = {p.name for p in api.glob("*.py")} - {
+        "__init__.py",
+        "app.py",
+        "body_limit.py",
+        "deps.py",
+        "shapes.py",
+    }
     assert set(re.findall(r"[a-z_]+\.py", routers[1])) == expected
 
 

@@ -34,6 +34,7 @@ src/cosmos/
   asks.py                 # private asks: a person's conversation with one agent about one place (v2)
   api/
     app.py                # create_app(settings) -> FastAPI; mounts routers + serves web/dist SPA
+    body_limit.py         # the request body limits (COSMOS_MAX_REQUEST_MB), an ASGI middleware
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
