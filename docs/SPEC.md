@@ -89,6 +89,7 @@ otherwise `read:user`. Never store the GitHub token in plaintext beyond the sess
   Default role on first login: `uploader` (team members upload). Admins from `COSMOS_ADMIN_LOGINS`.
 - `api_tokens(id, user_id, name, prefix, token_hash sha256, scope enum full|upload, created_at, last_used_at, revoked_at)`. Token format `cos_<prefix8>_<secret32>`.
 - `web_sessions(id text pk random, user_id, created_at, expires_at)`; cookie `cosmos_session` (HttpOnly, SameSite=Lax, Secure when https).
+- `login_pins(login text pk, github_id bigint, created_at)` (`0034_login_pins`): the GitHub account first seen with each lower-cased login, recorded at every GitHub sign-in; what `COSMOS_ADMIN_LOGINS` and `COSMOS_ALLOWED_LOGINS` grant by a bare login goes only to it (see "Configuration" under projects). The migration fills it from existing users: first the login of each row a later account pushed aside (`<login>~<github id>`), then every row's current login.
 - `commits(id, sha text unique (full or short as given), short_sha, branch, pr int null, message, authored_at null)`
 - `runs(id, slug unique (8-char base32), commit_id null, uploader_id, name, status enum uploading|queued|parsing|ready|failed, error text, manifest jsonb, created_at, ready_at, pinned bool, deleted_at, bytes bigint)`
 - `blobs(sha256 pk, size, content_type, storage_key, created_at)`; `run_files(run_id, path text, sha256 fk, kind enum eval|results|findings|report|manifest|other)` unique(run_id, path)
@@ -602,7 +603,7 @@ Changed:
   the run's name, null without one) and `per_project:[{slug, name, bytes,
   runs, members, last_run_at, quota_bytes (effective; null = unlimited)}]`. Users: `role` is `user|site_admin`
   and each user has `projects:[{slug, role, source}]`; `PATCH {role: user|site_admin, disabled?}`; a site admin
-  cannot demote or disable themselves (400), and a login in `ADMIN_LOGINS` cannot be demoted (400).
+  cannot demote or disable themselves (400), and a user who holds an `ADMIN_LOGINS` entry cannot be demoted (400).
 - **Admin webhook**: with `ADMIN_WEBHOOK_URL` set, each pending request POSTs `{"text", "event":
   "project_request", "id", "slug", "requested_by"}` there in the background (best effort; failures are logged
   without the URL). Requesters see the decision on `/projects/new` and on their home page (`/`), which shows
@@ -616,6 +617,13 @@ Changed:
 | `COSMOS_ACCESS_REPO` | `` | read by the migration to projects (0005), which creates the first project linked to this repo; changing it later changes nothing |
 | `COSMOS_ALLOWED_LOGINS` | `` | logins that may always open the first project (the one the migration created; as `uploader` without a member row); once it is deleted they open nothing |
 | `COSMOS_ADMIN_LOGINS` | `` | logins that are site admins |
+
+Both lists take `login` or `login:github_id` entries. A bare login counts only for the GitHub account first
+seen with it (`login_pins`, filled at every GitHub sign-in): GitHub frees a renamed or deleted account's login,
+and whoever registers it later is not granted anything (the server logs a warning naming the entry form that
+would grant it). With `:github_id` only that account counts. A user row without a GitHub account yet (a dev
+login, or a row made by `cosmos create-admin` before its first sign-in) counts by login. A malformed entry
+stops the server at start.
 | `COSMOS_ACCESS_CHECK_MINUTES` | `60` | how long a repo-access check is trusted (1 to 1440) |
 | `COSMOS_PROJECT_CREATION` | `approval` | `approval`: anyone may request a project and a site admin approves it; `admin`: only site admins create projects (requests are refused, users without a project cannot sign in); `open`: requests are approved at once. In `approval` and `open` any GitHub account can sign in (seeing no project until it gets one), which v1 refused: set `admin` to keep sign-in closed |
 | `COSMOS_DEFAULT_PROJECT_QUOTA_GB` | `20` | storage quota of a project without its own (0 = unlimited) |

@@ -219,13 +219,25 @@ def upsert_user(
             user.role = role
     if github_id is not None:
         user.github_id = github_id
+        projects.pin_login(db, login, github_id)
     if name is not None:
         user.name = name
     if avatar_url is not None:
         user.avatar_url = avatar_url
-    if login.lower() in settings.admin_login_set:
-        user.role = "site_admin"
     db.flush()
+    if projects.holds_listed_login(db, user, settings.admin_login_entries):
+        user.role = "site_admin"
+        db.flush()
+    elif login.lower() in settings.admin_login_set:
+        log.warning(
+            "COSMOS_ADMIN_LOGINS lists %s, but GitHub account %s is not the one that first signed in with "
+            "that login (or the one the entry names); not making it a site admin. If the account changed on "
+            "purpose, list it as %s:%s",
+            login,
+            github_id,
+            login,
+            github_id,
+        )
     return user
 
 

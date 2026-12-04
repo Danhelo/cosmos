@@ -596,9 +596,10 @@ def test_reregistered_login_does_not_inherit_the_old_account(make_app, settings,
         old = db.scalar(select(User).where(User.login == "dana"))
         old.role = "site_admin"
         db.commit()
-        # the original account renamed itself; someone else registered "dana"
+        # the original account renamed itself; someone else registered "dana", which ALLOWED_LOGINS lists
+        # for the account first seen with it, not for them
         assert _github_login(client, "dana", 2).status_code == 302
-        assert client.get("/api/me").json()["role"] == "uploader"
+        assert client.get("/api/me").json()["role"] is None
     db.refresh(old)
     assert old.login == "dana~1" and old.role == "site_admin"
     new = db.scalar(select(User).where(User.login == "dana"))

@@ -1066,3 +1066,51 @@ def test_github_app_migration_round_trip(engine: Engine, pg_url: str):
         scratch.dispose()
         with admin.connect() as conn:
             conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+
+
+# --- logins GitHub frees ----------------------------------------------------------------------
+
+
+def test_a_reregistered_admin_login_is_not_a_site_admin(make_app, app_settings, github, db, caplog):
+    """COSMOS_ADMIN_LOGINS names a login, and GitHub frees a renamed account's login for anyone. The grant
+    stays with the GitHub account first seen with it; a stranger who registers the login gets nothing."""
+    app = make_app(app_settings.model_copy(update={"admin_logins": "alice", "allowed_logins": "alice"}))
+    github.add_user("alice", user_id=1001)
+    with TestClient(app) as real:
+        sign_in(real, github, "alice")
+        assert real.get("/api/me").json()["site_role"] == "site_admin"
+    # alice renames her account; a stranger registers "alice"
+    github.users.pop("alice")
+    github.add_user("alice2", user_id=1001)
+    github.add_user("alice", user_id=666)
+    with TestClient(app) as stranger, caplog.at_level("WARNING", logger="cosmos.auth"):
+        sign_in(stranger, github, "alice")
+        me = stranger.get("/api/me").json()
+        assert (me["login"], me["site_role"], me["projects"]) == ("alice", "user", [])
+    assert "COSMOS_ADMIN_LOGINS lists alice" in caplog.text
+    with TestClient(app) as renamed:
+        sign_in(renamed, github, "alice2")
+        assert renamed.get("/api/me").json()["site_role"] == "site_admin"
+    stranger_row = db.scalar(select(User).where(User.github_id == 666))
+    assert stranger_row.role == "user"
+
+
+def test_an_admin_login_can_name_its_github_account(make_app, app_settings, github):
+    """`login:github_id` grants to that account only, even the first time the login is seen."""
+    app = make_app(app_settings.model_copy(update={"admin_logins": "bob:42"}))
+    github.add_user("bob", user_id=7)
+    with TestClient(app) as other:
+        sign_in(other, github, "bob")
+        assert other.get("/api/me").json()["site_role"] == "user"
+    github.add_user("bob", user_id=42)
+    with TestClient(app) as bob:
+        sign_in(bob, github, "bob")
+        assert bob.get("/api/me").json()["site_role"] == "site_admin"
+
+
+def test_login_lists_are_checked_at_start(settings):
+    custom = settings.model_copy(update={"admin_logins": " Ann , bob:42,,"})
+    assert custom.admin_login_entries == {"ann": None, "bob": 42}
+    assert custom.admin_login_set == frozenset({"ann", "bob"})
+    with pytest.raises(ValueError, match="login:numeric-github-id"):
+        Settings(**{**settings.model_dump(), "admin_logins": "bob:x"})

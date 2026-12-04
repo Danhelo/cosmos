@@ -339,7 +339,12 @@ open. **Site admins** run the server: they see every project and the admin pages
 - `COSMOS_ADMIN_LOGINS=alice`: site admins. Site admins can promote others on the **Admin** page, or run
   `cosmos create-admin LOGIN`.
 - Users are matched by their numeric GitHub id, so a renamed or re-registered login cannot take over
-  someone else's account.
+  someone else's account. The two lists name logins, which GitHub frees for anyone to register when an account
+  is renamed or deleted, so a login in them grants only to the GitHub account that first signed in with it.
+  If another account later signs in with that login, it gets nothing and the server logs a warning. To name
+  the account outright (or to hand a login to a new account on purpose), write `login:github_id`, e.g.
+  `COSMOS_ADMIN_LOGINS=alice:1234567` (the id is in `https://api.github.com/users/<login>`). An admin who
+  renames their own account stays a site admin under the new login.
 
 New projects: with `COSMOS_PROJECT_CREATION=approval` (the default) any GitHub account can sign in, and may
 request a project (three waiting at a time) at `/projects/new`, and a site admin approves or declines it on

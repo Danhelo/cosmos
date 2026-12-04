@@ -129,6 +129,18 @@ class User(Base):
     """Open a study in blind review while it has claims the user has not answered (spec 12 §12.2)."""
 
 
+class LoginPin(Base):
+    """The GitHub account first seen with each login (lower-cased). GitHub frees a renamed or deleted
+    account's login for anyone to register, so what COSMOS_ADMIN_LOGINS and COSMOS_ALLOWED_LOGINS grant by
+    login goes only to this account (`projects.holds_listed_login`)."""
+
+    __tablename__ = "login_pins"
+
+    login: Mapped[str] = mapped_column(Text, primary_key=True)
+    github_id: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = _created()
+
+
 class ApiToken(Base):
     __tablename__ = "api_tokens"
 

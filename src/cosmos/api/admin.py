@@ -13,7 +13,7 @@ from cosmos.api.uploads import disk_usage
 from cosmos.auth import SettingsDep, SiteAdmin, revoke_access, utcnow
 from cosmos.db import DbSession
 from cosmos.models import Blob, Project, ProjectMember, Run, User
-from cosmos.projects import effective_quota, is_site_admin, project_counts, usage_bytes
+from cosmos.projects import effective_quota, holds_listed_login, is_site_admin, project_counts, usage_bytes
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -133,7 +133,7 @@ def patch_user(user_id: int, body: UserPatch, admin: SiteAdmin, db: DbSession, s
     if user.id == admin.user.id and (body.disabled or body.role == "user"):
         raise HTTPException(400, "site admins cannot demote or disable themselves")
     if body.role is not None:
-        if body.role == "user" and user.login.lower() in settings.admin_login_set:
+        if body.role == "user" and holds_listed_login(db, user, settings.admin_login_entries):
             raise HTTPException(400, f"{user.login} is a site admin through COSMOS_ADMIN_LOGINS")
         user.role = body.role
     if body.disabled is not None:

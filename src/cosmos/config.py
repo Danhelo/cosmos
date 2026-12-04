@@ -20,7 +20,22 @@ GITHUB_API_URL = "https://api.github.com"
 
 
 def _split_logins(value: str) -> frozenset[str]:
-    return frozenset(item.strip().lower() for item in value.split(",") if item.strip())
+    return frozenset(_login_entries(value))
+
+
+def _login_entries(value: str) -> dict[str, int | None]:
+    """A comma list of `login` or `login:github_id` entries, by lower-cased login. A bare login is held by
+    the GitHub account first seen with it; with an id, by that account only."""
+    entries: dict[str, int | None] = {}
+    for item in value.split(","):
+        login, _, github_id = item.strip().partition(":")
+        if not login.strip():
+            continue
+        github_id = github_id.strip()
+        if github_id and not github_id.isdigit():
+            raise ValueError(f"{item.strip()!r}: write a login, or login:numeric-github-id")
+        entries[login.strip().lower()] = int(github_id) if github_id else None
+    return entries
 
 
 class Settings(BaseSettings):
@@ -56,9 +71,10 @@ class Settings(BaseSettings):
     """Read by the migration to projects (0005), which creates the first project linked to this repo."""
     allowed_logins: str = ""
     """Logins that may always open the first project (the one the migration created), without a repo
-    check; once that project is deleted they open nothing."""
+    check; once that project is deleted they open nothing. `login` or `login:github_id` entries."""
     admin_logins: str = ""
-    """Logins that get the site admin role when they log in."""
+    """Logins that get the site admin role when they log in: `login` (the GitHub account first seen with
+    that login) or `login:github_id` entries."""
     access_check_minutes: int = Field(60, ge=1, le=1440)
     """How long a repo-access check (project membership through a linked repo) is trusted."""
     project_creation: Literal["approval", "admin", "open"] = "approval"
@@ -139,6 +155,8 @@ class Settings(BaseSettings):
         self.oidc_issuer = self.oidc_issuer.strip().rstrip("/") or GITHUB_ACTIONS_ISSUER
         self.github_url = self.github_url.strip().rstrip("/") or GITHUB_URL
         self.github_api_url = self.github_api_url.strip().rstrip("/") or GITHUB_API_URL
+        _login_entries(self.admin_logins)  # a malformed entry stops the start
+        _login_entries(self.allowed_logins)
         if not self.secret_key:
             if self.is_https or self.github_client_id or self.github_app_id or not self.dev_login:
                 raise ValueError(
@@ -172,6 +190,14 @@ class Settings(BaseSettings):
     @property
     def admin_login_set(self) -> frozenset[str]:
         return _split_logins(self.admin_logins)
+
+    @property
+    def allowed_login_entries(self) -> dict[str, int | None]:
+        return _login_entries(self.allowed_logins)
+
+    @property
+    def admin_login_entries(self) -> dict[str, int | None]:
+        return _login_entries(self.admin_logins)
 
     @property
     def dev_login_enabled(self) -> bool:
