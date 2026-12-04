@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import "./styles/index.css";
 import { App } from "./App";
+import { AppBoundary } from "./components/ErrorBoundary";
 import { RouteMark } from "./components/RouteMark";
 import { installPrintPrep } from "./components/Print";
 import { ScrollMemory } from "./components/ScrollMemory";
@@ -21,22 +22,28 @@ applyColumnWidths(document.documentElement.style, loadColumnWidths());
 // Readies any print, the menu's or the browser's own, on every page and share link (components/Print.tsx).
 installPrintPrep();
 
+// Navigations render at once, not in a transition (react-router 7's default): ScrollMemory holds the old place
+// and Esc clears a range on the same frame as the address changes, and a page whose code is still loading shows
+// its loading rows (PageLoading) in place of the last page.
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {token ? (
-      <BrowserRouter basename={`/s/${token}`}>
-        <RouteMark />
-        <Sky />
-        <ScrollMemory />
-        <SharedApp token={token} />
-      </BrowserRouter>
-    ) : (
-      <BrowserRouter>
-        <RouteMark />
-        <Sky />
-        <ScrollMemory />
-        <App />
-      </BrowserRouter>
-    )}
+    {/* the last line: an error nothing closer caught shows a notice with Reload, never a blank page */}
+    <AppBoundary>
+      {token ? (
+        <BrowserRouter basename={`/s/${token}`} useTransitions={false}>
+          <RouteMark />
+          <Sky />
+          <ScrollMemory />
+          <SharedApp token={token} />
+        </BrowserRouter>
+      ) : (
+        <BrowserRouter useTransitions={false}>
+          <RouteMark />
+          <Sky />
+          <ScrollMemory />
+          <App />
+        </BrowserRouter>
+      )}
+    </AppBoundary>
   </StrictMode>,
 );

@@ -31,5 +31,6 @@ export function useStickyTop(layout: RefObject<HTMLElement>, toolbar?: RefObject
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the caller's deps say when the bars may have changed
   }, deps);
 }

@@ -34,8 +34,19 @@ function withoutMockFiles(): Plugin {
   };
 }
 
+/** React, React DOM and the router in a chunk of their own: they change far less often than the app, so a deploy
+ * leaves that file cached. Everything else is split by route (src/pages/lazy.ts). */
+function vendorChunk(id: string): string | undefined {
+  return /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom|cookie|set-cookie-parser)[\\/]/.test(id) ? "vendor" : undefined;
+}
+
 export default defineConfig({
   plugins: [react(), withoutMockFiles()],
+  build: {
+    rollupOptions: {
+      output: { manualChunks: vendorChunk },
+    },
+  },
   define: {
     "import.meta.env.VITE_COSMOS_VERSION": JSON.stringify(appVersion()),
   },

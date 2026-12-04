@@ -16,29 +16,54 @@ export function sameDeps(a: readonly unknown[], b: readonly unknown[]): boolean 
   return a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
 }
 
-/** Run `load` whenever `deps` change; stale responses are dropped. Data is kept while the next loads; an error
- * is not: on the render where `deps` change it is already gone (a page must not act on the last one's error). */
-export function useAsync<T>(load: () => Promise<T>, deps: readonly unknown[]): AsyncState<T> {
+export interface AsyncOptions {
+  /**
+   * Keep showing the last data while the next deps load (a list whose filter or page changed, a tab's other
+   * branch), instead of none. Off by default: a page shown for a new entity (another run, sample or study)
+   * must not show the last one's data meanwhile.
+   */
+  keepPrevious?: boolean;
+}
+
+/**
+ * Run `load` whenever `deps` change, and again on `reload()`. `load` gets an AbortSignal that aborts when the deps
+ * change, on reload and on unmount: pass it to the API so a page that is left stops downloading, and a stale
+ * answer is dropped either way. On the render where `deps` change, the last deps' error is already gone and, unless
+ * `keepPrevious`, so is their data (`loading` is true until the new answer is in). A reload keeps the data it has.
+ */
+export function useAsync<T>(load: (signal: AbortSignal) => Promise<T>, deps: readonly unknown[], options: AsyncOptions = {}): AsyncState<T> {
   const [state, setState] = useState<{ data?: T; error?: Error; loading: boolean; deps?: readonly unknown[] }>({ loading: true });
   const [tick, setTick] = useState(0);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const depsRef = useRef(deps);
+  depsRef.current = deps;
 
   useEffect(() => {
-    let live = true;
-    setState((s) => ({ data: s.data, loading: true }));
-    loadRef.current().then(
-      (data) => live && setState({ data, loading: false }),
-      (error: unknown) => live && setState({ error: error instanceof Error ? error : new Error(String(error)), loading: false, deps }),
+    const controller = new AbortController();
+    const asked = depsRef.current;
+    setState((s) => ({ ...s, error: undefined, loading: true }));
+    loadRef.current(controller.signal).then(
+      (data) => {
+        if (!controller.signal.aborted) setState({ data, loading: false, deps: asked });
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) setState({ error: error instanceof Error ? error : new Error(String(error)), loading: false, deps: asked });
+      },
     );
-    return () => {
-      live = false;
-    };
+    return () => controller.abort();
+    // the caller's deps decide when to load again (as a hook's deps do); `load` is read from a ref
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
   const stale = state.deps !== undefined && !sameDeps(state.deps, deps);
-  return { data: state.data, error: stale ? undefined : state.error, loading: stale || state.loading, reload };
+  return {
+    data: stale && !options.keepPrevious ? undefined : state.data,
+    error: stale ? undefined : state.error,
+    loading: stale || state.loading,
+    reload,
+  };
 }
 
 export const MeContext = createContext<Me | undefined>(undefined);

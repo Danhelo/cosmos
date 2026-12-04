@@ -588,7 +588,8 @@ passes through to the outer one, so there is never a second stack. Then:
   test, which names the file, the rule and the count. Where a rule is wrong for a real case, narrow the rule
   in the test with a comment (a hanging indent in `em`, a padding the rule's negative `text-indent` takes
   back, is one; a page box's margins in `mm` inside `@page` are another) rather than work around it in the
-  CSS. It also fails when the two dark token blocks differ or `package.json`'s dependencies change. Paper has
+  CSS. It also fails when the two dark token blocks differ, when `package.json` gains a runtime dependency that
+  `RUNTIME` does not name, or when any dependency is not pinned to one exact version. Paper has
   two cases of its own: `keeps the dark theme off paper` (both dark blocks under `@media screen`, the
   reduced-motion block also reading `, print`) and `keeps paper rules on paper` (one `@page` rule, every other
   rule of `print.css` under `@media print`, `.print-only` hidden on screen at every width, and `print` the
@@ -702,7 +703,7 @@ The refresh was built in three packages, and the split still says where a change
 
 | Package | Owns |
 |---|---|
-| A: tokens, kit, checks | `styles/index.css`, `tokens.css`, `base.css`, `motion.css`, `print.css`, `ui/*.css`, `pages/dev-kit.css`; `components/ui/*` and the generic components (`Badges`, `Health`, `States`, `Forms`, `CopyButton`, `Command`, `Pager`, `DebouncedInput`, `Projects`, `Popover`); `pages/DevKitPage.tsx`; `lib/theme.ts`, `lib/wrap.tsx`, `lib/format.ts`, `lib/styles.test.ts`; `scripts/browser_checks/kit.cjs` and `contrast.cjs`; this file |
+| A: tokens, kit, checks | `styles/index.css`, `tokens.css`, `base.css`, `motion.css`, `print.css`, `ui/*.css`, `pages/dev-kit.css`; `components/ui/*` and the generic components (`Badges`, `Health`, `States`, `Forms`, `CopyButton`, `Command`, `Pager`, `DebouncedInput`, `Projects`); `pages/DevKitPage.tsx`; `lib/theme.ts`, `lib/wrap.tsx`, `lib/format.ts`, `lib/styles.test.ts`; `scripts/browser_checks/kit.cjs` and `contrast.cjs`; this file |
 | B: shell, lists, run, settings, admin, account | `shell.css`, `palette.css`, `side-panel.css`; `pages/{home,projects,studies,runs,run,run-compare,interventions,search,inbox,settings,admin,account,setup,guide}.css`; `App.tsx`, `hooks.ts`, `api.ts`, `mock/*`, `Layout.tsx` and the pages of those areas; `scripts/browser_checks/shell.cjs`, `palette.cjs` and `panel.cjs` |
 | C: reading | `pages/{sample,transcript,diff,branches,timeline,exposure,highlights,share,comments}.css` and `vendor/xyflow.css`; the sample page, its tabs, the transcript compare, highlights and shared pages and their components; `scripts/browser_checks/reading.cjs` |
 

@@ -123,6 +123,7 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
     if (main) ro.observe(main);
     if (trigger.parentElement) ro.observe(trigger.parentElement);
     return () => ro.disconnect();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- send is a stable dispatch through refs; placement follows the card being shown
   }, [shown]);
 
   // while open only: an outside scroll or a resize closes it, and so does focus moving elsewhere (a dialog or
@@ -155,6 +156,7 @@ export function usePeek(card: () => ReactNode): { trigger: PeekTriggerProps; lay
       window.removeEventListener("resize", onResize);
       window.removeEventListener("keydown", onKey, true);
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- send is a stable dispatch through refs; the listeners live while the card shows
   }, [shown]);
 
   useEffect(

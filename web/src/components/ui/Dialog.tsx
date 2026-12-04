@@ -43,6 +43,7 @@ export function Sheet(props: DialogProps) {
 function ModalDialog({ open, onClose, title, subtitle, icon, size = 560, footer, hint, className, children, sheet }: DialogProps & { sheet: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
+  const pressedBackdrop = useRef(false);
   const titleId = useId();
   const subtitleId = useId();
   useLayoutEffect(() => {
@@ -66,8 +67,15 @@ function ModalDialog({ open, onClose, title, subtitle, icon, size = 560, footer,
         e.preventDefault();
         onClose();
       }}
+      // the backdrop closes it only when the press started there too: a text selection dragged out of a field
+      // ends on the backdrop, and its click lands on the dialog
+      onPointerDown={(e) => {
+        pressedBackdrop.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        const fromBackdrop = pressedBackdrop.current;
+        pressedBackdrop.current = false;
+        if (e.target === e.currentTarget && fromBackdrop) onClose();
       }}
     >
       {open ? (

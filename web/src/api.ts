@@ -2274,7 +2274,10 @@ export const api = {
     noting(get<Page<RunSummary>>("/api/runs", query), (page) => {
       for (const r of page.items) noteRunProject(r.slug, r.project);
     }),
-  run: (slug: string) => noting(get<RunDetail>(`/api/runs/${enc(slug)}`), noteRun, () => noteRunProject(slug, null)),
+  run: (slug: string, signal?: AbortSignal) =>
+    noting(get<RunDetail>(`/api/runs/${enc(slug)}`, undefined, signal), noteRun, () => {
+      if (!signal?.aborted) noteRunProject(slug, null);
+    }),
   /** The run's cells of one measure (`measure`, `count_as`, `rows`, `cols`, `targets`). */
   results: (slug: string, query: Query = {}) => get<Results>(`/api/runs/${enc(slug)}/results`, query),
   /** Fisher's exact test between two cells; logged as a check on the run. */
@@ -2330,13 +2333,13 @@ export const api = {
         if (!signal?.aborted) noteSampleProject(id, null);
       },
     ),
-  messages: (id: number | string, branch: string, query: Query) =>
-    get<Page<Message>>(`/api/samples/${id}/branches/${enc(branch)}/messages`, query),
+  messages: (id: number | string, branch: string, query: Query, signal?: AbortSignal) =>
+    get<Page<Message>>(`/api/samples/${id}/branches/${enc(branch)}/messages`, query, signal),
   /** One message by its place in the transcript `kind` names (the evidence peek). */
   message: (id: number | string, branch: string, seq: number, kind: MessageKind | null, signal?: AbortSignal) =>
     get<MessageAt>(`/api/samples/${id}/branches/${enc(branch)}/messages/${seq}`, { kind }, signal),
-  events: (id: number | string, branch: string, includeReplayed = false) =>
-    get<BranchEvents>(`/api/samples/${id}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
+  events: (id: number | string, branch: string, includeReplayed = false, signal?: AbortSignal) =>
+    get<BranchEvents>(`/api/samples/${id}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }, signal),
   timelines: (id: number | string) => get<{ items: Timeline[] }>(`/api/samples/${id}/timelines`),
   /** One value of the sample's Inspect store, as raw JSON (at most 1 MB; never one with a secret). */
   storeValue: (id: number | string, key: string) => get<unknown>(`/api/samples/${id}/store`, { key }),
@@ -2521,14 +2524,14 @@ export const api = {
 
 /** What the run and sample pages read: the API as a member (`api`), or what a share link shows. */
 export interface Reader {
-  run: (slug: string) => Promise<RunDetail>;
+  run: (slug: string, signal?: AbortSignal) => Promise<RunDetail>;
   results: (slug: string, query: Query) => Promise<Results>;
   runSamples: (slug: string, query: Query) => Promise<Page<SampleSummary>>;
   fileUrl: (slug: string, path: string) => string;
   sample: (id: number | string, signal?: AbortSignal) => Promise<SampleDetail>;
-  messages: (id: number | string, branch: string, query: Query) => Promise<Page<Message>>;
+  messages: (id: number | string, branch: string, query: Query, signal?: AbortSignal) => Promise<Page<Message>>;
   message: (id: number | string, branch: string, seq: number, kind: MessageKind | null, signal?: AbortSignal) => Promise<MessageAt>;
-  events: (id: number | string, branch: string, includeReplayed?: boolean) => Promise<BranchEvents>;
+  events: (id: number | string, branch: string, includeReplayed?: boolean, signal?: AbortSignal) => Promise<BranchEvents>;
   timelines: (id: number | string) => Promise<{ items: Timeline[] }>;
   storeValue: (id: number | string, key: string) => Promise<unknown>;
   diff: (id: number | string, query: Query) => Promise<DiffResult>;
@@ -2541,15 +2544,15 @@ export interface Reader {
 export function sharedReader(token: string): Reader {
   const base = `/api/shared/${enc(token)}`;
   return {
-    run: (slug) => get<RunDetail>(`${base}/runs/${enc(slug)}`),
+    run: (slug, signal) => get<RunDetail>(`${base}/runs/${enc(slug)}`, undefined, signal),
     results: (slug, query) => get<Results>(`${base}/runs/${enc(slug)}/results`, query),
     runSamples: (slug, query) => get<Page<SampleSummary>>(`${base}/runs/${enc(slug)}/samples`, query),
     fileUrl: (slug, path) => `${base}/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
     sample: (id, signal) => get<SampleDetail>(`${base}/samples/${id}`, undefined, signal),
-    messages: (id, branch, query) => get<Page<Message>>(`${base}/samples/${id}/branches/${enc(branch)}/messages`, query),
+    messages: (id, branch, query, signal) => get<Page<Message>>(`${base}/samples/${id}/branches/${enc(branch)}/messages`, query, signal),
     message: (id, branch, seq, kind, signal) => get<MessageAt>(`${base}/samples/${id}/branches/${enc(branch)}/messages/${seq}`, { kind }, signal),
-    events: (id, branch, includeReplayed = false) =>
-      get<BranchEvents>(`${base}/samples/${id}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
+    events: (id, branch, includeReplayed = false, signal) =>
+      get<BranchEvents>(`${base}/samples/${id}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }, signal),
     timelines: (id) => get<{ items: Timeline[] }>(`${base}/samples/${id}/timelines`),
     storeValue: (id, key) => get<unknown>(`${base}/samples/${id}/store`, { key }),
     diff: (id, query) => get<DiffResult>(`${base}/samples/${id}/diff`, query),
@@ -2571,10 +2574,11 @@ export function blindReader(audit: number | string, position: number | string): 
     results: none,
     runSamples: none,
     fileUrl: () => "",
-    sample: () => get<JudgeAuditItem>(base).then((item) => item.sample),
-    messages: (_id, branch, query) => get<Page<Message>>(`${base}/branches/${enc(branch)}/messages`, query),
+    sample: (_id, signal) => get<JudgeAuditItem>(base, undefined, signal).then((item) => item.sample),
+    messages: (_id, branch, query, signal) => get<Page<Message>>(`${base}/branches/${enc(branch)}/messages`, query, signal),
     message: none,
-    events: (_id, branch, includeReplayed = false) => get<BranchEvents>(`${base}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
+    events: (_id, branch, includeReplayed = false, signal) =>
+      get<BranchEvents>(`${base}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }, signal),
     timelines: () => Promise.resolve({ items: [] }),
     storeValue: none,
     diff: none,
@@ -2596,10 +2600,11 @@ export function reviewReader(slug: string, sample: number | string): Reader {
     results: none,
     runSamples: none,
     fileUrl: () => "",
-    sample: () => get<ReviewSample>(base).then((r) => r.sample),
-    messages: (_id, branch, query) => get<Page<Message>>(`${base}/branches/${enc(branch)}/messages`, query),
+    sample: (_id, signal) => get<ReviewSample>(base, undefined, signal).then((r) => r.sample),
+    messages: (_id, branch, query, signal) => get<Page<Message>>(`${base}/branches/${enc(branch)}/messages`, query, signal),
     message: none,
-    events: (_id, branch, includeReplayed = false) => get<BranchEvents>(`${base}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
+    events: (_id, branch, includeReplayed = false, signal) =>
+      get<BranchEvents>(`${base}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }, signal),
     timelines: () => Promise.resolve({ items: [] }),
     storeValue: none,
     diff: none,
@@ -2614,7 +2619,7 @@ export const MESSAGE_PAGE = 2000;
 /**
  * Fetch every page of a branch's messages (the API pages them, up to 2000 at a time): the first page
  * tells the total, the rest are fetched in parallel. `onFirstPage` lets the caller draw early; `reader`
- * reads through a share link.
+ * reads through a share link; `signal` (useAsync's) stops every page once the page that asked has left.
  */
 export async function allMessages(
   id: number | string,
@@ -2623,14 +2628,15 @@ export async function allMessages(
   onFirstPage?: (page: Page<Message>) => void,
   agent?: string | null,
   reader: Pick<Reader, "messages"> = api,
+  signal?: AbortSignal,
 ): Promise<Page<Message>> {
   const limit = MESSAGE_PAGE;
-  const first = await reader.messages(id, branch, { kind, agent, offset: 0, limit });
+  const first = await reader.messages(id, branch, { kind, agent, offset: 0, limit }, signal);
   if (first.items.length < limit || first.items.length >= first.total) return first;
   onFirstPage?.(first);
   const offsets: number[] = [];
   for (let offset = limit; offset < first.total; offset += limit) offsets.push(offset);
-  const rest = await Promise.all(offsets.map((offset) => reader.messages(id, branch, { kind, agent, offset, limit })));
+  const rest = await Promise.all(offsets.map((offset) => reader.messages(id, branch, { kind, agent, offset, limit }, signal)));
   return { items: [...first.items, ...rest.flatMap((page) => page.items)], total: first.total };
 }
 

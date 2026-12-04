@@ -2,14 +2,15 @@
 // and the side panel, with the providers every page uses; the focused shell; and the review layout, which has
 // no sidebar, no panel and no agents.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Link, Outlet, useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import type { Me } from "../api";
 import { useCurrentProject, useMe, useShell, useVisit } from "../hooks";
 import { knownProject, subscribeScope } from "../lib/scope";
 import { isReadingPage, loadSidebarModes, saveSidebarModes, shellLayout, shellScope, type SidebarModes } from "../lib/shell";
 import { useOpenSky } from "../lib/sky";
 import { AccountMenu, ThemeToggle } from "./AccountMenu";
-import { FeedbackProvider } from "./Feedback";
+import { PageOutlet } from "./ErrorBoundary";
+import { FeedbackProvider, useOpenFeedback } from "./Feedback";
 import { Palette, PaletteProvider } from "./Palette";
 import { PhoneBar } from "./PhoneBar";
 import { ReadingKeys, useReadingMode } from "./ReadingMode";
@@ -32,6 +33,7 @@ function SkipLink() {
 /** The focused shell: the mark, the theme and who is signed in around one centred column, under the open sky. */
 function FocusedChrome({ me }: { me: Me | undefined }) {
   useOpenSky();
+  const openFeedback = useOpenFeedback();
   return (
     <div className="app app-focused">
       <SkipLink />
@@ -46,7 +48,7 @@ function FocusedChrome({ me }: { me: Me | undefined }) {
         </div>
       </header>
       <main id="main" className="main" tabIndex={-1}>
-        <Outlet />
+        <PageOutlet onFeedback={openFeedback} />
       </main>
     </div>
   );
@@ -57,12 +59,13 @@ function FocusedChrome({ me }: { me: Me | undefined }) {
  * open. */
 function ReviewChrome() {
   useOpenSky();
+  const openFeedback = useOpenFeedback();
   return (
     <PaletteProvider review>
       <div className="app app-review">
         <SkipLink />
         <main id="main" className="main" tabIndex={-1}>
-          <Outlet />
+          <PageOutlet onFeedback={openFeedback} />
         </main>
       </div>
       <Palette />
@@ -73,6 +76,7 @@ function ReviewChrome() {
 /** The app's frame: the sidebar (wide or the rail; the phone bar at 720px and under), `main` and the side panel. */
 function AppChrome({ me }: { me: Me | undefined }) {
   const { pathname } = useLocation();
+  const openFeedback = useOpenFeedback();
   const { slug: current } = useCurrentProject();
   // project scope: a project's pages (when the caller is in it) and its runs', samples' and studies' pages once
   // their project is known (lib/shell.ts, lib/scope.ts); on the inbox and settings the current project, unmarked
@@ -123,7 +127,7 @@ function AppChrome({ me }: { me: Me | undefined }) {
             </SidebarOverlay>
           ) : null}
           <main id="main" className="main" tabIndex={-1}>
-            <Outlet />
+            <PageOutlet onFeedback={openFeedback} />
           </main>
           <SidePanel />
         </div>

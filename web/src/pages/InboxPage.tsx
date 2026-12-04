@@ -70,7 +70,7 @@ export function InboxPage() {
   const offset = Number(filters.offset ?? 0);
   const kind = KINDS.some((k) => k.kind === filters.kind) ? (filters.kind as NotificationKind) : undefined;
   const unreadOnly = filters.unread === "1";
-  const list = useAsync(() => api.notifications({ unread: unreadOnly || undefined, kind, limit: LIMIT, offset }), [unreadOnly, kind, offset]);
+  const list = useAsync(() => api.notifications({ unread: unreadOnly || undefined, kind, limit: LIMIT, offset }), [unreadOnly, kind, offset], { keepPrevious: true });
   const markAll = useAction();
   const toast = useToast();
   const open = useOpenNotification(bellChanged);

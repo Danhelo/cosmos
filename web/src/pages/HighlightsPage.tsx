@@ -172,7 +172,7 @@ export function HighlightsPage() {
   const offset = Number(filters.offset ?? 0);
   const group: GroupBy = filters.group === "run" || filters.group === "none" ? filters.group : "tag";
   const query = { project, tag: filters.tag, run: filters.run, scenario: filters.scenario, author: filters.author, confirmed: filters.confirmed, q: filters.q };
-  const board = useAsync(() => api.highlights({ ...query, facets: 1, limit: LIMIT, offset }), [JSON.stringify(query), offset]);
+  const board = useAsync(() => api.highlights({ ...query, facets: 1, limit: LIMIT, offset }), [JSON.stringify(query), offset], { keepPrevious: true });
   const [fresh, setFresh] = useState(0);
   const tags = useProjectTags(project, fresh);
   const [editing, setEditing] = useState<Highlight>();

@@ -90,6 +90,7 @@ export function ThreadsTab({ scope, targets, lead, after, transcript }: { scope:
     return () => {
       live = false;
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the key names the thread (ref); a thread already known is not fetched again when it changes
   }, [key, version]);
   const summary = known ?? (fetched && threadKey(fetched) === key ? fetched : undefined);
 

@@ -396,7 +396,7 @@ function Frame({ project, data, ready, stop }: { project: string; data: JudgeAud
       ) : null}
     </div>
   );
-  const blind: BlindFrame = useMemo(() => ({ aside: question }), [question]);
+  const blind: BlindFrame = { aside: question };
   return (
     <>
       <ItemHead

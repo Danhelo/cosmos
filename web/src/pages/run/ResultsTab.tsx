@@ -27,7 +27,7 @@ export function ResultsTab({ run }: { run: RunDetail }) {
   const [params, setParams] = useSearchParams();
   const query = readResultsQuery(params);
   const key = TABLE_KEYS.map((k) => params.get(k) ?? "\u0000").join("|");
-  const state = useAsync(() => reader.results(run.slug, apiQuery(query)), [run.slug, reader, key]);
+  const state = useAsync(() => reader.results(run.slug, apiQuery(query)), [run.slug, reader, key], { keepPrevious: true });
   const update = (changes: Record<string, string | null>, keepPicks = false) =>
     setParams(
       (prev) => {

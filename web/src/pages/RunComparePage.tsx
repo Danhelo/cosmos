@@ -336,7 +336,7 @@ const PICKER_RUNS = 100;
 
 function BaselinePicker({ cmp, base, onChange }: { cmp: Comparison; base: string; onChange: (base: string) => void }) {
   const [query, setQuery] = useState("");
-  const runs = useAsync(() => api.runs({ project: cmp.head.project, status: "ready", q: query || undefined, limit: PICKER_RUNS }), [cmp.head.project, query]);
+  const runs = useAsync(() => api.runs({ project: cmp.head.project, status: "ready", q: query || undefined, limit: PICKER_RUNS }), [cmp.head.project, query], { keepPrevious: true });
   const found = runs.data?.items ?? [];
   const total = runs.data?.total ?? 0;
   const options = found.filter((r) => r.slug !== cmp.head.slug);

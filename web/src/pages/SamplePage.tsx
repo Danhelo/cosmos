@@ -10,6 +10,7 @@ import { ScopedLink, useAppHref, useInScope } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
 import { openShortcutHelp, runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { PanelToggle } from "../components/SidePanel";
+import { PartBoundary } from "../components/ErrorBoundary";
 import { ErrorBox, Loading } from "../components/States";
 import { AddTagDialog, TagsPlaceholder, TargetTags, useTags } from "../components/Tags";
 import { Badge, buttonClass, Callout, cx, Icon, OverflowMenu, PageHeader, Skeleton, Tabs, tabId, useArrival, usePhone, useToast, type Crumb, type MenuEntry } from "../components/ui";
@@ -566,7 +567,7 @@ export function SamplePage() {
   const reader = useReader();
   const share = useShare();
   const oneBranch = share?.info.target_type === "branch";
-  const sample = useAsync(() => reader.sample(id), [id, reader]);
+  const sample = useAsync((signal) => reader.sample(id, signal), [id, reader]);
   const { run, order, pending: runPending } = useRunOrder(sample.data?.run_slug);
   const me = useMe();
   const data = sample.data;
@@ -645,15 +646,17 @@ export function SamplePage() {
                 className={`tab-panel${tabs.length > 1 ? "" : " tab-panel-only"}`}
                 data-reading={tab === "transcript" || tab === "diff" ? "" : undefined}
               >
-                {tab === "transcript" ? <TranscriptTab sample={data} /> : null}
-                {tab === "branches" ? (
-                  <Suspense fallback={<Loading rows={6} />}>
-                    <BranchesTab sample={data} />
-                  </Suspense>
-                ) : null}
-                {tab === "diff" ? <DiffTab sample={data} /> : null}
-                {tab === "exposure" ? <ExposureTab sample={data} /> : null}
-                {tab === "timeline" ? <TimelineTab sample={data} /> : null}
+                <PartBoundary label="This tab" resetKey={tab}>
+                  {tab === "transcript" ? <TranscriptTab sample={data} /> : null}
+                  {tab === "branches" ? (
+                    <Suspense fallback={<Loading rows={6} />}>
+                      <BranchesTab sample={data} />
+                    </Suspense>
+                  ) : null}
+                  {tab === "diff" ? <DiffTab sample={data} /> : null}
+                  {tab === "exposure" ? <ExposureTab sample={data} /> : null}
+                  {tab === "timeline" ? <TimelineTab sample={data} /> : null}
+                </PartBoundary>
               </div>
             </SampleBarSlot.Provider>
           </RailContext.Provider>

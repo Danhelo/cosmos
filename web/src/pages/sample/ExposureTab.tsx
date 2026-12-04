@@ -56,7 +56,7 @@ export function ExposureTab({ sample }: { sample: SampleDetail }) {
   const state = useAsync(async () => {
     const [messages, events] = await Promise.all([allMessages(sample.id, branch, "channel", undefined, null, reader), reader.events(sample.id, branch, true)]);
     return { messages, events };
-  }, [sample.id, branch, reader]);
+  }, [sample.id, branch, reader], { keepPrevious: true });
   const roster = useMemo(() => sample.agents.map((a) => a.name), [sample.agents]);
   const view = useMemo(() => (state.data ? exposure(state.data.messages.items, roster, state.data.events.interventions) : null), [state.data, roster]);
   const seat = sample.seat ?? null;

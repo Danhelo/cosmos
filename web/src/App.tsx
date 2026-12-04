@@ -1,50 +1,20 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { api, type Me } from "./api";
+import { PageLoading, RouteBoundary } from "./components/ErrorBoundary";
 import { Layout } from "./components/Layout";
 import { AccountShell, AdminSectionOrPage, AdminShell, GuideShell } from "./components/Shells";
 import { Loading } from "./components/States";
 import { ButtonLink, EmptyState } from "./components/ui";
 import { MeContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject, useDocumentTitle, useEnterProject, useMe } from "./hooks";
+import {
+  AddAgentPage, AdminFeedbackPage, AdminPage, AdminProjectsPage, AdminServerPage, AdminUsersPage, AgentPage, AgentsPage, ConnectAgentPage,
+  ConnectedAppsPage, ConsentPage, GitHubSetupPage, GuideAgentsPage, GuideGlossaryPage, GuidePage, HighlightsPage, HomePage, InboxPage, InterventionsPage,
+  JudgeAuditItemPage, JudgeAuditPage, MyFeedbackPage, NotFound, NotificationSettingsPage, PageEditor, ProjectSettingsPage, ProjectsPage,
+  ReportPage, RequestProjectPage, RunComparePage, RunPage, RunsPage, SamplePage, SearchPage, SetupPage, StudiesPage, StudyPage,
+  StudyReviewFramePage, StudyReviewPage, TokensPage, TranscriptComparePage,
+} from "./pages/lazy";
 import { loadLastProject, pickProject, projectFromPath, projectPath, roleIn, runsRedirect, saveLastProject } from "./lib/projects";
-import { AdminFeedbackPage } from "./pages/AdminFeedbackPage";
-import { AdminPage, AdminUsersPage } from "./pages/AdminPage";
-import { AdminProjectsPage } from "./pages/AdminProjectsPage";
-import { AddAgentPage } from "./pages/agents/AddAgentPage";
-import { AgentPage } from "./pages/agents/AgentPage";
-import { AgentsPage } from "./pages/agents/AgentsPage";
-import { ConnectAgentPage } from "./pages/ConnectAgentPage";
-import { ConnectedAppsPage } from "./pages/ConnectedAppsPage";
-import { ConsentPage } from "./pages/ConsentPage";
-import { GitHubSetupPage } from "./pages/GitHubSetupPage";
-import { GuideAgentsPage } from "./pages/GuideAgentsPage";
-import { GuideGlossaryPage } from "./pages/GuideGlossaryPage";
-import { GuidePage } from "./pages/GuidePage";
-import { HighlightsPage } from "./pages/HighlightsPage";
-import { HomePage } from "./pages/HomePage";
-import { InboxPage } from "./pages/InboxPage";
-import { InterventionsPage } from "./pages/InterventionsPage";
-import { JudgeAuditItemPage, JudgeAuditPage } from "./pages/JudgeAuditPage";
-import { MyFeedbackPage } from "./pages/MyFeedbackPage";
-import { NotFound } from "./pages/NotFound";
-import { NotificationSettingsPage } from "./pages/NotificationSettingsPage";
-import { PageEditor } from "./pages/PageEditor";
-import { ProjectSettingsPage } from "./pages/ProjectSettingsPage";
-import { ProjectsPage } from "./pages/ProjectsPage";
-import { ReportPage } from "./pages/ReportPage";
-import { RequestProjectPage } from "./pages/RequestProjectPage";
-import { RunComparePage } from "./pages/RunComparePage";
-import { RunPage } from "./pages/RunPage";
-import { StudiesPage } from "./pages/StudiesPage";
-import { StudyPage } from "./pages/StudyPage";
-import { StudyReviewFramePage } from "./pages/StudyReviewFramePage";
-import { StudyReviewPage } from "./pages/StudyReviewPage";
-import { RunsPage } from "./pages/RunsPage";
-import { SamplePage } from "./pages/SamplePage";
-import { SearchPage } from "./pages/SearchPage";
-import { AdminServerPage, SetupPage } from "./pages/SetupPage";
-import { TokensPage } from "./pages/TokensPage";
-import { TranscriptComparePage } from "./pages/TranscriptComparePage";
 
 /** The kit's gallery (`/dev/kit`): only dev and mock builds have the route, so production bundles carry none of it. */
 const DevKitPage =
@@ -114,7 +84,15 @@ function ToAgents() {
  * would send the browser to the sign-in it is setting up). */
 export function App() {
   const { pathname } = useLocation();
-  return pathname === "/setup" ? <SetupPage /> : <SignedInApp />;
+  return pathname === "/setup" ? (
+    <RouteBoundary>
+      <Suspense fallback={<PageLoading />}>
+        <SetupPage />
+      </Suspense>
+    </RouteBoundary>
+  ) : (
+    <SignedInApp />
+  );
 }
 
 function SignedInApp() {
@@ -209,11 +187,7 @@ function SignedInApp() {
               {DevKitPage ? (
                 <Route
                   path="dev/kit"
-                  element={
-                    <Suspense fallback={<div className="page"><Loading rows={6} /></div>}>
-                      <DevKitPage />
-                    </Suspense>
-                  }
+                  element={<DevKitPage />}
                 />
               ) : null}
               <Route path="*" element={<NotFound />} />

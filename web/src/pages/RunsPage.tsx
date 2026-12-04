@@ -38,7 +38,7 @@ function prLabel(p: PrSummary) {
 }
 
 function CommitList({ project, pr, sha, onSelect }: { project: string; pr: string; sha?: string; onSelect: (sha?: string) => void }) {
-  const commits = useAsync(() => api.commits({ project, pr, limit: 100 }), [project, pr]);
+  const commits = useAsync(() => api.commits({ project, pr, limit: 100 }), [project, pr], { keepPrevious: true });
   return (
     <section className="side-section" aria-labelledby="commits-heading">
       <h2 id="commits-heading" className="side-heading">
@@ -203,7 +203,7 @@ function useHealthCounts(query: Record<string, string | undefined>) {
     const levels = [undefined, ...CHIP_LEVELS];
     const totals = await Promise.all(levels.map((health) => api.runs({ ...rest, health, limit: 1 }).then((p) => p.total)));
     return { all: totals[0]!, ...Object.fromEntries(CHIP_LEVELS.map((level, i) => [level, totals[i + 1]!])) } as Record<HealthLevel | "all", number>;
-  }, [key]);
+  }, [key], { keepPrevious: true });
 }
 
 export function RunsPage() {
@@ -220,7 +220,7 @@ export function RunsPage() {
   const typed = splitTagQuery(filters.q ?? "");
   const tag = typed.tag ?? filters.tag;
   const query = { ...filters, q: typed.tag ? typed.rest || undefined : filters.q, tag, pr: pr ?? undefined, project };
-  const runs = useAsync(() => api.runs({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)]);
+  const runs = useAsync(() => api.runs({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)], { keepPrevious: true });
   const counts = useHealthCounts(query);
   const prs = useAsync(() => api.prs(project), [project]);
   const vocabulary = useProjectTags(project);

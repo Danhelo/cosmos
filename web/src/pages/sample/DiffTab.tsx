@@ -24,7 +24,7 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
   const kind: MessageKind = params.get("kind") === "chat" ? "chat" : "channel";
   const [showPrefix, setShowPrefix] = useState(false);
   const reader = useReader();
-  const diff = useAsync(() => (a && b ? reader.diff(sample.id, { a, b, kind }) : Promise.resolve(null)), [sample.id, a, b, kind, reader]);
+  const diff = useAsync(() => (a && b ? reader.diff(sample.id, { a, b, kind }) : Promise.resolve(null)), [sample.id, a, b, kind, reader], { keepPrevious: true });
   // the A/B heads stick under the top bar where it stays on screen
   const root = useRef<HTMLDivElement>(null);
   useStickyTop(root);

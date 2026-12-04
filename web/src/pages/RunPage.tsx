@@ -368,7 +368,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const narrowed = scenario || condition || ids;
   // `?tag=`: the samples that carry it, on themselves or on a branch or message inside (the API says which)
   const tag = share ? null : params.get("tag");
-  const tagged = useAsync(() => (tag ? api.runSamples(run.slug, { tag }).then((p) => new Set(p.items.map((s) => s.id))) : Promise.resolve(null)), [run.slug, tag]);
+  const tagged = useAsync(() => (tag ? api.runSamples(run.slug, { tag }).then((p) => new Set(p.items.map((s) => s.id))) : Promise.resolve(null)), [run.slug, tag], { keepPrevious: true });
   const inCell = narrowed ? run.samples.filter((s) => (!scenario || s.scenario === scenario) && (!condition || s.condition === condition) && (!ids || ids.includes(s.id))) : run.samples;
   const samples = tag && tagged.data ? inCell.filter((s) => tagged.data!.has(s.id)) : inCell;
   const widen = () =>
@@ -413,7 +413,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   // by score: each sample's headline score, or one agent's value of a measure (`?score=&target=`)
   const headline = run.samples.some((s) => s.score);
   const measure = colour === "score" ? pickScoreMeasure(params.get("score"), measures, headline) : null;
-  const values = useAsync(() => (measure && ready ? measureValues(reader, run.slug, measure) : Promise.resolve(null)), [measure, ready, run.slug, reader]);
+  const values = useAsync(() => (measure && ready ? measureValues(reader, run.slug, measure) : Promise.resolve(null)), [measure, ready, run.slug, reader], { keepPrevious: true });
   const targets = values.data ? scoreTargets(values.data) : [];
   const target = targets.find((t) => t === params.get("target")) ?? targets[0] ?? null;
   const scored = measure && target && values.data ? { measure, target, values: new Map(values.data.map((s) => [s.id, s.agent_values ?? {}])) } : null;
@@ -495,7 +495,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
         onManifest: run.manifest ? () => setOpened("manifest") : null,
         closed: Boolean(share),
       }),
-    // the veil and the tags node are drawn from these
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the veil and the tags node are drawn from these
     [run, findings, rulesHref, tags.data, share],
   );
   const aside = (part: "all" | "look" | "rest", flow = false) => (
@@ -704,7 +704,7 @@ export function RunPage() {
   const reader = useReader();
   const share = useShare();
   const me = useMe();
-  const run = useAsync(() => reader.run(slug), [slug, reader]);
+  const run = useAsync((signal) => reader.run(slug, signal), [slug, reader]);
   const data = run.data?.slug === slug ? run.data : undefined;
   const notFound = run.error instanceof ApiError && run.error.status === 404;
   const arrive = useArrival(data !== undefined, slug);

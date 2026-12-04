@@ -114,6 +114,7 @@ function PanelThreadList({ scope, branch = null, transcript, after, onOpen, onRo
     return () => {
       live = false;
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the key names the project and scope
   }, [key, tick, pages, version]);
 
   // the project's resolved threads load when they are unfolded
@@ -127,6 +128,7 @@ function PanelThreadList({ scope, branch = null, transcript, after, onOpen, onRo
     return () => {
       live = false;
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the key names the project and scope
   }, [key, showResolved, tick, version]);
 
   const counts = load.rows?.counts ?? null;

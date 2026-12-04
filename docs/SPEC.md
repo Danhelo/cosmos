@@ -3466,7 +3466,9 @@ row stays, with `deleted_at` set, because what the agent wrote points at it:
   where it ran ("<via> on <owner>'s machine", "<model> · hosted" or "<via or model label> · run by <owner>");
   its state line reads "Waiting for @<handle>", then its live step while open (no spinner); then the answer
   with its trace, Stop and Ask again; a failed or expired turn says why. Threads follow the live stream
-  (`/api/live`), or poll every 4 s while the page is visible when it is off. Range comments (spec 08a)
+  (`/api/live`), or poll every 4 s while the page is visible when it is off or fails; while polling after a
+  failure the page tries the stream again after 30 s, doubling the wait on each failure up to 5 minutes, and
+  at once when the tab shows again or the browser comes back online. Range comments (spec 08a)
   complete `@` too. The `?` overlay says how `@` works.
 - Share links (spec 09): a shared page shows comments only when the link includes them, agents' replies and
   mention states among them (`author.kind` and the agent's handle, name and model label; no avatars), with no
