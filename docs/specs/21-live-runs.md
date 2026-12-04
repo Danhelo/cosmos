@@ -256,8 +256,8 @@ sample row of the same `(scenario, condition, epoch, sample_id)`.
 
 ### 5.3 Stalls and crashes
 
-The worker's hourly sweep marks a `running` run stalled after `COSMOS_LIVE_STALL_MINUTES` without a batch
-or an `end`. A stalled run that gets an upload continues normally. After `COSMOS_LIVE_KEEP_DAYS` without
+A `running` run shows as stalled once `COSMOS_LIVE_STALL_MINUTES` pass without a batch, a sample or an
+`end`: the API reads `live.stream` as `stalled` from then on, and the worker's hourly sweep stores it. A stalled run that gets an upload continues normally. After `COSMOS_LIVE_KEEP_DAYS` without
 one it becomes `ready` with `partial = true` and a health notice, its provisional rows kept, its events
 deleted. A pinned run keeps its events until unpinned. A run an upload adopted is that upload: if the upload is abandoned, it
 is removed after `COSMOS_STALE_UPLOAD_HOURS` like any abandoned upload, and is not closed as partial.

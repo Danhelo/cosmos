@@ -5319,7 +5319,9 @@ project, or the project is deleted (a CI run: once its repository's link is gone
   and it goes on as any upload. The final parse deletes its live samples and events and clears
   `samples.live_state`. Adoption works with `COSMOS_LIVE_RUNS` off too.
 - `GET /api/samples/{id}/branches/{key}/messages` takes `after=<seq>`: only messages whose `seq` is greater.
-- `RunSummary` gains `live` (`runs.live` as above, null for a run that never streamed) and `partial`;
+- `RunSummary` gains `live` (`runs.live` as above, null for a run that never streamed) and `partial`. Its
+  `live.stream` is `stalled` for a `running` run quiet for `COSMOS_LIVE_STALL_MINUTES` (no batch, sample or
+  end) as soon as it is, whether or not the hourly sweep has stored it yet (`live_runs.stream_now`);
   `SampleSummary` gains `live_state`. `RunStatus` includes `running` (the `status` filter of `GET /api/runs`
   too). Project settings gain `live: {visible_to_agents: false}`.
 
@@ -5357,7 +5359,8 @@ an adopting upload for the events of other live runs.
 ### Worker
 
 The hourly sweep also runs `live_runs.sweep`: a `running` run with no batch, sample or end for
-`COSMOS_LIVE_STALL_MINUTES` gets `live.stream` `stalled`; one quiet for `COSMOS_LIVE_KEEP_DAYS` more is closed:
+`COSMOS_LIVE_STALL_MINUTES` gets `live.stream` `stalled` stored (the API shows it stalled from that moment,
+not from the sweep: "HTTP API"); one quiet for `COSMOS_LIVE_KEEP_DAYS` more is closed:
 `ready`, `partial`, the run warning "partial: this run did not finish uploading" (weighed by the project's
 `parse_warning` health rule), key expiry, and its events deleted unless the run is pinned (then when it is
 unpinned). An adopted run whose parse failed keeps its events for `COSMOS_LIVE_KEEP_DAYS` after its last

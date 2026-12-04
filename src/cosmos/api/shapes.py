@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 from cosmos.agents.service import SYSTEM_VIA, author_json
 from cosmos.config import Settings
 from cosmos.health.compare import score_number
+from cosmos.live_runs import stream_now
 from cosmos.models import AuditorTurn, Branch, Comment, Intervention, Message, Run, Sample
 from cosmos.projects import Caller
 from cosmos.results import measure_values
@@ -167,7 +168,7 @@ def run_summary(run: Run, settings: Settings) -> dict[str, Any]:
         "health": run_health_summary(run),
         "source": run_source(run, settings),
         "study": study_link(run),
-        "live": live_json(run),
+        "live": live_json(run, settings),
         "partial": run.partial,
     }
 
@@ -184,12 +185,13 @@ LIVE_KEYS = (
 )
 
 
-def live_json(run: Run) -> dict[str, Any] | None:
+def live_json(run: Run, settings: Settings) -> dict[str, Any] | None:
     """`RunSummary.live`: what cosmos knows of a live run's stream (null for a run that never streamed). The
-    steering state (spec 22) is left out."""
+    steering state (spec 22) is left out. `stream` reads `stalled` as soon as the run has been quiet for
+    COSMOS_LIVE_STALL_MINUTES (`live_runs.stream_now`), not only once the hourly sweep has stored it."""
     if run.live is None:
         return None
-    return {key: run.live.get(key) for key in LIVE_KEYS}
+    return {**{key: run.live.get(key) for key in LIVE_KEYS}, "stream": stream_now(run, settings)}
 
 
 CI_SOURCE_KEYS = ("repository", "workflow", "run_id", "run_attempt", "actor", "event", "pr")

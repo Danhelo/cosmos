@@ -994,6 +994,31 @@ def test_sweep_marks_stalled_then_closes_as_partial(
     assert send(client, run, [event(4)]).status_code in (401, 409)
 
 
+def test_a_quiet_run_reads_stalled_before_the_sweep_stores_it(
+    uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
+):
+    """The page reads `live.stream`; it says `stalled` once the run has been quiet for
+    COSMOS_LIVE_STALL_MINUTES, though the hourly sweep has not run since."""
+    run = opened(uploader_client)
+    slug = run["run_slug"]
+    send(client, run, [event(1)])
+
+    def quiet_for(minutes: int) -> str:
+        row = run_row(db, slug)
+        when = (utcnow() - timedelta(minutes=minutes)).isoformat()
+        row.live = {**row.live, "opened_at": when, "last_event_at": when}
+        db.commit()
+        return uploader_client.get(f"/api/runs/{slug}").json()["live"]["stream"]
+
+    assert quiet_for(settings.live_stall_minutes - 1) == "on"
+    assert quiet_for(settings.live_stall_minutes + 1) == "stalled"
+    assert run_row(db, slug).live["stream"] == "on"  # stored by the sweep only
+    listed = uploader_client.get("/api/runs", params={"status": "running"}).json()["items"]
+    assert [item["live"]["stream"] for item in listed if item["slug"] == slug] == ["stalled"]
+    assert send(client, run, [event(2)]).status_code == 200  # a batch brings it back
+    assert uploader_client.get(f"/api/runs/{slug}").json()["live"]["stream"] == "on"
+
+
 def test_sweep_keeps_a_pinned_runs_events_until_unpinned(
     uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
 ):

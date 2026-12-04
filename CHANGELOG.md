@@ -298,7 +298,7 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   key (`cosk_…`, shown once, for that run only, rate-limited per key) at `/api/live-runs/{slug}/samples`,
   `/events` (gzip NDJSON, idempotent by sample and seq, every event scanned for secrets, capped per sample and
   per run, counted toward the project's quota) and `/end`. The upload of its files continues it with
-  `manifest.live_run`, and does not pay quota for the run's own events, which its files replace. The worker marks a quiet run stalled and, after `COSMOS_LIVE_KEEP_DAYS`, closes it as
+  `manifest.live_run`, and does not pay quota for the run's own events, which its files replace. A run quiet for `COSMOS_LIVE_STALL_MINUTES` shows as stalled at once (`live.stream`), and after `COSMOS_LIVE_KEEP_DAYS` the worker closes it as
   `partial` with a health warning. Agents, MCP clients and share links do not see a live run until it is ready
   unless the project's `live.visible_to_agents` is on: not its page, its reports and pages, a document's
   links to it, nor an ask about it, which waits for the run as a mention in its threads does. Home lists

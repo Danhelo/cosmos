@@ -297,6 +297,17 @@ def _last_activity(run: Run) -> datetime | None:
     return max(found) if found else None
 
 
+def stream_now(run: Run, settings: Settings, now: datetime | None = None) -> Any:
+    """`live.stream` as it is now: `stalled` for a `running` run quiet for LIVE_STALL_MINUTES (no batch, sample
+    or end) as soon as it is, whether or not the hourly `sweep` has stored it yet; else what is stored."""
+    stream = (run.live or {}).get("stream")
+    if run.status != "running" or stream != "on":
+        return stream
+    last = _last_activity(run)
+    quiet = last is not None and (now or utcnow()) - last >= timedelta(minutes=settings.live_stall_minutes)
+    return "stalled" if quiet else stream
+
+
 def close_partial(db: Session, run: Run, now: datetime | None = None) -> None:
     """Close a stalled live run that no upload adopted: `ready` and `partial`, with a health notice; what
     arrived is kept. Its events are deleted unless it is pinned (`drop_kept_events` does it once unpinned)."""
@@ -340,7 +351,8 @@ def _isolated(db: Session, doing: str, run: str | int) -> Iterator[None]:
 def sweep(db: Session, settings: Settings, now: datetime | None = None) -> dict[str, int]:
     """The worker's hourly pass over live runs (spec 21 §5.3), committed:
 
-    - a `running` run quiet for LIVE_STALL_MINUTES (no batch, sample or end) shows as stalled;
+    - a `running` run quiet for LIVE_STALL_MINUTES (no batch, sample or end) has `stream: stalled` stored
+      (the API shows it stalled from that moment on, `stream_now`);
     - a stalled run quiet for LIVE_KEEP_DAYS is closed as partial (`close_partial`);
     - a partial run that is no longer pinned loses the events it kept while it was;
     - an adopted run whose parse failed loses its events LIVE_KEEP_DAYS after its last activity (its files
