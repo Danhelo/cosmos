@@ -2,7 +2,10 @@
 
 Needs the rollback fixture in the server's first project (`smoke_stack.py` or `cosmos upload` puts it there):
 
-    uv run python scripts/mcp_oauth_check.py --url http://localhost:8000
+    uv run python scripts/mcp_oauth_check.py --url http://localhost:8000 [--project SLUG]
+
+`--project` names the project to use as the first one (a server set up through `/setup` has deleted its own;
+`smoke_stack.py` then uses `smoke`).
 
 Discovery from the 401 of `/mcp` (resource metadata, then authorization server metadata); two Client ID
 Metadata Document ids on local addresses refused before any fetch (the SSRF guard); dynamic client
@@ -36,10 +39,14 @@ ELSEWHERE = "oauth-check-elsewhere"
 READ_TOOLS = {
     "list_projects", "list_runs", "get_run", "list_samples", "get_sample", "get_messages", "get_message",
     "get_branch_tree", "get_branch_diff", "compare_samples", "list_interventions", "get_timeline", "search",
-    "list_comments", "get_health", "compare_runs", "list_highlights",
+    "list_comments", "get_health", "compare_runs", "list_highlights", "get_results", "compare_cells",
+    "get_judge_audit", "list_studies", "get_study", "list_claims", "get_claim", "list_tags", "list_reports",
+    "get_report", "get_writeup",
 }  # fmt: skip
-"""The tools a `cosmos:read` grant lists (docs/SPEC.md "v2: MCP server"): every tool but `post_comment` and
-`add_highlight`."""
+"""The tools a `cosmos:read` grant lists (docs/SPEC.md "v2: MCP server"): every tool but the writing ones
+(`post_comment`, `add_highlight`, `tag`, `untag`, `add_page`, `update_page`)."""
+LOGGING_READ_TOOLS = {"compare_cells"}
+"""Read tools that are not read-only: `compare_cells` logs the check it ran on the run."""
 TOKEN_DEADLINE = 2.0
 """Seconds `POST /oauth/token` may take (spec 04)."""
 
@@ -64,8 +71,13 @@ class Check:
     def client(self, **kwargs: Any) -> httpx.Client:
         return httpx.Client(base_url=self.url, timeout=30, follow_redirects=False, **kwargs)
 
+    project: str | None = None
+    """The project that stands in for the server's first project (`--project`), else None."""
+
     def login(self, login: str, role: str, project: str | None = None) -> httpx.Client:
         session = self.client()
+        if project is None and role != "admin":
+            project = self.project
         params = {"login": login, "role": role} | ({"project": project} if project else {})
         r = session.get("/auth/dev-login", params=params)
         self(
@@ -252,7 +264,10 @@ def insider(check: Check, meta: dict[str, Any], client_id: str) -> dict[str, Any
     tools = check.rpc(access, "tools/list").json()["result"]["tools"]
     names = [t["name"] for t in tools]
     check(set(names) == READ_TOOLS, f"a read-only grant lists the {len(READ_TOOLS)} read tools", names)
-    check(all(t["annotations"]["readOnlyHint"] is True for t in tools), "every listed tool is read-only")
+    check(
+        all(t["annotations"]["readOnlyHint"] is (t["name"] not in LOGGING_READ_TOOLS) for t in tools),
+        "every listed tool is read-only, but compare_cells, which logs its check",
+    )
 
     runs = check.call(access, "list_runs", {"limit": 50})
     items = runs.get("structuredContent", {}).get("items", [])
@@ -375,7 +390,10 @@ def outsider(check: Check, meta: dict[str, Any], client_id: str, first: dict[str
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", default="http://localhost:8000")
-    check = Check(parser.parse_args().url)
+    parser.add_argument("--project", help="the project to use as the first one (default: the server's own)")
+    args = parser.parse_args()
+    check = Check(args.url)
+    check.project = args.project
     with check.client() as anon:
         meta = discover(check, anon)
         ssrf_guard(check, check.login("oauth-check-insider", "viewer"), meta)
