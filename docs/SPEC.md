@@ -5308,9 +5308,10 @@ project, or the project is deleted (a CI run: once its repository's link is gone
   the cap); past `COSMOS_LIVE_MAX_RUN_MB` or `COSMOS_LIVE_MAX_RUN_UNZIPPED_MB` for the run, 413 (naming the
   cap); over the project's quota, 507. An event for a sample
   not announced creates it as `running`. 400 for a body that is not gzip or a line of another shape.
-- `POST /api/live-runs/{slug}/end` `{state: "finished"|"cancelled"|"error"}` → `{status}`. Sets
-  `live.end_state` and `live.ended_at` once and starts the key's 24 hours; on a run that is no longer running it
-  changes nothing.
+- `POST /api/live-runs/{slug}/end` `{state: "finished"|"cancelled"|"error"}` → `{status, end_state}`. Sets
+  `live.end_state` and `live.ended_at` once and starts the key's 24 hours; on a run that is no longer running,
+  or that was ended before, it changes nothing. `end_state` is the state the run keeps (the first one sent;
+  null when it was never ended).
 - **Adoption**: an upload whose manifest has `live_run: <slug>` continues that run instead of making a new one,
   after the resume check: the run must exist and be openable (404), be in the upload's project (422), have been
   opened by the caller (403) and be `running` (409). It becomes `uploading` (and `created_at` the adoption
@@ -5489,7 +5490,9 @@ it, `(it looks like a key: check that <where> and COSMOS_RUN_KEY are not swapped
   run key is printed.
 - `cosmos live end [--state finished|cancelled|error] [--url]` (default `finished`): `POST
   /api/live-runs/{COSMOS_LIVE_RUN}/end` with `COSMOS_RUN_KEY`; prints `run <slug> ended (<state>); it is
-  running until its files are uploaded` when the answered status is `running`, else `run <slug> is already
+  running until its files are uploaded` when the answered status is `running`, `run <slug> had already ended
+  (<kept>), so it was left as it is; it is running until its files are uploaded` when the run kept the state
+  of an earlier end, else `run <slug> is already
   <status>, so it was left as it is` (an upload adopted it, or the sweep closed it). Exit 1 without both
   variables, when `COSMOS_LIVE_RUN` is not a slug, or when the key does not match `[A-Za-z0-9_-]+` (neither is
   shown, and nothing is sent). A refusal names the run key, not the API token: 401 `(COSMOS_RUN_KEY is unknown

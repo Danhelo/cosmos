@@ -510,7 +510,8 @@ class LiveRunEnd(BaseModel):
 @router.post("/{slug}/end")
 def end_live_run(slug: str, body: LiveRunEnd, key: RunKeyDep, db: DbSession, settings: SettingsDep) -> dict:
     """The run ended (its files are still to be uploaded): `live.end_state` is set and the key works for 24
-    more hours. A run that is no longer `running` is left as it is."""
+    more hours. A run that is no longer `running`, or that ended before, is left as it is. Answers the run's
+    status and the end state it keeps (the first one sent; null for a run that was never ended)."""
     run = _keyed_run(db, settings, key, slug, running=False)
     if run.status == "running" and not (run.live or {}).get("end_state"):
         now = utcnow()
@@ -519,4 +520,4 @@ def end_live_run(slug: str, body: LiveRunEnd, key: RunKeyDep, db: DbSession, set
         queue_parse(db, settings, run.id, now)  # whatever is still unparsed gets its provisional parse
         announce(db, "run_live", run=run)
         db.commit()
-    return {"status": run.status}
+    return {"status": run.status, "end_state": (run.live or {}).get("end_state")}

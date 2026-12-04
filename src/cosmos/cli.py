@@ -1196,8 +1196,17 @@ def do_live_end(state: str, url: str | None) -> None:
             f"ending the run failed: HTTP {response.status_code}: {_detail(response)}"
             f"{hint.get(response.status_code, '')}"
         )
-    status = _json_object(response).get("status", "?")
-    if status == "running":
+    answer = _json_object(response)
+    status = answer.get("status", "?")
+    # the state the run keeps: the first end wins (a server before 2.0 does not say, and keeps it too)
+    kept = answer.get("end_state")
+    kept = kept if kept in ("finished", "cancelled", "error") else state
+    if status == "running" and kept != state:
+        typer.echo(
+            f"run {slug} had already ended ({kept}), so it was left as it is; it is running until its files "
+            "are uploaded"
+        )
+    elif status == "running":
         typer.echo(f"run {slug} ended ({state}); it is running until its files are uploaded")
     else:
         typer.echo(f"run {slug} is already {status}, so it was left as it is")

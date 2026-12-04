@@ -234,7 +234,11 @@ def test_key_expires_24_hours_after_the_end(uploader_client: TestClient, client:
     ended = client.post(
         f"/api/live-runs/{run['run_slug']}/end", json={"state": "finished"}, headers=bearer(run["run_key"])
     )
-    assert ended.status_code == 200 and ended.json() == {"status": "running"}
+    assert ended.status_code == 200 and ended.json() == {"status": "running", "end_state": "finished"}
+    again = client.post(
+        f"/api/live-runs/{run['run_slug']}/end", json={"state": "error"}, headers=bearer(run["run_key"])
+    )
+    assert again.json() == {"status": "running", "end_state": "finished"}  # the first end is kept
     row = run_row(db, run["run_slug"])
     assert row.live["end_state"] == "finished" and row.live["ended_at"]
     key = db.scalar(select(RunKey).where(RunKey.run_id == row.id))
@@ -619,7 +623,7 @@ def test_ended_run_takes_no_more_events(uploader_client: TestClient, client: Tes
     ended = client.post(
         f"/api/live-runs/{run['run_slug']}/end", json={"state": "finished"}, headers=bearer(run["run_key"])
     )
-    assert ended.json() == {"status": "uploading"}  # left as it is
+    assert ended.json() == {"status": "uploading", "end_state": None}  # left as it is
 
 
 def test_end_refuses_an_unknown_state(uploader_client: TestClient, client: TestClient):

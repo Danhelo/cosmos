@@ -132,7 +132,7 @@ parse `unpack`, and `tests/test_livewire.py` holds both to it.
 | POST `/api/live-runs` | an upload caller (token, session, CI OIDC) with the uploader role | `{manifest, client: {inspect, plugin}, samples_total?}` | 201 `{run_slug, url, run_key}`; 403 without the role; 409 `{detail}` when live runs are off; 422 a manifest that fails the secret scan |
 | POST `/api/live-runs/{slug}/samples` | the run key | `[{eval_path, task, sample_id, epoch, state, error?, eval?}]` (`eval`: the log's header, with its first sample; ≤ 64 KB) | 204 |
 | POST `/api/live-runs/{slug}/events` | the run key | gzip NDJSON, one object per line: `{sample: [eval_path, sample_id, epoch], seq, event}`; `Content-Length` ≤ 4 MB | 200 `{accepted, duplicate, ignored}` (`ignored`: events of a dropped sample); 413 over a cap (the body says which); 422 `{detail}` on a secret pattern (the pattern's label only); 409 the run is not `running` |
-| POST `/api/live-runs/{slug}/end` | the run key | `{state: finished or cancelled or error}` | 200 `{status}` |
+| POST `/api/live-runs/{slug}/end` | the run key | `{state: finished or cancelled or error}` | 200 `{status, end_state}` (`end_state`: the one the run keeps, the first sent) |
 | POST `/api/uploads` | as today | `manifest.live_run` may name a `running` run of the same project opened by the same user | the upload continues that run (status `uploading`), not a new one |
 | GET `/api/samples/{id}/branches/{key}/messages` | as today | new `after=<seq>` | the messages with a sequence greater than `after` |
 | GET `/api/runs`, `/api/runs/{slug}`, `/api/samples/{id}` | as today | | new fields: run `live` (without `steer` secrets; none exist), `partial`; sample `live_state` |

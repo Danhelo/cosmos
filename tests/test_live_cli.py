@@ -255,6 +255,39 @@ def test_live_end_says_what_the_run_is(
     assert result.stdout.strip() == said
 
 
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (
+            {"status": "running", "end_state": "cancelled"},
+            (
+                f"run {SLUG} had already ended (cancelled), so it was left as it is; it is running until "
+                "its files are uploaded"
+            ),
+        ),
+        (
+            {"status": "running", "end_state": "error"},
+            f"run {SLUG} ended (error); it is running until its files are uploaded",
+        ),
+        (  # a server that does not say what it kept
+            {"status": "running"},
+            f"run {SLUG} ended (error); it is running until its files are uploaded",
+        ),
+    ],
+)
+def test_live_end_says_the_state_the_run_kept(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], said: str
+) -> None:
+    """A second end changes nothing on the server: the CLI says the state the run kept, not the one it sent."""
+    monkeypatch.setenv("COSMOS_LIVE_RUN", SLUG)
+    monkeypatch.setenv("COSMOS_RUN_KEY", KEY)
+    with respx.mock() as router:
+        router.post(f"{SERVER}/api/live-runs/{SLUG}/end").respond(200, json=answer)
+        result = runner.invoke(cli.app, ["live", "end", "--url", SERVER, "--state", "error"])
+    assert result.exit_code == 0, result.output
+    assert " ".join(result.stdout.split()) == said
+
+
 @pytest.mark.parametrize("value", [KEY, TOKEN, "cosk_" + "k" * 32, "cos_" + "k" * 32])
 def test_live_end_refuses_a_key_in_the_slugs_place_before_sending_it(
     runner: CliRunner, monkeypatch: pytest.MonkeyPatch, value: str

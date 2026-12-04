@@ -1229,7 +1229,11 @@ def check_live_runs(
     smoke.status(r, 403, "adoption by someone other than its opener is refused")
     r = keyed.post(f"/api/live-runs/{slug}/end", json={"state": "finished"})
     smoke.status(r, 200, "POST /api/live-runs/{slug}/end")
-    smoke.check(r.json() == {"status": "running"}, "end leaves the run running until its upload", r.text)
+    smoke.check(
+        r.json() == {"status": "running", "end_state": "finished"},
+        "end leaves the run running until its upload",
+        r.text,
+    )
     live = admin.get(f"/api/runs/{slug}").json().get("live") or {}
     smoke.check(live.get("end_state") == "finished" and live.get("ended_at"), "end_state recorded", live)
     smoke.status(admin.delete(f"/api/runs/{slug}"), 204, "delete the smoke live run")
