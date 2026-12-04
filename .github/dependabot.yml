@@ -28,6 +28,11 @@ updates:
     groups:
       python:
         patterns: ["*"]
+    # inspect-ai's s3fs pins botocore through aiobotocore, so boto3 and botocore only move with it: a bump of
+    # either alone has no solution and fails the whole update. `uv lock --upgrade` moves the three together.
+    ignore:
+      - dependency-name: boto3
+      - dependency-name: botocore
 
   - package-ecosystem: npm
     directory: /web
