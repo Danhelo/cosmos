@@ -12,6 +12,7 @@ import { Button, ButtonLink, cx, DisplayText, EmptyState, Icon, Kbd, Skeleton, u
 import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { queueStartingBlind, START_FAILED, StartFailed } from "../lib/blind";
 import { JUDGEMENTS, judgementLabel } from "../lib/claims";
+import { projectName } from "../lib/projects";
 import { answered, firstPass, keptAside, nextPass, passEnded, progressText, setAside, type PassState } from "../lib/review";
 import { ItemNotFound } from "./NotFound";
 import { KindLine } from "./study/ClaimParts";
@@ -171,7 +172,7 @@ function Review({ queue }: { queue: ReviewQueue }) {
   const claim = currentIdx === undefined ? undefined : byIdx.get(currentIdx);
   const ended = passEnded(pass) && !leaving;
   const nothingLeft = queue.claims.length === 0;
-  useDocumentTitle(ended && !nothingLeft && total > 0 ? `Your answers · ${name}` : `Blind review · ${name}`);
+  useDocumentTitle(ended && !nothingLeft && total > 0 ? "Your answers" : "Blind review", [projectName(me, project), name]);
 
   useEffect(() => writeSession(asideKey(slug), keptAside(earlier, pass)), [slug, earlier, pass]);
   useEffect(() => {

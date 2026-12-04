@@ -21,7 +21,7 @@ import { blindReviewAction, canReviewBlind } from "../lib/blind";
 import { accuracyLines } from "../lib/claims";
 import { formatDate, pretty } from "../lib/format";
 import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
-import { projectPath } from "../lib/projects";
+import { projectName, projectPath } from "../lib/projects";
 import { scrollRestoring } from "../lib/scrollMemory";
 import { usePanel, type DetailsSection } from "../lib/sidePanel";
 import { callLinks, experimentSpend, launchLabel, launchState, launchTone, ledgerRows, spendLine, STUDY_TABS, usd, variantHref, variantTone, type StudyTabKey } from "../lib/studies";
@@ -620,8 +620,11 @@ export function StudyPage() {
   const reader = useReader();
   const share = useShare();
   const study = useAsync(() => Promise.all([reader.study(slug), reader.claims(slug)]), [slug, reader]);
+  const me = useMe();
   const notFound = study.error instanceof ApiError && study.error.status === 404;
-  useDocumentTitle(notFound ? "Study not found" : (study.data?.[0].name ?? `Study ${slug}`));
+  const loaded = study.data?.[0];
+  const project = share ? share.info.project.name : loaded ? projectName(me, loaded.project) : undefined;
+  useDocumentTitle(notFound ? "Study not found" : (loaded?.name ?? `Study ${slug}`), project ? [project] : []);
   const arrive = useArrival(study.data !== undefined, slug);
   if (notFound) {
     return (

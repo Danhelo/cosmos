@@ -830,6 +830,14 @@ async function studiesPage(page, cfg, ctx) {
   }
   const wide = await sideways(page);
   if (wide > 0) throw new Error(`the studies page scrolls sideways by ${wide}px`);
+  if (ctx.ids.study) {
+    // a study and its blind review name the project in the tab, as every other page in a project does
+    for (const [url, start] of [[`/studies/${ctx.ids.study}`, ""], [`/studies/${ctx.ids.study}/review`, "Blind review · "]]) {
+      await open(page, ctx, url, "main h1, main .review-claim");
+      const doc = await page.title();
+      if (!doc.startsWith(start) || !doc.endsWith(` · ${name} · cosmos`)) throw new Error(`${url}: the document title is "${doc}"`);
+    }
+  }
 }
 
 /** The document y of an element's top (the page is at the top after open()). */

@@ -7,7 +7,8 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, reviewReader, type ReviewQueue } from "../api";
 import { ErrorBox, Loading } from "../components/States";
 import { ButtonLink, COLUMNS_QUERY, DisplayText, useMediaQuery } from "../components/ui";
-import { ReaderContext, useAsync, useDocumentTitle, useEnterProject } from "../hooks";
+import { ReaderContext, useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
+import { projectName } from "../lib/projects";
 import { valueText } from "../lib/review";
 import { ItemNotFound } from "./NotFound";
 import { TranscriptTab, type BlindFrame } from "./sample/TranscriptTab";
@@ -37,7 +38,8 @@ export function StudyReviewFramePage() {
   const claim = context.data?.claim ?? null;
   const name = queue?.study.name ?? null;
   useEnterProject(queue?.study.project);
-  useDocumentTitle(name ? `Run · Blind review · ${name}` : "Run · Blind review");
+  const me = useMe();
+  useDocumentTitle("Run", name && queue ? [projectName(me, queue.study.project), name, "Blind review"] : ["Blind review"]);
 
   const reviewPath = `/studies/${encodeURIComponent(slug)}/review${idx !== null ? `?claim=${idx}` : ""}`;
   const leavePath = `/studies/${encodeURIComponent(slug)}?tab=claims`;
