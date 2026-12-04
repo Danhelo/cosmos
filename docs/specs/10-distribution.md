@@ -1,6 +1,6 @@
 # 10 Distribution and self-hosting
 
-Status: proposed · Depends on: [01](01-projects.md), [02](02-github-app.md) for the App manifest · Migration:
+Status: built (in 2.0.0; contract in [SPEC.md](../SPEC.md)) · Depends on: [01](01-projects.md), [02](02-github-app.md) for the App manifest · Migration:
 `0012_site_secrets`
 
 ## Goal
@@ -35,13 +35,12 @@ an organisation can run its own cosmos server in under an hour without reading o
 ### Before the repository goes public
 
 A check of every commit (2026-10-29) found no real secrets: the only key-like strings are the scanner's own
-patterns and obviously fake test values. What becomes visible, for Daniel to accept or change first:
+patterns and obviously fake test values. What becomes visible, for the maintainer to accept or change first:
 
-- `docs/deploy-helos.md` and `docs/design.md` describe the helos-cloud server (Oracle ARM64 size, Coolify and
-  Traefik versions, the Coolify project and service names). Nothing in them grants access, but they say what
-  runs where.
+- Notes on the maintainer's own server (host size, proxy versions, service names). Nothing in them grants
+  access, but they say what runs where; they were later moved out of the repository.
 - Commit author emails: most commits use the GitHub noreply address; one (the v2 specs commit) carries a
-  personal address. Rewriting `main` to change it is Daniel's call; GitHub's "Block command line pushes that
+  personal address. Rewriting `main` to change it is the maintainer's call; GitHub's "Block command line pushes that
   expose my email" setting stops it happening again.
 - `tests/fixtures/` hold scripted mock transcripts only (no real model output).
 - Add `SECURITY.md` (how to report a vulnerability: GitHub private advisories) and `CONTRIBUTING.md` (points at
@@ -66,9 +65,8 @@ created_at`), and environment variables still override them.
 
 ### Self-hosting docs
 
-- `docs/self-hosting.md` rewritten around three paths: one VM with `docker compose` and Caddy, Coolify (from
-  `docs/deploy-helos.md`), and an existing Postgres plus S3.
-- A sizing note from helos-cloud's real numbers (runs per GB, parse times).
+- `docs/self-hosting.md` rewritten around three paths: one VM with `docker compose` and Caddy, Coolify, and an existing Postgres plus S3.
+- A sizing note with measured numbers (runs per GB, parse times).
 - `deploy/docker-compose.yml` unchanged in shape; `.env.example` gains every new variable from specs 01 to 09.
 
 ### Versioning
@@ -90,7 +88,7 @@ created_at`), and environment variables still override them.
 ## Deploy notes
 
 PyPI trusted publishing must be configured once for the `cosmos-evals` project. Making the repository public is
-done by Daniel in the GitHub settings, after the checklist above.
+done by the maintainer in the GitHub settings, after the checklist above.
 
 ## Open questions
 

@@ -4,7 +4,7 @@ The shared motion and detail system of the "night sky" redesign: the motion toke
 and where each is used, reduced motion, the sky, loading and empty states, focus, selection, scrollbars,
 numbers and authored type, the theme switch, the browser check that proves the app is still, and the polish
 bar reviewers hold. Written 2026-11-12 against the brief (`redesign/DESIGN-BRIEF.md`, "Motion and detail"),
-the eight boards, and the cosmos working tree on branch `claude/project-thread-c42a5f` (main@c574579 plus the
+the eight boards, and the cosmos working tree at `main@c574579` (plus the
 uncommitted phase 1: new tokens, self-hosted fonts, the starfield, dark first, `scripts/browser_checks/
 theme.cjs`), and agreed with specs 14 to 18 under `redesign/RULINGS.md`. Where this spec and a board differ, the
 brief wins, then this spec; a ruling wins over both. RULINGS gives this spec the motion and type tokens, the
