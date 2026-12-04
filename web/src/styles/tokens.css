@@ -295,7 +295,7 @@
   --satellite-path: rgb(11 127 120 / 40%);
   --satellite-rest: rgb(20 28 64 / 25%);
   /* run grid stars (spec 18): a clean star is starlight (ink in daylight); green only for a score's pass; a
-     star without a value is dim (3:1 on --bg and --surface); the step sizes by branches, and the strip's star */
+     star without a value is dim (3:1 on --bg, --surface and --surface-selected); the step sizes by branches, and the strip's star */
   --star-clean: var(--accent);
   --star-pass: var(--health-clean);
   --star-notice: var(--health-notice);
@@ -470,12 +470,12 @@
     --brand-ring: #c7d6ff;
     --brand-dot: #ffffff;
     /* run grid stars (spec 18): a clean star is starlight (ink in daylight); green only for a score's pass; a
-       star without a value is dim (3:1 on --bg and --surface); the step sizes by branches, and the strip's star */
+       star without a value is dim (3:1 on --bg, --surface and --surface-selected); the step sizes by branches, and the strip's star */
     --star-clean: var(--accent);
     --star-pass: var(--health-clean);
     --star-notice: var(--health-notice);
     --star-dirty: var(--health-dirty);
-    --star-none: #56628f;
+    --star-none: #6b78a6;
     --star-1: 8px;
     --star-2: 11px;
     --star-3: 14px;
@@ -646,12 +646,12 @@
     --brand-ring: #c7d6ff;
     --brand-dot: #ffffff;
     /* run grid stars (spec 18): a clean star is starlight (ink in daylight); green only for a score's pass; a
-       star without a value is dim (3:1 on --bg and --surface); the step sizes by branches, and the strip's star */
+       star without a value is dim (3:1 on --bg, --surface and --surface-selected); the step sizes by branches, and the strip's star */
     --star-clean: var(--accent);
     --star-pass: var(--health-clean);
     --star-notice: var(--health-notice);
     --star-dirty: var(--health-dirty);
-    --star-none: #56628f;
+    --star-none: #6b78a6;
     --star-1: 8px;
     --star-2: 11px;
     --star-3: 14px;
