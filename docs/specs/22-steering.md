@@ -105,9 +105,9 @@ It works for any Inspect agent that reads the mailbox (§5); ma-auto-evals' L2 i
 
 | Kind | Payload | Who | Applied as | Text (R18) |
 | --- | --- | --- | --- | --- |
-| `pause` | `{}` | owner, steward | no new experiment is launched; the one that is running finishes, and the auditor waits | no |
+| `pause` | `{}` | owner, steward | no new experiment is launched; one that is running finishes the epoch it is in and waits before its next, and the auditor waits | no |
 | `resume` | `{}` | owner, steward | ends a pause | no |
-| `stop` | `{}` | owner, steward, project admin | the audit's graceful stop: the running experiment finishes, then it concludes | no |
+| `stop` | `{}` | owner, steward, project admin | the audit's graceful stop: the epoch that is running finishes, no other starts, then it concludes | no |
 | `budget` | `{usd: "<decimal>"}` (the new total) | owner | the total is raised to `usd`, from the next experiment on; refused when it is not above the current total, or above the program's `max_budget_usd` | no |
 | `answer` | `{ask_key, choice}` | owner, steward | the reply to an open question: one of the choices it offered | no |
 | `answer` with text | `{ask_key, choice?, text ≤ 2000}` | owner, steward | the reply to an open question that allowed text | yes |
@@ -240,6 +240,13 @@ decimal strings.
 - A line sent on the machine (§5.1) has `"via": "local"`, `"author": {"local": "<os user>"}`, an `id` and
   the two times its sender made, and no `seq`. Its lifetime is the same 15 minutes.
 - `payload` is the kind's payload of §3, nothing more.
+- `author.login` of a line from cosmos is a GitHub login (letters, digits and hyphens, 39 characters at
+  most) and nothing else: it is shown to the auditor with a note, so it must not be able to carry words.
+  A line whose login has another shape is `malformed`.
+- Clocks may differ by two minutes. A line whose `sent_at` is further ahead of the program's clock than
+  that is not applied (`expired`), so a line stamped in the future cannot wait in a directory for a later
+  run; nor is one whose `expires_at` is not after its `sent_at`. A lifetime longer than 15 minutes plus
+  those two is `malformed`. Digits in times, amounts and keys are ASCII digits.
 
 **`outbox.jsonl`**, appended by the program:
 
@@ -247,7 +254,8 @@ decimal strings.
 {"schema": "cosmos.steer/1", "type": "ack", "id": "<uuid>", "state": "applied", "at_step": 14}
 {"schema": "cosmos.steer/1", "type": "ack", "id": "<uuid>", "state": "refused", "reason": "expired"}
 {"schema": "cosmos.steer/1", "type": "ask", "ask_key": "ask-3", "text": "...", "choices": ["Approve", "Skip"],
- "allow_text": false, "default_choice": "Skip", "cost": {"usd": "4.10"}, "timeout_s": 300}
+ "allow_text": false, "default_choice": "Skip", "cost": {"usd": "4.10"}, "timeout_s": 300,
+ "asked_at": "2026-11-16T09:11:00Z"}
 {"schema": "cosmos.steer/1", "type": "ask_closed", "ask_key": "ask-3", "state": "answered"}
 {"schema": "cosmos.steer/1", "type": "say", "say_key": "say-2", "in_reply_to": "<request id>", "text": "..."}
 ```
@@ -255,11 +263,14 @@ decimal strings.
 - `ack`: one for every inbox line the program has read, applied or not. `at_step` (an integer: the
   number of the auditor's tool call during or after which it was applied, the `[call N]` of L2's trace)
   only when `applied`; `reason` (one of `expired`, `before start`, `malformed`, `not implemented`, `no
-  sandbox`, `closed`, `not offered`, `not a raise`, `over the maximum`) only when `refused`. The ack of a
+  sandbox`, `closed`, `not offered`, `not a raise`, `over the maximum`, `ended`) only when `refused`.
+  `ended` is for a line the program read but can no longer apply because it has ended or is concluding:
+  a note that arrived with the auditor's last turn, and every line still unapplied when the program
+  finishes. The ack of a
   line sent on the machine also carries `"via": "local"`, `"kind"`, `"payload"` and `"author"`, copied from
   the line, so the plugin can report it (§4.2).
 - `ask`: `ask_key` is made by the program and unique in the run; `default_choice`, `cost` and `timeout_s`
-  may be `null`. `ask_closed.state` is `answered`, `timed_out` or `withdrawn`. `say.in_reply_to` is the
+  may be `null`; `asked_at` is when the program wrote the question, so a reader can show the time left. `ask_closed.state` is `answered`, `timed_out` or `withdrawn`. `say.in_reply_to` is the
   `id` of the note it answers, or `null`.
 
 **Reading and writing.**
@@ -312,7 +323,8 @@ python -m experiments.l2.steer status [--json]
   the same user and can do anything the audit can (§7). When the program reported no sandbox the command
   first prints one fixed line, `this audit runs model-written code without a sandbox: send only words you
   wrote yourself`, because text copied from a cosmos page is text from cosmos (spec 20, R18).
-- Output and exit codes: `0` and one line `written <id>` when the line was appended; `1` and one line
+- Output and exit codes: `0` and one line `written <id> to <mailbox>` when the line was appended (the
+  path tells two audits apart: the command picks the newest); `1` and one line
   naming the reason when it refused; `2` for arguments it cannot read. `status` prints the program
   (`reading` or `ended`), its kinds, sandbox and maximum budget, each open question with its key, choices
   and time left, and the last ten acks; `--json` gives the same as one object. Every string that came from
@@ -333,9 +345,12 @@ mailbox; the per-epoch subprocesses do not.
   kinds it implements, `sandbox` from how its model-written code will run in this audit (`null` today),
   and `limits.max_budget_usd` from `COSMOS_STEER_MAX_BUDGET_USD` (the brief's budget is the starting
   total, not the maximum; with no maximum the audit takes no `budget` request).
-- **Where the mailbox is read.** In three places, since L2 spends most of its time inside one tool call:
+- **Where the mailbox is read.** In four places, since L2 spends most of its time inside one tool call:
   `l2_task`'s `on_continue` (`agent.py`), which runs after each turn's tool calls; `run_experiment`,
-  before it launches; and `ask_researcher`, while it waits. A "step" is one tool call of L2, numbered as
+  before it launches; a running experiment, at the end of each epoch and before the next one; and
+  `ask_researcher`, while it waits. A request lives 15 minutes and an experiment can run for longer, so
+  without the look at each epoch's end a request sent during one would expire unread (found in review of
+  ma-auto-evals PR 56). A "step" is one tool call of L2, numbered as
   its trace numbers them (`[call N]`); `at_step` is the number of the call during or after which a line
   was applied.
 - **Reading notes.** `on_continue` may return text that becomes a message to L2. It returns new `note`
@@ -350,13 +365,17 @@ mailbox; the per-epoch subprocesses do not.
   ledger, so `report.md` and the study's export list them (R11). The audit's `report.json` gains
   `steered: n` (applied lines other than `stop`). `l2_steer` joins the events cosmos reads, in
   ma-auto-evals' `AGENTS.md` ("The contract cosmos reads").
-- **Controls.** `stop` calls `Audit.interrupt()` once (the existing graceful stop). `pause` sets a flag
-  that `run_experiment` waits on before launching and that `on_continue` waits on between turns, with the
-  audit's clock stopped while paused; an experiment that is already running finishes its epochs.
+- **Controls.** `stop` is the graceful stop, with its reason and sender recorded: the epoch that is
+  running finishes, no other epoch and no new experiment starts, then L2 concludes (a stop by hand needs a
+  second Ctrl-C to end a running experiment; whoever sends a request may be nowhere near the terminal).
+  `pause` sets a flag that `run_experiment` waits on before launching and before each epoch, and that
+  `on_continue` waits on between turns, with the audit's clock stopped while paused; an experiment that
+  is already running finishes the epoch it is in and waits before its next one.
   `budget` raises the ledger's total to `usd`, refused when `usd` is not above the current total or is
   above the maximum. The raise counts from the next experiment (one that is running keeps the budget it
   was launched with), and L2's own token backstop, which is set once from the brief's budget today, is
-  raised with it, or the raise would stop at the old budget's tokens.
+  raised with it, or the raise would stop at the old budget's tokens. Closing turns L2 used past the
+  old total (ma-auto-evals' "an audit is always ended") are not counted against the new one.
 - **Asking.** A new tool `ask_researcher(question, choices, default, timeout_s, allow_text=False,
   cost_usd=None)` writes an `ask` with a key it makes (`ask-<n>`), waits for an `answer` or the timeout
   (bounded by the brief; default 5 minutes; the default choice applies on timeout), writes `ask_closed`
@@ -381,10 +400,32 @@ mailbox; the per-epoch subprocesses do not.
   also ships a check command that exits 0 only when that sandbox starts on this machine (spec 23 §2's
   `sandbox_check`). With `COSMOS_REQUIRE_SANDBOX=1` in its environment (spec 23 sets it for a launch with
   a text parameter) the audit refuses to start unless it will report a sandbox.
+  As built (ma-auto-evals PR 57): `run_python` and the check of a written scenario run in the sandbox
+  (bubblewrap on Linux, `sandbox-exec` on macOS; no Docker backend yet); the import of a written scenario
+  and the per-epoch subprocess do not. So an audit reports a sandbox only when it has one, its brief does
+  not allow written scenarios, and it has none to import (an analysis-only audit imports those of the
+  audit it reads). The mailbox must lie outside every path a sandboxed run reads, the interpreter's
+  directories included, or the audit does not start. On macOS the code can list the names, never the
+  files, in `/` and in the audit directory (the system's loader and `getcwd` must open them). Sandboxing
+  the epoch needs a proxy for the provider, and is open.
+  Two rules added in review of PRs 56 and 57. **A steered audit whose L2 is a model starts only when it
+  will report a sandbox**: the mailbox belongs to the user the audit runs as, so unsandboxed code that L2
+  writes could append a line that reads as sent on the machine (raise its own budget to the maximum,
+  answer its own question); file modes do not help against the same user. Steering therefore turns the
+  sandbox on, and the brief must leave written scenarios out. A scripted L2 writes no code and can be
+  steered without one. **The sandbox is the default for any audit that calls a provider** (a model as L2,
+  or live runs), and such an audit does not start when the sandbox does not hold on the machine;
+  `--no-sandbox` is the explicit way out, refused for a steered audit and with `COSMOS_REQUIRE_SANDBOX=1`.
+  Where the provider's key is attached by a network proxy rather than held in the environment, removing
+  the key from the code's environment does not keep that code from the provider; only the sandbox's lack
+  of network does.
 - **Tests**: scripted (`--fake`) audits with a mailbox, driven by the local command: a note is delivered
   at the next step and recorded; an expired line, a line older than the audit and a malformed line are
   acked and not applied, also after a restart; a line with a key outside its kind's schema is refused;
-  pause holds a launch; a budget below the total or over the maximum is refused, and a raise lifts the
+  pause holds a launch, and the next epoch of a running experiment; a stop sent during an epoch is read
+  at its end and ends the experiment there; a steered audit whose L2 is a model does not start without a
+  sandbox, and code in the sandbox cannot write or list the mailbox; a budget below the total or over the
+  maximum is refused, and a raise lifts the
   token backstop; an unanswered question takes its default; a choice that was not offered and a second
   answer are refused; the command refuses when no audit is reading; `program.json` reports no sandbox
   for an unsandboxed audit, and such an audit refuses a text line marked `"via": "cosmos"` and applies
@@ -466,8 +507,8 @@ and at 390 px, and the mock (a scripted audit that answers a note).
 
 | # | Package | Depends on | Size |
 | --- | --- | --- | --- |
-| 22-C | ma-auto-evals: mailbox reader, `program.json`, the local command, controls, `ask_researcher`, the `l2_steer` record and its entry in AGENTS.md's contract | the file format of §5 only: no cosmos package | M |
-| 22-S | ma-auto-evals: the sandbox for every place model-written code runs (§6), its check command, reported in `program.json` (John and Sarah) | none | M |
+| 22-C | ma-auto-evals: mailbox reader, `program.json`, the local command, controls, `ask_researcher`, the `l2_steer` record and its entry in AGENTS.md's contract. Built: [ma-auto-evals PR 56](https://github.com/wlanderson0/ma-auto-evals/pull/56) | the file format of §5 only: no cosmos package | M |
+| 22-S | ma-auto-evals: the sandbox for `run_python` and the scenario check (§6, "As built"), its check command, reported in `program.json`. Built: [ma-auto-evals PR 57](https://github.com/wlanderson0/ma-auto-evals/pull/57), stacked on 22-C | none | M |
 | 22-A | Migration, the declaration, request and ask endpoints, long poll, notifications, live events, the parser's `l2_steer` adapter | 21-A, 26-A, 15 | M |
 | 22-B | Plugin: mailbox, declaration from `program.json`, long poll, signature check, the R18 check, acks | 21-C, 22-A, 26-B | M |
 | 22-D | Web, controls: controls, question card with choices, request states, steered mark, "controls only", blind-review dialog | 22-A, 26-C, redesign 15 and 17 | M |
