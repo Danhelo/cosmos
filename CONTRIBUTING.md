@@ -62,8 +62,10 @@ browser checks on the mock build and an image build.
 The test fixtures in `tests/fixtures/` are committed, so the tests need nothing else. Regenerating them is
 only needed when the format they record changes:
 
-- `inspect` (a plain Inspect eval set) and `swarm` (an inspect_swarm log) regenerate in this repository's own
-  environment, with `scripts/make_inspect_fixtures.py` and `scripts/make_swarm_log.py`.
+- `inspect` (a plain Inspect eval set) and `swarm-0.4` (an inspect_swarm log) regenerate in this repository's
+  own environment, with `scripts/make_inspect_fixtures.py` and `scripts/make_swarm_log.py` (`make fixtures`
+  runs the first); `swarm` and `swarm-0.3`, from older inspect_swarm releases, in the scratch environment their
+  READMEs give.
 - `rollback`, `schedule`, `mockrun`, `l2` and `l2-audit` come from
   [ma-auto-evals](https://github.com/wlanderson0/ma-auto-evals) and need a checkout of it next to this one
   (with its pinned Orbit); AGENTS.md "Test fixtures" gives each command.

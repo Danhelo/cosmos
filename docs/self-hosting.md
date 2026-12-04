@@ -158,8 +158,9 @@ storage step checks the bucket for you.
 
 ## Path 4: without Docker
 
-cosmos is a Python package; the server needs its `server` extra, Python 3.11+ and Postgres 14+. Build the web
-app once (Node 20+), or leave `COSMOS_WEB_DIST` unset to serve only the API:
+cosmos is a Python package; the server needs its `server` extra, Python 3.11+ and Postgres (16 and 17 are
+tested). The wheel on PyPI carries the web app; from a checkout, build it once (Node 22, or 20.19+), or skip the
+build to serve only the API:
 
 ```bash
 git clone https://github.com/Danhelo/cosmos.git && cd cosmos

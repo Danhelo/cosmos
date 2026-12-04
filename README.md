@@ -127,9 +127,9 @@ inspect_swarm members and budgets, Orbit's channels, orbit_audit's branches and 
 ## Who can sign in
 
 **Everyone signs in with a GitHub account** (github.com or GitHub Enterprise Server). There is no email, Google,
-OIDC or SAML sign-in. Someone can open a project when they can read a GitHub repository linked to it, when a
-project admin invited their GitHub login, or when they are a site admin; a team without a repository just
-invites people. A development login exists for a server on your own machine.
+OIDC or SAML sign-in. Someone can open a project when they can read a private GitHub repository linked to it
+(or push to a linked public one), when a project admin invited their GitHub login, or when they are a site admin;
+a team without a repository just invites people. Linking a repository takes push access to it. A development login exists for a server on your own machine.
 
 ## Self-hosting
 

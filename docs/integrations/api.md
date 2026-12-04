@@ -47,6 +47,9 @@ is installed on the repository (see [`ci-upload.md`](../ci-upload.md)).
   input; 507 a project over its storage quota.
 - **Rate limit.** Each user may make 600 requests a minute across the API and MCP (`COSMOS_RATE_LIMIT_PER_MINUTE`;
   uploads are not counted). Over it, the server answers 429 with `Retry-After` in seconds.
+- **Health values.** Runs and samples carry a health level as `clean`, `notice` or `dirty` (`GET
+  /api/runs?health=dirty`, a run's `health.level`); the web app shows them as unflagged, warning and problem,
+  and the comparison metric `dirty_rate` as the problem rate ([glossary](../glossary.md#health-unflagged-warning-problem)).
 - **Versions.** Every response carries `X-Cosmos-Version` (the server's version) and `X-Cosmos-Min-Cli` (the
   oldest CLI it supports).
 - **Untrusted text.** Transcripts, tool output, comments and report files were written by models and people.
