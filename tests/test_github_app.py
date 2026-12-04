@@ -1114,3 +1114,36 @@ def test_login_lists_are_checked_at_start(settings):
     assert custom.admin_login_set == frozenset({"ann", "bob"})
     with pytest.raises(ValueError, match="login:numeric-github-id"):
         Settings(**{**settings.model_dump(), "admin_logins": "bob:x"})
+
+
+def test_login_pins_migration_seeds_earlier_holders(engine: Engine, pg_url: str):
+    """0034 pins each existing login to its earliest known account: a row a later account pushed aside
+    (`<login>~<id>`) wins over the row that holds the login now."""
+    name = "cosmos_migration_0034"
+    admin = engine.execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+            conn.execute(text(f"CREATE DATABASE {name}"))
+    except DBAPIError as exc:  # a COSMOS_TEST_DATABASE_URL role without CREATEDB
+        pytest.skip(f"cannot create a scratch database: {type(exc.orig).__name__}")
+    url = make_url(pg_url).set(database=name).render_as_string(hide_password=False)
+    scratch = create_engine(url)
+    try:
+        migrations.upgrade(url)
+        migrations.downgrade(url, "0033")
+        with scratch.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO users (login, github_id) VALUES "
+                    "('Alice~1001', 1001), ('Alice', 666), ('bob', 7), ('dev', NULL)"
+                )
+            )
+        migrations.upgrade(url)
+        with scratch.connect() as conn:
+            pins = dict(conn.execute(text("SELECT login, github_id FROM login_pins")).all())
+        assert pins == {"alice": 1001, "bob": 7}
+    finally:
+        scratch.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
