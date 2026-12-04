@@ -944,7 +944,7 @@ naming the suspect ones, or a one-line note counting the others.
   "Pinned" title and accessible name. Under each run's name a muted line gives its branch and its grid
   (`3 scenarios × 2 conditions`, or tasks × models for Inspect logs) and then its slug; it names no models for
   ma-auto-evals runs and no PR title, which `RunSummary` does not carry (the PR and commit have a column of their own). A
-  project with no runs shows the three ways to upload the first one.
+  project with no runs shows how to upload the first one (the CLI, with a link to API tokens, or GitHub Actions).
 - **Run page** (`/runs/:slug`, spec 18 §2.1): the header has at most two actions and **⋯**: Share, and ⋯ with
   Compare two samples… (tick two stars of the grid), Reproduce… (the kit dialog the sample page opens), Open
   report, Show the upload manifest (a dialog that gives focus back to ⋯ when it closes), Download files, Add a

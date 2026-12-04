@@ -14,13 +14,16 @@ export function FirstRun({ project, canUpload, labelledBy }: { project: string; 
   const origin = window.location.origin;
   return (
     <section className="panel first-run" aria-labelledby={labelledBy}>
-      <p className="muted first-run-lead">{canUpload ? "Three ways to get the first run into this project:" : "An uploader of this project adds runs. Once there is one, it shows here."}</p>
+      <p className="muted first-run-lead">{canUpload ? "How to get the first run into this project:" : "An uploader of this project adds runs. Once there is one, it shows here."}</p>
       {canUpload ? (
         <ol className="first-run-steps">
           <li>
             <span className="step-title">Install the CLI and sign in</span>
             <Command text={INSTALL_CLI} />
             <Command text={`cosmos login --url ${origin}`} />
+            <span className="small muted">
+              It asks for an API token: create one under <Link to="/settings/tokens">API tokens</Link>.
+            </span>
           </li>
           <li>
             <span className="step-title">Upload a folder of Inspect logs, or one log</span>

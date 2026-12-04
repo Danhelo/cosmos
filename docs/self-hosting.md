@@ -14,6 +14,22 @@ Next to them it needs **Postgres** (the bundled compose stack runs Postgres 17; 
 **blob store**: a directory (the `blobs` volume) or an S3-compatible bucket. Uploaded files live in the blob
 store; everything else in the database can be rebuilt from them with `cosmos reindex`.
 
+## Before you start
+
+Setting up a server for a team takes about fifteen minutes. You need:
+
+- **A machine** that runs Docker (a 2-core, 4 GB VM is plenty; see [Sizing](#sizing)), or Python 3.11+ and
+  Postgres for [path 4](#path-4-without-docker).
+- **A hostname** that points at it, such as `cosmos.example.org`, served over https. The bundled Caddy gets the
+  certificate for you; a server on your own laptop needs neither.
+- **A GitHub account for everyone who will sign in** (see below). The person who runs the setup registers a
+  GitHub App for the server in two clicks; to register it under an organisation, they must be one of its owners.
+- **Nothing else from outside:** no model key, no email server, no object storage unless you want it.
+
+The steps, whichever way you run it: write four values into a file, start the stack, open `/setup` with the
+code from the server's log, and [bring your team in](#after-the-setup-bring-your-team-in). To look around first
+without a hostname or a GitHub App, use the [local quick start](#local-quick-start).
+
 ## Who can sign in
 
 **Everyone signs in with a GitHub account**, on github.com or on a GitHub Enterprise Server you name. There is no
@@ -34,7 +50,7 @@ login. Details are in [Projects and who can sign in](#projects-and-who-can-sign-
 
 ## Ways to run it
 
-There are three ways to run it. All three end with the same [first-run setup](#first-run-setup) in the browser,
+There are four ways to run it. All four end with the same [first-run setup](#first-run-setup) in the browser,
 where you claim the server, register its GitHub App and create the first project, so you do not need to read
 deploy notes or create a GitHub app by hand.
 
@@ -43,6 +59,7 @@ deploy notes or create a GitHub app by hand.
 | [1. One VM with `docker compose` and Caddy](#path-1-one-vm-with-docker-compose-and-caddy) | a fresh Linux box with ports 80 and 443 free |
 | [2. Coolify](#path-2-coolify) | a server that Coolify (or another reverse proxy with compose support) already manages |
 | [3. Existing Postgres and S3](#path-3-existing-postgres-and-s3) | you have a managed database and object storage, and run containers elsewhere |
+| [4. Without Docker](#path-4-without-docker) | you run Python services yourself, with your own Postgres and init system |
 
 For a quick look on a laptop, see [Local quick start](#local-quick-start).
 
@@ -208,7 +225,7 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Put a TLS proxy in front of `127.0.0.1:8000` as in path 2, and read the setup code with
+Put a TLS proxy in front of `127.0.0.1:8000` (what it must pass on is at the end of [path 2](#path-2-coolify)), and read the setup code with
 `journalctl -u cosmos-web | grep -A 4 "no site admin"`.
 
 ### How many workers
@@ -266,6 +283,28 @@ with `COSMOS_ADMIN_LOGINS` set no setup code is printed.
 
 Changing `COSMOS_SECRET_KEY` logs everyone out and makes an App stored by the setup unreadable: `/setup` then
 offers to register a new one (delete the old App on GitHub).
+
+## After the setup: bring your team in
+
+The server now has one site admin and one empty project. To make it useful to a team:
+
+1. **Let people in.** Either install the server's GitHub App on the repository your evals live in and link it
+   under the project's **Settings → Repositories & CI** (everyone who can read the repository can then open the
+   project, with no list to keep), or invite people by GitHub login under **Settings → Members**. Both are
+   described in [Projects and who can sign in](#projects-and-who-can-sign-in).
+2. **Upload a first run** so the project is not empty when they arrive: see [Upload runs](#upload-runs). No logs
+   at hand? `cosmos upload tests/fixtures/inspect` from a checkout of this repository uploads a small example.
+3. **Send the team the URL.** Each person signs in with GitHub, creates their own API token under **Settings →
+   API tokens** and runs `cosmos login --url <your URL>` once. **Getting started** in the account menu
+   (`/guide`) walks them through the web app.
+4. **Upload from CI**, so runs arrive without anyone remembering: [`ci-upload.md`](ci-upload.md).
+5. **Schedule [backups](#backups)** and keep `COSMOS_SECRET_KEY` with them.
+6. **Decide who may create projects.** The default lets any GitHub account sign in and *request* a project,
+   which you approve; set `COSMOS_PROJECT_CREATION=admin` to turn strangers away at sign-in, as most single-team
+   servers want.
+
+To hear about new releases, watch the repository's releases on GitHub; each one's
+[changelog](../CHANGELOG.md) entry says what to do when upgrading ([Upgrades and maintenance](#upgrades-and-maintenance)).
 
 ## Local quick start
 
