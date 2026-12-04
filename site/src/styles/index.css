@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+/* The same night-sky values as cosmos (web/src/styles/tokens.css, dark theme). Colours come only from here. */
+@theme {
+  --color-bg: #070a14;
+  --color-surface: #0f1528;
+  --color-surface-2: #131a30;
+  --color-surface-3: #1a2340;
+  --color-line: #1e2742;
+  --color-line-strong: #313c63;
+  --color-fg: #eceffa;
+  --color-fg-2: #b7bfd9;
+  --color-muted: #8d97b7;
+  --color-accent: #afc3ff;
+  --color-ink: #e3e9ff;
+  --color-amber: #f5c66b;
+  --color-amber-edge: #c98b1a;
+  --color-amber-bg: #2e230f;
+  --color-violet: #c9a8ff;
+  --color-violet-edge: #9270f0;
+  --color-violet-bg: #241b42;
+  --color-ok: #63d69a;
+  --color-danger: #ff8791;
+
+  --font-sans: "Geist Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Instrument Serif", ui-serif, Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --ease-out-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@layer base {
+  html {
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    scroll-behavior: smooth;
+  }
+  body {
+    margin: 0;
+    overflow-x: hidden;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+}
