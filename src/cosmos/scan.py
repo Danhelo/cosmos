@@ -38,6 +38,40 @@ def starts_word(prefix: bytes) -> bytes:
     return literal + rb"(?:" + rb"|".join(cases) + rb")"
 
 
+def starts_token(prefix: bytes) -> bytes:
+    """`prefix` (a literal) where it starts a token: like `starts_word`, and not preceded by `_` or `-` either,
+    so a short prefix (`fw_`, `r8_`) inside a base64url blob does not count."""
+    literal = re.escape(prefix)
+    cases = [rb"(?<![A-Za-z0-9_-]" + literal + rb")"]
+    cases += [rb"(?<=" + escape + literal + rb")" for escape in ESCAPES]
+    return literal + rb"(?:" + rb"|".join(cases) + rb")"
+
+
+KEY_NAMES = (
+    "aws_secret_access_key",
+    "aws_session_token",
+    "azure_openai_api_key",
+    "azure_api_key",
+    "wandb_api_key",
+    "mistral_api_key",
+    "cohere_api_key",
+    "together_api_key",
+    "fireworks_api_key",
+    "groq_api_key",
+    "xai_api_key",
+    "deepseek_api_key",
+    "replicate_api_token",
+)
+"""Variables whose values are secrets without a prefix of their own: an assignment of a long value to one,
+upper or lower case (`WANDB_API_KEY=...`, `"aws_secret_access_key": "..."`), is a secret."""
+ASSIGNED = (
+    rb"(?:"
+    + rb"|".join(re.escape(n.upper().encode()) + rb"|" + re.escape(n.encode()) for n in KEY_NAMES)
+    + rb")(?![A-Za-z0-9_])[\s\"'=:\\]{1,8}[A-Za-z0-9/+]{32,}"
+)
+"""A name of `KEY_NAMES`, up to eight quotes, spaces, backslashes, `=` or `:`, then 32 or more key characters
+(a placeholder such as `<your-key>` or `your_key_here` is none)."""
+
 PAYLOAD = 512
 """The longest payload read before the dot of a signed token (`cos_up_`, `cosf_`)."""
 
@@ -52,6 +86,9 @@ SECRET_PATTERNS: dict[str, bytes] = {
     "sk-ant-": starts_word(b"sk-ant-"),
     "sk-…": starts_word(b"sk-") + rb"[A-Za-z0-9_-]{20,}",
     "AKIA…": rb"AKIA[0-9A-Z]{16}",
+    # AWS temporary (STS) credentials; the word must end, so a run of capitals such as a region list does not
+    # count unless it is exactly a key id.
+    "ASIA…": starts_word(b"ASIA") + rb"[0-9A-Z]{16}(?![0-9A-Za-z])",
     "ghp_": rb"ghp_",
     "github_pat_": rb"github_pat_",
     # These two are whole words: base64url blobs (OpenAI's encrypted reasoning, which Inspect logs keep as a
@@ -59,6 +96,20 @@ SECRET_PATTERNS: dict[str, bytes] = {
     "gho_/ghs_/ghu_/ghr_": starts_word(b"gh") + rb"[osur]_[A-Za-z0-9]{30,}" + ENDS_WORD,
     "hf_": starts_word(b"hf_") + rb"[A-Za-z0-9]{30,}" + ENDS_WORD,
     "AIza…": rb"AIza[0-9A-Za-z_-]{35}",
+    # Model providers Inspect supports, and tokens of the tools around an eval: xAI, Groq, Together,
+    # Fireworks, Replicate, Google OAuth access tokens, Slack, GitLab, npm and PyPI.
+    "xai-": starts_token(b"xai-") + rb"[A-Za-z0-9]{40,}" + ENDS_WORD,
+    "gsk_": starts_token(b"gsk_") + rb"[A-Za-z0-9]{40,}" + ENDS_WORD,
+    "tgp_v1_": starts_word(b"tgp_v1_") + rb"[A-Za-z0-9_-]{30,}",
+    "fw_": starts_token(b"fw_") + rb"[A-Za-z0-9]{24,}" + ENDS_WORD,
+    "r8_": starts_token(b"r8_") + rb"[A-Za-z0-9]{32,}" + ENDS_WORD,
+    "ya29.": starts_word(b"ya29.") + rb"[A-Za-z0-9_-]{30,}",
+    "xox…": starts_word(b"xox") + rb"[abeprs](?:\.xox[bp])?-[0-9]{1,20}-[0-9A-Za-z-]{8,}",
+    "hooks.slack.com": rb"hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9]{6,}/[A-Za-z0-9]{6,}/"
+    rb"[A-Za-z0-9]{16,}",
+    "glpat-": starts_word(b"glpat-") + rb"[A-Za-z0-9_-]{20,}",
+    "npm_": starts_token(b"npm_") + rb"[A-Za-z0-9]{36,}" + ENDS_WORD,
+    "pypi-": starts_word(b"pypi-AgE") + rb"[A-Za-z0-9_-]{50,}",
     "css_": starts_word(b"css_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
     "PRIVATE KEY": rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",
     # cosmos's own OAuth tokens for MCP clients (cosmos.oauth): access `coa_`, refresh `cor_`.
@@ -75,6 +126,8 @@ SECRET_PATTERNS: dict[str, bytes] = {
     "cosw_": starts_word(b"cosw_") + rb"[a-z0-9]{40}",
     # frame tokens `cosf_<payload>.<mac>`, base64url with a 22-character MAC (docs/specs/16-reports.md, 4.2).
     "cosf_": starts_word(b"cosf_") + rb"[A-Za-z0-9_-]{8,%d}\.[A-Za-z0-9_-]{22}" % PAYLOAD,
+    # Last: a value assigned to a well-known variable (`KEY_NAMES`); a prefixed key there is named above.
+    "API key assignment": ASSIGNED,
 }
 _COMPILED = [(label, re.compile(pattern)) for label, pattern in SECRET_PATTERNS.items()]
 

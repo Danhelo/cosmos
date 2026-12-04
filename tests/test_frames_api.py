@@ -107,6 +107,8 @@ def test_mint_and_serve_without_cookies(slug: str, viewer_client: TestClient, cl
     assert page.headers["x-content-type-options"] == "nosniff"
     for name, value in FRAME_HEADERS.items():
         assert page.headers[name] == value
+    assert page.headers["referrer-policy"] == "no-referrer"  # the token in the URL is never sent on
+    assert page.headers["x-dns-prefetch-control"] == "off"
 
     image = client.get(f"{folder(made['url'])}/figures/a.png")
     assert image.status_code == 200 and image.content == PNG

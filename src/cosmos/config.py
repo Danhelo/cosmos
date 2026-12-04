@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 from functools import lru_cache
 from pathlib import Path
@@ -14,13 +15,50 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 log = logging.getLogger(__name__)
 
 DEV_SECRET_KEY = "cosmos-dev-insecure-secret-key"
+MIN_SECRET_KEY_LENGTH = 32
+"""The key signs sessions and CI upload tokens and encrypts stored GitHub tokens; a short one can be guessed
+offline from any session cookie. Only a local dev-login instance may use a shorter one."""
 GITHUB_ACTIONS_ISSUER = "https://token.actions.githubusercontent.com"
 GITHUB_URL = "https://github.com"
 GITHUB_API_URL = "https://api.github.com"
+PRIVATE_NETWORKS = "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
 
 
 def _split_logins(value: str) -> frozenset[str]:
-    return frozenset(item.strip().lower() for item in value.split(",") if item.strip())
+    return frozenset(_login_entries(value))
+
+
+def _check_forwarded(value: str) -> str:
+    """FORWARDED_ALLOW_IPS normalised; a value that is not `*`, an address or a network stops the start
+    (uvicorn would otherwise compare it as text and never match)."""
+    items = [item.strip() for item in value.split(",") if item.strip()]
+    if not items:  # compose passes an unset variable as empty
+        return PRIVATE_NETWORKS
+    if items == ["*"]:
+        return "*"
+    for item in items:
+        try:
+            ipaddress.ip_network(item, strict=False) if "/" in item else ipaddress.ip_address(item)
+        except ValueError:
+            raise ValueError(
+                f"COSMOS_FORWARDED_ALLOW_IPS: {item!r} is not an IP address or network"
+            ) from None
+    return ",".join(items)
+
+
+def _login_entries(value: str) -> dict[str, int | None]:
+    """A comma list of `login` or `login:github_id` entries, by lower-cased login. A bare login is held by
+    the GitHub account first seen with it; with an id, by that account only."""
+    entries: dict[str, int | None] = {}
+    for item in value.split(","):
+        login, _, github_id = item.strip().partition(":")
+        if not login.strip():
+            continue
+        github_id = github_id.strip()
+        if github_id and not github_id.isdigit():
+            raise ValueError(f"{item.strip()!r}: write a login, or login:numeric-github-id")
+        entries[login.strip().lower()] = int(github_id) if github_id else None
+    return entries
 
 
 class Settings(BaseSettings):
@@ -60,9 +98,10 @@ class Settings(BaseSettings):
     """Read by the migration to projects (0005), which creates the first project linked to this repo."""
     allowed_logins: str = ""
     """Logins that may always open the first project (the one the migration created), without a repo
-    check; once that project is deleted they open nothing."""
+    check; once that project is deleted they open nothing. `login` or `login:github_id` entries."""
     admin_logins: str = ""
-    """Logins that get the site admin role when they log in."""
+    """Logins that get the site admin role when they log in: `login` (the GitHub account first seen with
+    that login) or `login:github_id` entries."""
     access_check_minutes: int = Field(60, ge=1, le=1440)
     """How long a repo-access check (project membership through a linked repo) is trusted."""
     project_creation: Literal["approval", "admin", "open"] = "approval"
@@ -104,6 +143,10 @@ class Settings(BaseSettings):
     killing the worker. Size the worker's memory above it."""
     stale_upload_hours: int = Field(24, ge=1, le=24 * 365 * 10)
     """An upload still `uploading` with nothing received for this long is abandoned and soft-deleted."""
+    max_request_mb: int = Field(2, ge=1, le=1024)
+    """Largest request body most routes accept (413 past it, before it is read). Upload creation, annotation
+    imports, bug reports and GitHub webhooks get more (`cosmos.api.body_limit`); a file's bytes are bounded by
+    MAX_LOG_MB instead."""
     disk_warn_pct: float = Field(70.0, gt=0, le=100)
     disk_refuse_pct: float = Field(90.0, gt=0, le=100)
 
@@ -112,6 +155,11 @@ class Settings(BaseSettings):
     session_days: int = Field(30, ge=1, le=3650)
     allowed_hosts: str = ""
     """Extra Host header values accepted besides PUBLIC_URL's host and localhost (comma list)."""
+    forwarded_allow_ips: str = PRIVATE_NETWORKS
+    """Peers whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed (comma list of addresses and
+    networks, or `*`): the proxy in front. The default, loopback and private networks, covers a proxy on the
+    same host or Docker network (the bundled Caddy, Coolify's Traefik), while a client reaching the server
+    from the internet cannot set the address the per-IP limits count."""
 
     mcp: bool = True
     """Serve the MCP endpoint (`/mcp`) and the OAuth authorization server in front of it."""
@@ -150,15 +198,29 @@ class Settings(BaseSettings):
             )
         if self.storage == "s3" and not self.s3_bucket.strip():
             raise ValueError("COSMOS_STORAGE=s3 needs COSMOS_S3_BUCKET")
+        self.forwarded_allow_ips = _check_forwarded(self.forwarded_allow_ips)
+        _login_entries(self.admin_logins)  # a malformed entry stops the start
+        _login_entries(self.allowed_logins)
         if not self.secret_key:
-            if self.is_https or self.github_client_id or self.github_app_id or not self.dev_login:
+            if not self._local_dev:
                 raise ValueError(
                     "COSMOS_SECRET_KEY is required (generate one with `openssl rand -hex 32`); "
                     "only a local COSMOS_DEV_LOGIN instance without GitHub OAuth may run without it"
                 )
             log.warning("COSMOS_SECRET_KEY is not set; using an insecure development key (dev login only)")
             self.secret_key = DEV_SECRET_KEY
+        elif len(self.secret_key) < MIN_SECRET_KEY_LENGTH and not self._local_dev:
+            raise ValueError(
+                f"COSMOS_SECRET_KEY is {len(self.secret_key)} characters; use at least {MIN_SECRET_KEY_LENGTH} "
+                "random ones (generate one with `openssl rand -hex 32`). Changing it signs everyone out."
+            )
         return self
+
+    @property
+    def _local_dev(self) -> bool:
+        """A local dev-login instance without GitHub sign-in: the only kind that may run without a strong
+        SECRET_KEY."""
+        return self.dev_login and not self.is_https and not (self.github_client_id or self.github_app_id)
 
     @property
     def is_https(self) -> bool:
@@ -183,6 +245,14 @@ class Settings(BaseSettings):
     @property
     def admin_login_set(self) -> frozenset[str]:
         return _split_logins(self.admin_logins)
+
+    @property
+    def allowed_login_entries(self) -> dict[str, int | None]:
+        return _login_entries(self.allowed_logins)
+
+    @property
+    def admin_login_entries(self) -> dict[str, int | None]:
+        return _login_entries(self.admin_logins)
 
     @property
     def dev_login_enabled(self) -> bool:

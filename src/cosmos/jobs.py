@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from cosmos.models import Job, Run
@@ -23,6 +23,8 @@ GITHUB_EVENT = "github_event"
 """Handle the GitHub App webhook deliveries waiting (`cosmos.github_app.webhooks`)."""
 GITHUB_CHECK = "github_check"
 """Bring a CI run's check run and PR comment up to date (`cosmos.github_app.checks`)."""
+FINISHED_KEPT = timedelta(days=30)
+"""How long a done or failed job's row is kept (for looking into a failure) before the worker deletes it."""
 MAX_ATTEMPTS = 3
 LEASE = timedelta(minutes=2)
 """A running job whose worker has not touched it (`heartbeat`) for this long lost its worker (`requeue_stale`);
@@ -226,3 +228,11 @@ def requeue_stale(
     db.commit()
     result.requeued = requeued.rowcount or 0
     return result
+
+
+def purge_finished(db: Session, now: datetime) -> int:
+    """Delete jobs that finished (done or failed) more than FINISHED_KEPT ago; returns how many."""
+    result = db.execute(
+        delete(Job).where(Job.status.in_(("done", "failed")), Job.finished_at < now - FINISHED_KEPT)
+    )
+    return result.rowcount or 0

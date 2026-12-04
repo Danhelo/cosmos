@@ -97,22 +97,54 @@ summary {{ color: var(--fg); cursor: pointer; }}
 """
 
 # What gives a page a look of its own. Inline SVG (an embedded figure carries its own style attributes) and
-# comments do not count.
-_STYLED = re.compile(rb"<style[\s>]|<link\b[^>]*\bstylesheet\b|<[a-z][^<>]*\sstyle\s*=", re.IGNORECASE)
-_SKIPPED = re.compile(rb"<!--.*?-->|<svg\b.*?</svg\s*>", re.IGNORECASE | re.DOTALL)
+# comments do not count. Every pattern here runs on uploaded bytes, so none may scan past a `<` from where it
+# started: a page of a million unclosed `<link`s would otherwise cost each start a scan to the end.
+_STYLED = re.compile(rb"<style[\s>]|<link\b[^<>]*\bstylesheet\b|<[a-z][^<>]*\sstyle\s*=", re.IGNORECASE)
+_SVG_OPEN = re.compile(rb"<svg\b", re.IGNORECASE)
+_SVG_CLOSE = re.compile(rb"</svg\s*>", re.IGNORECASE)
 # Where the style goes: after <head>, else after <html>, else after the doctype, else first.
 _ANCHORS = (
-    re.compile(rb"<head\b[^>]*>", re.IGNORECASE),
-    re.compile(rb"<html\b[^>]*>", re.IGNORECASE),
-    re.compile(rb"<!doctype\b[^>]*>", re.IGNORECASE),
+    re.compile(rb"<head\b[^<>]*>", re.IGNORECASE),
+    re.compile(rb"<html\b[^<>]*>", re.IGNORECASE),
+    re.compile(rb"<!doctype\b[^<>]*>", re.IGNORECASE),
 )
+
+
+def _unskipped(page: bytes) -> bytes:
+    """`page` without its comments and inline SVG, in one pass. An unclosed comment or `<svg` runs to the end
+    of the page, as it does in a browser."""
+    kept: list[bytes] = []
+    at = 0
+    comment = page.find(b"<!--")
+    svg = _SVG_OPEN.search(page)
+    while True:
+        if comment != -1 and comment < at:
+            comment = page.find(b"<!--", at)
+        if svg is not None and svg.start() < at:
+            svg = _SVG_OPEN.search(page, at)
+        if comment == -1 and svg is None:
+            kept.append(page[at:])
+            break
+        if svg is None or (comment != -1 and comment < svg.start()):
+            kept.append(page[at:comment])
+            end = page.find(b"-->", comment + 4)
+            if end == -1:
+                break
+            at = end + 3
+        else:
+            kept.append(page[at : svg.start()])
+            close = _SVG_CLOSE.search(page, svg.end())
+            if close is None:
+                break
+            at = close.end()
+    return b"".join(kept)
 
 
 def is_bare(page: bytes) -> bool:
     """True when `page` brings no styles of its own and is small enough to read."""
     if len(page) > MAX_BYTES:
         return False
-    return _STYLED.search(_SKIPPED.sub(b"", page)) is None
+    return _STYLED.search(_unskipped(page)) is None
 
 
 def style(theme: Theme) -> str:

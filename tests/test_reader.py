@@ -4,6 +4,7 @@ where the style goes, and that its colours are the app's."""
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -70,6 +71,26 @@ def test_pages_with_styles_of_their_own_are_left_alone(page: bytes):
 )
 def test_bare_pages(page: bytes):
     assert reader.is_bare(page)
+
+
+def test_unclosed_comments_and_figures_run_to_the_end():
+    assert reader.is_bare(b"<p>x</p><!-- never closed <style>a{}</style>")
+    assert reader.is_bare(b"<p>x</p><svg><style>a{}</style>")
+    # What follows a closed one still counts, in either order.
+    assert not reader.is_bare(b"<svg><!-- --></svg><!-- <svg> --><p style='x'>y</p>")
+    assert not reader.is_bare(b"<!-- <svg> --><b>x</b><link rel=stylesheet href=a.css>")
+
+
+@pytest.mark.parametrize(
+    "unit", [b"<svg", b"<!--", b"<link", b"<link rel=", b"<head", b"<html", b"<!doctype", b"<a "]
+)
+def test_hostile_pages_are_read_in_linear_time(unit: bytes):
+    """A page of one unclosed tag repeated up to `MAX_BYTES` is classified and dressed quickly: no pattern
+    scans from each start to the end of the page."""
+    page = unit * (reader.MAX_BYTES // len(unit))
+    started = time.perf_counter()
+    reader.dress(page, "dark")
+    assert time.perf_counter() - started < 1.0
 
 
 def test_where_the_style_goes():

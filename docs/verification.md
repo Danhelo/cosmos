@@ -264,9 +264,6 @@ lists the reads ("Get a run", "Read messages") and put the date in the last colu
   PR when GitHub names one, onto the commit row; a push names none, so a PR an earlier token upload claimed
   for that commit stays on the row (and in the PR list), while the CI run itself shows GitHub's `pr: null`
   and is never pinned for that PR.
-- GitHub App (v2): linking a private repository still takes only read access (as spec 01 says), so on a
-  repository many people may read, a read-only collaborator can link it first and decide where its CI
-  uploads go; public repositories take push access.
 - GitHub App (v2): a change of a project's health rules recomputes its runs' health (`health` jobs) but not
   the check runs already completed on GitHub; "Re-run" on GitHub (`check_run.rerequested`) brings one up to
   date.

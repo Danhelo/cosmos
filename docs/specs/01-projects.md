@@ -72,7 +72,7 @@ New:
 | --- | --- | --- | --- |
 | GET `/api/projects` | any user | | `{items:[ProjectSummary]}`: projects the caller can open |
 | POST `/api/projects` | site admin | `{slug, name, description?, repos?:[full_name]}` | 201 `ProjectDetail` |
-| POST `/api/project-requests` | any user | `{slug, name, description?, repos:[full_name], reason≤2000}` | 201 `ProjectRequest`; each repo must be readable by the requester |
+| POST `/api/project-requests` | any user | `{slug, name, description?, repos:[full_name], reason≤2000}` | 201 `ProjectRequest`; the requester must have push access to each repo |
 | GET `/api/project-requests` | any user (own) / site admin (all) | `?status=pending|approved|declined` | `{items:[ProjectRequest]}` |
 | POST `/api/project-requests/{id}/approve` | site admin | `{slug?, name?, quota_bytes?}` | 201 `ProjectDetail`; the requester becomes project admin |
 | POST `/api/project-requests/{id}/decline` | site admin | `{note?}` | `ProjectRequest` |
@@ -82,7 +82,7 @@ New:
 | GET `/api/projects/{slug}/members` | member | | `{items:[{user, role, source}], invites:[...]}` |
 | POST `/api/projects/{slug}/invites` | project admin | `{github_login, role}` | 201 |
 | PATCH/DELETE `/api/projects/{slug}/members/{user_id}` | project admin | `{role}` | member / 204 (repo members cannot be removed, only re-roled; removal = remove the repo link or their GitHub access) |
-| POST/DELETE `/api/projects/{slug}/repos` | project admin | `{full_name}` | the repo list (adding a repo checks that the caller can read it) |
+| POST/DELETE `/api/projects/{slug}/repos` | project admin | `{full_name}` | the repo list (adding a repo checks that the caller has push access to it, unless a site admin) |
 
 Shapes: `ProjectSummary {slug, name, description, role, runs:int, last_run_at, bytes, url}`;
 `ProjectDetail` = summary + `{repos:[{full_name, default_branch, active, app_installed}], settings, quota_bytes,

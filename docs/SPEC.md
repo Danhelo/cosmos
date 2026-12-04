@@ -36,6 +36,7 @@ src/cosmos/
   asks.py                 # private asks: a person's conversation with one agent about one place (v2)
   api/
     app.py                # create_app(settings) -> FastAPI; mounts routers + serves web/dist SPA
+    body_limit.py         # the request body limits (COSMOS_MAX_REQUEST_MB), an ASGI middleware
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
@@ -64,7 +65,7 @@ Everything stays inside this repo root. No absolute paths, no imports of `orbit_
 | --- | --- | --- |
 | `COSMOS_DATABASE_URL` | `postgresql+psycopg://cosmos:cosmos@db:5432/cosmos` | DB |
 | `COSMOS_PUBLIC_URL` | `http://localhost:8000` | used in OAuth callback and printed run URLs |
-| `COSMOS_SECRET_KEY` | (required, no default in prod) | signs session cookies |
+| `COSMOS_SECRET_KEY` | (required, no default in prod) | signs session cookies; at least 32 characters (the server refuses to start otherwise), except on a local dev-login instance without GitHub sign-in |
 | `COSMOS_GITHUB_CLIENT_ID` / `COSMOS_GITHUB_CLIENT_SECRET` | | OAuth app |
 | `COSMOS_ACCESS_REPO` | `` | e.g. `wlanderson0/ma-auto-evals`: anyone with read access may log in |
 | `COSMOS_ALLOWED_LOGINS` | `` | comma list, always allowed |
@@ -77,7 +78,9 @@ Everything stays inside this repo root. No absolute paths, no imports of `orbit_
 | `COSMOS_DB_POOL_SIZE` / `COSMOS_DB_MAX_OVERFLOW` | `5` / `10` | database connections each server or worker process keeps open / may add under load (1 to 200 / 0 to 500) |
 | `COSMOS_STALE_UPLOAD_HOURS` | `24` | an upload still `uploading` with nothing received for this long is abandoned and soft-deleted (1 to 87600, i.e. ten years) |
 | `COSMOS_DISK_WARN_PCT` / `COSMOS_DISK_REFUSE_PCT` | `70` / `90` | each above 0 and at most 100; refuse not below warn |
-| `COSMOS_DEV_LOGIN` | `false` | if true, `/auth/dev-login?login=x` creates a session without GitHub (tests/local only; refused when PUBLIC_URL is https) |
+| `COSMOS_FORWARDED_ALLOW_IPS` | `127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7` | peers whose `X-Forwarded-For` / `X-Forwarded-Proto` uvicorn believes (addresses, networks or `*`; empty means the default; anything else stops the start). The client address the per-IP limits count (share links, OAuth client registration, share view counts) and dev login's local check come from it |
+| `COSMOS_MAX_REQUEST_MB` | `2` | largest request body most routes accept (1 to 1024): a larger one is refused with 413 by its `Content-Length`, or as soon as that many bytes have arrived, before the route reads or parses it. `POST /api/uploads` takes up to 32 MB, `POST /api/runs/{slug}/annotations` 16 MB, `POST /api/feedback` 8 MB and the GitHub webhook 25 MB (or this value, when larger); a blob's `PUT` is bounded by the size its upload announced instead, and `POST /oauth/register` by its own 16 KB limit |
+| `COSMOS_DEV_LOGIN` | `false` | if true, `/auth/dev-login?login=x` creates a session without GitHub (tests/local only; refused when PUBLIC_URL is https, and 403 for a client outside loopback, private and link-local addresses); `cosmos serve` prints a warning at start while it is on |
 
 Repo-access check: with the user's OAuth token (scope `read:user repo` is NOT requested; request `read:org`
 only if needed). Use `GET /repos/{ACCESS_REPO}` with the user token; 200 = access. Store `access_checked_at`;
@@ -91,6 +94,7 @@ otherwise `read:user`. Never store the GitHub token in plaintext beyond the sess
   Default role on first login: `uploader` (team members upload). Admins from `COSMOS_ADMIN_LOGINS`.
 - `api_tokens(id, user_id, name, prefix, token_hash sha256, scope enum full|upload, created_at, last_used_at, revoked_at)`. Token format `cos_<prefix8>_<secret32>`.
 - `web_sessions(id text pk random, user_id, created_at, expires_at)`; cookie `cosmos_session` (HttpOnly, SameSite=Lax, Secure when https).
+- `login_pins(login text pk, github_id bigint, created_at)` (`0035_login_pins`): the GitHub account first seen with each lower-cased login, recorded at every GitHub sign-in; what `COSMOS_ADMIN_LOGINS` and `COSMOS_ALLOWED_LOGINS` grant by a bare login goes only to it (see "Configuration" under projects). The migration fills it from existing users: first the login of each row a later account pushed aside (`<login>~<github id>`), then every row's current login.
 - `commits(id, sha text unique (full or short as given), short_sha, branch, pr int null, message, authored_at null)`
 - `runs(id, slug unique (8-char base32), commit_id null, uploader_id, name, status enum uploading|queued|parsing|ready|failed, error text, manifest jsonb, created_at, ready_at, pinned bool, deleted_at, bytes bigint)`
 - `blobs(sha256 pk, size, content_type, storage_key, created_at)`; `run_files(run_id, path text, sha256 fk, kind enum eval|results|findings|report|manifest|other)` unique(run_id, path)
@@ -222,7 +226,8 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
   (and `.png .jpg .jpeg .webp .md` since spec 16, with images validated first and files past a limit left out: see "Redesign: Reports", "Uploads");
   refuses files named `.env*`, `*.pem`, or with `key`/`keys`/`apikey` as a word in a non-`.json`, non-`.eval` name
   (`cosmos.scan.secret_like_name`, shared with the server); scans every file's content (`.eval` members too, see
-  "Review fixes") for `sk-[A-Za-z0-9_-]{20,}`, `sk-or-v1-`, `sk-ant-`, `AKIA[0-9A-Z]{16}`, `ghp_`, `github_pat_`;
+  "Review fixes") for `sk-[A-Za-z0-9_-]{20,}`, `sk-or-v1-`, `sk-ant-`, `AKIA[0-9A-Z]{16}`, `ghp_`, `github_pat_`
+  and the rest of `cosmos.scan.SECRET_PATTERNS`;
   on hit, abort naming file+pattern (never printing the secret). Then POST uploads → PUT missing blobs
   (progress) → finish → print URL. Exit 0/1.
 - `cosmos import-drive DIR --pr N --sha S` same as upload for a downloaded Drive folder (layout `<scenario>/...` + `results-*.json`).
@@ -380,6 +385,16 @@ Additions:
   `gho_/ghs_/ghu_/ghr_` and `hf_` must also end their word (no letter, digit, `_` or `-` after it), so a base64url
   blob such as OpenAI's encrypted reasoning does not match. cosmos's own API tokens
   (`cos_<prefix8>_<secret32>`) and CI upload tokens (`cos_up_<payload>.<mac>`) are secrets too (`cos_`).
+  Other providers' keys are found by their prefixes: xAI `xai-`, Groq `gsk_`, Together `tgp_v1_`, Fireworks
+  `fw_`, Replicate `r8_`, AWS temporary key ids `ASIA…`, Google OAuth access tokens `ya29.`, Slack tokens
+  `xox…` and webhook URLs (`hooks.slack.com/...`), GitLab `glpat-`, npm `npm_` and PyPI `pypi-AgE…`; the short
+  prefixes (`xai-`, `gsk_`, `fw_`, `r8_`, `npm_`) must also not follow `_` or `-` and must end their word.
+  Keys without a prefix are found where they are assigned to a well-known variable (`API key assignment`:
+  `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AZURE_OPENAI_API_KEY`, `AZURE_API_KEY`, `WANDB_API_KEY`,
+  `MISTRAL_API_KEY`, `COHERE_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `GROQ_API_KEY`, `XAI_API_KEY`,
+  `DEEPSEEK_API_KEY`, `REPLICATE_API_TOKEN`, upper or lower case): the name, up to eight quotes, spaces,
+  backslashes, `=` or `:`, then 32 or more of `[A-Za-z0-9/+]`. Runs stored before a pattern was added need
+  `cosmos rescan`.
   Comments are scanned too: `POST` and `PATCH /api/comments` refuse a body holding a secret with 422 "body:
   contains a secret matching pattern X; ..." (naming the pattern, never the text), as feedback, highlights and
   MCP's `post_comment` do, since a comment goes on into mentions, emails, share links and what agents read.
@@ -404,6 +419,9 @@ Additions:
   agents' thread again if it ends. `cosmos worker --check` exits 0 when the worker's heartbeat file (touched
   after each heartbeat that reached the database) is under 2 minutes old: the compose file's worker
   healthcheck.
+- **Table sweep**: the same hourly worker sweep deletes rows nothing needs any more (`worker.purge_tables`):
+  web sessions past `expires_at`, OAuth clients (registered or fetched) that never got a token and hold no
+  grant a day after they appeared, with their codes, and `done` or `failed` jobs finished over 30 days ago.
 - **Abandoned uploads** (v1.1): a run's upload activity is its announce or latest resume (`created_at`) and each blob it receives
   (`blobs.scanned_at`, set by the PUT). A run still `uploading` with no activity for `STALE_UPLOAD_HOURS` is
   soft-deleted, like an admin delete (`cosmos compact` purges it with its unused blobs after 30 days), by the worker (checked at
@@ -424,7 +442,8 @@ Additions:
 - **HTTP hardening**: `TrustedHostMiddleware` accepts only the `PUBLIC_URL` host, `localhost`, `127.0.0.1`
   and `COSMOS_ALLOWED_HOSTS` (400 otherwise). Cookie-authenticated POST/PUT/PATCH/DELETE must carry a
   same-origin `Origin` (or, without one, `Sec-Fetch-Site: same-origin|none`), else 403; bearer-token calls
-  are unaffected. Responses over 1 KB are gzip-compressed (zip downloads excluded).
+  are unaffected. Responses over 1 KB are gzip-compressed (zip downloads excluded). With an https
+  `PUBLIC_URL` every response carries `Strict-Transport-Security: max-age=31536000`.
 - **Auth pages**: `GET /auth/signed-out` (where the SPA's Sign out lands; it does not start a new login);
   `/auth/login` without an OAuth app answers browsers (`Accept: text/html`) with an HTML page linking dev
   login when it is enabled.
@@ -609,13 +628,17 @@ Changed:
   `(sha256, size)` is already stored is not asked for those bytes, whichever project stored them, and its run
   then serves them. So an uploader who knows the exact hash of another project's file learns that the server
   holds it and can read it through their own run. This is accepted: full hashes are shown nowhere in the API or
-  the UI (the CLI prints 12 characters), so it takes the file's hash from outside cosmos, typically from someone
-  who had the file. Making a project prove it has the bytes (upload them once per project) would close it.
+  the UI (the CLI prints 12 characters, and a report document's `source.sha256` holds the first 12), so it
+  takes the file's hash from outside cosmos, typically from someone who had the file. Making a project prove it
+  has the bytes (upload them once per project) would close it. A blob nobody has sent yet takes the size the
+  latest announcement gives (the PUT checks the bytes against it and the hash), so announcing a file's hash
+  with a wrong size and never sending it does not block other uploads of that file; once stored, a different
+  size is 400.
 - `/api/admin/*` is site-admin only. `stats` adds `per_run[].project` (and `per_run[].name`:
   the run's name, null without one) and `per_project:[{slug, name, bytes,
   runs, members, last_run_at, quota_bytes (effective; null = unlimited)}]`. Users: `role` is `user|site_admin`
   and each user has `projects:[{slug, role, source}]`; `PATCH {role: user|site_admin, disabled?}`; a site admin
-  cannot demote or disable themselves (400), and a login in `ADMIN_LOGINS` cannot be demoted (400).
+  cannot demote or disable themselves (400), and a user who holds an `ADMIN_LOGINS` entry cannot be demoted (400).
 - **Admin webhook**: with `ADMIN_WEBHOOK_URL` set, each pending request POSTs `{"text", "event":
   "project_request", "id", "slug", "requested_by"}` there in the background (best effort; failures are logged
   without the URL). Requesters see the decision on `/projects/new` and on their home page (`/`), which shows
@@ -629,6 +652,13 @@ Changed:
 | `COSMOS_ACCESS_REPO` | `` | read by the migration to projects (0005), which creates the first project linked to this repo; changing it later changes nothing |
 | `COSMOS_ALLOWED_LOGINS` | `` | logins that may always open the first project (the one the migration created; as `uploader` without a member row); once it is deleted they open nothing |
 | `COSMOS_ADMIN_LOGINS` | `` | logins that are site admins |
+
+Both lists take `login` or `login:github_id` entries. A bare login counts only for the GitHub account first
+seen with it (`login_pins`, filled at every GitHub sign-in): GitHub frees a renamed or deleted account's login,
+and whoever registers it later is not granted anything (the server logs a warning naming the entry form that
+would grant it). With `:github_id` only that account counts. A user row without a GitHub account yet (a dev
+login, or a row made by `cosmos create-admin` before its first sign-in) counts by login. A malformed entry
+stops the server at start.
 | `COSMOS_ACCESS_CHECK_MINUTES` | `60` | how long a repo-access check is trusted (1 to 1440) |
 | `COSMOS_PROJECT_CREATION` | `approval` | `approval`: anyone may request a project and a site admin approves it; `admin`: only site admins create projects (requests are refused, users without a project cannot sign in); `open`: requests are approved at once. In `approval` and `open` any GitHub account can sign in (seeing no project until it gets one), which v1 refused: set `admin` to keep sign-in closed |
 | `COSMOS_DEFAULT_PROJECT_QUOTA_GB` | `20` | storage quota of a project without its own (0 = unlimited) |
@@ -2280,12 +2310,12 @@ fails only the App's own calls (as GitHub not answering).
   names) takes CI uploads at once. Best effort: nothing without an App, or when GitHub does not answer (the
   setup page, `cosmos github-sync` and the installation webhooks fill it in later). A link made while the
   installation is suspended is inactive.
-- Linking a **public** repository (adding a repo link, a project request, the setup page's link) also takes
-  push access to it (`permissions.push`, `maintain` or `admin` of `GET /repos/{r}`), except for site admins:
-  anyone can read a public repository, and a link decides who opens the project and, with the App, where the
-  repository's CI uploads, check runs and comments go. Otherwise 422 "X is public: linking it takes push
-  access to it on GitHub". A private repository needs read access, as before. A dev login without a GitHub
-  token is trusted (local instances only).
+- Linking a repository, public or private (adding a repo link, a project request, the setup page's link),
+  takes push access to it (`permissions.push`, `maintain` or `admin` of `GET /repos/{r}`), except for site
+  admins: anyone can read a public repository and an outside collaborator may read a private one, while a
+  link decides who opens the project and, with the App, where the repository's CI uploads, check runs and
+  comments go, so it is not for whoever reads the repo and links it first. Otherwise 422 "linking X takes
+  push access to it on GitHub". A dev login without a GitHub token is trusted (local instances only).
 
 ### Webhooks
 

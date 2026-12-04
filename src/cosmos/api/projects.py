@@ -266,9 +266,9 @@ def readable(
     expire); 422 naming the first one they cannot. A dev-login user without a GitHub token is trusted
     (local instances only). With the GitHub App, a repo it is not installed on cannot be read.
 
-    A public repo, which anyone can read, also takes push access unless the user is a site admin: a link
-    decides who opens the project and, with the GitHub App, where the repository's CI uploads, check runs
-    and comments go, so it is not for whoever links the repo first."""
+    Linking also takes push (or admin) access to every repo, public or private, unless the user is a site
+    admin: a link decides who opens the project and, with the GitHub App, where the repository's CI uploads,
+    check runs and comments go, so it is not for whoever can read the repo and links it first."""
     if not repos:
         return {}
     try:
@@ -299,10 +299,8 @@ def readable(
                     "(install it there first)",
                 )
             raise HTTPException(422, f"you cannot read {repo} on GitHub (or it does not exist)")
-        if access.public and not access.push and not site_admin:
-            raise HTTPException(
-                422, f"{access.full_name} is public: linking it takes push access to it on GitHub"
-            )
+        if not (access.push or access.admin or site_admin):
+            raise HTTPException(422, f"linking {access.full_name} takes push access to it on GitHub")
         found[repo] = access
     return found
 

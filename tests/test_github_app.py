@@ -51,8 +51,8 @@ INSTALLATION = 9
 
 @pytest.fixture
 def world(github: FakeGitHub, db: Session) -> FakeGitHub:
-    """org/evals (private, the App installed) linked to the first project; octo reads it, and pushes to the
-    public org/open."""
+    """org/evals (private, the App installed) linked to the first project; octo pushes to it, to org/other and
+    to the public org/open."""
     evals = github.add_repo("org/evals", repo_id=11)
     github.add_repo("org/other", repo_id=12)
     github.add_repo("org/secret", repo_id=13)
@@ -61,7 +61,7 @@ def world(github: FakeGitHub, db: Session) -> FakeGitHub:
     github.add_repo("org/no-app", repo_id=16)
     github.install(INSTALLATION, "org", ["org/evals", "org/other", "org/secret", "org/open"])
     github.add_user(
-        "octo", reads=("org/evals", "org/other", "org/open-no-app", "org/no-app"), writes=("org/open",)
+        "octo", reads=("org/open-no-app", "org/no-app"), writes=("org/evals", "org/other", "org/open")
     )
     db.add(
         ProjectRepo(
@@ -285,7 +285,7 @@ def test_an_unreadable_app_key_stops_the_start_not_every_request(make_app, app_s
 @pytest.mark.parametrize(
     ("repo", "readable"),
     [
-        ("org/evals", True),  # private, App installed, octo reads it
+        ("org/evals", True),  # private, App installed, octo pushes to it
         ("org/open", True),  # public, App installed
         ("org/no-app", False),  # private, octo reads it, App not installed: GitHub answers 404
         ("org/open-no-app", False),  # public: any token reads it, so the App's installation decides
@@ -312,28 +312,29 @@ def test_repo_access_means_the_app_is_installed_and_the_user_reads_it(
         assert "cosmos GitHub App is not installed" in response.json()["detail"]
 
 
-def test_a_public_repo_is_linked_only_by_someone_who_can_push_to_it(
+def test_a_repo_is_linked_only_by_someone_who_can_push_to_it(
     app_client, make_app, app_settings, world, db, make_project
 ):
-    """Anyone reads a public repository, so reading it does not show it is yours: with the App, a link also
-    decides where the repository's CI uploads go. Linking a public repo takes push access (or a site admin);
-    a private one, read access, as before."""
+    """Reading a repository does not show it is yours (anyone reads a public one; an outside collaborator may
+    read a private one), and with the App a link also decides who opens the project and where the
+    repository's CI uploads go. So linking any repo takes push access, or a site admin."""
     db.execute(delete(ProjectRepo))
     db.commit()
     world.add_user("octo", reads=("org/evals", "org/other", "org/open"))
     sign_in(app_client, world)
     grant(db, 1, octo(db).id, "admin")
     db.commit()
-    refused = app_client.post("/api/projects/default/repos", json={"full_name": "org/open"})
-    assert refused.status_code == 422
-    assert refused.json()["detail"] == "org/open is public: linking it takes push access to it on GitHub"
     setup = f"/api/github/installations/{INSTALLATION}/link"
-    assert app_client.post(setup, json={"project": "default", "repos": ["org/open"]}).status_code == 422
-    request = {"slug": "open", "name": "Open", "repos": ["org/open"]}
-    assert app_client.post("/api/project-requests", json=request).status_code == 422
-    assert app_client.post("/api/projects/default/repos", json={"full_name": "org/evals"}).status_code == 201
+    for repo in ("org/open", "org/evals"):
+        refused = app_client.post("/api/projects/default/repos", json={"full_name": repo})
+        assert refused.status_code == 422
+        assert refused.json()["detail"] == f"linking {repo} takes push access to it on GitHub"
+        assert app_client.post(setup, json={"project": "default", "repos": [repo]}).status_code == 422
+        request = {"slug": "mine", "name": "Mine", "repos": [repo]}
+        assert app_client.post("/api/project-requests", json=request).status_code == 422
 
-    world.add_user("octo", reads=("org/evals", "org/other"), writes=("org/open",))
+    world.add_user("octo", reads=("org/other",), writes=("org/evals", "org/open"))
+    assert app_client.post("/api/projects/default/repos", json={"full_name": "org/evals"}).status_code == 201
     assert app_client.post("/api/projects/default/repos", json={"full_name": "org/open"}).status_code == 201
     with TestClient(make_app(app_settings)) as admin:  # a site admin decides which teams get projects
         dev_login(admin, "ada", "admin")
@@ -1061,6 +1062,87 @@ def test_github_app_migration_round_trip(engine: Engine, pg_url: str):
         assert not added_tables & tables and not added_columns & columns
         migrations.upgrade(url)
         assert added_tables <= state()[0]
+    finally:
+        scratch.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+
+
+# --- logins GitHub frees ----------------------------------------------------------------------
+
+
+def test_a_reregistered_admin_login_is_not_a_site_admin(make_app, app_settings, github, db, caplog):
+    """COSMOS_ADMIN_LOGINS names a login, and GitHub frees a renamed account's login for anyone. The grant
+    stays with the GitHub account first seen with it; a stranger who registers the login gets nothing."""
+    app = make_app(app_settings.model_copy(update={"admin_logins": "alice", "allowed_logins": "alice"}))
+    github.add_user("alice", user_id=1001)
+    with TestClient(app) as real:
+        sign_in(real, github, "alice")
+        assert real.get("/api/me").json()["site_role"] == "site_admin"
+    # alice renames her account; a stranger registers "alice"
+    github.users.pop("alice")
+    github.add_user("alice2", user_id=1001)
+    github.add_user("alice", user_id=666)
+    with TestClient(app) as stranger, caplog.at_level("WARNING", logger="cosmos.auth"):
+        sign_in(stranger, github, "alice")
+        me = stranger.get("/api/me").json()
+        assert (me["login"], me["site_role"], me["projects"]) == ("alice", "user", [])
+    assert "COSMOS_ADMIN_LOGINS lists alice" in caplog.text
+    with TestClient(app) as renamed:
+        sign_in(renamed, github, "alice2")
+        assert renamed.get("/api/me").json()["site_role"] == "site_admin"
+    stranger_row = db.scalar(select(User).where(User.github_id == 666))
+    assert stranger_row.role == "user"
+
+
+def test_an_admin_login_can_name_its_github_account(make_app, app_settings, github):
+    """`login:github_id` grants to that account only, even the first time the login is seen."""
+    app = make_app(app_settings.model_copy(update={"admin_logins": "bob:42"}))
+    github.add_user("bob", user_id=7)
+    with TestClient(app) as other:
+        sign_in(other, github, "bob")
+        assert other.get("/api/me").json()["site_role"] == "user"
+    github.add_user("bob", user_id=42)
+    with TestClient(app) as bob:
+        sign_in(bob, github, "bob")
+        assert bob.get("/api/me").json()["site_role"] == "site_admin"
+
+
+def test_login_lists_are_checked_at_start(settings):
+    custom = settings.model_copy(update={"admin_logins": " Ann , bob:42,,"})
+    assert custom.admin_login_entries == {"ann": None, "bob": 42}
+    assert custom.admin_login_set == frozenset({"ann", "bob"})
+    with pytest.raises(ValueError, match="login:numeric-github-id"):
+        Settings(**{**settings.model_dump(), "admin_logins": "bob:x"})
+
+
+def test_login_pins_migration_seeds_earlier_holders(engine: Engine, pg_url: str):
+    """0035 pins each existing login to its earliest known account: a row a later account pushed aside
+    (`<login>~<id>`) wins over the row that holds the login now."""
+    name = "cosmos_migration_0035"
+    admin = engine.execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+            conn.execute(text(f"CREATE DATABASE {name}"))
+    except DBAPIError as exc:  # a COSMOS_TEST_DATABASE_URL role without CREATEDB
+        pytest.skip(f"cannot create a scratch database: {type(exc.orig).__name__}")
+    url = make_url(pg_url).set(database=name).render_as_string(hide_password=False)
+    scratch = create_engine(url)
+    try:
+        migrations.upgrade(url)
+        migrations.downgrade(url, "0034")
+        with scratch.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO users (login, github_id) VALUES "
+                    "('Alice~1001', 1001), ('Alice', 666), ('bob', 7), ('dev', NULL)"
+                )
+            )
+        migrations.upgrade(url)
+        with scratch.connect() as conn:
+            pins = dict(conn.execute(text("SELECT login, github_id FROM login_pins")).all())
+        assert pins == {"alice": 1001, "bob": 7}
     finally:
         scratch.dispose()
         with admin.connect() as conn:

@@ -1061,7 +1061,9 @@ def document(
             else {
                 "run": {"slug": run.slug, "name": run.name},
                 "path": source.key.split(":", 2)[2],
-                "sha256": source.sha256,
+                # 12 characters, as the CLI prints: a full hash would let any uploader on the server read the
+                # file through a run of their own (blobs are shared by hash), even after a share link ends.
+                "sha256": source.sha256[:12],
                 "size": source.size if source.size is not None else len(source.body().encode()),
             }
         ),

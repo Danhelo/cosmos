@@ -242,7 +242,7 @@ def settings(pg_url: str, tmp_path: Path) -> Settings:
     return Settings(
         database_url=pg_url,
         public_url="http://testserver",
-        secret_key="test-secret-key",
+        secret_key="test-secret-key-at-least-32-characters",
         github_client_id="test-client-id",
         github_client_secret="test-client-secret",
         access_repo="",

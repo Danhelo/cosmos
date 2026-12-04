@@ -59,6 +59,10 @@ class FileEntry(BaseModel):
     size: int = Field(ge=0)
 
 
+MAX_MANIFEST_BYTES = 1024 * 1024
+"""Largest manifest an upload may announce, as JSON (a manifest is a few KB; it is stored with the run)."""
+
+
 class UploadCreate(BaseModel):
     manifest: dict[str, Any] = Field(default_factory=dict)
     files: list[FileEntry] = Field(min_length=1, max_length=50_000)
@@ -431,6 +435,8 @@ def create_upload(
     db: DbSession,
     settings: SettingsDep,
 ) -> dict:
+    if len(json.dumps(body.manifest, default=str)) > MAX_MANIFEST_BYTES:
+        raise HTTPException(413, f"manifest: larger than {MAX_MANIFEST_BYTES // 1024 // 1024} MB")
     if _holds_nul(body.manifest):
         raise HTTPException(400, "manifest: holds a NUL character")
     project = upload_project(caller, body.manifest)
@@ -471,8 +477,15 @@ def create_upload(
         )
     known = {b.sha256: b for b in db.scalars(select(Blob).where(Blob.sha256.in_(sizes)))}
     for sha, size in sizes.items():
-        if known[sha].size != size:
-            raise HTTPException(400, f"blob {sha[:12]}… already exists with a different size")
+        if known[sha].size == size:
+            continue
+        if known[sha].storage_key is None:
+            # Nobody has sent these bytes yet, so the size an earlier upload announced proves nothing: one
+            # that announced a wrong size and never sent the file must not block everyone else's upload of
+            # it. The PUT checks the bytes against the size and the hash.
+            known[sha].size = size
+            continue
+        raise HTTPException(400, f"blob {sha[:12]}… already exists with a different size")
 
     announced = {path: entry.sha256 for path, entry in files.items()}
     if (run := _unfinished_upload(db, caller, project, manifest, announced, source)) is not None:
