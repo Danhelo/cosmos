@@ -4,6 +4,13 @@ Status: proposed 2026-11-12 · Depends on: [20](20-live-steering-security.md) (r
 (parser and adapters), spec 15 of the redesign (the live stream: `live_events`, `/api/live`, `useLive`),
 spec 18 of the redesign (run and sample pages) · Migration: `0034_live_runs`
 
+Partly built in cosmos 2.0.0, off by default (`COSMOS_LIVE_RUNS`). Built so far: the live-run server (21-A),
+the provisional parse (21-B), the Inspect plugin, `cosmos live open`, `cosmos live end` and `cosmos upload
+--live-run` (21-C), and minimal live state on the run and sample pages (part of 21-D: the run page, the runs
+list and a provisional sample); in ma-auto-evals, `orbit_audit.l1.run` opens one live run for its subprocesses
+(21-E). Not built: the rest of 21-D, what §1 and §7 describe beyond that (Home, follow and hold in the
+transcript, the mock's scripted live run, the browser checks).
+
 ## Goal
 
 A run appears in cosmos when it starts, with a link printed in the terminal. Its samples fill in as they
@@ -150,7 +157,7 @@ today.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `COSMOS_LIVE_RUNS` | `true` | Site switch for this spec's endpoints |
+| `COSMOS_LIVE_RUNS` | `false` | Site switch for this spec's endpoints (off until a site admin turns it on) |
 | `COSMOS_LIVE_MAX_SAMPLE_MB` | `64` | Stored event bytes per sample before its stream is dropped |
 | `COSMOS_LIVE_MAX_RUN_MB` | `1024` | The same per run |
 | `COSMOS_LIVE_STALL_MINUTES` | `30` | Quiet time after which a `running` run shows as stalled |

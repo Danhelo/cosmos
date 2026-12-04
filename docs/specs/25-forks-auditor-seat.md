@@ -5,6 +5,11 @@ Status: outline, proposed 2026-11-12. Not ready to build: it changes specified b
 first · Depends on: [20](20-live-steering-security.md), [21](21-live-runs.md), [22](22-steering.md) (the
 mailbox), [23](23-runner-launches.md) (recipes), [26](26-signed-requests.md) (signatures) · Migration: none expected in cosmos beyond 21 to 23
 
+Not built in cosmos 2.0.0. Built so far: nothing, in cosmos or in ma-auto-evals (checked 2026-12-04):
+ma-auto-evals has no replay from a saved log, no fork command, no `human:` author and no human auditor policy;
+its Level 0 seat (`orbit_audit.l1.seat`) gives a seat to the LLM auditor, not to a person. Not built: Part 1
+(branch from here) and Part 2 (the auditor's seat).
+
 ## Goal
 
 Two ways for a person to do what the L1 auditor does.

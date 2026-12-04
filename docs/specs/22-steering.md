@@ -7,6 +7,13 @@ Status: proposed 2026-11-12 · Depends on: [20](20-live-steering-security.md) (r
 two releases (§9): controls first; text from cosmos (`note`, free-text `answer`) only where the program
 declared that it cannot become code on the machine (a sandbox, or no model-written code: rule R18)
 
+Not built in cosmos 2.0.0. Built so far, in ma-auto-evals only: the mailbox reader, `program.json`, the
+controls, `ask_researcher`, the `l2_steer` record and the local `steer` command (22-C), and the sandbox of §6
+with its check command (22-S). Not built: everything on the cosmos side: the migration, endpoints and parser
+adapter (22-A), the plugin's side of the mailbox (22-B) and the web controls and text (22-D, 22-E). Steering
+from cosmos is not available yet; an audit can be steered only on its own machine, with the local command
+(§5.1).
+
 ## Goal
 
 While an L2 audit runs, its owner and stewards control it from cosmos: pause, resume, stop and conclude,

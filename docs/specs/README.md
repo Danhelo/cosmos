@@ -2,7 +2,8 @@
 
 Proposed with Daniel on 2026-10-29 (brainstorm doc "cosmos: next features brainstorm"). Built so far: 01 and
 03 (wave 1), 02, 04, 06, 07, 09 and 10 (wave 2), 05 and 08 (wave 3, 08 as 08a and 08b). 11 to 13
-(wave 4, approved 2026-11-07) are not built yet. Each
+(wave 4, approved 2026-11-07) and 14 to 19 (the redesign) are built too; 20 to 26 mostly are not (the table's
+last column). Each
 file is one feature, written so it can be built as its own pull request by one agent or person, against
 `docs/SPEC.md` (the v1 contract) and `docs/design.md` (the agreed design). When a spec lands, its contract moves into SPEC.md in the same PR, as AGENTS.md requires.
 
@@ -94,34 +95,34 @@ specs share; a ruling wins over spec text.
 
 ## The specs
 
-| # | Spec | One line |
-| --- | --- | --- |
-| 01 | [Projects](01-projects.md) | Several teams on one server: projects, members, repo-based access, quotas |
-| 02 | [GitHub App](02-github-app.md) | Narrow-permission login, secretless CI uploads (OIDC), check runs, webhooks |
-| 03 | [Inspect ingest and adapters](03-inspect-ingest.md) | Any Inspect log; adapters for orbit_audit, Orbit, inspect_swarm; per-agent views |
-| 04 | [MCP server](04-mcp-server.md) | Remote MCP with cosmos as OAuth server; works in Claude, ChatGPT, Codex, Cursor, Gemini CLI |
-| 05 | [Agents in threads](05-agents.md) | Agents as project members, @-mentions, inbox, bridge and hosted runners |
-| 06 | [Run health and comparison](06-health.md) | Clean/dirty badges, baseline comparison, regressions |
-| 07 | [Feedback](07-feedback.md) | Feedback button with page context, admin inbox, optional GitHub issue |
-| 08 | [Researcher experience](08-researcher-ux.md) | Range links, highlights board, compare, reproduce, keyboard, notifications, saved searches |
-| 09 | [Share links](09-share-links.md) | Opt-in, expiring, read-only links for people without an account |
-| 10 | [Distribution](10-distribution.md) | Published CLI, public upload action, first-run setup, self-host docs |
-| 11 | [L2 studies](11-l2-studies.md) | Per-target results, factor grids and chance checks for ma-auto-evals L2 experiments |
-| 12 | [L2 review](12-l2-review.md) | Study page, L2's claims with citations and a recount, opt-in blind review, judge audits, "Not right" on proposals |
-| 13 | [Tags](13-tags.md) | Tags on runs, samples, branches and messages, tag filters, and L2's annotations imported |
-| 14 | [Shell, Home and command palette](14-shell-home-palette.md) | Left sidebar, Home, a Studies list, the command palette, the side panel (Threads, Ask, Details) |
-| 15 | [Threads and agents](15-threads-agents.md) | Resolvable threads, Markdown answers, agent traces shown live, private Ask, the Agents page |
-| 16 | [Reports](16-reports.md) | The reports shelf, image and Markdown uploads, HTML reports in a sandboxed frame, the write-up page |
-| 17 | [Study and blind review](17-study-review.md) | The study page, the veil, blind review with evidence shaped to the claim |
-| 18 | [Run, sample and list pages](18-run-sample-pages.md) | The run page and its constellation, the reading-first transcript, the lists |
-| 19 | [Motion and detail](19-motion-detail.md) | Motion tokens, the few shared movements, empty and loading states, the reduced-motion check |
-| 20 | [Live and steering: rules](20-live-steering-security.md) | Permissions, threat model and the eighteen rules that specs 21 to 26 must keep |
-| 21 | [Live runs](21-live-runs.md) | A run shows while it runs: an Inspect hook streams events, a provisional parse, live pages |
-| 22 | [Steering](22-steering.md) | Notes to the L2 auditor, questions from it, pause, stop and budget, all recorded in the run |
-| 23 | [Runner and launches](23-runner-launches.md) | `cosmos runner`: re-run with a change, follow-up audits and re-judging, from recipes on the researcher's machine |
-| 24 | [Hypotheses and watches](24-hypotheses-watches.md) | Hypotheses with the runs and claims that test them, predictions before results; watches on live runs |
-| 25 | [Forks and the auditor's seat](25-forks-auditor-seat.md) | Outline: branch a finished transcript from a chosen point; a person as the L1 auditor |
-| 26 | [Signed requests](26-signed-requests.md) | Passkeys, keys trusted on the machine, what is signed and verified, the setup walkthrough |
+| # | Spec | One line | Built in 2.0.0 |
+| --- | --- | --- | --- |
+| 01 | [Projects](01-projects.md) | Several teams on one server: projects, members, repo-based access, quotas | yes |
+| 02 | [GitHub App](02-github-app.md) | Narrow-permission login, secretless CI uploads (OIDC), check runs, webhooks | yes |
+| 03 | [Inspect ingest and adapters](03-inspect-ingest.md) | Any Inspect log; adapters for orbit_audit, Orbit, inspect_swarm; per-agent views | yes |
+| 04 | [MCP server](04-mcp-server.md) | Remote MCP with cosmos as OAuth server; works in Claude, ChatGPT, Codex, Cursor, Gemini CLI | yes |
+| 05 | [Agents in threads](05-agents.md) | Agents as project members, @-mentions, inbox, bridge and hosted runners | yes |
+| 06 | [Run health and comparison](06-health.md) | Clean/dirty badges, baseline comparison, regressions | yes |
+| 07 | [Feedback](07-feedback.md) | Feedback button with page context, admin inbox, optional GitHub issue | yes |
+| 08 | [Researcher experience](08-researcher-ux.md) | Range links, highlights board, compare, reproduce, keyboard, notifications, saved searches | yes |
+| 09 | [Share links](09-share-links.md) | Opt-in, expiring, read-only links for people without an account | yes |
+| 10 | [Distribution](10-distribution.md) | Published CLI, public upload action, first-run setup, self-host docs | yes |
+| 11 | [L2 studies](11-l2-studies.md) | Per-target results, factor grids and chance checks for ma-auto-evals L2 experiments | yes |
+| 12 | [L2 review](12-l2-review.md) | Study page, L2's claims with citations and a recount, opt-in blind review, judge audits, "Not right" on proposals | yes |
+| 13 | [Tags](13-tags.md) | Tags on runs, samples, branches and messages, tag filters, and L2's annotations imported | yes |
+| 14 | [Shell, Home and command palette](14-shell-home-palette.md) | Left sidebar, Home, a Studies list, the command palette, the side panel (Threads, Ask, Details) | yes |
+| 15 | [Threads and agents](15-threads-agents.md) | Resolvable threads, Markdown answers, agent traces shown live, private Ask, the Agents page | yes |
+| 16 | [Reports](16-reports.md) | The reports shelf, image and Markdown uploads, HTML reports in a sandboxed frame, the write-up page | yes |
+| 17 | [Study and blind review](17-study-review.md) | The study page, the veil, blind review with evidence shaped to the claim | yes |
+| 18 | [Run, sample and list pages](18-run-sample-pages.md) | The run page and its constellation, the reading-first transcript, the lists | yes |
+| 19 | [Motion and detail](19-motion-detail.md) | Motion tokens, the few shared movements, empty and loading states, the reduced-motion check | yes |
+| 20 | [Live and steering: rules](20-live-steering-security.md) | Permissions, threat model and the eighteen rules that specs 21 to 26 must keep | rules, no code |
+| 21 | [Live runs](21-live-runs.md) | A run shows while it runs: an Inspect hook streams events, a provisional parse, live pages | in part: 21-A, 21-B, 21-C, minimal 21-D; off by default |
+| 22 | [Steering](22-steering.md) | Notes to the L2 auditor, questions from it, pause, stop and budget, all recorded in the run | no (ma-auto-evals' side only: 22-C, 22-S) |
+| 23 | [Runner and launches](23-runner-launches.md) | `cosmos runner`: re-run with a change, follow-up audits and re-judging, from recipes on the researcher's machine | no |
+| 24 | [Hypotheses and watches](24-hypotheses-watches.md) | Hypotheses with the runs and claims that test them, predictions before results; watches on live runs | no |
+| 25 | [Forks and the auditor's seat](25-forks-auditor-seat.md) | Outline: branch a finished transcript from a chosen point; a person as the L1 auditor | no |
+| 26 | [Signed requests](26-signed-requests.md) | Passkeys, keys trusted on the machine, what is signed and verified, the setup walkthrough | in part: 26-A (off by default), 26-B |
 
 ## Build order
 
@@ -207,8 +208,9 @@ redesign 15 (live stream) ──> 21 live runs ──> 22 steering ──┐
                                    └──────────> 23 runner ────┘         25 (after agreement in ma-auto-evals)
 ```
 
-20 is rules and is read with each of the others. 21's and 26's server and client packages are built (the
-branch `claude/live-runs`); their pages can be built now that the redesign is on `main` (2026-11-16). 22
+20 is rules and is read with each of the others. 21's and 26's server and client packages are built (21-A
+to 21-C, 26-A and 26-B), both off by default on the server; of their pages only minimal live state on the
+run and sample pages is (part of 21-D). Nothing of 22 to 25 is built in cosmos. 22
 and 23 are independent of each other, except that 23's `l2-followup` recipe waits for 22-S, and both need
 26.
 

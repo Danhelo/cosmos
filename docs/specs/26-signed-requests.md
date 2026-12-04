@@ -6,6 +6,11 @@ on: [20](20-live-steering-security.md) (rules R17 and R18), [22](22-steering.md)
 [23](23-runner-launches.md) (what is signed), specs 14, 15 and 17 of the redesign (account settings, the
 composer, the focused "review" layout) · Migration: `0035_passkeys`
 
+Partly built in cosmos 2.0.0. Built so far: the passkey server (26-A: enrolment, listing, the verification
+helper and the vectors), behind `COSMOS_PASSKEYS`, off by default, and the trust file with `cosmos keys`
+(26-B). Not built: the Keys page, the walkthrough and signing in the browser (26-C), and signatures on
+requests and launches (26-D), which wait for 22 and 23. Nothing is signed yet, since nothing can be sent.
+
 ## Goal
 
 A request that changes what a program does on a researcher's machine carries a signature made in the
@@ -165,6 +170,7 @@ Two things this spec first left open, as 26-A built them:
 | GET `/api/users/{login}/passkeys?project=` | a member of that project (session, API token, run key, runner token) | | `[{fingerprint, public_key, alg, name, created_at}]` of that member's unrevoked keys: public halves only |
 | POST `/api/passkeys/trusted` | a run key or runner token | `{fingerprints: [...], machine}` | 204; records that this machine declared these keys (informational: it ticks step 4 and fills "Accepts requests from") |
 
+- These endpoints are behind the site switch `COSMOS_PASSKEYS` (default off).
 - `Passkey`: `{id, name, fingerprint, backup_eligible, created_at, last_used_at}`.
 - Passkeys are never accepted for signing in, and enrolling one needs no re-authentication: a key enrolled
   through a stolen session is trusted by no machine until someone runs `cosmos keys trust` on it.
