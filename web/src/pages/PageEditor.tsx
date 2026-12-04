@@ -15,7 +15,7 @@ import { projectName, projectPath, roleIn } from "../lib/projects";
 import { editorState, isSlug } from "../lib/reports";
 import { noteParent, notePage } from "../lib/scope";
 import { blocksSource } from "../lib/writeup";
-import { NotFound } from "./NotFound";
+import { ItemNotFound, NotFound } from "./NotFound";
 
 /** The preview follows the text this long after typing stops. */
 const PREVIEW_MS = 200;
@@ -158,7 +158,13 @@ export function PageEditor() {
   if (id !== undefined) return <EditExisting id={id} />;
   const study = params.get("study");
   const run = params.get("run");
-  if (!study === !run) return <NotFound />;
+  // a page is added to one run's or one study's reports: without one (or with both) there is nothing to add to
+  if (!study === !run)
+    return (
+      <div className="page page-reading">
+        <ItemNotFound title="Add a page from a report">Open a run's or a study's Reports and choose Add a page there.</ItemNotFound>
+      </div>
+    );
   const kind = study ? "study" : "run";
   const slug = (study ?? run)!;
   if (!isSlug(slug)) return <NotFound />;

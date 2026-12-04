@@ -785,7 +785,8 @@ stops the server at start.
     applied before the first paint; nothing changes at 1100px and under (docs/specs/14 §2.7).
   - **Restored place** (`components/ScrollMemory.tsx`, `lib/scrollMemory.ts`; docs/specs/14 §2.7.1): a new page
     starts at the top; Back, Forward and reload return to the old place and, after keyboard use, to the control
-    the person left. While the page draws, the old height is held and `main` waits out of sight
+    the person left. A new page whose link left with the old one puts the focus on `main` (a control still on
+    the page, or a field the page focused, keeps it). While the page draws, the old height is held and `main` waits out of sight
     (`data-restoring` on the root); the person's input or a new navigation cancels. Places are kept per history
     entry in sessionStorage `cosmos.scroll` (at most 50, per tab, in try/catch); pages' own deep-link scrolls
     yield while a restore runs. The share link's router has the same.

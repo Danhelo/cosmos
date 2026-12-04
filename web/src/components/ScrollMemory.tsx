@@ -244,7 +244,15 @@ export function ScrollMemory(): null {
     m.paused = false;
     const rec = m.store.get(key);
     const action = restoreAction({ type, first, documentNav: documentNav(), pathChanged, hasRecord: rec !== undefined });
-    if (action === "top") window.scrollTo(0, 0);
+    if (action === "top") {
+      window.scrollTo(0, 0);
+      // a new page whose link went with the old one: the focus would fall to <body>, so the keyboard and a
+      // screen reader start at main instead (a control still on the page, or a field the page focused, keeps it)
+      if (type === "PUSH" && pathChanged) {
+        const active = document.activeElement;
+        if (!active || active === document.body || !active.isConnected) document.getElementById("main")?.focus({ preventScroll: true });
+      }
+    }
     else if (action === "restore" && rec) m.restore = startRestore(m, rec);
   }, [m, location, type]);
 

@@ -47,6 +47,15 @@ describe("Dialog", () => {
     await m.unmount();
   });
 
+  it("stays open when a press on the backdrop is dragged into its content", async () => {
+    const { m, onClose, dialog, field } = await open();
+    await fire(dialog, "pointerdown");
+    await fire(field, "pointerup");
+    await fire(dialog, "click");
+    expect(onClose).not.toHaveBeenCalled();
+    await m.unmount();
+  });
+
   it("stays open on a click inside its content", async () => {
     const { m, onClose, field } = await open();
     await fire(field, "pointerdown");

@@ -117,9 +117,9 @@ function useRunOrder(slug: string | undefined): { run: RunDetail | null; order: 
     // a shared page reads the project's grid from its link, as the shared run page does
     const grid = share ? share.info.project.grid : (await api.project(run.project).catch(() => null))?.settings.grid;
     return { slug, found: { run, order: gridOrder(sampleGrid(run.samples, run.layout, grid, { factors: run.factors })) } };
-  }, [slug, reader, share, reachable]);
+  }, [slug, reader, share, reachable], { keepPrevious: true });
   const found = state.data?.found;
-  // pending until an answer for this slug is in (the last one stays while the next loads)
+  // pending until an answer for this slug is in (the last run stays while the next one loads)
   return { run: found?.run ?? null, order: found?.order ?? [], pending: Boolean(slug) && reachable && state.data?.slug !== slug };
 }
 
@@ -571,9 +571,13 @@ export function SamplePage() {
   const share = useShare();
   const oneBranch = share?.info.target_type === "branch";
   const sample = useAsync((signal) => reader.sample(id, signal), [id, reader]);
-  const { run, order, pending: runPending } = useRunOrder(sample.data?.run_slug);
-  const me = useMe();
   const data = sample.data;
+  // the run of the last sample shown: previous and next stay in one run, so its order is not asked for again
+  // while the next sample loads
+  const [runSlug, setRunSlug] = useState<string | undefined>(undefined);
+  if (data && data.run_slug !== runSlug) setRunSlug(data.run_slug);
+  const { run, order, pending: runPending } = useRunOrder(runSlug);
+  const me = useMe();
   // the one title format (lib/shell.ts documentTitle, as api/previews.py titles the link):
   // release_team / l1 / epoch 1 · <run> · <project> · cosmos; a shared page names the run only when it knows it
   const projectName = share ? share.info.project.name : data && (me?.projects.find((p) => p.slug === data.project)?.name ?? data.project);

@@ -142,7 +142,7 @@ and `total`; the list density shows every item it got and, past 500, `All {n}` t
 | `/studies/:slug?tab=writeup` | the study's write-up (§2.3), inside spec 17's study page | `StudyWriteup` |
 | `/runs/:slug/reports/*` (the file's path) | a run's Markdown file (§2.3), an image (§2.4) or an HTML page (§2.5) | `pages/ReportPage.tsx` |
 | `/pages/:id` | a page by a person or an agent (§2.6) | `pages/ReportPage.tsx` (mode `page`) |
-| `/pages/new?study={slug}` or `?run={slug}`, `/pages/:id/edit` | the page editor (§2.6) | `pages/PageEditor.tsx` |
+| `/pages/new?study={slug}` or `?run={slug}`, `/pages/:id/edit` | the page editor (§2.6); `/pages/new` with neither (or both) says to add a page from a run's or a study's Reports | `pages/PageEditor.tsx` |
 | `/s/:token/runs/:slug/reports/*`, `/s/:token/pages/:id` (and the study tab under `/s/:token/studies/:slug`) | the same, read-only, through a share link (§7) | the same |
 
 **Redirects** (client, `replace`): `/runs/:slug/reports/writeup.md` of a study's current audit run goes to
