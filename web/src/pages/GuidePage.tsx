@@ -96,8 +96,8 @@ export function GuidePage() {
       <p className="guide-lede">
         cosmos keeps a team&apos;s <a href="https://inspect.aisi.org.uk/">Inspect</a> eval logs in projects. Upload a folder of logs, read its
         transcripts, talk about what you find and let an agent help. Logs from frameworks built on Inspect (multi-agent runs, automated audits) show
-        their extra records too. Commands below are for this server{project ? <> and the project <code>{project}</code></> : null}; replace
-        the words in capitals.
+        their extra records too. Commands below are filled in for this server and the project you are in;
+        replace the words in capitals.
       </p>
       <GuideContents items={STEPS} />
 
