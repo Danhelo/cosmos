@@ -670,7 +670,8 @@ automatically: run it now and then, or from cron next to the backup (`docker com
 compact` from `deploy/`). Until it runs, deleted runs keep their rows and blobs.
 
 `/healthz` answers whenever the web process is up; `/readyz` also checks the database and answers 503 while
-it cannot reach it, so point a load balancer's readiness check there. The worker writes a heartbeat file every
+it cannot reach it, so point a load balancer's readiness check there. The worker writes a heartbeat file (in a directory of its user's own under the temporary directory, so run
+`--check` as the same user) every
 30 seconds; `cosmos worker --check` exits 1 when it is older than two minutes, and the compose file uses it as
 the worker's healthcheck (`docker compose ps` shows the worker "unhealthy" when it is stuck).
 

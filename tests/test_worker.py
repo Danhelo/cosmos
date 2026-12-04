@@ -707,6 +707,29 @@ def test_heartbeat_file_and_check(settings: Settings, clean_db, tmp_path: Path, 
     assert result.exit_code == 1 and "no heartbeat" in result.output
 
 
+def test_the_heartbeat_file_is_the_workers_own(tmp_path: Path):
+    """In the shared temporary directory another local user could make the file and fake the worker's health:
+    it lives in a directory of the user's own, and a file or directory anyone else can write is not believed."""
+    assert worker.HEARTBEAT_FILE.parent.name == f"cosmos-{os.getuid()}"
+    beat = tmp_path / "own" / "worker.heartbeat"
+    worker.touch_private(beat)
+    assert stat.S_IMODE(beat.parent.stat().st_mode) == 0o700 and stat.S_IMODE(beat.stat().st_mode) == 0o600
+    assert worker.heartbeat_age(beat) is not None
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o777)
+    (shared / "worker.heartbeat").touch()
+    assert worker.heartbeat_age(shared / "worker.heartbeat") is None
+    with pytest.raises(PermissionError):
+        worker.touch_private(shared / "worker.heartbeat")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.touch()
+    (beat.parent / "linked").symlink_to(elsewhere)
+    assert worker.heartbeat_age(beat.parent / "linked") is None
+    with pytest.raises(OSError):
+        worker.touch_private(beat.parent / "linked")
+
+
 def test_heartbeat_keeps_a_long_job_from_being_requeued(settings: Settings, db, tmp_path: Path):
     jobs.enqueue(db, jobs.GITHUB_EVENT)
     db.commit()

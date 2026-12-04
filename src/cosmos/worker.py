@@ -19,7 +19,9 @@ from __future__ import annotations
 import _thread
 import contextlib
 import logging
+import os
 import signal
+import stat
 import tempfile
 import threading
 import time
@@ -68,8 +70,10 @@ with a heartbeat after `jobs.LEASE`."""
 STALE_CHECK_EVERY = timedelta(minutes=1)
 HEARTBEAT_SECONDS = 30.0
 """How often the worker touches the jobs it runs and its heartbeat file; well under `jobs.LEASE`."""
-HEARTBEAT_FILE = Path(tempfile.gettempdir()) / "cosmos-worker.heartbeat"
-"""Touched after each heartbeat that reached the database; `cosmos worker --check` reads its age."""
+HEARTBEAT_FILE = Path(tempfile.gettempdir()) / f"cosmos-{os.getuid()}" / "worker.heartbeat"
+"""Touched after each heartbeat that reached the database; `cosmos worker --check` reads its age. In a directory
+of the worker's user's own (mode 0700), and believed only there (`_private`): another local user cannot fake
+the worker's health by making the file in the shared temporary directory."""
 HEARTBEAT_MAX_AGE = 120.0
 """`cosmos worker --check` fails when the heartbeat file is older than this (seconds)."""
 MAX_BACKOFF_SECONDS = 60.0
@@ -478,7 +482,7 @@ class Heartbeat:
             return False
         if self.path is not None:
             try:
-                self.path.touch()
+                touch_private(self.path)
             except OSError as exc:
                 log.warning("heartbeat: cannot touch %s (%s)", self.path, exc)
         return True
@@ -497,9 +501,36 @@ class Heartbeat:
         self.thread.join(timeout=5)
 
 
+def _private(path: Path, kind: int) -> bool:
+    """Whether `path` is of `kind` (stat.S_IFDIR or S_IFREG), not a symlink, owned by this user and writable by
+    no one else."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return stat.S_IFMT(info.st_mode) == kind and info.st_uid == os.getuid() and not info.st_mode & 0o022
+
+
+def touch_private(path: Path) -> None:
+    """Touch the heartbeat file (mode 0600), making its directory (mode 0700) if need be; OSError when the
+    directory or the file is not this user's own."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not _private(path.parent, stat.S_IFDIR):
+        raise PermissionError(f"{path.parent} is not a directory of this user's own (mode 0700)")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        if not _private(path, stat.S_IFREG):
+            raise PermissionError(f"{path} is not a file of this user's own")
+        os.utime(fd)
+    finally:
+        os.close(fd)
+
+
 def heartbeat_age(path: Path = HEARTBEAT_FILE) -> float | None:
     """Seconds since a worker on this machine last reached the database (its heartbeat file), or None when
-    no worker has written one."""
+    no worker of this user has written one (a file or directory someone else made is not believed)."""
+    if not (_private(path.parent, stat.S_IFDIR) and _private(path, stat.S_IFREG)):
+        return None
     try:
         return max(0.0, time.time() - path.stat().st_mtime)
     except OSError:

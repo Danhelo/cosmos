@@ -429,7 +429,9 @@ Additions:
   that doubles up to 60 s, in the main loop and in the agents' thread alike, and the main loop starts the
   agents' thread again if it ends. `cosmos worker --check` exits 0 when the worker's heartbeat file (touched
   after each heartbeat that reached the database) is under 2 minutes old: the compose file's worker
-  healthcheck.
+  healthcheck. The file is `<tmp>/cosmos-<uid>/worker.heartbeat`, in a directory of the user's own (0700, the
+  file 0600); a directory or file another user owns or can write is not believed, so `--check` must run as the
+  worker's user (in the image, it does).
 - **Table sweep**: the same hourly worker sweep deletes rows nothing needs any more (`worker.purge_tables`):
   web sessions past `expires_at`, OAuth clients (registered or fetched) that never got a token and hold no
   grant a day after they appeared, with their codes, and `done` or `failed` jobs finished over 30 days ago.
