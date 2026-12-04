@@ -22,7 +22,13 @@ type HtmlView = Extract<ReportView, { kind: "html"; path: string }>;
 
 /** The status label: what the project lets an uploaded page do. */
 export function scriptsLabel(scripts: boolean): string {
-  return scripts ? "Scripts on · no network" : "Scripts off in this project";
+  return scripts ? "Interactive: its scripts run, with no network access" : "Static: scripts are off in this project";
+}
+
+/** Whether the frame left the uploaded page: a page loads once, so a second load of the same frame is the page
+ * (a link, a form or its script) taking the frame somewhere else, or reloading it. */
+export function navigatedAway(loads: number): boolean {
+  return loads > 1;
 }
 
 /** Opens a URL in a new tab, with no opener and no referrer (the palette's actions). */
@@ -64,6 +70,9 @@ export function FrameReport({
   const [tick, setTick] = useState(0);
   const [frame, setFrame] = useState<{ url?: FrameUrl; error?: Error }>({});
   const [loaded, setLoaded] = useState(false);
+  // the frame's loads since its src was set, and a count that loads the page again (Reload)
+  const [loads, setLoads] = useState(0);
+  const [reloads, setReloads] = useState(0);
   const [theme, setTheme] = useState<ResolvedTheme>(resolvedTheme);
   useEffect(() => watchTheme(setTheme), []);
 
@@ -98,7 +107,10 @@ export function FrameReport({
   const url = frame.url;
   const src = url ? frameSrc(url, theme) : null;
   // a theme change loads the page again: the box waits for it as it did at first
-  useEffect(() => setLoaded(false), [src]);
+  useEffect(() => {
+    setLoaded(false);
+    setLoads(0);
+  }, [src, reloads]);
   const scripts = url ? url.scripts : view.scripts;
   const fileUrl = isAppPath(view.file_url) ? view.file_url : null;
 
@@ -148,15 +160,26 @@ export function FrameReport({
         <ErrorBox error={frame.error} onRetry={() => setTick((t) => t + 1)} />
       ) : (
         <div className={url?.reader ? "report-frame-box report-frame-reader" : "report-frame-box"}>
+          {url && src && navigatedAway(loads) ? (
+            <div className="report-frame-away" role="status">
+              <span>This report left its page: a link or its script took the frame elsewhere.</span>
+              <Button size="sm" onClick={() => setReloads((n) => n + 1)}>
+                Reload the report
+              </Button>
+            </div>
+          ) : null}
           {url && src ? (
             <iframe
-              key={src}
+              key={`${src}#${reloads}`}
               className="report-frame"
               sandbox={url.scripts ? "allow-scripts" : ""}
               src={src}
               title={`${view.path}, uploaded page`}
               referrerPolicy="no-referrer"
-              onLoad={() => setLoaded(true)}
+              onLoad={() => {
+                setLoaded(true);
+                setLoads((n) => n + 1);
+              }}
             />
           ) : null}
           {!loaded ? <p className="report-frame-loading">Loading the page</p> : null}

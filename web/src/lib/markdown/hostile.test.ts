@@ -42,7 +42,7 @@ const ATTRIBUTES = new Set([
   "r",
 ]);
 /** Every class the renderer writes: fixed names, never taken from the text. */
-const CLASSES = new Set(["serif", "md-lead", "md-code", "md-code-head", "md-code-info", "md-code-copy", "code", "table-wrap", "md-table", "table", "md-left", "md-center", "md-right", "mention-chip", "mention-agent", "mention-user", "cite-chip", "btn", "btn-ghost", "btn-small", "copy-label", "copy-stack", "icon", "icon-check"]);
+const CLASSES = new Set(["serif", "md-lead", "display-id", "display-num", "md-code", "md-code-head", "md-code-info", "md-code-copy", "code", "table-wrap", "md-table", "table", "md-left", "md-center", "md-right", "mention-chip", "mention-agent", "mention-user", "cite-chip", "btn", "btn-ghost", "btn-small", "copy-label", "copy-stack", "icon", "icon-check"]);
 
 function render(text: string, options: RenderOptions = {}, mentions?: MentionRef[]): string {
   const root = parseMarkdown(text, { origin: ORIGIN, mentions });

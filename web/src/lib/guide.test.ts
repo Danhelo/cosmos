@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { INSTALL_CLI } from "./agents";
 import { actionStep, AGENT_TOOLS, bridgePresets, CI_RUN_DIR, GUIDE_SECTIONS, guideMcpUrl, MCP_TOOLS, projectArg, SHOT_NAMES, shotSize, shotSrc, uploadCommands } from "./guide";
 
 const PUBLIC = join(__dirname, "..", "..", "public");
@@ -11,7 +12,10 @@ describe("guide", () => {
     expect(projectArg(undefined)).toBe("PROJECT");
     const cmd = uploadCommands("https://cosmos.example.org/", "orbit-dev");
     expect(cmd.login).toBe("cosmos login --url https://cosmos.example.org --project orbit-dev");
-    expect(cmd.upload).toBe("cosmos upload logs/live/RUN");
+    // plain Inspect first: its logs folder is the run; a framework's runner comes after, as an example
+    expect(cmd.inspectRun).toBe("inspect eval TASK.py --model PROVIDER/MODEL");
+    expect(cmd.upload).toBe("cosmos upload ./logs");
+    expect(cmd.frameworkUpload).toBe("cosmos upload logs/live/RUN");
     // pasted before it is edited, a command never redirects the shell
     for (const text of [...Object.values(uploadCommands("https://x.org", null)), actionStep("https://x.org", null)]) expect(text).not.toMatch(/[<>]/);
   });
@@ -20,11 +24,15 @@ describe("guide", () => {
     const step = actionStep("https://cosmos.example.org", "orbit-dev");
     const lines = step.split("\n");
     expect(lines[1]).toBe("- uses: Danhelo/cosmos/action@v2");
-    // the job writes the run where the action reads it (experiments.run's default folder has a timestamp)
-    expect(lines[0]).toBe(`- run: uv run python -m experiments.run --mock --out ${CI_RUN_DIR}`);
+    // the job writes its logs where the action reads them
+    expect(lines[0]).toBe(`- run: inspect eval TASK.py --model PROVIDER/MODEL --log-dir ${CI_RUN_DIR}`);
     expect(step).toContain(`    run-dir: ${CI_RUN_DIR}\n`);
     expect(step).toContain("    url: https://cosmos.example.org\n    project: orbit-dev\n");
     expect(step).toContain("token: ${{ secrets.COSMOS_TOKEN }}");
+  });
+
+  it("installs the CLI from PyPI", () => {
+    expect(INSTALL_CLI).toBe("uv tool install cosmos-evals");
   });
 
   it("points apps at the site's own MCP endpoint", () => {
@@ -41,8 +49,8 @@ describe("guide", () => {
     expect(new Set(all).size).toBe(all.length);
   });
 
-  it("has two pages in its shell", () => {
-    expect(GUIDE_SECTIONS.map((s) => s.to)).toEqual(["/guide", "/guide/agents"]);
+  it("has three pages in its shell", () => {
+    expect(GUIDE_SECTIONS.map((s) => s.to)).toEqual(["/guide", "/guide/agents", "/guide/glossary"]);
   });
 
   it("has every screenshot in both themes, small, at the size the page says", () => {

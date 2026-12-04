@@ -3,8 +3,8 @@ the sign-in, access and OAuth error pages (`api/auth.py`, `html_page`).
 
 They look like the app: its colours per theme (web/src/styles/tokens.css), its brand mark and the layout of
 its EmptyState page (an icon in a circle, a title, a muted line and one action button). Everything is
-inline, because these pages' CSP allows inline styles and nothing else: no stylesheet, font, image or script
-is fetched. They are dark, as the app is by default. `tests/test_page_style.py` checks the colours against
+inline, because these pages' CSP allows inline styles and the app's own fonts and nothing else: no
+stylesheet, image or script is fetched, and the fonts only from this server's /fonts/. They are dark, as the app is by default. `tests/test_page_style.py` checks the colours against
 tokens.css.
 """
 
@@ -27,6 +27,7 @@ DARK = {
     "accent": "#e3e9ff",
     "accent-fg": "#afc3ff",
     "focus": "#c7d6ff",
+    "on-accent": "#0a1024",
     "brand-ring": "#c7d6ff",
     "brand-dot": "#ffffff",
 }
@@ -40,9 +41,11 @@ BRAND_SVG = (
 )
 
 
-def button(href: str, label: str) -> str:
-    """The page's action: a button-styled link (`href` and `label` are escaped here)."""
-    return f'<a class="button" href="{html.escape(href, quote=True)}">{html.escape(label)}</a>'
+def button(href: str, label: str, *, primary: bool = False) -> str:
+    """The page's action: a button-styled link (`href` and `label` are escaped here); `primary` is the kit's
+    primary button (starlight with ink text), for the one step a page is for."""
+    cls = "button button-primary" if primary else "button"
+    return f'<a class="{cls}" href="{html.escape(href, quote=True)}">{html.escape(label)}</a>'
 
 
 # The kit's icons (web/src/components/ui/Icon.tsx: a 16px grid, 1.5 stroke) that these pages show.
@@ -54,16 +57,44 @@ ICONS = {
     '<circle cx="8" cy="11.4" r="0.85" fill="currentColor" stroke="none"/>',
 }
 
+# The brand mark at the size of the sign-in page's hero (the app's welcome page draws it larger too).
+HERO_SVG = BRAND_SVG.replace('width="18" height="18"', 'width="40" height="40"', 1).replace(
+    'class="brand-mark"', 'class="brand-mark hero-mark"', 1
+)
+
+
+# The app's own faces, which the web app also serves unhashed at /fonts/ (web/public/fonts, OFL). When the
+# server runs without the built web app they are missing and the system faces after them are used.
+FONTS = {
+    "Geist": [
+        (400, "geist-sans-latin-400-normal"),
+        (500, "geist-sans-latin-500-normal"),
+        (600, "geist-sans-latin-600-normal"),
+    ],
+    "IBM Plex Mono": [(400, "ibm-plex-mono-latin-400-normal")],
+}
+FONT_PATH = "/fonts/"
+
+
+def _font_faces() -> str:
+    return "\n".join(
+        f'@font-face {{ font-family: "{family}"; font-style: normal; font-weight: {weight}; font-display: swap;'
+        f' src: url("{FONT_PATH}{name}.woff2") format("woff2"); }}'
+        for family, faces in FONTS.items()
+        for weight, name in faces
+    )
+
 
 def _vars(values: dict[str, str]) -> str:
     return " ".join(f"--{name}: {value};" for name, value in values.items())
 
 
 STYLE = f"""
+{_font_faces()}
 :root {{ color-scheme: dark; {_vars(DARK)} }}
 * {{ box-sizing: border-box; }}
 body {{ margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg);
-  font: 14px/1.43 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font: 14px/1.43 "Geist", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased; }}
 a {{ color: var(--accent-fg); }}
 a:focus-visible {{ outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }}
@@ -85,39 +116,62 @@ h1 {{ margin: 0 0 8px; font-size: 20px; line-height: 28px; font-weight: 600; }}
 .body ul {{ margin: 8px 0 0; padding-left: 20px; }}
 .body li + li {{ margin-top: 4px; }}
 code {{ padding: 0 4px; border-radius: 4px; background: var(--surface-3); color: var(--fg);
-  font: 0.92em ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }}
-.action {{ margin-top: 20px; }}
+  font: 0.92em "IBM Plex Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }}
+.action {{ display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 20px; }}
 .button {{ display: inline-flex; align-items: center; min-height: 36px; padding: 0 16px;
   border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); color: var(--fg);
   font-weight: 500; text-decoration: none; }}
 .button:hover {{ background: var(--surface-2); }}
+.button-primary {{ border-color: var(--accent); background: var(--accent); color: var(--on-accent); }}
+.button-primary:hover {{ background: var(--fg-2); border-color: var(--fg-2); }}
+.button:focus-visible {{ outline: 2px solid var(--focus); outline-offset: 2px; }}
+.hero-mark {{ margin-bottom: 12px; }}
+.lede {{ font-size: 16px; line-height: 24px; color: var(--fg); }}
+.foot {{ margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--fg-muted);
+  font-size: 13px; line-height: 18px; }}
 """
 
 
 def page(
-    title: str, body: str, *, icon: str = "user", action: str = "", head: str = "", tab: str = ""
+    title: str,
+    body: str,
+    *,
+    icon: str = "user",
+    action: str = "",
+    head: str = "",
+    tab: str = "",
+    foot: str = "",
 ) -> str:
     """A whole page: the top bar with the brand, then `icon`, the title (escaped here) and `body` (HTML the
-    caller escaped), with an optional `action` (HTML: the page's one next step, a `class="button"` link)
-    under it. A body with a list is read left-aligned, the whole stack with it. `head` adds tags to the
-    <head>; `tab` is a shorter title for the browser tab (escaped here), the title when empty."""
-    paths = ICONS[icon]
+    caller escaped), with an optional `action` (HTML: the page's next step, `class="button"` links) under
+    it and an optional `foot` (HTML) under a rule. A body with a list is read left-aligned, the whole stack
+    with it. `head` adds tags to the <head>; `tab` is a shorter title for the browser tab (escaped here), the
+    title when empty. `icon` "brand" shows the brand mark in place of an icon."""
+    mark = (
+        HERO_SVG
+        if icon == "brand"
+        else f'<div class="icon"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">'
+        f"{ICONS[icon]}</svg></div>"
+    )
     action_html = f'<div class="action">{action}</div>' if action else ""
+    foot_html = f'<p class="foot">{foot}</p>' if foot else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 {head}<title>{html.escape(tab or title)} · cosmos</title>
 <style>{STYLE}</style>
 </head>
 <body>
 <header class="top"><a class="brand" href="/">{BRAND_SVG}<span>cosmos</span></a></header>
 <main>
-<div class="icon"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">{paths}</svg></div>
+{mark}
 <h1>{html.escape(title)}</h1>
 <div class="body">{body}</div>
 {action_html}
+{foot_html}
 </main>
 </body>
 </html>

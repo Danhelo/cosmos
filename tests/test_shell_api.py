@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from test_home import T0, add_run, add_study, user_of
 
-from cosmos.models import Agent
+from cosmos.models import Agent, Intervention, Sample
 
 
 def shell(client, slug: str = "default") -> dict:
@@ -18,7 +18,7 @@ def shell(client, slug: str = "default") -> dict:
 
 def test_an_empty_project(viewer_client):
     assert shell(viewer_client) == {
-        "counts": {"studies": 0, "runs": 0, "agents": 0},
+        "counts": {"studies": 0, "runs": 0, "agents": 0, "interventions": 0},
         "agents": [],
         "pinned": [],
         "pinned_total": 0,
@@ -54,7 +54,7 @@ def test_counts_leave_out_disabled_agents_and_deleted_runs(viewer_client, db, ma
     add_study(db)
     add_study(db, project_id=other.id)
     body = shell(viewer_client)
-    assert body["counts"] == {"studies": 1, "runs": 2, "agents": 3}
+    assert body["counts"] == {"studies": 1, "runs": 2, "agents": 3, "interventions": 0}
     assert body["agents"] == [
         {
             "handle": "cal",
@@ -93,3 +93,17 @@ def test_only_members_read_the_shell(new_client, make_project):
     assert outsider.get("/api/projects/default/shell").status_code == 404
     assert outsider.get("/api/projects/other/shell").status_code == 200
     assert new_client().get("/api/projects/default/shell").status_code == 401
+
+
+def test_interventions_count_those_of_live_runs_only(viewer_client, db, make_project):
+    """The Interventions place hides in a project without any: a plain Inspect project records none."""
+    other = make_project("other")
+    for run in (add_run(db), add_run(db, deleted_at=T0), add_run(db, project_id=other.id)):
+        sample = Sample(run_id=run.id, scenario="s", condition="c", epoch=1, sample_id="1", task="t")
+        db.add(sample)
+        db.flush()
+        db.add(
+            Intervention(sample_fk=sample.id, branch_key="branch-0", sequence=1, op="halt", outcome="applied")
+        )
+    db.commit()
+    assert shell(viewer_client)["counts"]["interventions"] == 1

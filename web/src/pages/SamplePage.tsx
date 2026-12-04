@@ -18,7 +18,7 @@ import { adapterBadges, hasChannelPosts, isAudited, limitLabel } from "../lib/ad
 import { sampleTitle } from "../lib/compare";
 import { plural } from "../lib/format";
 import { gridOrder, levelled, sampleGrid } from "../lib/grid";
-import { flagInfo } from "../lib/health";
+import { flagInfo, LEVEL_LABEL } from "../lib/health";
 import { healthQueue, nextSameLevel, queueSteps } from "../lib/keys";
 import { usePageOverflowActions, usePaletteActions } from "../lib/palette";
 import { runsPath } from "../lib/projects";
@@ -224,7 +224,7 @@ function TriageBar({ sample, order }: { sample: SampleDetail; order: SampleSumma
     const icon = <Icon name="chevron-right" className={back ? "icon-flip" : undefined} />;
     const other = id === null ? undefined : byId.get(id);
     return other ? (
-      <ScopedLink to={sampleLink(other.id, raw)} className={buttonClass({ variant: "ghost", size: "sm", iconOnly: true })} aria-label={`${label} ${level} sample: ${sampleTitle(other)}`} title={`${label} (${key}): ${sampleTitle(other)}`}>
+      <ScopedLink to={sampleLink(other.id, raw)} className={buttonClass({ variant: "ghost", size: "sm", iconOnly: true })} aria-label={`${label} ${LEVEL_LABEL[level]} sample: ${sampleTitle(other)}`} title={`${label} (${key}): ${sampleTitle(other)}`}>
         {icon}
       </ScopedLink>
     ) : (
@@ -234,8 +234,8 @@ function TriageBar({ sample, order }: { sample: SampleDetail; order: SampleSumma
     );
   };
   return (
-    <nav className="triage-bar" aria-label={`The run's ${level} samples`}>
-      <HealthBadge level={level} label={`${level[0]!.toUpperCase()}${level.slice(1)} queue`} />
+    <nav className="triage-bar" aria-label={`The run's ${LEVEL_LABEL[level]} samples`}>
+      <HealthBadge level={level} label={`${LEVEL_LABEL[level][0]!.toUpperCase()}${LEVEL_LABEL[level].slice(1)} queue`} />
       <span className="triage-position">
         {at >= 0 ? (
           <>
@@ -246,11 +246,11 @@ function TriageBar({ sample, order }: { sample: SampleDetail; order: SampleSumma
             <span className="triage-long"> in this run</span>
           </>
         ) : ids.length ? (
-          <span title={`This sample is not ${level}; the queue has ${plural(ids.length, "sample")}`}>
-            <span className="triage-long">This sample is not {level}; the queue has {plural(ids.length, "sample")}</span>
+          <span title={`This sample is not ${LEVEL_LABEL[level]}; the queue has ${plural(ids.length, "sample")}`}>
+            <span className="triage-long">This sample is not {LEVEL_LABEL[level]}; the queue has {plural(ids.length, "sample")}</span>
             {/* phones: "–/11", the "k/M" of a sample outside the queue */}
             <span className="triage-short">
-              <span className="sr-only">This sample is not {level}: </span>–/<span className="num">{ids.length}</span>
+              <span className="sr-only">This sample is not {LEVEL_LABEL[level]}: </span>–/<span className="num">{ids.length}</span>
             </span>
           </span>
         ) : (
@@ -442,6 +442,10 @@ function SampleHeader({ sample, run, order, runPending = false }: { sample: Samp
             <span className="mono">{breakable(sample.scenario)}</span>
             <span className="sample-title-sep"> / </span>
             <span className="mono">{breakable(sample.condition)}</span>
+            <span className="sample-title-sep"> / </span>
+            <span className="mono" title="The sample's id in its dataset">
+              {breakable(sample.sample_id)}
+            </span>
             <span className="sample-title-sep"> / </span>
             <span className="mono">epoch {sample.epoch}</span>
           </span>

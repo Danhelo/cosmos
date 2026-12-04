@@ -91,7 +91,7 @@ async function run(page, cfg, ctx, only) {
     homePage,
     studiesPage,
     ...GUIDE_CHECKS,
-    ...(phone ? [phoneTopbar, threadsPhone, settingsSelect, touchTargets, runsFold, runFold, gridFits] : [titleEdge, tabletRail, compareCells, filterRow]),
+    ...(phone ? [phoneTopbar, threadsPhone, settingsSelect, touchTargets, runsFold, runFold, gridFits] : [titleEdge, tabletRail, compareCells, filterRow, headingOutline]),
   ];
   for (const check of checks) {
     const t0 = Date.now();
@@ -570,6 +570,18 @@ async function settingsSelect(page, cfg, ctx) {
 }
 
 // Touch screens (hover: none): the phone bar's controls and the Menu sheet's items are at least 44px tall.
+// The heading outline: the page's h1 comes first (the sidebar's "Pinned" is a label, not an h2) and no level is
+// skipped, the side panel's groups included (its own h2, then h3s).
+async function headingOutline(page, cfg, ctx) {
+  for (const url of [`/runs/${ctx.ids.roll}`, `/samples/${ctx.ids.rollSample}?panel=threads`]) {
+    await open(page, ctx, url);
+    const levels = await page.$$eval("h1, h2, h3, h4, h5, h6", (els) => els.filter((el) => !el.closest("[aria-hidden=true]")).map((el) => Number(el.tagName[1])));
+    if (levels[0] !== 1) throw new Error(`${url}: the first heading is an h${levels[0]}, not the page's h1`);
+    const skip = levels.findIndex((level, i) => i > 0 && level > levels[i - 1] + 1);
+    if (skip > 0) throw new Error(`${url}: an h${levels[skip]} follows an h${levels[skip - 1]}`);
+  }
+}
+
 async function touchTargets(page, cfg, ctx) {
   if (!cfg.hasTouch) return;
   // asked after the page loads: a full-page screenshot turns touch emulation off until the next navigation
@@ -601,6 +613,16 @@ async function touchTargets(page, cfg, ctx) {
   if (!run.length) throw new Error("the run page has no actions in its header");
   const smallRun = run.filter((t) => t.h < 32);
   if (smallRun.length) throw new Error(`run page controls under 32px on a touch screen: ${JSON.stringify(smallRun)}`);
+  // the counted header's level buttons and a message's #n are at least 24px each way (WCAG 2.5.8)
+  const size = (selector) =>
+    page.$$eval(selector, (els) =>
+      els.filter((el) => el.getBoundingClientRect().width > 0).map((el) => ({ what: el.getAttribute("aria-label") || el.textContent.trim(), w: Math.round(el.getBoundingClientRect().width), h: Math.round(el.getBoundingClientRect().height) })),
+    );
+  const counts = (await size("button.run-count")).filter((t) => t.w < 24 || t.h < 24);
+  if (counts.length) throw new Error(`run count buttons under 24px on a touch screen: ${JSON.stringify(counts)}`);
+  await open(page, ctx, `/samples/${ctx.ids.rollSample}`, "a.msg-seq");
+  const seqs = (await size("a.msg-seq")).filter((t) => t.w < 24 || t.h < 24);
+  if (seqs.length) throw new Error(`message numbers under 24px on a touch screen: ${JSON.stringify(seqs.slice(0, 3))}`);
 }
 
 // Phones (spec 15 §2.15): the Threads tab, a thread with an agent's turn, the Ask tab and the Agents pages never
@@ -830,6 +852,14 @@ async function studiesPage(page, cfg, ctx) {
   }
   const wide = await sideways(page);
   if (wide > 0) throw new Error(`the studies page scrolls sideways by ${wide}px`);
+  if (ctx.ids.study) {
+    // a study and its blind review name the project in the tab, as every other page in a project does
+    for (const [url, start] of [[`/studies/${ctx.ids.study}`, ""], [`/studies/${ctx.ids.study}/review`, "Blind review · "]]) {
+      await open(page, ctx, url, "main h1, main .review-claim");
+      const doc = await page.title();
+      if (!doc.startsWith(start) || !doc.endsWith(` · ${name} · cosmos`)) throw new Error(`${url}: the document title is "${doc}"`);
+    }
+  }
 }
 
 /** The document y of an element's top (the page is at the top after open()). */
@@ -1747,7 +1777,7 @@ function runMockChecks(phone) {
 
 /** What the mock's data says (web/src/mock/home.ts): ma-auto-evals' newest study, shown and never reviewed blind, with a write-up
  * and items on its shelf; Orbit dev, a project with no run. */
-const MOCK_IDS = { project: "ma-auto-evals", roll: "k7q2m4xa", empty: "orbit-dev", inspect: "i5n3pq7t", regressed: "k7q2m4xa" };
+const MOCK_IDS = { project: "evals-lab", roll: "k7q2m4xa", empty: "orbit-dev", inspect: "i5n3pq7t", regressed: "k7q2m4xa" };
 /** The mock's share link to the rich run and its study's audit run (web/src/mock: fixtures.ts, studies.ts). */
 const MOCK_SHARE_RUN = "css_demo0003_0123456789abcdefghijklmnopqrstuv";
 const MOCK_AUDIT_RUN = "a7u2d1ts";

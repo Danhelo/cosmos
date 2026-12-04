@@ -212,6 +212,8 @@ export function SidePanel() {
         }}
       >
         {wide && !view.full ? <ColumnHandle kind="panel" controls="side-panel-column" /> : null}
+        {/* the outline's level under the page's h1: the panel's groups are h3, a comment's own headings h4 (as in the sheet, whose title is its h2) */}
+        <h2 className="sr-only">Side panel</h2>
         {content(false)}
       </aside>
     </>

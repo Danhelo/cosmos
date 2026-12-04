@@ -18,6 +18,7 @@ import { ConnectedAppsPage } from "./pages/ConnectedAppsPage";
 import { ConsentPage } from "./pages/ConsentPage";
 import { GitHubSetupPage } from "./pages/GitHubSetupPage";
 import { GuideAgentsPage } from "./pages/GuideAgentsPage";
+import { GuideGlossaryPage } from "./pages/GuideGlossaryPage";
 import { GuidePage } from "./pages/GuidePage";
 import { HighlightsPage } from "./pages/HighlightsPage";
 import { HomePage } from "./pages/HomePage";
@@ -192,6 +193,7 @@ function SignedInApp() {
               <Route path="guide" element={<GuideShell />}>
                 <Route index element={<GuidePage />} />
                 <Route path="agents" element={<GuideAgentsPage />} />
+                <Route path="glossary" element={<GuideGlossaryPage />} />
                 <Route path="*" element={<NotFound inShell />} />
               </Route>
               <Route path="oauth/consent" element={<ConsentPage />} />

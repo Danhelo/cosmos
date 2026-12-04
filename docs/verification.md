@@ -423,7 +423,8 @@ lists the reads ("Get a run", "Read messages") and put the date in the last colu
   text are); a key visible in a screenshot is uploaded. The CLI says so on every upload with images.
 - Reports (spec 16): a sandboxed report can still navigate its own frame to another site, and CSP has no
   directive that stops it. What it could carry out is what it can read: its own content, its run's images and
-  its frame URL.
+  its frame URL. The app at least notices: a second load of the frame shows "This report left its page" with
+  a Reload.
 - Reports (spec 16): a frame URL opens its report and that run's images for 8 hours to whoever holds it (the
   owner's ruling: "Open in a new tab" keeps it), and only while its minting user still opens the project or its
   share link still opens. Frame responses send `Referrer-Policy: no-referrer`, and access logs blank the token.

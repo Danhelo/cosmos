@@ -13,11 +13,12 @@ import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { adapterLabel, ADAPTER_ORDER, gridLabels } from "../lib/adapters";
 import { activeCount, normalizePr, toggleValue } from "../lib/filters";
 import { plural, timeAgo, truncate } from "../lib/format";
-import { LEVELS, levelCountsText } from "../lib/health";
+import { LEVEL_LABEL, LEVELS, levelCountsText } from "../lib/health";
 import { groupByStudy, studyRole, type RunGroup } from "../lib/studies";
 import { hasRole, RUNS_KEYS } from "../lib/projects";
 import { carriesLabel, splitTagQuery } from "../lib/tags";
 import { breakable } from "../lib/wrap";
+import { Term } from "../components/Term";
 
 const LIMIT = 50;
 const STATUSES = ["ready", "parsing", "queued", "uploading", "failed"];
@@ -107,7 +108,7 @@ function RunRow({ run, tag, vocabulary }: { run: RunSummary; tag?: string; vocab
             {health ? (
               <>
                 <LevelStar level={health.level} />
-                <span className="sr-only">{health.level}: </span>
+                <span className="sr-only">{LEVEL_LABEL[health.level]}: </span>
               </>
             ) : null}
           </span>
@@ -163,15 +164,8 @@ function RunRow({ run, tag, vocabulary }: { run: RunSummary; tag?: string; vocab
       </td>
       <td className="small cell-uploaded" title={`${run.uploader ?? "unknown"} · ${run.created_at}`}>
         <span className="run-uploaded">
-          {run.uploader ? (
-            <>
-              <span className="run-uploader hide-sm">{run.uploader}</span>
-              <span className="hide-sm muted" aria-hidden="true">
-                ·
-              </span>
-            </>
-          ) : null}
-          <span className="nowrap">{timeAgo(run.created_at)}</span>
+          {run.uploader ? <span className="run-uploader hide-sm">{run.uploader}</span> : null}
+          <span className="nowrap muted">{timeAgo(run.created_at)}</span>
         </span>
       </td>
     </tr>
@@ -187,7 +181,7 @@ function StudyGroup({ group, tag, vocabulary }: { group: RunGroup; tag?: string;
         <th scope="rowgroup" colSpan={6}>
           <span className="runs-study-head">
             <Badge variant="outline" size="sm">
-              L2 study
+              <Term id="l2">L2 study</Term>
             </Badge>
             <Link to={`/studies/${encodeURIComponent(study.slug)}`}>{breakable(study.name)}</Link>
             <span className="muted small">{plural(group.runs.length, "run")} on this page</span>
@@ -256,7 +250,7 @@ export function RunsPage() {
       {CHIP_LEVELS.map((l) => (
         <FilterChip key={l} active={level === l} onClick={() => set({ health: level === l ? undefined : l })} count={counts.data?.[l]} countHeld={held(allDigits - 1)} className={`health-chip health-chip-${l}`}>
           <LevelStar level={l} />
-          {l}
+          {LEVEL_LABEL[l]}
         </FilterChip>
       ))}
     </div>
@@ -428,7 +422,7 @@ export function RunsPage() {
           <FilterBar
             className="runs-filters"
             label="Filter runs"
-            query={<DebouncedInput type="search" aria-label="Filter by name, slug, branch or tag:name" placeholder="Name, slug, branch or tag:…" value={filters.q ?? ""} onCommit={(q) => set({ q }, true)} />}
+            query={<DebouncedInput type="search" aria-label="Filter by name, slug, branch or tag:name" placeholder="Name, or tag:…" value={filters.q ?? ""} onCommit={(q) => set({ q }, true)} />}
             controls={controls}
             more={more}
             moreCount={moreCount}

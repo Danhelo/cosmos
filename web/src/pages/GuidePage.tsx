@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { docUrl } from "../lib/docs";
 import { Link } from "react-router-dom";
 import { Command } from "../components/Command";
 import { SnippetBlock } from "../components/Snippet";
@@ -10,7 +11,7 @@ import { chord } from "../lib/palette";
 import { roleIn, runsPath } from "../lib/projects";
 import { settingsPath } from "../lib/shell";
 
-const CI_DOCS = "https://github.com/Danhelo/cosmos/blob/main/docs/ci-upload.md";
+const CI_DOCS = docUrl("ci-upload.md");
 
 /** A screenshot of the mock app in the theme on screen: both images are in the page, and the tokens show one
  * (`--show-light`, `--show-dark`), so switching the theme loads nothing. */
@@ -68,8 +69,8 @@ const STEPS = [
 
 /** The sample page's tabs and when each one is there (SamplePage's `tabsOf`). */
 const TABS: { tab: string; when: string; what: string }[] = [
-  { tab: "Transcript", when: "Always", what: "A branch's messages as channel posts, the model chat or one agent's view, with the auditor's events and ops in place." },
-  { tab: "Branches", when: "More than one branch", what: "The tree of branches the auditor's rollbacks made, and where each forked." },
+  { tab: "Transcript", when: "Always", what: "The conversation with its tool calls and scores; for a multi-agent run, also its channel posts or one agent's view, and an auditor's events in place." },
+  { tab: "Branches", when: "An audited sample with more than one branch", what: "The tree of branches the auditor's rollbacks made, and where each forked." },
   { tab: "Diff", when: "More than one branch", what: "Two branches side by side, the same messages folded." },
   { tab: "Exposure", when: "Orbit samples", what: "Which agent saw which channel post, and the auditor's rewrites of them." },
   {
@@ -92,8 +93,9 @@ export function GuidePage() {
     <>
       <PageHeader crumbs={[{ label: GUIDE_CRUMB.label }, { label: "Getting started" }]} title="Getting started" meta={["From your first upload to an agent answering in a thread"]} />
       <p className="guide-lede">
-        cosmos keeps a team's eval runs (Inspect logs from ma-auto-evals, Orbit and other frameworks) in projects. Upload a run, read its transcripts, talk
-        about what you find and let an agent help. Commands below are for this server{project ? <> and the project <code>{project}</code></> : null}; replace
+        cosmos keeps a team&apos;s <a href="https://inspect.aisi.org.uk/">Inspect</a> eval logs in projects. Upload a folder of logs, read its
+        transcripts, talk about what you find and let an agent help. Logs from frameworks built on Inspect (multi-agent runs, automated audits) show
+        their extra records too. Commands below are for this server{project ? <> and the project <code>{project}</code></> : null}; replace
         the words in capitals.
       </p>
       <GuideContents items={STEPS} />
@@ -115,22 +117,25 @@ export function GuidePage() {
             <Command text={cmd.login} />
           </li>
           <li>
-            In ma-auto-evals, write a run (offline: no model key, no cost), check what would be sent, and upload its folder. The command prints the run&apos;s
-            link; the run shows in the runs list once it is parsed.
-            <Command text={cmd.mockRun} />
+            Run an eval with Inspect as you always do. It writes its logs to <code>./logs</code>; check what would be sent, then upload the folder. The
+            command prints the run&apos;s link, and the run shows in the runs list once it is parsed. One <code>.eval</code> log uploads the same way.
+            <Command text={cmd.inspectRun} />
             <Command text={cmd.dryRun} />
             <Command text={cmd.upload} />
           </li>
           <li>
-            Any folder of Inspect logs, or one <code>.eval</code> log, uploads the same way. If something is off, <code>{cmd.doctor}</code> checks the URL, the
-            token and the project.
-            <Command text={cmd.inspect} />
+            A framework&apos;s runner works the same: point <code>cosmos upload</code> at the folder it writes. For example, ma-auto-evals&apos; offline
+            audit of a multi-agent run (no model key, no cost), whose branches and interventions cosmos shows too:
+            <Command text={cmd.frameworkRun} />
+            <Command text={cmd.frameworkUpload} />
+          </li>
+          <li>
+            If something is off, <code>{cmd.doctor}</code> checks the URL, the token and the project.
           </li>
         </ol>
         <h3 className="guide-subtitle">From GitHub Actions</h3>
         <p>
-          In the job, write the run to a fixed folder (<code>--out</code>; without it the folder is named after the time), add the upload action after
-          it, and link the repository in Project settings › {settings("repos")}. With the cosmos GitHub App on
+          In the job, write the logs to a fixed folder (<code>--log-dir</code>), add the upload action after it, and link the repository in Project settings › {settings("repos")}. With the cosmos GitHub App on
           the repository the job needs no token (give it <code>permissions: id-token: write</code>); without it, store an upload token as the{" "}
           <code>COSMOS_TOKEN</code> secret. <a href={CI_DOCS}>Uploading runs from CI</a> has the whole recipe, other CI systems included.
         </p>
@@ -140,12 +145,13 @@ export function GuidePage() {
 
       <GuideStep id="find" n={2} title="Find your way">
         <p>
-          The sidebar on the left holds everything: the project switcher at the top, Search or ask (<Kbd>{chord("K")}</Kbd>), the project&apos;s places (Home, Studies, Runs,
-          Interventions, Highlights, Agents), your pinned runs, and at the bottom your Inbox and your account menu. On a phone they are under Menu.
+          The sidebar on the left holds everything: the project switcher at the top, Search or ask (<Kbd>{chord("K")}</Kbd>), the project&apos;s places (Home, Runs,
+          Highlights, Agents, and Studies and Interventions once the project has any), your pinned runs, and at the bottom your Inbox and your account menu. On a phone they are under Menu.
         </p>
         <Shot name="switcher" alt="The sidebar with the project switcher open, listing your projects with their roles and a New project item." />
         <p>
-          <strong>Runs</strong> lists the project&apos;s runs, newest first, with their health (clean, notice or dirty), pull request and commit. Filter by name,
+          <strong>Runs</strong> lists the project&apos;s runs, newest first, with their health (unflagged, warning or problem: see the{" "}
+          <Link to="/guide/glossary#health-flag">Glossary</Link>), pull request and commit. Filter by name,
           health, scenario and condition; the rail at the left keeps one pull request.{project ? <> Open <Link to={runsPath(project)}>your runs</Link>.</> : null}
         </p>
         <Shot name="runs" alt="The runs list: a pull request rail, a filter bar with health chips, and rows with their health stars, the run's name, PR, commit, samples and ops." />

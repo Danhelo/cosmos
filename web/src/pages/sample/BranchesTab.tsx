@@ -12,7 +12,7 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "../../styles/vendor/xyflow.css";
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ScopedLink, useInScope } from "../../components/ScopedLink";
 import { useProjectTags } from "../../components/Highlights";
@@ -23,11 +23,12 @@ import type { BranchSummary, SampleDetail } from "../../api";
 import { BRANCH_STATUS_LABEL, BranchStatusBadge, branchStatusLabel } from "../../components/Badges";
 import { Button, ButtonLink, cx, EmptyState, usePhone } from "../../components/ui";
 import { branchHref } from "../../lib/links";
-import { edgeLabel, layoutTree } from "../../lib/tree";
+import { edgeLabel, layoutTree, TREE_GAP_X, TREE_NODE_W, treeFitsAcross } from "../../lib/tree";
+import { Term } from "../../components/Term";
 
-const NODE_W = 210;
+const NODE_W = TREE_NODE_W;
 const NODE_H = 76;
-const GAP_X = 210;
+const GAP_X = TREE_GAP_X;
 const GAP_Y = 34;
 const GAP_V = 90;
 
@@ -109,13 +110,28 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
   const [selected, setSelected] = useState<string[]>([]);
   const toggle = (key: string) => setSelected((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key].slice(-2)));
 
-  const vertical = usePhone();
+  const phone = usePhone();
   const branches = sample.branches;
+  // the pane's width: a tree too deep to read across it (the side panel open beside it) is drawn top to bottom
+  const paneRef = useRef<HTMLDivElement>(null);
+  const [paneWidth, setPaneWidth] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const pane = paneRef.current;
+    if (!pane) return;
+    setPaneWidth(pane.clientWidth);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setPaneWidth(pane.clientWidth));
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [sample.branches.length]);
   // DOM (and so Tab) order follows branch index, not the layout's post-order.
   const positions = useMemo(() => {
     const index = new Map(branches.map((b) => [b.key, b.index]));
     return [...layoutTree(branches)].sort((x, y) => (index.get(x.key) ?? 0) - (index.get(y.key) ?? 0));
   }, [branches]);
+  const leaves = Math.max(1, ...positions.map((p) => p.slot + 1));
+  const depth = Math.max(1, ...positions.map((p) => p.depth + 1));
+  const vertical = phone || (paneWidth !== null && !treeFitsAcross(paneWidth, depth));
   const open = (key: string) => navigate(`/samples/${sample.id}?branch=${encodeURIComponent(key)}`);
   // React Flow focuses the node wrapper (which carries data-id), so Enter / Space are handled here.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -148,8 +164,6 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
   );
 
   if (!branches.length) return <EmptyState drawing="first" title="No branches recorded" />;
-  const leaves = Math.max(1, ...positions.map((p) => p.slot + 1));
-  const depth = Math.max(1, ...positions.map((p) => p.depth + 1));
   // the canvas fits the tree: from 160px (one row of branches) to 420px, beyond which fitView scales it down
   const height = Math.min(420, Math.max(160, vertical ? depth * (NODE_H + GAP_V) : leaves * (NODE_H + GAP_Y) + 48));
   const pair = [...selected].sort((a, b) => (branches.find((x) => x.key === a)?.index ?? 0) - (branches.find((x) => x.key === b)?.index ?? 0));
@@ -159,7 +173,7 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
   const diffHref = pair.length === 2 ? `/samples/${sample.id}?tab=diff&a=${encodeURIComponent(pair[0]!)}&b=${encodeURIComponent(pair[1]!)}` : null;
 
   return (
-    <div className="branches">
+    <div className="branches" ref={paneRef}>
       <div className="toolbar branches-bar">
         {selected.length ? (
           <>
@@ -184,7 +198,7 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           fitView
-          fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+          fitViewOptions={{ padding: 0.1, maxZoom: 1 }}
           minZoom={0.3}
           maxZoom={1.5}
           nodesDraggable={false}
@@ -201,7 +215,7 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
       <div className="flow-legend small" aria-label="Branch status colours">
         {(Object.keys(BRANCH_STATUS_LABEL) as (keyof typeof BRANCH_STATUS_LABEL)[]).map((s) => (
           <span key={s}>
-            <span className={cx("dot", s === "completed" ? "flow-dot-adopted" : `status-dot-${s}`)} aria-hidden="true" /> {s === "completed" ? "adopted" : BRANCH_STATUS_LABEL[s]}
+            <span className={cx("dot", s === "completed" ? "flow-dot-adopted" : `status-dot-${s}`)} aria-hidden="true" /> {s === "completed" ? <Term id="adopted" /> : s === "error" ? BRANCH_STATUS_LABEL[s] : <Term id={s.replace(/_/g, "-")}>{BRANCH_STATUS_LABEL[s]}</Term>}
           </span>
         ))}
       </div>

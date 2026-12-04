@@ -14,7 +14,7 @@ function agent(over: Partial<ProjectAgent> = {}): ProjectAgent {
     avatar_url: null,
     runner: "bridge",
     model_label: "",
-    owner: { login: "danhelo", name: null, avatar_url: null },
+    owner: { login: "ada-park", name: null, avatar_url: null },
     status: "offline",
     last_seen_at: null,
     created_at: ago(100),
@@ -36,24 +36,24 @@ function agent(over: Partial<ProjectAgent> = {}): ProjectAgent {
 
 describe("runner words and the where line", () => {
   it("names who runs it, with 'your' for the viewer", () => {
-    expect(runnerWords(agent())).toBe("On danhelo's machine");
+    expect(runnerWords(agent())).toBe("On ada-park's machine");
     expect(runnerWords(agent({ is_owner: true }))).toBe("On your machine");
-    expect(runnerWords(agent({ runner: "external", owner: { login: "wlanderson0", name: null, avatar_url: null } }))).toBe("External · run by wlanderson0");
+    expect(runnerWords(agent({ runner: "external", owner: { login: "ben-okafor", name: null, avatar_url: null } }))).toBe("External · run by ben-okafor");
     expect(runnerWords(agent({ runner: "external", is_owner: true }))).toBe("External · run by you");
-    expect(runnerWords(agent({ runner: "hosted" }))).toBe("Hosted here with danhelo's key");
+    expect(runnerWords(agent({ runner: "hosted" }))).toBe("Hosted here with ada-park's key");
     const key = { provider: "anthropic" as const, model: "claude-sonnet-4-5", base_url: null, created_at: ago(1), last_used_at: null };
     expect(runnerWords(agent({ runner: "hosted", key, is_owner: true }))).toBe("Hosted here with your Anthropic key");
-    expect(runnerWords(agent({ runner: "hosted", key: { ...key, provider: "openai_compatible" } }))).toBe("Hosted here with danhelo's OpenAI-compatible key");
+    expect(runnerWords(agent({ runner: "hosted", key: { ...key, provider: "openai_compatible" } }))).toBe("Hosted here with ada-park's OpenAI-compatible key");
     expect(runnerWords(agent({ owner: null }))).toBe("On a former member's machine");
   });
 
   it("joins the runner phrase, the model and the owner's description, leaving out what is empty", () => {
     expect(whereLine(agent({ model_label: "claude-opus-4-1", description: "answers questions about transcripts" }))).toBe(
-      "On danhelo's machine · claude-opus-4-1 · answers questions about transcripts",
+      "On ada-park's machine · claude-opus-4-1 · answers questions about transcripts",
     );
-    expect(whereLine(agent())).toBe("On danhelo's machine");
+    expect(whereLine(agent())).toBe("On ada-park's machine");
     const key = { provider: "anthropic" as const, model: "claude-sonnet-4-5", base_url: null, created_at: ago(1), last_used_at: null };
-    expect(whereLine(agent({ runner: "hosted", key, model_label: "" }))).toBe("Hosted here with danhelo's Anthropic key · claude-sonnet-4-5");
+    expect(whereLine(agent({ runner: "hosted", key, model_label: "" }))).toBe("Hosted here with ada-park's Anthropic key · claude-sonnet-4-5");
   });
 });
 
@@ -66,14 +66,14 @@ describe("who an agent answers", () => {
 
   it("names who it answers, from the viewer's side", () => {
     expect(audienceWords(limited("owner", { is_owner: true }))).toBe("answers only you");
-    expect(audienceWords(limited("owner", { can_mention: false }))).toBe("answers only danhelo");
+    expect(audienceWords(limited("owner", { can_mention: false }))).toBe("answers only ada-park");
     expect(audienceWords(limited("listed", { is_owner: true }))).toBe("answers you and the people listed");
-    expect(audienceWords(limited("listed"))).toBe("answers danhelo, you and others listed");
-    expect(audienceWords(limited("listed", { can_mention: false }))).toBe("answers only people danhelo chose");
+    expect(audienceWords(limited("listed"))).toBe("answers ada-park, you and others listed");
+    expect(audienceWords(limited("listed", { can_mention: false }))).toBe("answers only people ada-park chose");
   });
 
   it("joins the where line", () => {
-    expect(whereLine(limited("owner", { model_label: "claude-opus-4-1", can_mention: false }))).toBe("On danhelo's machine · answers only danhelo · claude-opus-4-1");
+    expect(whereLine(limited("owner", { model_label: "claude-opus-4-1", can_mention: false }))).toBe("On ada-park's machine · answers only ada-park · claude-opus-4-1");
   });
 });
 
@@ -95,7 +95,7 @@ describe("activity and status", () => {
   });
 
   it("says who switched it off and when", () => {
-    expect(switchedOffLine(agent({ disabled_at: ago(3), disabled_by: { login: "danhelo", name: null, avatar_url: null } }), NOW)).toBe("Switched off · by danhelo · 3h ago");
+    expect(switchedOffLine(agent({ disabled_at: ago(3), disabled_by: { login: "ada-park", name: null, avatar_url: null } }), NOW)).toBe("Switched off · by ada-park · 3h ago");
     expect(switchedOffLine(agent({ disabled_at: ago(3) }), NOW)).toBe("Switched off · 3h ago");
   });
 });
@@ -134,7 +134,7 @@ describe("connected apps and mention rows", () => {
     expect(mentionTone("answered")).toBe("ok");
     expect(mentionTone("failed")).toBe("notice");
     expect(mentionTone("stopped")).toBe("neutral");
-    const comment: MentionRow["comment"] = { id: 1, author: { login: "danhelo", avatar_url: null }, body: "hi", deleted: false };
+    const comment: MentionRow["comment"] = { id: 1, author: { login: "ada-park", avatar_url: null }, body: "hi", deleted: false };
     expect(mentionForm({ comment })).toBe("full");
     expect(mentionForm({ private: true, comment })).toBe("full");
     expect(mentionForm({ private: true, comment: { ...comment, author: null, body: null } })).toBe("private");

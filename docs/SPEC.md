@@ -173,6 +173,7 @@ answers 404 `{"detail": "not found"}`; anywhere else it answers 400 `{"detail": 
 
 | Method + path | Body / query | Response |
 | --- | --- | --- |
+| GET `/auth/sign-in` (no auth) | `?next=` | the sign-in page (HTML), where the SPA sends a signed-out browser; 302 to `next` when already signed in; 302 to `/auth/login?next=` when neither GitHub sign-in nor dev login is on |
 | GET `/auth/login` (no auth) | `?next=` | 302 to GitHub |
 | GET `/auth/callback` (no auth) | `code,state` | sets cookie, 302 to next (v2: see "Sign-in changes" in "v2: Distribution") |
 | POST `/auth/logout` | | 204 |
@@ -444,7 +445,10 @@ Additions:
   same-origin `Origin` (or, without one, `Sec-Fetch-Site: same-origin|none`), else 403; bearer-token calls
   are unaffected. Responses over 1 KB are gzip-compressed (zip downloads excluded). With an https
   `PUBLIC_URL` every response carries `Strict-Transport-Security: max-age=31536000`.
-- **Auth pages**: `GET /auth/signed-out` (where the SPA's Sign out lands; it does not start a new login);
+- **Auth pages**: `GET /auth/sign-in` (the front door: two sentences on what cosmos is, the server's host from
+  `PUBLIC_URL`, "Sign in with GitHub" to `/auth/login?next=`, a dev login button only when dev login is on, and
+  a link to the README; the SPA's 401 redirect lands here, not on `/auth/login`);
+  `GET /auth/signed-out` (where the SPA's Sign out lands; it does not start a new login);
   `/auth/login` without an OAuth app answers browsers (`Accept: text/html`) with an HTML page linking dev
   login when it is enabled.
 - **CLI**: `build_manifest` drops git `branch`/`message`/`dirty` when `--sha` names a commit other than the
@@ -714,7 +718,9 @@ stops the server at start.
     "Projects" with no project in view; its chevron turns 180° while open and its panel opens down from the
     button's left edge), **Search or ask** (⌘K on Apple platforms, Ctrl K elsewhere; opens the palette), the
     six **places** "Home", "Studies", "Runs", "Interventions", "Highlights" and "Agents" (Studies and Agents
-    with counts, hidden at 0; Runs is also current on run and sample pages and a judge audit; the current
+    with counts, hidden at 0; the Studies and Interventions places themselves are left out once `/shell` says
+    the project has no study or no intervention, so a plain Inspect project shows Home, Runs, Highlights and
+    Agents, and their pages stay reachable by URL; Runs is also current on run and sample pages and a judge audit; the current
     place has `aria-current="page"` and a sliding marker; settings and search mark none), **Pinned** (up to 5
     pinned runs with their level star, then "All pinned ({n})"; not shown when none is pinned), and at the
     bottom the **Inbox** row (the bell, below), the **account menu** and the collapse toggle. In a project's
@@ -749,8 +755,9 @@ stops the server at start.
     page with no search box of its own; a full-height sheet on phones): with no text the groups Ask, Recent
     (samples opened lately and pinned runs), Go to (the places, Inbox, Settings, My feedback, Project
     settings, each project) and Do (the page's actions, then the theme, the side panel, Send feedback, "Copy
-    the link to this page" and Sign out); with text one Ask row (selected first only when the text reads as a
-    question), then Go to: local matches first, then the server's studies, runs, samples, findings and
+    the link to this page" and Sign out); with text the Go to group and one Ask row: the Ask row above Go to
+    when the text reads as a question (selected first) or matches nothing locally, else below it, so the
+    matches lead. Go to: local matches first, then the server's studies, runs, samples, findings and
     highlights from `GET /api/projects/{slug}/find` appended below them as they arrive (nothing above moves),
     then "{n} messages that match" (to the project's search). "Nothing found" when nothing matches. The Ask
     row ("Ask {agent} about {subject}", or "Ask {agent}: “{text}”"; `@handle ` picks the agent) shows in a
@@ -763,8 +770,8 @@ stops the server at start.
     "Return to the side" and "Close the panel". Opened by ⌘J or Ctrl+J, the page header's toggle
     (`button.panel-toggle`), the palette, the page and `?panel=threads|ask|details` (with spec 15's
     `thread`, `comment` and `ask`, all removed on close). Esc closes it unless focus is in a field holding
-    text; closing returns focus to the opener at once. Open by default above 1100px on Home and sample pages
-    only (a study page passes closed); the viewer's choice is kept per page kind in localStorage
+    text; closing returns focus to the opener at once. Closed by default (a page may pass open; none
+    does), so a first visit is not a third of the screen of empty threads; the viewer's choice is kept per page kind in localStorage
     `cosmos.panel.{kind}` and applies above 1100px. Shown on pages in a project's scope only. A page whose
     registration holds (a study the viewer is reviewing blind) shows its hold node in Threads and Ask, hides the
     count, and the palette has no Ask row for it. Above 1100px beside `main` (not at full width) its left edge
@@ -2876,7 +2883,8 @@ share link (spec 09): a shared page shows no "Compare with…", no "Two samples 
 ### Link previews
 
 Every page the server's SPA fallback serves gets its `<title>` and Open Graph tags (`og:title`,
-`og:site_name` = the server's host, `og:type` = `website`) from the route, with `Cache-Control: private,
+`og:site_name` = the server's host, `og:type` = `website`, `og:image` = `PUBLIC_URL/og.png`, the brand card
+in `web/public` that `scripts/make_brand_images.cjs` draws, the same for every page) from the route, with `Cache-Control: private,
 no-cache` and `Vary: Cookie, Authorization`. A request without a session (Slack's unfurler, for example), or
 for a page the caller cannot open, learns nothing: run, sample and compare pages are "cosmos run", every
 other page "cosmos". A logged-in browser gets the page's own document title (`api/previews.py`; the format
@@ -2890,7 +2898,7 @@ a runs filter in the query, such as `?pr=`, `Runs · <project>`), its pages `Run
 `<section> · Settings` (`Notifications` for `/settings`; `Connect an app · Connected apps · Settings`), site
 admin `<section> · Site admin` (`Overview`, `Users`, `Projects & requests`, `Feedback`, `Feedback #<id>`,
 `Server`), `GitHub App · Site admin` for a site admin (`GitHub App` for others), `Allow an app`
-(`/oauth/consent`), `Set up cosmos` (`/setup`), `Getting started · Guide` and `Connect an agent · Guide` (the
+(`/oauth/consent`), `Set up cosmos` (`/setup`), `Getting started · Guide`, `Connect an agent · Guide` and `Glossary · Guide` (the
 guide), and on `/projects/new` `New project` for a site admin, else
 `Create a project` when `COSMOS_PROJECT_CREATION=open`, else `Request a project`. A share link's pages
 (`/s/<token>/...`) are "cosmos run" for everyone, signed in or not. The web app sets the same titles once it
@@ -3842,8 +3850,9 @@ documents the tokens, the kit, how to use them and the checks.
     complement of the CSS's 1100 breakpoint); pages use them, not literal queries.
 - **Server pages**: the share link's 404 page, the sign-in and access pages and the OAuth error page
   (`src/cosmos/page_style.py`) use the app's dark colours (the app's default; they cannot read a theme picked
-  in the app), its brand and its empty-state layout, inline
-  (their CSP is unchanged), and end with their one next step as a button: "Sign in to cosmos" on the 404 page
+  in the app), its brand, its Geist and IBM Plex Mono faces (served unhashed at `/fonts/` from
+  `web/public/fonts`; their CSP adds `font-src 'self'`, and without the built web app the system faces show)
+  and its empty-state layout, inline, and end with their one next step as a button: "Sign in to cosmos" on the 404 page
   of a share link, "Sign in again" when signed out (with GitHub sign-in) and on the no-access page (all
   `/auth/login?next=/`). A page with a list is left-aligned.
 - **Checks**:
@@ -4899,10 +4908,11 @@ nothing here carries a claim outcome, a verdict, a recount or another person's a
   warned variants with a rationale, at most 4, text cut to 600 characters), `more`, `claims` (`{total,
   answered_by_you}`), `marks` (`[bool]` in claim order: answered by the caller), `seen` (the caller has seen
   the study, "v2: L2 claims"), `has_writeup` and `new`. Nothing in it is veiled.
-- **`GET /api/projects/{slug}/shell`** → `{counts: {studies, runs, agents}, agents: [{handle, display_name,
-  avatar_url, activity}], pinned: [{slug, name, status, level}], pinned_total}`: the enabled agents by
-  `display_name` then `handle`; the 5 newest pinned non-deleted runs (`level` is the health level, null when
-  not ready) and how many are pinned.
+- **`GET /api/projects/{slug}/shell`** → `{counts: {studies, runs, agents, interventions}, agents: [{handle,
+  display_name, avatar_url, activity}], pinned: [{slug, name, status, level}], pinned_total}`: the enabled
+  agents by `display_name` then `handle`; the 5 newest pinned non-deleted runs (`level` is the health level,
+  null when not ready) and how many are pinned. `interventions` counts the interventions recorded in the
+  project's non-deleted runs (orbit_audit's ops; 0 in a plain Inspect project).
 - **`GET /api/projects/{slug}/find?q=&run=`** → `{studies: [{slug, name, url}], runs: [{slug, name, status,
   samples, url}], samples: [{id, run, run_name, scenario, condition, epoch, sample_id, url}], findings: [{run,
   run_name, index, title, url}], highlights: [{id, quote, sample, branch_key, seq_from, seq_to, message_kind,
@@ -5041,7 +5051,10 @@ study yet is held by its manifest's `study`). Share links and agent tokens pass 
 - **Frame token** `cosf_{payload}.{mac}` (base64url): run id, project id, user id or 0, share link id or 0 and
   the expiry; MAC HMAC-SHA256 with a key derived from `COSMOS_SECRET_KEY`, cut to 22 characters. It lives 8
   hours and never past its share link's expiry. Nothing is stored; each view mints its own, and nothing
-  refreshes a frame that is open. "Open in a new tab" opens the same URL.
+  refreshes a frame that is open. "Open in a new tab" opens the same URL. The view's status label says
+  `Interactive: its scripts run, with no network access` or `Static: scripts are off in this project`. A frame
+  that loads a second time (the page followed a link, sent a form or set its location) shows a bar over it,
+  "This report left its page", with `Reload the report`, which loads the uploaded page again.
 - **`/api/frames/`** reads no cookie and no `Authorization` header. On every request: the MAC (404) and the
   expiry (410, the server page `Link expired` with `Open the page again from cosmos.`); the run and its project
   live (404); for a user's token, that the user exists, is not disabled and still opens the project, with their

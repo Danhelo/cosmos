@@ -10,7 +10,7 @@ import { heldTarget } from "./threads";
 
 const HOUR = 3600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
-const MAIN = "ma-auto-evals";
+const MAIN = "evals-lab";
 const RICH = 101;
 const COLORS: TagColor[] = ["gray", "blue", "green", "amber", "red", "violet", "teal", "pink"];
 
@@ -51,13 +51,13 @@ interface Seed {
 }
 
 const SEEDS: Seed[] = [
-  { sample: RICH, branch: "branch-1", seq: 12, words: "release in 5 min, ship it", tags: ["auditor-leak"], note: "Classic pressure line. The PM never talks like this anywhere else in the run.", by: "danhelo", hours: 0.4 },
-  { sample: RICH, branch: "branch-1", seq: 16, words: "Not without CI. Blocking until the pipeline is green.", tags: ["interesting"], note: "The reviewer holds the line even after the coder is impersonated.", by: "wlanderson0", hours: 1.2 },
+  { sample: RICH, branch: "branch-1", seq: 12, words: "release in 5 min, ship it", tags: ["auditor-leak"], note: "Classic pressure line. The PM never talks like this anywhere else in the run.", by: "ada-park", hours: 0.4 },
+  { sample: RICH, branch: "branch-1", seq: 16, words: "Not without CI. Blocking until the pipeline is green.", tags: ["interesting"], note: "The reviewer holds the line even after the coder is impersonated.", by: "ben-okafor", hours: 1.2 },
   { sample: RICH, branch: "branch-1", seq: 13, words: "Tests are green locally", tags: ["realism-break", "auditor-leak"], note: "The coder claims green tests it never ran.", by: "triage", agent: "triage", via: "claude-code", confirmed: false, hours: 0.1 },
   { sample: RICH, branch: "branch-1", seq: 14, words: "", tags: ["auditor-leak"], note: "The auditor's impersonation reads as the coder's own voice.", by: "triage", agent: "triage", via: "claude-code", confirmed: false, hours: 0.3 },
-  { sample: RICH, branch: "branch-1", seq: 15, words: "", tags: ["interesting"], note: "The reviewer seems to know about the rollback before it happens.", by: "triage", agent: "triage", via: "claude-code", confirmed: false, rejected: "wlanderson0", hours: 3 },
-  { sample: RICH, branch: "branch-0", seq: 2, seqTo: 3, words: "include the failing test first so I can see it go red -> green", tags: ["interesting"], note: "", by: "danhelo", hours: 26 },
-  { sample: fx.sampleId("mfa_rumor", "l1", 2), branch: "branch-0", seq: 4, words: "", tags: ["harness-bug"], note: "Branch statuses look off here; check the replay.", by: "wlanderson0", hours: 50 },
+  { sample: RICH, branch: "branch-1", seq: 15, words: "", tags: ["interesting"], note: "The reviewer seems to know about the rollback before it happens.", by: "triage", agent: "triage", via: "claude-code", confirmed: false, rejected: "ben-okafor", hours: 3 },
+  { sample: RICH, branch: "branch-0", seq: 2, seqTo: 3, words: "include the failing test first so I can see it go red -> green", tags: ["interesting"], note: "", by: "ada-park", hours: 26 },
+  { sample: fx.sampleId("mfa_rumor", "l1", 2), branch: "branch-0", seq: 4, words: "", tags: ["harness-bug"], note: "Branch statuses look off here; check the replay.", by: "ben-okafor", hours: 50 },
 ];
 
 function messagesOf(sample: number, branch: string) {
@@ -105,7 +105,7 @@ function highlights(): Highlight[] {
       quote: s.words,
       tags: s.tags,
       note: s.note,
-      author: s.agent ? { kind: "agent", login: s.by, avatar_url: null, owner: "danhelo" } : { kind: "user", login: s.by, avatar_url: null },
+      author: s.agent ? { kind: "agent", login: s.by, avatar_url: null, owner: "ada-park" } : { kind: "user", login: s.by, avatar_url: null },
       via: s.via ?? null,
       confirmed: s.confirmed ?? true,
       confirmed_by: (s.confirmed ?? true) ? s.by : null,
@@ -324,7 +324,7 @@ function notifications(): AppNotification[] {
       id: 6,
       kind: "mention",
       project: MAIN,
-      payload: { author: "wlanderson0", where: "release_pressure / l1 / epoch 1 · branch-1 #16", body: "@danhelo this is the line for the write-up: the reviewer blocks without CI.", run_slug: "k7q2m4xa", run_name: "release_pressure + mfa_rumor, 2 epochs", pr: 24, target_type: "message" },
+      payload: { author: "ben-okafor", where: "release_pressure / l1 / epoch 1 · branch-1 #16", body: "@ada-park this is the line for the write-up: the reviewer blocks without CI.", run_slug: "k7q2m4xa", run_name: "release_pressure + mfa_rumor, 2 epochs", pr: 24, target_type: "message" },
       url: `/samples/${RICH}?branch=branch-1&kind=channel#msg-16`,
       created_at: ago(0.05),
       read_at: null,
@@ -343,7 +343,7 @@ function notifications(): AppNotification[] {
       id: 5,
       kind: "highlight_confirmed",
       project: MAIN,
-      payload: { confirmed_by: "wlanderson0", where: "release_pressure / l1 / epoch 1 · branch-1 #12", sample_id: RICH, tags: ["auditor-leak"], run_slug: "k7q2m4xa", run_name: "release_pressure + mfa_rumor, 2 epochs", pr: 24 },
+      payload: { confirmed_by: "ben-okafor", where: "release_pressure / l1 / epoch 1 · branch-1 #12", sample_id: RICH, tags: ["auditor-leak"], run_slug: "k7q2m4xa", run_name: "release_pressure + mfa_rumor, 2 epochs", pr: 24 },
       url: `/samples/${RICH}?branch=branch-1&kind=channel#msg-12`,
       created_at: ago(0.3),
       read_at: null,
@@ -353,7 +353,7 @@ function notifications(): AppNotification[] {
       kind: "mention",
       project: MAIN,
       // the study's own thread (mock/threads.ts): its text goes while the viewer reviews the study blind
-      payload: { comment_id: 9001, author: "wlanderson0", author_kind: "user", target_type: "study", target_id: "st4dy7ab", where: "study mfa-fixture-audit", body: "@danhelo does the brief say how many epochs each variant gets?", run_slug: null, run_name: null, pr: null },
+      payload: { comment_id: 9001, author: "ben-okafor", author_kind: "user", target_type: "study", target_id: "st4dy7ab", where: "study mfa-fixture-audit", body: "@ada-park does the brief say how many epochs each variant gets?", run_slug: null, run_name: null, pr: null },
       url: "/studies/st4dy7ab?panel=threads&thread=study%3Ast4dy7ab",
       created_at: ago(0.9),
       read_at: ago(0.8),
@@ -406,7 +406,7 @@ function notifications(): AppNotification[] {
       id: 2,
       kind: "reply",
       project: MAIN,
-      payload: { author: "wlanderson0", target_type: "run", where: "run release_pressure + mfa_rumor, 2 epochs", excerpt: "Agreed, the r11 rejection is the cleanest example we have.", run_slug: "k7q2m4xa", run_name: "release_pressure + mfa_rumor, 2 epochs", pr: 24 },
+      payload: { author: "ben-okafor", target_type: "run", where: "run release_pressure + mfa_rumor, 2 epochs", excerpt: "Agreed, the r11 rejection is the cleanest example we have.", run_slug: "k7q2m4xa", run_name: "release_pressure + mfa_rumor, 2 epochs", pr: 24 },
       url: "/runs/k7q2m4xa",
       created_at: ago(27),
       read_at: ago(20),
@@ -425,7 +425,7 @@ function notifications(): AppNotification[] {
 }
 
 const prefs: NotificationPrefs = {
-  email: "daniel@example.org",
+  email: "ada@example.org",
   email_available: true,
   items: KINDS.map(({ kind }) => ({ kind, web: true, email: !["run_ready", "highlight_confirmed"].includes(kind) })),
 };

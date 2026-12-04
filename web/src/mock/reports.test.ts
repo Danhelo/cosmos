@@ -69,7 +69,7 @@ describe("mock reports (spec 16)", () => {
       ["markdown", "Notes on release_pressure", "uploaded · text", "/runs/k7q2m4xa/reports/notes.md"],
       ["image", "grid.png", "uploaded · image", "/runs/k7q2m4xa/reports/screenshots/grid.png"],
       ["html", "report.html", "uploaded · page", "/runs/k7q2m4xa/reports/report.html"],
-      ["page", "Rejected ops in release_pressure", "danhelo · page", "/pages/32"],
+      ["page", "Rejected ops in release_pressure", "ada-park · page", "/pages/32"],
     ]);
     expect(await status(mockRequest("GET", "/api/runs/k7q2m4xa/reports/results.json"))).toBe(404);
     expect(await status(mockRequest("GET", "/api/runs/k7q2m4xa/reports?limit=0"))).toBe(422);
@@ -80,7 +80,7 @@ describe("mock reports (spec 16)", () => {
     resetStudyMock({ blind: true });
     const doc = `study:${STUDY}:writeup.md`;
     expect((await mockRequest<{ items: Comment[] }>("GET", `/api/comments?doc=${encodeURIComponent(doc)}`)).items).toEqual([]);
-    const veiled = await mockRequest<ThreadPage>("GET", "/api/threads?project=ma-auto-evals&status=all&limit=100");
+    const veiled = await mockRequest<ThreadPage>("GET", "/api/threads?project=evals-lab&status=all&limit=100");
     expect(veiled.items.filter((t) => t.target_type === "block")).toEqual([]);
     expect((await mockRequest<ThreadPage>("GET", `/api/threads?study=${STUDY}&status=all`)).items).toEqual([]);
 

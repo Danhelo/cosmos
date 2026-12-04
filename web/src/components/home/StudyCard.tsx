@@ -5,7 +5,7 @@ import { auditState, claimsLine, MAX_MARKS, studyDoors, studyFacts, type Door } 
 import { shelfHeading } from "../../lib/reports";
 import { ReportsShelf, useReportsShelf } from "../reports/ReportsShelf";
 import { useBlindClick } from "../BlindReview";
-import { Badge, ButtonLink, cx, IdentityChip, Panel } from "../ui";
+import { Badge, ButtonLink, cx, DisplayText, IdentityChip, Panel } from "../ui";
 
 /**
  * The project's newest study on Home (docs/specs/14 §2.8): what the auditor tested in its own words, the counted
@@ -48,7 +48,7 @@ export function StudyCard({ study }: { study: HomeStudy }) {
                 <li key={v.id}>
                   <span className="home-tested-id mono">{v.id}</span>
                   <span className="home-tested-text" title={v.text}>
-                    {v.text}
+                    <DisplayText text={v.text} />
                   </span>
                 </li>
               ))}

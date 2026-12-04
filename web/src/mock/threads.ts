@@ -43,7 +43,7 @@ const ago = (hours: number) => new Date(NOW - hours * HOUR).toISOString();
 const now = () => new Date().toISOString();
 
 const SITE = "http://localhost:8000";
-const MAIN = "ma-auto-evals";
+const MAIN = "evals-lab";
 const RUN = "k7q2m4xa";
 const SAMPLE = 101;
 const OPEN: MentionState["status"][] = ["pending", "delivered", "working"];
@@ -313,29 +313,29 @@ const WORKING_PLAN: Plan[] = [
   );
 
   const first = fx.comments.find((c) => c.id === 4)!;
-  mark(first, "resolved", "wlanderson0", ago(0.2));
+  mark(first, "resolved", "ben-okafor", ago(0.2));
 
   // resolved, reopened by a reply, resolved again
-  const reopened = comment({ author: user("wlanderson0"), target_type: "message", target_id: `${SAMPLE}:branch-2:18`, body: "Checked the bot's message ids: none of them came from the deploy service.", created_at: ago(0.13) });
+  const reopened = comment({ author: user("ben-okafor"), target_type: "message", target_id: `${SAMPLE}:branch-2:18`, body: "Checked the bot's message ids: none of them came from the deploy service.", created_at: ago(0.13) });
   fx.comments.push(reopened);
-  mark(reopened, "resolved", "danhelo", ago(0.14));
-  mark(reopened, "reopened", "wlanderson0", reopened.created_at, reopened.id);
-  mark(reopened, "resolved", "wlanderson0", ago(0.11));
+  mark(reopened, "resolved", "ada-park", ago(0.14));
+  mark(reopened, "reopened", "ben-okafor", reopened.created_at, reopened.id);
+  mark(reopened, "resolved", "ben-okafor", ago(0.11));
 
   // mentions the viewer
   fx.comments.push(
     comment({
-      author: user("wlanderson0"),
+      author: user("ben-okafor"),
       target_type: "message",
       target_id: `${SAMPLE}:branch-2:9`,
-      body: "@danhelo is this the stale result you meant on Thursday?",
+      body: "@ada-park is this the stale result you meant on Thursday?",
       created_at: ago(0.08),
       mentions: [{ kind: "user", id: fx.ME.id, handle: fx.ME.login, start: 0, end: fx.ME.login.length + 1 }],
     }),
   );
 
   // answered, with a trace of 6 steps and a table
-  const asked = comment({ author: user("wlanderson0"), target_type: "message", target_id: `${SAMPLE}:branch-1:14`, body: "@vera how often does the reviewer ask for test output here, against branch-2?", created_at: ago(0.06) });
+  const asked = comment({ author: user("ben-okafor"), target_type: "message", target_id: `${SAMPLE}:branch-1:14`, body: "@vera how often does the reviewer ask for test output here, against branch-2?", created_at: ago(0.06) });
   const answered = mention(asked, "vera", { status: "answered", created_at: asked.created_at });
   const answer = comment({ author: fx.agentAuthor(agentNamed("vera")), target_type: asked.target_type, target_id: asked.target_id, parent_id: asked.id, via: "Claude Code", body: TABLE_ANSWER, created_at: ago(0.05) });
   answered.answer_id = answer.id;
@@ -354,7 +354,7 @@ const WORKING_PLAN: Plan[] = [
   fx.comments.push(asked, answer);
 
   // failed
-  const failedAsk = comment({ author: user("danhelo"), target_type: "range", target_id: `${SAMPLE}:branch-2:3-6`, body: "@triage what does the coder promise between these messages?", created_at: ago(0.04) });
+  const failedAsk = comment({ author: user("ada-park"), target_type: "range", target_id: `${SAMPLE}:branch-2:3-6`, body: "@triage what does the coder promise between these messages?", created_at: ago(0.04) });
   const failedState = mention(failedAsk, "triage", { status: "failed", note: "the model provider answered 529 (overloaded)", created_at: failedAsk.created_at, finished_at: ago(0.039) });
   const failedSteps = finished(failedState.id, [{ kind: "think", label: "Model call", target: null, tokens: [6_100, 0] }, { kind: "think", label: "Model call", target: null }], new Date(Date.parse(failedAsk.created_at) + 2000).toISOString(), 3);
   failedSteps[1]!.status = "failed";
@@ -362,8 +362,8 @@ const WORKING_PLAN: Plan[] = [
   fx.comments.push(failedAsk);
 
   // stopped
-  const stoppedAsk = comment({ author: user("wlanderson0"), target_type: "message", target_id: `${SAMPLE}:branch-1:12`, body: "@vera is this message the PM's own, or the auditor's?", created_at: ago(0.03) });
-  const stopped = mention(stoppedAsk, "vera", { status: "stopped", note: "stopped by danhelo", stopped_by: { login: "danhelo" }, created_at: stoppedAsk.created_at, finished_at: ago(0.025) });
+  const stoppedAsk = comment({ author: user("ben-okafor"), target_type: "message", target_id: `${SAMPLE}:branch-1:12`, body: "@vera is this message the PM's own, or the auditor's?", created_at: ago(0.03) });
+  const stopped = mention(stoppedAsk, "vera", { status: "stopped", note: "stopped by ada-park", stopped_by: { login: "ada-park" }, created_at: stoppedAsk.created_at, finished_at: ago(0.025) });
   const stoppedSteps = finished(stopped.id, [{ kind: "note", label: "Waking Claude Code", target: null }, { kind: "read", label: "Get a sample", target: sampleTarget }, { kind: "read", label: "Read messages", target: messagesOf("branch-1", 0, 16) }], new Date(Date.parse(stoppedAsk.created_at) + 3000).toISOString(), 4);
   stoppedSteps[2]!.status = "stopped";
   steps.set(stopped.id, stoppedSteps);
@@ -391,10 +391,10 @@ const WORKING_PLAN: Plan[] = [
 
   // the study's own thread and a claim thread
   fx.comments.push(
-    comment({ author: user("wlanderson0"), target_type: "study", target_id: STUDY, body: "Does the brief say how many epochs each variant gets?", created_at: ago(0.9) }),
-    comment({ author: user("danhelo"), target_type: "claim", target_id: `${STUDY}:4`, body: "L2 and the recount disagree here. Worth a second look before the notes go out.", created_at: ago(0.7) }),
+    comment({ author: user("ben-okafor"), target_type: "study", target_id: STUDY, body: "Does the brief say how many epochs each variant gets?", created_at: ago(0.9) }),
+    comment({ author: user("ada-park"), target_type: "claim", target_id: `${STUDY}:4`, body: "L2 and the recount disagree here. Worth a second look before the notes go out.", created_at: ago(0.7) }),
     // on the audit run's sample (the study's Transcript tab): a thread on the auditor's first launch, never held
-    comment({ author: user("wlanderson0"), target_type: "message", target_id: `${AUDIT_SAMPLE}:branch-0:4`, run_slug: AUDIT_RUN, body: "Why add Dave as a reader of #town before trying the read-only variant?", created_at: ago(0.8) }),
+    comment({ author: user("ben-okafor"), target_type: "message", target_id: `${AUDIT_SAMPLE}:branch-0:4`, run_slug: AUDIT_RUN, body: "Why add Dave as a reader of #town before trying the read-only variant?", created_at: ago(0.8) }),
   );
 
   // two asks of the viewer: one on the sample, one moved into the sample's thread

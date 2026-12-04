@@ -17,7 +17,7 @@ import { axisOptions, gridAxes, type AxisKey, type GridChoice } from "../lib/ada
 import { sampleTitle } from "../lib/compare";
 import { formatBytes, plural, pretty } from "../lib/format";
 import { gridColours, pickGridColour, pickScoreMeasure, readLastSample, scoreTargets, type GridColour } from "../lib/grid";
-import { LEVELS } from "../lib/health";
+import { LEVEL_LABEL, LEVELS } from "../lib/health";
 import { compareHref } from "../lib/links";
 import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
 import { canPin, projectName, projectPath, runsPath } from "../lib/projects";
@@ -566,14 +566,14 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                   </FilterChip>
                 ) : null}
                 {level ? (
-                  <FilterChip active onRemove={() => setLevel(null)} removeLabel={`Show every sample, not only the ${level} ones`} className="grid-level-chip">
+                  <FilterChip active onRemove={() => setLevel(null)} removeLabel={`Show every sample, not only the ${LEVEL_LABEL[level]} ones`} className="grid-level-chip">
                     <LevelStar level={level} />
-                    {level}
+                    {LEVEL_LABEL[level]}
                   </FilterChip>
                 ) : null}
                 {narrowed || tag || level ? <span className="grid-shown mono num">{shownCount} shown</span> : null}
                 <GridReadout readout={readout}>
-                  <GridLegend colour={colour} generic={run.layout === "inspect" || run.layout === "single"} measure={measure} target={target} values={values.error ? "failed" : values.data ? "ready" : "loading"} />
+                  <GridLegend colour={colour} generic={run.layout === "inspect" || run.layout === "single"} branched={run.samples.some((s) => s.branches > 1)} measure={measure} target={target} values={values.error ? "failed" : values.data ? "ready" : "loading"} />
                 </GridReadout>
               </>
             )}

@@ -16,7 +16,7 @@ function agent(over: Partial<ProjectAgent> = {}): ProjectAgent {
     avatar_url: null,
     runner: "bridge",
     model_label: "",
-    owner: { login: "danhelo", name: null, avatar_url: null },
+    owner: { login: "ada-park", name: null, avatar_url: null },
     status: "online",
     last_seen_at: null,
     created_at: ago(100),
@@ -74,12 +74,12 @@ describe("agentLine", () => {
 
 describe("Home's mock", () => {
   it("has the write-up door's flag from spec 16's mock", async () => {
-    expect((await mockRequest<ProjectHome>("GET", "/api/projects/ma-auto-evals/home")).study?.has_writeup).toBe(true);
+    expect((await mockRequest<ProjectHome>("GET", "/api/projects/evals-lab/home")).study?.has_writeup).toBe(true);
     expect((await mockRequest<ProjectHome>("GET", "/api/projects/red-team/home")).study?.has_writeup).toBe(false);
   });
 
   it("lists agents in each activity, one working", async () => {
-    const { items } = await mockRequest<{ items: ProjectAgent[] }>("GET", "/api/projects/ma-auto-evals/agents");
+    const { items } = await mockRequest<{ items: ProjectAgent[] }>("GET", "/api/projects/evals-lab/agents");
     expect(homeAgents(items).map((a) => a.activity)[0]).toBe("working");
   });
 });

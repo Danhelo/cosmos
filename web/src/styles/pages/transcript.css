@@ -598,6 +598,11 @@ a.branch-node-link:hover {
     min-height: var(--h-touch-sm);
     margin-block: calc(var(--s-6) * -1);
   }
+  /* a short #n is still a 24px-wide target (WCAG 2.5.8), its number at the row's end */
+  .msg-seq {
+    justify-content: flex-end;
+    min-width: var(--s-24);
+  }
 }
 .msg-tag-row {
   margin-top: var(--s-4);

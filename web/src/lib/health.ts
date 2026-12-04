@@ -5,10 +5,22 @@ import { plural } from "./format";
 
 export const LEVELS: readonly HealthLevel[] = ["clean", "notice", "dirty"];
 
+/**
+ * What a level is called on screen. The API's words (clean, notice, dirty) stay on the wire; people read
+ * "unflagged", "warning" and "problem", which say nothing about a score (a run of wrong answers can be
+ * unflagged) and do not collide with git's dirty.
+ */
+export const LEVEL_LABEL: Record<HealthLevel, string> = { clean: "unflagged", notice: "warning", dirty: "problem" };
+
+/** `n` samples at a level: “11 unflagged”, “1 warning”, “2 problems”. */
+export function levelCount(level: HealthLevel, n: number): string {
+  return level === "clean" ? `${n} unflagged` : plural(n, LEVEL_LABEL[level]);
+}
+
 export const LEVEL_HINT: Record<HealthLevel, string> = {
-  clean: "No health flags: the results can be trusted.",
-  notice: "Something worth a look, but the results stand.",
-  dirty: "Something went wrong: do not trust these results before checking the flags.",
+  clean: "No health flags: nothing in the log suggests the run went wrong. Says nothing about the score.",
+  notice: "A warning flag: something worth a look (a limit hit, an incomplete score), but the result stands.",
+  dirty: "A problem flag: something went wrong (an error, say). Check the flags before trusting the result.",
 };
 
 /** The worst of some levels (clean when there are none). */
@@ -23,11 +35,11 @@ export function conclusionLevel(conclusion: Conclusion): HealthLevel {
   return conclusion === "fail" ? "dirty" : conclusion === "notice" ? "notice" : "clean";
 }
 
-export const CONCLUSION_LABEL: Record<Conclusion, string> = { pass: "pass", notice: "notice", fail: "fail" };
+export const CONCLUSION_LABEL: Record<Conclusion, string> = { pass: "pass", notice: "warning", fail: "fail" };
 
 export function levelCountsText(counts: LevelCounts): string {
   const total = counts.clean + counts.notice + counts.dirty;
-  const parts = LEVELS.filter((level) => counts[level]).map((level) => `${counts[level]} ${level}`);
+  const parts = LEVELS.filter((level) => counts[level]).map((level) => levelCount(level, counts[level]));
   return `${plural(total, "sample")}${parts.length ? `: ${parts.join(", ")}` : ""}`;
 }
 
@@ -126,7 +138,7 @@ const INTERVENTION_LABEL: Record<string, string> = { applied: "ops applied", rej
 /** A cell metric as people read it: `score.judge.accuracy` is “judge · accuracy”. */
 export function metricLabel(metric: string): string {
   if (metric === "samples") return "samples";
-  if (metric === "dirty_rate") return "dirty rate";
+  if (metric === "dirty_rate") return "problem rate";
   if (metric.startsWith("score.")) return metric.slice(6).replace(/\./g, " · ");
   if (metric.startsWith("metric.")) return metric.slice(7);
   if (metric.startsWith("interventions.")) {

@@ -99,6 +99,17 @@
   flex-grow: 1;
   justify-content: flex-end;
 }
+/* with the panel's toggle, the title gives way instead: it wraps inside its own box (never under 240px) so the
+   actions and the toggle stay on its row, and the toggle never drops onto a line of its own under them */
+@media (width > 720px) {
+  .page-header-title:has(> .head-aside) > h1 {
+    flex: 1 1 0;
+    min-width: min(240px, 100%);
+  }
+  .page-header-title:has(> .head-aside) > .head-actions {
+    flex-grow: 0;
+  }
+}
 .page-header-title > .page-header-meta {
   order: 2;
   flex-basis: 100%;

@@ -2,7 +2,7 @@
 //
 // ⌘K / Ctrl+K and `/` open it with focus in its input, ⌘K again closes it, and Esc closes it with focus back on
 // what opened it (the sidebar's Search or ask, the phone bar's search); the groups and their order for an empty
-// query (Ask, Recent, Go to, Do) and for text (Ask, then one Go to group with no Do); the Ask row first and
+// query (Ask, Recent, Go to, Do) and for text (one Go to group with no Do, the Ask row under it); the Ask row first and
 // selected only for a question ("Ask {agent} about this project", "Ask {agent}: “…”"), and choosing it opens the
 // side panel's Ask tab; server rows appended below the local ones without moving any row above them; ↑ and ↓
 // wrapping, Home and End, the caret staying in the input; Tab kept inside the dialog; a row chosen with the keys
@@ -158,18 +158,20 @@ async function emptyGroups(page, cfg, ctx) {
   if (!rows(items)[0].selected) throw new Error("the selection does not start on the first row");
 }
 
-// Text: the Ask row first (with an agent) and one Go to group, no Do; the selection on the first Go to row unless
-// the text is a question, then on the Ask row; nothing matching shows the still row "Nothing found".
+// Text: one Go to group, no Do, and the Ask row (with an agent) under the matches; a question puts the Ask row
+// first and selects it, else the selection is on the first Go to row; nothing matching shows the still row
+// "Nothing found".
 async function typedGroups(page, cfg, ctx) {
   await open(page, ctx, `/p/${ctx.ids.project}`, "main .home-runs");
   await openByKey(page);
   const agents = await hasAgents(page, ctx);
   await type(page, "inbox");
   let items = await listed(page);
-  if (heads(items).join() !== (agents ? "Ask,Go to" : "Go to")) throw new Error(`typed text gives the groups ${heads(items).join(", ")}`);
+  if (heads(items).join() !== (agents ? "Go to,Ask" : "Go to")) throw new Error(`typed text gives the groups ${heads(items).join(", ")}`);
   const goto = rows(items).filter((r) => !/^Ask /.test(r.label));
   if (goto[0]?.label !== "Inbox" || !goto[0].selected) throw new Error(`"inbox" selects ${JSON.stringify(rows(items).find((r) => r.selected))}, not the Inbox row`);
-  if (agents && !/^Ask .+: “inbox”$/.test(rows(items)[0].label)) throw new Error(`the Ask row reads "${rows(items)[0].label}"`);
+  const askRow = rows(items).find((r) => /^Ask /.test(r.label));
+  if (agents && !/^Ask .+: “inbox”$/.test(askRow?.label ?? "")) throw new Error(`the Ask row reads "${askRow?.label}"`);
   if (agents) {
     await type(page, QUESTION);
     items = await listed(page);
@@ -183,7 +185,7 @@ async function typedGroups(page, cfg, ctx) {
 }
 
 // Server rows arrive after the local ones and are appended: every list the palette shows while the answers come in
-// starts with the one before it.
+// starts with the one before it (the Ask row under them aside).
 async function appended(page, cfg, ctx) {
   await open(page, ctx, `/p/${ctx.ids.project}`, "main .home-runs");
   await openByKey(page);
@@ -205,8 +207,10 @@ async function appended(page, cfg, ctx) {
   const last = typed[typed.length - 1] ?? [];
   if (!typed.length || !last.includes("palette-opt-place_runs")) throw new Error(`"ru" lists ${last.join(" ")}, without the Runs place`);
   if (!last.some((id) => /^palette-opt-(run|sample|study|finding|highlight|messages)/.test(id))) throw new Error(`"ru" brought no server rows: ${last.join(" ")}`);
-  for (let i = 1; i < typed.length; i++) {
-    const [before, after] = [typed[i - 1], typed[i]];
+  // the Ask row follows the matches, so it moves down as they come; every match keeps its place
+  const matches = typed.map((l) => l.filter((id) => id !== "palette-opt-ask"));
+  for (let i = 1; i < matches.length; i++) {
+    const [before, after] = [matches[i - 1], matches[i]];
     if (before.some((id, j) => after[j] !== id)) throw new Error(`a row moved when the server's rows came: ${before.join(" ")} then ${after.join(" ")}`);
   }
 }
@@ -402,7 +406,7 @@ async function main(argv) {
       const page = await context.newPage();
       page.on("pageerror", (err) => problems.push(`${name}: page error: ${err.message}`));
       const found = [];
-      await run(page, { name, ...options }, { base, out, ids: { project: "ma-auto-evals", study: "st4dy7ab" }, mock: true, timings: {}, problems: found });
+      await run(page, { name, ...options }, { base, out, ids: { project: "evals-lab", study: "st4dy7ab" }, mock: true, timings: {}, problems: found });
       await context.close();
       problems.push(...found);
       console.log(`palette.cjs@${name}: ${found.length ? `${found.length} problem(s)` : "ok"}`);

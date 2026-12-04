@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, type AuditRow, type Claim, type Comparison, type ProjectDetail, type ProjectHome, type ProjectRequest, type QuoteEvidence, type ReviewQueue, type ReviewSample, type RunDetail, type RunsEvidence, type RunSummary, type SampleDetail, type SavedSearch, type SetupState, type StudyDetail, type StudyReveal, type Tag } from "../api";
+import { ApiError, loginUrl, type AuditRow, type Claim, type Comparison, type ProjectDetail, type ProjectHome, type ProjectRequest, type QuoteEvidence, type ReviewQueue, type ReviewSample, type RunDetail, type RunsEvidence, type RunSummary, type SampleDetail, type SavedSearch, type SetupState, type StudyDetail, type StudyReveal, type Tag } from "../api";
 import { savedPath } from "../lib/searchQuery";
 import { DEEP_SAMPLE, NO_BASELINE_RUN, setupMode, WIDE_RUN } from "./fixtures";
 import { mockRequest } from "./server";
 import { AUDIT_RUN, AUDIT_SAMPLE, resetStudyMock, STUDY } from "./studies";
+
+describe("signing in", () => {
+  it("sends a signed-out browser to the sign-in page, which carries where it was going", () => {
+    expect(loginUrl("/p/evals-lab/runs?q=a b")).toBe("/auth/sign-in?next=%2Fp%2Fevals-lab%2Fruns%3Fq%3Da%20b");
+  });
+});
 
 describe("mock projects from a GitHub App installation", () => {
   it("keeps the installation of a request and of a new project, as the server does", async () => {
@@ -95,7 +101,7 @@ describe("mock runs for the run and sample pages (spec 18)", () => {
     expect(new Set(run.samples.map((s) => s.scenario)).size).toBe(6);
     expect(new Set(run.samples.map((s) => s.condition)).size).toBe(4);
     expect(run.health?.level).not.toBe("clean");
-    const listed = await mockRequest<{ items: RunSummary[] }>("GET", "/api/runs?project=ma-auto-evals&limit=100");
+    const listed = await mockRequest<{ items: RunSummary[] }>("GET", "/api/runs?project=evals-lab&limit=100");
     expect(listed.items.map((r) => r.slug)).toEqual(expect.arrayContaining([WIDE_RUN, NO_BASELINE_RUN]));
     const ops = await mockRequest<{ total: number }>("GET", `/api/interventions?run=${WIDE_RUN}&limit=1`);
     expect(ops.total).toBe(run.interventions.applied + run.interventions.rejected);
@@ -190,7 +196,7 @@ describe("mock study veil and blind review (spec 17)", () => {
     const detail = await mockRequest<StudyDetail>("GET", `/api/studies/${STUDY}`);
     expect([detail.seen, detail.blind, Boolean(detail.conclusions)]).toEqual([true, "none", true]);
     expect((await mockRequest<RunDetail>("GET", `/api/runs/${AUDIT_RUN}`)).files.some((f) => f.veiled)).toBe(false);
-    expect((await mockRequest<ProjectHome>("GET", "/api/projects/ma-auto-evals/home")).study).toMatchObject({ seen: true, blind: "none" });
+    expect((await mockRequest<ProjectHome>("GET", "/api/projects/evals-lab/home")).study).toMatchObject({ seen: true, blind: "none" });
     // a reveal with blind review never started writes nothing
     expect((await mockRequest<StudyReveal>("POST", `/api/studies/${STUDY}/reveal`)).seen).toBe(true);
     expect((await mockRequest<StudyDetail>("GET", `/api/studies/${STUDY}`)).revealed_at).toBeNull();
@@ -200,7 +206,7 @@ describe("mock study veil and blind review (spec 17)", () => {
     const open = await mockRequest<{ items: Claim[]; seen: boolean; blind: string }>("GET", `/api/studies/${STUDY}/claims`);
     expect([open.seen, open.blind, open.items.every((c) => c.veiled)]).toEqual([false, "open", true]);
     expect((await mockRequest<ReviewQueue>("GET", `/api/studies/${STUDY}/review`)).blind).toBe("open");
-    expect((await mockRequest<ProjectHome>("GET", "/api/projects/ma-auto-evals/home")).study).toMatchObject({ seen: false, blind: "open" });
+    expect((await mockRequest<ProjectHome>("GET", "/api/projects/evals-lab/home")).study).toMatchObject({ seen: false, blind: "open" });
 
     expect(await mockRequest("POST", `/api/studies/${STUDY}/reveal`)).toMatchObject({ seen: true, blind: "closed", via: "chose" });
     expect(await mockRequest("POST", `/api/studies/${STUDY}/blind`)).toEqual({ seen: true, blind: "closed" });
@@ -256,13 +262,13 @@ describe("mock study veil and blind review (spec 17)", () => {
     const detail = await mockRequest<StudyDetail>("GET", `/api/studies/${STUDY}`);
     expect([detail.seen, detail.claims_answered]).toEqual([true, 9]);
     expect((await mockRequest<StudyReveal>("POST", `/api/studies/${STUDY}/reveal`)).via).toBe("answered");
-    const home = await mockRequest<ProjectHome>("GET", "/api/projects/ma-auto-evals/home");
+    const home = await mockRequest<ProjectHome>("GET", "/api/projects/evals-lab/home");
     expect(home.study?.seen).toBe(true);
     resetStudyMock({ seen: true });
     const late = await mockRequest<Claim>("POST", `/api/studies/${STUDY}/claims/1/reviews`, { judgement: "supported", blind: true });
     expect(late.mine?.blind).toBe(false);
     resetStudyMock({ blind: true });
-    expect((await mockRequest<ProjectHome>("GET", "/api/projects/ma-auto-evals/home")).study?.seen).toBe(false);
+    expect((await mockRequest<ProjectHome>("GET", "/api/projects/evals-lab/home")).study?.seen).toBe(false);
     // never started: an answer is not blind
     resetStudyMock();
     const open = await mockRequest<Claim>("POST", `/api/studies/${STUDY}/claims/1/reviews`, { judgement: "supported", blind: true });

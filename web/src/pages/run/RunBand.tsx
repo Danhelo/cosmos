@@ -12,12 +12,14 @@ import { ShareButton, ShareButtonHeld } from "../../components/ShareButton";
 import { PanelToggle } from "../../components/SidePanel";
 import { ErrorBox } from "../../components/States";
 import { TagsPlaceholder, TargetTags } from "../../components/Tags";
+import { Term } from "../../components/Term";
 import { Callout, cx, OverflowMenu, PageHeader, usePhone, type MenuEntry } from "../../components/ui";
 import { useMe, useShare, type AsyncState } from "../../hooks";
 import { adapterBadges } from "../../lib/adapters";
 import { formatBytes, formatDate, timeAgo } from "../../lib/format";
 import { ciLabel } from "../../lib/github";
-import { LEVELS } from "../../lib/health";
+import { runScore } from "../../lib/grid";
+import { LEVEL_LABEL, LEVELS } from "../../lib/health";
 import { runsPath } from "../../lib/projects";
 import { provenance } from "../../lib/provenance";
 import { breakable } from "../../lib/wrap";
@@ -97,6 +99,8 @@ function Count({ n, label, tone, pressed, name, onPress, children }: { n: number
   );
 }
 
+const TERM_OF_LEVEL: Record<HealthLevel, string> = { clean: "unflagged", notice: "warning", dirty: "problem" };
+
 /** The counted header: always the whole run's counts, whatever the grid is narrowed to. The level cells set the
  * grid's health filter; samples clears it. */
 function RunCounts({ run, level, onLevel, audited }: { run: RunDetail; level: HealthLevel | null; onLevel: (level: HealthLevel | null) => void; audited: boolean }) {
@@ -119,18 +123,40 @@ function RunCounts({ run, level, onLevel, audited }: { run: RunDetail; level: He
       {ops.applied} <span className="run-count-slash">/</span> {ops.rejected}
     </>
   );
+  const score = runScore(run.samples);
   return (
     <dl className="run-counts" data-level={health?.level}>
       <Count n={run.samples.length} label="samples" tone="samples" pressed={level === null} name="Show every sample" onPress={health ? () => onLevel(null) : undefined} />
+      {score ? (
+        <div className="run-count-cell run-count-score">
+          <dt>
+            <Term id="score">{score.kind === "passed" ? "passed" : "mean score"}</Term>
+            {score.scorer ? <span className="run-count-scorer"> · {score.scorer}</span> : null}
+            {score.scored < score.total ? <span className="run-count-scorer"> · {score.scored} scored</span> : null}
+          </dt>
+          <dd className="mono num">
+            {score.kind === "passed" ? (
+              <>
+                {score.passed} <span className="run-count-slash">/</span> {score.scored}
+              </>
+            ) : (
+              // two places: the header's numbers share one row on a phone
+              score.mean.toFixed(2)
+            )}
+          </dd>
+        </div>
+      ) : null}
       {health
         ? LEVELS.map((l) => {
             const n = health.samples[l];
-            return <Count key={l} n={n} label={l} tone={l} pressed={level === l} name={`Show only the ${n} ${l} samples`} onPress={() => onLevel(level === l ? null : l)} />;
+            return <Count key={l} n={n} label={<Term id={TERM_OF_LEVEL[l]}>{LEVEL_LABEL[l]}</Term>} tone={l} pressed={level === l} name={`Show only the ${n} ${LEVEL_LABEL[l]} samples`} onPress={() => onLevel(level === l ? null : l)} />;
           })
         : null}
       {audited ? (
         <div className="run-count-cell run-count-ops">
-          <dt>{phone ? "ops ✓ / ✗" : "auditor ops applied / rejected"}</dt>
+          <dt>
+            <Term id="ops-applied-rejected">{phone ? "ops ✓ / ✗" : "auditor ops applied / rejected"}</Term>
+          </dt>
           <dd className="mono num">
             {share ? (
               opsNumber

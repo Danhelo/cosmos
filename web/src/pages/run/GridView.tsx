@@ -4,6 +4,7 @@ import { StarMark } from "../../components/Stars";
 import { Field, Popover, Segmented, Select } from "../../components/ui";
 import type { AxisKey, GridAxis } from "../../lib/adapters";
 import { gridViewLabel, type GridColour } from "../../lib/grid";
+import { Term } from "../../components/Term";
 
 const COLOUR_LABEL: Record<GridColour, string> = { health: "Health", score: "Score", ops: "Ops" };
 
@@ -132,7 +133,7 @@ function TagSelect({ project, value, onChange }: { project: string; value: strin
  * The readout's text at rest: what the stars' colours, shapes, sizes and captions mean under the colouring in
  * use (docs/specs/18, 2.7). The legend's marks are the stars' own.
  */
-export function GridLegend({ colour, generic, measure, target, values }: { colour: GridColour | null; generic: boolean; measure: string | null; target: string | null; values: "loading" | "failed" | "ready" }) {
+export function GridLegend({ colour, generic, measure, target, values, branched = true }: { colour: GridColour | null; generic: boolean; measure: string | null; target: string | null; values: "loading" | "failed" | "ready"; /** A sample has more than one branch, so a star's size means something. */ branched?: boolean }) {
   if (colour === "score" && measure) {
     if (values === "failed") return <>The values could not be loaded.</>;
     if (values === "loading") return <>Loading the values…</>;
@@ -157,5 +158,21 @@ export function GridLegend({ colour, generic, measure, target, values }: { colou
       </>
     );
   }
-  return <>{generic ? "Size: branches · caption: sample id, epoch" : "Size: branches · caption: epoch, ops applied / rejected"}</>;
+  return (
+    <>
+      <Term id="health-flag">Health</Term>: <StarMark mark="clean" size="level" /> unflagged · <StarMark mark="notice" size="level" /> warning · <StarMark mark="dirty" size="level" /> problem ·{" "}
+      {branched ? (
+        <>
+          size: <Term id="branch">branches</Term> ·{" "}
+        </>
+      ) : null}
+      caption: {generic ? "sample id, " : ""}
+      <Term id="epoch">epoch</Term>
+      {generic ? null : (
+        <>
+          , <Term id="ops-applied-rejected">ops applied / rejected</Term>
+        </>
+      )}
+    </>
+  );
 }

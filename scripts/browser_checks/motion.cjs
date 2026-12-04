@@ -228,7 +228,7 @@ async function still(page, f, label, url, selector, mock) {
   if (loaded.length) f.problem(where, `load: ${loaded.map((e) => `${e.kind} ${e.name} ${e.duration}ms on ${e.target}`).slice(0, 4).join(", ")}`);
   await stillStep(page, f, where, "settled", async () => undefined);
   const shell = await shellOf(page);
-  // the side panel: ⌘J opens and closes it (a sheet on phones); one open by default (Home and a sample page above
+  // the side panel: ⌘J opens and closes it (a sheet on phones); one open from a stored choice (above
   // 1100px) or by the address is closed first, so it covers nothing and the panel step opens it itself
   const panel = (want) => !!document.querySelector("aside.side-panel:not([data-closing]), dialog.panel-sheet[open]") === want;
   const closePanel = () => page.keyboard.press(page.viewportSize().width <= 720 ? "Escape" : "ControlOrMeta+j");
@@ -708,7 +708,7 @@ async function restComforts(browser, cfg, f, pages, options) {
           await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           // away within the app, then Back
           await page.evaluate(() => {
-            history.pushState(null, "", "/p/ma-auto-evals");
+            history.pushState(null, "", "/p/evals-lab");
             dispatchEvent(new PopStateEvent("popstate"));
           });
           await page.locator("main .home-runs, main h1").first().waitFor({ timeout: 15000 });

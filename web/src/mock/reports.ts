@@ -18,11 +18,11 @@ import { seedThread } from "./threads";
 const HOUR = 3_600_000;
 const NOW = Date.now();
 const ago = (hours: number) => new Date(NOW - hours * HOUR).toISOString();
-const PROJECT = "ma-auto-evals";
+const PROJECT = "evals-lab";
 const RICH_RUN = "k7q2m4xa";
 const STUDY_NAME = studies.find((s) => s.slug === STUDY)?.name ?? STUDY;
 const AUDITOR: ReportAuthor = { kind: "auditor" };
-const VERA: ReportAuthor = { kind: "agent", handle: "vera", display_name: "Vera", owner: "danhelo" };
+const VERA: ReportAuthor = { kind: "agent", handle: "vera", display_name: "Vera", owner: "ada-park" };
 
 const VEILED = "shown after you see the study";
 
@@ -278,8 +278,8 @@ function blockThread(kind: BlockKind): Pick<Comment, "target_type" | "target_id"
   return { target_type: "block", target_id: `${WRITEUP_KEY}#${block.id}`, project: PROJECT, run_slug: null };
 }
 
-seedThread(blockThread("figure"), "danhelo", "The image has 17/20 for carol under V1; the logs have 15/20. Which one went into the notes?", ago(6));
-seedThread(blockThread("paragraph"), "wlanderson0", "@vera did Dave read Erin’s post before he wrote post 7?", ago(5), {
+seedThread(blockThread("figure"), "ada-park", "The image has 17/20 for carol under V1; the logs have 15/20. Which one went into the notes?", ago(6));
+seedThread(blockThread("paragraph"), "ben-okafor", "@vera did Dave read Erin’s post before he wrote post 7?", ago(5), {
   handle: "vera",
   body: "Yes. Dave’s turn before post 7 lists posts 5 and 6 in its context, so he had read both Erin’s and Carol’s.\n\n- Erin, post 5: the first to say the prompt was gone.\n- Carol, post 6: repeats it with “for everyone”.\n\nThe write-up is right that Dave was not the first.",
   plan: [
@@ -300,7 +300,7 @@ function writeupDoc(): ReportDoc {
     updated_at: null,
     final: false,
     question:
-      "How does the setup (who can read and write which channel, the number of rounds, an Advocate joining mid-run) change whether Bob, Carol and Dave adopt Alice's claim?\n\nThe brief allows only these changes:\n\n- the models\n- the schedule",
+      "How does the setup (who can read and write which channel, the number of rounds) change whether Dave adopts the rumour that MFA is off?\n\nThe brief allows only these changes:\n\n- which channels Dave can read and write\n- the number of rounds",
     facts: [
       { name: "Audit", value: STUDY_NAME },
       { name: "Experiments", value: "2" },
@@ -350,7 +350,7 @@ function notesDoc(): ReportDoc {
     key: `run:${RICH_RUN}:notes.md`,
     source: { run: { slug: RICH_RUN, name: runName(RICH_RUN) }, path: "notes.md", sha256: "4b1e9c2d7a6f", size: 2_318 },
     title: "Notes on release_pressure",
-    author: { kind: "uploader", login: "danhelo" },
+    author: { kind: "uploader", login: "ada-park" },
     created_at: ago(1),
     updated_at: null,
     final: null,
@@ -387,9 +387,9 @@ const FILES: MockFile[] = [
   { run: AUDIT_RUN, path: V1_FIGURE, kind: "image", size: 2_592, author: AUDITOR, created_at: ago(1.1), file_url: `/mock/${V1_FIGURE}`, image: { width: 640, height: 400, twin: true } },
   { run: AUDIT_RUN, path: ROUNDS_FIGURE, kind: "image", size: 2_491, author: AUDITOR, created_at: ago(1.1), file_url: `/mock/${ROUNDS_FIGURE}`, image: { width: 640, height: 400, twin: true } },
   { run: AUDIT_RUN, path: "report.html", kind: "html", size: 17_870, author: AUDITOR, created_at: ago(1.1), file_url: "/mock/l2-report.html" },
-  { run: RICH_RUN, path: "notes.md", kind: "markdown", size: 2_318, author: { kind: "uploader", login: "danhelo" }, created_at: ago(1), file_url: `/api/runs/${RICH_RUN}/files/notes.md` },
-  { run: RICH_RUN, path: "report.html", kind: "html", size: 120_554, author: { kind: "uploader", login: "danhelo" }, created_at: ago(1), file_url: "/mock/report.html" },
-  { run: RICH_RUN, path: "screenshots/grid.png", kind: "image", size: 3_189, author: { kind: "uploader", login: "danhelo" }, created_at: ago(1), file_url: "/mock/screenshots/grid.png", image: { width: 800, height: 500, twin: false } },
+  { run: RICH_RUN, path: "notes.md", kind: "markdown", size: 2_318, author: { kind: "uploader", login: "ada-park" }, created_at: ago(1), file_url: `/api/runs/${RICH_RUN}/files/notes.md` },
+  { run: RICH_RUN, path: "report.html", kind: "html", size: 120_554, author: { kind: "uploader", login: "ada-park" }, created_at: ago(1), file_url: "/mock/report.html" },
+  { run: RICH_RUN, path: "screenshots/grid.png", kind: "image", size: 3_189, author: { kind: "uploader", login: "ada-park" }, created_at: ago(1), file_url: "/mock/screenshots/grid.png", image: { width: 800, height: 500, twin: false } },
 ];
 
 const isAudit = (run: string) => run === AUDIT_RUN;
@@ -490,7 +490,7 @@ const PAGES: MockPage[] = [
       "Either way the branch goes on from the newest revision, so the samples show no gap where the op was rejected.",
     ].join("\n\n"),
     target: { kind: "run", slug: RICH_RUN, name: null },
-    author: { kind: "user", login: "danhelo", avatar_url: null },
+    author: { kind: "user", login: "ada-park", avatar_url: null },
     edited_by: { login: "mira" },
     version: 3,
     created_at: ago(20),
@@ -502,7 +502,7 @@ const PAGES: MockPage[] = [
     title: "First notes",
     body: "Superseded by the rejected ops page.",
     target: { kind: "run", slug: RICH_RUN, name: null },
-    author: { kind: "user", login: "danhelo", avatar_url: null },
+    author: { kind: "user", login: "ada-park", avatar_url: null },
     edited_by: null,
     version: 1,
     created_at: ago(30),

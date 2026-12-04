@@ -207,4 +207,41 @@
     flex-basis: 100%;
   }
 }
+/* the Glossary page (lib/glossary.ts): a group per framework, each word with its other spellings */
+.glossary-group {
+  margin-top: var(--s-32);
+  max-width: var(--w-reading);
+}
+.glossary-title {
+  margin: 0 0 var(--s-4);
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  font-weight: 600;
+}
+.glossary-list {
+  margin: var(--s-12) 0 0;
+}
+.glossary-entry {
+  padding: var(--s-12) 0;
+  border-top: 1px solid var(--border);
+  scroll-margin-top: var(--s-48);
+}
+.glossary-entry:target {
+  box-shadow: inset 2px 0 0 var(--accent);
+  background: var(--surface-selected);
+  padding-left: var(--s-12);
+}
+.glossary-entry dt {
+  font-weight: 600;
+}
+.glossary-aka {
+  font-weight: 400;
+  color: var(--fg-muted);
+  font-size: var(--text-13);
+}
+.glossary-entry dd {
+  margin: var(--s-4) 0 0;
+  max-width: 68ch;
+  color: var(--fg-2);
+}
 }

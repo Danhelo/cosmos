@@ -7,7 +7,7 @@
 // from a text field that holds text; closing setting `inert` and `data-closing` with focus back on its opener at
 // once; a study shown by default with its panel not held, and held (a study the viewer reviews blind) showing the
 // hold in Threads and Ask; a drawer over a scrim at
-// 1000 and a sheet at 390 (no "Open full width"); open by default only above 1100px, and the viewer's choice
+// 1000 and a sheet at 390 (no "Open full width"); closed by default, and the viewer's choice
 // remembered per page kind; a pinned run listed in the sidebar without a reload; `div.app[data-reading]` on a
 // sample page and not on Home; Home's Agents block (`section.home-agents`, the Threads tab's lead) with up to three
 // agents; deleting an agent (spec 15 §4.18, the mock build only): "Delete" is the agent page's last disclosure, its
@@ -356,12 +356,15 @@ async function sheet(page, cfg, ctx) {
   await page.locator(SHEET).waitFor({ state: "detached", timeout: 5000 });
 }
 
-// Open by default only above 1100px (on Home), closed at 1000; the viewer's choice is remembered per page kind.
+// Closed by default (a first visit gets the whole width), also at 1000; the viewer's choice is remembered per
+// page kind, and above 1100px it opens again where it was left open.
 async function defaults(page, cfg, ctx) {
   await withStored(page, ctx, ["home"], async () => {
     await open(page, ctx, `/p/${ctx.ids.project}`, "main .home-runs");
-    if (!(await isOpen(page))) throw new Error("Home's panel is not open by default at 1280");
+    if (await isOpen(page)) throw new Error("Home's panel is open by default at 1280");
     const saved = page.viewportSize();
+    await page.locator("button.panel-toggle").first().click();
+    await waitPanel(page, true, "the header's panel toggle");
     try {
       await page.setViewportSize({ width: 1000, height: saved.height });
       await open(page, ctx, `/p/${ctx.ids.project}`, "main .home-runs");
@@ -370,6 +373,7 @@ async function defaults(page, cfg, ctx) {
       await page.setViewportSize(saved);
     }
     await open(page, ctx, `/p/${ctx.ids.project}`, "main .home-runs");
+    if (!(await isOpen(page))) throw new Error("Home's panel does not open again after the viewer opened it");
     await page.locator(`${PANEL} button[aria-label='Close the panel']`).click();
     await waitPanel(page, false, "Close the panel");
     await open(page, ctx, `/p/${ctx.ids.project}`, "main .home-runs");
@@ -945,7 +949,7 @@ async function main(argv) {
       const page = await context.newPage();
       page.on("pageerror", (err) => problems.push(`${name}: page error: ${err.message}`));
       const found = [];
-      await run(page, { name, ...options }, { base, out, ids: { project: "ma-auto-evals", roll: "k7q2m4xa", study: "st4dy7ab", sample: 101 }, mock: true, timings: {}, problems: found });
+      await run(page, { name, ...options }, { base, out, ids: { project: "evals-lab", roll: "k7q2m4xa", study: "st4dy7ab", sample: 101 }, mock: true, timings: {}, problems: found });
       await context.close();
       problems.push(...found);
       console.log(`panel.cjs@${name}: ${found.length ? `${found.length} problem(s)` : "ok"}`);

@@ -59,7 +59,7 @@ const SHOTS = [
   {
     // the sidebar's switcher (spec 14), open over the top of the sidebar
     name: "switcher",
-    url: "/p/ma-auto-evals",
+    url: "/p/evals-lab",
     ready: "main .home-runs",
     steps: async (page) => {
       await page.locator("nav.app-nav .switcher > summary").click();
@@ -69,7 +69,7 @@ const SHOTS = [
   },
   {
     name: "runs",
-    url: "/p/ma-auto-evals/runs",
+    url: "/p/evals-lab/runs",
     ready: "table.runs-table tbody tr",
     clip: (page) => around(page, ["main .page-split"], { pad: 0, maxHeight: 440 }),
   },
@@ -129,7 +129,7 @@ const SHOTS = [
   },
   {
     name: "agents",
-    url: "/p/ma-auto-evals/settings/agents",
+    url: "/p/evals-lab/settings/agents",
     ready: ".agent-list .agent-card",
     clip: (page) => around(page, ["main .agents-page, main .shell-body"], { pad: 8, maxHeight: 560 }),
   },

@@ -430,8 +430,8 @@ auditor's image` selected first.
 `/runs/:slug/reports/{path}` for an HTML file (board: `Main.dc.html`, the shelf's HTML item).
 
 - Header row: the file name (mono `--text-14`), then the byline `Uploaded by {login} · {time ago} · {size}`
-  (`--text-13`, `--fg-muted`) and one status label (`--fg-muted`): `Scripts on · no network` or `Scripts off
-  in this project`.
+  (`--text-13`, `--fg-muted`) and one status label (`--fg-muted`): `Interactive: its scripts run, with no network
+  access` or `Static: scripts are off in this project`.
 - Actions: `Open in a new tab` (§4.2) and `Download` (the `download` attribute). For project admins the palette
   adds `Change in settings` (to the project settings, §2.9).
 - The frame: `<iframe class="report-frame" sandbox="allow-scripts" src="{frame url}" title="{path}, uploaded
