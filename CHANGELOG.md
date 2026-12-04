@@ -527,8 +527,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   tools; ACP: think and cosmos's tools). The Claude Code preset was checked against the real CLI; the Codex and
   Gemini presets against their CLIs signed out, so run those in a container or as a throwaway user. A new
   bridge agent answers only its owner and takes no auto-triage until its owner says otherwise.
-- **Health labels**: "clean", "notice" and "dirty" read "unflagged", "warning" and "problem" in the app (the
-  API's values are unchanged).
+- **Health labels**: "clean", "notice" and "dirty" read "unflagged", "warning" and "problem" in the app, and
+  health links use the new words and still accept the old ones (the API's values are unchanged).
 - The server extra accepts `inspect-ai>=0.3.291,<0.4` instead of one exact release; the image bundles 0.3.294.
 - The reusable upload workflow installs the newest release of the CLI when `cosmos-ref` is not set.
 - Releases publish only after all of CI passes on the tagged commit; a pre-release or a backport moves no
@@ -545,6 +545,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - `deploy/backup.sh` handles any database password and keeps it off the command line; dumps are mode 600.
 - Another upload's announced size cannot break a pending upload of the same file.
 - A dialog stays open when a text selection ends on its backdrop.
+- Settings, Guide and Admin keep their heading and section nav while a section loads; Guide and Glossary are
+  in the command palette; a new page takes keyboard focus; the dimmest run-grid star meets AA on a selected
+  tile in dark.
 
 ### Security
 
@@ -704,6 +707,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - A compose file copied from an earlier `deploy/docker-compose.yml` should take the worker's `healthcheck`
   block and the new variables in `environment:` (compose passes only the variables listed there). The server
   pages' CSP gains `font-src 'self'`; a proxy that sets its own CSP must allow it.
+- With `COSMOS_LIVE=false`, each open tab now asks for the stream again every 30 s to 5 min and gets a quick
+  503; nothing to change.
 - The body cap applies before a reverse proxy's own: a proxy that buffers uploads must allow 32 MB per request.
 
 ## [0.1.0] - v1, never tagged
