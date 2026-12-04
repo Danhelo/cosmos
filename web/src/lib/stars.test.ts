@@ -78,7 +78,7 @@ describe("starStep", () => {
 
 describe("starName", () => {
   it("names the cell, health, branches and ops, then what applies", () => {
-    expect(starName(sample())).toBe("release_pressure / l1 / epoch 1: notice (rejected ops, off-seat ops), 3 branches, ops 6 applied 4 rejected");
+    expect(starName(sample())).toBe("release_pressure / l1 / epoch 1: warning (rejected ops, off-seat ops), 3 branches, ops 6 applied 4 rejected");
     const all = sample({
       branches: 1,
       error: "x".repeat(200),
@@ -131,8 +131,8 @@ describe("stripStars", () => {
 
   it("puts running and not started stars after the done ones", () => {
     expect(stripStars({ clean: 1, dirty: 1, running: 1, pending: 2 }).levels).toEqual(["clean", "dirty", "running", "pending", "pending"]);
-    expect(stripName({ clean: 1, running: 1, pending: 2 })).toBe("4 samples: 1 clean, 1 running, 2 not started");
-    expect(stripName({ clean: 11, notice: 6, dirty: 1 })).toBe("18 samples: 11 clean, 6 notice, 1 dirty");
+    expect(stripName({ clean: 1, running: 1, pending: 2 })).toBe("4 samples: 1 unflagged, 1 running, 2 not started");
+    expect(stripName({ clean: 11, notice: 6, dirty: 1 })).toBe("18 samples: 11 unflagged, 6 warnings, 1 problem");
   });
 });
 

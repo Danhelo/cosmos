@@ -10,6 +10,7 @@ import { Button, DisplayText } from "../../components/ui";
 import { judgementForKey, judgementLabel, peopleLine } from "../../lib/claims";
 import { formatP } from "../../lib/results";
 import { AnswerButtons, CitationList, KindLine, VerdictBadge } from "./ClaimParts";
+import { Term } from "../../components/Term";
 
 /** Where the probe's adopting answer came from, as the recount cell says it. */
 const ADOPTED: Record<string, string> = { manifest: "(answer from the manifest)", transcript: "(answer from the auditor's transcript)" };
@@ -32,7 +33,7 @@ function Counted({ to, children }: { to: string | null; children: ReactNode }) {
   return to ? <Link to={to}>{children}</Link> : <>{children}</>;
 }
 
-function Cell({ label, differs = false, children }: { label: string; differs?: boolean; children: ReactNode }) {
+function Cell({ label, differs = false, children }: { label: ReactNode; differs?: boolean; children: ReactNode }) {
   return (
     <div className={differs ? "claim-cell claim-cell-differs" : "claim-cell"}>
       <span className="claim-cell-label">{label}</span>
@@ -79,13 +80,13 @@ function AuditorCell({ claim }: { claim: Claim }) {
           </span>
           {claim.verdict ? (
             <span className="claim-cell-line">
-              marked <VerdictBadge verdict={claim.verdict} />
+              marked <VerdictBadge verdict={claim.verdict} define />
             </span>
           ) : null}
         </>
       ) : claim.verdict ? (
         <span className="claim-cell-main">
-          <VerdictBadge verdict={claim.verdict} />
+          <VerdictBadge verdict={claim.verdict} define />
         </span>
       ) : null}
       <Reasons reasons={claim.reasons ?? []} />
@@ -99,7 +100,7 @@ function RecountCell({ claim, links }: { claim: Claim; links: boolean }) {
   if (!r || !counted) {
     const why = claim.kind === "existence" || claim.kind === "other" ? `${claim.kind} claims are not counted` : r?.reason || null;
     return (
-      <Cell label="The recount">
+      <Cell label={<Term id="recount">The recount</Term>}>
         <span className="claim-cell-main">Not recounted</span>
         {why ? <span className="claim-cell-line">{why}</span> : null}
       </Cell>
@@ -115,7 +116,7 @@ function RecountCell({ claim, links }: { claim: Claim; links: boolean }) {
   ].filter((x): x is string => x !== null);
   const adopted = r.adopted_from ? ADOPTED[r.adopted_from] : undefined;
   return (
-    <Cell label="The recount" differs={r.agrees === false}>
+    <Cell label={<Term id="recount">The recount</Term>} differs={r.agrees === false}>
       <span className="claim-cell-main num">
         {r.a && r.b ? (
           <>

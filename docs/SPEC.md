@@ -670,7 +670,9 @@ Changed:
     "Projects" with no project in view; its chevron turns 180° while open and its panel opens down from the
     button's left edge), **Search or ask** (⌘K on Apple platforms, Ctrl K elsewhere; opens the palette), the
     six **places** "Home", "Studies", "Runs", "Interventions", "Highlights" and "Agents" (Studies and Agents
-    with counts, hidden at 0; Runs is also current on run and sample pages and a judge audit; the current
+    with counts, hidden at 0; the Studies and Interventions places themselves are left out once `/shell` says
+    the project has no study or no intervention, so a plain Inspect project shows Home, Runs, Highlights and
+    Agents, and their pages stay reachable by URL; Runs is also current on run and sample pages and a judge audit; the current
     place has `aria-current="page"` and a sliding marker; settings and search mark none), **Pinned** (up to 5
     pinned runs with their level star, then "All pinned ({n})"; not shown when none is pinned), and at the
     bottom the **Inbox** row (the bell, below), the **account menu** and the collapse toggle. In a project's
@@ -4839,10 +4841,11 @@ nothing here carries a claim outcome, a verdict, a recount or another person's a
   warned variants with a rationale, at most 4, text cut to 600 characters), `more`, `claims` (`{total,
   answered_by_you}`), `marks` (`[bool]` in claim order: answered by the caller), `seen` (the caller has seen
   the study, "v2: L2 claims"), `has_writeup` and `new`. Nothing in it is veiled.
-- **`GET /api/projects/{slug}/shell`** → `{counts: {studies, runs, agents}, agents: [{handle, display_name,
-  avatar_url, activity}], pinned: [{slug, name, status, level}], pinned_total}`: the enabled agents by
-  `display_name` then `handle`; the 5 newest pinned non-deleted runs (`level` is the health level, null when
-  not ready) and how many are pinned.
+- **`GET /api/projects/{slug}/shell`** → `{counts: {studies, runs, agents, interventions}, agents: [{handle,
+  display_name, avatar_url, activity}], pinned: [{slug, name, status, level}], pinned_total}`: the enabled
+  agents by `display_name` then `handle`; the 5 newest pinned non-deleted runs (`level` is the health level,
+  null when not ready) and how many are pinned. `interventions` counts the interventions recorded in the
+  project's non-deleted runs (orbit_audit's ops; 0 in a plain Inspect project).
 - **`GET /api/projects/{slug}/find?q=&run=`** → `{studies: [{slug, name, url}], runs: [{slug, name, status,
   samples, url}], samples: [{id, run, run_name, scenario, condition, epoch, sample_id, url}], findings: [{run,
   run_name, index, title, url}], highlights: [{id, quote, sample, branch_key, seq_from, seq_to, message_kind,

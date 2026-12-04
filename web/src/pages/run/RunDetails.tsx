@@ -11,7 +11,7 @@ import { DisplayText } from "../../components/ui";
 import { adapterBadges } from "../../lib/adapters";
 import { formatBytes, formatDate, plural, pretty } from "../../lib/format";
 import { ciLabel } from "../../lib/github";
-import { flagInfo, levelCountsText, orderFlags, severityLevel } from "../../lib/health";
+import { flagInfo, LEVEL_LABEL, levelCountsText, orderFlags, severityLevel } from "../../lib/health";
 import { provenance } from "../../lib/provenance";
 import type { DetailsSection } from "../../lib/sidePanel";
 import { breakable } from "../../lib/wrap";
@@ -98,7 +98,7 @@ function HealthBody({ run, rulesHref }: { run: RunDetail; rulesHref: string | nu
               <span className="flag-what">
                 <HealthIcon level={severityLevel(warning)} />
                 <span className="flag-label">parse warnings</span>
-                <span className={`flag-severity health-count-${severityLevel(warning)}`}>{severityLevel(warning)}</span>
+                <span className={`flag-severity health-count-${severityLevel(warning)}`}>{LEVEL_LABEL[severityLevel(warning)]}</span>
               </span>
               <span className="flag-count num">{plural(health.warnings, "warning")}</span>
             </li>

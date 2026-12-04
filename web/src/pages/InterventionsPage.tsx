@@ -5,6 +5,7 @@ import { DebouncedInput } from "../components/DebouncedInput";
 import { Pager } from "../components/Pager";
 import { Async } from "../components/States";
 import { useUrlFilters } from "../components/useUrlFilters";
+import { glossaryHref } from "../lib/glossary";
 import { Button, Callout, Checkbox, EmptyState, FacetList, FilterBar, PageHeader, PHONE_QUERY, Select, useArrival, useMediaQuery, type ActiveFilter, type Facet } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { offSeatTitle } from "../lib/events";
@@ -13,6 +14,7 @@ import { plural } from "../lib/format";
 import { momentHref } from "../lib/links";
 import { queryFromParams, runnable } from "../lib/searchQuery";
 import { cellOptions, CellSelect, RunCombobox, runLabel, SAVED_AS_ID, SaveSearch, useProjectRuns, useSavedFacets, useSavedSearches } from "./SearchShared";
+import { Term } from "../components/Term";
 
 const KEYS = ["q", "run", "pr", "sha", "scenario", "condition", "op", "outcome", "actor", "off_seat", "include_replayed", "offset"] as const;
 type Key = (typeof KEYS)[number];
@@ -46,9 +48,15 @@ export function AuditTable({ rows, hideRun = false }: { rows: AuditRow[]; hideRu
       <table className="table audit-table table-stack">
         <thead>
           <tr>
-            <th scope="col">Moment</th>
-            <th scope="col">Op</th>
-            <th scope="col">Outcome</th>
+            <th scope="col">
+              <Term id="revision">Moment</Term>
+            </th>
+            <th scope="col">
+              <Term id="intervention">Op</Term>
+            </th>
+            <th scope="col">
+              <Term id="ops-applied-rejected">Outcome</Term>
+            </th>
             <th scope="col">Author → agents</th>
             <th scope="col">Reason</th>
           </tr>
@@ -254,8 +262,15 @@ export function InterventionsPage() {
                   No interventions match these filters.
                 </EmptyState>
               ) : (
-                <EmptyState drawing="first" title="No interventions yet">
-                  Interventions appear once a run with orbit_audit events is parsed.
+                <EmptyState
+                  drawing="first"
+                  title="No interventions in this project"
+                  action={
+                    <Link to={glossaryHref("intervention")}>What an intervention is</Link>
+                  }
+                >
+                  An intervention is a change an automated auditor made to a run while it ran: rewriting a message, injecting one, rolling back. Runs from an auditing
+                  framework such as orbit_audit record them, and they are listed here. Plain Inspect runs have none, so this page stays empty for them.
                 </EmptyState>
               )
             }

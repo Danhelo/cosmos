@@ -31,6 +31,7 @@ import { TranscriptTab } from "./sample/TranscriptTab";
 import { BudgetBar } from "./study/BudgetBar";
 import { ClaimsTab } from "./study/Claims";
 import { judgeAuditLine, type AuditResults } from "./study/StudyAside";
+import { Term } from "../components/Term";
 
 /** Authored headings longer than this drop a size (spec 17 §2). */
 const LONG_TITLE = 160;
@@ -540,7 +541,7 @@ function StudyBody({ study, initialClaims, seen, blind: blindReview, onReload }:
                 <span className="mono study-crumb-name">{breakable(study.name)}</span>
                 <span className="study-marks">
                   <Badge variant="outline" size="sm" className="study-audit-badge">
-                    L2 audit
+                    <Term id="l2" />
                   </Badge>
                   {marks}
                 </span>

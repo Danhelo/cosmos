@@ -185,7 +185,7 @@ export function shellOf(project: string, runs: RunSummary[]): ShellData {
     .map((a, i) => ({ handle: a.handle, display_name: a.display_name, avatar_url: a.avatar_url, activity: ACTIVITY[i % ACTIVITY.length]! }));
   const pinned = runs.filter((r) => r.pinned).sort((a, b) => b.created_at.localeCompare(a.created_at));
   return {
-    counts: { studies: projectStudies(project).length, runs: runs.length, agents: agents.length },
+    counts: { studies: projectStudies(project).length, runs: runs.length, agents: agents.length, interventions: runs.reduce((n, r) => n + (r.status === "ready" ? r.interventions.applied + r.interventions.rejected : 0), 0) },
     agents,
     pinned: pinned.slice(0, 5).map((r) => ({ slug: r.slug, name: r.name, status: r.status, level: r.health?.level ?? null })),
     pinned_total: pinned.length,

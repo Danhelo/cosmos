@@ -202,7 +202,7 @@ function Constellation({ samples, layout, grid, choice, level, narrowed, pick, c
                   <li key={col} data-worst={dirtyIn(model.cell(row, col)) ? "dirty" : undefined}>
                     <span className="grid-stacked-col mono">{breakable(col)}</span>
                     <span className="grid-stars">
-                      {dirtyIn(model.cell(row, col)) ? <span className="sr-only">This cell has a dirty sample.</span> : null}
+                      {dirtyIn(model.cell(row, col)) ? <span className="sr-only">This cell has a sample with a problem flag.</span> : null}
                       {stars(row, col)}
                     </span>
                   </li>
@@ -240,7 +240,7 @@ function Constellation({ samples, layout, grid, choice, level, narrowed, pick, c
               {model.cols.map((col, ci) => (
                 <td key={col} data-col={ci} data-worst={dirtyIn(model.cell(row, col)) ? "dirty" : undefined}>
                   <div className="grid-stars">
-                    {dirtyIn(model.cell(row, col)) ? <span className="sr-only">This cell has a dirty sample.</span> : null}
+                    {dirtyIn(model.cell(row, col)) ? <span className="sr-only">This cell has a sample with a problem flag.</span> : null}
                     {stars(row, col)}
                   </div>
                 </td>

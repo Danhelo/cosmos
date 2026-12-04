@@ -23,6 +23,7 @@ import { projectPath, runsPath } from "../lib/projects";
 import { countLabel } from "../lib/results";
 import { ItemNotFound } from "./NotFound";
 import { TranscriptTab, type BlindFrame } from "./sample/TranscriptTab";
+import { Term } from "../components/Term";
 
 const reviewPath = (project: string, audit: number | string, item?: number) => projectPath(project, `/review/${audit}${item ? `/${item}` : ""}`);
 
@@ -130,8 +131,8 @@ function Results({ audit }: { audit: JudgeAudit }) {
         {r.n && r.small_n ? (
           <>
             {" "}
-            <Badge tone="notice" size="sm" title="Fewer than 20 labels: agreement and κ can move a lot">
-              small n
+            <Badge tone="notice" size="sm">
+              <Term id="small-n" />
             </Badge>
           </>
         ) : null}
@@ -139,7 +140,7 @@ function Results({ audit }: { audit: JudgeAudit }) {
       {r.n ? (
         <ul className="audit-facts small">
           <li className="num">
-            {r.agree} of {r.n} yes-or-no labels agree with the judge · κ {formatKappa(r.kappa)}
+            {r.agree} of {r.n} yes-or-no labels agree with the judge · <Term id="kappa">κ</Term> {formatKappa(r.kappa)}
             {r.kappa === null ? <span className="muted"> (undefined: every label or every judge answer is the same)</span> : null}
           </li>
           <ErrorsLine what="Flagged where people say no" errors={r.flagged} />

@@ -2,7 +2,7 @@ import type { GridSettings, HealthLevel, Measure, RunLayout, SampleSummary } fro
 import { factorLabel, factorOf, gridAxes, gridValue, type AxisKey, type GridAxis, type GridChoice } from "./adapters";
 import { sampleTitle } from "./compare";
 import { plural } from "./format";
-import { flagInfo } from "./health";
+import { flagInfo, LEVEL_LABEL } from "./health";
 import type { LevelledSample } from "./keys";
 
 /** A run page's sample grid: its axes, the row and column values in display order, and each cell's samples. */
@@ -136,7 +136,7 @@ export function starFacts(
   { generic = false, scored = null }: { generic?: boolean; scored?: { measure: string; target: string; values: Map<number, NonNullable<SampleSummary["agent_values"]>> } | null } = {},
 ): string {
   const parts = [`${sampleTitle(s)}${generic ? ` (${s.sample_id})` : ""}`];
-  if (s.health) parts.push(s.health.level);
+  if (s.health) parts.push(LEVEL_LABEL[s.health.level]);
   parts.push(plural(s.branches, "branch", "branches"));
   const { applied, rejected } = s.interventions;
   if (applied || rejected) parts.push(`ops ${applied} / ${rejected}`);
@@ -182,4 +182,23 @@ export function writeLastSample(run: string, sample: number): void {
   } catch {
     // no storage (a private window, blocked site data): nothing is selected on the grid
   }
+}
+
+/** A run's score in one line, from its samples' headline scores (SampleSummary.score). */
+export type RunScore = { kind: "passed"; scorer: string | null; passed: number; scored: number; total: number } | { kind: "mean"; scorer: string | null; mean: number; scored: number; total: number };
+
+/**
+ * The run's score when its samples' headline scores allow one: how many passed when every score is a pass or a
+ * fail (C/I, 1/0, yes/no, booleans), else the mean when every score is a number; null when no sample has a
+ * score or the scores mix kinds (nothing is made up). `scorer` names the scorer when every score comes from one.
+ */
+export function runScore(samples: Pick<SampleSummary, "score">[]): RunScore | null {
+  const scores = samples.map((s) => s.score).filter((s): s is NonNullable<SampleSummary["score"]> => Boolean(s));
+  if (!scores.length) return null;
+  const names = new Set(scores.map((s) => s.name));
+  const scorer = names.size === 1 ? scores[0]!.name : null;
+  const base = { scorer, scored: scores.length, total: samples.length };
+  if (scores.every((s) => s.passed !== null)) return { kind: "passed", passed: scores.filter((s) => s.passed).length, ...base };
+  if (scores.every((s) => typeof s.value === "number")) return { kind: "mean", mean: scores.reduce((sum, s) => sum + (s.value as number), 0) / scores.length, ...base };
+  return null;
 }

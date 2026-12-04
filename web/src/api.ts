@@ -2701,7 +2701,8 @@ export interface ShellPinned {
 
 /** What the sidebar counts and lists for a project. */
 export interface ShellData {
-  counts: { studies: number; runs: number; agents: number };
+  /** `interventions`: those recorded in the project's runs (orbit_audit); 0 in a plain Inspect project. */
+  counts: { studies: number; runs: number; agents: number; interventions: number };
   /** Agents switched on, by display name. */
   agents: ShellAgent[];
   /** Pinned runs, newest first, at most 5. */

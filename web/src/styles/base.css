@@ -419,14 +419,14 @@ kbd {
    and 0 like O, so an id takes the mono face and a number the sans face, both upright and unbolded. */
 .display-id {
   font-family: var(--mono);
-  font-size: var(--text-in-display);
+  font-size: var(--text-inset);
   font-weight: 400;
   font-style: normal;
   font-synthesis-weight: none;
 }
 .display-num {
   font-family: var(--font);
-  font-size: var(--text-in-display);
+  font-size: var(--text-inset);
   font-weight: 400;
   font-style: normal;
   font-variant-numeric: tabular-nums;

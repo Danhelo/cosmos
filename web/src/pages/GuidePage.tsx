@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { docUrl } from "../lib/docs";
 import { Link } from "react-router-dom";
 import { Command } from "../components/Command";
 import { SnippetBlock } from "../components/Snippet";
@@ -10,7 +11,7 @@ import { chord } from "../lib/palette";
 import { roleIn, runsPath } from "../lib/projects";
 import { settingsPath } from "../lib/shell";
 
-const CI_DOCS = "https://github.com/Danhelo/cosmos/blob/main/docs/ci-upload.md";
+const CI_DOCS = docUrl("ci-upload.md");
 
 /** A screenshot of the mock app in the theme on screen: both images are in the page, and the tokens show one
  * (`--show-light`, `--show-dark`), so switching the theme loads nothing. */

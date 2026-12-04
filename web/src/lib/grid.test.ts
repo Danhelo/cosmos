@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Factor, Measure, SampleSummary } from "../api";
 import { axisOptions, chipNames, gridAxes, gridValue } from "./adapters";
-import { gridColours, gridLayout, gridViewLabel, lastSampleKey, opsTone, pickGridColour, pickScoreMeasure, readLastSample, sampleGrid, scoreMark, scoreTargets, starFacts, valueMark, writeLastSample } from "./grid";
+import { gridColours, gridLayout, gridViewLabel, lastSampleKey, opsTone, pickGridColour, pickScoreMeasure, readLastSample, runScore, sampleGrid, scoreMark, scoreTargets, starFacts, valueMark, writeLastSample } from "./grid";
 
 const score = (value: string | number | boolean, passed: boolean | null): SampleSummary["score"] => ({ name: "match", value, passed });
 
@@ -121,7 +121,7 @@ describe("the constellation's labels and facts (docs/specs/18, 2.1)", () => {
 
   it("puts a star's cell, level, branches, ops and flags in the readout", () => {
     const flagged = star({ health: { level: "notice", flags: { off_seat: 1 } } });
-    expect(starFacts(flagged)).toBe("release_pressure / l1 / epoch 1 · notice · 3 branches · ops 6 / 4 · off-seat ops");
+    expect(starFacts(flagged)).toBe("release_pressure / l1 / epoch 1 · warning · 3 branches · ops 6 / 4 · off-seat ops");
     expect(starFacts(star({ branches: 1, interventions: { applied: 0, rejected: 0 } }))).toBe("release_pressure / l1 / epoch 1 · 1 branch");
     expect(starFacts(star({ error: "boom", limit_hit: { type: "token" } as SampleSummary["limit_hit"] }), { generic: true })).toBe("release_pressure / l1 / epoch 1 (release_pressure) · 3 branches · ops 6 / 4 · error · token limit");
     expect(starFacts(star({ score: score(0.5, true) }))).toContain(" · match = 0.5 (pass)");
@@ -163,5 +163,19 @@ describe("the run's last opened sample", () => {
     });
     expect(() => writeLastSample("k7q2m4xa", 101)).not.toThrow();
     expect(readLastSample("k7q2m4xa")).toBeNull();
+  });
+});
+
+describe("runScore", () => {
+  const s = (name: string, value: string | number | boolean, passed: boolean | null) => ({ score: { name, value, passed } });
+  it("counts passes when every score is a pass or a fail", () => {
+    expect(runScore([s("match", "I", false), s("match", "C", true), { score: null }])).toEqual({ kind: "passed", scorer: "match", passed: 1, scored: 2, total: 3 });
+  });
+  it("takes the mean of numeric partial scores, and names no scorer when they differ", () => {
+    expect(runScore([s("a", 0.5, null), s("b", 1, true)])).toEqual({ kind: "mean", scorer: null, mean: 0.75, scored: 2, total: 2 });
+  });
+  it("gives nothing when there is no score or the kinds mix", () => {
+    expect(runScore([{ score: null }])).toBeNull();
+    expect(runScore([s("a", "B", null), s("a", 1, true)])).toBeNull();
   });
 });

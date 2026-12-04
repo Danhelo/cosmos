@@ -6,7 +6,7 @@ import { Async } from "../../components/States";
 import { Badge, Button, Callout, Checkbox, Field, Input, Select, useToast } from "../../components/ui";
 import { useAsync } from "../../hooks";
 import { plural } from "../../lib/format";
-import { flagInfo, namesAMetric, ruleText } from "../../lib/health";
+import { flagInfo, LEVEL_LABEL, namesAMetric, ruleText } from "../../lib/health";
 import { SaveBar } from "./SaveBar";
 
 const SEVERITIES: FlagSeverity[] = ["dirty", "notice", "ignore"];
@@ -18,7 +18,7 @@ function SeverityTag({ severity }: { severity: FlagSeverity }) {
   return (
     <span className={`badge health-badge health-${severity}`}>
       <HealthIcon level={severity} />
-      {severity}
+      {LEVEL_LABEL[severity]}
     </span>
   );
 }
@@ -103,7 +103,7 @@ function RuleEditor({ rule, index, admin, onChange, onRemove }: { rule: Regressi
         <Field label="Level">
           {(fieldId) => (
             <Select id={fieldId} value={rule.level} onChange={(e) => set({ level: e.target.value as RegressionRule["level"] })}>
-              <option value="notice">notice</option>
+              <option value="notice">warning</option>
               <option value="fail">fail</option>
             </Select>
           )}
@@ -145,8 +145,9 @@ function RulesForm({ project, rules, admin, onSaved, onDiscard }: { project: Pro
           Health flags
         </h2>
         <p className="muted small form-intro">
-          How much each flag counts. A <strong>dirty</strong> flag makes its sample, and so its run, dirty; a <strong>notice</strong> is worth a look but the
-          results stand; an <strong>ignored</strong> flag does not count. Saving new severities recomputes the health of the project's runs.
+          How much each flag counts. A <strong>problem</strong> flag means something went wrong: its sample, and so its run, shows as a problem until
+          someone checks it; a <strong>warning</strong> is worth a look but the result stands; an <strong>ignored</strong> flag does not count. Flags are about
+          the run itself, never about the score. Saving new severities recomputes the health of the project's runs.
         </p>
         {!admin ? <ReadOnly>Only project admins change the health rules.</ReadOnly> : null}
         <div className="table-wrap">
@@ -179,7 +180,7 @@ function RulesForm({ project, rules, admin, onSaved, onDiscard }: { project: Pro
                         <Select size="sm" aria-label={`Severity of ${info.label}`} value={severity} onChange={(e) => setFlags({ ...flags, [name]: e.target.value as FlagSeverity })} className={`severity-select severity-${severity}`}>
                           {SEVERITIES.map((s) => (
                             <option key={s} value={s}>
-                              {s}
+                              {s === "ignore" ? "ignore" : LEVEL_LABEL[s]}
                             </option>
                           ))}
                         </Select>

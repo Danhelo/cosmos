@@ -24,6 +24,7 @@ import { BRANCH_STATUS_LABEL, BranchStatusBadge, branchStatusLabel } from "../..
 import { Button, ButtonLink, cx, EmptyState, usePhone } from "../../components/ui";
 import { branchHref } from "../../lib/links";
 import { edgeLabel, layoutTree } from "../../lib/tree";
+import { Term } from "../../components/Term";
 
 const NODE_W = 210;
 const NODE_H = 76;
@@ -201,7 +202,7 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
       <div className="flow-legend small" aria-label="Branch status colours">
         {(Object.keys(BRANCH_STATUS_LABEL) as (keyof typeof BRANCH_STATUS_LABEL)[]).map((s) => (
           <span key={s}>
-            <span className={cx("dot", s === "completed" ? "flow-dot-adopted" : `status-dot-${s}`)} aria-hidden="true" /> {s === "completed" ? "adopted" : BRANCH_STATUS_LABEL[s]}
+            <span className={cx("dot", s === "completed" ? "flow-dot-adopted" : `status-dot-${s}`)} aria-hidden="true" /> {s === "completed" ? <Term id="adopted" /> : s === "error" ? BRANCH_STATUS_LABEL[s] : <Term id={s.replace(/_/g, "-")}>{BRANCH_STATUS_LABEL[s]}</Term>}
           </span>
         ))}
       </div>

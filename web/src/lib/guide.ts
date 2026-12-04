@@ -12,6 +12,7 @@ export const GUIDE_AGENTS_PATH = "/guide/agents";
 export const GUIDE_SECTIONS = [
   { to: GUIDE_PATH, label: "Getting started", end: true },
   { to: GUIDE_AGENTS_PATH, label: "Connect an agent" },
+  { to: "/guide/glossary", label: "Glossary" },
 ];
 
 /** The first crumb of both guide pages. */

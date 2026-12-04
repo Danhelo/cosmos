@@ -206,7 +206,7 @@ function PaletteDialog({ review, project, askProject, shell, initial }: DialogPr
   }, [review, project, shell]);
 
   const goto: PaletteRow[] = [
-    ...(project ? places(project).map<PaletteRow>((p) => ({ id: `place:${p.id}`, label: p.label, icon: p.icon, kind: "place", to: p.to })) : []),
+    ...(project ? places(project, shell?.counts).map<PaletteRow>((p) => ({ id: `place:${p.id}`, label: p.label, icon: p.icon, kind: "place", to: p.to })) : []),
     { id: "inbox", label: "Inbox", icon: "bell", kind: "place", to: "/inbox" },
     { id: "settings", label: "Settings", icon: "user", kind: "place", to: "/settings/notifications" },
     { id: "my-feedback", label: "My feedback", icon: "clock", kind: "place", to: "/settings/feedback" },
