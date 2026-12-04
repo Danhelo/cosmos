@@ -11,18 +11,44 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its older run; runs on main always finish, so every commit there
+# gets a result.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_NO_ENV_FILE: "1"
+  PYTHON_DOTENV_DISABLED: "1"
 
 jobs:
-  python:
-    name: Python (lint + tests)
+  lint:
+    name: Python lint (ruff check + format)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install locked environment
+        run: uv sync --locked
+      - name: Lint
+        run: uv run --locked ruff check src tests scripts
+      - name: Format
+        run: uv run --locked ruff format --check .
+
+  python:
+    name: Python tests (${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
     services:
       postgres:
         image: postgres:17
@@ -45,7 +71,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
           enable-cache: true
       - name: Install locked environment
         run: uv sync --locked
@@ -68,10 +94,9 @@ jobs:
           done
           echo "::error::fsync is still on"
           exit 1
-      - name: Lint
-        run: uv run --locked ruff check src tests scripts
       - name: Tests
-        # -n auto: one pytest worker per core, each with its own database (tests/conftest.py).
+        # -n auto: one pytest worker per core, each with its own database (tests/conftest.py); a test that
+        # hangs fails by name after pyproject.toml's per-test timeout.
         run: uv run --locked pytest -q --tb=short --durations=10 -n auto
 
   cli:
@@ -126,10 +151,102 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
+      # The web lint: `tsc --noEmit` today; widen this step (not a new one) when the lint grows.
+      - name: Lint
+        run: npm run lint
       - run: npm run build
       # mock mode (web/src/mock) compiles only with VITE_MOCK=1
       - run: npm run build:mock
       - run: npm run test
+
+  e2e:
+    name: End to end (API, MCP OAuth, agent bridge, GitHub App, setup)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cosmos
+          POSTGRES_PASSWORD: cosmos
+          POSTGRES_DB: cosmos
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cosmos -d cosmos"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install locked environment
+        run: uv sync --locked
+      - name: Build the web app the servers serve
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Three throwaway stacks and the checks against them
+        env:
+          E2E_POSTGRES: postgresql://cosmos:cosmos@127.0.0.1:5432
+          E2E_LOGS: ${{ runner.temp }}/e2e
+          E2E_WEB_DIST: ${{ github.workspace }}/web/dist
+        run: scripts/e2e_checks.sh
+
+  browser:
+    name: Browser checks on the mock build (kit, contrast, reading, motion, print)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # The version the checks were written against; installed into a scratch folder, not web/package.json.
+      PLAYWRIGHT_VERSION: "1.63.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the mock app
+        working-directory: web
+        run: npm ci --no-audit --no-fund && npm run build:mock
+      - name: Install Playwright and Chromium
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          npm install --prefix "$RUNNER_TEMP/pw" --no-audit --no-fund --no-save "playwright@$PLAYWRIGHT_VERSION"
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Run the checks
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/pw/node_modules"
+          status=0
+          for check in kit contrast reading motion print; do
+            echo "::group::$check"
+            if ! node "scripts/browser_checks/$check.cjs" --dist web/dist-mock --out "$RUNNER_TEMP/screens/$check"; then
+              echo "::error::browser check $check failed"
+              status=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$status"
+      - name: Keep the screenshots and reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-checks
+          path: ${{ runner.temp }}/screens/
+          if-no-files-found: ignore
+          retention-days: 7
 
   image:
     name: Docker image (amd64 build check)

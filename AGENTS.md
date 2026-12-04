@@ -125,10 +125,13 @@ rule in the stylesheet of what it styles; `scripts/browser_checks/contrast.cjs` 
 status graphic under AA in either theme, at 1280 and 390 px, and runs alone against `dist-mock/`.
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs once per commit: on every pull request, and on
-pushes to `main` only (a push to a branch with a pull request is tested by the pull request's run). It has four
-jobs. One runs `uv sync --locked`, `ruff check src tests scripts` and `pytest -q -n auto` against a Postgres 17
-service. One builds the package and installs the wheel alone (no server extra) to check the CLI. One runs `npm ci`, `npm run build`,
-`npm run build:mock` and `npm run test` in `web/`. One builds `deploy/Dockerfile` and validates the compose files. After changing
+pushes to `main` only (a push to a branch with a pull request is tested by the pull request's run; a newer push
+cancels a pull request's older run). Its jobs: `ruff check src tests scripts` and `ruff format --check .`;
+`pytest -q -n auto` on Python 3.11, 3.12 and 3.13 against a Postgres 17 service; the wheel installed alone (no
+server extra) to check the CLI; `npm ci`, `npm run lint`, `npm run build`, `npm run build:mock` and `npm run
+test` in `web/`; `scripts/e2e_checks.sh` (the smoke, MCP OAuth, agent bridge, GitHub App and setup checks
+against throwaway stacks); the kit, contrast, reading, motion and print browser checks against `dist-mock/`;
+and a build of `deploy/Dockerfile` with the compose files validated. `just check` runs the local part. After changing
 `deploy/`, run the same compose check:
 
 ```bash

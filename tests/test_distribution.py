@@ -535,6 +535,76 @@ def test_action_test_workflow_uses_the_local_action_with_a_token() -> None:
     assert workflow["permissions"] == {"contents": "read"}
 
 
+def _workflows() -> dict[str, dict]:
+    return {
+        path.name: _yaml(f".github/workflows/{path.name}")
+        for path in (ROOT / ".github/workflows").glob("*.yml")
+    }
+
+
+def test_every_workflow_pins_its_actions_and_keeps_expressions_out_of_shell() -> None:
+    """Third-party actions by full commit SHA; inputs reach shell through env only; each job least-privilege."""
+    for name, workflow in _workflows().items():
+        if "workflow_call" not in workflow[True]:  # a reusable workflow's caller grants its permissions
+            assert workflow["permissions"] == {"contents": "read"}, name
+        for job_name, job in workflow["jobs"].items():
+            for step in job.get("steps", []):
+                assert "${{" not in step.get("run", ""), f"{name}: {job_name}: {step.get('name')}"
+                uses = step.get("uses", "")
+                if uses and not uses.startswith("./"):
+                    assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", uses), f"{name}: {uses}"
+            assert "timeout-minutes" in job, f"{name}: {job_name}"
+
+
+def test_ci_runs_once_per_commit_and_tests_every_python() -> None:
+    ci = _yaml(".github/workflows/ci.yml")
+    assert ci[True]["push"] == {"branches": ["main"]}
+    assert "pull_request" in ci[True]
+    # a newer push cancels a pull request's older run; main's runs always finish
+    assert ci["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    jobs = ci["jobs"]
+    lint = _runs(jobs["lint"])
+    assert "ruff check src tests scripts" in lint and "ruff format --check ." in lint
+    python = jobs["python"]
+    supported = [c.rsplit(" :: ", 1)[1] for c in _pyproject()["project"]["classifiers"] if "Python :: 3." in c]
+    assert python["strategy"]["matrix"]["python"] == supported == ["3.11", "3.12", "3.13"]
+    assert python["timeout-minutes"] >= 25
+    assert "pytest -q --tb=short --durations=10 -n auto" in _runs(python)
+    assert "COSMOS_TEST_DATABASE_URL" in python["env"]
+    assert "npm run lint" in _runs(jobs["web"])
+    assert "scripts/e2e_checks.sh" in _runs(jobs["e2e"])
+    browser = _runs(jobs["browser"])
+    assert "for check in kit contrast reading motion print" in browser
+    assert re.fullmatch(r"\d+\.\d+\.\d+", jobs["browser"]["env"]["PLAYWRIGHT_VERSION"])
+
+
+def test_pytest_is_strict_and_times_out() -> None:
+    options = _pyproject()["tool"]["pytest"]["ini_options"]
+    assert {"--strict-markers", "--strict-config"} <= set(options["addopts"])
+    assert options["timeout"] > 0
+    assert "error::DeprecationWarning:cosmos" in options["filterwarnings"]
+    dev = _pyproject()["dependency-groups"]["dev"]
+    assert any(d.startswith("pytest-timeout") for d in dev) and any(d.startswith("pytest-xdist") for d in dev)
+
+
+def test_compat_opens_an_issue_when_the_weekly_run_fails() -> None:
+    compat = _yaml(".github/workflows/compat.yml")
+    assert compat[True]["schedule"]
+    report = compat["jobs"]["report"]
+    assert report["needs"] == ["latest"] and report["permissions"] == {"issues": "write"}
+    assert "failure()" in report["if"] and "schedule" in report["if"]
+    runs = _runs(compat["jobs"]["latest"])
+    for fixture in ("swarm", "swarm-0.3", "swarm-0.4"):
+        assert f"--swarm tests/fixtures/{fixture} " in runs + " "
+
+
+def test_the_server_extra_takes_a_range_of_inspect_releases() -> None:
+    server = _pyproject()["project"]["optional-dependencies"]["server"]
+    [inspect] = [d for d in server if d.startswith("inspect-ai")]
+    assert "==" not in inspect and ">=" in inspect and "<" in inspect
+    assert inspect.split(">=")[1].split(",")[0] in (ROOT / "docs/compatibility.md").read_text()
+
+
 def _runs(job: dict) -> str:
     return "\n".join(step.get("run", "") for step in job["steps"])
 
