@@ -303,6 +303,8 @@ const MOCK_PAGES = [
   ["setup", "/setup?mock_setup=code", ".setup-steps .setup-step"],
   ["guide", "/guide", ".guide-step"],
   ["guide-agents", "/guide/agents", ".guide-step"],
+  ["guide-glossary", "/guide/glossary", ".glossary-title"],
+  ["run-inspect-agent", "/runs/b4sh7ask", ".grid-table .sample-star"],
   ["study", "/studies/st4dy7ab", ".claim-card"],
   ["study-blind", "/studies/st4dy7ab?mock_blind=1", ".study-veil"],
   ["study-seen", "/studies/st4dy7ab?mock_seen=1", ".claim-card"],
