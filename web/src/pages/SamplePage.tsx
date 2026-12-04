@@ -575,7 +575,7 @@ export function SamplePage() {
   const projectName = share ? share.info.project.name : data && (me?.projects.find((p) => p.slug === data.project)?.name ?? data.project);
   const runTitle = run?.name || (share || !data?.run_slug ? null : `Run ${data.run_slug}`);
   const notFound = sample.error instanceof ApiError && sample.error.status === 404;
-  useDocumentTitle(notFound ? "Sample not found" : data ? `${data.sample_id} · ${sampleTitle(data)}` : `Sample ${id}`, data ? [projectName, runTitle] : []);
+  useDocumentTitle(notFound ? "Sample not found" : data ? sampleTitle(data) : `Sample ${id}`, data ? [projectName, runTitle] : []);
   const arrive = useArrival(data !== undefined, id);
 
   // The share rail's tab, asked for by the outcome line where the page has no side panel: the Transcript tab
