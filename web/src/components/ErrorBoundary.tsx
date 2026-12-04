@@ -157,7 +157,7 @@ export function RouteBoundary({ children, onFeedback }: { children?: ReactNode; 
 }
 
 /** What a page shows while its code loads (a lazy route's first visit): the pages' own loading rows, so nothing
- * moves when the page arrives. A navigation keeps the last page on screen meanwhile (the router's transition). */
+ * moves when the page arrives. They are skeletons, so the route-load mark and ScrollMemory wait for them. */
 export function PageLoading() {
   return (
     <div className="page">
