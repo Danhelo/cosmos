@@ -708,13 +708,17 @@ def test_heartbeat_file_and_check(settings: Settings, clean_db, tmp_path: Path, 
 
 
 def test_heartbeat_keeps_a_long_job_from_being_requeued(settings: Settings, db, tmp_path: Path):
-    job_id = jobs.enqueue(db, jobs.GITHUB_EVENT).id
+    jobs.enqueue(db, jobs.GITHUB_EVENT)
     db.commit()
-    jobs.claim(db)
-    db.execute(update(Job).values(heartbeat_at=func.now() - timedelta(minutes=5)))
+    job_id = jobs.claim(db).id
+    db.execute(
+        update(Job).values(
+            started_at=func.now() - timedelta(minutes=10), heartbeat_at=func.now() - timedelta(minutes=5)
+        )
+    )
     db.commit()
     in_flight = jobs.InFlight()
-    in_flight.job_id = job_id
+    in_flight.hold(jobs.Claim.of(db.get(Job, job_id, populate_existing=True)))
     engine = make_engine(settings.database_url)
     try:
         assert worker.Heartbeat(make_sessionmaker(engine), [in_flight], tmp_path / "beat").beat()
@@ -754,6 +758,59 @@ def test_stopping_mid_parse_puts_the_job_back(
     job = db.scalar(select(Job).where(Job.run_id == run_row(db, slug).id))
     assert (job.status, job.attempts) == ("queued", 0)
     assert signal.getsignal(signal.SIGTERM) is before  # the worker's handlers are taken back
+
+
+def test_heartbeat_marks_a_lost_lease(settings: Settings, db, tmp_path: Path):
+    """The job was requeued as this worker's heartbeats lapsed: the next beat says so (`InFlight.lost`)."""
+    jobs.enqueue(db, jobs.GITHUB_EVENT)
+    db.commit()
+    in_flight = jobs.InFlight()
+    in_flight.hold(jobs.Claim.of(jobs.claim(db)))
+    db.execute(
+        update(Job).values(
+            started_at=func.now() - timedelta(minutes=10), heartbeat_at=func.now() - timedelta(minutes=5)
+        )
+    )
+    db.commit()
+    assert jobs.requeue_stale(db).requeued == 1
+    jobs.claim(db)  # another worker holds it now
+    engine = make_engine(settings.database_url)
+    try:
+        assert worker.Heartbeat(make_sessionmaker(engine), [in_flight], tmp_path / "beat").beat()
+    finally:
+        engine.dispose()
+    assert in_flight.lost
+
+
+def test_a_parse_that_lost_its_lease_leaves_the_run_to_the_next_worker(
+    uploader_client: TestClient, upload_run, settings: Settings, db, monkeypatch
+):
+    """The job goes back to the queue while worker A parses (its lease ran out): A's load is rolled back and
+    nothing is announced; the worker that claims the job next loads the run."""
+    slug = upload_run(uploader_client, ROLLBACK, {})
+    real = worker.parse_run_dir
+    announced: list[str] = []
+    monkeypatch.setattr(worker, "after_run", lambda db, settings, run: announced.append(run.slug))
+
+    def lapsed(path: Any) -> Any:
+        with Session(db.get_bind()) as other:  # requeue_stale, on another worker
+            other.execute(update(Job).values(status="queued", heartbeat_at=None))
+            other.commit()
+        return real(path)
+
+    monkeypatch.setattr(worker, "parse_run_dir", lapsed)
+    store = make_blob_store(settings)
+    job = jobs.claim(db, [jobs.PARSE])
+    assert process_job(db, store, job, settings=settings) is False
+    run = run_row(db, slug)
+    assert run.ready_at is None and run.status != "ready" and announced == []
+    assert db.scalar(select(func.count()).select_from(Sample).where(Sample.run_id == run.id)) == 0
+    monkeypatch.setattr(worker, "parse_run_dir", real)
+    job = jobs.claim(db, [jobs.PARSE])
+    assert job.attempts == 2
+    assert process_job(db, store, job, settings=settings) is True
+    assert run_row(db, slug).status == "ready" and announced == [slug]
+    assert db.scalar(select(Job.status).where(Job.id == job.id)) == "done"
 
 
 def test_a_run_too_big_in_total_fails_at_once(

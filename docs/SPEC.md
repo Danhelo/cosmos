@@ -416,7 +416,14 @@ Additions:
   (`LOST_PARSE_ATTEMPTS`) fails then, its error saying the run may need more memory than the worker has.
   Leases (`0034`): `claim` sets `jobs.heartbeat_at`, the worker's heartbeat thread touches the jobs it runs
   every 30 s, and a running job whose heartbeat is older than `jobs.LEASE` (2 minutes) is stale (one with no
-  heartbeat, claimed by an older worker: 30 minutes after `started_at`). A worker asked to stop (SIGTERM) lets
+  heartbeat, claimed by an older worker: 30 minutes after `started_at`; a heartbeat older than `started_at`,
+  left from an earlier attempt, counts as none). Every requeue (`requeue_stale`, `fail` with a retry,
+  `release`) clears `heartbeat_at`. A worker holds a job by its claim (`jobs.Claim`: the job's id, `attempts`
+  and `started_at` as claimed): `heartbeat`, `finish`, `fail` and `release` change the job only while it is
+  `running` under that claim, so a worker whose lease ran out can neither extend nor complete a job that was
+  requeued, or claimed by another worker. A parse job's `finish` commits with the run's load, so a parse that
+  lost its lease is rolled back and announces nothing; a heartbeat that finds a claim lost marks it
+  (`InFlight.lost`), and a hosted agent's reply stops before its next model call. A worker asked to stop (SIGTERM) lets
   the job in progress run for 20 s, then puts it back in the queue with `release` (the attempt not counted) and
   exits. A database error does not end the worker: each failed round is logged and tried again after a wait
   that doubles up to 60 s, in the main loop and in the agents' thread alike, and the main loop starts the

@@ -45,29 +45,40 @@ def process(
     job: Job,
     *,
     stop: threading.Event | None = None,
+    in_flight: InFlight | None = None,
 ) -> bool:
     """Run one agent job. Returns True when it is done (whatever the mention's outcome), False when it
-    failed or went back to the queue because the worker is stopping."""
+    failed or went back to the queue because the worker is stopping. A hosted reply also stops between two
+    model calls when the worker's heartbeat found the job's lease lost (`in_flight.lost`): the worker now
+    holding the job answers the mention instead."""
     stop = stop or threading.Event()
+    claim = jobs.Claim.of(job)
     job_id, mention_id = job.id, job.mention_id
+
+    def stopping() -> bool:
+        return stop.is_set() or (in_flight is not None and in_flight.lost)
+
     try:
         if mention_id is None:
             outcome = "skipped"
         elif job.kind == mentions.AGENT_REPLY:
-            outcome = hosted.answer(db, settings, store, mention_id, stopping=stop.is_set, sleep=stop.wait)
+            outcome = hosted.answer(db, settings, store, mention_id, stopping=stopping, sleep=stop.wait)
         elif job.kind == mentions.AGENT_WEBHOOK:
-            outcome = webhooks.deliver(db, settings, mention_id, attempt=job.attempts)
+            outcome = webhooks.deliver(db, settings, mention_id, attempt=claim.attempts)
             if outcome.startswith(webhooks.RETRY):  # queued again: the thread goes on with other jobs
-                after = webhooks.retry_after(job.attempts)
-                jobs.fail(db, job_id, outcome, retry=True, max_attempts=webhooks.ATTEMPTS, after=after)
+                after = webhooks.retry_after(claim.attempts)
+                jobs.fail(db, claim, outcome, retry=True, max_attempts=webhooks.ATTEMPTS, after=after)
                 return False
         else:
-            jobs.fail(db, job_id, f"unknown job kind {job.kind}")
+            jobs.fail(db, claim, f"unknown job kind {job.kind}")
             return False
     except hosted.Stopped:
         db.rollback()
+        if in_flight is not None and in_flight.lost and not stop.is_set():
+            log.warning("agent job %d lost its lease: left to the worker that holds it", job_id)
+            return False
         jobs.fail(
-            db, job_id, "the worker stopped; queued again", retry=True, max_attempts=jobs.MAX_ATTEMPTS + 1
+            db, claim, "the worker stopped; queued again", retry=True, max_attempts=jobs.MAX_ATTEMPTS + 1
         )
         return False
     except Exception as exc:
@@ -78,11 +89,10 @@ def process(
             if mention is not None and mention.status in OPEN_STATUSES:
                 mention.status, mention.note = "failed", f"internal error ({type(exc).__name__})"
                 db.commit()
-        jobs.fail(db, job_id, f"{type(exc).__name__}: {exc}")
+        jobs.fail(db, claim, f"{type(exc).__name__}: {exc}")
         return False
     log.info("agent job %d (%s, mention %s): %s", job_id, job.kind, mention_id, outcome)
-    jobs.finish(db, job_id)
-    return True
+    return jobs.finish(db, claim)
 
 
 def run_agents(
@@ -114,14 +124,15 @@ def run_agents(
                 job = jobs.claim(db, KINDS)
                 if job is not None:
                     if in_flight is not None:
-                        in_flight.job_id = job.id
+                        in_flight.hold(jobs.Claim.of(job))
                     try:
                         # the owner's access is re-checked with the App the first-run setup stored, as the
                         # API does
-                        process(db, site_secrets.overlay(db, settings), store, job, stop=stop)
+                        settings_now = site_secrets.overlay(db, settings)
+                        process(db, settings_now, store, job, stop=stop, in_flight=in_flight)
                     finally:
                         if in_flight is not None:
-                            in_flight.job_id = None
+                            in_flight.hold(None)
         except Exception:
             # the database went away (a restart, a failover): this thread must outlive it, or hosted agents
             # and webhooks stop until the worker restarts. A job claimed before the error is left running
