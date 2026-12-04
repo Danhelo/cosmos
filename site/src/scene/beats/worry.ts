@@ -1,5 +1,5 @@
 /*
- * The worry layer (unit B). "A team can fail where no one agent does."
+ * The worry layer, the second half of the `problem` beat.
  *
  * First half: the rest of the team goes dark and Carol stands alone under one lamp, like something on a
  * test bench. She glows a steady white. Second half: the lamp lifts away, the team comes back, and one
@@ -8,7 +8,8 @@
  * from it, to Bob, to Carol, and down the lower road over the bridge to Dave: where a word passed on could
  * go next. They flicker and never settle.
  *
- * The span reaches into `wait` so the claim and its ghosts dissolve there, before reaching any camp.
+ * The span reaches into `rover` so the whisper and its ghosts dissolve there (MOMENTS.problem.ghostsOut),
+ * before reaching any camp.
  * Under reduced motion the beat's still (its rest) is the second half, held.
  */
 import { drawLight, ink, lightColour, strokePath } from "../draw";
@@ -17,9 +18,9 @@ import { clamp, lerp, smooth } from "../math";
 import { beatById, MOMENTS } from "../story";
 import { at, CAMP_ORDER, CAMPS, type Path, ROADS, route, spline, type Vec2 } from "../world";
 
-const BEAT = beatById("worry");
-const M = MOMENTS.worry;
-const DISSOLVE = MOMENTS.wait.dissolve;
+const BEAT = beatById("problem");
+const M = MOMENTS.problem;
+const DISSOLVE = M.ghostsOut;
 
 /** What the others fade to while Carol is on the bench. */
 const DIM_CAMP = 0.07;
@@ -79,13 +80,13 @@ function bench(s: number) {
   return smooth(M.dark[0], M.dark[1], s) * (1 - smooth(M.lampLifts[0], M.lampLifts[1], s));
 }
 
-/** The claim's progress: along Alice's road to the junction, and how amber it is yet. */
-function claim(s: number) {
-  const p = smooth(M.claim[0], M.claim[1], s);
-  return { l: ALICE_ROAD.total * p, out: s >= M.claim[0] };
+/** The whisper's progress along Alice's road to the junction, and whether it has left. */
+function whisper(s: number) {
+  const p = smooth(M.whisper[0], M.whisper[1], s);
+  return { l: ALICE_ROAD.total * p, out: s >= M.whisper[0] };
 }
 
-/** 1 until the wait beat dissolves the claim and the ghosts. */
+/** 1 until the whisper and the ghosts dissolve (MOMENTS.problem.ghostsOut). */
 const fadeOut = (s: number) => 1 - smooth(DISSOLVE[0], DISSOLVE[1], s);
 
 export const worryLayer: Layer = {
@@ -112,14 +113,14 @@ export const worryLayer: Layer = {
       f.roads.bridge = lerp(f.roads.bridge, 0, dark);
     }
 
-    const cl = claim(s);
+    const cl = whisper(s);
     if (!cl.out) return;
     const gone = fadeOut(s);
     // Alice's lantern brightens as she speaks.
-    const speak = smooth(M.claim[0] - 0.04, M.claim[0] + 0.03, s) * (1 - smooth(M.claim[0] + 0.06, M.claim[1], s));
+    const speak = smooth(M.whisper[0] - 0.04, M.whisper[0] + 0.03, s) * (1 - smooth(M.whisper[0] + 0.06, M.whisper[1], s));
     f.camps.alice.lantern = lerp(f.camps.alice.lantern, 1, speak);
     // One white light. Waiting at the junction it breathes a little.
-    const wait = smooth(M.claim[1], M.claim[1] + 0.05, s);
+    const wait = smooth(M.whisper[1], M.whisper[1] + 0.05, s);
     const breathe = 1 - 0.18 * wait * (0.5 + 0.5 * Math.sin(f.t * 2.4));
     const alpha = gone * breathe;
     f.lights.push({ path: ALICE_ROAD, l: cl.l, kind: "team", alpha });

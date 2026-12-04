@@ -8,7 +8,7 @@
  * "Bob 6 of 6, Carol 6 of 6, Dave 2 of 6" with Rover, "Bob 0 of 3, ..." without. It is a polite live
  * region, so a press is announced and scrolling is not (scroll never changes the condition).
  *
- * Unit C. Mounted in Journey.tsx after the spread sentence.
+ * Mounted in Journey.tsx after the spread sentence.
  */
 import { rumour, team } from "@/lib/facts";
 import { cn } from "@/lib/utils";

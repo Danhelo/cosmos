@@ -31,6 +31,7 @@ import { LAYERS } from "./beats";
 import {
   type Camera,
   cameraAt,
+  type FitPoint,
   fitPlan,
   fitWeight,
   fovFor,
@@ -42,29 +43,32 @@ import {
   pitchForHorizon,
   project,
 } from "./camera";
-import { drawRover } from "./draw";
+import { campExtent, drawRover } from "./draw";
 import { drawFallbackGround, prepareFallbackGround } from "./fallbackGround";
 import { type Frame, emptyCamp, type Viewport } from "./frame";
 import { createFullscreenGl, MAX_DPR } from "./gl";
 import { useInViewport, useReduced } from "./hooks";
 import { clamp, lerp, smooth } from "./math";
-import { drawSky, HERO_EXIT, heroHorizon, heroStep, sky, SKY_T0, starsFor } from "./skyState";
+import { drawSky, HERO_EXIT, heroHorizon, heroStep, heroTarget, sky, SKY_T0, starsFor } from "./skyState";
 import {
   BEATS,
   beatAt,
   conditionFromScroll,
   copyWindow,
   forkFromScroll,
+  HERO_OVERLAP,
   MOMENTS,
   STORY_END,
   stillTime,
-  wayStopAt,
+  TAKEOVER,
 } from "./story";
 import { controls, emit, emitFrame, subscribe } from "./store";
-import { CAMP_ORDER, CAMPS, type Vec2 } from "./world";
+import { CAMP_ORDER, CAMPS } from "./world";
 import { WORLD_FRAG, WORLD_UNIFORMS } from "./worldShader";
 
 const PHONE = 720;
+/** `?probe` in the URL: each frame's camp boxes are left on window.__roverProbe for scripts/layoutcheck.cjs. */
+const PROBE = typeof location !== "undefined" && /[?&]probe\b/.test(location.search);
 /**
  * A frame budget: when the median gap between running frames over a window is above this (ms), drop
  * an octave and render at 0.75 scale. Gaps over WAKE_MS are not counted. After UPGRADE_WINDOWS windows
@@ -83,24 +87,58 @@ const SPRING = 40;
 const FOLLOW = 14;
 /** After this long with nothing moving (ms), the loop drops to the idle rate. */
 const IDLE_MS = 1200;
-/** Clearance (CSS px) the map keeps from the copy and the frame's edges, beside and above/below. */
-/* Beside: the camps' names and padlocks stand out to the side of their points, so the sides keep room for them. */
-const CLEAR = { phone: { x: 74, y: 30 }, desktop: { x: 120, y: 54 } } as const;
+/**
+ * Clearance (CSS px) the map keeps from the copy and the frame's edges, beside and above/below. Desktop: the
+ * camps' names stand out to the side of their points, so the sides keep room for them. Phone: the room runs
+ * edge to edge and each camp's own marks (its name, its ring of stones) are the padding (draw.ts campExtent).
+ */
+const CLEAR = { phone: { x: 12, y: 16 }, desktop: { x: 120, y: 54 } } as const;
 /** Desktop: room kept at the top for the nav. */
 const NAV_ROOM = 72;
 /** The map fills this share of its room at most (it zooms in to it, and out when it cannot fit). */
-const FILL = 0.86;
-/** It never zooms in by more than this (the valley would read as a close-up). */
-const MAX_ZOOM_IN = 0.72;
+const FILL = { phone: 1, desktop: 0.86 } as const;
+/** It never comes closer than this share of the pose's height (on desktop the valley would read as a close-up). */
+const MAX_ZOOM_IN = { phone: 0.45, desktop: 0.72 } as const;
+/** Phone: the share of the room's spare height left above the map (0.5 would centre it). */
+const PHONE_RISE = 0.4;
+/**
+ * Phone: screen padding round a point that is not a camp (a bend of the road, the fork's ends), CSS px: room
+ * for the rover drawn there and the 56px handle the reader drags it by (RewindControls).
+ */
+const POINT_PAD = 30;
+
+/** The padded screen box of the fit points under camera c, and the points' own box; null if one is behind it. */
+function fitBox(c: Camera, v: Viewport, points: readonly FitPoint[]) {
+  const box = { l: Infinity, r: -Infinity, t: Infinity, b: -Infinity };
+  const raw = { l: Infinity, r: -Infinity, t: Infinity, b: -Infinity };
+  for (const pt of points) {
+    const p = project(c, v.width, v.height, pt.p[0], pt.p[1]);
+    if (!p) return null;
+    const e = v.phone
+      ? pt.camp
+        ? campExtent(true, p.k, pt.camp)
+        : { left: POINT_PAD, right: POINT_PAD, up: POINT_PAD, down: POINT_PAD }
+      : { left: 0, right: 0, up: 0, down: 0 };
+    box.l = Math.min(box.l, p.x - e.left);
+    box.r = Math.max(box.r, p.x + e.right);
+    box.t = Math.min(box.t, p.y - e.up);
+    box.b = Math.max(box.b, p.y + e.down);
+    raw.l = Math.min(raw.l, p.x);
+    raw.r = Math.max(raw.r, p.x);
+    raw.t = Math.min(raw.t, p.y);
+    raw.b = Math.max(raw.b, p.y);
+  }
+  return { box, raw };
+}
 
 /**
  * Keeps the map whole in the room it has, by weight (0 leaves the camera alone). The room is the stage
- * less the copy column (`viewport.quiet`, which holds the ledger too): below it on phone, right of it on
- * desktop. The camera rises or comes down until the map's points (camera.ts fitPlan) fill
- * FILL of the room, then shifts its optical centre so they sit in the room's middle. Deterministic from
- * the frame's pose, so it can never drift or pop.
+ * less the copy column (`viewport.quiet`): below it on phone (from the copy's foot to the frame's foot, edge
+ * to edge), right of it on desktop. The camera rises or comes down until the map's points (camera.ts
+ * fitPlan), with their padding, fill the room, then shifts its optical centre so they sit in the room's
+ * middle. Deterministic from the frame's pose, so it can never drift or pop.
  */
-function fitMap(cam: Camera, v: Viewport, weight: number, points: readonly Vec2[]) {
+function fitMap(cam: Camera, v: Viewport, weight: number, points: readonly FitPoint[]) {
   if (weight <= 0.001) return cam;
   const W = v.width;
   const H = v.height;
@@ -112,49 +150,34 @@ function fitMap(cam: Camera, v: Viewport, weight: number, points: readonly Vec2[
   const left = !v.phone && hasCopy ? q.x + q.w + cl.x : cl.x;
   const right = W - cl.x;
   if (bottom - top < 80) top = bottom - 80;
-  const roomW = Math.max(40, right - left);
-  const roomH = Math.max(40, bottom - top);
+  const fill = v.phone ? FILL.phone : FILL.desktop;
+  const roomW = Math.max(40, right - left) * fill;
+  const roomH = Math.max(40, bottom - top) * fill;
   let c = cam;
-  for (let i = 0; i < 6; i++) {
-    let lo = Infinity;
-    let hi = -Infinity;
-    let l = Infinity;
-    let r = -Infinity;
-    for (const [x, y] of points) {
-      const p = project(c, W, H, x, y);
-      if (!p) return cam;
-      lo = Math.min(lo, p.y);
-      hi = Math.max(hi, p.y);
-      l = Math.min(l, p.x);
-      r = Math.max(r, p.x);
-    }
-    const need = Math.max((hi - lo) / roomH, (r - l) / roomW) / FILL;
-    const zoom = Math.max(MAX_ZOOM_IN, need);
-    if (Math.abs(zoom - 1) < 0.004) break;
-    c = { ...c, z: c.z * zoom };
+  for (let i = 0; i < 8; i++) {
+    const fb = fitBox(c, v, points);
+    if (!fb) return cam;
+    const { box, raw } = fb;
+    // The points' own span scales with the height; the padding (names in px) does not.
+    const padW = box.r - box.l - (raw.r - raw.l);
+    const padH = box.b - box.t - (raw.b - raw.t);
+    const zoom = Math.max(
+      (raw.r - raw.l) / Math.max(20, roomW - padW),
+      (raw.b - raw.t) / Math.max(20, roomH - padH),
+    );
+    if (Math.abs(zoom - 1) < 0.003) break;
+    c = { ...c, z: c.z * clamp(zoom, 0.6, 1.7) };
   }
-  const z = lerp(cam.z, c.z, weight);
-  c = { ...cam, z };
-  // Recentre with the weighted height: project the box's middle again.
-  const mid = (pts: readonly Vec2[]) => {
-    let lo = Infinity;
-    let hi = -Infinity;
-    let l = Infinity;
-    let r = -Infinity;
-    for (const [x, y] of pts) {
-      const p = project(c, W, H, x, y);
-      if (!p) return null;
-      lo = Math.min(lo, p.y);
-      hi = Math.max(hi, p.y);
-      l = Math.min(l, p.x);
-      r = Math.max(r, p.x);
-    }
-    return { x: (l + r) / 2, y: (lo + hi) / 2 };
-  };
-  const m = mid(points);
-  if (!m) return cam;
-  const dx = (left + right) / 2 - m.x;
-  const dy = (top + bottom) / 2 - m.y;
+  const zMin = cam.z * (v.phone ? MAX_ZOOM_IN.phone : MAX_ZOOM_IN.desktop);
+  c = { ...cam, z: lerp(cam.z, Math.max(zMin, c.z), weight) };
+  // Recentre with the weighted height: the padded box's middle onto the room's middle.
+  const fb = fitBox(c, v, points);
+  if (!fb) return cam;
+  const dx = (left + right) / 2 - (fb.box.l + fb.box.r) / 2;
+  // Phone: of the height the map leaves spare, a little less above it than below, so it stays close under the copy.
+  const boxH = fb.box.b - fb.box.t;
+  const above = v.phone ? Math.max(0, bottom - top - boxH) * PHONE_RISE : (bottom - top - boxH) / 2;
+  const dy = top + above - fb.box.t;
   return { ...c, sx: c.sx + (dx / H) * weight, sy: c.sy - (dy / H) * weight };
 }
 
@@ -295,10 +318,8 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       // The reader's controls hold only inside their beats (judged on the raw scroll, as the copy is).
       const rawBeat = beatAt(sCopy).id;
       if (rawBeat !== "spread" && controls.condition !== null) controls.condition = null;
-      if (rawBeat !== "ways" && controls.wayStop !== null) controls.wayStop = null;
       if (rawBeat !== "rewind" && controls.forkTarget !== null) controls.forkTarget = null;
       const condition = controls.condition ?? conditionFromScroll(s);
-      const wayStop = controls.wayStop ?? wayStopAt(s).id;
       const forkTarget = controls.forkTarget ?? forkFromScroll(s);
       if (reduced || controls.forkTarget === null) forkShown = forkTarget;
       else {
@@ -313,7 +334,11 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       const heroShown = scrollY < hero.top + heroH;
       const stageTop = Math.max(0, trackTop - scrollY);
       if (heroStep(dt, scrollY, reduced)) moving = true;
-      const s0 = clamp((hero.top + heroH - trackTop) / unit, 0, 0.5);
+      // Where the hero has fully gone, and the takeover before it (story.ts TAKEOVER): the tilt starts while
+      // only the hero's empty lower sky is left. On windows under 640px tall both come later.
+      const gone = (hero.top + heroH - trackTop) / unit;
+      const s0 = clamp(gone - (HERO_OVERLAP - TAKEOVER), 0, 0.5);
+      const takeY = trackTop + s0 * unit;
 
       const phone = W < PHONE;
       const fov = fovFor(phone);
@@ -321,9 +346,9 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       const heroPx = (y: number, prog: number) => (1 - heroHorizon(y, vh, prog)) * vh;
       const lead: Lead = {
         s0,
-        p0: pitchForHorizon(heroPx(hero.top + heroH, HERO_EXIT) / vh, fov),
+        p0: pitchForHorizon(heroPx(takeY, heroTarget(takeY, reduced)) / vh, fov),
         pitch: heroShown ? pitchForHorizon((heroPx(scrollY, sky.heroProg) - stageTop) / vh, fov) : null,
-        prog: sky.heroProg + (1 - HERO_EXIT) * smooth(s0, MOMENTS.imagine.tilt[1], sCam),
+        prog: sky.heroProg + (1 - HERO_EXIT) * smooth(s0, MOMENTS.problem.tilt[1], sCam),
       };
 
       const land = landAt(s);
@@ -335,7 +360,7 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
         cam = plan.mix > 0.001 ? lerpCamera(a, fitMap(cam, viewport, w, plan.b), plan.mix) : a;
       }
       const hz = horizonAt(sCam, lead);
-      const fade = smooth(MOMENTS.cosmos.sky[0], MOMENTS.cosmos.sky[1], s);
+      const fade = smooth(MOMENTS.night.sky[0], MOMENTS.night.sky[1], s);
       // The ground stays fully clear until the stage is pinned (its top edge would be a straight line).
       const groundIn = stageTop > 0 ? 0 : groundInAt(sCam, lead);
 
@@ -349,7 +374,6 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
         project: (x, y, z = 0) => project(cam, W, H, x, y, z),
         land,
         condition,
-        wayStop,
         fork: forkShown,
         rover: { path: null, l: 0, x: 0, y: 0, ang: 0, lift: 0, alpha: 0, live: true, reverse: false, beam: 0 },
         camps: { alice: emptyCamp(), bob: emptyCamp(), carol: emptyCamp(), dave: emptyCamp() },
@@ -461,6 +485,18 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       for (const layer of active) layer.draw?.(ctx, f);
       drawRover(ctx, f);
 
+      if (PROBE) {
+        (window as unknown as { __roverProbe: unknown }).__roverProbe = {
+          s,
+          camps: CAMP_ORDER.map((id) => {
+            const p = f.project(CAMPS[id].x, CAMPS[id].y);
+            const c = f.camps[id];
+            return p ? { id, x: p.x, y: p.y, shown: c.shown, lantern: c.lantern, ...campExtent(phone, p.k, id) } : { id };
+          }),
+          quiet: viewport.quiet,
+          boxes: f.boxes,
+        };
+      }
       const r = f.rover;
       const rp = r.alpha > 0.3 ? f.project(r.x, r.y, r.lift) : null;
       const ahead = rp ? f.project(r.x + Math.cos(r.ang) * 0.3, r.y + Math.sin(r.ang) * 0.3, r.lift) : null;
@@ -474,11 +510,9 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       const changed =
         controls.forkShown !== forkShown ||
         controls.conditionShown !== condition ||
-        controls.wayShown !== wayStop ||
         controls.s !== sCopy;
       controls.forkShown = forkShown;
       controls.conditionShown = condition;
-      controls.wayShown = wayStop;
       controls.s = sCopy;
       if (changed) emit();
 

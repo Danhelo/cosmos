@@ -43,6 +43,11 @@ export type SkyState = {
   hero: { top: number; height: number; /** Share of the hero's height from its bottom. */ h0: number };
   /** The hero's camera progress (0..0.6 while it scrolls away), eased by time; stepped by heroStep. */
   heroProg: number;
+  /**
+   * The journey's track bottom in page px (Journey.tsx writes it on layout; Infinity until known). Below it
+   * (Start, cosmos, the footer) the sky is the page colour whatever the route in (HorizonShader's own loop).
+   */
+  end: number;
 };
 
 /** The hero shader's clock at its still frame (reduced motion shows this frame). */
@@ -71,6 +76,7 @@ export const sky: SkyState = {
   drivenAt: -Infinity,
   hero: { top: 0, height: 0, h0: HORIZON_REST },
   heroProg: 0,
+  end: Infinity,
 };
 
 let drawer: (() => void) | null = null;

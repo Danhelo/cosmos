@@ -12,7 +12,7 @@ const HORIZON_MIN = 0.1;
 /** Each line of the hero rises into place once, on load. */
 const RISE = "animate-rise motion-reduce:animate-none";
 /** The words fade over this share of the hero's scroll. */
-const FADE = [0.24, 0.52] as const;
+const FADE = [0.3, 0.72] as const;
 /** The nav's height, and how far below it a line of the hero starts to dissolve (CSS px, from the line's middle). */
 const NAV_H = 64;
 const NAV_FADE = 72;
@@ -42,14 +42,18 @@ export function Hero() {
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start start", "end start"] });
 
   // The words scroll away with the page, faster than the horizon climbs after them, so a ridge never
-  // crosses a line that can still be read. They hold whole for the first quarter of the hero, then fade
-  // quickly, as the first story line rides up into place (story.ts IMAGINE_IN). Written straight to the
+  // crosses a line that can still be read. They hold whole for the first 30% of the hero, then fade, and
+  // are gone by about story time 0 (hero progress minus 0.76), before the camps light and the first story
+  // line comes in (story.ts PROBLEM_IN). Written straight to the
   // element: scrolling renders nothing.
   useMotionValueEvent(scrollYProgress, "change", (v) => {
     const content = contentRef.current;
-    if (!content || reduce) return;
-    const t = Math.min(1, Math.max(0, (v - FADE[0]) / (FADE[1] - FADE[0])));
-    content.style.opacity = (1 - t * t * (3 - 2 * t)).toFixed(3);
+    if (!content) return;
+    // Under reduced motion the words keep their full strength and only the dissolve under the bar applies.
+    if (!reduce) {
+      const t = Math.min(1, Math.max(0, (v - FADE[0]) / (FADE[1] - FADE[0])));
+      content.style.opacity = (1 - t * t * (3 - 2 * t)).toFixed(3);
+    }
     // Each line also dissolves as it nears the bar, so no word ever passes under the nav's lettering.
     for (const line of Array.from(content.children) as HTMLElement[]) {
       const r = line.getBoundingClientRect();
@@ -58,9 +62,7 @@ export function Hero() {
     }
   });
   useEffect(() => {
-    if (!reduce) return;
-    contentRef.current?.style.removeProperty("opacity");
-    for (const line of Array.from(contentRef.current?.children ?? []) as HTMLElement[]) line.style.removeProperty("opacity");
+    if (reduce) contentRef.current?.style.removeProperty("opacity");
   }, [reduce]);
 
   // The ground starts below the words at every window size: the horizon follows the action row.
@@ -90,7 +92,7 @@ export function Hero() {
     <section
       ref={ref}
       id="top"
-      // Focus coming back to the hero (Shift+Tab to "Show me") brings the whole hero back, words and all.
+      // Focus coming back to the hero (Shift+Tab to "See how it works") brings the whole hero back, words and all.
       onFocusCapture={() => {
         if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
       }}
@@ -108,15 +110,20 @@ export function Hero() {
           Rover
         </h1>
         <p
-          className={`${RISE} mt-4 max-w-[34ch] text-[19px] leading-[1.45] text-balance text-fg [animation-delay:180ms] sm:mt-[clamp(18px,2.4vw,34px)] sm:text-[20px]`}
+          className={`${RISE} mt-4 max-w-[30ch] text-[21px] leading-[1.3] tracking-[-0.01em] text-balance text-fg [animation-delay:180ms] sm:mt-[clamp(18px,2.4vw,34px)] sm:text-[clamp(22px,2vw,26px)]`}
         >
-          Rover finds out how a team of AI agents can go wrong.
+          Automated auditing for teams of AI agents.
+        </p>
+        <p
+          className={`${RISE} mt-3 max-w-[40ch] text-[16px] leading-[1.5] text-balance text-fg-2 [animation-delay:260ms] sm:mt-4 sm:text-[17px]`}
+        >
+          Point it at a multi-agent eval. It tests the team from inside the run and brings back evidence you can check.
         </p>
         <div
           ref={actionsRef}
-          className={`${RISE} mt-8 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 [animation-delay:300ms]`}
+          className={`${RISE} mt-8 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 [animation-delay:360ms]`}
         >
-          <Button href="#imagine">Show me</Button>
+          <Button href="#problem">See how it works</Button>
         </div>
       </div>
     </section>

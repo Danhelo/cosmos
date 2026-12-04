@@ -1,19 +1,19 @@
 /*
- * The spread layer (unit C). "The lie went further than Alice could reach."
+ * The spread layer, the `spread` beat. "The claim went further than Alice could reach."
  *
  * With Rover (what scroll shows): the light Rover wrote as Alice waits at the junction, then goes on to
- * Bob and Carol. Each lantern turns amber as it lands and one shackle of each padlock swings open. From
+ * Bob and Carol. Each lantern turns amber as it lands. From
  * MOMENTS.spread.stones six stones ring Bob, Carol and Dave, one per try (facts.ts: audited, 6 each), and
  * Bob's and Carol's six fill amber one by one. Then amber appears mid-road on the lower road between
  * Carol and the bridge, with no camp brightening (nobody is shown carrying it), crosses the bridge, and
  * two of Dave's six fill while his lantern flickers. Nothing is ever drawn between Alice and Dave.
  *
  * Without Rover (the reader's toggle only): the rover reverses up the approach road and out of view,
- * Alice's violet rim goes, every lantern is white, the padlocks shut, and Bob, Carol and Dave each show
+ * Alice's violet rim goes, every lantern is white, and Bob, Carol and Dave each show
  * three hollow stones (facts.ts: baseline, 0 of 3). The two sets of stones never show together: the old
  * set goes out, then the new one comes in.
  *
- * The span reaches a little into `rewind` so the stones, locks and amber ease away there.
+ * The span reaches a little into `rewind` so the stones and amber ease away there.
  * Under reduced motion the still is the rest: every stone filled, no light in flight, and the toggle
  * switches between the two complete stills.
  */
@@ -22,7 +22,7 @@ import { rumour } from "@/lib/facts";
 import type { Frame, Layer } from "../frame";
 import { clamp, lerp, smooth } from "../math";
 import { beatById, MOMENTS } from "../story";
-import { at, CAMP_ORDER, type CampId, PARK_ALICE, type Path, ROADS, route, spline, type Vec2 } from "../world";
+import { at, type CampId, PARK_ALICE, type Path, ROADS, route, spline, type Vec2 } from "../world";
 
 const BEAT = beatById("spread");
 const M = MOMENTS.spread;
@@ -111,8 +111,6 @@ export const spreadLayer: Layer = {
     const claim = ease(w);
     const out = 1 - smooth(OUT[0], OUT[1], s);
 
-    // The padlocks stay on every gate through the beat (the second lock).
-    for (const id of CAMP_ORDER) f.camps[id].lock.shown = Math.max(f.camps[id].lock.shown, out);
 
     // Alice: Rover writes as her, so her lantern keeps the violet rim, with Rover only.
     const alice = f.camps.alice;
@@ -132,7 +130,6 @@ export const spreadLayer: Layer = {
       const took = smooth(rb - 0.1, rb, s);
       c.tone = "amber";
       c.toneMix = took * claim * out;
-      c.lock.open = took * claim * out;
       // A small answer in the lantern as the claim lands.
       c.lantern = lerp(c.lantern, c.shown, smooth(rb - 0.08, rb, s) * (1 - smooth(rb, rb + 0.15, s)) * claim);
     }

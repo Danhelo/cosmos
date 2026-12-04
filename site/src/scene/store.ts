@@ -1,36 +1,31 @@
 /*
- * The reader's controls, shared between DOM components (buttons, rows, the rover handles) and the stage
+ * The reader's controls, shared between DOM components (buttons, the rover handles) and the stage
  * loop without React renders per frame. Plain mutable values plus a subscribe for components that must
- * re-render when a value changes (a button label, the list's active row).
+ * re-render when a value changes (a button label).
  *
- * Rule: a DOM label reads only the shown values (conditionShown, wayShown, forkShown, s), which the
+ * Rule: a DOM label reads only the shown values (conditionShown, forkShown, s), which the
  * stage writes every frame from what it drew, so a label can never be stale. Leaving a beat resets its
  * control to null (the stage does it).
  *
- * Contract (foundation; owned by unit A, additive changes only).
+ * Contract (frozen after the foundation).
  */
-import type { WayStop } from "./story";
-
 type Listener = () => void;
 const listeners = new Set<Listener>();
 
 export const controls = {
   /** spread: the reader's "Without Rover / With Rover" choice, or null to follow scroll (with Rover). */
   condition: null as 0 | 1 | null,
-  /** ways: the row the reader pressed or focused, or null to follow scroll. */
-  wayStop: null as WayStop | null,
   /** rewind: the reader's target for rollback progress f (button, drag, keys), or null to follow scroll. */
   forkTarget: null as number | null,
 
   /** Shown values: what the stage drew last frame. Read-only for components. */
   conditionShown: 1 as 0 | 1,
-  wayShown: "seat" as WayStop,
   forkShown: 0,
   /** Story time the stage drew last frame (raw scroll, or the still under reduced motion). */
   s: 0,
 };
 
-type ControlKey = "condition" | "wayStop" | "forkTarget";
+type ControlKey = "condition" | "forkTarget";
 
 export function setControl<K extends ControlKey>(key: K, value: (typeof controls)[K]) {
   if (controls[key] === value) return;

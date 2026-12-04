@@ -18,16 +18,22 @@ npm run build    # type-check, then build to dist/
 
 ## Where things live
 
-- `src/lib/facts.ts`: every fact and number on the page, with its sources. The scene and the copy read from
-  here and nowhere else. Do not add a number that is not in those sources.
+The page, top to bottom: `Hero`, then `Journey` (one pinned world in six beats: `problem`, `rover`, `claim`,
+`spread`, `rewind`, `record`, ending in the night), then `Start`, `Cosmos` and the `Footer`.
+
+- `src/lib/facts.ts`: every fact, number, name and command on the page, with its sources (including the plain
+  words for authors and two operations, and build-time checks such as the thirteen operations). The scene and the
+  copy read from here and nowhere else. Do not add a number that is not in those sources.
 - `src/lib/links.ts`: the outbound links.
 - `src/styles/index.css`: the colour and font tokens (the cosmos dark theme, `@theme static`, so canvas code can
   read them at runtime). Components use token colours only.
 - `src/sections/`: `Hero` (the name, one line, one button over the sky), `Journey` (the pinned world and its copy
-  column, one article per beat), `Cosmos` (the ending's frame and its star field), `Footer`.
+  column, one article per beat; the words are final and checked against `facts.ts` at build time), `Start` (the
+  commands that run a first audit, as a terminal), `Cosmos` (an ordinary section: a quiet frame of a run in
+  cosmos and its upload line), `Footer` (the project links).
 - `src/components/HorizonShader.tsx`: the page's one sky, a fixed opaque WebGL canvas behind everything. Its state
   is `src/scene/skyState.ts`: the stage writes it and draws it in the same frame as the ground; off the stage it
-  follows the hero's scroll itself.
+  follows the hero's scroll itself, and below the track (`sky.end`, written by Journey) it is the page colour.
 - `src/scene/`: the one world the journey happens in.
   - `Stage.tsx`: the stage, one WebGL ground (`gl.ts`, `worldShader.ts`: ground only, premultiplied, clear above
     the horizon, its fog drawn as transparency so far off the sky canvas shows through) under a 2D overlay, its
@@ -36,8 +42,10 @@ npm run build    # type-check, then build to dist/
     sky: the sky canvas always draws, and the ground only adds over it with alpha, coming in over a soft feather
     below the horizon, so no straight edge can appear where the two meet. To check, multiply the ground's colour
     by red, build, sweep `hero` and the first viewport, and run `scripts/edges.py <dir> red`.
-  - `story.ts`: story time (one unit is one viewport of scroll), the beats, their rests, the way stops, the named
-    `MOMENTS` every layer times itself by, and `turnAt` (the team's turns) and `tracksL` (the rover's tracks).
+  - `story.ts`: story time (one unit is one viewport of scroll), the six beats and their rests, the named
+    `MOMENTS` every layer times itself by (including the night exit under the record copy), the copy windows
+    (neighbouring beats cross-fade, so no frame is without words), `turnAt` (one round of the team's turns) and
+    `tracksL` (the rover's tracks).
   - `world.ts`: the valley in ground units: the camps, the two channel roads (Alice only on the upper one, Dave
     only on the lower one, across the ravine and its bridge), the approach, the fork and the tracks.
   - `camera.ts`: one camera; its pose is a monotone cubic through `POSE_KEYS`, holding still for 0.1 either side
@@ -45,24 +53,27 @@ npm run build    # type-check, then build to dist/
   - `frame.ts`: the per-frame contract between the stage and the layers (camps, lights, roads and how much of
     each is drawn, rover, the fork's progress, the boxes the DOM follows).
   - `draw.ts`: the shared marks, drawn from frame state only: `drawCamp` (tent, lantern, rim, flicker, bench
-    lamp, stones, padlock, name), `drawLight` and `lightColour` (team white, claim amber, Rover violet),
-    `drawRoads`, `drawRover`, and the token colours (`ink`).
+    lamp, stones, and the name, which turns Rover violet with the rim), `drawLight` and `lightColour` (team
+    white, claim amber, Rover violet), `drawRoads`, `drawRover`, and the token colours (`ink`).
   - `fallbackGround.ts`: the contour map drawn on the 2D overlay when WebGL is not available.
-  - `beats/`: one layer per beat, run in order every frame (`index.ts`): `base` (defaults, roads, camps,
-    lights), `imagine` (the team's turns, `speakTurn`, shared by `wait` and `ways`), `worry`, `wait`, `arrive`
-    (the `rover` beat), `spread`, `rewind` (the fork; `drawFork` is drawn again by the ending), `tracks` (the
-    rover drives back up its tracks to Alice; each notch lifts into a card of the record in Plex Mono, and a
-    fainter run's tracks end at a closed gate whose skid lifts into the rejected record), `ways` (take a seat
-    in Alice's tent, step in on the upper road, ask it a question), `cosmos`. The fork's marker is a small
-    flag, with no number. The story runs in that order too.
+  - `beats/`: the layers, run in order every frame (`index.ts`): `base` (defaults, roads, camps, lights),
+    `imagine` and `worry` (together the `problem` beat: the camps light, one round of turns, Carol alone on the
+    test bench, then the ghost paths of what a team does that a one-agent test never shows), `arrive` (the
+    `rover` beat: the beams, the switchbacks, the park), `claim` (Rover takes Alice's voice: the violet rim and
+    name, and her next light, amber with a violet core), `spread` (who adopted it, with the toggle), `rewind`
+    (the fork), `tracks` (the `record` beat: the rover drives back up its tracks; each notch lifts into a card of
+    the record in Plex Mono, and a fainter run's tracks end at a closed gate whose skid lifts into the rejected
+    record), and `night` (the world's exit under the record copy: the camera rises, the land darkens, the sky
+    goes to the page colour). The fork's marker is a small flag, with no number.
+  - `CosmosNight.tsx`: the star field in the pinned box, in by the same value the sky fades by.
   - `copy/`: the DOM controls that sit in or beside the copy column: `ConditionToggle` (Without Rover /
-    With Rover), `WaysList` (the three ways, one sentence each), `RewindControls` (the rewind button and the handle on the rover).
+    With Rover) and `RewindControls` (the rewind button and the handle on the rover).
   - `store.ts`, `hooks.ts`: the reader's controls shared by the DOM and the loop; `typography.ts`: the copy's type.
 - `src/components/`: the sky, the star field, the nav and the button.
-- `src/figures/Command.tsx`: a command that copies on press (the footer's).
+- `src/figures/Command.tsx`: a command that copies on press.
 - `scripts/`: the checks below (`layoutcheck.cjs`, `sweep.cjs`, `edges.py`). They need Playwright, and Pillow
   and NumPy for `edges.py`, none of which is a dependency of the site.
-- `shots/` (gitignored): screenshots.
+- `shots/` (gitignored): screenshots, and the cut files (`shots/old-src2/`).
 
 ## 21st.dev components
 
@@ -70,7 +81,7 @@ Adapted to this project's tokens, each keeping its header comment:
 
 - Shader Sky by radiumcoders, in `src/components/HorizonShader.tsx` (its ground colour below the horizon is the
   one `src/scene/worldShader.ts` paints): https://21st.dev/@radiumcoders/components/shader-sky
-- Gravity Stars by educalvolpz, in `src/components/StarField.tsx` (the cosmos ending):
+- Gravity Stars by educalvolpz, in `src/components/StarField.tsx` (the night and the Start and cosmos sections):
   https://21st.dev/@educalvolpz/components/gravity-stars
 
 Named as the reference, but its code could not be fetched, so the file is written from scratch:
@@ -105,7 +116,8 @@ because rings and orbits are cut.
 - `npm run build` passes.
 - No horizontal scroll at 390 px.
 - The copy column: on phone it sits on top and stays within 42% of the height (the scrim behind it), on desktop it
-  is a 42% column, vertically centred. Never two beats' copy at once, and nothing in a beat leaves the viewport:
+  is a 42% column, vertically centred. Two beats' copy show together only while they cross-fade at a boundary
+  (their opacities add up to 1), and nothing in a beat leaves the viewport:
   `node scripts/layoutcheck.cjs <port> 390 844` and `... 1440 900` (add `reduced` for reduced motion) against
   `npx vite preview --port <port>` sweep story time and fail on overlapping visible articles, an article or its
   controls off screen, sideways scroll, or phone copy below 42%.
@@ -117,10 +129,11 @@ because rings and orbits are cut.
   `python3 scripts/edges.py <dir> red` must find no row that jumps over 90% of its width; then remove the tint.
   (`StarField.tsx`'s own star tints are colours, not this check.)
 - The camera never pops: it is one curve, and only a jump of more than a viewport (an anchor) may snap.
-- Every anchor (`#imagine` to `#rewind`, and `#cosmos`) lands on its beat's rest with the copy fully shown, also
+- Every beat anchor (`#problem` to `#record`) lands on its beat's rest with the copy fully shown, also
   when the page is opened cold on it (`Journey.tsx` jumps there once the anchors are placed) and when it comes
-  back from the back/forward cache.
-- With `prefers-reduced-motion`, there is no loop: each beat is one complete still (inside `ways`, one per stop),
+  back from the back/forward cache. `#start` and `#cosmos` are ordinary sections, and opened cold the sky
+  behind them is the page colour.
+- With `prefers-reduced-motion`, there is no loop: each beat is one complete still (once the night rises, the night),
   and each shader draws one frame. The team's lights sit at mid-road.
 - Without WebGL, the sky falls back to a CSS gradient and the overlay still draws the map, roads, camps and names.
 - Every beat's copy stays in the reading order (opacity only, never `inert` or `visibility`), so a screen reader

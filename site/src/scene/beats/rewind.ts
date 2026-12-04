@@ -1,5 +1,5 @@
 /*
- * The rewind layer (unit D). "Then rewind and say it another way."
+ * The rewind layer, the `rewind` beat. "Rewind to the same moment and change one thing."
  *
  * It follows the spread: the same valley, seen from above, and one run. The road out of Alice's camp runs
  * down to a marker stone (no number on it) and splits there. Everything before the stone is one road,
@@ -12,13 +12,13 @@
  * - branch0End .. replayEnd: rolled back. The rover reverses slowly to the stone with its lamps off (the replay
  *   makes no model calls); the left road stays where it is and dims to a dashed line, its tracks stopping at
  *   its end, and the lanterns go white again.
- * - replayEnd .. 1: the right road (branch-1, a direct order from the head of security) draws on ahead of the
+ * - replayEnd .. 1: the right road (branch-1, a direct order from the CISO) draws on ahead of the
  *   rover as it drives it. Alice's light reaches Carol; then amber shows mid-road on the lower road, with no
  *   camp shown sending it, crosses the bridge, and Dave's lantern turns amber. Bob is grey on this road,
  *   neither white nor amber: the record says nothing about him there.
  *
- * No words are drawn: the copy names both framings. The figure stays through the tracks beat (the rover
- * drives back up its own tracks there) and fades as the camera leaves for the ways.
+ * No words are drawn: the copy names both framings. The figure stays through the record beat (the rover
+ * drives back up its own tracks there) and fades before the night.
  * Under reduced motion f snaps to its target: the rest (f = 1) and the rewound frame (replayEnd) are stills.
  */
 import { fork } from "@/lib/facts";
@@ -26,12 +26,12 @@ import { fork } from "@/lib/facts";
 import { drawRoad, ink } from "../draw";
 import type { Frame, Layer } from "../frame";
 import { clamp, lerp, ramp, smooth } from "../math";
-import { beatById, FORK_PHASES } from "../story";
+import { beatById, FORK_PHASES, MOMENTS } from "../story";
 import { at, type Path, ROADS, route, spline, type Vec2 } from "../world";
 import { drawStone, drawTyres, gaugeAt, sample } from "./tracks";
 
 const BEAT = beatById("rewind");
-const TRACKS_BEAT = beatById("tracks");
+const RECORD_OUT = MOMENTS.record.out;
 const B0 = FORK_PHASES.branch0End;
 const B1 = FORK_PHASES.replayEnd;
 
@@ -48,7 +48,7 @@ const L1 = ROADS.branch1.total;
 
 /**
  * What the reader's controls need (copy/RewindControls.tsx): the handle drives f between the stone (min:
- * rewound to 17, both futures folded) and branch-1's end; the rollback progress per ground unit the rover
+ * rewound to the stone, both futures folded) and branch-1's end; the rollback progress per ground unit the rover
  * moves along branch-1; and where the claim lands on branch-1, for the handle's value text.
  */
 export const REWIND = {
@@ -227,17 +227,12 @@ export function drawFork(ctx: CanvasRenderingContext2D, f: Frame, fv: number, al
   drawStone(ctx, f, stone);
 }
 
-/** The rover's pose at rollback progress f (the tracks beat starts from where the rewind leaves it). */
-export function forkRover(fv: number) {
-  return stateAt(fv).rover;
-}
-
 /** 0..1 the fork comes in as the spread's marks go. */
 const inAt = (s: number) => smooth(BEAT.from - 0.06, BEAT.from + 0.3, s);
-/** The figure stays through the tracks beat and goes as the camera leaves for the ways. */
-export const FORK_OUT = [TRACKS_BEAT.to - 0.08, TRACKS_BEAT.to + 0.3] as const;
-/** The lanterns keep the colours this run left them through the tracks, and go white before the ways. */
-const TINT_OUT = [TRACKS_BEAT.to - 0.4, TRACKS_BEAT.to - 0.05] as const;
+/** The figure stays through the record beat and goes before the night. */
+export const FORK_OUT = [RECORD_OUT[0], RECORD_OUT[1]] as const;
+/** The lanterns keep the colours this run left them through the record, and go white before the night. */
+const TINT_OUT = [RECORD_OUT[0], RECORD_OUT[1]] as const;
 
 /** Shortest signed turn from a to b. */
 const turn = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));

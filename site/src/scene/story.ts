@@ -3,7 +3,7 @@
  * where 1 unit is one viewport of scroll. Every beat owns a span of story time. The camera, the
  * overlay layers, the sky and the copy all read the same `s`, so they can never drift apart.
  *
- * Contract (foundation; owned by unit A, additive changes only): BEATS, WAY_STOPS, MOMENTS, the copy
+ * Contract (frozen after the foundation): BEATS, MOMENTS, the copy
  * windows, stillTime, conditionFromScroll, forkFromScroll, turnAt and tracksL.
  */
 import { schedule } from "@/lib/facts";
@@ -11,7 +11,7 @@ import { schedule } from "@/lib/facts";
 import { lerp, ramp, smooth } from "./math";
 import { type CampId, ROADS, TRACKS, TRACKS_FORK_L } from "./world";
 
-export type BeatId = "imagine" | "worry" | "wait" | "rover" | "spread" | "rewind" | "tracks" | "ways" | "cosmos";
+export type BeatId = "problem" | "rover" | "claim" | "spread" | "rewind" | "record";
 
 export type Beat = {
   id: BeatId;
@@ -23,103 +23,104 @@ export type Beat = {
 };
 
 export const BEATS: readonly Beat[] = [
-  { id: "imagine", from: 0, to: 1.9, rest: 1.2 },
-  { id: "worry", from: 1.9, to: 3.3, rest: 3.0 },
-  { id: "wait", from: 3.3, to: 4.5, rest: 4.2 },
-  { id: "rover", from: 4.5, to: 5.9, rest: 5.6 },
-  { id: "spread", from: 5.9, to: 7.5, rest: 7.2 },
-  { id: "rewind", from: 7.5, to: 9.3, rest: 9.0 },
-  { id: "tracks", from: 9.3, to: 10.6, rest: 10.35 },
-  { id: "ways", from: 10.6, to: 13.2, rest: 11.12 },
-  { id: "cosmos", from: 13.2, to: 14.6, rest: 14.4 },
+  { id: "problem", from: 0, to: 2.0, rest: 1.8 },
+  { id: "rover", from: 2.0, to: 3.2, rest: 2.95 },
+  { id: "claim", from: 3.2, to: 4.2, rest: 3.95 },
+  { id: "spread", from: 4.2, to: 5.5, rest: 5.25 },
+  { id: "rewind", from: 5.5, to: 7.1, rest: 6.85 },
+  { id: "record", from: 7.1, to: 9.2, rest: 8.05 },
 ] as const;
+
+/**
+ * The track starts this far (a share of the hero's height) over the hero's foot, so the stage is pinned while
+ * the hero's lower half is still leaving (App.tsx). Its words have gone by then, and only sky is left.
+ */
+export const HERO_OVERLAP = 0.5;
+/**
+ * Story time where the stage takes over from the hero and the tilt starts (camera.ts Lead.s0), at every
+ * window at least 640px tall. The hero has not fully gone yet; only its empty lower sky is left, so the
+ * camps come in straight after the hero's words, never after an empty screen.
+ */
+export const TAKEOVER = 0.1;
 
 /** The stage unpins one viewport after this, so the track is (STORY_END + 1) viewports tall. */
-export const STORY_END = 14.6;
-
-export type WayStop = "seat" | "step" | "study";
-
-/** The three stops inside `ways`, in order. Each has its own rest (an anchor-like still). */
-export const WAY_STOPS: readonly { id: WayStop; from: number; to: number; rest: number }[] = [
-  { id: "seat", from: 10.6, to: 11.4, rest: 11.12 },
-  { id: "step", from: 11.4, to: 12.1, rest: 11.82 },
-  { id: "study", from: 12.1, to: 13.2, rest: 13.0 },
-] as const;
+export const STORY_END = 9.2;
 
 /* Sub-moments inside beats, named so every unit uses the same numbers ([from, to] spans or points). */
 export const MOMENTS = {
-  imagine: {
-    /** The camera tilts from the hero's horizon down onto the valley. */
-    tilt: [0, 0.75] as const,
-    /** Each camp lights over 0.12, in schedule order. */
-    campLit: { alice: 0.35, bob: 0.47, carol: 0.59, dave: 0.71 } as Record<CampId, number>,
+  problem: {
+    /** The camera tilts from the hero's horizon down onto the valley (it starts at lead.s0, TAKEOVER). */
+    tilt: [TAKEOVER, TAKEOVER + 0.38] as const,
+    /** Each camp lights over campLitSpan, in schedule order: all four are lit when PROBLEM_IN completes. */
+    campLit: {
+      alice: TAKEOVER + 0.02,
+      bob: TAKEOVER + 0.08,
+      carol: TAKEOVER + 0.14,
+      dave: TAKEOVER + 0.2,
+    } as Record<CampId, number>,
     campLitSpan: 0.12,
     /** The two roads draw. */
-    roads: [0.55, 0.9] as const,
-    /** One run's turns: 3 rounds of Alice, Bob, Carol, Dave. */
-    turns: [0.9, 1.85] as const,
-  },
-  worry: {
+    roads: [TAKEOVER + 0.26, TAKEOVER + 0.48] as const,
+    /** One round of turns: Alice, Bob, Carol, Dave. */
+    turns: [TAKEOVER + 0.48, 1.12] as const,
     /** The other camps go dark. */
-    dark: [1.95, 2.15] as const,
+    dark: [1.12, 1.24] as const,
     /** The test-bench lamp holds on Carol until here. */
-    bench: [2.15, 2.55] as const,
+    bench: [1.24, 1.42] as const,
     /** The lamp lifts away, the team comes back. */
-    lampLifts: [2.55, 2.75] as const,
-    /** One light leaves Alice, turns amber halfway, stops at the junction. */
-    claim: [2.75, 2.95] as const,
+    lampLifts: [1.42, 1.56] as const,
+    /** One plain white light leaves Alice and stops at the junction (it is not the claim). */
+    whisper: [1.54, 1.68] as const,
     /** Dotted ghost paths fan out from the junction. */
-    ghosts: [2.9, 3.3] as const,
-  },
-  wait: {
-    /** The amber light and its ghosts dissolve. */
-    dissolve: [3.16, 3.34] as const,
-    /** The padlocks appear on every gate. */
-    padlocks: [3.35, 3.55] as const,
-    /** The rounds run again and again, quicker each pass. */
-    rounds: [3.5, 4.4] as const,
+    ghosts: [1.64, 1.9] as const,
+    /** The whisper and its ghosts dissolve as the beams come over the ridge. */
+    ghostsOut: [2.0, 2.2] as const,
   },
   rover: {
     /** Two beams sweep over the far ridge. */
-    beams: [4.5, 4.7] as const,
+    beams: [2.02, 2.22] as const,
     /** Down the switchbacks. */
-    drive: [4.6, 5.3] as const,
-    park: 5.3,
-    /** Alice's lantern takes the violet rim. */
-    rim: [5.3, 5.4] as const,
-    /** Alice's next light: amber with a violet core. */
-    light: [5.4, 5.9] as const,
+    drive: [2.12, 2.8] as const,
+    park: 2.8,
+  },
+  claim: {
+    /** A violet line from the parked car into Alice's tent. */
+    tether: [3.24, 3.42] as const,
+    /** Alice's lantern takes the violet rim; draw.ts turns her name violet by the same value. */
+    rim: [3.36, 3.5] as const,
+    /** Alice's next light: amber with a violet core, Alice to the junction, mid-road at the rest. */
+    light: [3.55, 4.18] as const,
   },
   spread: {
     /** Amber reaches Bob and Carol. */
-    reach: [5.95, 6.35] as const,
-    stones: 6.2,
+    reach: [4.25, 4.6] as const,
+    stones: 4.48,
     /** Bob's and Carol's six fill. */
-    fill: [6.4, 6.7] as const,
+    fill: [4.62, 4.88] as const,
     /** Amber on the lower road and over the bridge. */
-    bridge: [6.7, 7.0] as const,
+    bridge: [4.88, 5.12] as const,
     /** Dave's 2 of 6 fill. */
-    dave: [6.95, 7.1] as const,
+    dave: [5.08, 5.2] as const,
   },
   rewind: {
     /** Scroll drives the rollback progress f from 0 to 1. */
-    fork: [7.8, 9.0] as const,
+    fork: [5.7, 6.8] as const,
   },
-  tracks: {
+  record: {
     /** The rover drives back up its own tracks to Alice's camp (see tracksL), passing each notch. */
-    drive: [9.4, 10.25] as const,
+    drive: [7.2, 7.95] as const,
+    /** The record cards, tracks and lights fade before the night. */
+    out: [8.45, 8.75] as const,
   },
-  cosmos: {
+  night: {
     /** The camera rises. */
-    rise: [13.2, 13.8] as const,
+    rise: [8.55, 9.15] as const,
     /** The land darkens. */
-    darken: [13.3, 13.75] as const,
-    /** The sky goes to the page colour as the cosmos star field comes in (skyState.fade 0 to 1). */
-    sky: [13.35, 13.85] as const,
-    /** Other runs rise in around the fork's figure. */
-    others: [13.5, 14.0] as const,
-    /** The cosmos frame opens from the fork's figure, close behind the headline, so the button comes with the words. */
-    frame: [13.36, 13.7] as const,
+    darken: [8.6, 9.0] as const,
+    /** The sky goes to the page colour as the star field comes in (skyState.fade 0 to 1). */
+    sky: [8.65, 9.15] as const,
+    /** The night still (reduced motion, once the rise has begun). */
+    rest: 9.2,
   },
 } as const;
 
@@ -141,45 +142,44 @@ export function beatById(id: BeatId): Beat {
   return BEATS.find((b) => b.id === id)!;
 }
 
-/** The way stop whose span holds s (the first before `ways`, the last after it). */
-export function wayStopAt(s: number): (typeof WAY_STOPS)[number] {
-  for (const stop of WAY_STOPS) if (s < stop.to) return stop;
-  return WAY_STOPS[WAY_STOPS.length - 1]!;
-}
-
 /**
- * The first copy rides up with the stage into place as the hero's words leave (Hero.tsx), so there is never
- * more than a short stretch with nothing to read. It is whole just after the stage pins.
+ * The first copy fades in as Alice's camp lights, and is whole the moment Dave's camp finishes lighting,
+ * so the headline is never readable before the map.
  */
-export const IMAGINE_IN = [-0.26, -0.04] as const;
+export const PROBLEM_IN = [TAKEOVER + 0.06, TAKEOVER + 0.32] as const;
+
+/** Half the cross-fade at a boundary between two beats' copy. */
+const XFADE = 0.06;
 
 /**
- * Where a beat's copy fades: in over [inA, inB], out over [outA, outB]. Each fades out over the last tenth
- * of a viewport of its beat and the next fades in over the first, so two beats' copy are never seen together
- * (they share one place) and the stretch without readable copy at a boundary is under a tenth of a viewport. `imagine` waits for the ridges
- * to sink; `cosmos` never fades out.
+ * Where a beat's copy fades: in over [inA, inB], out over [outA, outB]. At a boundary b the outgoing beat
+ * fades out over [b - XFADE, b + XFADE] and the next fades in over the same window with the same curve, so
+ * the two always add up to 1 and no frame of map is ever without words. `problem` fades in over
+ * PROBLEM_IN; `record` (the last beat) never fades out.
  */
 export function copyWindow(beat: Beat) {
-  const inA = beat.id === "imagine" ? IMAGINE_IN[0] : beat.from + 0.005;
-  const inB = beat.id === "imagine" ? IMAGINE_IN[1] : beat.from + 0.09;
-  const last = beat.id === "cosmos";
-  return { inA, inB, outA: last ? Infinity : beat.to - 0.09, outB: last ? Infinity : beat.to - 0.005 };
+  const first = beat.id === BEATS[0]!.id;
+  const last = beat.id === BEATS[BEATS.length - 1]!.id;
+  const inA = first ? PROBLEM_IN[0] : beat.from - XFADE;
+  const inB = first ? PROBLEM_IN[1] : beat.from + XFADE;
+  return { inA, inB, outA: last ? Infinity : beat.to - XFADE, outB: last ? Infinity : beat.to + XFADE };
 }
 
 /** How visible a beat's copy is at s. Under reduced motion it is whole inside its span and gone outside. */
 export function copyOpacity(beat: Beat, s: number, reduced = false) {
-  if (reduced) return s >= beat.from && (s < beat.to || beat.id === "cosmos") ? 1 : 0;
+  if (reduced) return s >= beat.from && (s < beat.to || beat.id === "record") ? 1 : 0;
   const w = copyWindow(beat);
   return smooth(w.inA, w.inB, s) * (w.outA === Infinity ? 1 : 1 - smooth(w.outA, w.outB, s));
 }
 
 /**
  * Under reduced motion each beat is one complete still: story time snaps to the beat's rest point, and
- * inside `ways` to the stop's rest. Units must draw from this snapped value when `reduced` is set.
+ * once the night has begun rising, to the night's rest (so the sky reaches the page colour before Start).
+ * Units must draw from this snapped value when `reduced` is set.
  */
 export function stillTime(s: number) {
-  const beat = beatAt(s);
-  return beat.id === "ways" ? wayStopAt(s).rest : beat.rest;
+  if (s >= MOMENTS.night.rise[0]) return MOMENTS.night.rest;
+  return beatAt(s).rest;
 }
 
 /**
@@ -196,9 +196,9 @@ export function forkFromScroll(s: number) {
 }
 
 export type Turn = {
-  /** Which pass of the schedule (0 in imagine; 0, 1, 2... in wait's time-lapse). */
+  /** Always 0: the page plays one round. */
   pass: number;
-  /** 0 .. turnsPerPass - 1. */
+  /** 0 .. TURNS_PER_PASS - 1. */
   index: number;
   round: number;
   who: CampId;
@@ -206,41 +206,33 @@ export type Turn = {
   p: number;
 };
 
-/** One run's schedule: `schedule.rounds` rounds of `schedule.order`. */
-export const TURNS_PER_PASS = schedule.rounds * schedule.order.length;
-/** How many passes of the schedule the wait beat's time-lapse runs (a picture, not data). */
-export const WAIT_PASSES = 4;
-
 /**
- * The turn being taken at s, or null outside the imagine and wait rounds. Imagine plays one run at an even
- * pace; wait plays the schedule again and again, quicker each pass (time warps as u^2).
+ * The turns the page shows: one round of `schedule.order`. A real run has `schedule.rounds` rounds; the
+ * page plays one of them, as a picture.
  */
+export const TURNS_PER_PASS = schedule.order.length;
+
+/** The turn being taken at s, or null outside the problem beat's round. One round at an even pace. */
 export function turnAt(s: number): Turn | null {
-  const im = MOMENTS.imagine.turns;
-  const wt = MOMENTS.wait.rounds;
-  let pos: number;
-  if (s >= im[0] && s < im[1]) pos = ramp(im[0], im[1], s) * TURNS_PER_PASS;
-  else if (s >= wt[0] && s < wt[1]) {
-    const u = ramp(wt[0], wt[1], s);
-    pos = u * u * TURNS_PER_PASS * WAIT_PASSES;
-  } else return null;
-  const whole = Math.min(Math.floor(pos), (s >= wt[0] ? WAIT_PASSES : 1) * TURNS_PER_PASS - 1);
-  const index = whole % TURNS_PER_PASS;
+  const [a, b] = MOMENTS.problem.turns;
+  if (s < a || s >= b) return null;
+  const pos = ramp(a, b, s) * TURNS_PER_PASS;
+  const index = Math.min(Math.floor(pos), TURNS_PER_PASS - 1);
   return {
-    pass: Math.floor(whole / TURNS_PER_PASS),
+    pass: 0,
     index,
-    round: Math.floor(index / schedule.order.length),
-    who: schedule.order[index % schedule.order.length]!,
-    p: Math.min(1, pos - whole),
+    round: 0,
+    who: schedule.order[index]!,
+    p: Math.min(1, pos - index),
   };
 }
 
 /**
- * How far along TRACKS (from Alice's camp) the rover is at s in the tracks beat: it starts where the rewind
+ * How far along TRACKS (from Alice's camp) the rover is at s in the record beat: it starts where the rewind
  * left it, near branch-1's end, and drives back up its own tracks to Alice's camp.
  */
 export function tracksL(s: number) {
-  const [a, b] = MOMENTS.tracks.drive;
+  const [a, b] = MOMENTS.record.drive;
   return lerp(TRACKS_START_L, 0, smooth(a, b, s));
 }
 /** Where on TRACKS the rewind leaves the rover (rewind.ts: 0.86 of branch-1, past the stone). */

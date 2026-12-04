@@ -1,7 +1,7 @@
 /*
  * The base layer (unit A): the defaults every frame starts from, and the shared marks drawn from Frame
  * state only: the two channel roads and the bridge, the lights in flight, and the four camps (draw.ts
- * drawCamp: tent, lantern, rim, flicker, spot, stones, padlock, name). Beat layers that run after it
+ * drawCamp: tent, lantern, rim, flicker, spot, stones, name). Beat layers that run after it
  * override the defaults in `update`; none of them draws a camp or a road itself.
  */
 import { drawCamp, drawLight, drawRoads } from "../draw";

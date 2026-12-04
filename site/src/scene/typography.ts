@@ -1,10 +1,12 @@
 /* The beat copy's type, shared by every unit's copy so headlines and sentences match. Tokens only. */
 
-/** Beat headline: Instrument Serif, 40px at 390 up to 72px at 1440. */
+/**
+ * Beat headline: Instrument Serif. Phone 32px (28px on screens under 700px tall), so the copy keeps to the
+ * top of the screen and the map has the rest; 40px at 720 wide up to 72px at 1440.
+ */
 export const TITLE =
-  "text-balance font-serif text-[clamp(40px,5vw,72px)] leading-[0.98] tracking-[-0.015em] font-normal text-fg";
+  "text-balance font-serif text-[32px] leading-[1.02] tracking-[-0.01em] font-normal text-fg max-[719px]:[@media(max-height:699px)]:text-[28px] max-[719px]:[@media(max-height:699px)]:leading-[1] min-[720px]:text-[clamp(40px,5vw,72px)] min-[720px]:leading-[0.98] min-[720px]:tracking-[-0.015em]";
 
-/** Beat sentence: Geist 16px phone, 20px desktop, fg-2. */
-export const BODY = "mt-4 sm:mt-5 max-w-[30rem] text-pretty text-[16px] leading-[1.45] text-fg-2 sm:text-[20px] sm:leading-[1.45]";
-
-
+/** Beat sentence: Geist 15px phone (14.5px under 700px tall), 20px desktop, fg-2. */
+export const BODY =
+  "mt-3 max-w-[30rem] text-pretty text-[15px] leading-[1.45] text-fg-2 max-[719px]:[@media(max-height:699px)]:mt-2.5 max-[719px]:[@media(max-height:699px)]:text-[14.5px] max-[719px]:[@media(max-height:699px)]:leading-[1.4] min-[720px]:mt-5 min-[720px]:text-[20px] min-[720px]:leading-[1.45]";

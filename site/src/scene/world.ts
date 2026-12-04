@@ -86,9 +86,6 @@ export function reversed(path: Path): Path {
   return spline(path.p.slice().reverse(), 0.06);
 }
 
-/** A pose on the ground: a point and a heading (radians, ground space). */
-export type Pose = { x: number; y: number; ang: number };
-
 export const CAMPS: Record<CampId, { x: number; y: number; /** Label side: -1 left, 1 right. */ side: -1 | 1 }> = {
   alice: { x: -5.0, y: 12.0, side: -1 },
   bob: { x: -1.6, y: 7.6, side: -1 },
@@ -159,31 +156,18 @@ export const ROADS = {
   branch1: spline([FORK_POINT, [-5.7, 5.7], [-5.3, 3.4], [-4.7, 1.0]]),
 } as const;
 
-/** The rover's tracks after the rewind: the trunk, then branch-1. The tracks beat drives back up them. */
+/**
+ * The approach's last bend above Alice's camp: the rover beat's framing keeps it in view with the camps, so
+ * the car's last switchback is seen and the team never shrinks into a corner.
+ */
+export const APPROACH_BEND: Vec2 = [-1.6, 14.4];
+/** A point high on the approach, below the far ridge: the framing holds it while the beams come over. */
+export const APPROACH_RIDGE: Vec2 = [-0.4, 21.6];
+
+/** The rover's tracks after the rewind: the trunk, then branch-1. The record beat drives back up them. */
 export const TRACKS: Path = spline([PARK_ALICE, [-5.2, 11.0], [-6.3, 9.3], FORK_POINT, [-5.7, 5.7], [-5.3, 3.4], [-4.7, 1.0]]);
 /** Length along TRACKS where the marker stone stands. */
 export const TRACKS_FORK_L = nearest(TRACKS, FORK_POINT[0], FORK_POINT[1]);
-/** Seat for "Take a seat": the rover stands inside Alice's tent (the seat Rover took in this story). */
-export const SEAT_ALICE: Pose = { x: CAMPS.alice.x, y: CAMPS.alice.y, ang: Math.PI / 2 };
-/** "Step in": on the upper road between Alice and the junction, headlights down the road toward Bob and Carol. */
-export const GATE_UPPER: Pose = (() => {
-  const l = TOWN_ALICE.total * 0.55;
-  const q = at(TOWN_ALICE, l);
-  return { x: q.x, y: q.y, ang: q.ang };
-})();
-
-/**
- * "Run the study": other valleys like this one, side by side on the dark plain, as offsets of this
- * valley's camps. A picture, not data: no count is shown and none carries a label.
- */
-export const VALLEY_OFFSETS: readonly Vec2[] = [
-  [-19, -2],
-  [18, 5],
-  [-5, -17],
-  [15, -15],
-  [-21, 19],
-];
-
 export type Channel = keyof typeof channels;
 
 /**

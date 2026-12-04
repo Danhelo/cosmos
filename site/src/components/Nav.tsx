@@ -47,7 +47,7 @@ export function Nav() {
     if (down !== turn.current.down) turn.current = { y: prev, down };
     // Over the hero the bar stays clear, so it never lies as a band across the sky; the backing comes in
     // once the hero's words have faded (Hero.tsx FADE), before any story line reaches the bar.
-    const nextScrolled = y > size.current.hero * 0.5;
+    const nextScrolled = y > size.current.hero * 0.62;
     let nextAway = shown.current.away;
     if (y < size.current.view * 0.5) nextAway = false;
     else if (Math.abs(y - turn.current.y) > TRAVEL) nextAway = down;

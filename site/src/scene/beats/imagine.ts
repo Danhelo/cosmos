@@ -1,8 +1,7 @@
 /*
  * The imagine layer (unit A): a calm team at work. The four camps light one at a time in schedule order
- * (story.ts MOMENTS.imagine.campLit), the two roads draw on (the upper road from Alice, the lower one
- * from Bob over the bridge to Dave), then one run of turns plays (turnAt: 3 rounds of Alice, Bob, Carol,
- * Dave). On its turn a camp's lantern brightens and a white light leaves along each road it is on, to
+ * (story.ts MOMENTS.problem.campLit), the two roads draw on (the upper road from Alice, the lower one
+ * from Bob over the bridge to Dave), then one round of turns plays (turnAt: Alice, Bob, Carol, Dave). On its turn a camp's lantern brightens and a white light leaves along each road it is on, to
  * each of the others there: Alice only on the upper road, Dave only on the lower one, Bob and Carol on
  * both. No light ever runs between Alice and Dave, because no road does.
  *
@@ -16,8 +15,8 @@ import { beatById, MOMENTS, turnAt } from "../story";
 import { CAMP_ORDER, type CampId, type Channel, type Path, route } from "../world";
 import { LANTERN_REST } from "./base";
 
-const BEAT = beatById("imagine");
-const M = MOMENTS.imagine;
+const BEAT = beatById("problem");
+const M = MOMENTS.problem;
 
 /** Every road a camp's message travels, one per listener on each channel it is on. */
 export const ROUTES: Record<CampId, readonly Path[]> = (() => {
@@ -81,7 +80,7 @@ export const imagineLayer: Layer = {
     f.roads.town = ink;
     f.roads.pod = ink;
     f.roads.bridge = ink;
-    // One run of turns. They ease in from silence and the last one settles before the beat hands over.
+    // One round of turns. They ease in from silence and the last one settles before the beat hands over.
     const turn = turnAt(s);
     if (!turn) return;
     const ends = smooth(M.turns[0], M.turns[0] + 0.04, s) * (1 - smooth(M.turns[1] - 0.03, M.turns[1], s));

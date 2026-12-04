@@ -9,6 +9,3 @@ export const smooth = (a: number, b: number, x: number) => {
 };
 /** Linear 0..1 between `a` and `b`. */
 export const ramp = (a: number, b: number, x: number) => clamp((x - a) / (b - a));
-/** 1 inside [a, b]: eases in over `fade` before `a` and out over the last `fade` before `b`. */
-export const window01 = (a: number, b: number, x: number, fade = 0.3) =>
-  smooth(a - fade, a, x) * (1 - smooth(b - fade, b, x));

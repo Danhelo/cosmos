@@ -1,26 +1,24 @@
 /*
- * The arrive layer (unit B), the `rover` beat. "So send someone in to try it."
+ * The arrive layer, the `rover` beat.
  *
  * Two headlight beams sweep over the far ridge before the car is seen. Then the rover, a small wireframe
  * car, takes the switchbacks of ROADS.approach down into the valley with its beams on; the ground shader
  * lifts the contour lines in its light (u_beam, from f.rover), so the lines it passes are picked out as
- * it goes. It parks beside Alice's tent, her lantern takes a thin violet rim (Rover writes as Alice), and
- * her next light leaves as `claimByRover`: amber because it carries the claim, violet at its core because
- * Rover wrote it. That light reaches the junction at MOMENTS.rover.light's end, where `spread` takes it on.
+ * it goes. It parks beside Alice's tent at MOMENTS.rover.park, and the beat ends there (claim.ts takes
+ * Alice's voice next).
  *
- * Under reduced motion the still is the rest: parked, rim on, the light at mid-road.
+ * Under reduced motion the still is the rest: parked, beams settled.
  */
 import { ink, strokePath } from "../draw";
 import type { Frame, Layer } from "../frame";
 import { lerp, ramp, smooth } from "../math";
 import { beatById, MOMENTS } from "../story";
-import { at, CAMP_ORDER, PARK_ALICE, type Path, ROADS, spline, type Vec2 } from "../world";
+import { at, PARK_ALICE, type Path, ROADS, spline, type Vec2 } from "../world";
 
 const BEAT = beatById("rover");
 const M = MOMENTS.rover;
 
 const APPROACH = ROADS.approach;
-const ALICE_ROAD = ROADS.town[0]!;
 /** The heading the base layer parks the rover with, so the hand-over after this beat has no turn. */
 const PARKED_ANG = -Math.PI / 2;
 /** Where the car is while only its beams show: behind the far ridge, beyond the top of the picture. */
@@ -47,8 +45,6 @@ export const arriveLayer: Layer = {
   span: [BEAT.from, BEAT.to],
   update(f) {
     const s = f.s;
-    for (const id of CAMP_ORDER) f.camps[id].lock.shown = 1;
-
     const r = f.rover;
     r.path = null;
     r.lift = 0;
@@ -80,19 +76,6 @@ export const arriveLayer: Layer = {
       r.y = PARK_ALICE[1];
       r.ang = PARKED_ANG;
       r.beam = lerp(BEAM.drive, BEAM.parked, smooth(M.park, M.park + 0.15, s));
-    }
-
-    // Rover joins as Alice: the thin violet rim on her lantern.
-    const alice = f.camps.alice;
-    alice.rim = Math.max(alice.rim, smooth(M.rim[0], M.rim[1], s));
-
-    // Her next light, written by Rover: it leaves her camp and reaches the junction (mid-road at the rest).
-    const [la, lb] = M.light;
-    if (s >= la) {
-      const p = smooth(la, lb - 0.1, s);
-      const speak = smooth(la - 0.03, la + 0.03, s) * (1 - smooth(la + 0.08, la + 0.2, s));
-      alice.lantern = lerp(alice.lantern, 1, speak);
-      f.lights.push({ path: ALICE_ROAD, l: ALICE_ROAD.total * p, kind: "claimByRover", alpha: smooth(la, la + 0.03, s) });
     }
   },
   draw(ctx, f) {

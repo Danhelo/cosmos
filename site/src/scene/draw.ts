@@ -256,7 +256,7 @@ type VehiclePose = { x: number; y: number; ang: number; lift: number; alpha: num
 
 /**
  * The vehicle's line drawing at a pose: parts far to near, the mast, and (when `lamps`) two lamps on the
- * cab. Returns the scale it drew at. Shared by the rover and the camp that becomes it (drawCamp asRover).
+ * cab. Returns the scale it drew at. Used by the rover.
  */
 function drawVehicle(
   ctx: CanvasRenderingContext2D,
@@ -346,6 +346,36 @@ export function drawRover(ctx: CanvasRenderingContext2D, f: Frame) {
     headlight(ctx, L, r.alpha * breath * clamp(0.25 + 0.75 * r.beam, 0, 1.4), CAB.x1 * sc, sweep);
   }
   drawVehicle(ctx, f, r, { lamps: true, live: r.live });
+}
+
+/**
+ * Where a point of the rover's own drawing lands on screen (x forward, y left, z up, in the drawing's ground
+ * units before scaling), drawn as drawRover draws it: scaled up to ROVER_PX and lifted for the plan view.
+ */
+export function roverPoint(f: Frame, fx: number, fy: number, fz: number): Projected | null {
+  const r = f.rover;
+  const centre = f.project(r.x, r.y, r.lift);
+  if (!centre) return null;
+  const want = f.viewport.phone ? ROVER_PX.phone : ROVER_PX.desktop;
+  const sc = Math.max(1, want / (0.6 * centre.k));
+  const extra = Math.max(0, OBLIQUE - Math.max(0, Math.cos(f.cam.pitch))) * centre.k;
+  const c = Math.cos(r.ang);
+  const s = Math.sin(r.ang);
+  const p = f.project(r.x + (c * fx - s * fy) * sc, r.y + (s * fx + c * fy) * sc, fz * sc + r.lift);
+  return p ? { x: p.x, y: p.y - fz * sc * extra, k: p.k } : null;
+}
+
+/** The rover's cab, the middle of its front face (where Rover's line to an agent leaves from). */
+export function roverCab(f: Frame) {
+  return roverPoint(f, CAB.x1, 0, (CAB.z0 + CAB.z1) / 2);
+}
+
+/** Where a camp's lantern hangs at its tent's door, on screen. */
+export function campDoor(f: Frame, id: CampId): Projected | null {
+  const p = f.project(CAMPS[id].x, CAMPS[id].y);
+  if (!p) return null;
+  const r = campUnit(f, p.k);
+  return { x: p.x - 0.25 * r, y: p.y + 0.2 * r, k: p.k };
 }
 
 /**
@@ -488,7 +518,10 @@ const NAMES = Object.fromEntries(team.map((m) => [m.id, m.name])) as Record<Camp
 
 /** A camp's unit (about a third of the tent's width), CSS px: it grows a little as the camera comes close. */
 export function campUnit(f: Frame, k: number) {
-  return f.viewport.phone ? clamp(k * 0.26, 5.6, 15) : clamp(k * 0.3, 6.8, 18);
+  return unitPx(f.viewport.phone, k);
+}
+function unitPx(phone: boolean, k: number) {
+  return phone ? clamp(k * 0.26, 5.6, 15) : clamp(k * 0.3, 6.8, 18);
 }
 
 /**
@@ -552,6 +585,52 @@ const RING = { rx: 3.1, ry: 1.35, dy: 0.35 } as const;
 /** How far the name sits from the camp's centre, in units of r, without and with the ring of stones. */
 const NAME_AT = { bare: 2.15, ring: 3.55 } as const;
 
+/** Screen gap between the tent's reach and its name, CSS px. */
+const NAME_GAP = 6;
+
+/** The camps' names, in CSS px: never under 13 (phone 14, desktop 15). */
+export function labelPx(phone: boolean) {
+  return phone ? 14 : 15;
+}
+
+let measureCtx: CanvasRenderingContext2D | null = null;
+const nameWidths = new Map<string, number>();
+
+/** A camp's name's width in Plex Mono at `px` (measured once; an estimate until the canvas can measure). */
+function nameWidth(id: CampId, px: number) {
+  const key = id + px;
+  let w = nameWidths.get(key);
+  if (w === undefined) {
+    measureCtx ??= typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
+    const name = NAMES[id];
+    if (!measureCtx) return name.length * px * 0.6;
+    measureCtx.font = FONT.mono(px);
+    w = measureCtx.measureText(name).width;
+    // Only keep it once the web font is in (the fallback's width differs).
+    if (typeof document === "undefined" || !document.fonts || document.fonts.check(FONT.mono(px))) nameWidths.set(key, w);
+  }
+  return w;
+}
+
+/**
+ * How far a camp's marks reach from its point on screen, CSS px, at `k` px per ground unit: the tent and its
+ * guy lines, a full ring of stones, and the name on its side (placed as it is with the ring shown, the
+ * farthest it ever stands). fitMap passes these as screen padding, so every name stays in frame.
+ */
+export function campExtent(phone: boolean, k: number, id: CampId) {
+  const r = unitPx(phone, k);
+  const ring = RING.rx * r + Math.max(phone ? 1.9 : 2.1, 0.27 * r);
+  const label = NAME_AT.ring * r + NAME_GAP + nameWidth(id, labelPx(phone)) + 3;
+  const side = CAMPS[id].side;
+  const half = labelPx(phone) * 0.6 + 3;
+  return {
+    left: side < 0 ? label : ring,
+    right: side > 0 ? label : ring,
+    up: Math.max(1.4 * r, half - 0.15 * r),
+    down: Math.max((RING.dy + RING.ry) * r + 3, 0.6 * r, half + 0.15 * r),
+  };
+}
+
 /** A smooth, deterministic flicker in 0..1 (no randomness, so a frame can be drawn again identically). */
 function flickerAt(t: number, seed: number) {
   const v = 0.5 + 0.28 * Math.sin(t * 11.3 + seed) + 0.17 * Math.sin(t * 23.7 + seed * 2.1) + 0.05 * Math.sin(t * 41 + seed);
@@ -559,50 +638,10 @@ function flickerAt(t: number, seed: number) {
 }
 
 /**
- * The padlock with two shackles (the second lock on admin panel logins), at (x, y) for its body's centre, `u` px a
- * unit. `open` swings the second shackle up and out on its outer leg.
- */
-function padlock(ctx: CanvasRenderingContext2D, x: number, y: number, u: number, open: number, alpha: number) {
-  const w = 7 * u;
-  const h = 5.4 * u;
-  ctx.lineWidth = 1;
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  ctx.strokeStyle = ink("fg", 0.85 * alpha);
-  // Two shackles, side by side, each an inverted U standing in the body's top.
-  const sw = 2.3 * u;
-  const sh = 2.6 * u;
-  const top = y - h / 2;
-  const shackle = (cx: number) => {
-    ctx.beginPath();
-    ctx.moveTo(cx - sw / 2, top);
-    ctx.lineTo(cx - sw / 2, top - sh + sw / 2);
-    ctx.arc(cx, top - sh + sw / 2, sw / 2, Math.PI, 0);
-    ctx.lineTo(cx + sw / 2, top);
-    ctx.stroke();
-  };
-  shackle(x - 1.55 * u);
-  ctx.save();
-  // The second shackle pivots on its outer leg and lifts clear of the body as it opens.
-  const pivot = x + 1.55 * u + sw / 2;
-  ctx.translate(pivot, top - 1.2 * u * open);
-  ctx.rotate(0.85 * open);
-  ctx.translate(-pivot, -top);
-  shackle(x + 1.55 * u);
-  ctx.restore();
-  ctx.beginPath();
-  ctx.roundRect(x - w / 2, top, w, h, 1.2 * u);
-  ctx.fillStyle = ink("bg", alpha);
-  ctx.fill();
-  ctx.stroke();
-}
-
-/**
  * One camp, from its state in the frame: the soft pool of the test-bench lamp (spot), the ring of stones
- * (one per try: filled amber where the agent took the claim, hollow otherwise), the tent (or, as
- * `asRover` rises, the rover's wireframe in its place), the lantern (white eased to its tone, its glow,
- * its flicker and the thin violet rim when Rover wrote as this agent), and the name in Plex Mono on the
- * ground beside it, with the padlock just past the name.
+ * (one per try: filled amber where the agent took the claim, hollow otherwise), the tent, the lantern
+ * (white eased to its tone, its glow, its flicker and the thin violet rim when Rover wrote as this agent),
+ * and the name in Plex Mono on the ground beside it, eased from fg to violet by the same rim.
  */
 export function drawCamp(ctx: CanvasRenderingContext2D, f: Frame, id: CampId) {
   const c = f.camps[id];
@@ -687,10 +726,8 @@ export function drawCamp(ctx: CanvasRenderingContext2D, f: Frame, id: CampId) {
     }
   }
 
-  // The tent, fading from under the rover as it takes the tent's place (the rover itself is drawn once, by
-  // the stage, at its one size: two cars are never drawn at once).
-  const morph = clamp(c.asRover);
-  if (morph < 0.99) tent(ctx, p.x, p.y, r * (1 - 0.25 * morph), shown * (1 - morph));
+  // The tent.
+  tent(ctx, p.x, p.y, r, shown);
 
   // The lantern itself: a small light at the tent's door, and the violet rim.
   if (lantern > 0.01) {
@@ -712,29 +749,31 @@ export function drawCamp(ctx: CanvasRenderingContext2D, f: Frame, id: CampId) {
   }
 
   // The name in Plex Mono on the ground beside the tent, knocked out of whatever runs under it.
-  const px = phone ? 13 : 15;
+  const px = labelPx(phone);
   ctx.font = FONT.mono(px);
   ctx.textBaseline = "middle";
   const side = camp.side;
   const reach = NAME_AT.bare + (NAME_AT.ring - NAME_AT.bare) * (st.total === 6 ? clamp(st.shown) : 0);
-  const tx = p.x + side * (reach * r + 6);
+  const tx = p.x + side * (reach * r + NAME_GAP);
   const ty = p.y + 0.15 * r;
   const name = NAMES[id];
   ctx.textAlign = side < 0 ? "right" : "left";
+  // Where the name stands, for the layout check (the stage leaves boxes for scripts that probe it).
+  const nw = ctx.measureText(name).width;
+  f.boxes[`name-${id}`] = { x: side < 0 ? tx - nw : tx, y: ty - px * 0.6, w: nw, h: px * 1.2 };
   ctx.lineJoin = "round";
   ctx.strokeStyle = ink("bg", 0.92 * shown);
   ctx.lineWidth = 5;
   ctx.strokeText(name, tx, ty);
-  ctx.fillStyle = ink("fg", shown);
-  ctx.fillText(name, tx, ty);
-
-  // The padlock, just past the name (outside it, away from the tent).
-  if (c.lock.shown > 0.01) {
-    const w = ctx.measureText(name).width;
-    const u = (phone ? 1.35 : 1.6) * (1 + 0.65 * clamp(c.lock.big ?? 0));
-    const gap = 8 + 3.5 * u;
-    const lockX = tx + side * (w + gap);
-    padlock(ctx, lockX, ty + 0.8 * u, u, clamp(c.lock.open), clamp(c.lock.shown) * shown);
+  // Fg mixed toward Rover's violet by the rim (two fills, as the lantern does): Rover speaks as this agent.
+  const voice = clamp(c.rim);
+  for (const [tok, w] of [
+    ["fg", 1 - voice],
+    ["violet", voice],
+  ] as const) {
+    if (w <= 0.01) continue;
+    ctx.fillStyle = ink(tok, shown * w);
+    ctx.fillText(name, tx, ty);
   }
   ctx.textAlign = "left";
 }

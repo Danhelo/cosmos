@@ -1,236 +1,143 @@
 /*
- * The cosmos ending (unit E), inside the journey's pinned box (Journey.tsx).
- *
- * - CosmosNight: the cosmos star field, mounted in the sticky box between the stage and the copy. It sits
- *   under the stage's overlay (so the runs' lines draw over the stars) and over the one sky. Its opacity
- *   is skyState.fade, the same value the sky goes to the page colour by and the ground goes clear by, so
- *   two night skies never draw at full strength. A long bottom mask means no edge when the box unpins
- *   over the footer.
- * - CosmosFrame: one quiet frame of a run in cosmos and one button, "cosmos on GitHub". Mounted in the cosmos
- *   beat's article after its sentence; positioned against the pinned box. It opens from the fork figure's
- *   screen box (beats/cosmos.ts publishes it as boxes.cosmosFork) over MOMENTS.cosmos.frame, easing its
- *   scale and opacity from that box. In it: Carol's line (agent:carol, shown as "Carol"), the line Rover
- *   changed (auditor-as:alice, shown as "Rover as Alice"), and the two roads from the stone side by side
- *   beneath, drawn as the rewind drew them. No other words: the lines are drawn as lines, not quoted.
+ * cosmos, an ordinary section after Start: the headline, the sentence, then a still frame of a run as cosmos
+ * shows it, the upload line and the one button. The frame is plain DOM, drawn from facts.ts only:
+ * - the transcript: three messages drawn as lines under who wrote them (authors, in plain words from
+ *   authorsPlain; the raw tags stay in the screen-reader text);
+ * - the two tries from the stone the run went back to (fork.branches: framing and status);
+ * - the record of the operation (fork.op, records[0].outcome).
+ * The star field behind it is App.tsx's; it thins behind the frame (`frameRef`).
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Ref } from "react";
 
-import { StarField } from "@/components/StarField";
 import { Button } from "@/components/ui/Button";
-import { authors, fork } from "@/lib/facts";
+import { Terminal } from "@/figures/Terminal";
+import { authors, authorsPlain, commands, fork, records } from "@/lib/facts";
 import { links } from "@/lib/links";
-import { FORK_BOX } from "@/scene/beats/cosmos";
-import { useReduced } from "@/scene/hooks";
-import { smooth } from "@/scene/math";
-import { sky } from "@/scene/skyState";
-import { beatById, MOMENTS } from "@/scene/story";
-import { onFrame } from "@/scene/store";
+import { cn } from "@/lib/utils";
+import { BODY, TITLE } from "@/scene/typography";
 
-export function CosmosNight() {
-  const ref = useRef<HTMLDivElement>(null);
-  const quiet = useRef<HTMLElement | null>(null);
-  const [shown, setShown] = useState(false);
+type Author = (typeof authors)[number];
 
-  // The cosmos copy: the stars thin out behind it. Set before the star field reads it (its passive effect).
-  useLayoutEffect(() => {
-    quiet.current = document.getElementById("cosmos-title")?.closest("article") ?? null;
-  }, []);
+/** Each author's chip and the tint of their lines: the team in white, Rover in violet. */
+const CHIP: Record<Author, string> = {
+  "agent:carol": "border-line-strong text-fg",
+  "auditor-as:alice": "border-violet-edge text-violet",
+  auditor: "border-transparent bg-violet-bg text-violet",
+};
+const BAR: Record<Author, string> = {
+  "agent:carol": "bg-fg/[0.13]",
+  "auditor-as:alice": "bg-violet/[0.22]",
+  auditor: "bg-violet/[0.22]",
+};
+/** How long each message's two lines run, as a share of the pane, so the three do not look stamped. */
+const WIDTHS: Record<Author, [string, string]> = {
+  "agent:carol": ["w-full", "w-[58%]"],
+  "auditor-as:alice": ["w-[92%]", "w-[70%]"],
+  auditor: ["w-full", "w-[44%]"],
+};
 
-  useEffect(
-    () =>
-      onFrame(() => {
-        const el = ref.current;
-        if (!el) return;
-        el.style.opacity = sky.fade.toFixed(3);
-        const next = sky.fade > 0.001;
-        setShown((prev) => (prev === next ? prev : next));
-      }),
-    [],
-  );
+const record = records[0];
+const [rolledBack, completed] = fork.branches;
+
+function Message({ author }: { author: Author }) {
+  const [a, b] = WIDTHS[author];
   return (
-    <div
-      ref={ref}
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-0 -z-10 [mask-image:linear-gradient(to_bottom,black_45%,transparent)]"
-      style={{ opacity: 0 }}
-    >
-      <StarField active={shown} quiet={quiet} />
-    </div>
-  );
-}
-
-const COSMOS = beatById("cosmos");
-const [OPEN_A, OPEN_B] = MOMENTS.cosmos.frame;
-/** The frame's width at most, CSS px, and its margins from the copy and the box's edges. */
-const MAX_W = 340;
-const EDGE = 24;
-const GAP = 40;
-/** Phone: where the copy column starts (Journey.tsx pt-[80px]), and the gap between the words and the frame. */
-const PHONE_TOP = 80;
-const PHONE_GAP = 28;
-
-const carol = authors[0];
-const asAlice = authors[1];
-/** The authors in plain words, for the frame (the raw tags stay in the screen-reader text). */
-const PLAIN: Record<string, string> = { [carol]: "Carol", [asAlice]: "Rover as Alice" };
-const [branch0, branch1] = fork.branches;
-
-/** A message drawn as lines of text, with who wrote it. */
-function Line({ author, rover }: { author: string; rover?: boolean }) {
-  const bar = rover ? "bg-violet/30" : "bg-fg/15";
-  return (
-    <div className="flex items-start gap-3">
-      <span className={`w-[15ch] shrink-0 text-[13px] leading-[14px] ${rover ? "text-violet" : "text-fg-2"}`}>
-        {PLAIN[author] ?? author}
+    <li className="flex flex-col items-start gap-2.5">
+      <span className={cn("rounded-full border px-2.5 py-[5px] text-[12.5px] leading-none whitespace-nowrap", CHIP[author])}>
+        {authorsPlain[author]}
       </span>
-      <span className="mt-[4px] flex min-w-0 flex-1 flex-col gap-[6px]">
-        <span className={`block h-[5px] w-full rounded-full ${bar}`} />
-        <span className={`block h-[5px] w-[62%] rounded-full ${bar}`} />
+      <span className="flex w-full flex-col gap-[7px]">
+        <span className={cn("block h-[5px] rounded-full", a, BAR[author])} />
+        <span className={cn("block h-[5px] rounded-full", b, BAR[author])} />
       </span>
-    </div>
+    </li>
   );
 }
 
 /**
- * The two roads from the stone, side by side: one stem from the changed line, the stone, then branch-0
- * (faded, dashed, rolled back) and branch-1 (bright). On each, Bob, Carol and Dave in order, coloured as
- * the rewind left them: amber where the claim reached, grey where the record says nothing, dark where it
- * did not reach.
+ * The two tries as a small tree: a stem, the stone the run went back to, then one elbow per try. The first
+ * try's elbow is dashed and faint (rolled back); the trunk runs on, solid, to the second (completed).
  */
-function Roads() {
-  const who = ["bob", "carol", "dave"] as const;
-  const left = 96;
-  const right = 224;
-  const ys = [58, 82, 106];
-  const dotClass = (reached: readonly string[], id: string, other: readonly string[]) =>
-    reached.includes(id) ? "fill-amber" : other.includes(id) ? "fill-muted" : "fill-bg stroke-line-strong";
+function Tries() {
+  const rows = [
+    { branch: rolledBack, edge: "border-dashed border-fg/25", text: "text-fg-2", tag: "border-line text-muted" },
+    { branch: completed, edge: "border-solid border-fg/55", text: "text-fg", tag: "border-ok/35 text-ok" },
+  ] as const;
   return (
-    <svg viewBox="0 0 320 118" className="mt-1 block h-auto w-full" aria-hidden="true">
-      <path d="M160 0 V24" className="stroke-fg/60" strokeWidth="1.25" fill="none" />
-      <path d={`M160 24 C160 36 ${left} 30 ${left} 46 V112`} className="stroke-fg/30" strokeWidth="1.1" strokeDasharray="3 4" fill="none" strokeLinecap="round" />
-      <path d={`M160 24 C160 36 ${right} 30 ${right} 46 V112`} className="stroke-fg/70" strokeWidth="1.35" fill="none" strokeLinecap="round" />
-      <circle cx="160" cy="24" r="3.6" className="fill-bg stroke-fg/85" strokeWidth="1.2" />
-      {who.map((id, i) => (
-        <circle key={`b0-${id}`} cx={left} cy={ys[i]} r="3" strokeWidth="1" className={dotClass(branch0.reached, id, [])} />
-      ))}
-      {who.map((id, i) => (
-        <circle key={`b1-${id}`} cx={right} cy={ys[i]} r="3" strokeWidth="1" className={dotClass(branch1.reached, id, branch0.reached)} />
-      ))}
-    </svg>
+    <div className="pl-[3px]">
+      <span className="ml-[4px] block h-5 w-px bg-fg/55" />
+      <span className="block size-[9px] rounded-full border border-fg/80 bg-bg" />
+      <ul className="ml-[4px] flex flex-col gap-4 pt-3">
+        {rows.map(({ branch, edge, text, tag }, i) => (
+          <li key={branch.id} className="relative flex flex-col items-start gap-1.5 pl-6">
+            {/* The elbow meets the framing's first line, wherever the tag falls. */}
+            <span className={cn("absolute -top-3 left-0 h-[22px] w-4 rounded-bl-[9px] border-b border-l", edge)} />
+            {/* The trunk carries on past this elbow to the next try. */}
+            {i < rows.length - 1 && <span className="absolute top-[10px] bottom-[-16px] left-0 w-px bg-fg/55" />}
+            <span className={cn("text-[14px] leading-[19px]", text)}>{branch.framing}</span>
+            <span className={cn("rounded-full border px-2 py-[4px] font-mono text-[11.5px] leading-none whitespace-nowrap", tag)}>
+              {branch.status}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
-export function CosmosFrame() {
-  const frame = useRef<HTMLDivElement>(null);
-  const inner = useRef<HTMLDivElement>(null);
-  const reduced = useReduced();
-  // The pinned box and the copy column, measured on resize, never while scrolling.
-  const geo = useRef({ W: 0, H: 0, col: { x: 0, y: 0, w: 0, h: 0 }, w: MAX_W, h: 0 });
-
-  useLayoutEffect(() => {
-    const el = frame.current;
-    const host = el?.offsetParent as HTMLElement | null;
-    const article = el?.closest("article") as HTMLElement | null;
-    const column = article?.parentElement ?? null;
-    if (!el || !host || !article || !column) return;
-    const measure = () => {
-      const hb = host.getBoundingClientRect();
-      const W = hb.width;
-      const H = hb.height;
-      const phone = W < 720;
-      const cb0 = column.getBoundingClientRect();
-      const w = Math.min(MAX_W, W - EDGE * 2, phone ? Infinity : W - (cb0.right - hb.left) - GAP - EDGE);
-      el.style.width = `${Math.max(240, Math.round(w))}px`;
-      // Phone: the words and the frame sit low as one block, so when the footer pushes the pinned box up at
-      // the very end, the headline is still on screen above the frame.
-      // (A transform on the words only: the column's own box, the room the map keeps clear of, does not grow,
-      // and the article stays without a transform, so this frame is still placed against the pinned box.)
-      const words = Array.from(article.querySelectorAll<HTMLElement>(":scope > h2, :scope > p:not(.sr-only)"));
-      const drop = phone ? Math.max(0, Math.round(H - PHONE_TOP - article.offsetHeight - PHONE_GAP - el.offsetHeight - EDGE)) : 0;
-      for (const word of words) {
-        if (drop > 0) word.style.transform = `translateY(${drop}px)`;
-        else word.style.removeProperty("transform");
-      }
-      const cb = column.getBoundingClientRect();
-      const a0 = article.getBoundingClientRect();
-      const ab = { left: a0.left, top: a0.top + drop, width: a0.width, height: a0.height };
-      // On phone the copy is the cosmos article itself (the column holds every beat, stacked in one cell).
-      geo.current = {
-        W,
-        H,
-        col: phone
-          ? { x: ab.left - hb.left, y: ab.top - hb.top, w: ab.width, h: ab.height }
-          : { x: cb.left - hb.left, y: cb.top - hb.top, w: cb.width, h: cb.height },
-        w: el.offsetWidth,
-        h: el.offsetHeight,
-      };
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(host);
-    ro.observe(article);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  useEffect(
-    () =>
-      onFrame(({ s, boxes }) => {
-        const el = frame.current;
-        const content = inner.current;
-        if (!el || !content) return;
-        const open = reduced ? (s >= COSMOS.from ? 1 : 0) : smooth(OPEN_A, OPEN_B, s);
-        const { W, H, col, w, h } = geo.current;
-        const phone = W < 720;
-        const box = boxes[FORK_BOX];
-        // Where it rests: beside the copy, on the figure's side (desktop), or under the copy (phone).
-        let fx: number;
-        let fy: number;
-        if (phone) {
-          fx = (W - w) / 2;
-          fy = Math.min(col.y + col.h + PHONE_GAP, H - h - EDGE);
-        } else {
-          const lo = col.x + col.w + GAP;
-          const cx = box ? box.x + box.w / 2 : (lo + W) / 2;
-          fx = Math.min(Math.max(cx - w / 2, lo), W - w - EDGE);
-          fy = (H - h) / 2;
-        }
-        // Where it opens from: the figure's box (or its own place, small, if the figure is not drawn).
-        const k0 = box ? Math.min(1, Math.max(0.12, Math.max(box.w / w, box.h / h))) : 0.85;
-        const bx = box ? box.x + box.w / 2 - (w * k0) / 2 : fx + (w * (1 - k0)) / 2;
-        const by = box ? box.y + box.h / 2 - (h * k0) / 2 : fy + (h * (1 - k0)) / 2;
-        const k = k0 + (1 - k0) * open;
-        const x = bx + (fx - bx) * open;
-        const y = by + (fy - by) * open;
-        el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${k.toFixed(4)})`;
-        el.style.opacity = smooth(0, 0.5, open).toFixed(3);
-        content.style.opacity = smooth(0.3, 0.95, open).toFixed(3);
-        el.style.pointerEvents = open > 0.98 ? "auto" : "none";
-      }),
-    [reduced],
-  );
-
+function CosmosFrame({ frameRef }: { frameRef?: Ref<HTMLDivElement> }) {
   return (
     <div
-      ref={frame}
-      className="absolute top-0 left-0 origin-top-left rounded-[22px] border border-line bg-surface/85 p-5 shadow-[0_24px_80px_-24px_rgb(0_0_0/0.7)] backdrop-blur-[2px] will-change-transform"
-      style={{ opacity: 0, width: MAX_W, pointerEvents: "none" }}
+      ref={frameRef}
+      className="min-w-0 rounded-[22px] border border-line bg-surface/85 p-5 shadow-[0_24px_80px_-24px_rgb(0_0_0/0.7)] sm:p-6"
     >
-      <div ref={inner} style={{ opacity: 0 }}>
-        <p className="sr-only">
-          A run in cosmos. The message Rover changed, by {asAlice}. A message by {carol}. Below them, the two roads from
-          the point the run went back to, side by side: {branch0.framing}, which reached {branch0.reached.join(" and ")} and was{" "}
-          {branch0.status}, and {branch1.framing}, which reached {branch1.reached.join(" and ")}.
-        </p>
-        <div aria-hidden="true" className="flex flex-col gap-4">
-          <Line author={asAlice} rover />
-          <Line author={carol} />
+      <p className="sr-only">
+        A run as cosmos shows it. Three messages, each marked with who wrote it: one by Carol ({authors[0]}), one by
+        Rover writing as Alice ({authors[1]}) and one by Rover itself ({authors[2]}). Beside them, the two tries from the
+        point the run went back to: {rolledBack.framing}, {rolledBack.status}, and {completed.framing}, {completed.status}.
+        Under them, the record of the change: {fork.op}, {record.outcome}.
+      </p>
+      <div aria-hidden="true">
+        <div className="grid gap-6 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] sm:gap-0">
+          <ul className="flex flex-col gap-5 sm:pr-6">
+            {authors.map((author) => (
+              <Message key={author} author={author} />
+            ))}
+          </ul>
+          <div className="border-t border-line pt-5 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
+            <Tries />
+          </div>
         </div>
-        <Roads />
-        <Button href={links.cosmos} variant="secondary" className="mt-4 h-11 w-full px-5 text-[15px]">
-          cosmos on GitHub
-        </Button>
+        <p className="mt-6 flex flex-wrap items-baseline gap-x-3 border-t border-line pt-4 font-mono text-[13px] leading-none">
+          <span className="text-fg">{fork.op}</span>
+          <span className="text-ok">{record.outcome}</span>
+        </p>
       </div>
     </div>
+  );
+}
+
+export function Cosmos({ frameRef }: { frameRef?: Ref<HTMLDivElement> }) {
+  return (
+    <section id="cosmos" aria-labelledby="cosmos-title" className="relative scroll-mt-16 pt-[12vh] pb-[16vh]">
+      <div className="mx-auto grid w-full max-w-[1120px] min-w-0 gap-10 px-6 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:items-center lg:gap-16">
+        <div className="min-w-0">
+          <h2 id="cosmos-title" className={TITLE}>
+            Read every run in cosmos.
+          </h2>
+          <p className={BODY}>
+            Upload a run and your team reads it together. Every message shows whether an agent or Rover wrote it, and
+            every rewind shows both tries side by side.
+          </p>
+        </div>
+        <div className="flex min-w-0 flex-col">
+          <CosmosFrame frameRef={frameRef} />
+          <Terminal lines={[commands.upload]} className="mt-4" />
+          <Button href={links.cosmos} variant="secondary" className="mt-8 self-start">
+            cosmos on GitHub
+          </Button>
+        </div>
+      </div>
+    </section>
   );
 }

@@ -5,15 +5,14 @@
 import type { Layer } from "../frame";
 import { arriveLayer } from "./arrive";
 import { baseLayer } from "./base";
-import { cosmosLayer } from "./cosmos";
+import { claimLayer } from "./claim";
 import { imagineLayer } from "./imagine";
+import { nightLayer } from "./night";
 import { rewindLayer } from "./rewind";
 import { spreadLayer } from "./spread";
 import { tracksLayer } from "./tracks";
-import { waitLayer } from "./wait";
-import { waysLayer } from "./ways";
 import { worryLayer } from "./worry";
 
 export const LAYERS: readonly Layer[] = [
-  baseLayer, imagineLayer, worryLayer, waitLayer, arriveLayer, spreadLayer, rewindLayer, tracksLayer, waysLayer, cosmosLayer,
+  baseLayer, imagineLayer, worryLayer, arriveLayer, claimLayer, spreadLayer, rewindLayer, tracksLayer, nightLayer,
 ];

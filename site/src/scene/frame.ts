@@ -5,10 +5,10 @@
  * the sky its state, then lets every active layer `draw` on the 2D overlay. The base layer draws the
  * roads, camps and lights from this state only; layers never touch the DOM or WebGL themselves.
  *
- * Contract (foundation; owned by unit A, additive changes only).
+ * Contract (frozen after the foundation).
  */
 import type { Camera, Projected } from "./camera";
-import type { BeatId, WayStop } from "./story";
+import type { BeatId } from "./story";
 import type { CampId, Path } from "./world";
 
 export type Viewport = {
@@ -62,18 +62,17 @@ export type CampState = {
   /** The lantern's colour, and how far it has eased to it from white (0 white .. 1 tone). */
   tone: Tone;
   toneMix: number;
-  /** 0..1 a thin violet rim: Rover wrote as this agent (violet only ever means Rover's authorship). */
+  /**
+   * 0..1 a thin violet rim: Rover wrote as this agent; draw.ts also turns the camp's name violet by it
+   * (violet only ever means Rover's authorship).
+   */
   rim: number;
   /** 0..1 the lantern flickers (Dave believing 2 of 6). */
   flicker: number;
   /** 0..1 the test-bench lamp overhead (worry). */
   spot: number;
-  /** The padlock with two shackles (the second lock on every login); `open` 0..1 swings one shackle. */
-  lock: { shown: number; open: number; /** 0..1 drawn larger (the wait beat, where the lock is the subject). */ big?: number };
   /** The ring of stones, one per try (1 in the rewind: one run). Each condition shows only its own stones. */
   stones: { shown: number; total: 0 | 1 | 3 | 6; filled: number; hollow: boolean };
-  /** 0..1 the tent's outline redrawn as the car's wireframe (ways: take a seat). */
-  asRover: number;
 };
 
 /**
@@ -89,7 +88,7 @@ export type Light = { path: Path; l: number; kind: LightKind; alpha: number };
 export type Box = { x: number; y: number; w: number; h: number };
 
 export type Frame = {
-  /** Story time (already snapped to the beat's rest, or the way stop's rest, under reduced motion). */
+  /** Story time (already snapped to the still under reduced motion; see story.stillTime). */
   s: number;
   /** Seconds of animation clock; frozen under reduced motion. */
   t: number;
@@ -104,8 +103,6 @@ export type Frame = {
   land: number;
   /** Rumour condition shown (eased choice of scroll and the reader's toggle): 0 without Rover, 1 with. */
   condition: 0 | 1;
-  /** The way stop shown inside `ways` (scroll or the reader's row). */
-  wayStop: WayStop;
   /** Rollback progress 0..1 (see FORK_PHASES), the eased mix of scroll and the reader's control. */
   fork: number;
   /** Written by layers in `update`; the stage draws the rover after all layers' `draw`. */
@@ -116,7 +113,7 @@ export type Frame = {
   lights: Light[];
   /** 0..1 how strongly each road shows (its ink): the upper road, the lower road, and the bridge's plank. */
   roads: { town: number; pod: number; bridge: number };
-  /** 0..1 how much of each road has been drawn on, from its start (the imagine beat lays them); 1 by default. */
+  /** 0..1 how much of each road has been drawn on, from its start (the problem beat lays them); 1 by default. */
   roadsDrawn: { town: number; pod: number; bridge: number };
   /** 0..1 the ground canvas comes in (0 while the stage slides in under the hero: only the sky shows). */
   groundIn: number;
@@ -131,14 +128,14 @@ export type Frame = {
 };
 
 export type Layer = {
-  id: Exclude<BeatId, "rover"> | "base" | "arrive";
+  id: "base" | "imagine" | "worry" | "arrive" | "claim" | "spread" | "rewind" | "tracks" | "night";
   /** Story-time span in which update and draw run at all. */
   span: readonly [number, number];
   update?: (f: Frame) => void;
   draw?: (ctx: CanvasRenderingContext2D, f: Frame) => void;
 };
 
-/** A camp with nothing on it: hidden, white, no lock, no stones. */
+/** A camp with nothing on it: hidden, white, no stones. */
 export function emptyCamp(): CampState {
   return {
     shown: 0,
@@ -148,8 +145,6 @@ export function emptyCamp(): CampState {
     rim: 0,
     flicker: 0,
     spot: 0,
-    lock: { shown: 0, open: 0 },
     stones: { shown: 0, total: 0, filled: 0, hollow: false },
-    asRover: 0,
   };
 }

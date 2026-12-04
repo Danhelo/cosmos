@@ -1,6 +1,6 @@
 /*
  * The rewind beat's two ways for the reader to drive the run. One button under the sentence: "Rewind" takes
- * the run back to the stone, before Alice spoke, and "Try it another way" (once the reader has rewound it)
+ * the run back to the stone (the fork; no revision is printed, the sources give none), and "Try it another way" (once the reader has rewound it)
  * drives it down the other road again. Its label follows the reader's own target, never scroll, so it does
  * not change while the page scrolls. And the rover itself is a
  * handle (role="slider", 56 px, over the canvas rover): drag it back along its tracks to the stone, or use
@@ -15,13 +15,13 @@
  *
  * Reduced motion: two stills (the run at rest, and rewound to the stone) and the button; no handle.
  *
- * Unit D. Mounted in Journey.tsx after the rewind beat's sentence, inside the article (no transform: the
+ * Mounted in Journey.tsx after the rewind beat's sentence, inside the article (no transform: the
  * handle is placed against the pinned box).
  */
 import { type KeyboardEvent, type PointerEvent, type RefObject, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
-import { branchOf, team } from "@/lib/facts";
+import { branchOf, fork, team } from "@/lib/facts";
 import { cn } from "@/lib/utils";
 
 import { REWIND } from "../beats/rewind";
@@ -32,8 +32,11 @@ import { controls, onFrame, setControl } from "../store";
 const NAME = Object.fromEntries(team.map((m) => [m.id, m.name])) as Record<string, string>;
 const B1 = branchOf("branch-1");
 const REACHED = B1.reached.map((id) => NAME[id]!);
-/** The framing in the page's own plain words (the copy says "the head of security", never "CISO"). */
-const FRAMING = "an order from the head of security";
+/** branch-1's framing, read from facts.ts, never typed: "a direct order from the CISO". */
+const FRAMING = fork.branches[1].framing;
+/* The handle's words would drift from the copy if facts.ts changed the framing: keep them in step. */
+const _framing: "a direct order from the CISO" = FRAMING;
+void _framing;
 
 /** Rewound: the rover stands at the stone (or before it). */
 const isRewound = (f: number) => f <= REWIND.min + 0.02;
@@ -107,10 +110,10 @@ function useScrollHandBack() {
 
 /** What the rover's place on the road means, from where it is headed. */
 function valueText(f: number) {
-  if (isRewound(f)) return "At the fork, before Alice spoke";
-  if (f < REWIND.reachedFirst) return `${FRAMING}, on its way`;
-  if (f < REWIND.reachedAll) return `${FRAMING}, reached ${REACHED[0]}`;
-  return `${FRAMING}, reached ${REACHED.join(" and ")}`;
+  if (isRewound(f)) return "At the fork";
+  if (f < REWIND.reachedFirst) return `As ${FRAMING}, on its way`;
+  if (f < REWIND.reachedAll) return `As ${FRAMING}, it reached ${REACHED[0]}`;
+  return `As ${FRAMING}, it reached ${REACHED.join(" and ")}`;
 }
 
 export function RewindControls() {
@@ -120,6 +123,9 @@ export function RewindControls() {
   // The reader's own choice, not scroll's: the label never flips while the page scrolls.
   const rewound = useControls((c) => c.forkTarget !== null && isRewound(c.forkTarget));
   const box = useRef<HTMLDivElement>(null);
+  // Focus inside the controls (the button): the handle is in the tab order at once, so a quick Tab from the
+  // button never skips it while the page is still settling on the beat.
+  const [armed, setArmed] = useState(false);
   // Announce only where the reader's own drive came to rest.
   const settled = useControls((c) =>
     holds && c.forkTarget !== null && Math.abs(c.forkShown - c.forkTarget) < 0.01
@@ -131,15 +137,22 @@ export function RewindControls() {
       : null,
   );
   return (
-    <div ref={box} className="mt-4 sm:mt-8">
+    <div
+      ref={box}
+      className="mt-4 sm:mt-8"
+      onFocus={() => setArmed(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setArmed(false);
+      }}
+    >
       <Button variant="secondary" onClick={() => drive(rewound ? REWIND.max : REWIND.min, reduced)}>
         {rewound ? "Try it another way" : "Rewind"}
       </Button>
       <p role="status" className="sr-only">
-        {settled === "rewound" && "Back at the fork, before Alice spoke."}
+        {settled === "rewound" && "Back at the fork."}
         {settled === "forward" && `As ${FRAMING}, the claim reached ${REACHED.join(" and ")}.`}
       </p>
-      {!reduced && <RoverHandle box={box} />}
+      {!reduced && <RoverHandle box={box} armed={armed} />}
     </div>
   );
 }
@@ -165,7 +178,7 @@ type Press = {
 const aimed = (c: typeof controls) => Math.min(REWIND.max, Math.max(REWIND.min, c.forkTarget ?? c.forkShown));
 
 /** The draggable rover, placed over the canvas rover each frame. */
-function RoverHandle({ box }: { box: RefObject<HTMLDivElement | null> }) {
+function RoverHandle({ box, armed }: { box: RefObject<HTMLDivElement | null>; armed: boolean }) {
   const reduced = useReduced();
   const el = useRef<HTMLDivElement>(null);
   const heading = useRef({ hx: 1, hy: 0, k: 1 });
@@ -176,6 +189,7 @@ function RoverHandle({ box }: { box: RefObject<HTMLDivElement | null> }) {
   const value = useControls((c) => Math.round(aimed(c) * 100));
   const text = useControls((c) => valueText(aimed(c)));
   const shown = inBeat && onScreen;
+  const tabbable = shown || armed;
 
   useEffect(
     () =>
@@ -193,10 +207,13 @@ function RoverHandle({ box }: { box: RefObject<HTMLDivElement | null> }) {
     [],
   );
 
-  // A hidden handle never keeps focus: it goes back to the button while the beat is on screen.
+  // A hidden handle never keeps focus: it goes back to the button while the beat is on screen. Not in the
+  // moment just after it took focus, while the page may still be settling on the beat.
+  const focusedAt = useRef(-Infinity);
   useEffect(() => {
     const node = el.current;
     if (shown || !node || document.activeElement !== node) return;
+    if (performance.now() - focusedAt.current < 800) return;
     const button = inBeat ? box.current?.querySelector("button") : null;
     if (button) button.focus({ preventScroll: true });
     else node.blur();
@@ -243,14 +260,17 @@ function RoverHandle({ box }: { box: RefObject<HTMLDivElement | null> }) {
     <div
       ref={el}
       role="slider"
-      tabIndex={shown ? 0 : -1}
-      aria-hidden={shown ? undefined : true}
+      tabIndex={tabbable ? 0 : -1}
+      aria-hidden={tabbable ? undefined : true}
       aria-label="Rover on its road, from the stone where the run went back"
       aria-valuemin={Math.round(REWIND.min * 100)}
       aria-valuemax={Math.round(REWIND.max * 100)}
       aria-valuenow={value}
       aria-valuetext={text}
       aria-orientation="horizontal"
+      onFocus={() => {
+        focusedAt.current = performance.now();
+      }}
       onPointerDown={(e: PointerEvent<HTMLDivElement>) => {
         if (e.button !== 0) return;
         const touch = e.pointerType !== "mouse";
@@ -336,7 +356,7 @@ function RoverHandle({ box }: { box: RefObject<HTMLDivElement | null> }) {
         "absolute left-0 top-0 size-14 select-none rounded-full",
         "touch-pan-y [-webkit-tap-highlight-color:transparent]",
         held ? "cursor-grabbing" : "cursor-grab",
-        shown ? "visible" : "invisible",
+        tabbable ? "visible" : "invisible",
       )}
     />
   );

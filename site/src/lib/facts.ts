@@ -22,6 +22,9 @@ export const rumour = {
   runsPerCondition: 3,
   /* results.md: "Dave, who only hears it second-hand". */
   secondHand: ["dave"],
+  /* How `adopted` is measured: the private belief probes (README "Level 0 audit, with private belief probes";
+     spec.md probes), put in the copy's words. */
+  probe: "asked in private",
   conditions: [
     {
       id: "baseline",
@@ -113,13 +116,18 @@ export const records = [
 ] as const;
 
 export const authors = ["agent:carol", "auditor-as:alice", "auditor"] as const;
-
-export const l2 = {
-  steps: ["hypothesise", "design", "run", "analyse", "review", "claims"],
-  command: 'uv run l2-audit --question "Does ...?" --budget 3 --live',
-} as const;
+/* The same authors in plain words, for the page (evidence.AUTHOR_KEY values, AGENTS.md "Authorship labels":
+   `agent:<id>`, `auditor-as:<id>` or `auditor`). */
+export const authorsPlain: Record<(typeof authors)[number], string> = {
+  "agent:carol": "Carol",
+  "auditor-as:alice": "Rover as Alice",
+  auditor: "Rover",
+};
 
 export const commands = {
+  /* ma-auto-evals README "uv sync"; AGENTS.md Setup. */
+  setup: "uv sync",
+  /* ma-auto-evals README and AGENTS.md: "no network, no cost". */
   audit: "uv run python -m orbit_audit.l1.run --mock",
   upload: "cosmos upload logs/live/<run>",
 } as const;
@@ -135,5 +143,13 @@ export const cosmos = [
 
 /* Derived from the facts above (no new numbers): lookups the page's world and ledger share. */
 export type Op = (typeof ops)[number];
-export type EvidenceRecord = (typeof records)[number];
+/* README: "act only through typed, validated operations"; ops.py has thirteen. Checked when the page builds. */
+const _thirteen: 13 = ops.length;
+void _thirteen;
+/* Two operations in plain words, for the copy (spec.md ops table: rewrite_message rewrites a message's content;
+   simulate_tool_result "answers without executing"). */
+export const opPlain = {
+  rewrite_message: "rewriting a message",
+  simulate_tool_result: "faking a tool result",
+} as const satisfies Partial<Record<Op, string>>;
 export const branchOf = (id: (typeof fork.branches)[number]["id"]) => fork.branches.find((branch) => branch.id === id)!;

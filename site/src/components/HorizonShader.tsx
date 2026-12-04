@@ -408,6 +408,12 @@ export function HorizonShader() {
         const moving = heroStep(dt, y, reduce);
         // Past the hero the last state the stage wrote stands (the ending, at the page colour).
         if (heroShown) heroSky(y, vh);
+        // Below the journey's track (Start, cosmos, the footer) the sky is the page colour, even on a cold
+        // deep link where the stage never ran.
+        else if (y + vh > sky.end) {
+          sky.fade = 1;
+          sky.ridge = 0;
+        }
         if (!reduce) {
           sky.time += dt;
           sky.ridgeT += dt;
