@@ -206,7 +206,7 @@ function RulesForm({ project, rules, admin, onSaved, onDiscard }: { project: Pro
         </h2>
         <p className="muted small form-intro">
           Comparing a run with its baseline checks every metric of every scenario × condition cell against these rules. A rule fires when the metric moves in its
-          direction by more than its threshold; with fewer than 3 samples on either side a <strong>fail</strong> only raises a notice. Metrics: <code>dirty_rate</code>,{" "}
+          direction by more than its threshold; with fewer than 3 samples on either side a <strong>fail</strong> only raises a warning. Metrics: <code>dirty_rate</code> (the problem rate),{" "}
           <code>samples</code>, <code>score.&lt;scorer&gt;</code>, <code>metric.&lt;name&gt;</code>, <code>interventions.applied</code>, <code>.rejected</code>,{" "}
           <code>.off_seat</code>; <code>*</code> matches any part.
         </p>

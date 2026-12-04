@@ -1597,8 +1597,11 @@ GitHub App's check run shows for a run, from its auto comparison:
 
 ### Frontend
 
+- Labels: the app names the levels "unflagged", "warning" and "problem" (`LEVEL_LABEL` in
+  `web/src/lib/health.ts`) and the `dirty_rate` metric "problem rate"; the values in the API, the MCP tools,
+  `?health=`, `?queue=health:` and stored health stay `clean`, `notice` and `dirty`.
 - Badges: `clean` (ok green, a circle with a check), `notice` (notice amber, a triangle) and `dirty` (danger
-  red, an octagon with a cross), always with the word. Spec 18's star marks draw the same levels as shapes
+  red, an octagon with a cross), always with the word (its label). Spec 18's star marks draw the same levels as shapes
   (`StarMark`: a clean star, an open notice ring, a dirty diamond; `StarStrip` for a run's counts, `LevelStar`
   for one level), in the colours of `docs/ui.md`'s star block.
 - Runs list (`/p/:project/runs`): a Health column (the run's star strip, `.star-strip[data-level]`, and the

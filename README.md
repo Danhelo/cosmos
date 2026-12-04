@@ -26,7 +26,7 @@ bucket with no permissions, a screenshot in chat. cosmos keeps them on one serve
   invitations. Share links for people without an account are opt-in and expire.
 - **Agents in the loop.** Connect Claude, ChatGPT, Codex, Cursor or Gemini CLI over MCP to read runs as
   yourself, or add an agent to a project that answers @-mentions in threads with links to the exact messages.
-- **Trust at a glance.** Each run gets a health level (clean, notice, dirty) from errors, limits, missing
+- **Trust at a glance.** Each run gets a health level (unflagged, warning or problem) from errors, limits, missing
   scores and parse warnings, and a comparison with its baseline.
 - **Multi-agent and study views.** For orbit_audit runs: authorship of every message, branch trees, branch
   diffs, an audit of every intervention. For L2 studies: claims with citations, cosmos's own recount, blind

@@ -76,14 +76,14 @@ export const GLOSSARY: GlossaryEntry[] = [
     term: "warning",
     aka: ["notice"],
     group: "health",
-    definition: "A sample whose worst flag is a warning: worth a look (a limit hit, an incomplete score), but its result stands. Each project sets which flags warn under Health rules.",
+    definition: "A sample whose worst flag is a warning: worth a look (by default rejected or off-seat ops, a refused auditor turn, a missing results row), but its result stands. Each project sets which flags warn under Health rules.",
   },
   {
     id: "problem",
     term: "problem",
     aka: ["dirty"],
     group: "health",
-    definition: "A sample whose worst flag is a problem: something went wrong (an error, by default). Check the flags before trusting its result. A run is at the level of its worst sample.",
+    definition: "A sample whose worst flag is a problem: something went wrong (by default an error, a limit hit, an incomplete score or a parse warning). Check the flags before trusting its result. A run is at the level of its worst sample.",
   },
   { id: "problem-rate", term: "problem rate", aka: ["dirty rate", "dirty_rate"], group: "health", definition: "The share of a cell's samples at the problem level; comparisons watch it." },
   {

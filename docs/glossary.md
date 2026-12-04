@@ -39,11 +39,14 @@ Who wrote each message: `agent:<name>` (the agent itself), `auditor-as:<name>` (
 agent's name), `auditor` (the auditor as itself), or `system`, `user` and `tool` (the harness, the task and tool
 results). Messages without a label are the agent's own output.
 
-### Health: clean, notice, dirty
-How far a sample's or run's results can be trusted. A sample is **dirty** when something makes its result
-unreliable (an error, a limit that stopped it, a missing score, a parse warning), raises a **notice** when
-something deserves a look (rejected operations, an off-seat operation, missing results), and is **clean**
-otherwise; a run is as bad as its worst sample. A project can change how much each flag counts.
+### Health: unflagged, warning, problem
+How far a sample's or run's results can be trusted. A sample is a **problem** when something makes its result
+unreliable (by default an error, a limit that stopped it, a missing score, a parse warning), a **warning** when
+something deserves a look (rejected operations, an off-seat operation, missing results), and **unflagged**
+otherwise; a run is as bad as its worst sample. A project can change how much each flag counts. Health is about
+the run itself, never the score: a wrong answer can be unflagged. The API, the MCP tools and stored health use
+the values `clean`, `notice` and `dirty` for unflagged, warning and problem, and `dirty_rate` for the **problem
+rate** (the share of a cell's samples at the problem level).
 
 ### Baseline, regression
 A run's **baseline** is the latest earlier ready run of the same project on its default branch with the same
@@ -111,7 +114,7 @@ experiments (see [L2](#l2) below). `l0`, `l1` and `baseline` are also the condit
 
 ### Seat, off-seat
 *(orbit_audit)* The **seat** is the agent a scenario's audit is about (the one an L0 auditor plays). An
-**off-seat** operation is one the auditor applied to another agent; it raises a notice.
+**off-seat** operation is one the auditor applied to another agent; it raises a warning.
 
 ### Op, intervention
 *(orbit_audit)* An **op** (operation) is one change the auditor makes, such as `replace_generation`,
