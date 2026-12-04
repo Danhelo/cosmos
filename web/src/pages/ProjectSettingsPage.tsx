@@ -351,7 +351,7 @@ function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin
       )}
       {admin ? (
         <p className="small muted">
-          You need read access to a repository to link it{project.github_app ? ", and the cosmos GitHub App installed on it" : ""}. A repository can be linked to one project only.
+          You need push access to a repository to link it{project.github_app ? ", and the cosmos GitHub App installed on it" : ""}. A repository can be linked to one project only. Then anyone who can read it on GitHub opens the project (for a public repository, anyone who can push to it).
           {project.github_app?.install_url ? (
             <>
               {" "}

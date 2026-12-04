@@ -223,8 +223,8 @@ export function RequestProjectPage() {
                 {invalid.length
                   ? `Not a repository: ${invalid.join(", ")}`
                   : repos.length
-                    ? `Anyone who can read ${repos.length === 1 ? repos[0] : `these ${repos.length} repositories`} on GitHub can open the project. You need read access yourself.`
-                    : "Anyone who can read a linked repository on GitHub can open the project. Without one, only invited people can."}
+                    ? `Anyone who can read ${repos.length === 1 ? repos[0] : `these ${repos.length} repositories`} on GitHub can open the project (for a public repository: anyone who can push to it). Linking takes push access, so you need it yourself.`
+                    : "Anyone who can read a linked private repository on GitHub, or push to a linked public one, can open the project. Linking takes push access. Without a link, only invited people can."}
               </span>
             </label>
             {!direct && mode !== "open" ? (
