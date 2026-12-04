@@ -37,6 +37,23 @@ one-time setup.
    required reviewer makes every PyPI upload wait for your approval; that is optional.
 3. **The major tag.** The last job pushes `v2` with the workflow's own token. If a ruleset protects tags
    matching `v*`, let GitHub Actions bypass it, or that job fails (the image and the package are out by then).
+4. **Actions billing.** Every job must get a runner. A job that fails in a second or two with no log, and the
+   annotation "recent account payments have failed or your spending limit needs to be increased", is the
+   account's billing, not the code: fix it under your profile's *Settings -> Billing and licensing*, then rerun.
+5. **Security settings**, before the repository goes public. In *Settings -> Advanced Security* (*Code security*
+   on some accounts), turn on:
+   - **Private vulnerability reporting**: [`SECURITY.md`](../SECURITY.md) sends reporters to *Security ->
+     Report a vulnerability*, which exists only with it on;
+   - **Dependabot alerts** and **Dependabot security updates** (`.github/dependabot.yml` covers the weekly
+     version updates);
+   - **Secret scanning** and **Push protection**, so a pushed key is caught and a push with one is refused;
+   - **Code scanning** stays with `codeql.yml`; leave *Default setup* off, or the two clash.
+
+   In *Settings -> Actions -> General*:
+   - *Fork pull request workflows from outside collaborators*: **Require approval for all external
+     contributors**;
+   - *Workflow permissions*: **Read repository contents and packages permissions**, and leave *Allow GitHub
+     Actions to create and approve pull requests* off (each workflow asks for the permissions it needs).
 
 ## Dry run
 
