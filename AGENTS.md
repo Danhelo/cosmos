@@ -2,9 +2,12 @@
 
 Notes for coding agents working in this repository. People start at [`README.md`](README.md).
 
-cosmos is a self-hosted web app for sharing ma-auto-evals eval runs. The `cosmos` CLI uploads a run folder,
-a FastAPI server stores the files, a worker parses the Inspect `.eval` logs into Postgres, and a React app shows
-transcripts, branch trees, diffs, interventions and comments.
+cosmos is a self-hosted web app where a team uploads, reads and discusses [Inspect](https://inspect.aisi.org.uk/)
+eval logs. The `cosmos` CLI uploads a run folder, a FastAPI server stores the files, a worker parses the logs
+into Postgres, and a React app shows transcripts, comments and threads, plus branch trees, diffs and
+interventions for multi-agent audits written with orbit_audit
+([ma-auto-evals](https://github.com/wlanderson0/ma-auto-evals)). Terms are defined in
+[`docs/glossary.md`](docs/glossary.md).
 
 ## Layout
 
@@ -70,8 +73,9 @@ scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.
 tests/               pytest; conftest.py documents the shared fixtures; support/ holds fake agents for the
                      bridge tests (an --exec script, an ACP agent)
 tests/fixtures/      mockrun, rollback, schedule and l2 run folders, l2-audit (a study: three runs), inspect (an Inspect eval set) and swarm (one log)
-docs/                design, SPEC, ui (tokens, kit, style checks), self-hosting, deploy-helos, ci-upload,
-                     verification; specs/ holds the v2 feature specs
+docs/                README (the map), design, SPEC, ui (tokens, kit, style checks), self-hosting, uploading,
+                     ci-upload, glossary, known-limitations, verification; integrations/ (API, MCP, agents);
+                     specs/ holds the 2.0 feature specs
 .github/workflows/   ci.yml, release.yml (image to GHCR, package to PyPI, major tag), upload.yml (reusable
                      upload workflow), action-test.yml (the action against a throwaway server)
 ```
@@ -91,11 +95,11 @@ Edit the section that describes the thing, or add to the lists at the end ("v1 a
 Keep the other places that repeat the contract in step:
 
 - a `COSMOS_*` variable: `src/cosmos/config.py`, `deploy/.env.example`, the `environment:` list in
-  `deploy/docker-compose.yml` (compose passes only the variables listed there), `docs/self-hosting.md`, and the
-  defaults paragraph in `docs/deploy-helos.md`;
+  `deploy/docker-compose.yml` (compose passes only the variables listed there) and `docs/self-hosting.md`;
 - an API shape: `web/src/api.ts`, the mock in `web/src/mock/`, and `scripts/smoke_stack.py`, which checks every
   SPEC endpoint against the SPEC shapes;
-- a known gap you close or find: "Known gaps" in `docs/verification.md`.
+- a known gap you close or find: "Known gaps" in `docs/verification.md`, and
+  `docs/known-limitations.md` when users or operators would notice it.
 
 [`docs/design.md`](docs/design.md) is the design agreed with the owner and says why things are the way they are.
 Do not change its decisions on your own.
@@ -140,7 +144,7 @@ naming, idioms and comment density.
 
 ## Packaging and releases
 
-The package is published to PyPI as `cosmos-evals`. Its plain install is the CLI: `httpx`, `typer` and
+The package's PyPI name is `cosmos-evals`. Its plain install is the CLI: `httpx`, `typer` and
 `zipfile-zstd` only. Everything the server needs is in the `server` extra, which `uv sync` installs through the
 dev group and the image installs with `--extra server`. So:
 
@@ -157,7 +161,7 @@ dev group and the image installs with `--extra server`. So:
   entry for every user-visible change, under the unreleased version, with **Deploy notes** for migrations,
   reindexes and new variables.
 - A release is a `vX.Y.Z` tag that matches `__version__` and has a `## [X.Y.Z]` changelog section;
-  `release.yml` then publishes the image and the package and moves the `vX` tag. Only the owner pushes tags.
+  `release.yml` then publishes the image and the package and moves the `vX` tag. Only the maintainer pushes tags.
 
 The upload action (`action/`) passes every input through `env`, never `${{ }}` inside `run:`, and its
 scripts must pass `bash -n`; `action-test.yml` runs it against a throwaway server.
@@ -253,17 +257,13 @@ field, add it to the mock as well, so mock mode keeps working.
 
 ## Deploys
 
-The first cosmos server, `https://cosmos.danhelo.com`, runs on helos-cloud as the Coolify project `cosmos`.
-Its image is built on the box from a checkout of `main`, and its compose file follows
-`deploy/docker-compose.yml` with the services renamed `cosmos-web`, `cosmos-worker` and `cosmos-db`. The box's
-own runbook and update script are the source of truth for that server;
-[`docs/deploy-helos.md`](docs/deploy-helos.md) is the general recipe. Pushing a `vX.Y.Z` tag publishes a multi-arch image to GHCR and
-the `cosmos-evals` package to PyPI, and moves the `vX` tag (`release.yml`).
+Servers are deployed by their operators, never from a coding task; the maintainer decides when their own server
+takes a change from `main`. Pushing a `vX.Y.Z` tag publishes a multi-arch image to GHCR and the `cosmos-evals` package to PyPI, and moves
+the `vX` tag (`release.yml`).
 
-Deploys happen only when the owner, Daniel, says go, and never from a coding task. In a coding task, do not
-deploy or redeploy, push to `main`, push tags, use Coolify, SSH into the server, run commands against it, or
-touch its `.env` or data. Your work ends at a change for review. If it needs a step at deploy time (a new
-variable, a reindex), say so in your report.
+Agents never deploy, push to `main`, push tags, or touch a server (no SSH, no commands against it, no `.env`
+or data). Your work ends at a change for review. If it needs a step at deploy time (a new variable, a
+migration, a reindex or rescan), say so under **Deploy notes** in `CHANGELOG.md` and in your report.
 
 ## Rules
 
@@ -290,4 +290,5 @@ variable, a reindex), say so in your report.
   environment, and `scripts/make_swarm_log.py`, which uses the dev group's `inspect_swarm`; keep
   `inspect_swarm` out of the CLI's dependencies and the `server` extra). ma-auto-evals never imports cosmos:
   it only writes `manifest.json` (`schema: "cosmos.manifest/1"`) for `cosmos upload` to read.
-- No AI or tool attribution anywhere: not in commits, PR descriptions, code comments or docs.
+- Commit messages and PR descriptions describe the change: a conventional prefix (`feat:`, `fix:`, `docs:`,
+  `test:`, `ci:`, `chore:`, `refactor:`) and a plain subject. No session links or "generated by" footers.

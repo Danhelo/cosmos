@@ -1,6 +1,6 @@
 # 11 L2 studies: results by target, factor grids and chance checks
 
-Status: approved 2026-11-07 · Depends on: [03](03-inspect-ingest.md) (adapters, facets), [06](06-health.md) (run page
+Status: built (in 2.0.0; contract in [SPEC.md](../SPEC.md)) · Depends on: [03](03-inspect-ingest.md) (adapters, facets), [06](06-health.md) (run page
 grid), [04](04-mcp-server.md) (MCP tools) · Migration: `0018_l2_results`
 
 ## Goal
@@ -23,7 +23,7 @@ review, judge audits) is [12](12-l2-review.md), and tags are [13](13-tags.md).
 
 L2 is on ma-auto-evals `main`. Its export (`experiments/l2/cosmos.py`) is documented in its module docstring;
 build against that and keep every reader tolerant (unknown shapes become warnings). Since this spec was first
-written (against `sarah/level2-cosmos` at `90289cf`), L2 gained `experiments.l2.share`, which exports, uploads
+written (against an L2 development branch at `90289cf`), L2 gained `experiments.l2.share`, which exports, uploads
 and waits for every experiment of an audit in one step (`audit --share`), and `experiments.l2.cosmos_links`,
 which asks cosmos for sample and message links after the upload and writes them into the audit's local
 `report.md`. Neither changes what this spec reads; the claims they link are spec 12's.
@@ -204,7 +204,7 @@ Each step is reviewable alone; 11.2 and 11.3 can be built in parallel after 11.1
 ## After this spec
 
 - **Study page, claims, blind review and judge audits**: [12](12-l2-review.md). It needs the audit folder
-  uploaded as a study, a small export change agreed with Sarah; claims already carry their citations.
+  uploaded as a study, a small export change agreed with the L2 maintainers; claims already carry their citations.
 - **Tags** on runs, samples, branches and messages, with `annotations.jsonl` imported: [13](13-tags.md).
 - Not specced yet: written scenarios as their own pages (a diff against the base, linked by
   `scenario_sha256`), and grid vs L2 on one page (L2 spec §9.4).

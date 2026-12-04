@@ -1,8 +1,8 @@
 # 18 Run, sample and list pages
 
 Part of the "night sky" redesign. Written 2026-11-12 against `redesign/DESIGN-BRIEF.md` (the brief wins over a board),
-the boards `Run.dc.html` and `Sample.dc.html`, `docs/ui.md`, `docs/design.md`, and the cosmos working tree on
-`claude/project-thread-c42a5f` (main@c574579 plus the uncommitted phase 1 tokens, fonts, starfield and dark
+the boards `Run.dc.html` and `Sample.dc.html`, `docs/ui.md`, `docs/design.md`, and the cosmos working tree at
+`main@c574579` (plus the uncommitted phase 1 tokens, fonts, starfield and dark
 default). Every "today" in this spec cites the file and line it was read from.
 
 This spec owns the run page, the sample page and its five tabs, the transcript in its blind frame, the runs

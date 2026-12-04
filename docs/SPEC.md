@@ -1,8 +1,10 @@
-# cosmos build spec (v1)
+# cosmos build contract (maintainers)
 
-The contract every part is built against. If you change a contract here, say so in your final report.
-Design rationale lives in `docs/design.md`. The v2 sections at the end (starting with "v2: Projects") amend the
-v1 contract; where they differ, they win.
+How to read this file: it is the contract the code is built against, written as a base (the v1 sections
+first) followed by amendments in the order they were made ("v1 as built", "Review fixes", then the "v2: ..."
+sections). Where two sections differ, the later one wins. It is a reference for maintainers; users start at
+[`README.md`](../README.md) and [`docs/README.md`](README.md). Design rationale lives in
+[`docs/design.md`](design.md). A change to a contract described here updates this file in the same change.
 
 ## Repo layout
 
@@ -48,14 +50,13 @@ src/cosmos/
                           # the `cosmos agent run` bridge, templates/ (see "v2: Agents in threads")
 web/                      # React + Vite + TypeScript SPA, `npm run build` -> web/dist
 tests/                    # pytest; fixtures: mockrun, rollback, inspect, swarm (see "Tests")
-deploy/                   # Dockerfile, docker-compose.yml, Caddyfile, .env.example, coolify notes, backup.sh
+deploy/                   # Dockerfile, docker-compose.yml, Caddyfile, .env.example, backup.sh
 action/                   # the upload action (`uses: Danhelo/cosmos/action@v2`): action.yml, install.sh, upload.sh
 .github/workflows/        # ci.yml, release.yml (GHCR image, PyPI, major tag), upload.yml (reusable upload workflow),
                           # action-test.yml (the action against a throwaway server)
 ```
 
-Everything stays inside this repo root so it can later be moved under `cosmos/` in ma-auto-evals unchanged.
-No absolute paths, no imports of `orbit_audit` (cosmos parses logs; it never imports the audit code).
+Everything stays inside this repo root. No absolute paths, no imports of `orbit_audit` (cosmos parses logs; it never imports the audit code).
 
 ## Configuration (env, prefix `COSMOS_`)
 
@@ -1756,9 +1757,8 @@ workflow the tag or commit) is the app version reports carry.
 
 New tables only: no `cosmos reindex`. Optional: set `COSMOS_FEEDBACK_REPO` once the GitHub App is installed
 on that repository with Issues write, and `COSMOS_VERSION` (or the build arg) when building the image, so
-reports name the app version. On the helos server (Coolify, [`deploy-helos.md`](deploy-helos.md)) the image
-is built on the box from a checkout without `.git`, so `COSMOS_VERSION` must be a **Build Variable** there,
-set to the commit being deployed; otherwise reports from cosmos.danhelo.com carry no app version.
+reports name the app version. Where the image is built from a checkout without `.git` (Coolify, for example), `COSMOS_VERSION` must be a
+build variable set to the commit being deployed; otherwise that server's reports carry no app version.
 
 ## v2: Share links
 
@@ -2169,9 +2169,7 @@ changes"). The name is `cosmos (<host>)`, cut to 34 characters.
 
 ### As built: differences from spec 10
 
-- The sizing note in `docs/self-hosting.md` ("Sizing") gives the verification stacks' numbers, not
-  helos-cloud's: the production numbers (runs per GB, parse times on the ARM box) are the owner's to add, since
-  coding tasks do not touch that server (see "Known gaps" in verification.md).
+- The sizing note in `docs/self-hosting.md` ("Sizing") gives the verification stacks' numbers.
 
 ### Deploy
 

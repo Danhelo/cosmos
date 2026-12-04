@@ -1,6 +1,6 @@
 # 14 Shell, Home and command palette
 
-Status: proposed · Depends on: phase 1 (the working tree as it stands), 00-schema (`0024`), 19-A (tokens),
+Status: built (in 2.0.0, night sky redesign) · Depends on: phase 1 (the working tree as it stands), 00-schema (`0024`), 19-A (tokens),
 19-B (`useSlidingMarker`, `useArrival`, `Satellite`), 19-C (`BrandMark`, `switchTheme`), 18-A (`StarStrip`,
 `LevelStar`), 19-D (before 14-F edits the check scripts) · Seams: 15 (threads, agents, the Threads and Ask tab content), 16 (reports shelf, report
 routes), 17 (the veil, study page, blind review in the review layout), 18 (run, sample and list pages, stars),

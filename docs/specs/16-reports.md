@@ -1,6 +1,6 @@
 # 16 Reports: the shelf, images, HTML frames and the write-up page
 
-Status: proposed (night sky redesign) · Depends on: [14](14-shell-home-palette.md) (routes, side panel, palette,
+Status: built (in 2.0.0, night sky redesign) · Depends on: [14](14-shell-home-palette.md) (routes, side panel, palette,
 Home), [15](15-threads-agents.md) (Markdown renderer, citation chips, threads, MCP), [17](17-study-review.md)
 (the study page's Write-up tab, the veil, `cosmos.quotes`, `--side-a`/`--side-b`),
 [18](18-run-sample-pages.md) (run page), [19](19-motion-detail.md) (tokens, motion, checks) · Schema:

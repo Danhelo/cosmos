@@ -1,9 +1,10 @@
 # cosmos web
 
-React 18 + Vite + TypeScript SPA for cosmos. `npm run build` writes `dist/`, which the API serves.
+React 18 + Vite + TypeScript SPA for cosmos. `npm run build` writes `dist/`, which the API serves. Needs
+Node 22.
 
 ```sh
-npm install
+npm ci
 npm run dev        # http://localhost:5173, proxies /api and /auth to http://localhost:8000 (override with COSMOS_BACKEND)
 npm run dev:mock   # same UI against in-browser fixtures (src/mock/), no backend needed; ?mock_slow=1 delays
                    # every request 800 ms (the brand star's loading turn); the mock study shows its

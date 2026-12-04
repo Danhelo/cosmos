@@ -1,6 +1,6 @@
 # 15 Threads, Markdown answers, agent traces, Ask, Agents page
 
-Status: proposed (night sky redesign) · Depends on: [14](14-shell-home-palette.md) (side panel frame,
+Status: built (in 2.0.0, night sky redesign; live runs are not part of it) · Depends on: [14](14-shell-home-palette.md) (side panel frame,
 `web/src/lib/sidePanel.ts`: `usePanel`, `openPanel`, `setTabCount`, `hold`; routes, sidebar, the Home Agents
 block), [16](16-reports.md) (the `block` target, its resolver, labels and places, and its enum value in
 `0030`), [17](17-study-review.md) (the veil: `studies.has_seen`, `studies.veiled_idx`, the `seen` flag),
@@ -1053,7 +1053,7 @@ back to the asker only.
 ### 4.7 The live stream
 
 One shared append-only stream serves threads and agent traces now, and live runs later
-(`live-stream-notes.md`). It has three parts: write a batch to a named stream, read a stream after a
+(a separate note on live runs, kept in the git history). It has three parts: write a batch to a named stream, read a stream after a
 sequence number, and one SSE endpoint that only says "stream X moved to sequence N".
 
 **Streams.** A stream is named by `kind` and `key`; its events have a sequence number `seq` (1, 2, 3, …)
@@ -1158,7 +1158,7 @@ through Caddy and Traefik with no proxy change (`docs/self-hosting.md:459-461`),
 no` and a heartbeat. `EventSource` reconnects by itself, sends the session cookie (same origin) and fits the
 CSP (`connect-src 'self'`). WebSockets add nothing (updates go one way) and need proxy upgrade handling.
 
-**Live runs** (not built here; `live-stream-notes.md`). They reuse the two tables, `emit` (writer seqs,
+**Live runs** (not built here; see the note on live runs in the git history). They reuse the two tables, `emit` (writer seqs,
 deduplication, the scan on every batch), the kind registry, the read endpoint, the pump, `/api/live` and the
 web client `web/src/lib/liveStream.ts`. Their thread (migrations from `0032`) adds: the kinds `run` and
 `sample`, registered with their own `readable`, size and `keep` (key: run slug, eval path, sample id, epoch);
@@ -1360,7 +1360,7 @@ stopped by <login> in <n> s". Against a server whose `whoami` has no `features` 
 | `COSMOS_LIVE` | `true` | serve `/api/live`; off, the web app polls every 4 s (for a proxy that buffers streams) |
 
 Add it to `src/cosmos/config.py`, `deploy/.env.example`, the `environment:` list of
-`deploy/docker-compose.yml`, `docs/self-hosting.md` and the defaults paragraph of `docs/deploy-helos.md`.
+`deploy/docker-compose.yml`, and `docs/self-hosting.md`.
 
 ### 4.17 Deploy notes
 
@@ -1936,7 +1936,7 @@ and names the ones it knowingly breaks until 15-L lands (6.1).
 | 15-B | backend | Threads backend and the stream's write side | `src/cosmos/api/threads.py` (new), `src/cosmos/threads.py` (new: scopes, order, the veil filter), `src/cosmos/live.py` (new: `register_kind`, `emit`, `Refused`, `sweep`), `src/cosmos/api/comments.py` (resolver table, study and claim, reopen on reply, the ask refusal), `src/cosmos/notifications.py` (4.13), `tests/test_threads.py`, `tests/test_live_emit.py` | `src/cosmos/agents/inbox.py`: `_anchor`; `src/cosmos/mcp/tools.py`: targets of `post_comment` and `list_comments` (14-A's `:2320` line is separate); `src/cosmos/api/shared.py`: `threads`; `src/cosmos/worker.py`: the hourly `live.sweep` call; `src/cosmos/api/app.py`: one `ROUTERS` line (`threads`) | 00-schema, 14-A, 17-A | `tests/test_threads.py`, `tests/test_live_emit.py`, `uv run ruff check src tests scripts` | L |
 | 15-C | backend | Steps, stop, ask again (server) | `src/cosmos/agents/steps.py` (new), `src/cosmos/agents/inbox.py`, `src/cosmos/agents/service.py` (`activity`, `now`, `last_answer`), `src/cosmos/agents/hosted.py`, `src/cosmos/agents/tools.py` (`step`, `whoami`), `src/cosmos/agents/mentions.py` (`mention_states(caller)`, stream writes, expiry writes), `src/cosmos/agents/prompt.py`, `src/cosmos/api/agents.py` (steps endpoint, `stop` events, 409 `status`, mention rows), `src/cosmos/api/mentions.py` (new), `src/cosmos/api/shapes.py`, `src/cosmos/mcp/server.py`, `src/cosmos/mcp/registry.py` (the `X-Cosmos-Mention` read recording; no other package of specs 14 to 19 edits it), `tests/test_agent_steps.py` | `src/cosmos/api/app.py`: one `ROUTERS` line (`mentions`); `src/cosmos/api/home.py` (14-A's): `activity` on the shell's agents, one line | 15-B, 14-A, 00-schema | `tests/test_agent_steps.py`, the existing agent tests green, ruff | L |
 | 15-D | cli | Bridge | `src/cosmos/agents/bridge.py`, `src/cosmos/agents/acp.py`, `tests/test_bridge.py`, the stream fixtures for Claude, Codex and Gemini under `tests/fixtures/` | `tests/support/`: the fake ACP agent's tool call | 15-C | `tests/test_bridge.py`; `tests/test_distribution.py`; `scripts/agent_bridge_check.py` against a local stack | M |
-| 15-E | backend | Live stream: read side and client | `src/cosmos/live_stream.py` (new: the pump, connections, routing), `src/cosmos/api/live.py` (new: `/api/live`, `/api/live/{kind}/{key}`), `src/cosmos/config.py` (`COSMOS_LIVE`), `deploy/.env.example`, `deploy/docker-compose.yml`, `web/src/lib/liveStream.ts` and `liveStream.test.ts`, `tests/test_live.py` | `src/cosmos/api/app.py`: one `ROUTERS` line (`live`) and `lifespan=` in `create_app`; `docs/self-hosting.md`: the variable; `docs/deploy-helos.md`: the defaults paragraph | 15-B, 00-schema | `tests/test_live.py`; the compose check of AGENTS.md; a manual check through Caddy (a `moved` arrives within a second) | M |
+| 15-E | backend | Live stream: read side and client | `src/cosmos/live_stream.py` (new: the pump, connections, routing), `src/cosmos/api/live.py` (new: `/api/live`, `/api/live/{kind}/{key}`), `src/cosmos/config.py` (`COSMOS_LIVE`), `deploy/.env.example`, `deploy/docker-compose.yml`, `web/src/lib/liveStream.ts` and `liveStream.test.ts`, `tests/test_live.py` | `src/cosmos/api/app.py`: one `ROUTERS` line (`live`) and `lifespan=` in `create_app`; `docs/self-hosting.md`: the variable | 15-B, 00-schema | `tests/test_live.py`; the compose check of AGENTS.md; a manual check through Caddy (a `moved` arrives within a second) | M |
 | 15-F | backend | Asks backend | `src/cosmos/api/asks.py` (new), `src/cosmos/asks.py` (new: privacy predicate, `ask_url`, move, delete), `tests/test_asks.py` | `src/cosmos/api/comments.py`: the ask branches of `add_comment` (4.11); `src/cosmos/threads.py`: ask exclusion; `src/cosmos/agents/inbox.py`: ask items; `src/cosmos/agents/prompt.py`: the ask line; `src/cosmos/notifications.py`: ask URLs; `src/cosmos/mcp/tools.py`: asks left out of `list_comments`; `src/cosmos/api/app.py`: one `ROUTERS` line (`asks`) | 15-C, 00-schema | `tests/test_asks.py`, ruff | M |
 | 15-G | web | Threads tab (web) | `web/src/components/threads/*`, `web/src/lib/threads.ts` and test, `web/src/lib/trace.ts` and test, `web/src/lib/agents.ts` and test, `web/src/lib/mentions.ts` and `mentions.test.ts` (`stateLine` cases move out), `web/src/lib/comments.ts` and `comments.test.ts`, `web/src/lib/notifications.ts` and test, `web/src/styles/pages/comments.css` (the thread rules; it drops the `.msg-comments` rules, which 18-E writes in `transcript.css`), `web/src/components/ui/Avatar.tsx` (the agent tile), `web/src/styles/ui/avatar.css` | `web/src/components/SidePanel.tsx` (14-D's): the Threads marked line (5.4); `web/src/components/Shortcuts.tsx` (14-C's): the overlay line "Comments take Markdown."; `web/src/components/ui/kit.test.ts` (after 19-B and 14-K): the agent `Avatar` cases | 15-K, 15-A, 14-C, 14-D, 14-K, 19-B; 15-E for live updates (polls until then) | vitest; mock walk-through at 1280 and 390, both themes, keyboard only; `kit.cjs` and `contrast.cjs` locally against the mock; 6.1 says which checks wait for 15-L | L |
 | 15-H | web | Ask tab (web) | `web/src/components/ask/*`, `web/src/styles/pages/ask.css` (created empty by 14-B's scaffold, with its `index.css` import; 15-H fills it) | `web/src/components/SidePanel.tsx` (14-D's): the Ask marked line | 15-G, 15-K, 14-B, 14-D | mock walk-through (pending question from the palette, Move, Delete); `defaultAskAgent` vitest; the palette check (`palette.cjs`) locally | M |

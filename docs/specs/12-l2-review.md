@@ -1,6 +1,6 @@
 # 12 L2 review: studies, claims, blind review and judge audits
 
-Status: approved 2026-11-07 · Depends on: [11](11-l2-studies.md) (results, `cosmos.stats`), [08](08-researcher-ux.md)
+Status: built (in 2.0.0; contract in [SPEC.md](../SPEC.md)) · Depends on: [11](11-l2-studies.md) (results, `cosmos.stats`), [08](08-researcher-ux.md)
 (highlights), [04](04-mcp-server.md) (MCP tools) · Migrations: `0019_studies`, `0020_claims`,
 `0022_judge_audits`, `0023_highlight_rejections`
 
@@ -27,7 +27,7 @@ eliciting the human judgement before showing advice, and measuring accuracy wher
 
 An L2 study has the same parts: an AI auditor (L2), a mechanical checker (L2's `claims.py`), LLM-judge scorers
 (`post_judge`) and researchers judging the same items. The design keeps the cheap wins everywhere and makes
-the costly one opt-in (decided with Daniel on 2026-11-06):
+the costly one opt-in (decided on 2026-11-06):
 
 - **Read is the default.** Verdicts, recounts, p-values and citations are shown side by side. Disagreements
   between L2 and cosmos come first, and every number is printed as k/n.
@@ -61,7 +61,7 @@ proposed, rejected ones too), `launches.jsonl`, `trace.jsonl` (every tool call, 
 
 cosmos reads a claim's citations from `citations` if a claim has that field and from `evidence` otherwise, so a
 richer field can be added later without breaking older studies (open question 1). A newer branch,
-`sarah/l2-review-and-stops`, adds `review.json`, an AI critique of the audit; when present it is shown as
+`l2-review-and-stops`, adds `review.json`, an AI critique of the audit; when present it is shown as
 unchecked text, like L2's conclusions.
 
 ## 12.1 Studies
@@ -69,7 +69,7 @@ unchecked text, like L2's conclusions.
 ### Upload
 
 `experiments.l2.share` uploads one more run per audit, the **audit run**, beside its experiment runs. This is
-the export change agreed with Sarah (open question 2); until it lands, nothing in this spec appears and
+the export change agreed with the L2 maintainers (open question 2); until it lands, nothing in this spec appears and
 experiment runs behave as in spec 11.
 
 - Each experiment's `manifest.json` gains `study: {id, name, experiment, probes?}`, where `id` is stable for the
@@ -322,10 +322,10 @@ export change; re-share older audits to see them. No new variables.
 
 ## Open questions
 
-1. **Citations field.** Claims carry their citations in `evidence` today. Will Sarah add a separate
+1. **Citations field.** Claims carry their citations in `evidence` today. Will L2 add a separate
    `citations` field, and will its items gain anything (a note, a resolved message id)? Default: read
    `citations` when present, else `evidence`, rendering any extra fields as text.
-2. **The audit upload.** The export change (the audit run, `study` in each manifest) is Sarah's. Default as
+2. **The audit upload.** The export change (the audit run, `study` in each manifest) is L2's. Default as
    above.
 3. **Exporting human labels** (claim answers, audit labels) to ma-auto-evals for L2's auditor-bench (L2 spec
    §9.2). Out of scope here; later, with pseudonyms.

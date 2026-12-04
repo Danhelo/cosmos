@@ -786,7 +786,7 @@ def upload(
     run_dir: Annotated[
         Path,
         typer.Argument(
-            help="Run folder (experiments.run output or any folder of Inspect logs) or one .eval/.json log."
+            help="Run folder (any folder of Inspect logs, eval sets included) or one .eval/.json log."
         ),
     ],
     pr: Annotated[int | None, typer.Option("--pr", help="Pull request number.")] = None,
@@ -830,18 +830,20 @@ def upload(
 @app.command("import-drive")
 def import_drive(
     directory: Annotated[
-        Path, typer.Argument(help="Downloaded Drive folder: <scenario>/... + results-*.json.")
+        Path, typer.Argument(help="Run folder copied from shared storage: <scenario>/... + results-*.json.")
     ],
     pr: Annotated[int, typer.Option("--pr", help="Pull request number.")],
     sha: Annotated[str, typer.Option("--sha", help="Commit sha the run was made from.")],
-    branch: Annotated[str | None, typer.Option("--branch")] = None,
-    name: Annotated[str | None, typer.Option("--name")] = None,
+    branch: Annotated[str | None, typer.Option("--branch", help="Branch the run was made from.")] = None,
+    name: Annotated[
+        str | None, typer.Option("--name", help="Display name of the run (default: drive: <folder>).")
+    ] = None,
     url: UrlOpt = None,
     token: TokenOpt = None,
     project: ProjectOpt = None,
-    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Check and list files; upload nothing.")] = False,
 ) -> None:
-    """Upload a run downloaded from the old shared Drive folder."""
+    """Upload a run folder copied from shared storage (no git checkout or manifest needed)."""
     _run(
         do_upload,
         directory,
@@ -1180,8 +1182,8 @@ def agent_run(
     """Answer an agent's @-mentions with a local agent CLI, using its own login.
 
     \b
-    cosmos agent run --agent codex-dan -- codex
-    cosmos agent run --agent claude-dan -- claude
+    cosmos agent run --agent my-codex -- codex
+    cosmos agent run --agent my-claude -- claude
     cosmos agent run --agent gem -- gemini
     cosmos agent run --agent mine --acp -- my-acp-agent --stdio
     cosmos agent run --agent script --exec -- ./answer.sh
@@ -1261,9 +1263,9 @@ def announce_setup(settings: Any) -> None:
 
 @server_command()
 def serve(
-    host: Annotated[str, typer.Option("--host")] = "0.0.0.0",
-    port: Annotated[int, typer.Option("--port")] = 8000,
-    workers: Annotated[int, typer.Option("--workers")] = 1,
+    host: Annotated[str, typer.Option("--host", help="Address to listen on.")] = "0.0.0.0",
+    port: Annotated[int, typer.Option("--port", help="Port to listen on.")] = 8000,
+    workers: Annotated[int, typer.Option("--workers", help="Server processes.")] = 1,
     reload: Annotated[bool, typer.Option("--reload", help="Development auto-reload.")] = False,
 ) -> None:
     """Run the web server (uvicorn). A server without a site admin prints a first-run setup code."""
@@ -1499,7 +1501,7 @@ def create_project(
     repo: Annotated[
         list[str] | None, typer.Option("--repo", help="Link a GitHub repo (owner/name); repeatable.")
     ] = None,
-    description: Annotated[str, typer.Option("--description")] = "",
+    description: Annotated[str, typer.Option("--description", help="Short description of the project.")] = "",
 ) -> None:
     """Create a project; readers of its linked repos become members. Invite others on its settings page."""
     _run(do_create_project, slug, name, repo or [], description)

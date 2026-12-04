@@ -1,6 +1,6 @@
 # 07 Feedback button
 
-Status: proposed · Depends on: [01](01-projects.md); forwards to GitHub with [02](02-github-app.md) when
+Status: built (in 2.0.0; contract in [SPEC.md](../SPEC.md)) · Depends on: [01](01-projects.md); forwards to GitHub with [02](02-github-app.md) when
 present · Migration: `0010_feedback`
 
 ## Goal
