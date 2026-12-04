@@ -19,7 +19,7 @@ import { Badge, Button, ButtonLink, Callout, COLUMNS_QUERY, EmptyState, Kbd, Ove
 import { ReaderContext, useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { plural } from "../lib/format";
 import { auditLine, formatKappa, itemReady, LABELS, labelName } from "../lib/judgeAudits";
-import { projectPath, runsPath } from "../lib/projects";
+import { projectName, projectPath, runsPath } from "../lib/projects";
 import { countLabel } from "../lib/results";
 import { ItemNotFound } from "./NotFound";
 import { TranscriptTab, type BlindFrame } from "./sample/TranscriptTab";
@@ -263,8 +263,12 @@ function Cells({ audit }: { audit: JudgeAudit }) {
 export function JudgeAuditItemPage() {
   const { project = "", audit: id = "", item: position = "" } = useParams();
   useEnterProject(project);
-  useDocumentTitle("Judge audit item");
+  const me = useMe();
   const state = useAsync(() => api.judgeAuditItem(id, position), [id, position]);
+  const loaded = state.data;
+  // the item's place in the audit, as its header says, then the audit and the project
+  const step = loaded ? Math.min(loaded.audit.labelled + (loaded.item.label !== null ? 0 : 1), loaded.audit.total) : null;
+  useDocumentTitle(step !== null && loaded ? `Item ${step} of ${loaded.audit.total}` : "Judge audit item", [projectName(me, project), "Judge audit"]);
   const reader = useMemo(() => blindReader(id, position), [id, position]);
   const navigate = useNavigate();
   const back = reviewPath(project, id);
