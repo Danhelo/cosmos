@@ -95,6 +95,8 @@ export function InboxPage() {
           ) : null
         }
         meta={[list.data ? plural(list.data.total, "notification") : null]}
+        // held while the list loads: on phones the actions sit under the meta line, not beside the title
+        metaLoading={!list.data && !list.error}
         actions={
           <>
             <Button size="sm" icon="check" onClick={readAll} disabled={!unread || markAll.busy} keepFocus>

@@ -618,7 +618,7 @@ passes through to the outer one, so there is never a second stack. Then:
     step's state still changes; (2) at rest with motion on, a second after a page settles only the sky's four
     twinkles (none in light, at 390 or beside `[data-reading]`) and at most one live loop run, the layout
     shift from settle to rest is under 0.02, and the shift from the placeholder to the content is at most 0.02
-    (a page left over it is in `SHIFT_ALLOWED` with its configuration, number and reason); (3) in every configuration, the movements run with their
+    on every page; (3) in every configuration, the movements run with their
     keyframes and tokens (an arrival once, menus, dialogs, sheets, the palette, the side panel, the tab
     marker, the drawn figure, the theme's view transition, the sample stars' stagger, a still sky beside
     reading).

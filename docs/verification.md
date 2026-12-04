@@ -40,6 +40,8 @@ for m in kit shell palette panel reading reports routes contrast print; do
   NODE_PATH=$(npm root -g) node scripts/browser_checks/$m.cjs --out "/tmp/checks/$m"
 done
 NODE_PATH=$(npm root -g) node scripts/browser_checks/motion.cjs --parts 1,2,3
+# the placeholder-to-content shift of some pages, again and again, also with slow answers
+NODE_PATH=$(npm root -g) node scripts/browser_checks/motion.cjs --parts 2 --only '^(run-results|sample-l2)$' --repeat 5 --slow
 ```
 
 The GitHub App and the first-run setup are checked against a fake GitHub (`tests/github_fake.py`):
@@ -169,11 +171,11 @@ lists the reads ("Get a run", "Read messages") and put the date in the last colu
   `animationstart` and `transitionrun` events in Chromium; the view transition of a theme switch is checked as
   one call of `startViewTransition`, not as pixels. Reduced motion is Playwright's emulation of the media
   query, not a system setting.
-- Night sky redesign (v2): `motion.cjs` gates the placeholder-to-content layout shift at 0.02; four pages are
-  allowed over it in `SHIFT_ALLOWED`, because what
-  decides their space arrives after the placeholder: `connect-agent-mcp-off` at 1280, `sample-l2`,
-  `transcript-inspect` and `run-results` at 390. The 390 numbers come from Playwright's touch emulation, whose
-  input flag on shifts is erratic.
+- Night sky redesign (v2): `motion.cjs` gates the placeholder-to-content layout shift at 0.02 on every page,
+  with no allowances. Whether a page shifts can depend on when its answers and the text faces land (the mock
+  answers in 120 to 240 ms at random), so one clean run proves little: `--only` picks pages, `--slow` gives
+  them the mock's slow answers (`?mock_slow=1`) and `--repeat N` runs the check N times. The 390 numbers come
+  from Playwright's touch emulation, whose input flag on shifts is erratic.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.

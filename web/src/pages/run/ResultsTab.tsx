@@ -21,13 +21,18 @@ import { apiQuery, cellName, cellOf, cellSamplesQuery, countLabel, countOptions,
 /** URL keys of the table; changing one clears the picks. */
 const TABLE_KEYS: readonly string[] = RESULT_KEYS;
 
-export function ResultsTab({ run }: { run: RunDetail }) {
+export function ResultsTab({ run, onLanded }: { run: RunDetail; /** Told whether the table (or its error) is in. */ onLanded?: (landed: boolean) => void }) {
   const share = useShare();
   const reader = useReader();
   const [params, setParams] = useSearchParams();
   const query = readResultsQuery(params);
   const key = TABLE_KEYS.map((k) => params.get(k) ?? "\u0000").join("|");
   const state = useAsync(() => reader.results(run.slug, apiQuery(query)), [run.slug, reader, key], { keepPrevious: true });
+  const landed = Boolean(state.data || state.error);
+  useEffect(() => {
+    onLanded?.(landed);
+    return () => onLanded?.(false);
+  }, [landed, onLanded]);
   const update = (changes: Record<string, string | null>, keepPicks = false) =>
     setParams(
       (prev) => {
@@ -234,26 +239,28 @@ function ResultsBody({ run, results, query, update, measureRef, readOnly }: { ru
           </span>
         ) : null}
         <span className="results-judge">
-          <span className="mono">{measure?.scorers[0] ?? results.measure}</span>
-          {readOnly ? null : audit ? (
-            <>
-              {" · "}
-              <ScopedLink to={projectPath(run.project, `/review/${audit.id}`)} className="num" title={`${audit.results.agree} of ${audit.results.n} labels agree with the judge`}>
-                {auditLine(audit.results)}
-              </ScopedLink>
-              {audit.results.small_n ? (
-                <Badge tone="notice" size="sm" title="Fewer than 20 labels: agreement and κ can move a lot">
-                  small n
-                </Badge>
-              ) : null}
-            </>
-          ) : (
-            // held, unseen, while the audits load: "not audited" only once they say so
-            <span className={cx("muted", !audits.data && !audits.error && "results-judge-held")} aria-hidden={!audits.data && !audits.error ? true : undefined}>
-              {" "}
-              · not audited
-            </span>
-          )}
+          <span className="results-judge-line">
+            <span className="mono">{measure?.scorers[0] ?? results.measure}</span>
+            {readOnly ? null : audit ? (
+              <>
+                {" · "}
+                <ScopedLink to={projectPath(run.project, `/review/${audit.id}`)} className="num" title={`${audit.results.agree} of ${audit.results.n} labels agree with the judge`}>
+                  {auditLine(audit.results)}
+                </ScopedLink>
+                {audit.results.small_n ? (
+                  <Badge tone="notice" size="sm" title="Fewer than 20 labels: agreement and κ can move a lot">
+                    small n
+                  </Badge>
+                ) : null}
+              </>
+            ) : (
+              // held, unseen, while the audits load: "not audited" only once they say so
+              <span className={cx("muted", !audits.data && !audits.error && "results-judge-held")} aria-hidden={!audits.data && !audits.error ? true : undefined}>
+                {" "}
+                · not audited
+              </span>
+            )}
+          </span>
           {!readOnly && !noValues ? (
             <Button size="sm" variant="ghost" onClick={() => setAuditing([])}>
               Audit this judge…
