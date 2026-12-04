@@ -186,11 +186,12 @@ renumber its migration (and `down_revision`) before merging.
 | `0030_pages` | 16 |
 | `0031_study_reveals` | 17 |
 | `0032_agents_deleted` | 15 (deleting an agent) |
+| `0033_mention_behalf` | 15 (who can wake an agent) |
 | `0034_live_runs` | 21 |
 | `0035_passkeys` | 26 |
-| `0035_run_requests` | 22 |
-| `0036_runners` | 23 |
-| `0037_hypotheses`, `0038_watches` | 24 |
+| `0036_run_requests` | 22 |
+| `0037_runners` | 23 |
+| `0038_hypotheses`, `0039_watches` | 24 |
 
 `0005` to `0017` are final; `0018` to `0023` are reserved, in build order. Each revision's `down_revision` is the one above it: `0005` to `0017` are
 merged, one unbroken chain (`0007_github_app` revises `0006`, `0008_oauth_mcp` revises `0007`,

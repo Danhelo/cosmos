@@ -3,7 +3,7 @@
 Status: proposed 2026-11-12 · Depends on: [20](20-live-steering-security.md) (rules), [21](21-live-runs.md)
 (watches read live samples), [22](22-steering.md) (handing a hypothesis to a running auditor),
 [23](23-runner-launches.md) (launching a test), [12](12-l2-review.md) (studies, claims, blind review), spec 17
-of the redesign (study page) · Migration: `0037_hypotheses`, `0038_watches`
+of the redesign (study page) · Migration: `0038_hypotheses`, `0039_watches`
 
 Not built in cosmos 2.0.0. Built so far: nothing of this spec. Not built: hypotheses (24-A, 24-B) and watches
 (24-C). Steering from cosmos is not available yet, so "Hand to the auditor" has nothing to hand to.
@@ -55,7 +55,7 @@ Two small things that give the two-way work a home.
 
 ### 1.3 Contract
 
-Database (`0037_hypotheses`):
+Database (`0038_hypotheses`):
 
 - `hypotheses(id integer, project_id → projects ON DELETE CASCADE, study_id → studies null ON DELETE SET NULL,
   key text null, text text, author_id → users null, author_kind enum (person, auditor), status enum
@@ -109,7 +109,7 @@ agent may suggest a hypothesis as a proposal in a thread; a person adds it.
 
 ### 2.2 Contract
 
-Database (`0038_watches`): `watches(id, project_id, user_id → users ON DELETE CASCADE, name, scope_type
+Database (`0039_watches`): `watches(id, project_id, user_id → users ON DELETE CASCADE, name, scope_type
 enum (project, study, run), scope_id text, sources enum (live, new, both), speaker jsonb null, terms
 jsonb, whole_words bool, paused bool, created_at)`; `watch_hits(watch_id → watches ON DELETE CASCADE,
 sample_id → samples ON DELETE CASCADE, message_seq int, branch_key text, term text, created_at)`, unique

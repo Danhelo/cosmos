@@ -3,7 +3,7 @@
 Status: proposed 2026-11-12 · Depends on: [20](20-live-steering-security.md) (rules), [21](21-live-runs.md)
 (live runs, the run key), [26](26-signed-requests.md) (passkeys: every request but `stop` is signed), spec
 15 of the redesign (threads, composer, Inbox, live stream) · Migration:
-`0035_run_requests` · Needs a change in ma-auto-evals (§6), to be agreed with Sarah and John · Ships in
+`0036_run_requests` · Needs a change in ma-auto-evals (§6), to be agreed with Sarah and John · Ships in
 two releases (§9): controls first; text from cosmos (`note`, free-text `answer`) only where the program
 declared that it cannot become code on the machine (a sandbox, or no model-written code: rule R18)
 
@@ -137,7 +137,7 @@ text. A line sent on the machine (§5.1) may be of any kind on any run.
 
 ## 4. Contract
 
-### 4.1 Database (`0035_run_requests`)
+### 4.1 Database (`0036_run_requests`)
 
 - `run_requests(id uuid (made by the sender's browser and signed: spec 26 §5.1), run_id → runs ON DELETE
   CASCADE, seq bigint, kind enum run_request_kind, payload jsonb, author_id → users ON DELETE SET NULL,
