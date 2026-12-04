@@ -247,8 +247,8 @@ function PanelThreadList({ scope, branch = null, transcript, after, onOpen, onRo
     <div ref={box} className="thread-list">
       {live}
       {total === 0 ? (
-        <EmptyState drawing="clear" title="No threads here">
-          {sample ? "Press c on a message, or Shift-click a second # to comment on a range." : undefined}
+        <EmptyState drawing="clear" title="No comments yet">
+          {sample ? "Pick a message and press c, or use its comment button, to start one. Shift-click a second message number to comment on a range." : undefined}
         </EmptyState>
       ) : (
         <>
