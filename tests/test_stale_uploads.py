@@ -281,6 +281,7 @@ def test_rerun_resumes_a_stalled_upload(uploader_client: TestClient, db: Session
         "missing": [sha(SECOND)],
         "url": f"http://testserver/runs/{slug}",
         "resumed": True,
+        "same_as": None,
     }
     # The resume is activity: no longer stalled, and not swept before its first blob lands.
     assert uploader_client.get(f"/api/runs/{slug}").json()["stalled"] is False
