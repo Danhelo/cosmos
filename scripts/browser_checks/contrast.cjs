@@ -344,8 +344,9 @@ const MOCK_PAGES = [
   ["page-editor", "/pages/new?run=k7q2m4xa", ".page-editor"],
   ["thread-message", MESSAGE_THREAD, MESSAGE_CHIP],
   // spec 21 (?mock_live=hold keeps the scripted run where every visit starts: 7 of 18 done, 2 running)
-  ["run-live", "/runs/l7v3k9qz?mock_live=hold", ".run-counts-live"],
-  ["run-live-stalled", "/runs/l2s9t4hw", ".run-counts-live"],
+  // the stars, not the counts in the band: the grid comes after the project's settings, as on a ready run
+  ["run-live", "/runs/l7v3k9qz?mock_live=hold", ".sample-star"],
+  ["run-live-stalled", "/runs/l2s9t4hw", ".sample-star"],
   ["run-live-partial", "/runs/l5p8r1dm", ".run-live-callout"],
   ["sample-provisional", "/samples/9108?mock_live=hold", ".sample-provisional"],
 ];
