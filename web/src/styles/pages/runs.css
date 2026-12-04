@@ -130,9 +130,12 @@
 .runs-table .cell-uploaded {
   max-width: 200px;
 }
+/* who uploaded the run over when, as the run cell's name over its line: a long uploader (a CI repository) is
+   cut short at the column's edge and the time keeps a line of its own */
 .run-uploaded {
   display: flex;
-  gap: var(--s-4);
+  flex-direction: column;
+  gap: var(--s-2);
   min-width: 0;
   white-space: nowrap;
 }
@@ -162,7 +165,7 @@
     text-align: right;
   }
   .run-uploaded {
-    justify-content: flex-end;
+    align-items: flex-end;
   }
 }
 

@@ -164,15 +164,8 @@ function RunRow({ run, tag, vocabulary }: { run: RunSummary; tag?: string; vocab
       </td>
       <td className="small cell-uploaded" title={`${run.uploader ?? "unknown"} · ${run.created_at}`}>
         <span className="run-uploaded">
-          {run.uploader ? (
-            <>
-              <span className="run-uploader hide-sm">{run.uploader}</span>
-              <span className="hide-sm muted" aria-hidden="true">
-                ·
-              </span>
-            </>
-          ) : null}
-          <span className="nowrap">{timeAgo(run.created_at)}</span>
+          {run.uploader ? <span className="run-uploader hide-sm">{run.uploader}</span> : null}
+          <span className="nowrap muted">{timeAgo(run.created_at)}</span>
         </span>
       </td>
     </tr>
@@ -429,7 +422,7 @@ export function RunsPage() {
           <FilterBar
             className="runs-filters"
             label="Filter runs"
-            query={<DebouncedInput type="search" aria-label="Filter by name, slug, branch or tag:name" placeholder="Name, slug, branch or tag:…" value={filters.q ?? ""} onCommit={(q) => set({ q }, true)} />}
+            query={<DebouncedInput type="search" aria-label="Filter by name, slug, branch or tag:name" placeholder="Name, or tag:…" value={filters.q ?? ""} onCommit={(q) => set({ q }, true)} />}
             controls={controls}
             more={more}
             moreCount={moreCount}
