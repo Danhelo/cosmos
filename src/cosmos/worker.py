@@ -19,7 +19,9 @@ from __future__ import annotations
 import _thread
 import contextlib
 import logging
+import os
 import signal
+import stat
 import tempfile
 import threading
 import time
@@ -68,8 +70,10 @@ with a heartbeat after `jobs.LEASE`."""
 STALE_CHECK_EVERY = timedelta(minutes=1)
 HEARTBEAT_SECONDS = 30.0
 """How often the worker touches the jobs it runs and its heartbeat file; well under `jobs.LEASE`."""
-HEARTBEAT_FILE = Path(tempfile.gettempdir()) / "cosmos-worker.heartbeat"
-"""Touched after each heartbeat that reached the database; `cosmos worker --check` reads its age."""
+HEARTBEAT_FILE = Path(tempfile.gettempdir()) / f"cosmos-{os.getuid()}" / "worker.heartbeat"
+"""Touched after each heartbeat that reached the database; `cosmos worker --check` reads its age. In a directory
+of the worker's user's own (mode 0700), and believed only there (`_private`): another local user cannot fake
+the worker's health by making the file in the shared temporary directory."""
 HEARTBEAT_MAX_AGE = 120.0
 """`cosmos worker --check` fails when the heartbeat file is older than this (seconds)."""
 MAX_BACKOFF_SECONDS = 60.0
@@ -227,9 +231,10 @@ def process_job(
     or fails for the first time is announced (`after_run`), and one ready for the first time wakes the
     project's auto-triage agent (`agents.on_run_ready`).
     """
+    claim = jobs.Claim.of(job)
     run = db.get(Run, job.run_id) if job.run_id is not None else None
     if run is None or run.deleted_at is not None or run.project.deleted_at is not None:
-        jobs.finish(db, job.id)  # a deleted project's runs are gone too: not parsed, not announced
+        jobs.finish(db, claim)  # a deleted project's runs are gone too: not parsed, not announced
         return True
     run_id, slug = run.id, run.slug
     was_ready = run.status == "ready"
@@ -255,7 +260,17 @@ def process_job(
         if run.study_id is not None:
             refresh_claims(db, run.study_id)  # a run of a study changes what its claims resolve to
         checks.queue_check(db, run)  # a reindex may change what the check run says, too
+        # the job ends in the same transaction as its result: a worker that lost its lease (its job went back
+        # to the queue, another worker may hold it now) leaves the run to that worker, unannounced
+        if not jobs.finish(db, claim, commit=False):
+            raise LeaseLost
         db.commit()
+    except LeaseLost:
+        db.rollback()
+        log.warning(
+            "job %d: lost its lease while parsing run %s; left to the worker that holds it", claim.id, slug
+        )
+        return False
     except Exception as exc:
         db.rollback()
         if isinstance(exc, ParseFailure):
@@ -265,7 +280,10 @@ def process_job(
             message = f"{type(exc).__name__}: {exc}"
             log.exception("parsing run %s failed", slug)
         transient = _transient(exc)  # storage hiccups are retried, parse errors are not
-        requeued = jobs.fail(db, job.id, message, retry=transient)
+        requeued = jobs.fail(db, claim, message, retry=transient)
+        if requeued is None:  # lost its lease: the run is the business of the worker that holds the job now
+            log.warning("job %d: lost its lease while parsing run %s", claim.id, slug)
+            return False
         # Locked, so another parse of the run that finished meanwhile is seen (and waited for).
         run = db.scalar(
             select(Run).where(Run.id == run_id).with_for_update().execution_options(populate_existing=True)
@@ -275,7 +293,7 @@ def process_job(
             # without announcing it; a reindex of a failed run does not again). A run another parse made
             # ready meanwhile keeps its rows, as a failed reindex does.
             was_ready = was_ready or run.status == "ready"
-            first_error = run.error is None or job.attempts > 1
+            first_error = run.error is None or claim.attempts > 1
             if isinstance(exc, SecretFound):
                 db.execute(delete(Sample).where(Sample.run_id == run_id))
                 forget_health(db, run)
@@ -291,7 +309,6 @@ def process_job(
             if settings is not None and run.status == "failed" and first_error:
                 after_run(db, settings, run)
         return False
-    jobs.finish(db, job.id)
     if run.study_id is not None:
         # a study's write-up and pages are checked against its runs: in their own transaction, after the
         # parse committed, so a slow write-up never holds the run's lock (spec 16 §4.4)
@@ -313,6 +330,7 @@ def process_job(
 def process_health_job(db: Session, job: Job) -> bool:
     """Recompute the health of the job's run, if it is still ready and its health was computed under other
     rules (a load or a reader may have brought it up to date meanwhile). Returns True on success."""
+    claim = jobs.Claim.of(job)
     try:
         # Locked, so it takes turns with a load of the same run (which computes health too).
         run = db.scalar(
@@ -333,10 +351,9 @@ def process_health_job(db: Session, job: Job) -> bool:
     except Exception as exc:
         db.rollback()
         log.exception("recomputing the health of run %s failed", job.run_id)
-        jobs.fail(db, job.id, f"{type(exc).__name__}: {exc}")
+        jobs.fail(db, claim, f"{type(exc).__name__}: {exc}")
         return False
-    jobs.finish(db, job.id)
-    return True
+    return jobs.finish(db, claim)
 
 
 def _refresh_health(db: Session, run: Run) -> None:
@@ -355,6 +372,7 @@ def _shown(health: dict | None) -> dict:
 def process_github_job(db: Session, settings: Settings, job: Job) -> bool:
     """Run a `github_event` job (handle the webhook deliveries waiting) or a `github_check` job (sync the
     run's check run and PR comment). GitHub not answering is retried; returns True on success."""
+    claim = jobs.Claim.of(job)
     try:
         if job.kind == jobs.GITHUB_EVENT:
             handled = webhooks.process_deliveries(db)
@@ -366,15 +384,14 @@ def process_github_job(db: Session, settings: Settings, job: Job) -> bool:
     except (GitHubError, httpx.HTTPError) as exc:
         db.rollback()
         log.warning("job %d (%s) failed: %s", job.id, job.kind, exc)
-        jobs.fail(db, job.id, str(exc), retry=not isinstance(exc, AppNotConfigured))
+        jobs.fail(db, claim, str(exc), retry=not isinstance(exc, AppNotConfigured))
         return False
     except Exception as exc:
         db.rollback()
-        log.exception("job %d (%s) failed", job.id, job.kind)
-        jobs.fail(db, job.id, f"{type(exc).__name__}: {exc}")
+        log.exception("job %d (%s) failed", claim.id, job.kind)
+        jobs.fail(db, claim, f"{type(exc).__name__}: {exc}")
         return False
-    jobs.finish(db, job.id)
-    return True
+    return jobs.finish(db, claim)
 
 
 def after_run(db: Session, settings: Settings, run: Run) -> None:
@@ -418,6 +435,11 @@ def _on_run_ready(db: Session, settings: Settings, run: Run) -> None:
 # --- the loop -------------------------------------------------------------------------------
 
 
+class LeaseLost(Exception):
+    """The job is no longer held under the worker's claim (`jobs.finish` found it requeued): its result is
+    rolled back and left to the worker that holds it now."""
+
+
 class Stopping(BaseException):
     """Raised in the main thread when the worker was asked to stop and its job did not end within
     `STOP_GRACE_SECONDS`: the job is put back in the queue without counting the attempt (`run_worker`).
@@ -444,11 +466,15 @@ class Heartbeat:
         self.thread = threading.Thread(target=self.run, name="cosmos-heartbeat", daemon=True)
 
     def beat(self) -> bool:
-        ids = [f.job_id for f in self.in_flight if f.job_id is not None]
+        held = [(f, f.claim) for f in self.in_flight if f.claim is not None]
         try:
             with self.sessions() as db:
-                if ids:
-                    jobs.heartbeat(db, ids)
+                if held:
+                    touched = jobs.heartbeat(db, [claim for _, claim in held])
+                    for f, claim in held:
+                        if claim.id not in touched and f.claim == claim and not f.lost:
+                            f.lost = True
+                            log.warning("job %d lost its lease (requeued as this worker's lapsed)", claim.id)
                 else:
                     db.execute(select(1))
         except Exception as exc:  # noqa: BLE001 - any failure means no beat; the next one tries again
@@ -456,7 +482,7 @@ class Heartbeat:
             return False
         if self.path is not None:
             try:
-                self.path.touch()
+                touch_private(self.path)
             except OSError as exc:
                 log.warning("heartbeat: cannot touch %s (%s)", self.path, exc)
         return True
@@ -475,9 +501,36 @@ class Heartbeat:
         self.thread.join(timeout=5)
 
 
+def _private(path: Path, kind: int) -> bool:
+    """Whether `path` is of `kind` (stat.S_IFDIR or S_IFREG), not a symlink, owned by this user and writable by
+    no one else."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return stat.S_IFMT(info.st_mode) == kind and info.st_uid == os.getuid() and not info.st_mode & 0o022
+
+
+def touch_private(path: Path) -> None:
+    """Touch the heartbeat file (mode 0600), making its directory (mode 0700) if need be; OSError when the
+    directory or the file is not this user's own."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not _private(path.parent, stat.S_IFDIR):
+        raise PermissionError(f"{path.parent} is not a directory of this user's own (mode 0700)")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        if not _private(path, stat.S_IFREG):
+            raise PermissionError(f"{path} is not a file of this user's own")
+        os.utime(fd)
+    finally:
+        os.close(fd)
+
+
 def heartbeat_age(path: Path = HEARTBEAT_FILE) -> float | None:
     """Seconds since a worker on this machine last reached the database (its heartbeat file), or None when
-    no worker has written one."""
+    no worker of this user has written one (a file or directory someone else made is not believed)."""
+    if not (_private(path.parent, stat.S_IFDIR) and _private(path, stat.S_IFREG)):
+        return None
     try:
         return max(0.0, time.time() - path.stat().st_mtime)
     except OSError:
@@ -539,7 +592,8 @@ def _one_job(
         )
         if job is None:
             return False
-        in_flight.job_id = job.id
+        claim = jobs.Claim.of(job)
+        in_flight.hold(claim)
         try:
             if job.kind == jobs.PARSE:
                 log.info("job %d: parsing run %s", job.id, job.run_id)
@@ -560,11 +614,11 @@ def _one_job(
             with contextlib.suppress(Exception):
                 db.rollback()
             with sessions() as fresh:
-                if jobs.release(fresh, job.id):
+                if jobs.release(fresh, claim):
                     log.warning("job %d was still running as the worker stopped: queued again", job.id)
             raise
         finally:
-            in_flight.job_id = None
+            in_flight.hold(None)
     return True
 
 
@@ -671,11 +725,11 @@ def run_worker(
                 agents.join(timeout=AGENTS_JOIN_SECONDS)
                 # a model call or webhook still in flight is abandoned: its job goes back to the queue now for
                 # the next worker (the mention stays open), not after the lease as a lost worker's would
-                if agents.is_alive() and (job_id := agent_job.job_id) is not None:
+                if agents.is_alive() and (claim := agent_job.claim) is not None:
                     with sessions() as db:
-                        if jobs.release(db, job_id):
+                        if jobs.release(db, claim):
                             log.warning(
-                                "agent job %d was still running as the worker stopped: queued again", job_id
+                                "agent job %d was still running as the worker stopped: queued again", claim.id
                             )
     finally:
         giving_up.set()  # a timer that fires after this must not interrupt whatever runs next

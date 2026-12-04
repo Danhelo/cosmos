@@ -243,12 +243,14 @@ def callback(
 def local_client(request: Request) -> bool:
     """Whether the request comes from a loopback, private or link-local address (after the trusted proxy's
     `X-Forwarded-For`, COSMOS_FORWARDED_ALLOW_IPS). Uvicorn over TCP always gives an address; a client that
-    has none (a Unix socket, the test client) is local."""
-    host = request.client.host if request.client is not None else None
-    try:
-        address = ipaddress.ip_address((host or "").split("%", 1)[0])
-    except ValueError:
+    has none (a Unix socket) is local. A host that is not an IP address (uvicorn passes on an `X-Forwarded-For`
+    entry such as `unknown` as it is) is not."""
+    if request.client is None:
         return True
+    try:
+        address = ipaddress.ip_address((request.client.host or "").split("%", 1)[0])
+    except ValueError:
+        return False
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         address = address.ipv4_mapped
     return address.is_loopback or address.is_private or address.is_link_local
@@ -274,6 +276,8 @@ def dev_login(
     """
     if not settings.dev_login_enabled:
         raise HTTPException(404, "Not Found")
+    if settings.forwarded_allow_ips == "*":  # any client could then name its own address
+        raise HTTPException(403, "dev login is off while COSMOS_FORWARDED_ALLOW_IPS is *")
     if not local_client(request):
         raise HTTPException(403, "dev login only answers requests from this machine or a private network")
     if role is not None and role not in PROJECT_ROLES:

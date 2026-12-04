@@ -394,12 +394,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if (dist := web_dist(settings)) is not None:
         _mount_spa(app, dist, settings)
 
+    # Refuse an oversized body before a route reads or parses it; inside the others (added first), so its own
+    # 413 carries the security headers too.
+    app.add_middleware(BodyLimit, default_bytes=settings.max_request_mb * MB)
     app.add_middleware(PublicCors)
     app.add_middleware(SecurityHeaders, github_url=settings.github_url, https=settings.is_https)
     # Stored .eval files are zips and are skipped by content type; JSON pages compress about 10x.
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
-    # Refuse an oversized body before a route reads or parses it.
-    app.add_middleware(BodyLimit, default_bytes=settings.max_request_mb * MB)
     # Only answer to our own host names: a DNS-rebound page must not reach a local instance.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_hosts)
     return app

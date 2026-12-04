@@ -63,7 +63,10 @@ does on its owner's machine within the permissions its owner gave it.
   limit what else it may do, but those flags, and the CLI's own sandbox, are the boundary, not cosmos. Let only
   people you trust wake an agent that runs on your machine (an agent's owner chooses who may), and do not run
   one with access to files you could not afford to see posted in a thread. `--exec` runs whatever command you
-  give it. See [`docs/integrations/agents.md`](docs/integrations/agents.md).
+  give it. The Claude Code preset is verified against the real CLI; the Codex and Gemini CLI presets are best
+  effort (checked against Codex 0.174 and Gemini CLI 0.72 without signing in, and Codex's is a deny-list a
+  later version can outgrow), so run those in a container or as a throwaway user. See
+  [`docs/integrations/agents.md`](docs/integrations/agents.md).
 - **Operators**: keep `COSMOS_SECRET_KEY` secret and stable (it signs sessions and encrypts stored secrets),
   never turn on the development login on a reachable server, and keep reverse-proxy access logs private (share
   link and frame tokens appear in URLs). See [`docs/self-hosting.md`](docs/self-hosting.md).

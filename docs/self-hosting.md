@@ -283,8 +283,15 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml   # publishes 127.0.0.1
 
 `docker compose up -d --build`, then open `http://localhost:8000/setup`, enter the code from `docker compose
 logs web` and use **Dev login** in the sign-in step (or skip the setup: open
-`http://localhost:8000/auth/dev-login?login=<you>&role=admin`). Dev login is refused on an https URL and to
-any client outside loopback and private networks, and the server prints a warning at start while it is on.
+`http://localhost:8000/auth/dev-login?login=<you>&role=admin`). Dev login is refused on an https URL, to any
+client outside loopback and private networks (or whose address is not an IP address), and whenever
+`COSMOS_FORWARDED_ALLOW_IPS` is `*`; the server prints a warning at start while it is on.
+
+**Never turn dev login on for a server anyone else can reach.** Anyone who reaches it signs in as anyone,
+site admin included. The local-address check is a safety net, not a boundary: "private" includes the Docker
+bridge, so with `docker run -p 8000:8000` (or any port Docker publishes through its userland proxy) a
+client from outside can arrive from the bridge gateway (`172.17.0.1`) and look local, and a proxy on a private
+network that passes a client's own `X-Forwarded-For` through decides the address cosmos sees.
 
 ## Upload runs
 
@@ -613,7 +620,10 @@ automatically; copy them to the bucket (same keys) before switching.
 
 [`deploy/backup.sh`](../deploy/backup.sh) dumps the database (`pg_dump` inside the `db` container,
 verified with `pg_restore --list`) and copies the blob store, optionally off the box with rsync or rclone.
-It locks against overlapping runs and is meant for cron as root on the Docker host:
+It locks against overlapping runs and is meant for cron as root on the Docker host. With
+`BACKUP_DATABASE_URL` set it runs a local `pg_dump` against that URL instead; the password is taken out of the
+URL (percent-encoded or not, any characters) and handed to `pg_dump` in `PGPASSWORD` only, never on its
+command line:
 
 ```bash
 cat > /etc/cosmos-backup.env <<'EOF'
@@ -660,9 +670,25 @@ automatically: run it now and then, or from cron next to the backup (`docker com
 compact` from `deploy/`). Until it runs, deleted runs keep their rows and blobs.
 
 `/healthz` answers whenever the web process is up; `/readyz` also checks the database and answers 503 while
-it cannot reach it, so point a load balancer's readiness check there. The worker writes a heartbeat file every
+it cannot reach it, so point a load balancer's readiness check there. The worker writes a heartbeat file (in a directory of its user's own under the temporary directory, so run
+`--check` as the same user) every
 30 seconds; `cosmos worker --check` exits 1 when it is older than two minutes, and the compose file uses it as
 the worker's healthcheck (`docker compose ps` shows the worker "unhealthy" when it is stuck).
+
+### Upgrading from 1.x: review the site admins
+
+1.x made any GitHub account that signed in with a login in `COSMOS_ADMIN_LOGINS` a site admin and stored that
+role. GitHub frees a renamed or deleted account's login for anyone to register, so on a server where that
+happened, a stranger's account may hold a stored `site_admin` role. 2.0 grants a listed login only to the
+account first seen with it, but it does not take a stored role away on its own. After upgrading, run
+
+```bash
+docker compose exec web cosmos site-admins
+```
+
+It lists every site admin and marks one as `SUSPECT` when it signs in with a listed login from another GitHub
+account than the one first seen with it; `cosmos serve` also warns about those at start. Demote anyone you do
+not recognise on the Admin page, and pin the real accounts as `login:github_id` in `COSMOS_ADMIN_LOGINS`.
 
 ### Rolling back an upgrade
 

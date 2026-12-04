@@ -1348,6 +1348,59 @@ def announce_setup(settings: Any) -> None:
         )
 
 
+def warn_site_admins(settings: Any) -> None:
+    """At start: name the site admins COSMOS_ADMIN_LOGINS does not cover, so an operator reviews them (a
+    recycled admin login taken over under 1.x keeps its stored role; `cosmos site-admins` lists them all)."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from cosmos.db import session_scope
+    from cosmos.projects import site_admins
+
+    try:
+        with session_scope(settings.database_url) as db:
+            uncovered = [admin for admin in site_admins(db, settings) if not admin.covered]
+    except SQLAlchemyError:
+        return  # announce_setup has said so
+    suspect = [admin.login for admin in uncovered if admin.suspect]
+    if suspect:
+        _echo_err(
+            "\nWARNING: site admin(s) "
+            + ", ".join(suspect)
+            + " sign in with a login COSMOS_ADMIN_LOGINS lists,\n"
+            "but from another GitHub account than the one first seen with it: possibly a recycled login\n"
+            "taken over before 2.0. Review them with `cosmos site-admins`.\n"
+        )
+    elif uncovered:
+        _echo_err(
+            f"note: {len(uncovered)} site admin(s) not listed in COSMOS_ADMIN_LOGINS (promoted by hand?); "
+            "`cosmos site-admins` lists them."
+        )
+
+
+@server_command("site-admins")
+def site_admins_command() -> None:
+    """List the site admins: whether COSMOS_ADMIN_LOGINS covers each, and which look like a recycled login.
+    Changes nothing; demote one on the Admin page."""
+    from cosmos.db import session_scope
+    from cosmos.projects import site_admins
+
+    settings = _settings()
+    with session_scope(settings.database_url) as db:
+        admins = site_admins(db, settings)
+    if not admins:
+        typer.echo("no site admins")
+        return
+    for admin in admins:
+        account = f"GitHub id {admin.github_id}" if admin.github_id is not None else "no GitHub account yet"
+        if admin.covered:
+            source = "COSMOS_ADMIN_LOGINS"
+        elif admin.suspect:
+            source = "SUSPECT: listed login, but not the GitHub account first seen with it"
+        else:
+            source = "stored role only (not in COSMOS_ADMIN_LOGINS)"
+        typer.echo(f"{admin.login}\t{account}\t{source}")
+
+
 @server_command()
 def serve(
     host: Annotated[str, typer.Option("--host", help="Address to listen on.")] = "0.0.0.0",
@@ -1369,6 +1422,7 @@ def serve(
         )
     check_store(settings)
     announce_setup(settings)
+    warn_site_admins(settings)
     if settings.dev_login_enabled:
         _echo_err(
             "\nWARNING: COSMOS_DEV_LOGIN is on. /auth/dev-login signs anyone in as any user, site admins\n"

@@ -480,10 +480,11 @@ def create_upload(
         if known[sha].size == size:
             continue
         if known[sha].storage_key is None:
-            # Nobody has sent these bytes yet, so the size an earlier upload announced proves nothing: one
-            # that announced a wrong size and never sent the file must not block everyone else's upload of
-            # it. The PUT checks the bytes against the size and the hash.
-            known[sha].size = size
+            # Nobody has sent these bytes yet, so no announced size proves anything: an upload that announced
+            # a wrong size (before or after this one) must not block anyone else's upload of the file. The
+            # largest size announced is kept, as the most the PUT reads; the PUT stores bytes whose hash
+            # matches, with their own size.
+            known[sha].size = max(known[sha].size, size)
             continue
         raise HTTPException(400, f"blob {sha[:12]}… already exists with a different size")
 
@@ -616,9 +617,9 @@ async def put_blob(
                     raise HTTPException(413, "body larger than the announced size")
                 digest.update(chunk)
                 fh.write(chunk)
-        if received != blob.size:
-            raise HTTPException(400, f"size mismatch: announced {blob.size}, received {received}")
         if digest.hexdigest() != sha256:
+            if received != blob.size:
+                raise HTTPException(400, f"size mismatch: announced {blob.size}, received {received}")
             raise HTTPException(400, "sha256 mismatch")
         hit = await run_in_threadpool(scan_for_secrets, tmp, settings)
         if hit is not None:
@@ -627,6 +628,7 @@ async def put_blob(
         def store_blob() -> None:
             key = blob_key(sha256)
             store.put_file(key, tmp)
+            blob.size = received  # the bytes' own size, whatever another upload announced
             blob.storage_key = key
             blob.scanned_at = utcnow()
             db.commit()

@@ -46,7 +46,7 @@ src/cosmos/
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
                           # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
-                          # setup-code, create-project, github-sync, compact, backup
+                          # site-admins, setup-code, create-project, github-sync, compact, backup
   agents/                 # agents in threads (v2): mentions (the one @-mention parser), inbox, hosted runner,
                           # the `cosmos agent run` bridge, templates/ (see "v2: Agents in threads")
 web/                      # React + Vite + TypeScript SPA, `npm run build` -> web/dist
@@ -80,7 +80,7 @@ Everything stays inside this repo root. No absolute paths, no imports of `orbit_
 | `COSMOS_DISK_WARN_PCT` / `COSMOS_DISK_REFUSE_PCT` | `70` / `90` | each above 0 and at most 100; refuse not below warn |
 | `COSMOS_FORWARDED_ALLOW_IPS` | `127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7` | peers whose `X-Forwarded-For` / `X-Forwarded-Proto` uvicorn believes (addresses, networks or `*`; empty means the default; anything else stops the start). The client address the per-IP limits count (share links, OAuth client registration, share view counts) and dev login's local check come from it |
 | `COSMOS_MAX_REQUEST_MB` | `2` | largest request body most routes accept (1 to 1024): a larger one is refused with 413 by its `Content-Length`, or as soon as that many bytes have arrived, before the route reads or parses it. `POST /api/uploads` takes up to 32 MB, `POST /api/runs/{slug}/annotations` 16 MB, `POST /api/feedback` 8 MB and the GitHub webhook 25 MB (or this value, when larger); a blob's `PUT` is bounded by the size its upload announced instead, and `POST /oauth/register` by its own 16 KB limit |
-| `COSMOS_DEV_LOGIN` | `false` | if true, `/auth/dev-login?login=x` creates a session without GitHub (tests/local only; refused when PUBLIC_URL is https, and 403 for a client outside loopback, private and link-local addresses); `cosmos serve` prints a warning at start while it is on |
+| `COSMOS_DEV_LOGIN` | `false` | if true, `/auth/dev-login?login=x` creates a session without GitHub (tests/local only; refused when PUBLIC_URL is https, and 403 for a client outside loopback, private and link-local addresses, for a client address that is not an IP address, and while `COSMOS_FORWARDED_ALLOW_IPS` is `*`); `cosmos serve` prints a warning at start while it is on |
 
 Repo-access check: with the user's OAuth token (scope `read:user repo` is NOT requested; request `read:org`
 only if needed). Use `GET /repos/{ACCESS_REPO}` with the user token; 200 = access. Store `access_checked_at`;
@@ -416,13 +416,22 @@ Additions:
   (`LOST_PARSE_ATTEMPTS`) fails then, its error saying the run may need more memory than the worker has.
   Leases (`0034`): `claim` sets `jobs.heartbeat_at`, the worker's heartbeat thread touches the jobs it runs
   every 30 s, and a running job whose heartbeat is older than `jobs.LEASE` (2 minutes) is stale (one with no
-  heartbeat, claimed by an older worker: 30 minutes after `started_at`). A worker asked to stop (SIGTERM) lets
+  heartbeat, claimed by an older worker: 30 minutes after `started_at`; a heartbeat older than `started_at`,
+  left from an earlier attempt, counts as none). Every requeue (`requeue_stale`, `fail` with a retry,
+  `release`) clears `heartbeat_at`. A worker holds a job by its claim (`jobs.Claim`: the job's id, `attempts`
+  and `started_at` as claimed): `heartbeat`, `finish`, `fail` and `release` change the job only while it is
+  `running` under that claim, so a worker whose lease ran out can neither extend nor complete a job that was
+  requeued, or claimed by another worker. A parse job's `finish` commits with the run's load, so a parse that
+  lost its lease is rolled back and announces nothing; a heartbeat that finds a claim lost marks it
+  (`InFlight.lost`), and a hosted agent's reply stops before its next model call. A worker asked to stop (SIGTERM) lets
   the job in progress run for 20 s, then puts it back in the queue with `release` (the attempt not counted) and
   exits. A database error does not end the worker: each failed round is logged and tried again after a wait
   that doubles up to 60 s, in the main loop and in the agents' thread alike, and the main loop starts the
   agents' thread again if it ends. `cosmos worker --check` exits 0 when the worker's heartbeat file (touched
   after each heartbeat that reached the database) is under 2 minutes old: the compose file's worker
-  healthcheck.
+  healthcheck. The file is `<tmp>/cosmos-<uid>/worker.heartbeat`, in a directory of the user's own (0700, the
+  file 0600); a directory or file another user owns or can write is not believed, so `--check` must run as the
+  worker's user (in the image, it does).
 - **Table sweep**: the same hourly worker sweep deletes rows nothing needs any more (`worker.purge_tables`):
   web sessions past `expires_at`, OAuth clients (registered or fetched) that never got a token and hold no
   grant a day after they appeared, with their codes, and `done` or `failed` jobs finished over 30 days ago.
@@ -637,10 +646,11 @@ Changed:
   holds it and can read it through their own run. This is accepted: full hashes are shown nowhere in the API or
   the UI (the CLI prints 12 characters, and a report document's `source.sha256` holds the first 12), so it
   takes the file's hash from outside cosmos, typically from someone who had the file. Making a project prove it
-  has the bytes (upload them once per project) would close it. A blob nobody has sent yet takes the size the
-  latest announcement gives (the PUT checks the bytes against it and the hash), so announcing a file's hash
-  with a wrong size and never sending it does not block other uploads of that file; once stored, a different
-  size is 400.
+  has the bytes (upload them once per project) would close it. A blob nobody has sent yet keeps the largest size
+  any announcement gave, as the most its PUT reads; the PUT stores bytes whose sha256 matches, with their own
+  size (`size mismatch` only for bytes that also fail the hash). So announcing a file's hash with a wrong
+  size, before or after another project's announcement, and never sending it does not block that project's
+  upload of the file; once stored, a different size is 400.
 - `/api/admin/*` is site-admin only. `stats` adds `per_run[].project` (and `per_run[].name`:
   the run's name, null without one) and `per_project:[{slug, name, bytes,
   runs, members, last_run_at, quota_bytes (effective; null = unlimited)}]`. Users: `role` is `user|site_admin`
@@ -666,6 +676,14 @@ and whoever registers it later is not granted anything (the server logs a warnin
 would grant it). With `:github_id` only that account counts. A user row without a GitHub account yet (a dev
 login, or a row made by `cosmos create-admin` before its first sign-in) counts by login. A malformed entry
 stops the server at start.
+
+A stored `site_admin` role is kept whatever the lists say (an admin promoted on the Admin page has one), and
+nothing demotes it on its own, including one 1.x gave whoever signed in with a listed login. `cosmos
+site-admins` lists every enabled site admin as `<login>\t<GitHub id N | no GitHub account yet>\t<source>`,
+the source `COSMOS_ADMIN_LOGINS` (holds an entry), `SUSPECT: listed login, but not the GitHub account first
+seen with it` (listed bare, and `login_pins` names another account) or `stored role only (not in
+COSMOS_ADMIN_LOGINS)`; it changes nothing (`projects.site_admins`). `cosmos serve` prints a warning at start
+naming the suspect ones, or a one-line note counting the others.
 | `COSMOS_ACCESS_CHECK_MINUTES` | `60` | how long a repo-access check is trusted (1 to 1440) |
 | `COSMOS_PROJECT_CREATION` | `approval` | `approval`: anyone may request a project and a site admin approves it; `admin`: only site admins create projects (requests are refused, users without a project cannot sign in); `open`: requests are approved at once. In `approval` and `open` any GitHub account can sign in (seeing no project until it gets one), which v1 refused: set `admin` to keep sign-in closed |
 | `COSMOS_DEFAULT_PROJECT_QUOTA_GB` | `20` | storage quota of a project without its own (0 = unlimited) |
@@ -679,7 +697,8 @@ stops the server at start.
 - `cosmos login --url URL [--project SLUG]` checks the token can open the project ("X cannot open project P
   (projects: ...)" otherwise), saves it and prints `(project P)`.
 - `cosmos create-project SLUG --name N [--repo owner/name ...] [--description D]` (no GitHub check: for the
-  server operator); `cosmos create-admin LOGIN` makes a site admin. `cosmos compact` also purges projects
+  server operator); `cosmos create-admin LOGIN` makes a site admin; `cosmos site-admins` lists them (see
+  `COSMOS_ADMIN_LOGINS`). `cosmos compact` also purges projects
   deleted 30+ days ago (`CompactResult.projects_purged`).
 
 ### Frontend routes
@@ -1267,6 +1286,9 @@ Rules:
   answers; 16 KB; proxies are not used; a transport of its own per fetch; no database connection held while
   it runs) and caches it as long as its `Cache-Control` or `Expires` allows, at most 24 hours (not at all when
   they say nothing). Fetches are limited to 30 an hour per user and 120 an hour per host (per server process).
+  "Public" is an allow rule (`oauth.is_public`): an IPv4 address global by IANA's registry and not multicast,
+  an IPv6 address that carries one (mapped, IPv4-translated `::ffff:0:a.b.c.d`, NAT64, IPv4-compatible, 6to4,
+  Teredo) judged by it, and any other IPv6 address only inside global unicast `2000::/3`, never site-local.
   A host that does not resolve, or resolves to a private address, gets one message ("cannot be fetched from a
   public address"; the log has the reason), so the answer tells nothing about the server's network. The
   document's `client_id` must equal the URL, it may not carry a secret and its `token_endpoint_auth_method`
@@ -2034,7 +2056,7 @@ setup that registers the GitHub App, and versions the CLI and server compare.
   `cosmos-evals[server]` serves the pages. The server serves `COSMOS_WEB_DIST`, else `web/dist` of the working
   directory or the checkout, else the package's `cosmos/web`; with none of them the API works, every page is a
   404, and `cosmos serve` prints a warning saying so.
-- Server commands (`serve`, `worker`, `migrate`, `reindex`, `health`, `rescan`, `create-admin`, `setup-code`,
+- Server commands (`serve`, `worker`, `migrate`, `reindex`, `health`, `rescan`, `create-admin`, `site-admins`, `setup-code`,
   `create-project`, `github-sync`, `compact`, `backup`) are listed under "Server commands" in `--help`. Without the extra they exit 1 with
   ``error: `cosmos <command>` is a server command, and this install has no server (missing ...): pip install
   'cosmos-evals[server]'`` instead of an import error.
@@ -3328,19 +3350,28 @@ owner's files, run commands or fetch from the web:
   naming `{url}/mcp` with `Authorization: Bearer ${COSMOS_AGENT_TOKEN}`: no built-in tools, none of the
   owner's settings files (so none of their allow rules, nor anything else set there, such as an
   `apiKeyHelper`), and anything not allowed is denied;
-- `codex`: `codex exec --json --skip-git-repo-check --sandbox read-only --output-last-message <file> <prompt>`
-  with a temporary `CODEX_HOME` whose `config.toml` has `web_search = "disabled"`, `[mcp_servers.cosmos]`
-  (`url`, `bearer_token_env_var = "COSMOS_AGENT_TOKEN"`), `[shell_environment_policy] exclude = ["COSMOS_*"]`
-  and `[features] shell_tool = false, unified_exec = false, view_image = false`, and a link to the owner's
-  `auth.json` (their ChatGPT login stays where it is). These are the switches Codex documents; a built-in tool
-  a later Codex version adds is not covered until the preset lists it, and the read-only sandbox is the second
-  line;
+- `codex`: `codex exec --json --strict-config --skip-git-repo-check --sandbox read-only --output-last-message
+  <file> <prompt>` with a temporary `CODEX_HOME` whose `config.toml` has `web_search = "disabled"`,
+  `[mcp_servers.cosmos]` (`url`, `bearer_token_env_var = "COSMOS_AGENT_TOKEN"`), `[shell_environment_policy]
+  exclude = ["COSMOS_*"]` and `[features]` turning off `shell_tool`, `unified_exec`, `view_image`, `apps`,
+  `plugins`, `remote_plugin`, `browser_use`, `browser_use_external`, `computer_use`, `in_app_browser` and
+  `image_generation`, and a link to the owner's `auth.json` (their ChatGPT login stays where it is). The names
+  were checked against Codex 0.174 (`codex features list`, and the tools `codex debug prompt-input` shows);
+  `--strict-config` stops the run on a key a Codex version does not know. It is still a deny-list: a built-in
+  tool a later Codex version adds is not covered until the preset lists it; the read-only sandbox is the
+  second line;
 - `gemini`: `gemini -p <prompt> --output-format stream-json --allowed-mcp-server-names cosmos` with
-  `GEMINI_CLI_SYSTEM_SETTINGS_PATH` pointing at a temporary settings file (`mcpServers.cosmos.httpUrl`, the
-  bearer header, `mcp.allowed: ["cosmos"]`, and `tools.exclude` plus the older `excludeTools` listing the
-  shell, file, web and memory tools: `run_shell_command`, `read_file`, `read_many_files`, `list_directory`,
-  `glob`, `grep_search`, `search_file_content`, `write_file`, `replace`, `web_fetch`, `google_web_search`,
-  `save_memory`, `activate_skill`);
+  `GEMINI_CLI_TRUST_WORKSPACE=true` and the same settings written twice: as the workspace's
+  (`.gemini/settings.json` in the agent's working directory, which wins over the owner's own settings) and as
+  the system settings file (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`, for older versions; Gemini CLI 0.72 skips a
+  system settings file unless it and every directory above it are owned by root and writable by no one else).
+  The settings: `mcpServers.cosmos.httpUrl`, the bearer header, `mcp.allowed: ["cosmos"]`, the allow-list
+  `tools.core: ["mcp_cosmos_*"]` (no built-in tool, whatever its name; checked against Gemini CLI 0.72, which
+  then offers the model cosmos's tools only), `tools.discoveryCommand: ""`, and `tools.exclude` listing
+  `run_shell_command`, `read_file`, `read_many_files`, `list_directory`, `glob`, `grep_search`,
+  `search_file_content`, `write_file`, `replace`, `web_fetch`, `google_web_search`, `save_memory`,
+  `activate_skill` and `invoke_agent`, plus the same under the older names `coreTools`, `excludeTools` and
+  `toolDiscoveryCommand`;
 - `--acp`: speaks the Agent Client Protocol (JSON-RPC over stdio: `initialize`, `session/new` with the cosmos
   MCP server as an `http` server with the bearer header, `session/prompt`); the agent must announce
   `mcpCapabilities.http`; the bridge offers no file system and no terminal; permission requests are allowed for

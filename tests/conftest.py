@@ -57,6 +57,7 @@ GitHub App
 
 from __future__ import annotations
 
+import functools
 import glob
 import hashlib
 import json
@@ -92,6 +93,20 @@ from cosmos.projects import grant
 
 FIXTURES = Path(__file__).parent / "fixtures"
 UPLOAD_SUFFIXES = (".eval", ".json", ".html")
+
+# A TestClient's peer is "testclient" unless told otherwise, which is not an IP address and so not a local
+# client (`cosmos.api.auth.local_client`, which dev login asks): tests talk from loopback, as a developer would.
+_test_client_init = TestClient.__init__
+
+
+@functools.wraps(_test_client_init)
+def _loopback_test_client(
+    self: TestClient, *args: Any, client: tuple[str, int] = ("127.0.0.1", 50000), **kwargs
+):
+    _test_client_init(self, *args, client=client, **kwargs)
+
+
+TestClient.__init__ = _loopback_test_client  # type: ignore[method-assign]
 
 
 # --- Postgres -------------------------------------------------------------------------------

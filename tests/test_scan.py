@@ -63,6 +63,22 @@ def test_finds_each_pattern(text: str, label: str) -> None:
     assert scan_text(text.encode()) == label
 
 
+@pytest.mark.parametrize("name", scan.KEY_NAMES)
+@pytest.mark.parametrize("case", [str.lower, str.upper])
+def test_every_key_name_passes_the_prefilter(name: str, case) -> None:
+    """`ASSIGNED` runs only on text holding one of its needles: each name, as it is matched, holds one."""
+    text = f'{{"{case(name)}": "{KEY}"}}'
+    assert scan_text(text) == "API key assignment"
+    assert scan.labels_in(text) == {"API key assignment"}
+
+
+def test_the_assignment_pattern_is_skipped_without_a_needle(monkeypatch: pytest.MonkeyPatch) -> None:
+    prefiltered = next(p for label, p in scan._COMPILED if label == "API key assignment")
+    calls = []
+    monkeypatch.setattr(prefiltered, "pattern", type("P", (), {"search": lambda self, b: calls.append(b)})())
+    assert scan_text(b"no key here " * 1000) is None and calls == []
+
+
 ESCAPED_SECRETS = [
     (f"sk-or-v1-{KEY}", "sk-or-v1-"),
     (f"sk-ant-api03-{KEY}", "sk-ant-"),

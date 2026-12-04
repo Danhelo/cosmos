@@ -102,6 +102,11 @@ def test_a_local_dev_login_instance_may_keep_a_short_key():
         ("8.8.8.8", False),
         ("2606:4700::1111", False),
         ("::ffff:8.8.8.8", False),
+        # not an IP address (uvicorn passes an `X-Forwarded-For` entry on as it is): not local
+        ("unknown", False),
+        ("1.2.3.4:5", False),
+        ("[2001:db8::1]", False),
+        ("", False),
     ],
 )
 def test_dev_login_answers_only_local_clients(
@@ -114,6 +119,20 @@ def test_dev_login_answers_only_local_clients(
     peer.host = host  # type: ignore[attr-defined]
     request = type("R", (), {"client": peer})()
     assert auth_api.local_client(request) is local  # type: ignore[arg-type]
+
+
+def test_a_client_without_an_address_is_local():
+    """A Unix socket: uvicorn gives no client at all."""
+    request = type("R", (), {"client": None})()
+    assert auth_api.local_client(request) is True  # type: ignore[arg-type]
+
+
+def test_dev_login_is_off_when_every_proxy_is_trusted(make_app, settings: Settings):
+    """With COSMOS_FORWARDED_ALLOW_IPS=* any client names its own address in `X-Forwarded-For`."""
+    trusting = settings.model_copy(update={"forwarded_allow_ips": "*"})
+    with TestClient(make_app(trusting), client=("127.0.0.1", 5000)) as local:
+        response = local.get("/auth/dev-login", params={"login": "dev"}, follow_redirects=False)
+        assert response.status_code == 403 and "FORWARDED_ALLOW_IPS" in response.json()["detail"]
 
 
 def test_dev_login_from_a_public_address_is_refused(make_app, settings: Settings):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 
 import pytest
 from alembic.autogenerate import compare_metadata
@@ -79,7 +80,7 @@ def test_claim_order_and_state(db: Session):
     assert job.id == ja.id and job.status == "running" and job.attempts == 1 and job.started_at is not None
     assert jobs.claim(db) is None
 
-    jobs.finish(db, job.id)
+    assert jobs.finish(db, jobs.Claim.of(job))
     done = db.get(Job, job.id, populate_existing=True)
     assert done.status == "done" and done.finished_at is not None
 
@@ -109,9 +110,9 @@ def test_fail_with_retry(db: Session):
     db.commit()
     waits = []
     for attempt in range(1, jobs.MAX_ATTEMPTS + 1):
-        assert jobs.claim(db, [jobs.PARSE]).id == job_id
-        assert db.get(Job, job_id).attempts == attempt
-        requeued = jobs.fail(db, job_id, "boom", retry=True)
+        claim = jobs.Claim.of(jobs.claim(db, [jobs.PARSE]))
+        assert claim.id == job_id and claim.attempts == attempt
+        requeued = jobs.fail(db, claim, "boom", retry=True)
         assert requeued is (attempt < jobs.MAX_ATTEMPTS)
         if requeued:
             # the retry waits: the next claim takes another job, or none
@@ -133,8 +134,8 @@ def test_fail_with_retry(db: Session):
 def test_fail_without_retry(db: Session):
     job_id = jobs.enqueue(db, jobs.PARSE).id
     db.commit()
-    jobs.claim(db)
-    assert jobs.fail(db, job_id, "bad input") is False
+    claim = jobs.Claim.of(jobs.claim(db))
+    assert jobs.fail(db, claim, "bad input") is False
     assert db.get(Job, job_id, populate_existing=True).status == "failed"
 
 
@@ -143,17 +144,20 @@ def test_requeue_stale(db: Session):
     started; one without a heartbeat (an older worker's) half an hour after it started."""
     job_id = jobs.enqueue(db, jobs.GITHUB_EVENT).id
     db.commit()
-    assert jobs.claim(db).heartbeat_at is not None
+    job = jobs.claim(db)
+    assert job.heartbeat_at is not None
     assert jobs.requeue_stale(db) == jobs.Stale(0, [])
     # a long parse whose worker keeps touching it is not taken for a dead one
     db.execute(update(Job).values(started_at=text("now() - interval '2 hours'")))
     db.commit()
-    assert jobs.heartbeat(db, [job_id]) == 1
+    claim = jobs.Claim.of(db.get(Job, job_id, populate_existing=True))
+    assert jobs.heartbeat(db, [claim]) == {job_id}
     assert jobs.requeue_stale(db) == jobs.Stale(0, [])
     db.execute(update(Job).values(heartbeat_at=text("now() - interval '3 minutes'")))
     db.commit()
     assert jobs.requeue_stale(db) == jobs.Stale(1, [])
-    assert jobs.heartbeat(db, [job_id]) == 0  # queued: nothing to touch
+    assert db.get(Job, job_id, populate_existing=True).heartbeat_at is None  # requeued: no heartbeat left
+    assert jobs.heartbeat(db, [claim]) == set()  # queued: nothing to touch
     assert jobs.claim(db).id == job_id
     db.execute(update(Job).values(heartbeat_at=None, started_at=text("now() - interval '10 minutes'")))
     db.commit()
@@ -173,7 +177,11 @@ def test_requeue_stale_gives_up_on_a_job_that_keeps_killing_its_worker(db: Sessi
     for attempt in range(1, jobs.LOST_PARSE_ATTEMPTS + 1):
         for _ in ids:
             assert jobs.claim(db) is not None
-        db.execute(update(Job).values(heartbeat_at=text("now() - interval '1 hour'")))
+        db.execute(
+            update(Job).values(
+                started_at=text("now() - interval '2 hours'"), heartbeat_at=text("now() - interval '1 hour'")
+            )
+        )
         db.commit()
         stale = jobs.requeue_stale(db)
         if attempt < jobs.LOST_PARSE_ATTEMPTS:  # a parse that killed its worker twice fails at once
@@ -190,6 +198,68 @@ def test_requeue_stale_gives_up_on_a_job_that_keeps_killing_its_worker(db: Sessi
     assert "more memory" in queued.error
     assert ready.status == "ready" and "worker died" in ready.summary["reindex_error"]
     assert ready.summary["samples"] == 3
+
+
+def test_a_worker_that_lost_its_lease_cannot_touch_the_job_again(db: Session):
+    """Worker A's lease runs out, the job is requeued and worker B claims it: A's heartbeat, finish, fail
+    and release all change nothing, and B's claim carries on."""
+    job_id = jobs.enqueue(db, jobs.GITHUB_EVENT).id
+    db.commit()
+    a = jobs.Claim.of(jobs.claim(db))
+    assert jobs.requeue_stale(db, lease=timedelta(0)).requeued == 1  # A's lease ran out
+    assert jobs.finish(db, a) is False  # requeued, nobody holds it: A cannot complete it either
+    b = jobs.Claim.of(jobs.claim(db))
+    assert (b.id, b.attempts) == (job_id, 2)
+    assert jobs.heartbeat(db, [a, b]) == {job_id}
+    assert jobs.finish(db, a) is False
+    assert jobs.fail(db, a, "late", retry=True) is None
+    assert jobs.release(db, a) is False
+    job = db.get(Job, job_id, populate_existing=True)
+    assert (job.status, job.attempts, job.error) == ("running", 2, None)
+    assert jobs.finish(db, b) is True
+    assert db.get(Job, job_id, populate_existing=True).status == "done"
+
+
+def test_a_released_job_claimed_again_is_not_the_old_claim(db: Session):
+    """`release` does not count the attempt, so the next claim has the same attempt number: the claim time
+    still tells the two apart."""
+    job_id = jobs.enqueue(db, jobs.GITHUB_EVENT).id
+    db.commit()
+    a = jobs.Claim.of(jobs.claim(db))
+    assert jobs.release(db, a) is True
+    assert db.get(Job, job_id, populate_existing=True).heartbeat_at is None
+    b = jobs.Claim.of(jobs.claim(db))
+    assert b.attempts == a.attempts and b.started_at != a.started_at
+    assert jobs.finish(db, a) is False and jobs.heartbeat(db, [a]) == set()
+    assert jobs.finish(db, b) is True
+
+
+def test_fail_with_retry_clears_the_heartbeat(db: Session):
+    job_id = jobs.enqueue(db, jobs.GITHUB_EVENT).id
+    db.commit()
+    assert jobs.fail(db, jobs.Claim.of(jobs.claim(db)), "later", retry=True) is True
+    assert db.get(Job, job_id, populate_existing=True).heartbeat_at is None
+
+
+def test_an_older_worker_keeps_the_old_timeout(db: Session):
+    """A worker of a version without heartbeats claims a job that still has a heartbeat from an earlier
+    attempt (an older worker never clears or sets it): the job is judged by when it started, not taken for
+    lost at once."""
+    job_id = jobs.enqueue(db, jobs.GITHUB_EVENT).id
+    db.commit()
+    jobs.claim(db)
+    # the older worker's claim: status, started_at and attempts, heartbeat_at left from before
+    db.execute(
+        update(Job).values(
+            heartbeat_at=text("now() - interval '1 hour'"), started_at=text("now() - interval '10 minutes'")
+        )
+    )
+    db.commit()
+    assert jobs.requeue_stale(db).requeued == 0
+    db.execute(update(Job).values(started_at=text("now() - interval '31 minutes'")))
+    db.commit()
+    assert jobs.requeue_stale(db).requeued == 1
+    assert db.get(Job, job_id, populate_existing=True).heartbeat_at is None
 
 
 def test_ingest_adapters_migration_round_trip(engine: Engine, pg_url: str):

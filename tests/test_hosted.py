@@ -28,7 +28,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from cosmos import worker
+from cosmos import jobs, worker
 from cosmos.agents import hosted, prompt, service
 from cosmos.agents import jobs as agent_jobs
 from cosmos.auth import encrypt_token, utcnow
@@ -461,6 +461,26 @@ def test_a_stopping_worker_requeues_the_job(world: World):
     assert not agent_jobs.process(world.db, world.settings, store, claimed, stop=stop)
     world.db.expire_all()
     assert world.db.get(Job, job.id).status == "queued"  # type: ignore[union-attr]
+    assert mention(world, mention_id).status in ("pending", "delivered", "working")
+    assert fake.requests == []
+
+
+def test_a_job_whose_lease_was_lost_is_left_alone(world: World):
+    """The worker's heartbeat found the job requeued (its lease ran out): the hosted reply stops before its
+    next model call and leaves the job, and the mention, to the worker that holds it now."""
+    hosted_agent(world)
+    fake = world.use_provider(Provider([anthropic(text("never sent"))]))
+    mention_id = ask(world, "@triage hello")
+    claimed = jobs.claim(world.db, agent_jobs.KINDS)
+    assert claimed is not None and claimed.mention_id == mention_id
+    in_flight = jobs.InFlight()
+    in_flight.hold(jobs.Claim.of(claimed))
+    in_flight.lost = True
+    store = make_blob_store(world.settings)
+    assert not agent_jobs.process(world.db, world.settings, store, claimed, in_flight=in_flight)
+    world.db.expire_all()
+    job = world.db.get(Job, claimed.id)
+    assert job is not None and (job.status, job.error) == ("running", None)
     assert mention(world, mention_id).status in ("pending", "delivered", "working")
     assert fake.requests == []
 

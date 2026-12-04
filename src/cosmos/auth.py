@@ -175,12 +175,6 @@ def user_token(db: Session, settings: Settings, user: User) -> str | None:
     return tokens.access_token
 
 
-def is_listed(settings: Settings, login: str) -> bool:
-    """Logins in ALLOWED_LOGINS (the first project) or ADMIN_LOGINS (site admins) need no repo check."""
-    login = login.lower()
-    return login in settings.allowed_login_set or login in settings.admin_login_set
-
-
 # --- users and sessions ---------------------------------------------------------------------
 
 

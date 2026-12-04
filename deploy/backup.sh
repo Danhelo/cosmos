@@ -55,6 +55,42 @@ container_for() {
     printf '%s' "$id"
 }
 
+# Percent-decode $1 into $decoded: each %XX becomes its byte, anything else (a backslash, a `%` not followed
+# by two hex digits) stays as it is.
+percent_decode() {
+    local LC_ALL=C rest=$1 byte
+    decoded=""
+    while [[ -n $rest ]]; do
+        if [[ $rest =~ ^%([0-9A-Fa-f]{2}) ]]; then
+            printf -v byte '%b' "\\x${BASH_REMATCH[1]}"
+            decoded+=$byte
+            rest=${rest:3}
+        else
+            decoded+=${rest:0:1}
+            rest=${rest:1}
+        fi
+    done
+}
+
+# Split a database URL ($1) into $db_url, the same URL without its password, and $db_password, the password
+# decoded (empty when the URL has none). The user and password end at the last `@`, so a password with a raw
+# `@` or `/` (which a URL should percent-encode, but people paste them) is still taken out of the URL.
+split_database_url() {
+    local url=${1/postgresql+psycopg:/postgresql:} scheme rest userinfo user
+    db_url=$url
+    db_password=""
+    [[ $url =~ ^([A-Za-z][A-Za-z0-9+.-]*://)(.*)$ ]] || return 0
+    scheme=${BASH_REMATCH[1]}
+    rest=${BASH_REMATCH[2]}
+    [[ $rest == *@* ]] || return 0
+    userinfo=${rest%@*}
+    [[ $userinfo == *:* ]] || return 0
+    user=${userinfo%%:*}
+    percent_decode "${userinfo#*:}"
+    db_password=$decoded
+    db_url="${scheme}${user}@${rest##*@}"
+}
+
 require() {
     local cmd
     for cmd in "$@"; do
@@ -80,15 +116,13 @@ trap 'rm -f "$partial"' EXIT
 # --- database --------------------------------------------------------------------------------
 if [[ -n ${BACKUP_DATABASE_URL:-} ]]; then
     log "dumping database with local pg_dump"
-    url=${BACKUP_DATABASE_URL/postgresql+psycopg:/postgresql:}
-    # the password goes to pg_dump in PGPASSWORD, not on its command line (visible to `ps`)
-    if [[ $url =~ ^(postgres(ql)?://)([^:@/]+):([^@/]*)@(.*)$ ]]; then
-        password=${BASH_REMATCH[4]}
-        PGPASSWORD=$(printf '%b' "${password//%/\\x}")
+    split_database_url "$BACKUP_DATABASE_URL"
+    if [[ -n $db_password ]]; then
+        # the password goes to pg_dump in PGPASSWORD, never on its command line (visible to `ps`)
+        PGPASSWORD=$db_password
         export PGPASSWORD
-        url="${BASH_REMATCH[1]}${BASH_REMATCH[3]}@${BASH_REMATCH[5]}"
     fi
-    pg_dump --format=custom --no-owner --file="$partial" "$url"
+    pg_dump --format=custom --no-owner --file="$partial" "$db_url"
     pg_restore --list "$partial" >/dev/null
 else
     db=$(container_for "$BACKUP_DB_SERVICE")

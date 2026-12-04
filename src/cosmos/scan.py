@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import sys
 import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -71,6 +72,13 @@ ASSIGNED = (
 )
 """A name of `KEY_NAMES`, up to eight quotes, spaces, backslashes, `=` or `:`, then 32 or more key characters
 (a placeholder such as `<your-key>` or `your_key_here` is none)."""
+ASSIGNED_NEEDLES = tuple(
+    sorted({tail for n in KEY_NAMES for tail in (n[-8:].encode(), n[-8:].upper().encode())})
+)
+"""Literals one of which is in any text `ASSIGNED` matches (the last eight characters of each name, as it is
+matched: all lower case or all upper case). `ASSIGNED` starts with no literal, so the regex engine tries it at
+every byte; it runs only on text holding one of these (`bytes.find` is a fast search), which is most of the
+scanner's time saved on a log that has none."""
 
 PAYLOAD = 512
 """The longest payload read before the dot of a signed token (`cos_up_`, `cosf_`)."""
@@ -129,7 +137,29 @@ SECRET_PATTERNS: dict[str, bytes] = {
     # Last: a value assigned to a well-known variable (`KEY_NAMES`); a prefixed key there is named above.
     "API key assignment": ASSIGNED,
 }
-_COMPILED = [(label, re.compile(pattern)) for label, pattern in SECRET_PATTERNS.items()]
+
+
+class _Prefiltered:
+    """A compiled pattern that searches only text holding one of `needles` (a match always holds one)."""
+
+    def __init__(self, pattern: bytes, needles: tuple[bytes, ...]) -> None:
+        self.pattern = re.compile(pattern)
+        self.needles = needles
+
+    def _may_match(self, buf: bytes) -> bool:
+        return any(needle in buf for needle in self.needles)
+
+    def search(self, buf: bytes) -> re.Match[bytes] | None:
+        return self.pattern.search(buf) if self._may_match(buf) else None
+
+    def finditer(self, buf: bytes) -> Iterator[re.Match[bytes]]:
+        return self.pattern.finditer(buf) if self._may_match(buf) else iter(())
+
+
+_COMPILED: list[tuple[str, re.Pattern[bytes] | _Prefiltered]] = [
+    (label, _Prefiltered(pattern, ASSIGNED_NEEDLES) if pattern is ASSIGNED else re.compile(pattern))
+    for label, pattern in SECRET_PATTERNS.items()
+]
 
 CHUNK = 4 * 1024 * 1024
 OVERLAP = 256
