@@ -46,7 +46,7 @@ src/cosmos/
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
                           # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
-                          # setup-code, create-project, github-sync, compact, backup
+                          # site-admins, setup-code, create-project, github-sync, compact, backup
   agents/                 # agents in threads (v2): mentions (the one @-mention parser), inbox, hosted runner,
                           # the `cosmos agent run` bridge, templates/ (see "v2: Agents in threads")
 web/                      # React + Vite + TypeScript SPA, `npm run build` -> web/dist
@@ -673,6 +673,14 @@ and whoever registers it later is not granted anything (the server logs a warnin
 would grant it). With `:github_id` only that account counts. A user row without a GitHub account yet (a dev
 login, or a row made by `cosmos create-admin` before its first sign-in) counts by login. A malformed entry
 stops the server at start.
+
+A stored `site_admin` role is kept whatever the lists say (an admin promoted on the Admin page has one), and
+nothing demotes it on its own, including one 1.x gave whoever signed in with a listed login. `cosmos
+site-admins` lists every enabled site admin as `<login>\t<GitHub id N | no GitHub account yet>\t<source>`,
+the source `COSMOS_ADMIN_LOGINS` (holds an entry), `SUSPECT: listed login, but not the GitHub account first
+seen with it` (listed bare, and `login_pins` names another account) or `stored role only (not in
+COSMOS_ADMIN_LOGINS)`; it changes nothing (`projects.site_admins`). `cosmos serve` prints a warning at start
+naming the suspect ones, or a one-line note counting the others.
 | `COSMOS_ACCESS_CHECK_MINUTES` | `60` | how long a repo-access check is trusted (1 to 1440) |
 | `COSMOS_PROJECT_CREATION` | `approval` | `approval`: anyone may request a project and a site admin approves it; `admin`: only site admins create projects (requests are refused, users without a project cannot sign in); `open`: requests are approved at once. In `approval` and `open` any GitHub account can sign in (seeing no project until it gets one), which v1 refused: set `admin` to keep sign-in closed |
 | `COSMOS_DEFAULT_PROJECT_QUOTA_GB` | `20` | storage quota of a project without its own (0 = unlimited) |
@@ -686,7 +694,8 @@ stops the server at start.
 - `cosmos login --url URL [--project SLUG]` checks the token can open the project ("X cannot open project P
   (projects: ...)" otherwise), saves it and prints `(project P)`.
 - `cosmos create-project SLUG --name N [--repo owner/name ...] [--description D]` (no GitHub check: for the
-  server operator); `cosmos create-admin LOGIN` makes a site admin. `cosmos compact` also purges projects
+  server operator); `cosmos create-admin LOGIN` makes a site admin; `cosmos site-admins` lists them (see
+  `COSMOS_ADMIN_LOGINS`). `cosmos compact` also purges projects
   deleted 30+ days ago (`CompactResult.projects_purged`).
 
 ### Frontend routes
@@ -2044,7 +2053,7 @@ setup that registers the GitHub App, and versions the CLI and server compare.
   `cosmos-evals[server]` serves the pages. The server serves `COSMOS_WEB_DIST`, else `web/dist` of the working
   directory or the checkout, else the package's `cosmos/web`; with none of them the API works, every page is a
   404, and `cosmos serve` prints a warning saying so.
-- Server commands (`serve`, `worker`, `migrate`, `reindex`, `health`, `rescan`, `create-admin`, `setup-code`,
+- Server commands (`serve`, `worker`, `migrate`, `reindex`, `health`, `rescan`, `create-admin`, `site-admins`, `setup-code`,
   `create-project`, `github-sync`, `compact`, `backup`) are listed under "Server commands" in `--help`. Without the extra they exit 1 with
   ``error: `cosmos <command>` is a server command, and this install has no server (missing ...): pip install
   'cosmos-evals[server]'`` instead of an import error.

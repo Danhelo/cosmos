@@ -239,6 +239,46 @@ def holds_listed_login(db: Session | None, user: User, entries: dict[str, int | 
     return pinned is None or pinned.github_id == user.github_id
 
 
+@dataclass(frozen=True)
+class SiteAdmin:
+    """A site admin, and whether COSMOS_ADMIN_LOGINS covers them (`site_admins`)."""
+
+    login: str
+    github_id: int | None
+    covered: bool
+    """Their login is listed and they hold it (`holds_listed_login`)."""
+    suspect: bool
+    """Their login is listed bare, but the GitHub account first seen with it is another one: cosmos 1.x made
+    whoever signed in with a listed login a site admin, so a login GitHub freed and someone else registered
+    may have left this account a stored `site_admin` role."""
+
+
+def site_admins(db: Session, settings: Settings) -> list[SiteAdmin]:
+    """Every enabled site admin (a stored `site_admin` role, or a held COSMOS_ADMIN_LOGINS entry), by login.
+    Nothing is changed: an operator reviews those not `covered` (an admin promoted by hand is one too)."""
+    entries = settings.admin_login_entries
+    users = db.scalars(
+        select(User).where(
+            User.disabled.is_(False), (User.role == "site_admin") | (func.lower(User.login).in_(entries))
+        )
+    ).all()
+    found = []
+    for user in sorted(users, key=lambda u: u.login.lower()):
+        covered = holds_listed_login(db, user, entries)
+        if not covered and user.role != "site_admin":
+            continue
+        pin = db.get(LoginPin, user.login.lower())
+        suspect = (
+            not covered
+            and entries.get(user.login.lower(), 0) is None
+            and pin is not None
+            and user.github_id is not None
+            and pin.github_id != user.github_id
+        )
+        found.append(SiteAdmin(user.login, user.github_id, covered, suspect))
+    return found
+
+
 def is_site_admin(settings: Settings, user: User) -> bool:
     if user.role == "site_admin":
         return True

@@ -671,6 +671,21 @@ it cannot reach it, so point a load balancer's readiness check there. The worker
 30 seconds; `cosmos worker --check` exits 1 when it is older than two minutes, and the compose file uses it as
 the worker's healthcheck (`docker compose ps` shows the worker "unhealthy" when it is stuck).
 
+### Upgrading from 1.x: review the site admins
+
+1.x made any GitHub account that signed in with a login in `COSMOS_ADMIN_LOGINS` a site admin and stored that
+role. GitHub frees a renamed or deleted account's login for anyone to register, so on a server where that
+happened, a stranger's account may hold a stored `site_admin` role. 2.0 grants a listed login only to the
+account first seen with it, but it does not take a stored role away on its own. After upgrading, run
+
+```bash
+docker compose exec web cosmos site-admins
+```
+
+It lists every site admin and marks one as `SUSPECT` when it signs in with a listed login from another GitHub
+account than the one first seen with it; `cosmos serve` also warns about those at start. Demote anyone you do
+not recognise on the Admin page, and pin the real accounts as `login:github_id` in `COSMOS_ADMIN_LOGINS`.
+
 ### Rolling back an upgrade
 
 Migrations only move forward when the server starts, so an older image may not run against a database that a

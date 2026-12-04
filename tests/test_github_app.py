@@ -23,7 +23,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
-from cosmos import auth, cli, feedback, jobs, mail, migrations, notifications, setup, site_secrets
+from cosmos import auth, cli, feedback, jobs, mail, migrations, notifications, projects, setup, site_secrets
 from cosmos.api.app import create_app
 from cosmos.config import Settings
 from cosmos.github_app import client as app_client_module
@@ -36,6 +36,7 @@ from cosmos.models import (
     GitHubDelivery,
     GitHubInstallation,
     Job,
+    LoginPin,
     Project,
     ProjectMember,
     ProjectRepo,
@@ -1093,6 +1094,44 @@ def test_a_reregistered_admin_login_is_not_a_site_admin(make_app, app_settings, 
         assert renamed.get("/api/me").json()["site_role"] == "site_admin"
     stranger_row = db.scalar(select(User).where(User.github_id == 666))
     assert stranger_row.role == "user"
+
+
+def test_site_admins_from_a_recycled_login_are_named_for_review(app_settings, db, monkeypatch, capsys):
+    """Under 1.x whoever signed in with a listed login got a stored `site_admin` role. Nothing demotes them
+    on its own: `cosmos site-admins` and the start of `cosmos serve` name them for the operator."""
+    settings = app_settings.model_copy(update={"admin_logins": "alice,bob:42"})
+    db.add_all(
+        [
+            User(login="alice~1001", github_id=1001, role="site_admin"),  # the real alice, renamed
+            User(login="alice", github_id=666, role="site_admin"),  # took the freed login under 1.x
+            User(login="bob", github_id=42, role="user"),  # holds `bob:42`
+            User(login="carol", github_id=5, role="site_admin"),  # promoted by hand
+            User(login="dave", github_id=6, role="site_admin", disabled=True),
+        ]
+    )
+    db.add(LoginPin(login="alice", github_id=1001))
+    db.commit()
+    assert projects.site_admins(db, settings) == [
+        projects.SiteAdmin("alice", 666, covered=False, suspect=True),
+        projects.SiteAdmin("alice~1001", 1001, covered=False, suspect=False),
+        projects.SiteAdmin("bob", 42, covered=True, suspect=False),
+        projects.SiteAdmin("carol", 5, covered=False, suspect=False),
+    ]
+    assert db.scalar(select(User.role).where(User.github_id == 666)) == "site_admin"  # not demoted
+    monkeypatch.setattr(cli, "_settings", lambda: settings)
+    result = CliRunner().invoke(cli.app, ["site-admins"])
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    assert (
+        lines[0]
+        == "alice\tGitHub id 666\tSUSPECT: listed login, but not the GitHub account first seen with it"
+    )
+    assert lines[2] == "bob\tGitHub id 42\tCOSMOS_ADMIN_LOGINS"
+    assert lines[3] == "carol\tGitHub id 5\tstored role only (not in COSMOS_ADMIN_LOGINS)"
+    cli.warn_site_admins(settings)
+    said = capsys.readouterr().err
+    assert "site admin(s) alice sign in with a login COSMOS_ADMIN_LOGINS lists" in said
+    assert "cosmos site-admins" in said
 
 
 def test_an_admin_login_can_name_its_github_account(make_app, app_settings, github):
