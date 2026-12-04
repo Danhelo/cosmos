@@ -224,20 +224,19 @@
 .first-run-steps .step-title {
   font-weight: 600;
 }
-/* a command and its copy button on one row at every width: the code shrinks and scrolls sideways inside itself,
-   the button keeps its size at the right (`.first-run` first, so these win over Home's own first-run rules) */
+/* a command and its copy button on one row at every width: the code wraps between its words (never inside one,
+   so nothing is cut off or hidden in a sideways scroll), the button keeps its size at the right (`.first-run`
+   first, so these win over Home's own first-run rules) */
 .first-run .first-run-steps .command {
   display: flex;
   flex-wrap: nowrap;
   justify-content: flex-start;
+  align-items: flex-start;
   max-width: 100%;
 }
 .first-run .first-run-steps .command code {
   min-width: 0;
-  overflow-x: auto;
-  white-space: nowrap;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  white-space: normal;
 }
 .first-run .first-run-steps .command .nowrap {
   white-space: nowrap;

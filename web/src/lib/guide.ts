@@ -35,22 +35,23 @@ export function uploadCommands(origin: string, project: string | undefined | nul
     /** Asks for the API token (hidden) and keeps it, the URL and the project in ~/.config/cosmos/config.json. */
     login: `cosmos login --url ${base} --project ${slug}`,
     doctor: "cosmos doctor",
-    /** ma-auto-evals' offline run: no model key, no cost. */
-    mockRun: "uv run python -m experiments.run --mock --pr PR",
-    dryRun: "cosmos upload logs/live/RUN --dry-run",
-    upload: "cosmos upload logs/live/RUN",
-    /** Any folder of Inspect logs, or one log. */
-    inspect: "cosmos upload path/to/logs",
+    /** Any Inspect eval: Inspect writes its logs to ./logs unless told otherwise. */
+    inspectRun: "inspect eval TASK.py --model PROVIDER/MODEL",
+    dryRun: "cosmos upload ./logs --dry-run",
+    upload: "cosmos upload ./logs",
+    /** One framework's runner, as an example: ma-auto-evals' offline audit (no model key, no cost). */
+    frameworkRun: "uv run python -m orbit_audit.l1.run --mock --pr PR",
+    frameworkUpload: "cosmos upload logs/live/RUN",
   };
 }
 
-/** Where the CI job writes its run, and the upload action reads it. */
-export const CI_RUN_DIR = "logs/live/ci";
+/** Where the CI job writes its logs, and the upload action reads them. */
+export const CI_RUN_DIR = "logs/ci";
 
-/** A GitHub Actions job's last two steps (docs/ci-upload.md): write the run to a known folder, then upload it. */
+/** A GitHub Actions job's last two steps (docs/ci-upload.md): run the eval into a known folder, then upload it. */
 export function actionStep(origin: string, project: string | undefined | null): string {
   return [
-    `- run: uv run python -m experiments.run --mock --out ${CI_RUN_DIR}`,
+    `- run: inspect eval TASK.py --model PROVIDER/MODEL --log-dir ${CI_RUN_DIR}`,
     "- uses: Danhelo/cosmos/action@v2",
     "  with:",
     `    run-dir: ${CI_RUN_DIR}`,

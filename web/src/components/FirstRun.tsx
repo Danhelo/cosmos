@@ -23,8 +23,8 @@ export function FirstRun({ project, canUpload, labelledBy }: { project: string; 
             <Command text={`cosmos login --url ${origin}`} />
           </li>
           <li>
-            <span className="step-title">Upload a run folder or an Inspect log</span>
-            <Command text={`cosmos upload path/to/run --project ${project}`} />
+            <span className="step-title">Upload a folder of Inspect logs, or one log</span>
+            <Command text={`cosmos upload ./logs --project ${project}`} />
           </li>
           <li>
             <span className="step-title">Or upload from GitHub Actions</span>
