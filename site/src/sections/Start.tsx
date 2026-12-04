@@ -11,7 +11,7 @@ import { BODY, TITLE } from "@/scene/typography";
 
 export function Start() {
   return (
-    <section id="start" aria-labelledby="start-title" className="relative scroll-mt-16 pt-[18vh] pb-[12vh]">
+    <section id="start" aria-labelledby="start-title" className="relative scroll-mt-16 pt-[6vh] pb-[12vh]">
       <div className="mx-auto grid w-full max-w-[1120px] min-w-0 gap-10 px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:items-center lg:gap-16">
         <div className="min-w-0">
           <h2 id="start-title" className={TITLE}>
