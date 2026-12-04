@@ -153,8 +153,9 @@ export function ProjectsPage() {
     if (freshKey) saveSeenRequests([...seen, ...freshKey.split(",").map(Number)]);
   }, [freshKey, seen]);
   if (!me) return <div className="page"><Loading rows={6} /></div>;
-  // Links from before projects (`/?pr=22&sha=…`) open the current project's runs.
-  if (slug && [...params.keys()].length) return <Navigate to={runsPath(slug, params)} replace />;
+  // Links from before projects (`/?pr=22&sha=…`) open the current project's runs (the mock's own knobs,
+  // `?mock_slow=1` and the like, are not such a link).
+  if (slug && [...params.keys()].some((key) => !key.startsWith("mock_"))) return <Navigate to={runsPath(slug, params)} replace />;
   if (!me.projects.length) return <NoProjects requests={mine} fresh={fresh} />;
   if (me.projects.length === 1) {
     // Straight into the only project, unless a site admin has decided one of the caller's requests since

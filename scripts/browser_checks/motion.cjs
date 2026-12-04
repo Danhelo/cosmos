@@ -4,10 +4,16 @@
 // browser_check.cjs calls run() once per configuration (it is in REFRESH_CHECKS) with the tour's pages; alone,
 // against a mock build (`npm run build:mock`):
 //   node scripts/browser_checks/motion.cjs [--dist web/dist-mock] [--configs light-1280,...] [--only REGEX]
-//                                          [--parts 1,2,3] [--slow] [--repeat N]
+//                                          [--parts 1,2,3] [--slow] [--jitter [SEED]] [--late-fonts MS]
+//                                          [--repeat N]
 // --only picks the pages of parts 1 and 2 by label; --slow opens those pages with the mock's slow answers
-// (`?mock_slow=1`: every request 800 ms, so a placeholder is drawn before any data lands); --repeat runs the
-// whole check N times (a shift that depends on when answers land shows on some runs only).
+// (`?mock_slow=1`: every request 800 ms, so a placeholder is drawn before any data lands); --jitter with
+// staggered answers (`?mock_jitter=S`: each request 40 to 1500 ms from a generator seeded with S, so the
+// answers land one by one, in an order of their own; S is SEED (default 1) plus the round times 1000 plus the
+// page's place in the list, printed with any problem); --repeat runs the whole check N times (a shift that
+// depends on when answers land shows on some runs only); --late-fonts answers every .woff2 MS later (a busy
+// machine's font faces, which once landed after the first paint and rewrapped a row). On the mock, a page is settled only once no request
+// is waiting for its answer (`window.__mockPending`), so a late answer's shift is measured too.
 // It visits contrast.cjs's page list (PAGES with a server, MOCK_PAGES alone); a page of the list that does not
 // load is a problem, so coverage cannot shrink unseen. An init script on every page records animationstart and
 // transitionrun events (target, name or property, computed duration), calls to document.startViewTransition,
@@ -130,6 +136,8 @@ async function settle(page, url, selector) {
   await page.waitForLoadState("networkidle");
   await page.locator(selector).first().waitFor({ timeout: 15000 });
   await page.waitForFunction(() => !document.querySelector(".skeleton"), null, { timeout: 15000 }).catch(() => undefined);
+  // the mock's answers still on their way (staggered answers land up to 1.5 s apart)
+  await page.waitForFunction(() => !window.__mockPending, null, { timeout: 15000 }).catch(() => undefined);
 }
 
 const resetLog = (page) => page.evaluate(() => Object.assign(window.__motion, { events: [], views: 0 }));
@@ -324,7 +332,8 @@ async function still(page, f, label, url, selector, mock) {
 // ------------------------------------------------------------------ part 2: at rest with motion on
 
 async function atRest(page, f, label, url, selector) {
-  const where = `at rest ${label}`;
+  const seed = new URL(url).searchParams.get("mock_jitter");
+  const where = `at rest ${label}${seed ? ` (mock_jitter=${seed})` : ""}`;
   f.ran("at rest");
   await page.goto("about:blank");
   await settle(page, url, selector);
@@ -740,12 +749,13 @@ async function peekRises(page, f, pages, mock) {
  * Runs the parts of `parts` for `cfg` over `pages` ([label, absolute url, selector]) and returns the findings.
  * `contextOptions` go to every context (a stack's signed-in storageState).
  */
-async function check(browser, cfg, pages, { parts = [1, 2, 3], mock = false, contextOptions = {} } = {}) {
+async function check(browser, cfg, pages, { parts = [1, 2, 3], mock = false, contextOptions = {}, lateFonts = 0 } = {}) {
   const f = new Findings(cfg);
   const { name, ...options } = cfg;
   const make = async (reducedMotion) => {
     const context = await checkContext(browser, { ...options, ...contextOptions, reducedMotion });
     await context.addInitScript(recorder);
+    if (lateFonts) await context.route(/\.woff2(\?.*)?$/, (route) => new Promise((resolve) => setTimeout(resolve, lateFonts)).then(() => route.continue()));
     const page = await context.newPage();
     page.on("pageerror", (err) => f.problem("page", `page error: ${err.message.split("\n")[0]}`));
     return { context, page };
@@ -821,7 +831,10 @@ async function main(argv) {
   const names = (arg("configs") || CONFIGS.map((c) => c.name).join(",")).split(",");
   const parts = (arg("parts") || "1,2,3").split(",").map(Number);
   const slow = argv.includes("--slow");
+  const jitterAt = argv.indexOf("--jitter");
+  const jitter = jitterAt < 0 ? null : Number(/^\d+$/.test(argv[jitterAt + 1] || "") ? argv[jitterAt + 1] : 1);
   const repeat = Math.max(1, Number(arg("repeat") || 1));
+  const lateFonts = Math.max(0, Number(arg("late-fonts") || 0));
   const { chromium } = require("playwright");
   const server = await serve(dist);
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -832,9 +845,9 @@ async function main(argv) {
       for (const cfg of CONFIGS.filter((c) => names.includes(c.name))) {
         // the movements read pages by label, so they get the whole list whatever --only picks
         const all = MOCK_PAGES.map(([label, url, selector]) => [label, `${base}${url}`, selector]);
-        const slowed = (url) => (slow ? `${url}${url.includes("?") ? "&" : "?"}mock_slow=1` : url);
-        const pages = all.filter(([label]) => !only || only.test(label)).map(([label, url, selector]) => [label, slowed(url), selector]);
-        const f = await check(browser, cfg, pages, { parts: parts.filter((p) => p !== 3), mock: true });
+        const knob = (url, i) => [slow ? "mock_slow=1" : "", jitter === null ? "" : `mock_jitter=${jitter + round * 1000 + i}`].filter(Boolean).reduce((u, k) => `${u}${u.includes("?") ? "&" : "?"}${k}`, url);
+        const pages = all.map(([label, url, selector], i) => [label, knob(url, i), selector]).filter(([label]) => !only || only.test(label));
+        const f = await check(browser, cfg, pages, { parts: parts.filter((p) => p !== 3), mock: true, lateFonts });
         if (parts.includes(3)) {
           const g = await check(browser, cfg, all, { parts: [3], mock: true });
           f.problems.push(...g.problems);
