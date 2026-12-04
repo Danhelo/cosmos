@@ -6,7 +6,7 @@ import json
 import zipfile
 
 import pytest
-from conftest import dev_login
+from conftest import collect_files, dev_login
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -72,9 +72,22 @@ def test_reupload_is_deduplicated(uploader_client: TestClient, upload_run, mockr
     body = response.json()
     assert body["missing"] == [] and body["run_slug"] != first
     assert body["url"] == f"http://testserver/runs/{body['run_slug']}"
+    assert body["same_as"] is None  # the same contents, but not the same files
     assert db.scalar(select(func.count()).select_from(Commit)) == 1
     finish = uploader_client.post(f"/api/uploads/{body['run_slug']}/finish")
     assert finish.json() == {"run_slug": body["run_slug"], "status": "queued", "url": body["url"]}
+
+
+def test_an_upload_of_the_same_files_names_the_run_that_has_them(
+    uploader_client: TestClient, upload_run, mockrun_dir, db
+):
+    first = upload_run(uploader_client, mockrun_dir, MANIFEST)
+    files = collect_files(mockrun_dir)
+    body = announce(uploader_client, files, MANIFEST).json()
+    assert body["same_as"] == {"slug": first, "url": f"http://testserver/runs/{first}"}
+    # the new run is still uploading: it is not offered to the next upload, the first one still is
+    files.pop(next(iter(files)))
+    assert announce(uploader_client, files, MANIFEST).json()["same_as"] is None  # one file fewer
 
 
 def test_put_verifies_hash_and_size(uploader_client: TestClient):

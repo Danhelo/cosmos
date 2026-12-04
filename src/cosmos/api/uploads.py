@@ -27,7 +27,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, and_, select
+from sqlalchemy import ColumnElement, and_, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -506,17 +506,51 @@ def create_upload(
     db.flush()
     missing = _missing(db, run)
     queue_check(db, run)
+    same = _same_files(db, run, announced)
     db.commit()
-    return _created(settings, caller, run, missing, resumed=False)
+    return _created(settings, caller, run, missing, resumed=False, same=same)
 
 
-def _created(settings: Settings, caller: Caller, run: Run, missing: list[str], *, resumed: bool) -> dict:
+def _same_files(db: Session, run: Run, announced: dict[str, str]) -> Run | None:
+    """The latest other live run of the project with exactly these files (paths and contents), if any."""
+    if not announced:
+        return None
+    pairs = tuple_(RunFile.path, RunFile.sha256).in_(list(announced.items()))
+    holding = (
+        select(RunFile.run_id).where(pairs).group_by(RunFile.run_id).having(func.count() == len(announced))
+    )
+    total = select(func.count()).select_from(RunFile).where(RunFile.run_id == Run.id).scalar_subquery()
+    return db.scalar(
+        select(Run)
+        .where(
+            Run.id.in_(holding),
+            Run.id != run.id,
+            Run.project_id == run.project_id,
+            Run.deleted_at.is_(None),
+            Run.status != "uploading",
+            total == len(announced),
+        )
+        .order_by(Run.id.desc())
+        .limit(1)
+    )
+
+
+def _created(
+    settings: Settings,
+    caller: Caller,
+    run: Run,
+    missing: list[str],
+    *,
+    resumed: bool,
+    same: Run | None = None,
+) -> dict:
     """The answer of `POST /api/uploads`; a CI upload also gets the token that continues it."""
     created: dict[str, Any] = {
         "run_slug": run.slug,
         "missing": missing,
         "url": settings.run_url(run.slug),
         "resumed": resumed,
+        "same_as": {"slug": same.slug, "url": settings.run_url(same.slug)} if same is not None else None,
     }
     if isinstance(caller, CiCaller):
         created["upload_token"] = issue_upload_token(settings, run.slug, caller.ci)
