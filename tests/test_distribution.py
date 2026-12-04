@@ -648,8 +648,8 @@ def test_ci_runs_once_per_commit_and_tests_every_python() -> None:
     assert "COSMOS_TEST_DATABASE_URL" in python["env"]
     assert "npm run lint" in _runs(jobs["web"])
     assert "scripts/e2e_checks.sh" in _runs(jobs["e2e"])
-    browser = _runs(jobs["browser"])
-    assert "for check in kit contrast reading motion print" in browser
+    assert jobs["browser"]["strategy"]["matrix"]["check"] == ["kit", "contrast", "reading", "motion", "print"]
+    assert 'scripts/browser_checks/$CHECK.cjs" --dist web/dist-mock' in _runs(jobs["browser"])
     assert re.fullmatch(r"\d+\.\d+\.\d+", jobs["browser"]["env"]["PLAYWRIGHT_VERSION"])
 
 
