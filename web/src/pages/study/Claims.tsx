@@ -7,7 +7,7 @@ import type { Claim, ClaimAccuracy, StudyDetail } from "../../api";
 import { useBlindClick } from "../../components/BlindReview";
 import { Veil } from "../../components/Veil";
 import { blindReviewPath } from "../../lib/blind";
-import { Callout, EmptyState } from "../../components/ui";
+import { Callout, DisplayText, EmptyState } from "../../components/ui";
 import { judgementLabel, outcomeGroups, OUTCOME_TITLES, rowNote } from "../../lib/claims";
 import { scrollRestoring } from "../../lib/scrollMemory";
 import { ClaimCard } from "./ClaimCard";
@@ -27,7 +27,7 @@ function ClaimRow({ claim, note, kind, onOpen }: { claim: Claim; note: string | 
     <button type="button" id={`claim-row-${claim.idx}`} className="claim-row" aria-expanded="false" aria-controls={`claim-${claim.idx}`} onClick={onOpen}>
       <span className="claim-idx mono">#{claim.idx}</span>
       <span className="claim-row-text">
-        <span className={claim.text ? "claim-words" : "claim-words claim-words-empty"}>{claim.text || "The auditor gave no words for this claim."}</span>
+        <span className={claim.text ? "claim-words" : "claim-words claim-words-empty"}>{claim.text ? <DisplayText text={claim.text} /> : "The auditor gave no words for this claim."}</span>
         {kind ? <KindLine claim={claim} className="claim-row-kind" /> : null}
       </span>
       {note ? <span className="claim-row-note">{note}</span> : null}
@@ -42,7 +42,7 @@ function BlindRow({ claim, slug }: { claim: Claim; slug: string }) {
     <Link to={blindReviewPath(slug, claim.idx)} className="claim-row" aria-label={`Answer claim ${claim.idx} blind`} onClick={start}>
       <span className="claim-idx mono">#{claim.idx}</span>
       <span className="claim-row-text">
-        <span className={claim.text ? "claim-words" : "claim-words claim-words-empty"}>{claim.text || "The auditor gave no words for this claim."}</span>
+        <span className={claim.text ? "claim-words" : "claim-words claim-words-empty"}>{claim.text ? <DisplayText text={claim.text} /> : "The auditor gave no words for this claim."}</span>
         <KindLine claim={claim} className="claim-row-kind" />
       </span>
     </Link>

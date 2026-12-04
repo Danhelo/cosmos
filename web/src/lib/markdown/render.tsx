@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { CopyButton } from "../../components/CopyButton";
 import { ScopedLink } from "../../components/ScopedLink";
 import { CiteChip } from "../../components/CiteChip";
+import { DisplayText } from "../../components/ui/DisplayText";
 import { hostOf, safeHref, type Citation } from "./links";
 import { plainOf } from "./inline";
 import type { Align, Block, ImageNode, Inline, LinkNode } from "./types";
@@ -38,14 +39,14 @@ function block(b: Block, key: number, o: RenderOptions, first: boolean): ReactNo
       if (first && plainOf(b.children).length <= LEAD_MAX) {
         return (
           <p key={key} className="serif md-lead">
-            {inlines(b.children, o)}
+            {inlines(b.children, o, true)}
           </p>
         );
       }
       return <p key={key}>{inlines(b.children, o)}</p>;
     case "heading": {
       const Tag = HEADINGS[Math.min(5, Math.max(0, b.level + (o.headingBase ?? 3) - 1))]!;
-      return <Tag key={key}>{inlines(b.children, o)}</Tag>;
+      return <Tag key={key}>{inlines(b.children, o, true)}</Tag>;
     }
     case "list": {
       const items = b.items.map((item, i) => (
@@ -101,22 +102,24 @@ function alignClass(align: Align | undefined): string | undefined {
   return align ? ALIGN[align] : undefined;
 }
 
-function inlines(nodes: Inline[], o: RenderOptions): ReactNode[] {
-  return nodes.map((n, i) => inline(n, i, o));
+/** `display`: a heading or the serif lead, whose ids and numbers leave the serif (DisplayText). */
+function inlines(nodes: Inline[], o: RenderOptions, display = false): ReactNode[] {
+  return nodes.map((n, i) => inline(n, i, o, display));
 }
 
-function inline(n: Inline, key: number, o: RenderOptions): ReactNode {
+function inline(n: Inline, key: number, o: RenderOptions, display: boolean): ReactNode {
   switch (n.type) {
     case "text": {
       const custom = o.renderText?.(n.value, n.offset);
-      return custom === undefined ? n.value : <Keyed key={key}>{custom}</Keyed>;
+      if (custom !== undefined) return <Keyed key={key}>{custom}</Keyed>;
+      return display && /\p{N}/u.test(n.value) ? <DisplayText key={key} text={n.value} /> : n.value;
     }
     case "em":
-      return <em key={key}>{inlines(n.children, o)}</em>;
+      return <em key={key}>{inlines(n.children, o, display)}</em>;
     case "strong":
-      return <strong key={key}>{inlines(n.children, o)}</strong>;
+      return <strong key={key}>{inlines(n.children, o, display)}</strong>;
     case "del":
-      return <del key={key}>{inlines(n.children, o)}</del>;
+      return <del key={key}>{inlines(n.children, o, display)}</del>;
     case "code":
       return <code key={key}>{n.value}</code>;
     case "break":
@@ -128,7 +131,7 @@ function inline(n: Inline, key: number, o: RenderOptions): ReactNode {
         </span>
       );
     case "link": {
-      const children = inlines(n.children, o);
+      const children = inlines(n.children, o, display);
       const custom = o.renderLink?.(n, children);
       if (custom !== undefined) return <Keyed key={key}>{custom}</Keyed>;
       if (n.citation) return <CiteChip key={key} citation={n.citation} onCitation={o.onCitation} />;

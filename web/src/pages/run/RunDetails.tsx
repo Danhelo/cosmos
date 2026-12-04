@@ -7,6 +7,7 @@ import { CopyButton } from "../../components/CopyButton";
 import { HealthBadge, HealthIcon } from "../../components/Health";
 import { Facts } from "../../components/panel/Details";
 import { ScopedLink } from "../../components/ScopedLink";
+import { DisplayText } from "../../components/ui";
 import { adapterBadges } from "../../lib/adapters";
 import { formatBytes, formatDate, plural, pretty } from "../../lib/format";
 import { ciLabel } from "../../lib/github";
@@ -42,7 +43,7 @@ export function asideFindings(findings: readonly Finding[]): number[] {
 export function FindingText({ finding, id, clamp }: { finding: Finding; id?: string; clamp?: ReactNode }) {
   return (
     <div className="finding" id={id}>
-      {finding.title ? <p className="finding-title serif">{finding.title}</p> : null}
+      {finding.title ? <p className="finding-title serif"><DisplayText text={finding.title} /></p> : null}
       {finding.body ? <p className="finding-body">{finding.body}</p> : null}
       {!finding.title && !finding.body ? <pre className="code small">{pretty(finding)}</pre> : null}
       {clamp}

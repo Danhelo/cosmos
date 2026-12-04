@@ -6,7 +6,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode }
 import { Link } from "react-router-dom";
 import { api, type Claim, type ClaimJudgement } from "../../api";
 import { openThread } from "../../components/threads/store";
-import { Button } from "../../components/ui";
+import { Button, DisplayText } from "../../components/ui";
 import { judgementForKey, judgementLabel, peopleLine } from "../../lib/claims";
 import { formatP } from "../../lib/results";
 import { AnswerButtons, CitationList, KindLine, VerdictBadge } from "./ClaimParts";
@@ -190,7 +190,7 @@ export function ClaimCard({ claim, slug, share, comment, onChange, onFold }: { c
         <h3 className="claim-card-title">
           <button type="button" id={`${id}-head`} className="claim-card-fold" aria-expanded="true" aria-controls={`${id}-body`} onClick={onFold}>
             <span className="claim-idx mono">#{claim.idx}</span>
-            <span className={claim.text ? "claim-words" : "claim-words claim-words-empty"}>{claim.text || "The auditor gave no words for this claim."}</span>
+            <span className={claim.text ? "claim-words" : "claim-words claim-words-empty"}>{claim.text ? <DisplayText text={claim.text} /> : "The auditor gave no words for this claim."}</span>
           </button>
         </h3>
         <KindLine claim={claim} className="claim-card-kind" />

@@ -6,7 +6,7 @@ import { useMemo } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, reviewReader, type ReviewQueue } from "../api";
 import { ErrorBox, Loading } from "../components/States";
-import { ButtonLink, COLUMNS_QUERY, useMediaQuery } from "../components/ui";
+import { ButtonLink, COLUMNS_QUERY, DisplayText, useMediaQuery } from "../components/ui";
 import { ReaderContext, useAsync, useDocumentTitle, useEnterProject } from "../hooks";
 import { valueText } from "../lib/review";
 import { ItemNotFound } from "./NotFound";
@@ -61,7 +61,7 @@ export function StudyReviewFramePage() {
       {claim ? (
         <>
           <p className="review-frame-idx mono">Claim {claim.idx}</p>
-          <p className="review-frame-words">{claim.text || <span className="review-words-empty">The auditor gave no words for this claim.</span>}</p>
+          <p className="review-frame-words">{claim.text ? <DisplayText text={claim.text} /> : <span className="review-words-empty">The auditor gave no words for this claim.</span>}</p>
         </>
       ) : null}
       <div className="review-frame-actions">

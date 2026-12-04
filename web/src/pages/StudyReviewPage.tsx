@@ -8,7 +8,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { ApiError, api, type ClaimJudgement, type ReviewQueue } from "../api";
 import { useShortcuts } from "../components/Shortcuts";
 import { ErrorBox } from "../components/States";
-import { Button, ButtonLink, cx, EmptyState, Icon, Kbd, Skeleton, useArrival, useTouch } from "../components/ui";
+import { Button, ButtonLink, cx, DisplayText, EmptyState, Icon, Kbd, Skeleton, useArrival, useTouch } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { queueStartingBlind, START_FAILED, StartFailed } from "../lib/blind";
 import { JUDGEMENTS, judgementLabel } from "../lib/claims";
@@ -306,7 +306,7 @@ function Review({ queue }: { queue: ReviewQueue }) {
             <div className="review-claim-head">
               <KindLine claim={claim} lead="The auditor's claim · " className="review-kind" />
               <h1 id="review-claim-words" ref={headingRef} tabIndex={-1} className={cx("review-words", claim.text.length > LONG_WORDS && "review-words-long")}>
-                {claim.text || <span className="review-words-empty">The auditor gave no words for this claim.</span>}
+                {claim.text ? <DisplayText text={claim.text} /> : <span className="review-words-empty">The auditor gave no words for this claim.</span>}
               </h1>
             </div>
             <Evidence slug={slug} claim={claim} />

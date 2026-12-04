@@ -12,7 +12,7 @@ import { isAppPath, refLabel } from "../../lib/writeup";
 import { RunStatusBadge } from "../Badges";
 import { ScopedLink, useInScope } from "../ScopedLink";
 import { StarStrip } from "../Stars";
-import { Badge, CitationChip } from "../ui";
+import { Badge, CitationChip, DisplayText } from "../ui";
 
 const CHIP_KIND: Record<ReportRef["kind"], CitationKind> = { call: "message", claim: "claim", post: "message", run: "run", sample: "sample", message: "message" };
 
@@ -90,7 +90,7 @@ export function UnfurlBlock({ of: r, card = false }: { of: ReportRef; card?: boo
             ) : null}
             <ClaimMark claim={{ recount: { holds } as Claim["recount"], veiled: false }} />
           </div>
-          <p className={card ? "unfurl-claim-text unfurl-claim-text-card" : "unfurl-claim-text serif"}>{r.text}</p>
+          <p className={card ? "unfurl-claim-text unfurl-claim-text-card" : "unfurl-claim-text serif"}><DisplayText text={r.text} /></p>
         </div>
       );
     }

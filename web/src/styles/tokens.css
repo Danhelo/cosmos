@@ -42,6 +42,8 @@
   --lh-prose: 26px;
   --lh-prose-14: 22px;
   --text-code: 0.92em;
+  /* an id or a number inside serif display (DisplayText): the serif's small x-height wants a smaller face */
+  --text-in-display: 0.84em;
 
   /* space */
   --s-2: 2px;

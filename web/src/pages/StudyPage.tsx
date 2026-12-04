@@ -15,7 +15,7 @@ import { ErrorBox } from "../components/States";
 import { ToolCallLinks } from "../components/toolCallLinks";
 import { StudyWriteup } from "../components/reports/StudyWriteup";
 import { Veil } from "../components/Veil";
-import { Badge, ButtonLink, Callout, cx, EmptyState, Markdown, OverflowMenu, PageHeader, Panel, Skeleton, Tabs, tabId, useArrival, useToast, type MenuEntry, type TabItem } from "../components/ui";
+import { Badge, ButtonLink, Callout, cx, DisplayText, EmptyState, Markdown, OverflowMenu, PageHeader, Panel, Skeleton, Tabs, tabId, useArrival, useToast, type MenuEntry, type TabItem } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useReloadMe, useShare } from "../hooks";
 import { blindReviewAction, canReviewBlind } from "../lib/blind";
 import { accuracyLines } from "../lib/claims";
@@ -76,7 +76,7 @@ function LaunchRow({ launch, index }: { launch: StudyLaunch; index: number }) {
         {launch.seq !== null ? <span className="study-launch-call mono">call {launch.seq}</span> : null}
         <span className="study-launch-spend study-num">{launch.spend !== null ? usd(launch.spend) : <span className="muted">no spend</span>}</span>
       </div>
-      {launch.reason ? <p className="study-reason">{launch.reason}</p> : <p className="study-reason-none">The auditor gave no reason before the call.</p>}
+      {launch.reason ? <p className="study-reason"><DisplayText text={launch.reason} /></p> : <p className="study-reason-none">The auditor gave no reason before the call.</p>}
       {launch.launch_reason ? <p className="study-launch-why">{launch.launch_reason}</p> : null}
       {launch.variants.length ? (
         <ul className="study-variants">
@@ -97,7 +97,7 @@ function LaunchRow({ launch, index }: { launch: StudyLaunch; index: number }) {
                   </Badge>
                   {v.epochs_done ? <Count n={v.epochs_done} word="epoch" /> : null}
                 </span>
-                {v.rationale ? <span className="study-variant-rationale">{v.rationale}</span> : null}
+                {v.rationale ? <span className="study-variant-rationale"><DisplayText text={v.rationale} /></span> : null}
                 {v.problems.map((p, j) => (
                   <span key={`p${j}`} className="study-variant-note">
                     problem: {p}
@@ -270,7 +270,7 @@ export function Brief({ study, seen, onShown }: { study: StudyDetail; seen: bool
         <>
           {study.conclusions ? (
             <Panel title="The auditor's conclusions" titleId="study-conclusions-title" meta={unchecked}>
-              <div className="study-text study-authored">{study.conclusions}</div>
+              <div className="study-text study-authored"><DisplayText text={study.conclusions} /></div>
             </Panel>
           ) : null}
           {study.review !== undefined && study.review !== null ? (
@@ -548,7 +548,7 @@ function StudyBody({ study, initialClaims, seen, blind: blindReview, onReload }:
             ),
           },
         ]}
-        title={question ?? breakable(study.name)}
+        title={question ? <DisplayText text={question} /> : breakable(study.name)}
         actions={
           reviewable ? (
             <ButtonLink to={reviewPath} variant="primary" onClick={reviewClick}>

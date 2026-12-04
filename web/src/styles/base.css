@@ -415,6 +415,22 @@ kbd {
   text-wrap: balance;
   line-height: 1.2;
 }
+/* Ids and numbers inside serif display (DisplayText, and Markdown headings and leads): the serif draws 1 like l
+   and 0 like O, so an id takes the mono face and a number the sans face, both upright and unbolded. */
+.display-id {
+  font-family: var(--mono);
+  font-size: var(--text-in-display);
+  font-weight: 400;
+  font-style: normal;
+  font-synthesis-weight: none;
+}
+.display-num {
+  font-family: var(--font);
+  font-size: var(--text-in-display);
+  font-weight: 400;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
 /* Authored body: comments, agent answers (14 in threads and panels), the write-up (.prose-lg, 16) */
 .prose {
   max-width: 68ch;

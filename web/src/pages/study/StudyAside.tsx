@@ -4,7 +4,7 @@
 import { Link } from "react-router-dom";
 import type { ClaimAccuracy, JudgeAuditResults, StudyDetail, StudyJudgeAudit } from "../../api";
 import { ScopedLink } from "../../components/ScopedLink";
-import { Badge, Kbd } from "../../components/ui";
+import { Badge, DisplayText, Kbd } from "../../components/ui";
 import { accuracyLines, SMALL_N } from "../../lib/claims";
 import { auditLine } from "../../lib/judgeAudits";
 import { chord } from "../../lib/palette";
@@ -45,7 +45,7 @@ function Tried({ study }: { study: StudyDetail }) {
                 <span className="study-tried-head">
                   <span className="mono">{ids}</span> <span className="study-tried-state">{state.label}</span>
                 </span>
-                {state.note ? <span className="study-tried-note">{state.note}</span> : launch.reason ? <span className="study-tried-reason">{launch.reason}</span> : null}
+                {state.note ? <span className="study-tried-note">{state.note}</span> : launch.reason ? <span className="study-tried-reason"><DisplayText text={launch.reason} /></span> : null}
               </Link>
             </li>
           );
