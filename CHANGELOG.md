@@ -302,6 +302,30 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   other agents. Only the owner can widen it; a project admin can narrow it, and narrowing it expires the open
   mentions it no longer allows.
 
+- **Operating a server**: `/readyz` says whether the database and the blob store answer; the worker writes a
+  heartbeat and `cosmos worker --check` reads it (the compose file's worker healthcheck); the worker's loops
+  survive a database outage and try again; `/api/admin/stats` shows the job queue; a parse job renews a
+  2-minute lease while it runs, so a job whose worker died is picked up in minutes; `cosmos migrate` says how
+  many migrations it ran; a wrong `COSMOS_*` value stops the server with a sentence naming it;
+  `COSMOS_DB_POOL_SIZE` and `COSMOS_DB_MAX_OVERFLOW`; `COSMOS_MAX_RUN_MB` (default 1024) caps one run;
+  `docs/self-hosting.md` gains "Path 4: without Docker" and "Rolling back an upgrade".
+- **`cosmos site-admins`** lists the site admins and marks one that signs in with a listed login from a
+  different GitHub account than the pinned one; `cosmos serve` warns about those at start.
+- **Uploads**: the answer to an upload names an earlier run with exactly the same files (`same_as`) and the CLI
+  prints a note; the CLI warns before uploading a folder with no Inspect logs.
+- **Reading the app as an outsider**: a glossary (`/guide/glossary`) and hover definitions for cosmos's own
+  terms; the guide leads with plain Inspect logs; the sample id and the run's score in the page headers; ids set
+  in mono inside text; Studies and Interventions appear in the sidebar only when the project has any; find in a
+  transcript searches every loaded message; a server-rendered sign-in page (`/auth/sign-in`) with the app's
+  look; link preview image and touch icon.
+- **Frontend foundations**: a page that crashes shows a notice and keeps the sidebar; route pages load on first
+  use; a superseded load is aborted; the live stream retries after falling back to polling.
+- **Documentation for people outside the team**: a README for anyone with Inspect logs, a docs index by
+  reader, `docs/uploading.md`, `docs/integrations/` (API, MCP, agents), `docs/glossary.md`,
+  `docs/known-limitations.md`, `docs/compatibility.md`, `docs/releasing.md`, a rewritten CONTRIBUTING.md and
+  SECURITY.md with the security model, issue and pull request templates and a code of conduct.
+- The web app, the wheel and the image ship the fonts' OFL licences and `THIRD_PARTY_NOTICES.md`.
+
 ### Changed
 
 - **Long comments and agent answers** ([spec 15](docs/specs/15-threads-agents.md) §2.4): the cut text fades
@@ -497,6 +521,49 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   write-up. The Write-up tab now names the files the audit's `study/writeup.json` and `study/figures.json`
   expect and the run does not hold, and says to upgrade the CLI and upload the audit run again.
 
+- **Agents on your own machine are locked down by default**: `cosmos agent run`'s presets give the agent
+  cosmos's tools and nothing else (Claude Code: no built-in tools, no user settings; Codex: `--strict-config`
+  with shell, patching beyond the read-only sandbox, web and image tools off; Gemini: an allow-list of cosmos's
+  tools; ACP: think and cosmos's tools). The Claude Code preset was checked against the real CLI; the Codex and
+  Gemini presets against their CLIs signed out, so run those in a container or as a throwaway user. A new
+  bridge agent answers only its owner and takes no auto-triage until its owner says otherwise.
+- **Health labels**: "clean", "notice" and "dirty" read "unflagged", "warning" and "problem" in the app (the
+  API's values are unchanged).
+- The server extra accepts `inspect-ai>=0.3.291,<0.4` instead of one exact release; the image bundles 0.3.294.
+- The reusable upload workflow installs the newest release of the CLI when `cosmos-ref` is not set.
+- Releases publish only after all of CI passes on the tagged commit; a pre-release or a backport moves no
+  floating image tag and not the `v2` tag; PyPI uploads carry attestations.
+- The web app moved to react-router 7, Vite 7 and vitest 4, and is linted with ESLint.
+- The side panel starts closed; the secret scan is about twice as fast.
+
+### Fixed
+
+- Logs from inspect_swarm 0.3 and 0.4 parse (members, results, conversations, metrics), as 0.2 logs do.
+- A worker that lost its job's lease can no longer complete, retry or extend that job, so a job is not
+  finished twice.
+- When the CLI is too old for the server, the upgrade hint fits how it was installed (git, a checkout, PyPI).
+- `deploy/backup.sh` handles any database password and keeps it off the command line; dumps are mode 600.
+- Another upload's announced size cannot break a pending upload of the same file.
+- A dialog stays open when a text selection ends on its backdrop.
+
+### Security
+
+- Reading an uploaded HTML report no longer takes quadratic time on hostile input.
+- Request bodies are capped (`COSMOS_MAX_REQUEST_MB`, default 2; uploads, annotations, feedback and the GitHub
+  webhook have their own larger caps), in the server and in the bundled Caddy config.
+- Linking a repository to a project needs push access to it, not read access.
+- `COSMOS_ADMIN_LOGINS` and `COSMOS_ALLOWED_LOGINS` entries are pinned to the GitHub account that first signs in
+  with them (or write `login:github_id`), so a renamed and re-registered login gets nothing.
+- Forwarded headers are trusted only from `COSMOS_FORWARDED_ALLOW_IPS` (default: loopback and private
+  networks); HSTS on an https public URL; a `COSMOS_SECRET_KEY` under 32 characters is refused.
+- Dev login answers only loopback and private clients, never with `COSMOS_FORWARDED_ALLOW_IPS=*`, and the
+  server warns at start while it is on.
+- Outbound webhooks and model URLs go only to global unicast addresses (mapped, translated, NAT64, 6to4 and
+  Teredo forms are unwrapped first), checked at connect time.
+- The secret scan knows more key formats (xAI, Groq, Together, Fireworks, Replicate, temporary AWS keys, Google
+  OAuth tokens, Slack, GitLab, npm, PyPI, and `*_API_KEY=` assignments).
+- Expired sessions, unused OAuth clients and old finished jobs are removed hourly.
+
 ### Deploy notes
 
 - Migrations `0005_projects`, `0006_ingest_adapters`, `0007_github_app`, `0008_oauth_mcp`, `0009_health`,
@@ -619,6 +686,25 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   count as made for their comment's author. Who can wake an agent lives in `agents.settings`
   (`who_can_mention`, `mention_logins`); agents keep waking for anyone in the project until their owner
   changes it. No reindex, no new variable.
+- **Before upgrading a server to this release, check `COSMOS_SECRET_KEY` is at least 32 characters.** A
+  shorter one now stops `web` and `worker` at start. Changing the key signs everyone out and makes stored
+  agent keys, webhook secrets and a GitHub App registered at `/setup` unreadable, so if yours is short, plan
+  that change. Other values now refused at start are named in the error (percentages outside 0-100, sizes
+  under 1, and the like).
+- Migrations `0034_job_heartbeat` (`jobs.heartbeat_at`) and `0035_login_pins` (the `login_pins` table) run on
+  start. No backfill. Run `cosmos site-admins` after the upgrade and review the list: an account that became
+  site admin under an earlier version keeps the role until you remove it.
+- Run `cosmos rescan` once more for the new key formats, and `cosmos reindex` for existing inspect_swarm runs.
+- New variables, all optional: `COSMOS_MAX_REQUEST_MB` (2), `COSMOS_MAX_RUN_MB` (1024),
+  `COSMOS_FORWARDED_ALLOW_IPS` (loopback and private networks: a reverse proxy on a public address must be
+  listed, or client addresses become the proxy's), `COSMOS_DB_POOL_SIZE` and `COSMOS_DB_MAX_OVERFLOW`.
+- Dev login (`COSMOS_DEV_LOGIN`) now refuses clients outside loopback and private networks and refuses
+  everything with `COSMOS_FORWARDED_ALLOW_IPS=*`. A preview server reached over a VPN with public-range
+  addresses needs a real sign-in.
+- A compose file copied from an earlier `deploy/docker-compose.yml` should take the worker's `healthcheck`
+  block and the new variables in `environment:` (compose passes only the variables listed there). The server
+  pages' CSP gains `font-src 'self'`; a proxy that sets its own CSP must allow it.
+- The body cap applies before a reverse proxy's own: a proxy that buffers uploads must allow 32 MB per request.
 
 ## [0.1.0] - v1, never tagged
 
