@@ -11,7 +11,7 @@ The checks CI runs, from the repository root (see [CONTRIBUTING.md](../CONTRIBUT
 ```bash
 uv sync --locked
 uv run ruff check src tests scripts && uv run ruff format --check .
-uv run pytest -q                                  # starts a throwaway Postgres from PG_BIN by itself
+uv run pytest -q -n auto                          # starts a throwaway Postgres from PG_BIN by itself
 (cd web && npm ci && npm run lint && npm run test && npm run build && npm run build:mock)
 ```
 
@@ -62,7 +62,12 @@ uv run python scripts/setup_check.py --url http://localhost:8000 --fake http://1
   models.
 - **vitest** (`web/src/**/*.test.ts`): the web app's pure helpers, and the style rules of
   [ui.md](ui.md) in every file.
-- **CI** also builds the wheel and runs the CLI from it alone, builds the image and validates the compose files.
+- **CI** also builds the wheel and runs the CLI from it alone, runs `scripts/e2e_checks.sh` (the stack checks
+  above against three throwaway stacks; `make e2e` locally, with `E2E_POSTGRES`), runs the kit, contrast,
+  reading, motion and print browser checks against the mock build, builds the image and validates the compose
+  files.
+- **Workflows** (`.github/workflows/lint-workflows.yml`): actionlint and zizmor on the workflows and the upload
+  action, when they change. **CodeQL** (`codeql.yml`) scans the Python package and the web app.
 - **Compat** (`.github/workflows/compat.yml`), weekly: the parser against the newest `inspect_ai` and
   `inspect_swarm` releases.
 - **Action test** (`.github/workflows/action-test.yml`): the upload action against a throwaway server.
