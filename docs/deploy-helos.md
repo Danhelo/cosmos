@@ -121,7 +121,8 @@ server name no version and nobody can tell which build a bug came from. Update i
 commit (a stale value only mislabels reports).
 
 Leave the rest at their defaults (`COSMOS_STORAGE=disk`, `COSMOS_RETENTION_DAYS=90`, `COSMOS_SESSION_DAYS=30`,
-`COSMOS_DISK_WARN_PCT=70`, `COSMOS_DISK_REFUSE_PCT=90`, `COSMOS_MAX_LOG_MB=512`, `COSMOS_STALE_UPLOAD_HOURS=24`,
+`COSMOS_DISK_WARN_PCT=70`, `COSMOS_DISK_REFUSE_PCT=90`, `COSMOS_MAX_LOG_MB=512`, `COSMOS_MAX_RUN_MB=1024`, `COSMOS_DB_POOL_SIZE=5`,
+`COSMOS_DB_MAX_OVERFLOW=10`, `COSMOS_STALE_UPLOAD_HOURS=24`,
 `COSMOS_ACCESS_CHECK_MINUTES=60`, `COSMOS_PROJECT_CREATION=approval`, `COSMOS_DEFAULT_PROJECT_QUOTA_GB=20`,
 `COSMOS_ADMIN_WEBHOOK_URL` empty, `COSMOS_GITHUB_AUTH` empty (`app`, since `COSMOS_GITHUB_APP_ID` is set),
 `COSMOS_GITHUB_URL` and `COSMOS_GITHUB_API_URL` empty (`https://github.com` and `https://api.github.com`),
