@@ -1,0 +1,8 @@
+# zizmor (.github/workflows/lint-workflows.yml). Findings are fixed or ignored next to the line, with a reason;
+# this file holds only what a comment cannot reach.
+rules:
+  adhoc-packages:
+    ignore:
+      # The browser checks install an exact Playwright into a scratch folder, not web/package.json, whose
+      # dependency list a web test pins. A comment inside a `run:` script is not one zizmor reads.
+      - ci.yml

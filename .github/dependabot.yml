@@ -1,0 +1,43 @@
+# Weekly update pull requests, one per ecosystem: the workflows' actions (kept pinned by SHA), the locked
+# Python environment (uv.lock) and the web app (web/package-lock.json). A release must be a week old before it is
+# proposed, so a compromised one is likely caught first; security updates come as they appear.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/", "/action"]
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+    groups:
+      python:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+    groups:
+      web:
+        patterns: ["*"]

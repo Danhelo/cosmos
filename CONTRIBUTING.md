@@ -30,14 +30,26 @@ Security problems go through a private advisory, not an issue: see [`SECURITY.md
 
 ```bash
 uv sync
-uv run ruff check src tests scripts && uv run ruff format --check .
-uv run pytest -q
+uv run ruff check . && uv run ruff format --check .
+uv run pytest -q -n auto                              # the tests on every core
 cd web && npm ci && npm run lint && npm run test && npm run build && npm run build:mock
 ```
 
-These are the checks CI runs (`.github/workflows/ci.yml`), which also builds the wheel and runs the CLI from it
-without the server extra, and builds the Docker image. A `check` target runs them all in one go. The database
-tests need Postgres, as above.
+`make check` runs the same (the [`Makefile`](Makefile) lists the other shortcuts: `test`, `web`, `fixtures`,
+`e2e`). The database tests need Postgres, as above. To use one in Docker instead of local binaries:
+
+```bash
+docker run -d --name cosmos-test-pg -p 5432:5432 -e POSTGRES_USER=cosmos -e POSTGRES_PASSWORD=cosmos \
+  -e POSTGRES_DB=cosmos_test postgres:17
+export COSMOS_TEST_DATABASE_URL=postgresql+psycopg://cosmos:cosmos@localhost:5432/cosmos_test
+```
+
+Without either, the database tests fail and say so; `COSMOS_TEST_ALLOW_NO_DB=1` skips them instead, for a
+quick run that does not show the suite passes.
+
+CI (`.github/workflows/ci.yml`) runs these on Python 3.11, 3.12 and 3.13, plus a check that the CLI works from
+the wheel without the server extra, the end-to-end checks against real servers (`scripts/e2e_checks.sh`), the
+browser checks on the mock build and an image build.
 
 ## Running it
 

@@ -229,7 +229,7 @@ Other repositories call it directly, without copying it.
 | `sha` | input | `manifest.json`, else PR head / pushed sha | commit the run belongs to |
 | `comment` | input | `true` | comment the URL on the PR |
 | `cosmos-url` | input | | server URL as a plain value (alternative to the secret, see below) |
-| `cosmos-repository` / `cosmos-ref` | input | `Danhelo/cosmos` / `main` (with a warning) | where the CLI is installed from; set `cosmos-ref` to the `uses:` ref |
+| `cosmos-repository` / `cosmos-ref` | input | `Danhelo/cosmos` / the newest release tag, else `main` (with a warning) | where the CLI is installed from; set `cosmos-ref` to the `uses:` ref |
 | `COSMOS_URL` | secret | | server URL |
 | `COSMOS_TOKEN` | secret, required | | upload-scope token |
 | `run-url` | output | | the run URL |
@@ -274,8 +274,8 @@ jobs:
 
 To upload a folder that is already in the checkout (no artifact), drop `artifact-name` and set
 `run-dir: path/to/run`. Set `cosmos-ref` to the same tag or SHA as the `uses:` line: a reusable workflow
-cannot see the ref it was called at, so without `cosmos-ref` the CLI comes from `main` (the job logs a
-warning). `COSMOS_TOKEN` is passed only to the configuration check and the upload step, never to checkout,
+cannot see the ref it was called at, so without `cosmos-ref` the CLI comes from the newest release tag, or
+from `main` before the first release (the job logs a warning). `COSMOS_TOKEN` is passed only to the configuration check and the upload step, never to checkout,
 artifact download, `setup-uv` or the CLI build.
 
 ## The CLI in any CI system

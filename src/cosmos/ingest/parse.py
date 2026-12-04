@@ -72,6 +72,9 @@ DEFAULT_CONDITION = "default"
 SKIPPED_TIMELINES = frozenset({"default"})
 """Inspect's own view of the whole transcript, which the Transcript tab already shows."""
 INFO_TIMELINE = "info"
+ANNOTATED = frozenset({"info", "swarm", "communication"})
+"""Event types whose timeline node an adapter may annotate (framework records: Inspect's info events, and
+the ``swarm`` and ``communication`` events inspect_swarm writes)."""
 SUMMARY_CHARS = 160
 INFO_DESCRIPTION = "Info events from sources no adapter reads, in the order they were logged"
 MAX_PANEL_BYTES = 256 * 1024
@@ -655,12 +658,14 @@ def _timeline_event(event: Any, annotators: Sequence[Annotator]) -> dict[str, An
         "uuid": event.uuid,
         "at": event.timestamp.isoformat() if event.timestamp else None,
     }
-    if event.event == "info":
+    if event.event in ANNOTATED:
         for annotate in annotators:
             if (fields := annotate(event)) is not None:
                 node.update(fields)
                 break
-        else:  # a source no adapter knows: kept as a plain event
+        else:  # a source no adapter knows: kept as a plain event (an info event with its summary)
+            if event.event != "info":
+                return node
             data = getattr(event, "data", None)
             node["source"] = getattr(event, "source", None)
             node["summary"] = data[:SUMMARY_CHARS] if isinstance(data, str) else brief(data)
