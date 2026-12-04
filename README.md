@@ -107,7 +107,7 @@ so you need no GitHub App.
    Each upload prints the run's URL, and the worker parses it within seconds.
 
 To stop, run `docker compose down` in `deploy/` (add `-v` to delete the data too). To run the server without
-Docker, see [Run without Docker](https://github.com/Danhelo/cosmos/blob/main/docs/self-hosting.md#run-without-docker).
+Docker, see [Path 4: without Docker](https://github.com/Danhelo/cosmos/blob/main/docs/self-hosting.md#path-4-without-docker).
 
 ## What you can upload
 
