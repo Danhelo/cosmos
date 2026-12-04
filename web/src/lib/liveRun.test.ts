@@ -18,6 +18,8 @@ describe("liveRunState", () => {
   it("reads a running run's stream", () => {
     expect(liveRunState({ status: "running", live: live() })).toBe("running");
     expect(liveRunState({ status: "running", live: live({ stream: "stalled" }) })).toBe("stalled");
+    // an ended run waits for its files however long: stalled on the wire, "waiting for files" on the page
+    expect(liveRunState({ status: "running", live: live({ stream: "stalled", ended_at: "2026-12-04T05:00:00Z" }) })).toBe("ended");
     expect(liveRunState({ status: "running", live: live({ ended_at: "2026-12-04T10:30:00Z", end_state: "finished" }) })).toBe("ended");
     // a running run is live even before its live object is read
     expect(liveRunState({ status: "running" })).toBe("running");

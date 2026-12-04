@@ -27,8 +27,9 @@ export interface LiveRunLike {
 export function liveRunState(run: LiveRunLike): LiveRunState | null {
   if (run.partial) return "partial";
   if (run.status === "running") {
-    if (run.live?.stream === "stalled") return "stalled";
+    // An ended run is waiting for its files however long that takes: it is not stalled.
     if (run.live?.ended_at) return "ended";
+    if (run.live?.stream === "stalled") return "stalled";
     return "running";
   }
   if (run.live && (run.status === "uploading" || run.status === "queued" || run.status === "parsing")) return "finishing";
