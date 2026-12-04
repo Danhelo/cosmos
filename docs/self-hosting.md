@@ -30,8 +30,9 @@ For a quick look on a laptop, see [Local quick start](#local-quick-start).
 From the verification stacks in [`verification.md`](verification.md):
 
 - **Memory:** about 1.5 GB for the whole stack. The worker holds one run's text while it parses it; its
-  compose limit is 1 GB, and a single 300 MB log stays under 1.5 GB (raise the limit, or
-  `COSMOS_MAX_LOG_MB`, for bigger logs).
+  compose limit is 1 GB, and a single 300 MB log stays under 1.5 GB. A run whose logs together are bigger
+  than `COSMOS_MAX_RUN_MB` (1024) fails at once with a message instead of running the worker out of memory;
+  raise the limit and the worker's memory together for bigger runs.
 - **CPU:** one or two cores. The 36-sample mock run (37 files, 2.4 MB) parses in 3.7 s and a three-sample
   rollback run in 0.4 s; uploads are bound by the network.
 - **Disk:** the blob store holds the logs as uploaded (`.eval` files are already compressed), so plan on the
@@ -121,6 +122,69 @@ docker logs cosmos-web 2>&1 | grep -A 4 "no site admin"
 Put your TLS proxy in front of `127.0.0.1:8000` (or run the containers on your platform of choice: Fly,
 Kubernetes, ECS; anything that runs two containers from one image with the same environment). The setup's
 storage step checks the bucket for you.
+
+## Path 4: without Docker
+
+cosmos is a Python package; the server needs its `server` extra, Python 3.11+ and Postgres 14+. Build the web
+app once (Node 20+), or leave `COSMOS_WEB_DIST` unset to serve only the API:
+
+```bash
+git clone https://github.com/Danhelo/cosmos.git && cd cosmos
+uv sync --no-dev --extra server            # or: pip install 'cosmos-evals[server]'
+(cd web && npm ci && npm run build)        # writes web/dist
+```
+
+Write `/etc/cosmos.env` (mode 0600, as the service's user can read it):
+
+```bash
+COSMOS_DATABASE_URL=postgresql+psycopg://cosmos:<password>@localhost:5432/cosmos
+COSMOS_PUBLIC_URL=https://cosmos.example.org
+COSMOS_SECRET_KEY=<openssl rand -hex 32>   # on http://localhost, COSMOS_DEV_LOGIN=true instead
+COSMOS_BLOB_DIR=/var/lib/cosmos/blobs      # or COSMOS_STORAGE=s3 as in path 3
+COSMOS_WEB_DIST=/opt/cosmos/web/dist
+```
+
+Upgrade the database, then start the two processes (each checks at start that the blob store keeps a file,
+and stops with a message if it does not):
+
+```bash
+set -a && . /etc/cosmos.env && set +a
+cosmos migrate                             # "applied N migration(s) ..." or "already up to date"
+cosmos serve --host 127.0.0.1 --port 8000
+cosmos worker
+```
+
+`serve` and `worker` also upgrade the database when they start. Keep both running with your init system,
+for example systemd (a second unit `cosmos-worker.service` runs `cosmos worker` the same way):
+
+```ini
+# /etc/systemd/system/cosmos-web.service
+[Unit]
+After=network-online.target postgresql.service
+
+[Service]
+User=cosmos
+EnvironmentFile=/etc/cosmos.env
+ExecStart=/opt/cosmos/.venv/bin/cosmos serve --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Put a TLS proxy in front of `127.0.0.1:8000` as in path 2, and read the setup code with
+`journalctl -u cosmos-web | grep -A 4 "no site admin"`.
+
+### How many workers
+
+One worker is enough for most servers. More are safe: each job is leased to one worker, which renews the
+lease every 30 seconds while it works, and a job whose lease lapses (its worker was killed or lost power) goes
+back to the queue after two minutes. A worker that is stopped (SIGTERM, as `docker compose stop` sends) hands
+its job back at once, and that does not count against the job's attempts. Each worker parses one run at a
+time and answers agent mentions one at a time, so add a worker when runs wait in the queue (the admin page
+shows how many jobs are queued and how long the oldest has waited), and give each one memory for `COSMOS_MAX_RUN_MB`. With compose: `docker compose up -d
+--scale worker=2`.
 
 ## First-run setup
 
@@ -416,6 +480,17 @@ Every variable is documented in [`deploy/.env.example`](../deploy/.env.example).
   Responses are gzip-compressed by the app itself, so a proxy does not need its own compression.
 - `COSMOS_MAX_LOG_MB` (default 512) caps the uncompressed size of one log: a `.eval` by what its members expand
   to, a `.json` file (read whole) by its size.
+- `COSMOS_MAX_RUN_MB` (default 1024, and never below `COSMOS_MAX_LOG_MB`) caps all of a run's logs together.
+  The worker holds a run's whole parse in memory while it loads it, so a run over the cap fails at once with a
+  message saying so, instead of killing the worker. A run that kills its worker twice anyway fails then
+  ("may need more memory than the worker has"). The compose file gives the worker `mem_limit: 1g`; raise the
+  two together.
+- `COSMOS_DB_POOL_SIZE` (default 5) and `COSMOS_DB_MAX_OVERFLOW` (default 10) are the database connections
+  each `cosmos serve` worker process and each `cosmos worker` keeps open, and may add under load. Keep their
+  sum, times the processes, under Postgres's `max_connections` (100 by default).
+- Values that make no sense are refused at start with a short message: `COSMOS_MAX_LOG_MB`,
+  `COSMOS_RETENTION_DAYS` or `COSMOS_SESSION_DAYS` below 1, a disk percentage outside 0 to 100,
+  `COSMOS_DISK_REFUSE_PCT` below `COSMOS_DISK_WARN_PCT`, or `COSMOS_STORAGE=s3` without `COSMOS_S3_BUCKET`.
 - An upload that receives nothing for `COSMOS_STALE_UPLOAD_HOURS` (default 24) is treated as abandoned: the
   worker soft-deletes it (it checks hourly, so no cron is needed for that). Before then the runs list marks it
   "stalled" once nothing has arrived for an hour; its uploader can resume it by running the same
@@ -449,7 +524,10 @@ the plain `cosmos-evals` install is enough), in cosmos's worker with their own A
 OpenRouter or an OpenAI-compatible URL), or anywhere that speaks the inbox API or MCP. cosmos never holds a
 Claude or ChatGPT plan login and never pays for model calls. Hosted agents' keys are encrypted with
 `COSMOS_SECRET_KEY`, like GitHub tokens, so keep that key stable. The worker runs hosted agents and webhook
-pushes, so it needs outbound HTTPS to the providers people use. People hear of mentions and of agents'
+pushes, so it needs outbound HTTPS to the providers people use. An agent run on its owner's machine (`cosmos
+agent run`) gets cosmos's tools, with its CLI's own file, shell and web tools switched off as far as each CLI
+allows (Claude Code and Gemini CLI fully; Codex by its documented switches; an ACP agent only for what it asks
+permission for), and a new one answers only its owner and takes no auto-triage until its owner changes that. People hear of mentions and of agents'
 answers through [Notifications](#notifications); agents never get notifications or emails, and CI bot users
 can neither be mentioned nor own agents.
 
@@ -527,6 +605,28 @@ whether a `cosmos reindex` or a `cosmos rescan` is needed, and new variables. No
 automatically: run it now and then, or from cron next to the backup (`docker compose exec -T web cosmos
 compact` from `deploy/`). Until it runs, deleted runs keep their rows and blobs.
 
+`/healthz` answers whenever the web process is up; `/readyz` also checks the database and answers 503 while
+it cannot reach it, so point a load balancer's readiness check there. The worker writes a heartbeat file every
+30 seconds; `cosmos worker --check` exits 1 when it is older than two minutes, and the compose file uses it as
+the worker's healthcheck (`docker compose ps` shows the worker "unhealthy" when it is stuck).
+
+### Rolling back an upgrade
+
+Migrations only move forward when the server starts, so an older image may not run against a database that a
+newer one upgraded. Take a dump before you upgrade (`deploy/backup.sh`, or `docker compose exec web cosmos
+backup /tmp/out`). To go back:
+
+```bash
+docker compose stop web worker
+docker compose exec -T db pg_restore --clean --if-exists --no-owner -U cosmos -d cosmos < cosmos-<stamp>.dump
+# set COSMOS_IMAGE back to the old tag (or check out the old release and build it), then:
+docker compose up -d
+```
+
+Runs uploaded after the dump are lost from the database (their blobs stay and `cosmos compact` removes
+them). Read the newer release's **Deploy notes** first: a release with no migrations can roll back by
+changing the image alone.
+
 ### Scanning stored runs again
 
 cosmos scans every file for secrets when it arrives and never again, so runs stored before a release that adds
@@ -573,5 +673,9 @@ of runs, so keep the command's output as the record of why a run was deleted.
 - **CI uploads get 403 "this repository is not set up for cosmos uploads":** the repository is not linked to a
   project, the App is not installed on it, or "Uploads from Actions" is off in the project's repository
   settings.
-- **Runs stay `queued`:** the worker is not running or crashed; `docker compose logs worker`.
+- **Runs stay `queued`:** the worker is not running or is stuck; `docker compose ps` (the worker's
+  healthcheck), `docker compose logs worker`. While the database is unreachable the worker logs "worker round
+  failed" and tries again, waiting up to a minute between tries, and carries on once it is back.
+- **A server command stops with `COSMOS_<NAME>: ...` or "cannot reach the database":** a setting is out of
+  range or the database URL is wrong; the message names which, without the password.
 - **The CLI misbehaves:** `cosmos doctor` names the failing part: config file, server, token or project.
