@@ -187,6 +187,16 @@ export const GATE_UPPER: Pose = (() => {
 })();
 
 /**
+ * Step in: where the car stands, beside the upper road a little way down from the seat camp, its beams thrown
+ * across the road at GATE_UPPER, so every word the seat camp sends to the team passes through them.
+ */
+export const STAND: Pose = (() => {
+  const n = GATE_UPPER.ang + Math.PI / 2;
+  const d = 1.75;
+  return { x: GATE_UPPER.x + Math.cos(n) * d, y: GATE_UPPER.y + Math.sin(n) * d, ang: n + Math.PI };
+})();
+
+/**
  * Each camp's tool: a small mast about 0.9 ground units from the tent, on the side away from its roads. Only
  * the step-in beat draws one (beside bob), but every camp has a place so the mark is generic.
  */
@@ -198,28 +208,50 @@ export const TOOLS: Record<CampId, Vec2> = {
 };
 
 /**
- * The study: twelve more valleys like this one across the dark plain, as offsets of this valley's camps. With
- * the home valley at [0, 0] that makes 13, one per experiment of the study the copy names (facts.ts study).
- * Inside a disc of radius 38, no two (home included) closer than 17, so at z 84 to 104 each reads as its own
- * valley. The first five are bec8c6f's.
+ * The study: twelve more valleys like this one across the plain, as offsets of this valley's camps. With the
+ * home valley at [0, 0] that makes 13, one per experiment of the study the copy names (facts.ts study).
+ *
+ * They are laid out for the study's camera (camera.ts STUDY: 60 high, about 34 degrees below the horizon), so
+ * the field fills the whole frame in perspective: three near valleys along the foot of the frame, larger, a
+ * middle band, and the far ones high up toward the horizon, smaller and fading into the fog. The home valley
+ * sits in the middle band, right of centre, where the camera's rise leaves it. A desktop frame is wide and a
+ * phone's tall, so each has its own layout of the same thirteen (the phone's fills the room under the copy);
+ * study.ts plans its route through whichever the viewport uses. No two closer than 18 ground units, and on desktop none
+ * under the copy column.
  */
 export const VALLEY_OFFSETS: readonly Vec2[] = [
-  [-19, -2],
-  [18, 5],
-  [-5, -17],
-  [15, -15],
-  [-21, 19],
-  [2, 24],
-  [-36, 6],
-  [34, -4],
-  [-24, -22],
-  [26, 20],
-  [4, -34],
-  [-12, 36],
+  [-59, -20],
+  [-30, -18],
+  [16, -20],
+  [-20, 5],
+  [27, 7],
+  [-75, -6],
+  [-9, 37],
+  [27, 44],
+  [-48, 136],
+  [67, 76],
+  [-32, 85],
+  [19, 110],
+];
+/** The same thirteen on a phone: a tall field under the copy, two or three across. */
+export const VALLEY_OFFSETS_PHONE: readonly Vec2[] = [
+  [-24, -21],
+  [-6, -22],
+  [-25, 0],
+  [-34, 29],
+  [-12, 27],
+  [10, 33],
+  [-25, 61],
+  [3, 65],
+  [-48, 101],
+  [-12, 107],
+  [22, 113],
+  [-36, 164],
 ];
 
-/** Every valley of the study: home first, then VALLEY_OFFSETS in order (study.ts plans the route through them). */
+/** Every valley of the study: home first, then the offsets in order (study.ts plans the route through them). */
 export const VALLEYS: readonly Vec2[] = [[0, 0], ...VALLEY_OFFSETS];
+export const VALLEYS_PHONE: readonly Vec2[] = [[0, 0], ...VALLEY_OFFSETS_PHONE];
 
 export type Channel = keyof typeof channels;
 

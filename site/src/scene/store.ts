@@ -45,6 +45,15 @@ export function subscribe(listener: Listener) {
   };
 }
 
+/**
+ * A layer animating on the clock (not on scroll), such as the example's toggle playing out, keeps the stage's
+ * loop at full rate until `until` (performance.now() ms), so its motion never drops to the idle tick.
+ */
+export const awake = { until: 0 };
+export function keepAwake(ms: number) {
+  awake.until = Math.max(awake.until, performance.now() + ms);
+}
+
 /* Per-frame listeners (for DOM that follows the canvas, like the rover handles). */
 export type FrameInfo = {
   s: number;

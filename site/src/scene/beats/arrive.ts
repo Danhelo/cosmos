@@ -1,19 +1,19 @@
 /*
  * The arrive layer, the first half of the `join` beat.
  *
- * As the hand lantern goes out (walker.ts), two headlight beams sweep over the far ridge before the car is
- * seen. Then the rover, a small wireframe car, takes the switchbacks of ROADS.approach down into the valley
+ * As the hand lantern goes out (walker.ts), the car's light comes over the far ridge before the car is seen:
+ * a long soft shaft laid down the valley, swinging with each switchback above the picture. Then the rover, a small wireframe car, takes the switchbacks of ROADS.approach down into the valley
  * with its beams on; the ground shader lifts the contour lines in its light (u_beam, from f.rover), so the
  * lines it passes are picked out as it goes. It reaches the seat camp's parking place at PARK_T, still
  * rolling, and the join layer drives it on into the camp.
  *
  * Under reduced motion the join's still is the car in the seat (join.ts).
  */
-import { ink, strokePath } from "../draw";
+import { ink, softBeam, strokePath } from "../draw";
 import type { Frame, Layer } from "../frame";
 import { lerp, ramp, smooth } from "../math";
 import { beatById, MOMENTS } from "../story";
-import { at, PARK_ALICE, type Path, ROADS, spline, type Vec2 } from "../world";
+import { at, CAMPS, type Path, ROADS, spline, type Vec2 } from "../world";
 
 const BEAT = beatById("join");
 /** Where the switchbacks end and the join layer takes the car on into the seat (inside MOMENTS.join.drive). */
@@ -21,8 +21,13 @@ export const PARK_T = MOMENTS.join.drive[0] + 0.72 * (MOMENTS.join.drive[1] - MO
 const M = { ...MOMENTS.join, park: PARK_T };
 
 const APPROACH = ROADS.approach;
-/** The heading the car arrives with at the parking place: the approach's own, which runs on into the camp. */
-export const ARRIVED_ANG = at(APPROACH, APPROACH.total).ang;
+/**
+ * How far short of the parking place the switchbacks hand the car to the join, ground units: far enough back that
+ * the car can wait clear of the seat while the tent's lines draw its outline there (join.ts WAY_IN).
+ */
+const HOLD_BACK = 1.7;
+/** Where along the approach the join takes the car on. */
+export const HAND_L = APPROACH.total - HOLD_BACK;
 /** Where the car is while only its beams show: behind the far ridge, beyond the top of the picture. */
 const BEHIND = { x: -0.9, y: 29.2 } as const;
 const START = at(APPROACH, 0);
@@ -30,12 +35,19 @@ const START = at(APPROACH, 0);
 /** Beam brightness: driving and parked. */
 const BEAM = { drive: 0.85, parked: 0.5 } as const;
 
-/** The sweep over the ridge: 0..1 progress, and how strongly its 2D shafts show. */
+/**
+ * The long shaft's throw past the seat camp, its half-spread, ground units, and how far it swings with the car's
+ * heading: it lands on the seat the car is coming to take.
+ */
+const SHAFT = { reach: 1.4, spread: 0.16, swing: 0.12 } as const;
+/** The shaft gives way to the car's own lamps as the car comes into the picture. */
+const SHAFT_OUT = [1.9, 1.99] as const;
+
+/** The sweep over the ridge: 0..1 progress, and how strongly the long shaft shows. */
 function sweep(s: number) {
-  const [a, b] = M.beams;
+  const [a] = M.beams;
   const u = smooth(a, M.drive[0], s);
-  // The shafts give way to the car's own lamps as it comes into the picture.
-  const shafts = smooth(a, a + 0.05, s) * (1 - smooth(b - 0.1, b - 0.02, s));
+  const shafts = smooth(a, a + 0.05, s) * (1 - smooth(SHAFT_OUT[0], SHAFT_OUT[1], s));
   return { u, shafts };
 }
 
@@ -63,7 +75,7 @@ export const arriveLayer: Layer = {
       // camps but still rolling as it hands over to the join, which takes it on into the seat camp.
       const u = ramp(M.drive[0], M.park, s);
       const e = 1 - 0.62 * (1 - u) ** 2.4 - 0.38 * (1 - u);
-      const l = APPROACH.total * e;
+      const l = HAND_L * e;
       const q = at(APPROACH, l);
       r.path = APPROACH;
       r.l = l;
@@ -72,11 +84,14 @@ export const arriveLayer: Layer = {
       r.ang = q.ang;
       r.beam = BEAM.drive;
     } else {
-      r.x = PARK_ALICE[0];
-      r.y = PARK_ALICE[1];
-      r.ang = ARRIVED_ANG;
+      // The join drives it from here; until then (and in case it does not) it stands where it was handed over.
+      const q = at(APPROACH, HAND_L);
+      r.x = q.x;
+      r.y = q.y;
+      r.ang = q.ang;
       r.beam = lerp(BEAM.drive, BEAM.parked, smooth(M.park, M.park + 0.15, s));
     }
+    r.fade = enterFade(f);
   },
   draw(ctx, f) {
     const { shafts } = sweep(f.s);
@@ -84,6 +99,18 @@ export const arriveLayer: Layer = {
     drawTyres(ctx, f);
   },
 };
+
+/**
+ * How much of the car shows: on phone the picture is under the copy, so the stretch of road above it runs up
+ * behind the words. The car comes out from under them over a short fade instead of being drawn over the copy.
+ */
+function enterFade(f: Frame) {
+  if (!f.viewport.phone) return 1;
+  const p = f.project(f.rover.x, f.rover.y);
+  if (!p) return 0;
+  const foot = f.viewport.quiet.y + f.viewport.quiet.h;
+  return smooth(foot - 4, foot + 36, p.y);
+}
 
 /** The two tyre lines along the approach, set the width of the car's wheels apart. */
 const TYRES: readonly Path[] = [-1, 1].map((side) => {
@@ -104,7 +131,7 @@ function drawTyres(ctx: CanvasRenderingContext2D, f: Frame) {
   if (s < M.drive[0]) return;
   const settle = 1 - smooth(M.park + 0.05, BEAT.to - 0.1, s);
   if (settle <= 0.01) return;
-  const end = s < M.park ? f.rover.l : APPROACH.total;
+  const end = s < M.park ? f.rover.l : HAND_L;
   const N = 6;
   for (const tyre of TYRES) {
     const total = tyre.total * (end / APPROACH.total);
@@ -117,39 +144,24 @@ function drawTyres(ctx: CanvasRenderingContext2D, f: Frame) {
 }
 
 /**
- * The two beams coming over the far ridge, as long soft shafts of white light laid on the ground from
- * the car behind it, in white (amber only ever means the team took up what Rover put in).
+ * The beams coming over the far ridge and down the switchbacks before the car is in the picture: one long soft
+ * shaft of white light (softBeam, as the headlights) laid on the ground from the car's lamps, swinging with each
+ * switchback, in white (amber only ever means the team took up what Rover put in). It gives way to the car's own
+ * lamps as the car comes into the picture.
  */
 function drawShafts(ctx: CanvasRenderingContext2D, f: Frame, alpha: number) {
   const r = f.rover;
-  const c = Math.cos(r.ang);
-  const s = Math.sin(r.ang);
-  const reach = 9;
-  ctx.save();
-  ctx.globalCompositeOperation = "lighter";
-  for (const side of [-1, 1]) {
-    const ox = r.x - s * side * 0.12;
-    const oy = r.y + c * side * 0.12;
-    const tip = f.project(ox, oy);
-    const far = f.project(ox + c * reach, oy + s * reach);
-    if (!far) continue;
-    // Edges of the shaft: it widens with distance.
-    const w = 1.1;
-    const e1 = f.project(ox + c * reach - s * w, oy + s * reach + c * w);
-    const e2 = f.project(ox + c * reach + s * w, oy + s * reach - c * w);
-    const near = tip ?? f.project(ox + c * 2, oy + s * 2);
-    if (!near || !e1 || !e2) continue;
-    const g = ctx.createLinearGradient(near.x, near.y, far.x, far.y);
-    g.addColorStop(0, ink("fg", 0.11 * alpha));
-    g.addColorStop(0.5, ink("fg", 0.05 * alpha));
-    g.addColorStop(1, ink("fg", 0));
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.moveTo(near.x, near.y);
-    ctx.lineTo(e1.x, e1.y);
-    ctx.lineTo(e2.x, e2.y);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.restore();
+  // Seen from below the ridge the lamps throw their light down the slope toward the camps, swinging either side
+  // of it with the car's heading on each switchback.
+  const seat = CAMPS.alice;
+  const down = Math.atan2(seat.y - r.y, seat.x - r.x);
+  const ang = down + Math.atan2(Math.sin(r.ang - down), Math.cos(r.ang - down)) * SHAFT.swing;
+  const c = Math.cos(ang);
+  const s = Math.sin(ang);
+  const ox = r.x + c * 0.3;
+  const oy = r.y + s * 0.3;
+  const tip = f.project(ox, oy);
+  if (!tip) return;
+  const G = (fx: number, fy: number) => f.project(ox + c * fx - s * fy, oy + s * fx + c * fy);
+  softBeam(ctx, tip, G, Math.hypot(seat.x - ox, seat.y - oy) + SHAFT.reach, SHAFT.spread, alpha * 1.1, true);
 }

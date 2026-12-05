@@ -21,15 +21,16 @@ npm run build    # type-check, then build to dist/
 
 The page, top to bottom: `Hero` (the value line), then `Journey`, one pinned world of 12.6 viewports in seven
 beats. First `problem` (testing a team is harder than testing one agent), then five beats of what Rover does, on
-a team drawn without names: `join` (it takes a seat and plays one agent), `stepIn` (it changes a message, a
-tool's answer or an agent's next turn), `rewind` (it goes back to an earlier moment and tries again), `record`
+a team drawn without names: `join` (it takes a seat and plays one agent: the tent's lines redraw as the car's outline, the car rolls into it, and its lantern moves to the mast in violet), `stepIn` (it changes a
+tool's answer, then an agent's next turn, then a message rewritten in its beams, which is the rest frame), `rewind` (it goes back to an earlier moment and tries again), `record`
 (every move is written down, refused ones included) and `study` (given a question and a budget it runs the
 experiments itself: the camera lifts, one valley becomes thirteen, each turned its own way, the car drives a
-planned route between them, what each found runs back to where the question started, and the plain tilts away
-as the valleys become the night sky). Last,
+planned route between them, what each found runs back to where the question started, and the land falls away as the
+camera pitches up while the valleys rise into the sky as constellations; the ground's per-valley light is
+`beats/study-light.ts`, uniform `u_valleys`). Last,
 `example`, the one audit with names and numbers, as a constellation in that sky, with the Without Rover / With
 Rover control: the home figure comes forward over half a viewport, then its loops, names and lights build in
-turn under the words, and the whole picture holds for more than a viewport before it sinks into the stars. Then two ordinary sections, `Start` (clone, set up and the scripted
+turn under the words, and the whole picture holds for most of a viewport before it sinks into the stars over half a viewport, as Start rises. Then two ordinary sections, `Start` (clone, set up and the scripted
 run, as a terminal whose long lines wrap on a phone) and `Cosmos`, and the `Footer`. The track starts over the hero's lower half
 (`story.ts` `HERO_OVERLAP`) and the stage takes over at `TAKEOVER`, so the valley comes in straight after the
 hero's words.
@@ -53,24 +54,31 @@ hero's words.
     loop, and `fitMap`, which keeps the map in the room the copy leaves (on phone, under the visible beat's own
     words, `copyBoxAt`, eased across each change of beat so the map never runs under a sentence, and near
     the middle of the room left, `PHONE_RISE`). `fitPlan` (camera.ts) says which camps
-    to fit at each moment and blends two sets across a change, so the framing never jumps. Each pixel has one
+    to fit at each moment and blends two sets across a change, so the framing never jumps. On desktop a set may grow
+    past the room beside the copy into the free corners above and below it (`growFor`, measured once per set at its
+    still), and the join comes in close on the seat while the tent becomes the car. Each pixel has one
     sky: the sky canvas always draws, and the ground only adds over it with alpha, coming in over a soft feather
     below the horizon, so no straight edge can appear where the two meet. To check, multiply the ground's colour
     by red, build, sweep `hero` and the first viewport, and run `scripts/edges.py <dir> red`.
   - `story.ts`: story time (one unit is one viewport of scroll), the seven beats and their rests, the named
     `MOMENTS` every layer times itself by (including the night fold under the example's copy), the copy windows
     (at each change of beat the old words fade out, then the new ones fade in, with the map carrying the short gap
-    between them, so two beats' words are never drawn on each other; the example's copy leaves as Start rises), `START_OVERLAP`, `turnAt` (one round of the
+    between them, so two beats' words are never drawn on each other; the example's copy leaves as Start rises, and the study's leaves early, over `MOMENTS.study.copyOut`, as its
+    land falls away), `START_OVERLAP`, `turnAt` (one round of the
     team's turns, over a span) and `tracksL` (the rover's tracks).
   - `world.ts`: the valley in ground units: the camps (internal ids, never drawn as names outside the example),
     the two channel roads (the seat camp only on the upper one, the far camp only on the lower one, across the
     ravine and its bridge), the approach, the seat and the gate, each camp's tool, the fork and the tracks, and
-    the study's twelve other valleys (`VALLEY_OFFSETS`) and the route between them.
+    the study's twelve other valleys, in desktop and phone layouts (`VALLEY_OFFSETS`, `VALLEY_OFFSETS_PHONE`,
+    `VALLEYS_PHONE`) laid out for the study camera so the field fills the frame, and the route between them.
   - `poses.ts`: the valley's camera poses (`VALLEY`, `SEAT`, `STEP`) and the points fitMap keeps in frame.
   - `constellation.ts`: the home valley as a constellation, the seam between the study and the example: where
     it sits in the sky (`skyRect`), where the example scales it to (`exampleRect`), and `drawFigure`.
   - `camera.ts`: one camera; its pose is a monotone cubic through `POSE_KEYS`, holding still for 0.1 either side
-    of every rest. On phone the picture sits under the copy.
+    of every rest. On phone the picture sits under the copy, and from the problem to step in the view turns a
+    little (`Camera.yaw`, `PHONE_YAW`; the ground shader's `u_yaw` turns its rays the same way) so the valley,
+    which lies corner to corner, stands up the tall room instead of a band across it; it turns back as the
+    camera moves over to the fork. During the study's rise the home valley's screen position is eased on its own path.
   - `frame.ts`: the per-frame contract between the stage and the layers (camps, lights, roads and how much of
     each is drawn, rover, the fork's progress, the boxes the DOM follows).
   - `draw.ts`: the shared marks, drawn from frame state only: `drawCamp` (tent, lantern, rim, flicker, bench
@@ -82,13 +90,15 @@ hero's words.
   - `beats/`: the layers, run in order every frame (`index.ts`): `base` (defaults, roads, camps, lights),
     `imagine`, `worry` and `walker` (together the `problem` beat: one agent under the test-bench lamp, then the
     team, then a hand-held lantern that cannot keep up), `arrive` and `join` (the beams, the switchbacks, and
-    the car taking a seat), `stepIn` (at the gate: a message, a tool's answer and a next turn change colour in
-    the beams), `rewind` (the fork; the replay drawn outline-only), `tracks` (the `record` beat: the rover backs
-    up its tracks and each notch lifts into a card of the record in Plex Mono, one of them refused), `study`
-    (the zoom-out to thirteen valleys and the sky), `example` (the named constellation: two loops for who can hear
+    the car taking a seat), `stepIn` (the car stands beside the upper road, `world.ts` `STAND`, its beams across it: a tool's answer
+    and a next turn turn violet, then the seat camp's message crosses the beams white and leaves violet, its trail kept on
+    the road, which is the rest frame), `rewind` (the fork; the replay drawn outline-only), `tracks` (the `record` beat: the rover backs
+    up its tracks, each move a notch in the tread in its author's colour, the refused one a skid that stops at a
+    closed gate), `study`
+    (the zoom-out to thirteen valleys and the sky), `example` (the named constellation: the roads traced as the two channels for who can hear
     whom, a ring of one point per run beside each listener, filled amber where it believed the claim, and the
-    amber light that carries it) and `night` (the figure's names fade, it folds flat onto one axis and sinks into
-    the stars as Start rises; it draws the example's own figure, `drawNamed`).
+    amber light that carries it; the Without Rover / With Rover toggle plays the change rather than cutting) and `night` (the figure's names fade, it folds flat onto one axis and settles as four
+    field stars as Start rises; it draws the example's own figure, `drawNamed`).
   - `CosmosNight.tsx`: the star field in the pinned box, in by the same value the sky fades by.
   - `copy/`: the DOM controls that sit in or beside the copy column: `ConditionToggle` (Without Rover /
     With Rover, in the example) and `RewindControls` (the rewind button and the handle on the rover).
@@ -147,11 +157,12 @@ because rings and orbits are cut.
   `reduced` for reduced motion) against `npx vite preview --port <port>` (the script loads `/?probe`, a hook in
   `Stage.tsx` that leaves each frame's camp boxes on `window.__roverProbe`) sweep story time and fail on
   overlapping visible articles outside the cross-fade, an article or its controls off screen, sideways scroll, a
-  wordless frame between the first copy and the example's exit (bar the hand-over at each boundary), phone copy
+  wordless frame between the first copy and the example's exit (bar the hand-over at each boundary, and the study's
+  wordless fall-away, 8.6 to 9.05), phone copy
   past its share, or labels that leave the frame, run under the copy or touch. The example's copy is the longest
   on a phone: with the toggle it ends at about 42% of an 844px screen (about half of a 664px one), because its
   words are fixed, so the script allows it 44% (56% under 700px tall); the constellation is placed under it
-  (`constellation.ts` `exampleRect` reads the copy's box).
+  (`constellation.ts` `exampleRect` reads the copy's box). Under 380px wide the headline is 30px and the body 14px.
 - Two WebGL contexts in all (the sky and the stage's ground; the star field is 2D), and the stage's loop stops
   once the track is off screen and in a hidden tab.
 - One sky: the ground canvas never draws sky, and it comes in over its whole area, never behind an edge. Tint

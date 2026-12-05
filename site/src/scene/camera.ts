@@ -10,13 +10,26 @@
  * component, so it moves continuously, never overshoots, and holds still around every rest.
  */
 import { clamp, lerp, smooth } from "./math";
-import { DOWN, FIT_JOIN, FIT_STEP, FIT_VALLEY, type FitPoint, SEAT, STEP, VALLEY } from "./poses";
+import {
+  DOWN,
+  FIT_JOIN,
+  FIT_JOIN_REST_PHONE,
+  FIT_REWIND,
+  FIT_SEAT,
+  FIT_SINGLE,
+  FIT_STEP,
+  FIT_STEP_CLOSE,
+  FIT_VALLEY,
+  type FitPoint,
+  SEAT,
+  STEP,
+  VALLEY,
+} from "./poses";
 import { beatById, MOMENTS, PROBLEM_IN, TAKEOVER } from "./story";
-import { CAMP_ORDER, CAMPS, FORK_POINT, ROADS, VALLEYS } from "./world";
 
 export type { FitPoint } from "./poses";
 
-/* The study's rest is held until the pitch starts (MOMENTS.study.pitch[0] = rest + HOLD). */
+/* Each beat's rest; the study holds its field from the rise's end until the land falls away (MOMENTS.study.pitch[0]). */
 const BEAT_REST = {
   join: beatById("join").rest,
   stepIn: beatById("stepIn").rest,
@@ -36,6 +49,11 @@ export type Camera = {
   /** Screen shift of the optical centre, in viewport heights (desktop pushes the world right of the copy). */
   sx: number;
   sy: number;
+  /**
+   * Heading, radians, turning the view about the vertical (0 looks along +y, the desktop's view). On a level
+   * view it turns the land; looking straight down it turns the map on the screen. Only the phone uses it.
+   */
+  yaw?: number;
 };
 
 export type Projected = { x: number; y: number; /** CSS px per ground unit at this depth. */ k: number };
@@ -44,8 +62,14 @@ export type Projected = { x: number; y: number; /** CSS px per ground unit at th
 export function project(cam: Camera, w: number, h: number, x: number, y: number, z = 0): Projected | null {
   const cp = Math.cos(cam.pitch);
   const sp = Math.sin(cam.pitch);
-  const rx = x - cam.x;
-  const ry = y - cam.y;
+  const yaw = cam.yaw ?? 0;
+  const ox = x - cam.x;
+  const oy = y - cam.y;
+  // Into the camera's heading (the shader turns its rays back by the same angle).
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  const rx = ox * cy + oy * sy;
+  const ry = -ox * sy + oy * cy;
   const rz = z - cam.z;
   // forward (0, cp, -sp), up (0, sp, cp), right (1, 0, 0)
   const zc = ry * cp - rz * sp;
@@ -97,36 +121,48 @@ const HOLD = 0.1;
 
 /** The rewind and the tracks, from above: the trunk, the stone, both branches and the camps (fitMap frames them). */
 const REWIND: Pose = { x: -1.6, y: 6.6, z: 26, pitch: DOWN };
-/**
- * The study's field: the bounding box of every valley's camps (world.ts VALLEYS), in ground units. The camera
- * centres on it, high enough that all thirteen fit the room beside (desktop) or under (phone) the copy.
- */
-const FIELD = (() => {
-  const xs: number[] = [];
-  const ys: number[] = [];
-  for (const [ox, oy] of VALLEYS) {
-    for (const id of CAMP_ORDER) {
-      xs.push(CAMPS[id].x + ox);
-      ys.push(CAMPS[id].y + oy);
-    }
-  }
-  return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
-})();
 /** A pose `z` high at `pitch`, its centre ray on (tx, ty) (poses.ts look, as a key). */
 const lookAt = (tx: number, ty: number, z: number, pitch: number): Pose => ({ x: tx, y: ty - z / Math.tan(pitch), z, pitch });
+
 /**
- * (a) Up off the fork, tilting as it climbs: the home valley shrinks to its sheet while the plain round it gains
- * depth, so the move reads as the camera rising over a landscape, not as the picture getting small.
+ * The study's view of its field (world.ts VALLEYS, laid out for exactly this camera): 60 high, about 34 degrees
+ * below the horizon, its centre ray on the middle band, so the thirteen valleys fill the frame in perspective
+ * with the horizon just above its top. Desktop draws it with the optical centre at STUDY_SX (the copy sits over
+ * the dark left side of the field); phone with its own height and shift (PHONE_STUDY, PHONE_STUDY_RISE).
  */
-const RISEN: Pose = lookAt(REWIND.x + 1.2, REWIND.y + 3.5, 58, 1.2);
-/** (b, c) The thirteen valleys and the route, seen at a slant: the near ones larger, the far ones smaller. */
-const STUDY: Pose = lookAt(FIELD.x, FIELD.y + 1, 150, 1.1);
-/** Phone: the study's height against the valley's (with the phone's own 1.4), so the field fills the width under the copy. */
-const PHONE_STUDY = 0.86;
-/** (e) Where the lift ends: higher, the pitch eased from straight down toward the horizon. */
-const SKY_PITCH = 0.32;
-/** (e) The plain tilted away: about 38 degrees below the horizon, the ground still in. */
-const TILTED = 0.66;
+const STUDY_LOOK = { x: -15, y: 29.4, z: 60, pitch: 0.6 } as const;
+const STUDY: Pose = lookAt(STUDY_LOOK.x, STUDY_LOOK.y, STUDY_LOOK.z, STUDY_LOOK.pitch);
+/** Where REWIND's centre ray lands (it looks straight down). */
+const REWIND_LOOK = { x: REWIND.x, y: REWIND.y, z: REWIND.z, pitch: REWIND.pitch } as const;
+
+/**
+ * The rise, as poses between REWIND and STUDY at fractions of its span. Each component has its own progress:
+ * the height climbs first and on a log scale (a steady lift, not a zoom that rushes at the end); the tilt lags
+ * a little behind the climb, so the plain gains its depth as the camera clears the valley; the centre ray
+ * drifts over to the field last. Through these the monotone cubic gives a slow start and a long settle.
+ */
+const RISE_STEPS: readonly { u: number; look: number; z: number; tilt: number }[] = [
+  { u: 0.18, look: 0.06, z: 0.24, tilt: 0.1 },
+  { u: 0.42, look: 0.38, z: 0.72, tilt: 0.46 },
+  { u: 0.7, look: 0.74, z: 0.86, tilt: 0.78 },
+];
+function risePose(look: number, zu: number, tilt: number): Pose {
+  const z = REWIND_LOOK.z * Math.pow(STUDY_LOOK.z / REWIND_LOOK.z, zu);
+  return lookAt(
+    lerp(REWIND_LOOK.x, STUDY_LOOK.x, look),
+    lerp(REWIND_LOOK.y, STUDY_LOOK.y, look),
+    z,
+    lerp(REWIND_LOOK.pitch, STUDY_LOOK.pitch, tilt),
+  );
+}
+/** Phone: the study's height against the valley's (with the phone's own 1.4): 60 high, as on desktop. */
+const PHONE_STUDY = 1 / 1.4;
+/**
+ * (e) The land falls away: where it stands, the camera pitches up toward the horizon and climbs a little, so the
+ * plain tilts away and drops out of the foot of the frame while the horizon comes down to just above its top, so
+ * no second band of sky shows over the night. (The valleys' points do not fall with it: study.ts lifts them.)
+ */
+const FALLEN: Pose = { x: STUDY.x, y: STUDY.y, z: STUDY.z * 1.25, pitch: 0.44 };
 /** A rest held still for HOLD either side. */
 const rest = (s: number, pose: Pose): Key[] => [
   { s: s - HOLD, ...pose },
@@ -156,16 +192,18 @@ export const POSE_KEYS: readonly Key[] = [
   ...rest(BEAT_REST.rewind, REWIND),
   ...rest(BEAT_REST.record, REWIND),
   { s: MOMENTS.study.rise[0] - 0.05, ...REWIND },
-  // study (a): straight up off the fork; (b) over the whole field as the valleys open; (c) held for the drive.
-  { s: MOMENTS.study.rise[1], ...RISEN },
-  { s: MOMENTS.study.valleys[1] + 0.05, ...STUDY },
+  // study (a): the lift, with weight; (b, c) held over the field for the route and the drive.
+  ...RISE_STEPS.map((k) => ({
+    s: lerp(MOMENTS.study.rise[0], MOMENTS.study.rise[1], k.u),
+    ...risePose(k.look, k.z, k.tilt),
+  })),
+  { s: MOMENTS.study.rise[1], ...STUDY },
   ...rest(BEAT_REST.study, STUDY),
-  // (e) the many become the sky: the camera pitches up off the field (its centre ray kept on it), so the plain
-  // and its valleys tilt away under a rising horizon while the ground is still there to see; then higher, the
-  // pitch eased to the horizon, as the points are carried up. Held through the example.
-  { s: MOMENTS.study.pitch[1], ...lookAt(FIELD.x, FIELD.y, STUDY.z * 1.05, TILTED) },
-  { s: MOMENTS.study.lift[1], ...lookAt(FIELD.x, FIELD.y, STUDY.z * 1.3, SKY_PITCH) },
-  { s: MOMENTS.night.rest, ...lookAt(FIELD.x, FIELD.y, STUDY.z * 1.3, SKY_PITCH) },
+  { s: MOMENTS.study.pitch[0], ...STUDY },
+  // (e) the land falls away: the camera pitches up where it stands, so the plain tilts away and drops out of the
+  // frame under a horizon coming down from the top, while the points are carried up. Held through the example.
+  { s: MOMENTS.study.pitch[1], ...FALLEN },
+  { s: MOMENTS.night.rest, ...FALLEN },
 ];
 
 /**
@@ -231,30 +269,52 @@ export function fitWeight(s: number, _phone = false) {
 /** The fit comes in over the tilt (it must be whole by the time the first copy is: story.ts PROBLEM_IN). */
 const FIT_IN = [TAKEOVER, TAKEOVER + 0.26] as const;
 
-const REWIND_POINTS: readonly FitPoint[] = [
-  ...FIT_VALLEY,
-  { p: FORK_POINT },
-  { p: ROADS.branch0.p[ROADS.branch0.p.length - 1]! },
-  { p: ROADS.branch1.p[ROADS.branch1.p.length - 1]! },
-];
 /**
  * The points fitMap keeps whole in the room, as sets and a mix between neighbours (the stage fits both and
  * blends the two cameras), so a change of set is a move, never a pop.
  */
-const FIT_SETS: readonly { pts: readonly FitPoint[]; until: readonly [number, number] }[] = [
-  { pts: FIT_VALLEY, until: [1.72, 1.9] },
-  { pts: FIT_JOIN, until: [2.74, 2.96] },
-  { pts: FIT_STEP, until: [3.84, 4.04] },
-  { pts: REWIND_POINTS, until: [Infinity, Infinity] },
+export type FitSet = {
+  pts: readonly FitPoint[];
+  /** Story time it hands over to the next set over. */
+  until: readonly [number, number];
+  /** The set's still (the pose desktop grows the picture at: Stage.tsx growDesktop). */
+  rest: number;
+  /** Phone: its own points, where the tall room wants a different picture. */
+  phonePts?: readonly FitPoint[];
+  /** How close it may come, as a share of the pose's height (default Stage.tsx MAX_ZOOM_IN). */
+  close?: number;
+  /** Desktop: whether the picture may grow past the room beside the copy into the free corners (Stage.tsx). */
+  grow?: boolean;
+};
+const FIT_SETS: readonly FitSet[] = [
+  // The one agent, close; the camera draws back to the whole valley as the lamp lifts and the team comes in.
+  { pts: FIT_SINGLE, until: [0.66, 0.96], rest: 0.5, close: 0.32 },
+  { pts: FIT_VALLEY, until: [1.72, 1.9], rest: 1.5, grow: true },
+  // The car comes down the switchbacks with the whole team in view, then the camera comes in on the seat while
+  // the tent becomes the car, and eases back out to the still: the car in the seat, taking its turn.
+  { pts: FIT_JOIN, until: [2.02, 2.13], rest: 2.0, grow: true },
+  { pts: FIT_SEAT, until: [2.25, 2.36], rest: 2.2, close: 0.34 },
+  { pts: FIT_JOIN_REST_PHONE, until: [2.7, 2.94], rest: BEAT_REST.join, grow: true },
+  { pts: FIT_STEP_CLOSE, until: [3.32, 3.46], rest: 3.1, grow: true },
+  { pts: FIT_STEP, until: [3.84, 4.04], rest: BEAT_REST.stepIn, grow: true },
+  { pts: FIT_REWIND, until: [Infinity, Infinity], rest: BEAT_REST.rewind, grow: true },
 ];
-export function fitPlan(s: number): { a: readonly FitPoint[]; b: readonly FitPoint[]; mix: number } {
+export function fitPlan(s: number): { a: FitSet; b: FitSet; mix: number } {
   for (let i = 0; i < FIT_SETS.length - 1; i++) {
     const set = FIT_SETS[i]!;
-    if (s < set.until[1]) return { a: set.pts, b: FIT_SETS[i + 1]!.pts, mix: smooth(set.until[0], set.until[1], s) };
+    if (s < set.until[1]) return { a: set, b: FIT_SETS[i + 1]!, mix: smooth(set.until[0], set.until[1], s) };
   }
-  const last = FIT_SETS[FIT_SETS.length - 1]!.pts;
+  const last = FIT_SETS[FIT_SETS.length - 1]!;
   return { a: last, b: last, mix: 0 };
 }
+
+/** Phone: how far the valley's view turns (radians), and when it turns in (as the tilt settles) and back out. */
+const PHONE_YAW = 0.35;
+const PHONE_YAW_IN = [0.36, 0.8] as const;
+const PHONE_YAW_OUT = [6.3, 6.62] as const;
+/** Phone: the rewind and the record turn further, so the fork, both roads and the team stand up the tall room. */
+const PHONE_YAW_FORK = 0.75;
+const PHONE_YAW_FORK_IN = [3.86, 4.06] as const;
 
 /** Phone: where the optical centre sits when nothing is being fitted, so a close view lands under the copy. */
 const PHONE_SY = -0.17;
@@ -262,9 +322,50 @@ const PHONE_SY = -0.17;
 const PHONE_STUDY_RISE = 0.08;
 /** Desktop: the optical centre right of the copy column. */
 const DESK_SX = 0.36;
+/** Desktop, the study: the optical centre nearer the middle, so the field spans the whole width (world.ts VALLEYS). */
+const STUDY_SX = 0.12;
 
-/** The camera at story time s. */
+/** The home valley's middle (study.ts MID): the point the rise keeps on a steady path across the screen. */
+const HOME_MID = [0.3, 7.1] as const;
+
+/** The ground point (gx, gy) at screen offset (u, v) (viewport heights, as project's) seen from `c`: c's x and y. */
+function placeOver(c: Camera, gx: number, gy: number, u: number, v: number): Camera {
+  const cp = Math.cos(c.pitch);
+  const sp = Math.sin(c.pitch);
+  const vv = (v - c.sy) * c.fov;
+  const ry = (c.z * (cp + vv * sp)) / Math.max(1e-3, sp - vv * cp);
+  const zc = ry * cp + c.z * sp;
+  const rx = (u - c.sx) * c.fov * zc;
+  return { ...c, x: gx - rx, y: gy - ry };
+}
+
+/** Screen offset (viewport heights from the centre, up positive) of the home valley's middle under `c`. */
+function homeOffset(c: Camera) {
+  const cp = Math.cos(c.pitch);
+  const sp = Math.sin(c.pitch);
+  const ry = HOME_MID[1] - c.y;
+  const zc = ry * cp + c.z * sp;
+  const yc = ry * sp - c.z * cp;
+  return { u: (HOME_MID[0] - c.x) / zc / c.fov + c.sx, v: yc / zc / c.fov + c.sy };
+}
+
+/**
+ * The camera at story time s. Through the study's rise the height, the tilt and the shift follow the keys, but
+ * where the home valley sits on screen is eased on its own, from where the fork's view has it to where the
+ * field's view has it, so it drifts once across the frame and never dips out of it and back (each device's
+ * shift and height differ, so this is solved here, per device, rather than in the keys).
+ */
 export function cameraAt(s: number, phone: boolean, aspect = 1.6, lead: Lead = NO_LEAD): Camera {
+  const [r0, r1] = MOMENTS.study.rise;
+  const c = rawCamera(s, phone, aspect, lead);
+  if (s <= r0 || s >= r1) return c;
+  const a = homeOffset(rawCamera(r0, phone, aspect, lead));
+  const b = homeOffset(rawCamera(r1, phone, aspect, lead));
+  const e = smooth(r0, r1, s);
+  return placeOver(c, HOME_MID[0], HOME_MID[1], lerp(a.u, b.u, e), lerp(a.v, b.v, e));
+}
+
+function rawCamera(s: number, phone: boolean, aspect: number, lead: Lead): Camera {
   const fov = fovFor(phone);
   let x: number;
   let y: number;
@@ -285,17 +386,27 @@ export function cameraAt(s: number, phone: boolean, aspect = 1.6, lead: Lead = N
   const settle = smooth(lead.s0, tiltEnd, s);
   // The world moves out from under the copy as the copy comes in (story.ts PROBLEM_IN).
   const aside = smooth(TAKEOVER, PROBLEM_IN[1], s);
-  if (phone) z *= lerp(1, 1.4, settle) * lerp(1, PHONE_STUDY, smooth(MOMENTS.study.rise[0], MOMENTS.study.valleys[1], s));
+  if (phone) z *= lerp(1, 1.4, settle) * lerp(1, PHONE_STUDY, smooth(MOMENTS.study.rise[0], MOMENTS.study.rise[1], s));
   // Desktop windows narrower than 16:10 stand a little higher, so the whole team still fits beside the copy.
   if (!phone) z *= lerp(1, clamp(1.6 / aspect, 1, 1.45), smooth(TAKEOVER + 0.06, tiltEnd, s));
 
-  const sx = phone ? 0 : DESK_SX * aside;
+  const field = smooth(MOMENTS.study.rise[0], MOMENTS.study.rise[1], s);
+  const sx = phone ? 0 : DESK_SX * aside + (STUDY_SX - DESK_SX) * field;
   // (On phone the shift moves the horizon, so it waits until the hero has gone: its horizon is the stage's.)
   // On phone the study's field rises into the room under the copy, so no empty band opens between them.
   const sy = phone
-    ? PHONE_SY * smooth(Math.max(0.05, lead.s0), 0.5, s) + PHONE_STUDY_RISE * smooth(MOMENTS.study.rise[0], MOMENTS.study.valleys[1], s)
+    ? PHONE_SY * smooth(Math.max(0.05, lead.s0), 0.5, s) + PHONE_STUDY_RISE * smooth(MOMENTS.study.rise[0], MOMENTS.study.rise[1], s)
     : 0;
-  return { x, y, z, pitch: clamp(pitch, -1.2, DOWN), fov, sx, sy };
+  // Phone: the valley lies corner to corner (the seat camp up at the left, the far camp down at the right), and
+  // the room under the copy is tall, so the view turns a little as the camera settles over it and the team stands
+  // up the screen, filling the room instead of a band across it. Over the fork it turns further (the rewind and
+  // the record lie wider still), and back as the study rises, so the study is seen as on desktop.
+  const yaw = phone
+    ? lerp(PHONE_YAW, PHONE_YAW_FORK, smooth(PHONE_YAW_FORK_IN[0], PHONE_YAW_FORK_IN[1], s)) *
+      smooth(PHONE_YAW_IN[0], PHONE_YAW_IN[1], s) *
+      (1 - smooth(PHONE_YAW_OUT[0], PHONE_YAW_OUT[1], s))
+    : 0;
+  return { x, y, z, pitch: clamp(pitch, -1.2, DOWN), fov, sx, sy, yaw };
 }
 
 /** 0..1 map visibility (camps, labels), from story time. */

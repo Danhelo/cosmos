@@ -33,6 +33,7 @@ import {
   cameraAt,
   type FitPoint,
   fitPlan,
+  type FitSet,
   fitWeight,
   fovFor,
   groundInAt,
@@ -62,11 +63,13 @@ import {
   stillTime,
   TAKEOVER,
 } from "./story";
-import { controls, emit, emitFrame, subscribe } from "./store";
-import { CAMP_ORDER, CAMPS } from "./world";
-import { WORLD_FRAG, WORLD_UNIFORMS } from "./worldShader";
+import { awake, controls, emit, emitFrame, subscribe } from "./store";
+import { CAMP_ORDER, CAMPS, ROADS, type Vec2 } from "./world";
+import { setExtraUniforms, WORLD_FRAG, WORLD_UNIFORMS } from "./worldShader";
 
 const PHONE = 720;
+/** Each fit set's number, for the growth cache. */
+const FIT_KEYS = new Map<FitSet, number>();
 /** `?probe` in the URL: each frame's camp boxes are left on window.__roverProbe for scripts/layoutcheck.cjs. */
 const PROBE = typeof location !== "undefined" && /[?&]probe\b/.test(location.search);
 /**
@@ -91,24 +94,32 @@ const RELEASE = 2.2;
 const IDLE_MS = 1200;
 /**
  * Clearance (CSS px) the map keeps from the copy and the frame's edges, beside and above/below. Desktop: room
- * for the tents, the tools and the rover drawn round the camps. Phone: the room runs
- * edge to edge and each camp's own marks (its tent and lantern) are the padding (draw.ts campExtent).
+ * for the tents, the tools and the rover drawn round the camps. Phone: the room runs nearly edge to edge and each
+ * camp's own marks (its tent and lantern) are the padding (draw.ts campExtent), so no lantern's glow is cut.
  */
-const CLEAR = { phone: { x: 6, y: 16 }, desktop: { x: 56, y: 54 } } as const;
+const CLEAR = { phone: { x: 22, y: 16 }, desktop: { x: 56, y: 54 } } as const;
+/** Phone: the map keeps this far above the frame's foot, so no camp sits on the bottom edge. */
+const PHONE_FOOT = 40;
 /** Desktop: room kept at the top for the nav. */
 const NAV_ROOM = 72;
 /** The map fills this share of its room at most (it zooms in to it, and out when it cannot fit). */
 const FILL = { phone: 1, desktop: 0.95 } as const;
 /** It never comes closer than this share of the pose's height (on desktop the valley would read as a close-up). */
 const MAX_ZOOM_IN = { phone: 0.45, desktop: 0.5 } as const;
-/** Phone: the share of the room's spare height left above the map (0.5 would centre it): near the middle, so no
- * band under it is left empty. */
-const PHONE_RISE = 0.5;
+/**
+ * Phone: the share of the room's spare height left above the map (0.5 would centre it). The valley is about as wide
+ * as it is deep and the phone's room under the copy is half again as tall as it is wide, so the map, which fills the
+ * width (camps about 12px from the sides), always leaves some height spare: a little more of it goes below, so the
+ * picture reads with the words above it and the land runs on under it.
+ */
+const PHONE_RISE = 0.36;
 /**
  * Phone: screen padding round a point that is not a camp (a bend of the road, the fork's ends), CSS px: room
  * for the rover drawn there and the 56px handle the reader drags it by (RewindControls).
  */
 const POINT_PAD = 30;
+/** Phone: the same beside such a point: room for a road's end stroke and the car drawn on it (draw.ts drawRover). */
+const POINT_SIDE = 18;
 /**
  * Phone: the copy's foot moves to the next beat's over this much story time at each change of beat. A taller
  * next copy is reached by the boundary and a shorter one only after it, so the map never runs under words.
@@ -143,7 +154,7 @@ function fitBox(c: Camera, v: Viewport, points: readonly FitPoint[]) {
       ? pt.camp
         ? campExtent(true, p.k, pt.camp)
         : // A road's end may run nearer the frame's sides than a camp: the map then fills more of a phone's height.
-          { left: POINT_PAD / 3, right: POINT_PAD / 3, up: POINT_PAD, down: POINT_PAD }
+          { left: POINT_SIDE, right: POINT_SIDE, up: POINT_PAD, down: POINT_PAD }
       : { left: 0, right: 0, up: 0, down: 0 };
     box.l = Math.min(box.l, p.x - e.left);
     box.r = Math.max(box.r, p.x + e.right);
@@ -164,7 +175,7 @@ function fitBox(c: Camera, v: Viewport, points: readonly FitPoint[]) {
  * fitPlan), with their padding, fill the room, then shifts its optical centre so they sit in the room's
  * middle. Deterministic from the frame's pose, so it can never drift or pop.
  */
-function fitMap(cam: Camera, v: Viewport, weight: number, points: readonly FitPoint[]) {
+function fitMap(cam: Camera, v: Viewport, weight: number, points: readonly FitPoint[], close?: number) {
   if (weight <= 0.001) return cam;
   const W = v.width;
   const H = v.height;
@@ -172,7 +183,7 @@ function fitMap(cam: Camera, v: Viewport, weight: number, points: readonly FitPo
   const cl = v.phone ? CLEAR.phone : CLEAR.desktop;
   const hasCopy = q.w > 1 && q.h > 1;
   let top = v.phone ? (hasCopy ? q.y + q.h + cl.y : cl.y + 60) : NAV_ROOM;
-  const bottom = H - cl.y;
+  const bottom = H - (v.phone ? PHONE_FOOT : cl.y);
   const left = !v.phone && hasCopy ? q.x + q.w + cl.x : cl.x;
   const right = W - cl.x;
   if (bottom - top < 80) top = bottom - 80;
@@ -194,7 +205,7 @@ function fitMap(cam: Camera, v: Viewport, weight: number, points: readonly FitPo
     if (Math.abs(zoom - 1) < 0.003) break;
     c = { ...c, z: c.z * clamp(zoom, 0.6, 1.7) };
   }
-  const zMin = cam.z * (v.phone ? MAX_ZOOM_IN.phone : MAX_ZOOM_IN.desktop);
+  const zMin = cam.z * (close ?? (v.phone ? MAX_ZOOM_IN.phone : MAX_ZOOM_IN.desktop));
   c = { ...cam, z: lerp(cam.z, Math.max(zMin, c.z), weight) };
   // Recentre with the weighted height: the padded box's middle onto the room's middle.
   const fb = fitBox(c, v, points);
@@ -207,6 +218,105 @@ function fitMap(cam: Camera, v: Viewport, weight: number, points: readonly FitPo
   return { ...c, sx: c.sx + (dx / H) * weight, sy: c.sy - (dy / H) * weight };
 }
 
+/**
+ * Desktop: the room beside the copy is a square about half the screen wide, and the valley lies corner to corner in
+ * it, so fitted to that room alone the picture is small and the corners above and below the copy stay empty. Once
+ * per set and window size this finds how much larger the picture can be drawn, and where, with every fit point (and
+ * its marks) inside the frame and clear of the copy, and no road crossing the copy: a zoom about the optical centre
+ * and a shift, both in screen terms, measured at the set's still (camera.ts FitSet.rest). Applied the same at every
+ * moment of the set, so it moves with the camera and never steps.
+ */
+const GROW_MAX = 1.5;
+/** Desktop padding round a fit point for the grown picture, CSS px: a camp's tent and lantern, or a road's end. */
+const GROW_PAD = { camp: { x: 44, up: 52, down: 30 }, point: { x: 26, up: 26, down: 26 } } as const;
+/** Clearance from the copy column and from the frame's edges for the grown picture, CSS px. */
+const GROW_CLEAR = { copy: 44, edge: 30, bottom: 34 } as const;
+/** The roads, as world points, which must not run under the copy. */
+const ROAD_SAMPLES: readonly Vec2[] = [...ROADS.town, ...ROADS.pod].flatMap((path) => path.p.filter((_, i) => i % 3 === 0));
+const grown = new Map<string, { m: number; tx: number; ty: number }>();
+function growFor(set: FitSet, baseOf: () => Camera, v: Viewport, key: string) {
+  const hit = grown.get(key);
+  if (hit) return hit;
+  const base = baseOf();
+  const W = v.width;
+  const H = v.height;
+  const q = v.quiet;
+  const cx0 = q.x - GROW_CLEAR.copy;
+  const cx1 = q.x + q.w + GROW_CLEAR.copy;
+  const cy0 = q.y - GROW_CLEAR.copy;
+  const cy1 = q.y + q.h + GROW_CLEAR.copy;
+  let best = { m: 1, tx: 0, ty: 0 };
+  for (let m = GROW_MAX; m > 1.001; m -= 0.02) {
+    const c = { ...base, z: base.z / m };
+    const boxes: { l: number; r: number; t: number; b: number }[] = [];
+    let behind = false;
+    for (const pt of set.pts) {
+      const p = project(c, W, H, pt.p[0], pt.p[1]);
+      if (!p) {
+        behind = true;
+        break;
+      }
+      const pad = pt.camp ? GROW_PAD.camp : GROW_PAD.point;
+      boxes.push({ l: p.x - pad.x, r: p.x + pad.x, t: p.y - pad.up, b: p.y + pad.down });
+    }
+    if (behind) continue;
+    const roads = ROAD_SAMPLES.map((g) => project(c, W, H, g[0], g[1])).filter((p): p is NonNullable<typeof p> => !!p);
+    const l = Math.min(...boxes.map((b) => b.l));
+    const r = Math.max(...boxes.map((b) => b.r));
+    const t = Math.min(...boxes.map((b) => b.t));
+    const b = Math.max(...boxes.map((b) => b.b));
+    // The shifts that keep every box in the frame.
+    const txLo = GROW_CLEAR.edge - l;
+    const txHi = W - GROW_CLEAR.edge - r;
+    const tyLo = NAV_ROOM - t;
+    const tyHi = H - GROW_CLEAR.bottom - b;
+    if (txLo > txHi || tyLo > tyHi) continue;
+    let found: { tx: number; ty: number; d: number } | null = null;
+    const step = 6;
+    for (let tx = txLo; tx <= txHi; tx += step) {
+      for (let ty = tyLo; ty <= tyHi; ty += step) {
+        let ok = true;
+        for (const bx of boxes) {
+          if (bx.r + tx > cx0 && bx.l + tx < cx1 && bx.b + ty > cy0 && bx.t + ty < cy1) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          for (const p of roads) {
+            const x = p.x + tx;
+            const y = p.y + ty;
+            if (x > cx0 + 20 && x < cx1 - 20 && y > cy0 + 20 && y < cy1 - 20) {
+              ok = false;
+              break;
+            }
+          }
+        }
+        if (!ok) continue;
+        // Of the places it fits, the one nearest the middle of the open room: right of the copy, centred.
+        const mx = (l + r) / 2 + tx - (cx1 + W) / 2;
+        const my = (t + b) / 2 + ty - (NAV_ROOM + H) / 2;
+        const d = mx * mx + my * my;
+        if (!found || d < found.d) found = { tx, ty, d };
+      }
+    }
+    if (found) {
+      best = { m, tx: found.tx, ty: found.ty };
+      break;
+    }
+  }
+  grown.set(key, best);
+  return best;
+}
+
+/** The fitted camera grown by `g` (growFor), by weight. */
+function applyGrow(c: Camera, g: { m: number; tx: number; ty: number }, H: number, weight: number): Camera {
+  if (weight <= 0.001 || (g.m === 1 && g.tx === 0 && g.ty === 0)) return c;
+  const m = lerp(1, g.m, weight);
+  // Zooming about the optical centre moves nothing at the centre; the shift then moves the picture in screen px.
+  return { ...c, z: c.z / m, sx: c.sx + (g.tx / H) * weight, sy: c.sy - (g.ty / H) * weight };
+}
+
 /** Two cameras blended component by component (the same pose fitted to two sets of points). */
 function lerpCamera(a: Camera, b: Camera, t: number): Camera {
   return {
@@ -217,6 +327,7 @@ function lerpCamera(a: Camera, b: Camera, t: number): Camera {
     fov: a.fov,
     sx: lerp(a.sx, b.sx, t),
     sy: lerp(a.sy, b.sy, t),
+    yaw: lerp(a.yaw ?? 0, b.yaw ?? 0, t),
   };
 }
 
@@ -290,7 +401,8 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       if (!parent) return;
       const w = parent.clientWidth;
       const h = parent.clientHeight;
-      const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+      // The overlay's fine lines carry the picture: on a phone it draws at up to 2x (the ground stays at MAX_DPR).
+      const dpr = Math.min(window.devicePixelRatio || 1, w < PHONE ? 2 : MAX_DPR);
       ov.width = Math.max(1, Math.round(w * dpr));
       ov.height = Math.max(1, Math.round(h * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -393,8 +505,17 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       {
         const plan = fitPlan(s);
         const w = fitWeight(s, phone);
-        const a = fitMap(cam, viewport, w, plan.a);
-        cam = plan.mix > 0.001 ? lerpCamera(a, fitMap(cam, viewport, w, plan.b), plan.mix) : a;
+        const fit = (set: FitSet) => {
+          const c = fitMap(cam, viewport, w, phone && set.phonePts ? set.phonePts : set.pts, set.close);
+          if (phone || !set.grow) return c;
+          // The growth is measured once, at the set's still, and then applied at every moment of the set.
+          const q = viewport.quiet;
+          const key = `${FIT_KEYS.get(set) ?? FIT_KEYS.set(set, FIT_KEYS.size).get(set)}|${W}x${H}|${q.x},${q.y},${q.w},${q.h}`;
+          const base = () => fitMap(cameraAt(set.rest, phone, W / Math.max(1, H), lead), viewport, 1, set.pts, set.close);
+          return applyGrow(c, growFor(set, base, viewport, key), H, w);
+        };
+        const a = fit(plan.a);
+        cam = plan.mix > 0.001 ? lerpCamera(a, fit(plan.b), plan.mix) : a;
       }
       const hz = horizonAt(sCam, lead);
       const fade = smooth(MOMENTS.study.sky[0], MOMENTS.study.sky[1], s);
@@ -418,6 +539,8 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
         roads: { town: 0, pod: 0, bridge: 0 },
         roadsDrawn: { town: 1, pod: 1, bridge: 1 },
         groundIn,
+        // The ending's fade: the study and the night may reshape it in update; the sky, the ground's alpha, the
+        // star field and u_fade all read f.fade after the layers have run.
         fade,
         // The study writes it; the ground shader and the fallback map read it.
         plain: 0,
@@ -465,7 +588,7 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       sky.quiet = { x: q.x, y: q.y + stageTop, w: q.w, h: q.h };
       sky.hush = copyIn;
       sky.side = phone ? 0 : copyIn;
-      sky.fade = fade;
+      sky.fade = f.fade;
       sky.stars = starsFor(horizon, vh, hz.lift);
       if (!reduced) {
         sky.time = SKY_T0 + clock;
@@ -477,7 +600,7 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       sky.drivenAt = now;
 
       const gl = engine && engine.usable ? engine : null;
-      const alpha = groundIn * (1 - fade);
+      const alpha = groundIn * (1 - f.fade);
       drawSky();
       if (gl) {
         const ps = gl.pixelScale;
@@ -503,6 +626,7 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
             g.uniform1f(u.u_time, f.t);
             g.uniform3f(u.u_cam, cam.x, cam.y, cam.z);
             g.uniform1f(u.u_pitch, cam.pitch);
+            g.uniform1f(u.u_yaw, cam.yaw ?? 0);
             g.uniform1f(u.u_fov, cam.fov);
             g.uniform2f(u.u_shift, cam.sx, cam.sy);
             g.uniform3fv(u.u_camps, campsU);
@@ -510,11 +634,13 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
             g.uniform4f(u.u_quiet, q.x * ps, (H - q.y - q.h) * ps, q.w * ps, q.h * ps);
             g.uniform1f(u.u_land, f.land);
             g.uniform1f(u.u_octaves, octaves);
-            g.uniform1f(u.u_hush, copyIn);
+            // The ground's hush under the copy goes as the study's words leave, so no edge is left where they were.
+            g.uniform1f(u.u_hush, copyIn * (1 - smooth(MOMENTS.study.copyOut[0], MOMENTS.study.copyOut[1] + 0.04, s)));
             g.uniform1f(u.u_groundIn, groundIn);
-            g.uniform1f(u.u_fade, fade);
+            g.uniform1f(u.u_fade, f.fade);
             g.uniform4f(u.u_beam, r.x, r.y, r.ang, r.alpha > 0.5 && r.live && r.lift < 0.05 ? r.beam : 0);
             g.uniform1f(u.u_plain, f.plain);
+            setExtraUniforms(g, u, f);
           }, [0, rowLo, glCanvas.width, rowHi - rowLo]);
         }
       }
@@ -561,13 +687,13 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
 
       // Phone: the scrim behind the copy (Journey.tsx) comes in with the first copy.
       // It goes with the land at the ending, so the night above the cosmos copy is not veiled.
-      const nextScrim = (copyIn * (1 - 0.8 * fade)).toFixed(3);
+      const nextScrim = (copyIn * (1 - 0.8 * f.fade)).toFixed(3);
       if (nextScrim !== scrim) {
         scrim = nextScrim;
         trackEl.style.setProperty("--stage-scrim", scrim);
       }
 
-      if (sCam !== lastScene) moving = true;
+      if (sCam !== lastScene || now < awake.until) moving = true;
       lastScene = sCam;
       // The hero's ridges drift: keep the full rate while they are on screen, so they never step.
       if (!reduced && sky.ridge > 0.01 && horizon > -0.4 && horizon < 1.4) moving = true;

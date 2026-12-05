@@ -32,7 +32,7 @@ export const BEATS: readonly Beat[] = [
   { id: "rewind", from: 3.9, to: 5.3, rest: 5.05 },
   { id: "record", from: 5.3, to: 6.4, rest: 6.15 },
   { id: "study", from: 6.4, to: 9.0, rest: 7.9 },
-  { id: "example", from: 9.0, to: 11.6, rest: 10.3 },
+  { id: "example", from: 9.0, to: 11.3, rest: 10.3 },
 ] as const;
 
 /**
@@ -53,9 +53,14 @@ export const TAKEOVER = 0.1;
  * by MOMENTS.study.sky[1], long before Start's first line is on screen.
  */
 export const START_OVERLAP = 0.5;
+/**
+ * Phone (under 720px wide): Start rises further, so its headline follows the example's words up the tall screen with
+ * no band of bare sky between them; it still comes on screen only after those words have gone (MOMENTS.example.out).
+ */
+export const START_OVERLAP_PHONE = 0.6;
 
 /** The stage unpins one viewport after this, so the track is (STORY_END + 1) viewports tall. */
-export const STORY_END = 11.6;
+export const STORY_END = 11.3;
 
 /* Sub-moments inside beats, named so every unit uses the same numbers ([from, to] spans or points). */
 export const MOMENTS = {
@@ -95,18 +100,16 @@ export const MOMENTS = {
     unmorph: [2.66, 2.76] as const,
   },
   stepIn: {
-    /** Out of the seat and down the upper road to GATE_UPPER, beams toward the junction. */
+    /** Out of the seat and over to where the car stands beside the upper road (world.ts STAND), beams across it. */
     gate: [2.72, 2.96] as const,
-    /** (a) A team light rolls into the beams and comes out asAgent: rewritten. */
-    message: [2.96, 3.24] as const,
     /** (b) A camp asks its tool; the reply starts white, crosses the beam and lands byRover. */
-    tool: [3.18, 3.46] as const,
-    /** (c) The camp's next light leaves already asAgent. */
-    next: [3.42, 3.66] as const,
-    /** Each landing sends a ripple; the receiving lantern eases to amber over this much story time. */
+    tool: [2.96, 3.22] as const,
+    /** (c) Rover writes that camp's next words: its lantern turns violet and its next light leaves violet-cored. */
+    next: [3.2, 3.44] as const,
+    /** (a) A message from the seat camp crosses the beams white and comes out violet: the rest frame. */
+    message: [3.4, 3.8] as const,
+    /** Each landing sends a ripple; the receiving lantern eases to its tone over this much story time. */
     react: 0.08,
-    /** One reply goes on to the next camp as an ordinary team light. */
-    passOn: [3.58, 3.86] as const,
   },
   rewind: {
     /** Scroll drives the rollback progress f from 0 to 1. */
@@ -119,28 +122,36 @@ export const MOMENTS = {
     out: [6.3, 6.45] as const,
   },
   study: {
-    /** The camera rises off the fork and tilts as it climbs, so the plain gains depth (z 26 -> 70). */
-    rise: [6.35, 6.9] as const,
-    /** The home valley shrinks to a sheet of its own contours (7f1141a levels.ts contours()). */
-    sheet: [6.4, 6.8] as const,
-    /** Twelve more valleys open across the dark plain: 13 in all. */
-    valleys: [6.62, 7.02] as const,
+    /**
+     * The camera lifts off the fork with weight (camera.ts: a slow start, a long settle) and tilts as it climbs, so
+     * the plain gains depth (z 26 -> 60, straight down -> about 34 degrees below the horizon).
+     */
+    rise: [6.36, 7.12] as const,
+    /** The home valley's tents and roads give way to a sheet of its own contours (7f1141a levels.ts contours()). */
+    sheet: [6.52, 6.95] as const,
+    /** Twelve more valleys come up across the plain as the camera climbs, the nearest first: 13 in all. */
+    valleys: [6.36, 6.72] as const,
     /** The dashed route is drawn first, the plan before the drive. */
-    route: [6.9, 7.18] as const,
-    /** The car drives it; each dash goes solid behind it; each valley lights its camps as the car passes. */
-    drive: [7.14, 7.76] as const,
+    route: [7.1, 7.44] as const,
+    /**
+     * The car drives it; each dash goes solid behind it; each valley lights as the car reaches it. It spans the
+     * rest (7.9), so the still is the drive half done.
+     */
+    drive: [7.4, 8.42] as const,
     /** What each experiment found runs back along the route to where the question started, which brightens. */
-    gather: [7.74, 8.06] as const,
+    gather: [8.36, 8.6] as const,
+    /** The study's words leave as the land starts to fall away, before any valley has become stars. */
+    copyOut: [8.6, 8.68] as const,
     /** Roads fade to faint ink, leaving each valley's camps as uneven points; the car's light lifts and goes out. */
-    analyse: [8.04, 8.2] as const,
-    /** The camera pitches up toward the horizon: the plain tilts away under a rising horizon (camera.ts). */
-    pitch: [8.08, 8.72] as const,
+    analyse: [8.54, 8.68] as const,
+    /** The land falls away: the camera pitches up toward the horizon and the plain tilts away under it (camera.ts). */
+    pitch: [8.6, 8.94] as const,
     /** The land darkens (camera.ts landAt), only once the plain has visibly tilted away. */
-    darken: [8.6, 8.84] as const,
+    darken: [8.74, 8.9] as const,
     /** skyState.fade 0 -> 1 and the ground to alpha 0 (Stage), CosmosNight in by the same value. */
-    sky: [8.64, 8.92] as const,
-    /** The valleys' points are carried off the tilted plain into the sky. */
-    lift: [8.42, 8.96] as const,
+    sky: [8.72, 8.95] as const,
+    /** The valleys' points are carried off the tilting plain into the sky, as constellations. */
+    lift: [8.6, 8.96] as const,
   },
   example: {
     /**
@@ -160,14 +171,14 @@ export const MOMENTS = {
     bridge: [9.72, 9.9] as const,
     secondHand: [9.86, 10.0] as const,
     /**
-     * The example's copy leaves after more than a viewport whole, and is gone before Start's top comes on
+     * The example's copy leaves after most of a viewport whole, and is gone before Start's top comes on
      * screen (STORY_END - START_OVERLAP), so the two never share the column.
      */
-    out: [10.86, 10.98] as const,
+    out: [10.62, 10.74] as const,
   },
   night: {
     /** Labels fade, the figure's lines fold flat onto one axis (7f1141a sky.ts folded()), and it sinks. */
-    fold: [10.9, 11.12] as const,
+    fold: [10.66, 11.16] as const,
     /** The night still (reduced motion, once the fold has begun). */
     rest: STORY_END,
   },
@@ -214,6 +225,7 @@ const GAP = 0.004;
 
 /**
  * Where a beat's copy fades: in over [inA, inB], out over [outA, outB]. `problem` fades in over PROBLEM_IN;
+ * `study` fades out over MOMENTS.study.copyOut, as its land falls away (the sky carries the rest of the beat);
  * `example` (the last beat) fades out over MOMENTS.example.out, as Start rises into the screen.
  */
 export function copyWindow(beat: Beat, phone = false) {
@@ -222,8 +234,10 @@ export function copyWindow(beat: Beat, phone = false) {
   const firstIn = phone ? PROBLEM_IN_PHONE : PROBLEM_IN;
   const inA = first ? firstIn[0] : beat.from + GAP;
   const inB = first ? firstIn[1] : beat.from + XFADE;
-  const outA = last ? MOMENTS.example.out[0] : beat.to - XFADE;
-  const outB = last ? MOMENTS.example.out[1] : beat.to - GAP;
+  // The study's words leave with its picture (MOMENTS.study.copyOut), as the land falls away.
+  const own = last ? MOMENTS.example.out : beat.id === "study" ? MOMENTS.study.copyOut : null;
+  const outA = own ? own[0] : beat.to - XFADE;
+  const outB = own ? own[1] : beat.to - GAP;
   return { inA, inB, outA, outB };
 }
 

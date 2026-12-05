@@ -1,16 +1,20 @@
 /*
  * The example layer, the `example` beat: the one place the team has names. The home constellation the study
  * left in the sky (constellation.ts HANDOFF at skyRect) comes forward to exampleRect, its four stars take the
- * names Alice, Bob, Carol and Dave (draw.ts NAMES, the only place they are drawn), and two faint loops show
- * who can hear whom: channels.town round Alice, Bob and Carol, channels.pod round Bob, Carol and Dave. They
- * overlap at Bob and Carol, so Dave hears only what comes through them.
+ * names Alice, Bob, Carol and Dave (draw.ts NAMES, the only place they are drawn), and the two channels are
+ * traced over its roads: who can hear whom. The upper road joins Alice to Bob and Carol, the lower one joins Bob
+ * and Carol to Dave over the bridge, so Dave hears only what comes through them. The roads are the channels;
+ * nothing else is drawn for them.
  *
- * With Rover (what scroll shows): Alice's star, ring and roads to Bob and Carol take Rover's violet. A violet
- * light leaves her star, runs to the junction and splits to Bob and Carol; each has a ring of six points, one per run, and
- * all six fill amber. Then an amber light crosses the overlap, over the bridge, to Dave, whose ring fills two of
- * six while his star flickers.
- * Without Rover (the reader's toggle only): Alice is plain white, each ring has three points, none fill, and
- * no light moves. Every count is read from rumour.conditions.
+ * Beside each listener, a ring of points, one per run. With Rover (what scroll shows): Alice's star takes
+ * Rover's colour (a violet core in a white rim), and the claim leaves it as a light of the same colour, lighting
+ * the road behind it, to the junction and on to Bob and Carol. Each arrival sends out one soft ring; their stars
+ * warm and their six points fill amber one after another. Then an amber light crosses the bridge to Dave, whose
+ * ring fills two of six while his star flickers.
+ * Without Rover (the reader's toggle only): Alice is plain white, each ring keeps three of its points (every
+ * other one of the six), none filled, and no light moves. A change between the two plays out on the clock
+ * (conditionPlay): to With Rover the seat turns and the claim runs out again; back to Without it drains the same
+ * way in reverse. Every count is read from rumour.conditions.
  *
  * The fold under the example's copy (MOMENTS.night.fold) is night.ts's: it draws this same figure through
  * `drawNamed` with its fold and sink, so the hand-over between the two layers is exact.
@@ -33,6 +37,7 @@ import { FONT, ink, labelPx, NAMES } from "../draw";
 import type { Box, Frame, Layer } from "../frame";
 import { clamp, lerp, smooth } from "../math";
 import { MOMENTS, STORY_END } from "../story";
+import { keepAwake } from "../store";
 import { CAMP_ORDER, type CampId, type Vec2 } from "../world";
 
 const M = MOMENTS.example;
@@ -54,30 +59,46 @@ const BELIEVED: Record<"with" | "without", Record<Listener, number>> = {
 };
 /** The seat Rover speaks through: the first of its channel (facts.ts channels.town). */
 const SEAT: CampId = channels.town[0];
-/** The two loops, from facts.ts channels: who can hear whom. */
-const LOOPS: readonly (readonly CampId[])[] = [channels.town, channels.pod];
 
-/* ---------- the reader's toggle, eased on the animation clock ---------- */
+/* ---------- the reader's toggle, played on the animation clock ---------- */
 
-/** 0 without Rover .. 1 with Rover, as drawn. Snaps under reduced motion and outside the beat. */
-let mix = 1;
-let mixT = -1;
-/** Seconds a whole change takes (the stage keeps full rate for about 1.2 s after a control changes). */
-const CHANGE_S = 1.0;
-function conditionMix(f: Frame) {
+/**
+ * A change of condition plays as one sequence on q (0 without Rover .. 1 with Rover, as drawn), never a cut. Its
+ * first stretch (0..SEAT_Q) turns the seat: its star takes Rover's colour and each ring of three runs becomes six.
+ * The rest (SEAT_Q..1) is the play the scroll first shows: the claim leaves the seat, reaches the two teammates,
+ * whose rings fill as it arrives, and crosses to the third. Back to Without Rover runs the same sequence
+ * backwards: the amber drains from the far ring, the light runs back to the seat, then the seat goes plain.
+ */
+const SEAT_Q = 0.14;
+/** Seconds the whole sequence takes. */
+const CHANGE_S = 2.6;
+let q = 1;
+let qT = -1;
+/** The way the last change went: toward With Rover (1) or Without (-1). */
+let dir: 1 | -1 = 1;
+function conditionPlay(f: Frame) {
   const want = f.condition;
   // Called by both the example and the night in one frame: step once per frame.
-  if (!f.reduced && mixT >= 0 && f.t === mixT && f.beat === "example") return mix;
-  const dt = mixT < 0 ? 1 : clamp(f.t - mixT, 0, 0.1);
-  mixT = f.t;
-  if (f.reduced || dt <= 0 || f.beat !== "example") mix = want;
-  else {
-    const step = dt / CHANGE_S;
-    mix = want > mix ? Math.min(want, mix + step) : Math.max(want, mix - step);
+  if (!f.reduced && qT >= 0 && f.t === qT && f.beat === "example") return q;
+  const dt = qT < 0 ? 1 : clamp(f.t - qT, 0, 0.1);
+  qT = f.t;
+  if (f.reduced || dt <= 0 || f.beat !== "example") {
+    q = want;
+    dir = want > 0.5 ? 1 : -1;
   }
-  return mix;
+  else if (q !== want) {
+    const step = dt / CHANGE_S;
+    dir = want > q ? 1 : -1;
+    q = want > q ? Math.min(want, q + step) : Math.max(want, q - step);
+    // The play runs on the clock, not on scroll: keep the stage at full rate until it lands.
+    keepAwake(400);
+  }
+  return q;
 }
 const ease = (u: number) => u * u * (3 - 2 * u);
+
+/** The play on scroll: the claim's whole journey, from the light leaving the seat to the far ring filling. */
+const PLAY = [M.light[0], M.secondHand[1]] as const;
 
 /* ---------- geometry in sky space ---------- */
 
@@ -132,72 +153,82 @@ const flicker = (t: number) => 0.5 + 0.5 * Math.sin(t * 7.3) * Math.sin(t * 3.1 
 export type ExampleState = {
   /** The figure's box on screen. */
   rect: Box;
-  /** 0..1 the names, the loops (drawn on), the loops' ink. */
+  /** 0..1 the names, the channels traced over the roads. */
   names: number;
   loops: number;
-  /** 0 without Rover .. 1 with, as drawn. */
+  /** 0 without Rover .. 1 with: the seat's colour and the rings' six runs (three without). */
   w: number;
-  /** The amber light: where it is along each way (0..1) and how strongly it shows. */
+  /**
+   * 0..1 the seat is Rover's (its violet star, its ring and its violet light). Toward With Rover it turns with w; back
+   * toward Without it goes plain first, at once, because without Rover nobody said it: the claim's light goes out,
+   * and the amber then drains.
+   */
+  seat: number;
+  /** The claim: how far the violet light has run from the seat (0..1) and how strongly it shows. */
   light: { u: number; alpha: number };
+  /** The amber light over the bridge to the far one. */
   bridge: { u: number; alpha: number };
-  /** Per listener: how much its ring has come in, how many of its points are filled (fractional), and its amber. */
-  rings: Record<Listener, { shown: number; filled: number; warm: number }>;
+  /** Per listener: how much its ring has come in, how many of its points are filled (fractional), its amber. */
+  rings: Record<Listener, { shown: number; filled: number; warm: number; pulse: number }>;
   /** 0..1 Dave's doubt: his star flickers. */
   doubt: number;
+};
+
+/** A soft bump: 0 before `at`, 1 at `at` + half `w`, 0 again by `at` + `w` (an arrival's pulse). */
+const bump = (at: number, w: number, s: number) => {
+  const u = (s - at) / w;
+  return u <= 0 || u >= 1 ? 0 : Math.sin(u * Math.PI) * (1 - u);
 };
 
 export function exampleState(f: Frame): ExampleState {
   const s = f.s;
   const v = f.viewport;
-  const w = conditionMix(f);
+  const qv = conditionPlay(f);
   const go = ease(smooth(M.forward[0], M.forward[1], s));
   const a = skyRect(v);
   const b = exampleRect(v);
   const rect = { x: lerp(a.x, b.x, go), y: lerp(a.y, b.y, go), w: lerp(a.w, b.w, go), h: lerp(a.h, b.h, go) };
-  const withSet = ease(clamp(w * 2 - 1));
-  const withoutSet = ease(clamp(1 - w * 2));
-  const claim = ease(w);
+  const w = ease(clamp(qv / SEAT_Q));
+  const seat = dir > 0 ? w : ease(clamp((qv - (1 - 2 * SEAT_Q)) / (2 * SEAT_Q)));
+  // The play's own time: scroll's, held back to where the reader's toggle has got to, as story time in PLAY.
+  const toggle = clamp((qv - SEAT_Q) / (1 - SEAT_Q));
+  const sp = Math.min(s, lerp(PLAY[0], PLAY[1], toggle));
 
-  const lightGo = smooth(M.light[0], M.light[1], s);
-  const lightA = smooth(M.light[0], M.light[0] + 0.03, s) * (1 - smooth(M.light[1] - 0.02, M.light[1] + 0.02, s)) * claim;
-  const bridgeGo = smooth(M.bridge[0], M.bridge[1], s);
-  const bridgeA = smooth(M.bridge[0], M.bridge[0] + 0.03, s) * (1 - smooth(M.bridge[1] - 0.02, M.bridge[1] + 0.02, s)) * claim;
+  const lightGo = smooth(M.light[0], M.light[1], sp);
+  const lightA = smooth(M.light[0], M.light[0] + 0.03, sp) * (1 - smooth(M.light[1] - 0.02, M.light[1] + 0.02, sp));
+  const bridgeGo = smooth(M.bridge[0], M.bridge[1], sp);
+  const bridgeA = smooth(M.bridge[0], M.bridge[0] + 0.03, sp) * (1 - smooth(M.bridge[1] - 0.02, M.bridge[1] + 0.02, sp));
 
-  // With Rover each ring comes in as the amber reaches it; without, all three at once as the loops are drawn.
-  const arrive: Record<Listener, number> = {
-    bob: smooth(M.light[1] - 0.05, M.light[1] + 0.01, s),
-    carol: smooth(M.light[1] - 0.04, M.light[1] + 0.02, s),
-    dave: smooth(M.bridge[1] - 0.05, M.bridge[1] + 0.01, s),
-  };
+  // Each ring is there, hollow, from the moment the channels are traced: one point per run. Its points fill
+  // one after another as the claim reaches the listener.
+  const ringsIn = smooth(M.loops[0], M.loops[1], s);
   const fillWith: Record<Listener, number> = {
-    bob: BELIEVED.with.bob * smooth(M.fill[0], M.fill[1] - 0.02, s),
-    carol: BELIEVED.with.carol * smooth(M.fill[0] + 0.02, M.fill[1], s),
-    dave: BELIEVED.with.dave * smooth(M.secondHand[0], M.secondHand[1], s),
+    bob: BELIEVED.with.bob * smooth(M.fill[0], M.fill[1] - 0.02, sp),
+    carol: BELIEVED.with.carol * smooth(M.fill[0] + 0.02, M.fill[1], sp),
+    dave: BELIEVED.with.dave * smooth(M.secondHand[0], M.secondHand[1], sp),
   };
-  const withoutIn = smooth(M.loops[0], M.loops[1], s);
+  const arrive: Record<Listener, number> = { bob: M.light[1] - 0.03, carol: M.light[1] - 0.02, dave: M.bridge[1] - 0.02 };
   const rings = {} as ExampleState["rings"];
   for (const id of LISTENERS) {
-    if (withSet > 0.001) {
-      const filled = fillWith[id];
-      rings[id] = {
-        shown: arrive[id] * withSet,
-        filled,
-        // A listener's star warms with the share of runs it believed (Dave's two of six, a little).
-        warm: (filled / TRIES.with) * claim,
-      };
-    } else {
-      rings[id] = { shown: withoutIn * withoutSet, filled: BELIEVED.without[id], warm: 0 };
-    }
+    const filled = lerp(BELIEVED.without[id], fillWith[id], w);
+    rings[id] = {
+      shown: ringsIn,
+      filled,
+      // A listener's star warms with the share of runs it believed (Dave's two of six, a little).
+      warm: filled / TRIES.with,
+      pulse: bump(arrive[id], 0.16, sp),
+    };
   }
   return {
     rect,
     names: smooth(M.names[0], M.names[1], s),
     loops: smooth(M.loops[0], M.loops[1], s),
     w,
+    seat,
     light: { u: lightGo, alpha: lightA },
     bridge: { u: bridgeGo, alpha: bridgeA },
     rings,
-    doubt: smooth(M.secondHand[0], M.secondHand[1], s) * claim,
+    doubt: smooth(M.secondHand[0], M.secondHand[1], sp),
   };
 }
 
@@ -206,60 +237,13 @@ export function exampleState(f: Frame): ExampleState {
 /** How the night folds the figure: 0 as it is .. 1 flat on one axis; and how far it has sunk into the stars. */
 export type Fold = { fold: number; sink: number; /** 0..1 the example's own marks have gone (before the fold turns). */ gone?: number };
 const NO_FOLD: Fold = { fold: 0, sink: 0 };
+/** Sunk, each of the figure's stars is one of the night's: about the star field's size and strength. */
+const SUNK_STAR = { r: 1.1, alpha: 0.45 } as const;
 
-/** Ring and loop sizes, in units of the star's radius. */
+/** Ring size, in units of the star's radius. */
 const RING_R = 5.2;
 /** The rings' radius at least this many CSS px, so six points can be counted at a glance. */
 const RING_MIN = { desktop: 30, phone: 24 } as const;
-const LOOP_R: Record<"town" | "pod", number> = { town: 6.6, pod: 9.2 };
-
-/** The rounded hull of `pts` (screen px, at least 3, convex), offset by `r`, drawn on to `u` of its length. */
-function hull(ctx: CanvasRenderingContext2D, pts: readonly Vec2[], r: number, u: number, fill: string | null) {
-  const cx = pts.reduce((sum, p) => sum + p[0], 0) / pts.length;
-  const cy = pts.reduce((sum, p) => sum + p[1], 0) / pts.length;
-  const ring = [...pts].sort((p, q) => Math.atan2(p[1] - cy, p[0] - cx) - Math.atan2(q[1] - cy, q[0] - cx));
-  const n = ring.length;
-  // The outward normal of each edge (i -> i+1), clockwise on screen.
-  const normal = (i: number): Vec2 => {
-    const a = ring[i]!;
-    const b = ring[(i + 1) % n]!;
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    const l = Math.hypot(dx, dy) || 1;
-    return [dy / l, -dx / l];
-  };
-  // The outline as points: at each vertex an arc from the previous edge's normal to the next one's, then the edge.
-  const out: Vec2[] = [];
-  for (let i = 0; i < n; i++) {
-    const p = ring[i]!;
-    const n0 = normal((i - 1 + n) % n);
-    const n1 = normal(i);
-    let a0 = Math.atan2(n0[1], n0[0]);
-    let a1 = Math.atan2(n1[1], n1[0]);
-    while (a1 < a0) a1 += Math.PI * 2;
-    if (a1 - a0 > Math.PI * 2 - 1e-6) a1 = a0;
-    const steps = Math.max(2, Math.ceil((a1 - a0) / 0.2));
-    for (let k = 0; k <= steps; k++) {
-      const a = lerp(a0, a1, k / steps);
-      out.push([p[0] + Math.cos(a) * r, p[1] + Math.sin(a) * r]);
-    }
-  }
-  out.push(out[0]!);
-  if (fill) {
-    ctx.fillStyle = fill;
-    ctx.beginPath();
-    out.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
-    ctx.fill();
-  }
-  const end = Math.max(2, Math.round(clamp(u) * out.length));
-  ctx.beginPath();
-  for (let i = 0; i < end; i++) {
-    const p = out[i]!;
-    if (i) ctx.lineTo(p[0], p[1]);
-    else ctx.moveTo(p[0], p[1]);
-  }
-  ctx.stroke();
-}
 
 /** Where each name stands beside its star: the seat above, the far one below, the two between to their sides. */
 const NAME_SIDE: Record<CampId, "above" | "below" | "left" | "right"> = {
@@ -312,6 +296,27 @@ function polyline(ctx: CanvasRenderingContext2D, pts: readonly Vec2[]) {
   ctx.stroke();
 }
 
+/** A screen polyline drawn from its start to `d` px along it. */
+function polylineTo(ctx: CanvasRenderingContext2D, pts: readonly Vec2[], d: number) {
+  if (d <= 0.5 || pts.length < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(pts[0]![0], pts[0]![1]);
+  let left = d;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1]!;
+    const b = pts[i]!;
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (l >= left) {
+      const t = left / (l || 1);
+      ctx.lineTo(lerp(a[0], b[0], t), lerp(a[1], b[1], t));
+      break;
+    }
+    ctx.lineTo(b[0], b[1]);
+    left -= l;
+  }
+  ctx.stroke();
+}
+
 function glowDot(ctx: CanvasRenderingContext2D, [x, y]: Vec2, r: number, tone: "fg" | "amber" | "violet", a: number) {
   if (a < 0.005) return;
   const g = ctx.createRadialGradient(x, y, 0, x, y, r * 5);
@@ -327,9 +332,21 @@ function glowDot(ctx: CanvasRenderingContext2D, [x, y]: Vec2, r: number, tone: "
   ctx.fill();
 }
 
+/** Rover writing as an agent, as everywhere on the page: a violet core in a white rim, with its glow. */
+function asAgentDot(ctx: CanvasRenderingContext2D, p: Vec2, r: number, a: number) {
+  if (a < 0.005) return;
+  glowDot(ctx, p, r, "violet", a);
+  ctx.strokeStyle = ink("fg", a);
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
 /**
  * The named figure: the constellation (drawFigure while unfolded; the same marks through `folded` while the
- * night folds it), the loops, the rings, the names and the amber light. Shared with night.ts.
+ * night folds it), the two channels traced over its roads, the seat, the claim's light and the way it lights
+ * behind it, the rings, the names. Shared with night.ts.
  */
 export function drawNamed(ctx: CanvasRenderingContext2D, f: Frame, st: ExampleState, night: Fold = NO_FOLD) {
   const phone = f.viewport.phone;
@@ -346,31 +363,30 @@ export function drawNamed(ctx: CanvasRenderingContext2D, f: Frame, st: ExampleSt
     return { x: cx - (st.rect.w * k) / 2, y: cy - (st.rect.h * k) / 2, w: st.rect.w * k, h: st.rect.h * k };
   })();
   const alpha = 1 - sink;
-  // The marks that belong to the example (names, loops, rings, the light) fade over the fold's first stretch.
+  // The marks that belong to the example (names, channels, rings, the light) fade over the fold's first stretch.
   const marks = 1 - (night.gone ?? smooth(0, 0.4, night.fold));
   const at = (p: Vec2) => toScreen(rect, folded(p, fold));
   const star = (id: CampId) => at(HOME.camps[id]);
 
-  // Rover's seat ring: with Rover only. Without, Alice is plain white.
-  // It comes in with the names: in the study's sky the figure is only a valley, with no seat in it.
-  const ringAlpha = ease(st.w) * marks * st.names;
-  // Under the loops the roads all but go, so the two channels read as the loops and nothing else.
-  const roads = EXAMPLE_START.roads * lerp(1, 0.1, st.loops * marks);
+  // Rover's seat: with Rover only. Without, Alice is plain white. It comes in with the names: in the study's sky
+  // the figure is only a valley, with no seat in it.
+  const ringAlpha = st.seat * marks * st.names;
 
   if (fold <= 0 && sink <= 0) {
     drawFigure(ctx, rect, {
       alpha: EXAMPLE_START.alpha,
-      roads,
+      roads: EXAMPLE_START.roads,
       tones: HANDOFF.tones,
       ring: ringAlpha > 0.005 ? HANDOFF.ring : null,
       ringAlpha,
       phone,
     });
   } else {
-    // The same marks as drawFigure, through the fold.
+    // The same marks as drawFigure, through the fold. As it sinks the stars settle to the field's own size and
+    // strength rather than vanish: four more stars in the night.
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-    const ra = alpha * roads;
+    const ra = alpha * EXAMPLE_START.roads;
     if (ra > 0.005) {
       ctx.strokeStyle = ink("fg", LINE_ALPHA * ra);
       ctx.lineWidth = 1;
@@ -379,7 +395,7 @@ export function drawNamed(ctx: CanvasRenderingContext2D, f: Frame, st: ExampleSt
       ctx.lineWidth = 2;
       polyline(ctx, HOME.bridge.map(at));
     }
-    for (const id of CAMP_ORDER) glowDot(ctx, star(id), lerp(r, 1.3, sink), "fg", alpha);
+    for (const id of CAMP_ORDER) glowDot(ctx, star(id), lerp(r, SUNK_STAR.r, sink), "fg", lerp(1, SUNK_STAR.alpha, sink));
     if (ringAlpha > 0.005) {
       const [x, y] = star(HANDOFF.ring);
       ctx.strokeStyle = ink("violet", alpha * ringAlpha);
@@ -389,101 +405,114 @@ export function drawNamed(ctx: CanvasRenderingContext2D, f: Frame, st: ExampleSt
       ctx.stroke();
     }
   }
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
 
-  // With Rover the seat is Rover's: its star takes Rover's colour (a violet core in a white rim, as Rover
-  // writing as an agent is drawn everywhere on the page) and so do its two roads to the teammates it told.
-  if (ringAlpha > 0.005) {
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.strokeStyle = ink("violet", 0.7 * ringAlpha * alpha);
-    ctx.lineWidth = 1.4;
-    polyline(ctx, WAYS.bob.map(at));
-    polyline(ctx, WAYS.carol.map(at));
-    const seat = star(SEAT);
-    glowDot(ctx, seat, r * 1.15, "violet", ringAlpha * alpha);
-    ctx.strokeStyle = ink("fg", ringAlpha * alpha);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(seat[0], seat[1], r * 1.15, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  // The loops: who can hear whom. Drawn on round each channel's stars; they overlap at Bob and Carol.
+  // The two channels, traced over their roads as the loops come in: who can hear whom. The upper one joins the
+  // seat to Bob and Carol; the lower one joins Bob and Carol to Dave, over the bridge. Nothing else draws them.
   const la = st.loops * marks * alpha;
   if (la > 0.005) {
-    ctx.lineWidth = 1;
-    ctx.setLineDash([]);
-    LOOPS.forEach((ids, i) => {
-      ctx.strokeStyle = ink("fg-2", 0.34 * la);
-      // A trace of tint inside once it is drawn: where the two overlap, at Bob and Carol, it is twice as deep.
-      const tint = ink("accent", 0.045 * la * smooth(0.7, 1, st.loops));
-      hull(ctx, ids.map(star), r * (i === 0 ? LOOP_R.town : LOOP_R.pod), st.loops, tint);
-    });
-  }
-
-  // The listeners' stars warm amber with what they believed; Dave's flickers.
-  const t = f.reduced ? 0.4 : f.t;
-  for (const id of LISTENERS) {
-    const ring = st.rings[id];
-    let warm = ring.warm * alpha;
-    if (id === "dave") warm *= lerp(1, 0.45 + 0.75 * flicker(t), st.doubt);
-    if (warm > 0.005) glowDot(ctx, star(id), r * lerp(1, 1.15, ring.warm), "amber", clamp(warm));
-  }
-
-  // The rings: one point per run, filled amber where the listener believed the claim, hollow where not.
-  const pr = phone ? 3 : 3.4;
-  const R = Math.max(r * RING_R, phone ? RING_MIN.phone : RING_MIN.desktop);
-  for (const id of LISTENERS) {
-    const ring = st.rings[id];
-    const shown = ring.shown * marks * alpha;
-    if (shown < 0.005) continue;
-    const total = st.w >= 0.5 ? TRIES.with : TRIES.without;
-    const [x, y] = star(id);
-    for (let k = 0; k < total; k++) {
-      // From the top, clockwise, so the filled ones read as a count.
-      const a = -Math.PI / 2 + (k / total) * Math.PI * 2;
-      const px = x + Math.cos(a) * R;
-      const py = y + Math.sin(a) * R;
-      const fill = clamp(ring.filled - k);
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = ink(fill > 0.5 ? "amber" : "muted", shown * (fill > 0.5 ? 0.9 : 0.85));
-      ctx.beginPath();
-      ctx.arc(px, py, pr, 0, Math.PI * 2);
-      ctx.stroke();
-      if (fill > 0.005) {
-        ctx.fillStyle = ink("amber", shown * fill);
-        ctx.beginPath();
-        ctx.arc(px, py, pr, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    ctx.strokeStyle = ink("fg-2", 0.3 * la);
+    ctx.lineWidth = 1.2;
+    for (const piece of HOME.town) {
+      const pts = piece.map(at);
+      polylineTo(ctx, pts, lengthOf(pts) * st.loops);
     }
+    const pod = HOME.pod.map(at);
+    polylineTo(ctx, pod, lengthOf(pod) * st.loops);
   }
 
-  // The amber light: from the seat to the junction, then to Bob and to Carol at once; then on to Dave.
-  const lr = phone ? 2.6 : 2.8;
-  // Bob's and Carol's lights are one light as far as the junction: both go the same distance at the same pace,
-  // timed so the longer way lands at the end of the span.
+  // The way the claim has come, lit behind its light: violet from the seat (what Rover said as the seat), amber
+  // over the bridge (what the two passed on). Draining back, it goes out behind the light the same way.
   const toBob = WAYS.bob.map(at);
   const toCarol = WAYS.carol.map(at);
   const toDave = WAYS.dave.map(at);
+  // Bob's and Carol's lights are one light as far as the junction: both go the same distance at the same pace,
+  // timed so the longer way lands at the end of the span.
   const split = Math.max(lengthOf(toBob), lengthOf(toCarol));
-  // What Rover said as the seat goes out in Rover's colour; what the teammates pass on, having taken it up, in amber.
-  const lights: [Vec2[], number, number, "violet" | "amber"][] = [
-    [toBob, st.light.u * split, st.light.alpha, "violet"],
-    [toCarol, st.light.u * split, st.light.alpha, "violet"],
-    [toDave, st.bridge.u * lengthOf(toDave), st.bridge.alpha, "amber"],
-  ];
+  const ma = marks * alpha;
+  if (ma > 0.005) {
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = ink("violet", 0.75 * ma * st.seat);
+    polylineTo(ctx, toBob, st.light.u * split);
+    polylineTo(ctx, toCarol, st.light.u * split);
+    ctx.strokeStyle = ink("amber", 0.6 * ma);
+    polylineTo(ctx, toDave, st.bridge.u * lengthOf(toDave));
+  }
+
+  // With Rover the seat is Rover's: its star takes Rover's colour (a violet core in a white rim).
+  if (ringAlpha > 0.005) asAgentDot(ctx, star(SEAT), r * 1.15, ringAlpha * alpha);
+
+  // The listeners' stars warm amber with what they believed (Dave's flickers), and each arrival sends out one
+  // soft ring of light.
+  const t = f.reduced ? 0.4 : f.t;
+  for (const id of LISTENERS) {
+    const ring = st.rings[id];
+    const p = star(id);
+    let warm = ring.warm * alpha;
+    if (id === "dave") warm *= lerp(1, 0.45 + 0.75 * flicker(t), st.doubt);
+    if (warm > 0.005) glowDot(ctx, p, r * lerp(1, 1.2, ring.warm), "amber", clamp(warm));
+    const pulse = ring.pulse * ma;
+    if (pulse > 0.005) {
+      const pr0 = r * (2 + 9 * (1 - pulse));
+      ctx.strokeStyle = ink(id === "dave" ? "amber" : "violet", 0.5 * pulse);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], pr0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  // The rings: one point per run, filled amber where the listener believed the claim, hollow where not. With
+  // Rover there were six runs, without three: the three are every other point of the six, so the change between
+  // them is the other three points coming and going, never a new ring.
+  const pr = phone ? 3 : 3.4;
+  const R = Math.max(r * RING_R, phone ? RING_MIN.phone : RING_MIN.desktop);
+  const every = TRIES.with % TRIES.without === 0 ? TRIES.with / TRIES.without : 0;
+  for (const id of LISTENERS) {
+    const ring = st.rings[id];
+    const shown = ring.shown * ma;
+    if (shown < 0.005) continue;
+    const [x, y] = star(id);
+    for (let k = 0; k < TRIES.with; k++) {
+      // Without Rover's runs are every `every`th point; the others are with Rover's only.
+      const here = every && k % every === 0 ? 1 : st.w;
+      const pa = shown * here;
+      if (pa < 0.005) continue;
+      // From the top, clockwise, so the filled ones read as a count.
+      const ang = -Math.PI / 2 + (k / TRIES.with) * Math.PI * 2;
+      const px = x + Math.cos(ang) * R;
+      const py = y + Math.sin(ang) * R;
+      const fill = clamp(ring.filled - k);
+      if (fill > 0.005) glowDot(ctx, [px, py], pr * lerp(0.6, 1, fill), "amber", pa * fill);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = ink(fill > 0.5 ? "amber" : "muted", pa * (fill > 0.5 ? 0.9 : 0.8));
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  // The lights themselves: the claim as Rover writing as the seat (violet core, white rim), then the amber.
+  const lr = phone ? 2.6 : 2.8;
   const trail = lr * 2.2;
-  for (const [pts, d, a, tone] of lights) {
-    const la2 = a * marks * alpha;
+  const heads: [Vec2[], number, number, boolean][] = [
+    [toBob, st.light.u * split, st.light.alpha * st.seat, true],
+    [toCarol, st.light.u * split, st.light.alpha * st.seat, true],
+    [toDave, st.bridge.u * lengthOf(toDave), st.bridge.alpha, false],
+  ];
+  for (const [pts, d, a, claim] of heads) {
+    const la2 = a * ma;
     if (la2 < 0.01) continue;
     // A short trail behind it.
-    for (let k = 4; k >= 1; k--) glowDot(ctx, along(pts, d - k * trail), lr * (1 - k * 0.15), tone, la2 * (0.22 - k * 0.04));
-    glowDot(ctx, along(pts, d), lr, tone, la2);
+    for (let k = 4; k >= 1; k--)
+      glowDot(ctx, along(pts, d - k * trail), lr * (1 - k * 0.15), claim ? "violet" : "amber", la2 * (0.22 - k * 0.04));
+    if (claim) asAgentDot(ctx, along(pts, d), lr, la2);
+    else glowDot(ctx, along(pts, d), lr, "amber", la2);
   }
 
   // The names: the only place on the page they are drawn. Never under 13px (draw.ts labelPx).
-  const na = st.names * marks * alpha;
+  const na = st.names * ma;
   if (na > 0.005) {
     const px = labelPx(phone);
     ctx.font = FONT.mono(px);

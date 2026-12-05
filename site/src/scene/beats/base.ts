@@ -5,7 +5,7 @@
  * none of them draws a camp or a road itself. As the land goes (f.land to 0, MOMENTS.study.darken) every camp,
  * road and light goes with it, whatever a later layer set, so nothing of the valley is left on the night.
  */
-import { drawCamp, drawLight, drawRoads } from "../draw";
+import { clearAfterRover, drawCamp, drawLight, drawRoads } from "../draw";
 import type { Layer } from "../frame";
 import { smooth } from "../math";
 import { MOMENTS, STORY_END } from "../story";
@@ -44,6 +44,7 @@ export const baseLayer: Layer = {
     }
   },
   draw(ctx, f) {
+    clearAfterRover();
     const land = smooth(0, 0.3, f.land);
     if (land <= 0.001) return;
     ctx.save();

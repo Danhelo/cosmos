@@ -8,7 +8,7 @@ import { Footer } from "./sections/Footer";
 import { Hero } from "./sections/Hero";
 import { Journey } from "./sections/Journey";
 import { Start } from "./sections/Start";
-import { HERO_OVERLAP, START_OVERLAP } from "./scene/story";
+import { HERO_OVERLAP, START_OVERLAP, START_OVERLAP_PHONE } from "./scene/story";
 
 export function App() {
   // The cosmos frame: the stars thin out behind it, so its fine lines stay sharp.
@@ -38,8 +38,12 @@ export function App() {
         {/* Start rises START_OVERLAP of a viewport into the track's last screen, so its headline arrives as the
             night finishes (story.ts: the sky reaches the page colour before then). Its star field still begins
             at the track's foot, where the pinned box's field ends. */}
-        <div className="relative isolate" style={{ marginTop: `-${START_OVERLAP * 100}svh` }}>
-          <div className="absolute inset-x-0 bottom-0 -z-10" style={{ top: `${START_OVERLAP * 100}svh` }}>
+        {/* On a phone it rises further (START_OVERLAP_PHONE), so no screen of bare sky opens after the example. */}
+        <div
+          className="relative isolate mt-[calc(var(--start-rise)*-100svh)] min-[720px]:mt-[calc(var(--start-rise-wide)*-100svh)]"
+          style={{ "--start-rise": START_OVERLAP_PHONE, "--start-rise-wide": START_OVERLAP } as React.CSSProperties}
+        >
+          <div className="absolute inset-x-0 bottom-0 -z-10 top-[calc(var(--start-rise)*100svh)] min-[720px]:top-[calc(var(--start-rise-wide)*100svh)]">
             <StarField quiet={frame} />
           </div>
           <Start />

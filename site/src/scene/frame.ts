@@ -41,6 +41,8 @@ export type RoverPose = {
   beam: number;
   /** Share of its usual least size on screen (draw.ts ROVER_PX), 1 when unset: seen from high it shrinks with the world. */
   px?: number;
+  /** 0..1 how much of the car is drawn, 1 when unset: unlike `alpha` it never turns it into the grey outline. */
+  fade?: number;
 };
 
 export type Ripple = {
@@ -53,8 +55,11 @@ export type Ripple = {
   strength: number;
 };
 
-/** A lantern's colour. Amber means the team took up what Rover put in; grey means the record says nothing. */
-export type Tone = "white" | "amber" | "grey";
+/**
+ * A lantern's colour. Amber means the team took up what Rover put in; grey means the record says nothing; violet
+ * means Rover's words reached it (or were written for it).
+ */
+export type Tone = "white" | "amber" | "grey" | "violet";
 
 export type CampState = {
   /** 0..1 the camp is lit at all (tent, name). */

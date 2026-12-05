@@ -2,50 +2,50 @@
  * The rewind layer, the `rewind` beat. "It goes back and tries again."
  *
  * The same valley, seen from above, standing for any team (no names, no numbers). The road out of the seat
- * camp runs down to a marker stone (no number on it) and splits there. Everything before the stone is one
- * road, the trunk, drawn once: the same in both tries. Driven by the rollback progress f (Frame.fork: scroll,
- * or the reader's button, drag and keys):
+ * camp runs down to a node, a small ring on the road like a commit in a history, and splits there. Everything
+ * before the node is one road, the trunk, drawn once: the same in both tries. Driven by the rollback progress f
+ * (Frame.fork: scroll, or the reader's button, drag and keys):
  *
- * - Before the fork (stepIn's end to MOMENTS.rewind.fork[0]) the car backs out of the gate on the upper road
- *   to the seat camp, where the trunk starts.
+ * - Before the fork (stepIn's end to MOMENTS.rewind.fork[0]) the car waits at the seat camp, where the trunk starts.
  * - 0 .. AT_STONE: the car drives the trunk with its lamps on, and two of the team's own messages (white) go
  *   between the near camps: the run's history before the fork.
  * - AT_STONE .. branch0End: the car takes the left road (branch-0). The seat's next light leaves with a violet
  *   core (Rover writing as that agent) and reaches the two near camps, whose lanterns turn amber; an amber light
- *   goes on from one of them toward the bridge and dies at the ravine's edge. The far camp stays white and the
- *   bridge stays dark.
- * - branch0End .. replayEnd: rolled back. The car reverses to the stone with its lamps off, and the history
- *   plays again as outline-only rings on the same roads in the same order: recorded outputs fed back, no
- *   model called. branch-0 stays where it is, dims to a dashed line and keeps its tracks; the lanterns go
- *   white again.
- * - replayEnd .. 1: the right road (branch-1) draws on just ahead of the car as it drives it. The seat's light
- *   reaches the near camps again; this time the amber goes on over the bridge and the far camp warms.
+ *   goes on from one of them toward the bridge and dies at the ravine's edge.
+ * - branch0End .. replayEnd: rolled back. The lamps go out (no model is called) and the car backs to the node;
+ *   branch-0 turns to a dashed ghost right behind it, with a short end stroke where that future stopped. The
+ *   valley goes quiet like a memory (ground lines, roads and lanterns dim, the shared road turns grey) and the
+ *   history plays again as outline-only rings, each redrawing the way it went in a fine dotted line. As the car
+ *   reaches the node it takes Rover's violet ring (the rollback is Rover's own move) and one ring travels out.
+ * - replayEnd .. 1: lamps on past the node, the right road (branch-1) draws on in a fine bright line just ahead
+ *   of the car, its drawing end glowing. The seat's light reaches the near camps again; this time the amber goes
+ *   on over the bridge and the far camp warms.
  *
- * No words are drawn. The figure stays through the record beat (the car backs up its own tracks there) and
- * fades with it. Under reduced motion f snaps to its target: the rest (f = 1) and the rewound frame
- * (replayEnd) are stills.
+ * The rest (f = 1) holds both futures: the ghost of the old road and the new one taken, the car at its end. No
+ * words are drawn. The figure stays through the record beat (the car backs up its own tracks there) and fades
+ * with it. Under reduced motion f snaps to its target: the rest and the rewound frame (replayEnd) are stills.
  */
 
-import { drawRoad, ink, strokePath } from "../draw";
+import { ink, strokePath } from "../draw";
 import type { Frame, Layer } from "../frame";
 import { clamp, lerp, ramp, smooth } from "../math";
 import { beatById, FORK_PHASES, MOMENTS, RELEASED } from "../story";
-import { at, BRIDGE_SPAN, CAMPS, nearest, PARK_ALICE, type Path, ROADS, route, spline, type Vec2 } from "../world";
+import { at, BRIDGE_SPAN, CAMPS, FORK_POINT, nearest, PARK_ALICE, type Path, ROADS, route, spline, type Vec2 } from "../world";
 import { controls } from "../store";
-import { drawStone, drawTyres, gaugeAt, sample } from "./tracks";
+import { drawTyres, gaugeAt, sample } from "./tracks";
 
 const BEAT = beatById("rewind");
 const RECORD_OUT = MOMENTS.record.out;
 const B0 = FORK_PHASES.branch0End;
 const B1 = FORK_PHASES.replayEnd;
 
-/** f where the rover reaches the stone on its first drive, and where it stops on branch-1. */
+/** f where the rover reaches the node on its first drive, and where it stops on branch-1. */
 const AT_STONE = 0.14;
 const B1_STOP = 0.95;
 /** How far along each branch the rover gets (share of its length). */
 const REACH0 = 0.88;
 const REACH1 = 0.96;
-/** Rewound, the rover waits this far back up the trunk from the stone (ground units), so the stone stays in view. */
+/** Rewound, the rover waits this far back up the trunk from the node (ground units), so the node stays in view. */
 const BACK = 1.6;
 const L0 = ROADS.branch0.total;
 const L1 = ROADS.branch1.total;
@@ -55,8 +55,8 @@ const NEAR1 = [B1 + 0.03, 0.74] as const;
 const FAR1 = [0.75, 0.92] as const;
 
 /**
- * What the reader's controls need (copy/RewindControls.tsx): the handle drives f between the stone (min:
- * rewound to the stone) and branch-1's end; the rollback progress per ground unit the rover moves along
+ * What the reader's controls need (copy/RewindControls.tsx): the handle drives f between the node (min:
+ * rewound to the node) and branch-1's end; the rollback progress per ground unit the rover moves along
  * branch-1; and where the change has reached the near camps and the far side of the team, for the value text.
  */
 export const REWIND = {
@@ -86,7 +86,7 @@ const pt = (b: Branch, i: number, w: number): Vec2 => {
   return [lerp(m[0], p[0], w), lerp(m[1], p[1], w)];
 };
 
-/** The branch from the stone to share `frac` of its length, in its shape at w. */
+/** The branch from the node to share `frac` of its length, in its shape at w. */
 function branchPts(b: Branch, w: number, frac: number): Vec2[] {
   const t = clamp(frac) * N;
   const whole = Math.floor(t);
@@ -119,14 +119,14 @@ type State = {
   /** How much of the trunk the rover has driven (its tracks). */
   trunk: number;
   /** branch-0: share drawn, the share its tracks reach, and how live it looks (bright, or dimmed and dashed). */
-  b0: { drawn: number; tracks: number; live: number };
+  b0: { drawn: number; tracks: number; live: number; at: number };
   /** branch-1: share drawn (a little ahead of the rover), the share its tracks reach, and its alpha. */
   b1: { drawn: number; tracks: number; alpha: number };
 };
 
 function stateAt(f: number): State {
   const trunk = ramp(0, AT_STONE, f);
-  // Ground units along the road from the stone: on a branch when positive, back up the trunk when negative.
+  // Ground units along the road from the node: on a branch when positive, back up the trunk when negative.
   let pos0: number;
   if (f <= B0) pos0 = REACH0 * L0 * ramp(AT_STONE, B0, f);
   else if (f < B1) pos0 = (REACH0 * L0 + BACK) * (1 - smooth(B0, B1, f)) - BACK;
@@ -153,13 +153,14 @@ function stateAt(f: number): State {
   return {
     rover: { x: q.x, y: q.y, ang: q.ang, live, reverse },
     trunk,
-    b0: { drawn: driven0, tracks: driven0, live: 1 - smooth(B0, B1, f) },
+    b0: { drawn: driven0, tracks: driven0, live: 1 - smooth(B0, B1, f), at: frac0 },
     b1: { drawn: f < B1 ? 0 : clamp(frac1 + 0.12), tracks: frac1, alpha: smooth(B1, B1 + 0.05, f) },
   };
 }
 
 /* ---------- the lights ---------- */
 
+const CAMP_IDS = ["alice", "bob", "carol", "dave"] as const;
 const TOWN = { bob: route("alice", "bob", "town")!, carol: route("alice", "carol", "town")! };
 /** The near camps' amber on branch-0: from the camp toward the bridge, dying out at the ravine's edge. */
 const TO_RAVINE: Path = (() => {
@@ -172,11 +173,11 @@ const OVER_BRIDGE: Path = route("carol", "dave", "pod")!;
 
 /**
  * The run's history before the fork: two of the team's own messages, played while the car drives the trunk
- * (`live`, in f) and again, as outline-only rings, while it reverses to the stone (`replay`): the same roads,
+ * (`live`, in f) and again, as outline-only rings, while it reverses to the node (`replay`): the same roads,
  * the same order, the same pace.
  */
 /**
- * f where the second try's car, driving down from where it waited, passes the stone: until then it is on the
+ * f where the second try's car, driving down from where it waited, passes the node: until then it is on the
  * shared road, replayed, so its lamps stay off and the history plays again as outlines (`again`). The reader's
  * button and handle start every try from B1, so this is the replay they see.
  */
@@ -223,43 +224,146 @@ function strokePts(ctx: CanvasRenderingContext2D, f: Frame, pts: readonly Vec2[]
 }
 
 /**
- * The fork as drawn at rollback progress `fv`: the trunk, both branches, their tracks and the stone, at
- * `alpha` (the stone at `stone`).
+ * 0..1 the run is being replayed: from the moment the car starts to back up (branch0End) until, driving down
+ * again with its lamps off, it passes the node (STONE1). The world goes quiet like a memory while it lasts.
  */
-export function drawFork(ctx: CanvasRenderingContext2D, f: Frame, fv: number, alpha: number, stone = alpha) {
+export function memoryAt(fv: number) {
+  return smooth(B0, B0 + 0.05, fv) * (1 - smooth(STONE1 - 0.015, STONE1 + 0.04, fv));
+}
+
+/** A soft line under a bright one: the glow of a road being drawn now. */
+function glowPts(ctx: CanvasRenderingContext2D, f: Frame, pts: readonly Vec2[], tok: "fg" | "violet", a: number) {
+  strokePts(ctx, f, pts, ink(tok, 0.05 * a), 7);
+  strokePts(ctx, f, pts, ink(tok, 0.09 * a), 3.2);
+}
+
+/**
+ * The point the run went back to: a small node on the road, page-filled with a fine white ring, like a commit
+ * in a history. Once the run has gone back to it (Rover's own move, so violet) it keeps a thin violet ring,
+ * and in the moment the car arrives one violet ring travels out from it, scrubbed by f.
+ */
+export function drawForkNode(ctx: CanvasRenderingContext2D, f: Frame, fv: number, alpha: number) {
+  if (alpha <= 0.01) return;
+  const p = f.project(FORK_POINT[0], FORK_POINT[1]);
+  if (!p) return;
+  const phone = f.viewport.phone;
+  const r = phone ? 4.4 : 5.4;
+  const back = smooth(B1 - 0.1, B1 - 0.02, fv);
+  // The pulse, as the car comes back to it.
+  const u = ramp(B1 - 0.08, B1 + 0.06, fv);
+  if (u > 0 && u < 1) {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r * (1.6 + 6 * u), 0, Math.PI * 2);
+    ctx.strokeStyle = ink("violet", 0.6 * (1 - u) * (1 - u) * alpha);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+  if (back > 0.01) {
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 5);
+    g.addColorStop(0, ink("violet", 0.16 * back * alpha));
+    g.addColorStop(1, ink("violet", 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r * 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+  ctx.fillStyle = ink("bg", alpha);
+  ctx.fill();
+  ctx.strokeStyle = ink("fg", 0.85 * alpha);
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  if (back > 0.01) {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r + 3.2, 0, Math.PI * 2);
+    ctx.strokeStyle = ink("violet", 0.75 * back * alpha);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r * 0.42, 0, Math.PI * 2);
+    ctx.fillStyle = ink("violet", back * alpha);
+    ctx.fill();
+  }
+}
+
+/**
+ * The fork as drawn at rollback progress `fv`: the trunk, both branches, their tracks and the node, at
+ * `alpha`. While the run is replayed the shared road is drawn as memory (grey, its tracks faint); branch-0 goes
+ * from a live road to a dashed ghost right behind the car as it backs off it; branch-1 draws on in a fine bright
+ * line, with a glow at its drawing end, just ahead of the car.
+ */
+export function drawFork(ctx: CanvasRenderingContext2D, f: Frame, fv: number, alpha: number) {
   if (alpha <= 0.01) return;
   const st = stateAt(fv);
   const gauge = gaugeAt(f, st.rover.x, st.rover.y);
+  const mem = memoryAt(fv);
 
-  // Before the stone: one road, drawn once, the same in both tries; and the tracks the rover left on it.
-  drawRoad(ctx, f, ROADS.trunk, 1, alpha);
+  // Before the node: one road, drawn once, the same in both tries; and the tracks the rover left on it. Replayed,
+  // it is a memory: the white gives way to grey.
+  const trunkPts = sample(ROADS.trunk, 0, ROADS.trunk.total);
+  strokePts(ctx, f, trunkPts, ink("fg", 0.4 * (1 - mem) * alpha), 1.25);
+  if (mem > 0.01) strokePts(ctx, f, trunkPts, ink("muted", 0.55 * mem * alpha), 1.25);
   const trunkEnd = st.trunk >= 1 ? ROADS.trunk.total : Math.max(0, ROADS.trunk.total * st.trunk - 0.12);
-  drawTyres(ctx, f, sample(ROADS.trunk, 0, trunkEnd), gauge, 0.7 * alpha);
+  drawTyres(ctx, f, sample(ROADS.trunk, 0, trunkEnd), gauge, lerp(0.7, 0.35, mem) * alpha);
 
-  // branch-0: bright while it is the live road, dimmed and dashed once rolled back; its old tracks stop at its end.
-  const p0 = branchPts("b0", 1, st.b0.drawn);
-  const live = st.b0.live;
-  if (live > 0.01) strokePts(ctx, f, p0, ink("fg", 0.55 * live * alpha), 1.4);
-  if (live < 0.99) strokePts(ctx, f, p0, ink("fg", 0.3 * (1 - live) * alpha), 1.1, [3, 4]);
-  const t0 = branchPts("b0", 1, Math.max(0, st.b0.tracks - (live > 0.5 ? 0.02 : 0)));
-  drawTyres(ctx, f, t0, gauge, lerp(0.45, 0.8, live) * alpha);
+  // branch-0: live up to the car; past it (once the run is rolled back) a faint dashed ghost with its old tracks.
+  const driven0 = st.b0.drawn;
+  const liveTo = fv <= B0 ? driven0 : fv < B1 ? Math.min(driven0, st.b0.at) : 0;
+  const ghost = smooth(B0, B0 + 0.04, fv);
+  if (liveTo > 0.002) {
+    const pts = branchPts("b0", 1, liveTo);
+    strokePts(ctx, f, pts, ink("fg", lerp(0.6, 0.4, mem) * alpha), 1.3);
+  }
+  if (ghost > 0.01 && driven0 > liveTo) {
+    const ghostPts = branchPts("b0", 1, driven0).filter((_, i, all) => i >= Math.floor((liveTo / driven0) * (all.length - 1)));
+    // The future that was rolled back stays as a faint memory of the road it was: grey, solid, no end mark (a mark
+    // that stops a road means a refusal on this page: tracks.ts drawSkid).
+    strokePts(ctx, f, ghostPts, ink("muted", 0.4 * ghost * alpha), 1.1);
+  }
+  const t0 = branchPts("b0", 1, Math.max(0, st.b0.tracks - (fv <= B0 ? 0.02 : 0)));
+  drawTyres(ctx, f, t0, gauge, lerp(0.75, 0.22, ghost) * alpha);
 
-  // branch-1: bright, the road the run took, drawn on just ahead of the rover.
+  // branch-1: the road the run took, drawn on just ahead of the car in a fine bright line.
   const a1 = st.b1.alpha * alpha;
   if (a1 > 0.01) {
-    strokePts(ctx, f, branchPts("b1", 1, st.b1.drawn), ink("fg", 0.6 * a1), 1.4);
-    drawTyres(ctx, f, branchPts("b1", 1, Math.max(0, st.b1.tracks - 0.02)), gauge, 0.8 * a1);
+    const drawn = st.b1.drawn;
+    const pts = branchPts("b1", 1, drawn);
+    // While it is being drawn, its newest stretch glows.
+    const drawing = 1 - smooth(0.97, 1, drawn);
+    if (drawing > 0.01) glowPts(ctx, f, pts.slice(-14), "fg", a1 * drawing);
+    // The road the run took instead is Rover's doing: a white line in a violet light, the one saturated stroke here.
+    glowPts(ctx, f, pts, "violet", 1.1 * a1);
+    strokePts(ctx, f, pts, ink("fg", 0.9 * a1), 1.5);
+    drawTyres(ctx, f, branchPts("b1", 1, Math.max(0, st.b1.tracks - 0.02)), gauge, 0.85 * a1);
+    if (drawing > 0.01) {
+      const tip = branchAt("b1", 1, drawn);
+      const p = f.project(tip.x, tip.y);
+      if (p) {
+        const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 16);
+        g.addColorStop(0, ink("fg", 0.5 * a1 * drawing));
+        g.addColorStop(1, ink("fg", 0));
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 16, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
 
-  drawStone(ctx, f, stone);
+  drawForkNode(ctx, f, fv, alpha);
 }
 
 /** 0..1 the fork comes in as the step-in's marks go. */
 const inAt = (s: number) => smooth(BEAT.from - 0.06, BEAT.from + 0.3, s);
 /** The figure stays through the record beat and goes as the camera starts to lift. */
 export const FORK_OUT = [RECORD_OUT[0], RECORD_OUT[1]] as const;
-/** The lanterns keep the colours the run left them through the record, and go white with the figure. */
+/**
+ * The lanterns keep the colours the run left them through the rewind, and go back to white as the record begins:
+ * the record's colours are its notches' alone.
+ */
 const TINT_OUT = [RECORD_OUT[0], RECORD_OUT[1]] as const;
+const TONE_OUT = [BEAT.to - 0.02, BEAT.to + 0.16] as const;
 const FORK_FROM = MOMENTS.rewind.fork[0];
 
 /** Shortest signed turn from a to b. */
@@ -301,7 +405,18 @@ export const rewindLayer: Layer = {
         r.ang = LEAD_END_ANG + turn(LEAD_END_ANG, st.rover.ang) * settle;
         r.live = st.rover.live;
         r.reverse = st.rover.reverse;
+        // Replayed, no model is called: the lamps go out, and their light on the ground with them.
+        r.beam = r.live ? 0.6 : 0;
       }
+    }
+
+    // While the run is replayed the valley goes quiet like a memory: the ground's lines, the roads and the
+    // lanterns dim, so the outlined history and the dark car are what is left to read.
+    const mem = memoryAt(fv) * k;
+    if (mem > 0.001) {
+      f.plain = Math.max(f.plain, 0.45 * mem);
+      f.roads.town *= 1 - 0.45 * mem;
+      f.roads.pod *= 1 - 0.45 * mem;
     }
 
     const c = f.camps;
@@ -316,15 +431,15 @@ export const rewindLayer: Layer = {
     const near = Math.max(near0, near1);
     for (const id of ["bob", "carol"] as const) {
       c[id].tone = "amber";
-      c[id].toneMix = near * k;
+      c[id].toneMix = near * k * (1 - smooth(TONE_OUT[0], TONE_OUT[1], f.s));
     }
     c.dave.tone = "amber";
-    c.dave.toneMix = far1 * k;
+    c.dave.toneMix = far1 * k * (1 - smooth(TONE_OUT[0], TONE_OUT[1], f.s));
     // A lantern that took it up burns a little brighter, so its amber reads from above.
     for (const id of ["bob", "carol", "dave"] as const) c[id].lantern = lerp(c[id].lantern, 1, c[id].toneMix);
-    f.warmth.bob = Math.max(f.warmth.bob, 0.6 * near * k);
-    f.warmth.carol = Math.max(f.warmth.carol, 0.6 * near * k);
-    f.warmth.dave = Math.max(f.warmth.dave, 0.9 * far1 * k);
+    f.warmth.bob = Math.max(f.warmth.bob, 0.6 * near * k * (1 - smooth(TONE_OUT[0], TONE_OUT[1], f.s)));
+    f.warmth.carol = Math.max(f.warmth.carol, 0.6 * near * k * (1 - smooth(TONE_OUT[0], TONE_OUT[1], f.s)));
+    f.warmth.dave = Math.max(f.warmth.dave, 0.9 * far1 * k * (1 - smooth(TONE_OUT[0], TONE_OUT[1], f.s)));
     // Each time the change reaches a camp, the ground ripples there: the near camps on both tries, and on the
     // second the far camp, which the first never reached.
     const landings: readonly [number, "carol" | "dave"][] = [
@@ -341,6 +456,7 @@ export const rewindLayer: Layer = {
     // The bridge stays dark until the amber crosses it on branch-1.
     const crossing = ramp(FAR1[0], FAR1[1], fv);
     f.roads.bridge *= lerp(1, lerp(0.25, 1, smooth(0.3, 0.5, crossing)), k);
+    if (mem > 0.001) for (const id of CAMP_IDS) c[id].lantern *= 1 - 0.5 * mem;
 
     if (!inBeat || s < FORK_FROM) return;
     const push = (path: Path, u: number, kind: "team" | "asAgent" | "takenUp" | "replay", a = 1) => {
@@ -383,16 +499,19 @@ export const rewindLayer: Layer = {
         ctx.stroke();
       }
     }
-    // A replayed light keeps an outline of a tail behind its ring (draw.ts gives replays none): two hairlines,
-    // so it reads as the same message traced again, never as a live one.
+    // A replayed light redraws the way it went as it goes: a fine dotted line from where it left to its ring,
+    // the past traced again (draw.ts gives replays no tail), which fades once the ring has landed.
     for (const h of HISTORY) {
-      const u1 = ramp(h.replay[0], h.replay[1], f.fork);
-      const u = u1 > 0 && u1 < 1 ? u1 : ramp(h.again[0], h.again[1], f.fork);
-      const a = trip(u) * k;
-      if (a <= 0.01) continue;
-      const l = h.path.total * u;
-      strokePath(ctx, f, h.path, Math.max(0, l - 1.1), Math.max(0, l - 0.12), ink("fg", 0.32 * a), 3.2);
-      strokePath(ctx, f, h.path, Math.max(0, l - 1.1), Math.max(0, l - 0.12), ink("bg", a), 1.6);
+      for (const span of [h.replay, h.again]) {
+        const u = ramp(span[0], span[1], f.fork);
+        if (u <= 0) continue;
+        // Past its landing the trace fades over a little more than half the trip's length of f.
+        const after = ramp(span[0], span[1] + (span[1] - span[0]) * 0.6, f.fork);
+        const a = k * smooth(0, 0.08, u) * (1 - smooth(1 / 1.6, 1, after));
+        if (a <= 0.01) continue;
+        const l = h.path.total * u;
+        strokePath(ctx, f, h.path, 0, l, ink("fg", 0.6 * a), 1.2, [1.5, 3]);
+      }
     }
   },
 };

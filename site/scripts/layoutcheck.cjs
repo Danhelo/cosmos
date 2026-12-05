@@ -4,7 +4,8 @@
 // - two beats' copy show together (story.ts fades one out, then the next in: never both at once);
 // - from the first copy's end (story.ts PROBLEM_IN[1], 0.42) to the example copy's exit (MOMENTS.example.out[0])
 //   a frame has no copy at 0.5 opacity or more, except within FADE_OUT of a boundary between beats, where one
-//   beat's words hand over to the next's;
+//   beat's words hand over to the next's, and in WORDLESS, where the picture speaks alone (the study's words leave
+//   as its land falls away, MOMENTS.study.copyOut, and the example's come in after the beat's start);
 // - on phone, an article's copy reaches below 36% of the height (42% on screens under 700px tall); the
 //   example's words and toggle are fixed and longer, so it may reach 44% (56% under 700px tall; its constellation sits under it);
 // - on phone, from the first copy's end to the night, a camp's name leaves the frame (12px in), runs under the
@@ -13,9 +14,11 @@
 // STEP (story time, default 0.05) sets the sweep's step.
 const { chromium } = require("playwright");
 const COPY_WHOLE = 0.42; // story.ts PROBLEM_IN[1] (desktop; on phone the copy is whole sooner)
-const NIGHT = 8.36; // story.ts MOMENTS.study.darken[0]: the camps leave the land
-const COPY_END = 9.36; // story.ts MOMENTS.example.out[0]
-const BOUNDARIES = [1.7, 2.7, 3.9, 5.3, 6.4, 8.8]; // story.ts BEATS (each beat's `to`, but the last)
+const NIGHT = 8.74; // story.ts MOMENTS.study.darken[0]: the camps leave the land
+const COPY_END = 10.62; // story.ts MOMENTS.example.out[0]
+const BOUNDARIES = [1.7, 2.7, 3.9, 5.3, 6.4, 9.0]; // story.ts BEATS (each beat's `to`, but the last)
+// story.ts: from the study copy's exit (MOMENTS.study.copyOut[0]) to the example copy's entry (9.0 + XFADE).
+const WORDLESS = [[8.6, 9.05]];
 const FADE_OUT = 0.07; // the hand-over around a boundary where no copy need be at 0.5
 const XFADE = 0; // story.ts: no cross-fade, so no two beats' words may ever show at once
 const EXAMPLE_SHARE_TALL = 0.44;
@@ -96,7 +99,8 @@ const EXAMPLE_SHARE_SHORT = 0.56;
       },
     );
     if (r.sideways) problems.push(`s=${s.toFixed(2)}: sideways scroll`);
-    const handover = BOUNDARIES.some((b) => Math.abs(s - b) < FADE_OUT + 1e-6);
+    const handover =
+      BOUNDARIES.some((b) => Math.abs(s - b) < FADE_OUT + 1e-6) || WORDLESS.some(([a, b]) => s >= a - 1e-6 && s <= b + 1e-6);
     if (s >= COPY_WHOLE - 1e-6 && s < COPY_END && !handover && r.best < 0.495) problems.push(`s=${s.toFixed(2)}: no copy above 0.5 opacity (best ${r.best.toFixed(2)})`);
     if (reduced && r.shown.length > 1) problems.push(`s=${s.toFixed(2)}: two beats' copy at once under reduced motion`);
     for (const i of r.issues) problems.push(`s=${s.toFixed(2)}: ${i}`);

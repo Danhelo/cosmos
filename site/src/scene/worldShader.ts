@@ -17,6 +17,8 @@
  *
  * Literals match the tokens: bg #070a14, accent #afc3ff, amber #f5c66b.
  */
+import { VALLEY_LIGHT_N, valleyLight, valleyLightAt } from "./beats/study-light";
+import type { Frame } from "./frame";
 import { RAVINE, RAVINE_WIDTH } from "./world";
 
 /** The feather below the horizon over which the ground comes in, in viewport heights. */
@@ -28,6 +30,7 @@ export const WORLD_UNIFORMS = [
   "u_time",
   "u_cam",
   "u_pitch",
+  "u_yaw",
   "u_fov",
   "u_shift",
   "u_camps",
@@ -40,6 +43,7 @@ export const WORLD_UNIFORMS = [
   "u_fade",
   "u_beam",
   "u_plain",
+  "u_valleys",
 ] as const;
 
 const f = (n: number) => (Number.isInteger(n) ? `${n}.` : String(n));
@@ -65,6 +69,7 @@ uniform float u_px;
 uniform float u_time;
 uniform vec3 u_cam;
 uniform float u_pitch;
+uniform float u_yaw;
 uniform float u_fov;
 uniform vec2 u_shift;
 // xy: camp position, z: warmth 0..1 (the claim: lines turn amber around the camp)
@@ -87,6 +92,8 @@ uniform float u_fade;
 uniform vec4 u_beam;
 // 0..1 the study: the ground quiets to a dark plain under the overlay's valleys (the beams still light it)
 uniform float u_plain;
+// the study: each valley's centre (xy) and its light (z), lifting the land's lines round it as the car arrives
+uniform vec3 u_valleys[${VALLEY_LIGHT_N}];
 
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);
@@ -122,6 +129,9 @@ void main(){
 
   vec3 fwd=vec3(0.,cp,-sp),up=vec3(0.,sp,cp),rt=vec3(1.,0.,0.);
   vec3 d=normalize(fwd+u_fov*(uv.x*rt+uv.y*up));
+  // The camera's heading (camera.ts project turns ground points the other way).
+  float cy=cos(u_yaw),sy=sin(u_yaw);
+  d.xy=vec2(d.x*cy-d.y*sy,d.x*sy+d.y*cy);
   float el=min(d.z,-1e-4);
 
   vec3 zenith=vec3(0.027,0.039,0.078);
@@ -162,6 +172,10 @@ void main(){
     ink=mix(ink,.42,warm*.8);
     // The plain: the land's own lines sink to a whisper, so the valleys drawn over it read as objects.
     ink*=1.-.82*u_plain;
+    // The study's visited valleys: their land comes up in soft light, white (amber is only ever the claim).
+    float vl=0.;
+    for(int i=0;i<${VALLEY_LIGHT_N};i++){vec3 c=u_valleys[i];vec2 dv=p-c.xy;vl+=c.z*exp(-dot(dv,dv)/70.);}
+    ink=mix(ink,.34,clamp(vl,0.,1.)*u_plain);
     // The rover's beams: the lines ahead of it lift, in white light (amber is only ever the claim).
     vec2 bd=p-u_beam.xy;
     vec2 bh=vec2(cos(u_beam.z),sin(u_beam.z));
@@ -171,7 +185,8 @@ void main(){
     ink=mix(ink,mix(.55,.3,u_plain),clamp(cone*u_beam.w,0.,1.));
     // The ravine: a dark trough, its lines sunk in shadow.
     float rv=ravine(p)/RW;
-    float trough=exp(-rv*rv*1.6);
+    // Seen from high over the plain (the study) the trough's shadow would read as a stain: it goes with the plain.
+    float trough=exp(-rv*rv*1.6)*(1.-u_plain);
     ink*=1.-.75*trough;
     vec2 fq=uv*vec2(.75,1.);
     float focus=1.-.45*smoothstep(.25,.9,length(fq));
@@ -194,3 +209,18 @@ void main(){
   col=clamp(col,0.,1.);
   gl_FragColor=vec4(col*a,a);
 }`;
+
+
+/**
+ * Ground uniforms the stage does not know about, set after its own (Stage's gl.draw calls this last). The
+ * study's per-valley light goes through here, so the stage never needs to change for a new uniform.
+ */
+export function setExtraUniforms(
+  g: WebGLRenderingContext,
+  u: Record<string, WebGLUniformLocation | null>,
+  f: Frame,
+): void {
+  // The study writes the valleys' light each frame it runs; any other frame sends them dark.
+  if (valleyLightAt.s !== f.s) valleyLight.fill(0);
+  g.uniform3fv(u.u_valleys ?? null, valleyLight);
+}

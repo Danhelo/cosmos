@@ -115,10 +115,12 @@ export function exampleRect(v: Viewport): Box {
     const h = Math.max(40, Math.min(bottom - top, (v.width - 2 * PAD.phone) / aspect));
     return boxAt(v.width / 2, (top + bottom) / 2, h);
   }
+  // A little short of the room beside the copy, and a little left of its middle, so the far listener's ring of runs
+  // keeps clear of the frame's right edge.
   const left = copyRight(v) + PAD.desktop;
   const right = v.width - PAD.desktop;
-  const h = Math.max(60, Math.min(v.height - 2 * PAD.desktop - 40, (right - left) / aspect));
-  return boxAt((left + right) / 2, v.height / 2, h);
+  const h = 0.92 * Math.max(60, Math.min(v.height - 2 * PAD.desktop - 40, (right - left) / aspect));
+  return boxAt((left + right) / 2 - 0.03 * (right - left), v.height / 2, h);
 }
 
 /** A sky-space point to CSS px inside `rect` (the figure's height is the rect's height). */
