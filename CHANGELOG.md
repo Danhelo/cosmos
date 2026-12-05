@@ -620,6 +620,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   floating image tag and not the `v2` tag; PyPI uploads carry attestations.
 - The web app moved to react-router 7, Vite 7 and vitest 4, and is linted with ESLint.
 - The side panel starts closed; the secret scan is about twice as fast.
+- The upload action builds the CLI from its own checkout when its release is not on PyPI yet, so the release
+  commit's own action test passes before the tag publishes it.
 - The self-hosting guide opens with what you need before you start and ends its setup with how to bring a
   team in; `cosmos login` and a project's empty state say where to create the API token they ask for.
 
