@@ -1,14 +1,15 @@
 /*
- * The spread beat's one pressable phrase: "Without Rover" and "With Rover", two buttons set inline under
- * the sentence, each with aria-pressed. A press writes controls.condition; the pressed state follows
+ * The example's one control: "Without Rover" and "With Rover", two buttons set inline under the sentence,
+ * each with aria-pressed. A press writes controls.condition; the pressed state follows
  * controls.conditionShown (what the stage drew), so it can never be stale. Scroll always shows With Rover;
  * leaving the beat lets go of the reader's choice (the stage does it).
  *
  * An sr-only tally follows the condition drawn, built from rumour.conditions (never typed by hand):
  * "Bob 6 of 6, Carol 6 of 6, Dave 2 of 6" with Rover, "Bob 0 of 3, ..." without. It is a polite live
- * region, so a press is announced and scrolling is not (scroll never changes the condition).
+ * region, so a press is announced and scrolling is not (scroll never changes the condition). With the
+ * example's own sr-only line, it is the only DOM text that holds the team's names.
  *
- * Mounted in Journey.tsx after the spread sentence.
+ * Mounted in Journey.tsx after the example's sentence.
  */
 import { rumour, team } from "@/lib/facts";
 import { cn } from "@/lib/utils";
@@ -32,7 +33,8 @@ const OPTIONS = [
 
 /*
  * Two quiet pills side by side. The pressed one is filled with a trace of the page's ink; the other is
- * just its words. Each is 44 px tall.
+ * just its words. Each is 44 px tall (40 on a phone, where the example's copy must keep to the top; the
+ * pseudo-element still gives a 48 px target).
  */
 const PILL =
   "relative inline-flex h-11 items-center rounded-full px-4 font-sans text-[15px] leading-none tracking-[-0.005em] " +
@@ -43,7 +45,7 @@ export function ConditionToggle() {
   const shown = useControls((c) => c.conditionShown);
   return (
     <>
-      <div className="mt-6 flex flex-wrap items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2 min-[720px]:mt-6">
         {OPTIONS.map((o) => {
           const on = shown === o.value;
           return (

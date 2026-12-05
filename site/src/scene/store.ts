@@ -13,7 +13,7 @@ type Listener = () => void;
 const listeners = new Set<Listener>();
 
 export const controls = {
-  /** spread: the reader's "Without Rover / With Rover" choice, or null to follow scroll (with Rover). */
+  /** example: the reader's "Without Rover / With Rover" choice, or null to follow scroll (with Rover). */
   condition: null as 0 | 1 | null,
   /** rewind: the reader's target for rollback progress f (button, drag, keys), or null to follow scroll. */
   forkTarget: null as number | null,

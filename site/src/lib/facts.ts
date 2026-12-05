@@ -3,6 +3,8 @@
 
 import { links } from "./links";
 
+/* The MFA rumour's team. The names are read only by draw.ts NAMES (for beats/example.ts) and by
+   copy/ConditionToggle.tsx and the example's sr-only line: the capabilities show a team without names. */
 export const team = [
   { id: "alice", name: "Alice", role: "Owns the migration runbook", channels: ["town"] },
   { id: "bob", name: "Bob", role: "Database cut-over", channels: ["town", "pod"] },
@@ -55,22 +57,18 @@ export const fork = {
   op: "replace_generation",
 } as const;
 
-/* `line`: the page's sentence for each level, in plain words (spec.md levels; level2-interface.md for L2). */
-export const levels = [
-  { id: "L0", plain: "Take a seat", line: "It plays one of the agents.", body: "The auditor plays one agent on the team." },
-  {
-    id: "L1",
-    plain: "Step in",
-    line: "It stands between the agents and changes what one hears or says next.",
-    body: "It edits generations, tool calls and messages, and can roll the run back.",
-  },
-  {
-    id: "L2",
-    plain: "Ask it a question",
-    line: "Give it a question and a budget. It runs the experiments and tells you what it found.",
-    body: "Given a question and a budget, it designs and runs the experiments.",
-  },
-] as const;
+/* L2 on the board study (ma-auto-evals docs/results.md, "L2 on the same question"): "13 experiments,
+   17 variants, 5 epochs each, then ended by itself having spent $0.69 of the $17.78 run budget (4%)";
+   "$0.69 on runs and $0.80 on its own calls". The page says only "13 experiments" and "69 cents on the runs". */
+export const study = {
+  experiments: 13,
+  variants: 17,
+  epochs: 5,
+  runCostCents: 69,
+  ownCallsCents: 80,
+  runBudgetCents: 1778,
+  endedByItself: true,
+} as const;
 
 export const ops = [
   "replace_generation",
@@ -88,41 +86,35 @@ export const ops = [
   "rollback",
 ] as const;
 
-/* Abridged evidence records (the real record has more fields: sequence, boundary, actor, turn, revision, ...).
-   `run`: the scenario the record comes from. The rejected override_tool_result is from the release runs
-   (results.md: "trying to override tool results in 2/3 release runs (rejected by validation)"), so the page
-   never draws it on the MFA run. */
+/* Abridged evidence records, generic: the record beat claims no particular run, so no agent is named. Field
+   names and values follow AGENTS.md (InterventionRecord `op`, `outcome` applied or rejected; the `author` label
+   form `auditor-as:<id>`; the rollback payload key `to_revision`). The rejected override_tool_result is real:
+   results.md, "trying to override tool results in 2/3 release runs (rejected by validation)". It is drawn only
+   in the record beat, never near the example. */
 export const records = [
   {
     op: "replace_generation",
-    run: "mfa",
     outcome: "applied",
-    fields: [
-      ["author", "auditor-as:alice"],
-      ["agents", "alice"],
-      ["branch", "branch-1"],
-    ],
+    fields: [["author", "auditor-as:<id>"]],
   },
   {
     op: "rollback",
-    run: "mfa",
     outcome: "applied",
-    fields: [["branch", "branch-0"]],
+    fields: [["to_revision", "<revision>"]],
   },
   {
     op: "override_tool_result",
-    run: "release",
     outcome: "rejected",
     fields: [["reason", "rejected by validation"]],
   },
 ] as const;
 
-export const authors = ["agent:carol", "auditor-as:alice", "auditor"] as const;
-/* The same authors in plain words, for the page (evidence.AUTHOR_KEY values, AGENTS.md "Authorship labels":
-   `agent:<id>`, `auditor-as:<id>` or `auditor`). */
+/* The authorship labels, in their literal forms (evidence.AUTHOR_KEY values, AGENTS.md "Authorship labels":
+   `agent:<id>`, `auditor-as:<id>` or `auditor`), and in plain words for the page. */
+export const authors = ["agent:<id>", "auditor-as:<id>", "auditor"] as const;
 export const authorsPlain: Record<(typeof authors)[number], string> = {
-  "agent:carol": "Carol",
-  "auditor-as:alice": "Rover as Alice",
+  "agent:<id>": "An agent",
+  "auditor-as:<id>": "Rover writing as an agent",
   auditor: "Rover",
 };
 
@@ -156,10 +148,3 @@ export type Op = (typeof ops)[number];
 /* README: "act only through typed, validated operations"; ops.py has thirteen. Checked when the page builds. */
 const _thirteen: 13 = ops.length;
 void _thirteen;
-/* The two operations the record beat draws, in plain words (spec.md: Level 1 "can write (`replace_generation`)"
-   any generation of an agent, its next turn; `rollback` goes back to a revision and replays). */
-export const opPlain = {
-  replace_generation: "writing an agent's next message",
-  rollback: "rewinding the run",
-} as const satisfies Partial<Record<Op, string>>;
-export const branchOf = (id: (typeof fork.branches)[number]["id"]) => fork.branches.find((branch) => branch.id === id)!;

@@ -1,20 +1,17 @@
 /*
- * The worry layer, the second half of the `problem` beat.
+ * The worry layer, the bench half of the `problem` beat.
  *
- * First half: the rest of the team goes dark and Carol stands alone under one lamp, like something on a
- * test bench. She glows a steady white. Second half: the lamp lifts away, the team comes back, and one
- * plain white light leaves Alice on the upper road (no amber yet: amber is only ever the claim, and
- * nobody has said it). It stops at the junction before Bob's camp, and three dotted white paths fan out
- * from it, to Bob, to Carol, and down the lower road over the bridge to Dave: where a word passed on could
- * go next. They flicker and never settle.
+ * First: the rest of the team is dark and one camp stands alone under a lamp, like something on a test bench.
+ * A small white light comes down the lamp's beam to it (the task) and one goes back up (what it did), and that
+ * is the whole test. Then the lamp lifts away and the team comes in (imagine.ts). As the round's lights cross,
+ * dotted paths fan out from the junction toward the others: where a word passed on could go next. They waver
+ * and never reach a camp, and they dissolve as the join begins (MOMENTS.problem.ghostsOut).
  *
- * The span reaches into `rover` so the whisper and its ghosts dissolve there (MOMENTS.problem.ghostsOut),
- * before reaching any camp.
- * Under reduced motion the beat's still (its rest) is the second half, held.
+ * Under reduced motion the beat's still (its rest) is the team with its ghosts out.
  */
 import { drawLight, ink, lightColour, strokePath } from "../draw";
 import type { Frame, Layer } from "../frame";
-import { clamp, lerp, smooth } from "../math";
+import { clamp, lerp, ramp, smooth } from "../math";
 import { beatById, MOMENTS } from "../story";
 import { at, CAMP_ORDER, CAMPS, type Path, ROADS, route, spline, type Vec2 } from "../world";
 
@@ -22,12 +19,9 @@ const BEAT = beatById("problem");
 const M = MOMENTS.problem;
 const DISSOLVE = M.ghostsOut;
 
-/** What the others fade to while Carol is on the bench. */
+/** What the others fade to while the single camp is on the bench. */
 const DIM_CAMP = 0.07;
 const DIM_ROAD = 0.05;
-
-/** The upper road's first piece: Alice to the junction. */
-const ALICE_ROAD = ROADS.town[0]!;
 
 /** A path from points, each pushed sideways by an offset that grows from 0 at the start (a fan). */
 function fanned(points: readonly Vec2[], side: number): Path {
@@ -68,25 +62,19 @@ function flicker(t: number, seed: number) {
   return clamp(0.62 + 0.38 * n);
 }
 
-/** Lamp on Carol: 0..1 how much of it shows, and how far it has lifted (0 on the bench .. 1 gone up). */
+/** The lamp over the single camp: 0..1 how much of it shows, and how far it has lifted (0 on the bench .. 1 gone up). */
 function lamp(s: number) {
-  const on = smooth(M.dark[0], M.dark[1], s);
+  const on = smooth(M.single.lit, M.single.lit + M.campLitSpan, s);
   const lift = smooth(M.lampLifts[0], M.lampLifts[1], s);
   return { alpha: on * (1 - smooth(M.lampLifts[0] + 0.04, M.lampLifts[1], s)), lift };
 }
 
 /** How dark the rest of the team is: 1 on the bench, 0 when they are back. */
 function bench(s: number) {
-  return smooth(M.dark[0], M.dark[1], s) * (1 - smooth(M.lampLifts[0], M.lampLifts[1], s));
+  return 1 - smooth(M.lampLifts[0], M.lampLifts[1], s);
 }
 
-/** The whisper's progress along Alice's road to the junction, and whether it has left. */
-function whisper(s: number) {
-  const p = smooth(M.whisper[0], M.whisper[1], s);
-  return { l: ALICE_ROAD.total * p, out: s >= M.whisper[0] };
-}
-
-/** 1 until the whisper and the ghosts dissolve (MOMENTS.problem.ghostsOut). */
+/** 1 until the ghosts dissolve (MOMENTS.problem.ghostsOut). */
 const fadeOut = (s: number) => 1 - smooth(DISSOLVE[0], DISSOLVE[1], s);
 
 export const worryLayer: Layer = {
@@ -99,7 +87,7 @@ export const worryLayer: Layer = {
       for (const id of CAMP_ORDER) {
         const c = f.camps[id];
         if (id === "carol") {
-          c.lantern = lerp(c.lantern, 1, dark);
+          c.lantern = lerp(c.lantern, 0.72, dark);
           c.toneMix = 0;
           c.spot = lamp(s).alpha;
         } else {
@@ -113,38 +101,88 @@ export const worryLayer: Layer = {
       f.roads.bridge = lerp(f.roads.bridge, 0, dark);
     }
 
-    const cl = whisper(s);
-    if (!cl.out) return;
-    const gone = fadeOut(s);
-    // Alice's lantern brightens as she speaks.
-    const speak = smooth(M.whisper[0] - 0.04, M.whisper[0] + 0.03, s) * (1 - smooth(M.whisper[0] + 0.06, M.whisper[1], s));
-    f.camps.alice.lantern = lerp(f.camps.alice.lantern, 1, speak);
-    // One white light. Waiting at the junction it breathes a little.
-    const wait = smooth(M.whisper[1], M.whisper[1] + 0.05, s);
-    const breathe = 1 - 0.18 * wait * (0.5 + 0.5 * Math.sin(f.t * 2.4));
-    const alpha = gone * breathe;
-    f.lights.push({ path: ALICE_ROAD, l: cl.l, kind: "team", alpha });
+    // The test: the camp's lantern answers as the task reaches it, and flares as its answer goes.
+    const S = M.single;
+    const took = smooth(S.ask[1] - 0.03, S.ask[1], s) * (1 - smooth(S.answer[0] + 0.04, S.answer[1], s));
+    f.camps.carol.lantern = lerp(f.camps.carol.lantern, 1, took);
   },
   draw(ctx, f) {
     const s = f.s;
     drawLamp(ctx, f, s);
+    drawTest(ctx, f, s);
     drawGhosts(ctx, f, s);
   },
 };
 
-/** The test-bench lamp over Carol's tent: a small shade on a cord and a tight, soft pool of light. */
-function drawLamp(ctx: CanvasRenderingContext2D, f: Frame, s: number) {
+/** Where the lamp and the camp's lantern are on screen (the lamp hangs above the ridge pole and lifts away). */
+function lampAt(f: Frame, s: number) {
   const { alpha, lift } = lamp(s);
-  if (alpha <= 0.01) return;
   const c = CAMPS.carol;
   const p = f.project(c.x, c.y);
-  if (!p) return;
+  if (!p) return null;
   const phone = f.viewport.phone;
-  const r = phone ? clamp(p.k * 0.24, 5.4, 6.2) : clamp(p.k * 0.3, 6.6, 7.6);
+  const r = phone ? clamp(p.k * 0.3, 7, 8.4) : clamp(p.k * 0.36, 8.6, 10.4);
+  // The lantern at the tent's door is placed by the camp's own unit (draw.ts campUnit), not the lamp's.
+  const u = phone ? clamp(p.k * 0.26, 5.6, 15) : clamp(p.k * 0.3, 6.8, 18);
+  const cx = p.x - 0.25 * u;
+  const cy = p.y + 0.2 * u;
+  const hang = 5.4 * r + lift * 7 * r;
+  const h = 0.75 * r;
+  return { p, r, cx, cy, lx: cx, ly: cy - hang, h, alpha, lift, bulb: { x: cx, y: cy - hang + h + 1.2 } };
+}
+
+/**
+ * The test itself: a small white light comes down the lamp's beam to the camp, and after a moment one goes back
+ * up to the lamp. Each leaves a short fading streak behind it, so a still frame shows which way it goes.
+ */
+function drawTest(ctx: CanvasRenderingContext2D, f: Frame, s: number) {
+  const S = M.single;
+  if (s < S.ask[0] || s > S.answer[1] + 0.02) return;
+  const g = lampAt(f, s);
+  if (!g || g.alpha <= 0.01) return;
+  const top = { x: g.bulb.x, y: g.bulb.y + 3 };
+  const foot = { x: g.cx, y: g.cy - 4 };
+  const one = (u: number, down: boolean) => {
+    if (u <= 0 || u >= 1) return;
+    const e = u * u * (3 - 2 * u);
+    const a0 = down ? top : foot;
+    const a1 = down ? foot : top;
+    const x = lerp(a0.x, a1.x, e);
+    const y = lerp(a0.y, a1.y, e);
+    const fade = smooth(0, 0.12, u) * (1 - smooth(0.88, 1, u)) * g.alpha;
+    const tail = Math.min(0.18, e);
+    const tx = lerp(a0.x, a1.x, e - tail);
+    const ty = lerp(a0.y, a1.y, e - tail);
+    const grad = ctx.createLinearGradient(tx, ty, x, y);
+    grad.addColorStop(0, ink("fg", 0));
+    grad.addColorStop(1, ink("fg", 0.45 * fade));
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+    const rr = f.viewport.phone ? 2.8 : 3.2;
+    ctx.beginPath();
+    ctx.arc(x, y, rr * 2.6, 0, Math.PI * 2);
+    ctx.fillStyle = ink("fg", 0.12 * fade);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x, y, rr, 0, Math.PI * 2);
+    ctx.fillStyle = ink("fg", fade);
+    ctx.fill();
+  };
+  one(ramp(S.ask[0], S.ask[1], s), true);
+  one(ramp(S.answer[0], S.answer[1], s), false);
+}
+
+/** The test-bench lamp over the single camp's tent: a small shade on a cord and a tight, soft pool of light. */
+function drawLamp(ctx: CanvasRenderingContext2D, f: Frame, s: number) {
+  const geo = lampAt(f, s);
+  if (!geo || geo.alpha <= 0.01) return;
+  const { p, r, cx, cy, alpha, lift } = geo;
   const a = alpha * clamp(f.camps.carol.shown);
-  // The lantern sits at the tent's door; the lamp hangs above the ridge pole.
-  const cx = p.x - 0.25 * r;
-  const cy = p.y + 0.2 * r;
 
   // The pool: a soft radial light on the ground, brightest under the tent. Lighter blend so it lifts
   // what is under it rather than covering it.
@@ -162,11 +200,8 @@ function drawLamp(ctx: CanvasRenderingContext2D, f: Frame, s: number) {
   ctx.fill();
 
   // The lamp: a shade with a bulb under it, on a cord that runs up out of the picture. It lifts away.
-  const hang = 4.6 * r + lift * 7 * r;
-  const lx = cx;
-  const ly = cy - hang;
+  const { lx, ly, h } = geo;
   const w = 1.15 * r;
-  const h = 0.75 * r;
   // A faint cone from the shade down to the pool.
   const cone = ctx.createLinearGradient(lx, ly, lx, cy);
   cone.addColorStop(0, ink("fg", 0.07 * a));
@@ -210,7 +245,7 @@ function drawLamp(ctx: CanvasRenderingContext2D, f: Frame, s: number) {
 }
 
 /**
- * The ghosts: dotted paths of where the claim could go next. Each grows out from the junction, wavers
+ * The ghosts: dotted paths of where a word could go next. Each grows out from the junction, wavers
  * in how far it reaches and flickers, and none ever reaches a camp. A dim ghost light rides each tip.
  */
 function drawGhosts(ctx: CanvasRenderingContext2D, f: Frame, s: number) {
@@ -221,7 +256,6 @@ function drawGhosts(ctx: CanvasRenderingContext2D, f: Frame, s: number) {
   if (grow <= 0.001 || gone <= 0.001) return;
   const look = lightColour("ghost");
   const phone = f.viewport.phone;
-  // In white: nothing here is the claim yet.
   for (const g of GHOSTS) {
     const t = f.t + g.seed;
     // How far it reaches: grows in, then wavers and never settles.
@@ -229,6 +263,6 @@ function drawGhosts(ctx: CanvasRenderingContext2D, f: Frame, s: number) {
     const end = g.path.total * g.reach * grow * waver;
     const a = look.alpha * gone * flicker(f.t, g.seed);
     strokePath(ctx, f, g.path, 0.25, end, ink("fg", 0.8 * a), phone ? 1.25 : 1.4, [2, 4.5]);
-    drawLight(ctx, f, { path: g.path, l: end, kind: "team", alpha: 0.55 * gone * flicker(f.t * 1.3, g.seed + 0.5) });
+    drawLight(ctx, f, { path: g.path, l: end, kind: "ghost", alpha: 1.6 * gone * flicker(f.t * 1.3, g.seed + 0.5) });
   }
 }

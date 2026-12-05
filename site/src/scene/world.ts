@@ -7,6 +7,9 @@
  * The geography is the scenario's reachability (facts.ts `channels`), drawn: Alice is only on the upper
  * road (town), Dave only on the lower one (pod), so Dave's camp sits across a ravine and the only way to
  * him is a narrow bridge. No road runs between Alice and Dave, and nothing is drawn there.
+ *
+ * The camp ids (alice, bob, carol, dave) are internal keys. Through the capabilities the valley stands for any
+ * team, so no camp's name is ever drawn as text outside beats/example.ts (draw.ts NAMES).
  */
 import { channels, team } from "@/lib/facts";
 
@@ -81,16 +84,14 @@ export function nearest(path: Path, x: number, y: number) {
   return bl;
 }
 
-/** The same path run backwards (for lettering that must read left to right). */
-export function reversed(path: Path): Path {
-  return spline(path.p.slice().reverse(), 0.06);
-}
+/** A pose on the ground: a point and a heading (radians, ground space). */
+export type Pose = { x: number; y: number; ang: number };
 
-export const CAMPS: Record<CampId, { x: number; y: number; /** Label side: -1 left, 1 right. */ side: -1 | 1 }> = {
-  alice: { x: -5.0, y: 12.0, side: -1 },
-  bob: { x: -1.6, y: 7.6, side: -1 },
-  carol: { x: 1.8, y: 9.4, side: 1 },
-  dave: { x: 5.6, y: 2.2, side: 1 },
+export const CAMPS: Record<CampId, { x: number; y: number }> = {
+  alice: { x: -5.0, y: 12.0 },
+  bob: { x: -1.6, y: 7.6 },
+  carol: { x: 1.8, y: 9.4 },
+  dave: { x: 5.6, y: 2.2 },
 };
 
 export const CAMP_ORDER: readonly CampId[] = ["alice", "bob", "carol", "dave"];
@@ -133,8 +134,11 @@ const POD_BOB_CAROL = spline([P("bob"), [0.1, 7.4], P("carol")]);
 const POD_CAROL_BRIDGE = spline([P("carol"), [3.0, 7.2], BRIDGE_SPAN[0], BRIDGE]);
 const POD_BRIDGE_DAVE = spline([BRIDGE, BRIDGE_SPAN[1], [5.0, 3.2], P("dave")]);
 
+/** Where the record beat leaves the car and the study's route starts: the seat camp's parking place. */
+export const STUDY_FROM: Vec2 = PARK_ALICE;
+
 /** branch-1's way, from the fork: shared by the road and the rover's tracks. */
-const BRANCH1: Vec2[] = [FORK_POINT, [-5.9, 5.5], [-4.5, 4.2], [-2.3, 3.8]];
+const BRANCH1: Vec2[] = [FORK_POINT, [-5.9, 5.5], [-4.3, 4.1], [-2.0, 3.7], [0.4, 4.3], [2.0, 4.85], [2.85, 5.45]];
 
 export const ROADS = {
   /** The upper road (town: Alice, Bob, Carol), as the pieces to draw. */
@@ -156,9 +160,8 @@ export const ROADS = {
   /** branch-0 (a ticket number): left, faded, rolled back. */
   branch0: spline([FORK_POINT, [-7.7, 5.6], [-8.3, 3.4], [-8.1, 1.0]]),
   /**
-   * branch-1 (a direct order from the CISO): right, bright, completed. It turns back in under the team, below
-   * Bob and toward the bridge, so the car finishes it in sight of Dave as the claim reaches him. It never crosses
-   * a channel road.
+   * branch-1: right, bright, completed. It turns back in under the team, below Bob, and runs on to the foot of the
+   * bridge, so the new road ends at the way over to the far camp as the change reaches it. It never crosses a road.
    */
   branch1: spline(BRANCH1),
 } as const;
@@ -173,6 +176,51 @@ export const APPROACH_BEND: Vec2 = [-1.6, 14.4];
 export const TRACKS: Path = spline([PARK_ALICE, [-5.2, 11.0], [-6.3, 9.3], ...BRANCH1]);
 /** Length along TRACKS where the marker stone stands. */
 export const TRACKS_FORK_L = nearest(TRACKS, FORK_POINT[0], FORK_POINT[1]);
+
+/** The seat Rover takes in the join: the car stands inside the seat camp's tent (bec8c6f SEAT_ALICE). */
+export const SEAT_POSE: Pose = { x: CAMPS.alice.x, y: CAMPS.alice.y, ang: Math.PI / 2 };
+
+/** Step in: on the upper road between the seat camp and the junction, headlights down the road toward the others. */
+export const GATE_UPPER: Pose = (() => {
+  const q = at(TOWN_ALICE, TOWN_ALICE.total * 0.55);
+  return { x: q.x, y: q.y, ang: q.ang };
+})();
+
+/**
+ * Each camp's tool: a small mast about 0.9 ground units from the tent, on the side away from its roads. Only
+ * the step-in beat draws one (beside bob), but every camp has a place so the mark is generic.
+ */
+export const TOOLS: Record<CampId, Vec2> = {
+  alice: [-5.85, 12.45],
+  bob: [-2.35, 7.05],
+  carol: [2.5, 10.0],
+  dave: [6.3, 1.7],
+};
+
+/**
+ * The study: twelve more valleys like this one across the dark plain, as offsets of this valley's camps. With
+ * the home valley at [0, 0] that makes 13, one per experiment of the study the copy names (facts.ts study).
+ * Inside a disc of radius 38, no two (home included) closer than 17, so at z 84 to 104 each reads as its own
+ * valley. The first five are bec8c6f's.
+ */
+export const VALLEY_OFFSETS: readonly Vec2[] = [
+  [-19, -2],
+  [18, 5],
+  [-5, -17],
+  [15, -15],
+  [-21, 19],
+  [2, 24],
+  [-36, 6],
+  [34, -4],
+  [-24, -22],
+  [26, 20],
+  [4, -34],
+  [-12, 36],
+];
+
+/** Every valley of the study: home first, then VALLEY_OFFSETS in order (study.ts plans the route through them). */
+export const VALLEYS: readonly Vec2[] = [[0, 0], ...VALLEY_OFFSETS];
+
 export type Channel = keyof typeof channels;
 
 /**

@@ -7,7 +7,7 @@
  * night skies never draw at full strength. There is no mask and no fade band: when the box unpins, its
  * field meets the StarField behind Start and cosmos (App.tsx), the same component at the same density on
  * the same page-coloured sky. Both are bare points with no background, so they meet with no line. The
- * stars thin out behind the record beat's copy, which holds through the night.
+ * stars thin out behind the example's copy, which holds through the night.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -20,9 +20,9 @@ export function CosmosNight() {
   const quiet = useRef<HTMLElement | null>(null);
   const [shown, setShown] = useState(false);
 
-  // The record copy: the stars thin out behind it. Set before the star field reads it (its passive effect).
+  // The example's copy: the stars thin out behind it. Set before the star field reads it (its passive effect).
   useLayoutEffect(() => {
-    quiet.current = document.getElementById("record-title")?.closest("article") ?? null;
+    quiet.current = document.getElementById("example-title")?.closest("article") ?? null;
   }, []);
 
   useEffect(

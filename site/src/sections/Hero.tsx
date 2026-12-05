@@ -130,8 +130,8 @@ export function Hero() {
           className={`${RISE} mt-3 max-w-[40ch] text-[16px] leading-[1.5] text-balance text-fg-2 [animation-delay:260ms] sm:mt-4 sm:text-[17px]`}
         >
           Point it at a <span className="whitespace-nowrap">multi-agent</span>{" "}
-          eval built on Inspect. It joins the run, pushes on the team and brings
-          back evidence you can check.
+          eval built on Inspect. It joins the run and pushes on the team, and you
+          get back evidence you can check.
         </p>
         <div
           ref={actionsRef}

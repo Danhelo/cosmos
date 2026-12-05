@@ -33,8 +33,9 @@ const swap =
 
 /**
  * A terminal block on the page colour. Each line is a button: pressing it copies the command (never the
- * `$`), and the prompt turns into a tick for a moment. A line never wraps: on a narrow screen the block
- * scrolls sideways inside itself, so a command always reads as one line and the page never scrolls sideways.
+ * `$`), and the prompt turns into a tick for a moment. On a phone a long command wraps inside its line (the
+ * whole command is still what is copied), so nothing is cut off at the frame's edge and the page never scrolls
+ * sideways.
  */
 export function Terminal({
   lines,
@@ -97,7 +98,7 @@ export function Terminal({
               </span>
               <TypingAnimation
                 duration={22}
-                className="min-h-[1.6em] whitespace-pre"
+                className="min-h-[1.6em] min-w-0 flex-1 whitespace-pre max-[480px]:whitespace-pre-wrap max-[480px]:[overflow-wrap:anywhere]"
               >
                 {line}
               </TypingAnimation>

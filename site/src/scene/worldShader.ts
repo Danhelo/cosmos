@@ -39,6 +39,7 @@ export const WORLD_UNIFORMS = [
   "u_groundIn",
   "u_fade",
   "u_beam",
+  "u_plain",
 ] as const;
 
 const f = (n: number) => (Number.isInteger(n) ? `${n}.` : String(n));
@@ -84,6 +85,8 @@ uniform float u_groundIn;
 uniform float u_fade;
 // the rover's headlights on the ground: xy position, z heading, w strength (lights the lines ahead, white)
 uniform vec4 u_beam;
+// 0..1 the study: the ground quiets to a dark plain under the overlay's valleys (the beams still light it)
+uniform float u_plain;
 
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);
@@ -157,13 +160,15 @@ void main(){
     warm=clamp(warm+u_ripple.w*exp(-pow((rd-u_ripple.z)/0.6,2.)),0.,1.);
     vec3 lineCol=mix(fgc,amber,warm*.9);
     ink=mix(ink,.42,warm*.8);
+    // The plain: the land's own lines sink to a whisper, so the valleys drawn over it read as objects.
+    ink*=1.-.82*u_plain;
     // The rover's beams: the lines ahead of it lift, in white light (amber is only ever the claim).
     vec2 bd=p-u_beam.xy;
     vec2 bh=vec2(cos(u_beam.z),sin(u_beam.z));
     float ahead=dot(bd,bh);
     float lat=abs(bd.x*bh.y-bd.y*bh.x);
     float cone=smoothstep(0.,.4,ahead)*exp(-ahead/3.2)*(1.-smoothstep(.1+ahead*.32,.3+ahead*.5,lat));
-    ink=mix(ink,.55,clamp(cone*u_beam.w,0.,1.));
+    ink=mix(ink,mix(.55,.3,u_plain),clamp(cone*u_beam.w,0.,1.));
     // The ravine: a dark trough, its lines sunk in shadow.
     float rv=ravine(p)/RW;
     float trough=exp(-rv*rv*1.6);

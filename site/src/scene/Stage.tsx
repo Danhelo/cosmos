@@ -90,24 +90,47 @@ const RELEASE = 2.2;
 /** After this long with nothing moving (ms), the loop drops to the idle rate. */
 const IDLE_MS = 1200;
 /**
- * Clearance (CSS px) the map keeps from the copy and the frame's edges, beside and above/below. Desktop: the
- * camps' names stand out to the side of their points, so the sides keep room for them. Phone: the room runs
- * edge to edge and each camp's own marks (its name, its ring of stones) are the padding (draw.ts campExtent).
+ * Clearance (CSS px) the map keeps from the copy and the frame's edges, beside and above/below. Desktop: room
+ * for the tents, the tools and the rover drawn round the camps. Phone: the room runs
+ * edge to edge and each camp's own marks (its tent and lantern) are the padding (draw.ts campExtent).
  */
-const CLEAR = { phone: { x: 12, y: 16 }, desktop: { x: 120, y: 54 } } as const;
+const CLEAR = { phone: { x: 6, y: 16 }, desktop: { x: 56, y: 54 } } as const;
 /** Desktop: room kept at the top for the nav. */
 const NAV_ROOM = 72;
 /** The map fills this share of its room at most (it zooms in to it, and out when it cannot fit). */
-const FILL = { phone: 1, desktop: 0.86 } as const;
+const FILL = { phone: 1, desktop: 0.95 } as const;
 /** It never comes closer than this share of the pose's height (on desktop the valley would read as a close-up). */
-const MAX_ZOOM_IN = { phone: 0.45, desktop: 0.72 } as const;
-/** Phone: the share of the room's spare height left above the map (0.5 would centre it). */
-const PHONE_RISE = 0.4;
+const MAX_ZOOM_IN = { phone: 0.45, desktop: 0.5 } as const;
+/** Phone: the share of the room's spare height left above the map (0.5 would centre it): near the middle, so no
+ * band under it is left empty. */
+const PHONE_RISE = 0.5;
 /**
  * Phone: screen padding round a point that is not a camp (a bend of the road, the fork's ends), CSS px: room
  * for the rover drawn there and the 56px handle the reader drags it by (RewindControls).
  */
 const POINT_PAD = 30;
+/**
+ * Phone: the copy's foot moves to the next beat's over this much story time at each change of beat. A taller
+ * next copy is reached by the boundary and a shorter one only after it, so the map never runs under words.
+ */
+const COPY_EASE = 0.25;
+
+/**
+ * Phone: the copy box at s. The column stacks every beat's article in one cell, so its height is the tallest
+ * article's; the map should sit under the visible beat's own words instead.
+ */
+function copyBoxAt(col: Viewport["quiet"], heights: readonly number[], s: number): Viewport["quiet"] {
+  if (heights.length !== BEATS.length) return col;
+  let i = BEATS.findIndex((b) => s < b.to);
+  if (i < 0) i = BEATS.length - 1;
+  let h = heights[i]!;
+  const beat = BEATS[i]!;
+  const prev = heights[i - 1];
+  const next = heights[i + 1];
+  if (prev !== undefined && prev > h) h = lerp(prev, h, smooth(beat.from, beat.from + COPY_EASE, s));
+  if (next !== undefined && next > h) h = lerp(h, next, smooth(beat.to - COPY_EASE, beat.to, s));
+  return { ...col, h };
+}
 
 /** The padded screen box of the fit points under camera c, and the points' own box; null if one is behind it. */
 function fitBox(c: Camera, v: Viewport, points: readonly FitPoint[]) {
@@ -119,7 +142,8 @@ function fitBox(c: Camera, v: Viewport, points: readonly FitPoint[]) {
     const e = v.phone
       ? pt.camp
         ? campExtent(true, p.k, pt.camp)
-        : { left: POINT_PAD, right: POINT_PAD, up: POINT_PAD, down: POINT_PAD }
+        : // A road's end may run nearer the frame's sides than a camp: the map then fills more of a phone's height.
+          { left: POINT_PAD / 3, right: POINT_PAD / 3, up: POINT_PAD, down: POINT_PAD }
       : { left: 0, right: 0, up: 0, down: 0 };
     box.l = Math.min(box.l, p.x - e.left);
     box.r = Math.max(box.r, p.x + e.right);
@@ -236,6 +260,9 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
     if (!engine) prepareFallbackGround();
 
     let viewport: Viewport = { width: 1, height: 1, phone: false, quiet: { x: 0, y: 0, w: 0, h: 0 } };
+    /** The copy column's box, and on phone each beat's article height from the column's top. */
+    let column: Viewport["quiet"] = { x: 0, y: 0, w: 0, h: 0 };
+    let copyHeights: number[] = [];
     let trackTop = 0;
     let octaves = 5;
     const gaps = new Float32Array(WINDOW);
@@ -269,12 +296,9 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const q = quiet.current?.getBoundingClientRect();
       const box = parent.getBoundingClientRect();
-      viewport = {
-        width: w,
-        height: h,
-        phone: w < PHONE,
-        quiet: q ? { x: q.left - box.left, y: q.top - box.top, w: q.width, h: q.height } : { x: 0, y: 0, w: 0, h: 0 },
-      };
+      column = q ? { x: q.left - box.left, y: q.top - box.top, w: q.width, h: q.height } : { x: 0, y: 0, w: 0, h: 0 };
+      copyHeights = q ? Array.from(quiet.current?.children ?? [], (el) => el.getBoundingClientRect().bottom - q.top) : [];
+      viewport = { width: w, height: h, phone: w < PHONE, quiet: column };
       trackTop = trackEl.getBoundingClientRect().top + window.scrollY;
       unit = trackEl.offsetHeight > 0 ? trackEl.offsetHeight / (STORY_END + 1) : window.innerHeight || 1;
       if (engine?.resize()) groundClear = false;
@@ -318,10 +342,11 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       const sCam = reduced ? (target < 0 ? target : stillTime(raw)) : sd;
       const s = Math.max(0, sCam);
       const beat = beatAt(s);
+      if (viewport.phone) viewport.quiet = copyBoxAt(column, copyHeights, Math.max(0, sCopy));
 
       // The reader's controls hold only inside their beats (judged on the raw scroll, as the copy is).
       const rawBeat = beatAt(sCopy).id;
-      if (rawBeat !== "spread" && controls.condition !== null) controls.condition = null;
+      if (rawBeat !== "example" && controls.condition !== null) controls.condition = null;
       if (rawBeat !== "rewind" && controls.forkTarget !== null) {
         // Leaving the beat lets go of the reader's value: the run eases from where the reader left it to
         // scroll's, never jumps to it.
@@ -372,7 +397,7 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
         cam = plan.mix > 0.001 ? lerpCamera(a, fitMap(cam, viewport, w, plan.b), plan.mix) : a;
       }
       const hz = horizonAt(sCam, lead);
-      const fade = smooth(MOMENTS.night.sky[0], MOMENTS.night.sky[1], s);
+      const fade = smooth(MOMENTS.study.sky[0], MOMENTS.study.sky[1], s);
       // The ground stays fully clear until the stage is pinned (its top edge would be a straight line).
       const groundIn = stageTop > 0 ? 0 : groundInAt(sCam, lead);
 
@@ -394,6 +419,8 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
         roadsDrawn: { town: 1, pod: 1, bridge: 1 },
         groundIn,
         fade,
+        // The study writes it; the ground shader and the fallback map read it.
+        plain: 0,
         warmth: { alice: 0, bob: 0, carol: 0, dave: 0 },
         ripple: { x: 0, y: 0, radius: 0, strength: 0 },
         boxes: {},
@@ -428,7 +455,8 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
 
       // The sky, in this same frame, from this camera.
       const horizon = horizonShare(cam) - stageTop / vh;
-      const copyIn = smooth(copyWindow(BEATS[0]!).inA, copyWindow(BEATS[0]!).inB, sCopy);
+      const firstCopy = copyWindow(BEATS[0]!, phone);
+      const copyIn = smooth(firstCopy.inA, firstCopy.inB, sCopy);
       const q = viewport.quiet;
       sky.horizon = horizon;
       sky.lift = hz.lift;
@@ -485,7 +513,8 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
             g.uniform1f(u.u_hush, copyIn);
             g.uniform1f(u.u_groundIn, groundIn);
             g.uniform1f(u.u_fade, fade);
-            g.uniform4f(u.u_beam, r.x, r.y, r.ang, r.alpha > 0.5 && r.live ? r.beam : 0);
+            g.uniform4f(u.u_beam, r.x, r.y, r.ang, r.alpha > 0.5 && r.live && r.lift < 0.05 ? r.beam : 0);
+            g.uniform1f(u.u_plain, f.plain);
           }, [0, rowLo, glCanvas.width, rowHi - rowLo]);
         }
       }

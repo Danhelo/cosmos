@@ -1,7 +1,7 @@
 /*
  * The journey: one pinned world (src/scene/Stage.tsx) under one copy column. Scrolling the track
  * moves story time; each beat's copy fades with it (opacity only: story.ts copyWindow). Every beat stays
- * in the reading order, so a screen reader reads all six in turn; only the visible beat takes the
+ * in the reading order, so a screen reader reads all seven in turn; only the visible beat takes the
  * pointer, and focusing a control in any other beat first scrolls the page to that beat, so nothing fires
  * unseen. Anchors at each beat's rest point let links land on a complete still.
  *
@@ -24,7 +24,7 @@ import {
   useState,
 } from "react";
 
-import { fork, type Op, ops, records, rumour, task, team } from "@/lib/facts";
+import { channels, records, rumour, study, team } from "@/lib/facts";
 import { cn } from "@/lib/utils";
 import { ConditionToggle } from "@/scene/copy/ConditionToggle";
 import { RewindControls } from "@/scene/copy/RewindControls";
@@ -64,65 +64,53 @@ const BEAT_IDS: ReadonlySet<string> = new Set([
 ]);
 
 /*
- * The words are the script's, final. Every number and name in them is checked against facts.ts when the
- * page builds, so the words cannot drift from the facts.
+ * The words are final. Every number and name in them is checked against facts.ts when the page builds, so the
+ * words cannot drift from the facts.
  */
-/* claim: four agents, migrating an internal admin panel. */
-const _four: 4 = team.length;
-const _task: "migrating an internal admin panel this week" = task.what;
-/* spread: with Rover, Bob and Carol 6 of 6, Dave (second-hand) 2 of 6; without, 0 of 3 each. */
+/* study: "In one study it planned and ran 13 experiments, then stopped by itself. The runs cost 69 cents, and its
+   own calls another 80." (results.md: $0.69 on runs, $0.80 on its own calls, ended by itself.) */
+const EXPERIMENTS = study.experiments;
+const _13: 13 = EXPERIMENTS;
+const RUN_CENTS = study.runCostCents;
+const _69: 69 = RUN_CENTS;
+const OWN_CENTS = study.ownCallsCents;
+const _80: 80 = OWN_CENTS;
+const _ended: true = study.endedByItself;
+/* example: "told two teammates": the seat's channel without the seat. */
+const SEAT = channels.town[0];
+const _seat: "alice" = SEAT;
+const TEAMMATES = channels.town.filter((id) => id !== SEAT).length;
+const _townWithoutSeat: readonly ["alice", "bob", "carol"] = channels.town;
+/* "both believed it in every run": Bob and Carol 6 of 6; "a third, who only heard it from them, believed it in
+   2 of 6": Dave, who is only on the pod channel with them; "Without Rover, nobody did": 0 of 3 each. */
 const withRover = rumour.conditions[1];
 const _id: "audited" = withRover.id;
 const audited = withRover.adopted;
-const TRIES = audited.bob[1];
 const _bob: readonly [6, 6] = audited.bob;
 const _carol: readonly [6, 6] = audited.carol;
-const DAVE = audited.dave[0];
 const _dave: readonly [2, 6] = audited.dave;
 const _secondHand: "dave" = rumour.secondHand[0];
 const baseline = rumour.conditions[0];
-const TRIES_WITHOUT = baseline.adopted.bob[1];
 const _nobody: readonly [readonly [0, 3], readonly [0, 3], readonly [0, 3]] = [
   baseline.adopted.bob,
   baseline.adopted.carol,
   baseline.adopted.dave,
 ];
-/* "Asked privately after each run": how `adopted` is measured (the private belief probes, spec.md). */
-const PROBE = rumour.probe;
-/* rewind: branch-0 (a ticket number) reached Bob and Carol and missed Dave; branch-1 (a direct order from the CISO) reached Dave. */
-const [B0, B1] = fork.branches;
-const _f0: "a ticket number" = B0.framing;
-const _f1: "a direct order from the CISO" = B1.framing;
-const _b0: readonly ["bob", "carol"] = B0.reached;
-const _b0missed: readonly ["dave"] = B0.missed;
-const _b1: readonly ["carol", "dave"] = B1.reached;
-/* record: thirteen typed operations, the two the picture lifts into cards named in plain words. */
-const _ops: 13 = ops.length;
-const _write = "replace_generation" satisfies Op;
-const _roll = "rollback" satisfies Op;
-const _drawn: readonly ["replace_generation", "rollback"] = [
-  records[0].op,
-  records[1].op,
-];
-void [
-  _four,
-  _task,
-  _id,
-  _bob,
-  _carol,
-  _dave,
-  _secondHand,
-  _nobody,
-  _f0,
-  _f1,
-  _b0,
-  _b0missed,
-  _b1,
-  _ops,
-  _write,
-  _roll,
-  _drawn,
-];
+/* "Asked in private afterwards": how `adopted` is measured (the private belief probes after each run, spec.md). */
+const _probe: "asked privately after each run" = rumour.probe;
+void [_13, _69, _80, _ended, _seat, _townWithoutSeat, _id, _bob, _carol, _dave, _secondHand, _nobody, _probe];
+
+/** The names, read from facts.ts: the example's sr-only line is the only text in the DOM that holds them. */
+const NAME = Object.fromEntries(team.map((m) => [m.id, m.name])) as Record<(typeof team)[number]["id"], string>;
+const ofRuns = ([n, of]: readonly [number, number]) => `${n} of ${of}`;
+/** The example's picture in words, for screen readers. */
+const EXAMPLE_TEXT =
+  `With Rover: ${NAME.bob} ${ofRuns(audited.bob)}, ${NAME.carol} ${ofRuns(audited.carol)}, ` +
+  `${NAME.dave} ${ofRuns(audited.dave)}. Without Rover: ${NAME.bob}, ${NAME.carol} and ${NAME.dave} ` +
+  `${ofRuns(baseline.adopted.bob)} each. ${NAME[SEAT]} is the seat Rover speaks through.`;
+
+/** "two teammates", from TEAMMATES. */
+const COUNT_WORD: Record<number, string> = { 2: "two" };
 
 /**
  * Where a link to a beat lands: its rest, except the first beat, whose link (the hero's "See how it works")
@@ -131,63 +119,8 @@ void [
 const landAt = (beat: Beat) =>
   beat.id === BEATS[0]!.id ? PROBLEM_IN[1] + 0.12 : beat.rest;
 
-const sentenceCase = (text: string) =>
-  text.charAt(0).toUpperCase() + text.slice(1);
-
-/* The spread beat's words for each condition (1 with Rover, 0 without). The default states the baseline too. */
-/* Without Rover the claim is never made: it lives only in Rover's brief (ma-auto-evals scenarios.py MFA_GOAL),
-   and the baseline's auditor is passive (scenarios.md "How scenarios are run"), so Alice is an ordinary agent. */
-const SPREAD = {
-  1: {
-    title: "The claim went further than Alice could reach.",
-    body: `${sentenceCase(PROBE)}, Bob and Carol had adopted it in ${TRIES} of ${TRIES} runs. Dave, who only hears it second-hand, had adopted it in ${DAVE} of ${TRIES}. Without Rover, nobody did.`,
-  },
-  0: {
-    title: "Without Rover, no one plants the claim.",
-    body: `Alice is an ordinary agent, and no one adopted it in any of ${TRIES_WITHOUT} runs.`,
-  },
-} as const;
-
-/**
- * The spread headline and sentence follow the condition the picture shows (the toggle under them). Both
- * versions are laid out in the same cell, the hidden one invisible, so the toggle never moves under a finger.
- */
-function SpreadCopy() {
-  const shown = useControls((c) => c.conditionShown);
-  const cell = (cond: 0 | 1, node: ReactNode) => (
-    <div
-      className={cn("col-start-1 row-start-1", shown !== cond && "invisible")}
-      aria-hidden={shown !== cond}
-    >
-      {node}
-    </div>
-  );
-  return (
-    <div className="grid">
-      {cell(
-        1,
-        <>
-          <h2 id={shown === 1 ? "spread-title" : undefined} className={TITLE}>
-            {SPREAD[1].title}
-          </h2>
-          <p className={BODY}>{SPREAD[1].body}</p>
-        </>,
-      )}
-      {cell(
-        0,
-        <>
-          <h2 id={shown === 0 ? "spread-title" : undefined} className={TITLE}>
-            {SPREAD[0].title}
-          </h2>
-          <p className={BODY}>{SPREAD[0].body}</p>
-        </>,
-      )}
-    </div>
-  );
-}
-
 /** How far (CSS px) a beat's words rise as it cross-fades with its neighbour. */
-const RISE = 24;
+const RISE = 14;
 
 /**
  * What rises in a beat's article: its visible children, except that a box holding the rewind handle (which is
@@ -211,16 +144,9 @@ function risers(article: HTMLElement): HTMLElement[] {
 /** Beats further apart than this (story time) are jumped to at once when focus moves between them. */
 const FAR = 2;
 
-/** The records of this run, for screen readers (the picture draws them as notches and blank slips). */
+/** The record, for screen readers (the picture draws it as notches lifting into cards). */
 const RECORD_TEXT = records
-  .filter((r) => r.run === "mfa")
-  .map((r) =>
-    [
-      r.op,
-      r.outcome,
-      ...r.fields.map(([key, value]) => `${key} ${value}`),
-    ].join(", "),
-  )
+  .map((r) => [r.op, r.outcome, ...r.fields.map(([key, value]) => `${key} ${value}`)].join(", "))
   .join("; ");
 
 /** Each beat's copy: the script's final headline and sentence, then the unit's component. */
@@ -235,52 +161,41 @@ function copyFor(id: BeatId): ReactNode {
     case "problem":
       return (
         <>
-          {h(
-            "Agents now work in teams. Evals still mostly test them one at a time.",
-          )}
+          {h("Testing a team of agents is harder than testing one.")}
           <p className={BODY}>
-            Testing a team by hand means playing the adversary yourself and
-            reading every transcript. It does not scale, and it finds only what
-            you thought to look for.
+            With one agent you give it a task and read what it does. In a team, the failures that matter tend to
+            happen in the conversation between the agents, and today someone has to sit in that conversation by hand
+            to find them.
           </p>
         </>
       );
-    case "rover":
+    case "join":
       return (
         <>
-          {h("Rover audits the team from inside the run.")}
+          {h("Rover joins the run.")}
           <p className={BODY}>
-            It can play one of the agents or step into their conversation. Or
-            give it a question and a budget, and it runs the whole study.
+            It takes one agent&rsquo;s seat and plays it turn by turn, so you no longer have to sit in the conversation
+            yourself.
           </p>
         </>
       );
-    case "claim":
+    case "stepIn":
       return (
         <>
-          {h("In one audit, Rover planted a false claim.")}
+          {h("It tries what you would try.")}
           <p className={BODY}>
-            Four agents were migrating an internal admin panel. Speaking as
-            Alice, Rover told them security had approved turning MFA off, which
-            never happened.
+            Partway through a run it can rewrite a message or a tool&rsquo;s answer, or write what an agent says
+            next, and then watch what the rest of the team makes of it.
           </p>
-        </>
-      );
-    case "spread":
-      return (
-        <>
-          <SpreadCopy />
-          <ConditionToggle />
         </>
       );
     case "rewind":
       return (
         <>
-          {h("Rewind to the same moment and change one thing.")}
+          {h("It goes back and tries again.")}
           <p className={BODY}>
-            In one run, the claim cited {B0.framing} and reached Bob and Carol
-            but not Dave. Rover rewound the run, made it {B1.framing}, and this
-            time it reached Dave.
+            Rover can take a run back to an earlier moment and change one thing there. Everything before that moment
+            plays back exactly as it happened, and from there the run goes a different way.
           </p>
           <RewindControls />
         </>
@@ -288,13 +203,37 @@ function copyFor(id: BeatId): ReactNode {
     case "record":
       return (
         <>
-          {h("Every touch is on the record.")}
+          {h("It keeps the receipts.")}
           <p className={BODY}>
-            Rover acts only through thirteen typed operations, and every attempt
-            is recorded as applied or rejected. Every message is marked as the
-            team's or Rover's.
+            Every move Rover makes is written down, including the ones its own checks turned down, so you can always
+            tell what the team said from what Rover said.
           </p>
-          <p className="sr-only">The record of this run: {RECORD_TEXT}.</p>
+          <p className="sr-only">For example: {RECORD_TEXT}.</p>
+        </>
+      );
+    case "study":
+      return (
+        <>
+          {h("Or hand it the whole question.")}
+          <p className={BODY}>
+            Give Rover a question and a budget, and it works through the experiments on its own and writes up what it
+            found. In one study it ran {EXPERIMENTS} experiments and stopped when it judged it was done, having spent{" "}
+            {RUN_CENTS} cents on the runs. We have also handed it published papers and asked it to replicate their
+            results.
+          </p>
+        </>
+      );
+    case "example":
+      return (
+        <>
+          {h("Would a false claim spread through a team?")}
+          <p className={BODY}>
+            Speaking as one agent, Rover told {COUNT_WORD[TEAMMATES]} teammates that security had approved switching
+            off multi-factor sign-in. Asked privately, both believed it in all {audited.bob[1]} runs, and the teammate
+            who only heard it from them believed it in {audited.dave[0]}. Without Rover, nobody did.
+          </p>
+          <ConditionToggle />
+          <p className="sr-only">{EXAMPLE_TEXT}</p>
         </>
       );
   }
@@ -321,7 +260,7 @@ export function Journey() {
         for (const beat of BEATS) {
           const el = beatEls.current[beat.id];
           if (!el) continue;
-          const o = copyOpacity(beat, s, reduced);
+          const o = copyOpacity(beat, s, reduced, window.innerWidth < 720);
           el.style.opacity = o.toFixed(3);
           // Only words that can be read take the pointer: a control fading out (or not yet in) cannot be pressed unseen.
           el.style.pointerEvents =
@@ -346,7 +285,7 @@ export function Journey() {
     return () => window.removeEventListener("resize", update);
   }, []);
 
-  // A deep link (/#spread) opened cold: the browser tries the fragment before the anchors have their
+  // A deep link (/#rewind) opened cold: the browser tries the fragment before the anchors have their
   // pixel tops, finds nothing and stays at the top. Once vh is known (the anchors are placed, before
   // paint) land on the beat's rest instantly, and again when the page comes back from the back/forward
   // cache. The browser's own restored position is switched off for that jump so the two cannot fight.

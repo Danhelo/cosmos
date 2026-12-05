@@ -1,13 +1,13 @@
 /*
- * The arrive layer, the `rover` beat.
+ * The arrive layer, the first half of the `join` beat.
  *
- * Two headlight beams sweep over the far ridge before the car is seen. Then the rover, a small wireframe
- * car, takes the switchbacks of ROADS.approach down into the valley with its beams on; the ground shader
- * lifts the contour lines in its light (u_beam, from f.rover), so the lines it passes are picked out as
- * it goes. It parks beside Alice's tent at MOMENTS.rover.park, and the beat ends there (claim.ts takes
- * Alice's voice next).
+ * As the hand lantern goes out (walker.ts), two headlight beams sweep over the far ridge before the car is
+ * seen. Then the rover, a small wireframe car, takes the switchbacks of ROADS.approach down into the valley
+ * with its beams on; the ground shader lifts the contour lines in its light (u_beam, from f.rover), so the
+ * lines it passes are picked out as it goes. It reaches the seat camp's parking place at PARK_T, still
+ * rolling, and the join layer drives it on into the camp.
  *
- * Under reduced motion the still is the rest: parked, beams settled.
+ * Under reduced motion the join's still is the car in the seat (join.ts).
  */
 import { ink, strokePath } from "../draw";
 import type { Frame, Layer } from "../frame";
@@ -15,21 +15,20 @@ import { lerp, ramp, smooth } from "../math";
 import { beatById, MOMENTS } from "../story";
 import { at, PARK_ALICE, type Path, ROADS, spline, type Vec2 } from "../world";
 
-const BEAT = beatById("rover");
-const M = MOMENTS.rover;
+const BEAT = beatById("join");
+/** Where the switchbacks end and the join layer takes the car on into the seat (inside MOMENTS.join.drive). */
+export const PARK_T = MOMENTS.join.drive[0] + 0.72 * (MOMENTS.join.drive[1] - MOMENTS.join.drive[0]);
+const M = { ...MOMENTS.join, park: PARK_T };
 
 const APPROACH = ROADS.approach;
-/** The heading the base layer parks the rover with, so the hand-over after this beat has no turn. */
-const PARKED_ANG = -Math.PI / 2;
+/** The heading the car arrives with at the parking place: the approach's own, which runs on into the camp. */
+export const ARRIVED_ANG = at(APPROACH, APPROACH.total).ang;
 /** Where the car is while only its beams show: behind the far ridge, beyond the top of the picture. */
 const BEHIND = { x: -0.9, y: 29.2 } as const;
 const START = at(APPROACH, 0);
 
 /** Beam brightness: driving and parked. */
 const BEAM = { drive: 0.85, parked: 0.5 } as const;
-
-/** Shortest signed turn from a to b. */
-const turn = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 
 /** The sweep over the ridge: 0..1 progress, and how strongly its 2D shafts show. */
 function sweep(s: number) {
@@ -60,22 +59,22 @@ export const arriveLayer: Layer = {
       r.ang = lerp(-Math.PI / 2 - 0.55, START.ang, u);
       r.beam = BEAM.drive;
     } else if (s < M.park) {
-      // Down the switchbacks: fast over the stretch above the picture, easing out as it comes down among the
-      // camps; it turns to its parked heading over the last stretch.
+      // Down the switchbacks: fast over the stretch above the picture, slowing as it comes down among the
+      // camps but still rolling as it hands over to the join, which takes it on into the seat camp.
       const u = ramp(M.drive[0], M.park, s);
-      const e = 1 - (1 - u) ** 2.4;
+      const e = 1 - 0.62 * (1 - u) ** 2.4 - 0.38 * (1 - u);
       const l = APPROACH.total * e;
       const q = at(APPROACH, l);
       r.path = APPROACH;
       r.l = l;
       r.x = q.x;
       r.y = q.y;
-      r.ang = q.ang + turn(q.ang, PARKED_ANG) * smooth(0.86, 1, u);
+      r.ang = q.ang;
       r.beam = BEAM.drive;
     } else {
       r.x = PARK_ALICE[0];
       r.y = PARK_ALICE[1];
-      r.ang = PARKED_ANG;
+      r.ang = ARRIVED_ANG;
       r.beam = lerp(BEAM.drive, BEAM.parked, smooth(M.park, M.park + 0.15, s));
     }
   },
@@ -119,7 +118,7 @@ function drawTyres(ctx: CanvasRenderingContext2D, f: Frame) {
 
 /**
  * The two beams coming over the far ridge, as long soft shafts of white light laid on the ground from
- * the car behind it. Amber never: the claim has not been said yet.
+ * the car behind it, in white (amber only ever means the team took up what Rover put in).
  */
 function drawShafts(ctx: CanvasRenderingContext2D, f: Frame, alpha: number) {
   const r = f.rover;

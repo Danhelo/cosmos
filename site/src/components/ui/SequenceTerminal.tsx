@@ -297,8 +297,8 @@ export const Terminal = ({
           <div className="h-2 w-2 rounded-full bg-line-strong"></div>
         </div>
       </div>
-      <div className="overflow-x-auto overscroll-x-contain py-2">
-        <div className="grid w-max min-w-full font-mono">{wrappedChildren}</div>
+      <div className="overflow-x-auto overscroll-x-contain py-2 max-[480px]:overflow-x-visible">
+        <div className="grid w-max min-w-full font-mono max-[480px]:w-full">{wrappedChildren}</div>
       </div>
     </div>
   );

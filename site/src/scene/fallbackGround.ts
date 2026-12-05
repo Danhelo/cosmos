@@ -202,7 +202,9 @@ export function prepareFallbackGround() {
 export function drawFallbackGround(ctx: CanvasRenderingContext2D, f: Frame) {
   if (f.cam.pitch <= 1.0) return;
   prepareFallbackGround();
-  const fadeIn = Math.min(1, (f.cam.pitch - 1.0) / 0.3) * (0.6 + 0.4 * f.land) * f.groundIn * (1 - f.fade);
+  // The study's plain quiets the lines as the shader does, and the ending's fade takes them with the ground.
+  const fadeIn =
+    Math.min(1, (f.cam.pitch - 1.0) / 0.3) * (0.6 + 0.4 * f.land) * f.groundIn * (1 - f.fade) * (1 - 0.82 * f.plain);
   if (fadeIn <= 0.001) return;
   const minor = new Path2D();
   const major = new Path2D();

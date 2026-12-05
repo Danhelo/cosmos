@@ -1,8 +1,9 @@
 /*
- * The base layer (unit A): the defaults every frame starts from, and the shared marks drawn from Frame
- * state only: the two channel roads and the bridge, the lights in flight, and the four camps (draw.ts
- * drawCamp: tent, lantern, rim, flicker, spot, stones, name). Beat layers that run after it
- * override the defaults in `update`; none of them draws a camp or a road itself.
+ * The base layer: the defaults every frame starts from, and the shared marks drawn from Frame state only: the
+ * two channel roads and the bridge, the lights in flight, and the four camps (draw.ts drawCamp: tent or car,
+ * lantern, rim, flicker, spot; no names). Beat layers that run after it override the defaults in `update`;
+ * none of them draws a camp or a road itself. As the land goes (f.land to 0, MOMENTS.study.darken) every camp,
+ * road and light goes with it, whatever a later layer set, so nothing of the valley is left on the night.
  */
 import { drawCamp, drawLight, drawRoads } from "../draw";
 import type { Layer } from "../frame";
@@ -27,7 +28,7 @@ export const baseLayer: Layer = {
     f.roads.pod = shown;
     f.roads.bridge = shown;
     // The rover is not in the valley until it arrives (the arrive layer drives it in); then it is parked.
-    if (f.s >= MOMENTS.rover.park) {
+    if (f.s >= MOMENTS.join.drive[1]) {
       f.rover = {
         path: null,
         l: 0,
@@ -43,10 +44,15 @@ export const baseLayer: Layer = {
     }
   },
   draw(ctx, f) {
+    const land = smooth(0, 0.3, f.land);
+    if (land <= 0.001) return;
+    ctx.save();
+    ctx.globalAlpha = land;
     drawRoads(ctx, f);
     for (const light of f.lights) drawLight(ctx, f, light);
-    // Far camps first, so a nearer camp's name is never crossed by a farther one's lines.
+    // Far camps first, so a nearer camp's lines are never crossed by a farther one's.
     const order = CAMP_ORDER.map((id) => ({ id, y: f.project(CAMPS[id].x, CAMPS[id].y)?.y ?? 0 })).sort((a, b) => a.y - b.y);
     for (const { id } of order) drawCamp(ctx, f, id);
+    ctx.restore();
   },
 };

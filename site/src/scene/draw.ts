@@ -7,10 +7,10 @@ import { team } from "@/lib/facts";
 
 import type { Projected } from "./camera";
 import type { CampState, Frame, Light, LightKind } from "./frame";
-import { clamp, ramp, smooth } from "./math";
-import { at, BRIDGE_SPAN, type CampId, CAMPS, type Path, reversed, ROADS } from "./world";
+import { clamp, ramp } from "./math";
+import { at, BRIDGE_SPAN, type CampId, CAMPS, type Path, ROADS, type Vec2 } from "./world";
 
-type TokenName = "bg" | "fg" | "fg-2" | "muted" | "accent" | "amber" | "violet" | "line" | "line-strong";
+export type TokenName = "bg" | "fg" | "fg-2" | "muted" | "accent" | "amber" | "violet" | "line" | "line-strong";
 
 const FALLBACK: Record<TokenName, string> = {
   bg: "#070a14",
@@ -106,61 +106,6 @@ export function strokePath(
   ctx.setLineDash([]);
 }
 
-const reversedCache = new WeakMap<Path, Path>();
-
-/**
- * Letters `text` along `path` from length `start`, offset to one side like a road name on a map.
- * If the road runs leftward on screen there, it letters from the other end so it reads left to right.
- */
-export function textAlong(
-  ctx: CanvasRenderingContext2D,
-  f: Frame,
-  path: Path,
-  start: number,
-  text: string,
-  side: 1 | -1,
-  style: string,
-  px: number,
-  flipped = false,
-): void {
-  ctx.font = FONT.mono(px);
-  ctx.fillStyle = style;
-  ctx.textBaseline = "middle";
-  ctx.textAlign = "left";
-  const qa = at(path, start);
-  const qb = at(path, start + 1.5);
-  const pa = f.project(qa.x, qa.y);
-  const pb = f.project(qb.x, qb.y);
-  if (!pa || !pb) return;
-  if (!flipped && pb.x < pa.x) {
-    const width = ctx.measureText(text).width / pa.k;
-    let rev = reversedCache.get(path);
-    if (!rev) {
-      rev = reversed(path);
-      reversedCache.set(path, rev);
-    }
-    textAlong(ctx, f, rev, path.total - start - width, text, side === 1 ? -1 : 1, style, px, true);
-    return;
-  }
-  let l = start;
-  for (const ch of text) {
-    const q = at(path, l);
-    const nx = -Math.sin(q.ang) * side * 0.42;
-    const ny = Math.cos(q.ang) * side * 0.42;
-    const p = f.project(q.x + nx, q.y + ny);
-    const p2 = f.project(q.x + nx + Math.cos(q.ang) * 0.1, q.y + ny + Math.sin(q.ang) * 0.1);
-    if (!p || !p2) return;
-    const angle = Math.atan2(p2.y - p.y, p2.x - p.x);
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.rotate(angle);
-    ctx.fillText(ch, 0, 0);
-    ctx.restore();
-    l += ctx.measureText(ch).width / p.k;
-  }
-}
-
-
 /** Strokes a polyline of projected points; skips it if any point is behind the camera. */
 function polyline(ctx: CanvasRenderingContext2D, pts: readonly (Projected | null)[], close = false) {
   if (pts.some((v) => !v)) return false;
@@ -188,7 +133,7 @@ function headlight(ctx: CanvasRenderingContext2D, P: Lamp, alpha: number, nose: 
   const radius = Math.hypot(reach.x - tip.x, reach.y - tip.y);
   if (radius < 2) return;
   const g = ctx.createRadialGradient(tip.x, tip.y, 0, tip.x, tip.y, radius);
-  // White light: amber only ever means the claim.
+  // White light: amber only ever means the team took up what Rover put in.
   g.addColorStop(0, ink("fg", 0.085 * alpha));
   g.addColorStop(0.35, ink("fg", 0.05 * alpha));
   g.addColorStop(0.7, ink("fg", 0.016 * alpha));
@@ -332,7 +277,7 @@ export function drawRover(ctx: CanvasRenderingContext2D, f: Frame) {
   if (r.alpha <= 0.01) return;
   const centre = f.project(r.x, r.y, r.lift);
   if (!centre) return;
-  const want = f.viewport.phone ? ROVER_PX.phone : ROVER_PX.desktop;
+  const want = (f.viewport.phone ? ROVER_PX.phone : ROVER_PX.desktop) * (r.px ?? 1);
   const sc = Math.max(1, want / (0.6 * centre.k));
   const lit = r.live && r.alpha > 0.5 && r.lift < 0.05 && r.beam > 0.001;
   if (lit) {
@@ -345,7 +290,7 @@ export function drawRover(ctx: CanvasRenderingContext2D, f: Frame) {
     const L: Lamp = (fx, fy, z) => f.project(r.x + c * fx - s * fy, r.y + s * fx + c * fy, z);
     headlight(ctx, L, r.alpha * breath * clamp(0.25 + 0.75 * r.beam, 0, 1.4), CAB.x1 * sc, sweep);
   }
-  drawVehicle(ctx, f, r, { lamps: true, live: r.live });
+  drawVehicle(ctx, f, r, { lamps: true, live: r.live, minPx: want });
 }
 
 /**
@@ -356,7 +301,7 @@ export function roverPoint(f: Frame, fx: number, fy: number, fz: number): Projec
   const r = f.rover;
   const centre = f.project(r.x, r.y, r.lift);
   if (!centre) return null;
-  const want = f.viewport.phone ? ROVER_PX.phone : ROVER_PX.desktop;
+  const want = (f.viewport.phone ? ROVER_PX.phone : ROVER_PX.desktop) * (r.px ?? 1);
   const sc = Math.max(1, want / (0.6 * centre.k));
   const extra = Math.max(0, OBLIQUE - Math.max(0, Math.cos(f.cam.pitch))) * centre.k;
   const c = Math.cos(r.ang);
@@ -365,47 +310,53 @@ export function roverPoint(f: Frame, fx: number, fy: number, fz: number): Projec
   return p ? { x: p.x, y: p.y - fz * sc * extra, k: p.k } : null;
 }
 
-/** The rover's cab, the middle of its front face (where Rover's line to an agent leaves from). */
-export function roverCab(f: Frame) {
-  return roverPoint(f, CAB.x1, 0, (CAB.z0 + CAB.z1) / 2);
-}
-
-/** Where a camp's lantern hangs at its tent's door, on screen. */
-export function campDoor(f: Frame, id: CampId): Projected | null {
-  const p = f.project(CAMPS[id].x, CAMPS[id].y);
-  if (!p) return null;
-  const r = campUnit(f, p.k);
-  return { x: p.x - 0.25 * r, y: p.y + 0.2 * r, k: p.k };
-}
-
 /**
- * The colour law, in one place: who wrote a light fixes its colour. Amber is only ever the claim and
- * violet only ever Rover's authorship. `core` is the inner colour (claimByRover: amber with a violet core).
+ * The colour law, in one place: who wrote a light fixes its colour, one meaning per colour.
+ * - team: white, the agents' own words.
+ * - asAgent: a violet core inside a white rim, Rover writing as an agent (`auditor-as:<id>`).
+ * - byRover: solid violet, Rover writing as itself (`auditor`), for example a tool's answer it wrote.
+ * - takenUp: amber, the team took up what Rover put in.
+ * - replay: an outline only, a recorded output fed back with no model call.
+ * - refused: grey and hollow, a move the run's checks turned down.
+ * - ghost: dotted, where a word could go next.
+ * `ring` is the head's edge, `core` its inside, `glow` the halo and the tail.
  */
-export function lightColour(kind: LightKind): { ring: TokenName; core: TokenName; dotted: boolean; alpha: number } {
+export function lightColour(kind: LightKind): {
+  ring: TokenName;
+  core: TokenName;
+  glow: TokenName;
+  dotted: boolean;
+  hollow: boolean;
+  alpha: number;
+} {
   switch (kind) {
     case "team":
-      return { ring: "fg", core: "fg", dotted: false, alpha: 1 };
-    case "claim":
-      return { ring: "amber", core: "amber", dotted: false, alpha: 1 };
-    case "claimByRover":
-      return { ring: "amber", core: "violet", dotted: false, alpha: 1 };
+      return { ring: "fg", core: "fg", glow: "fg", dotted: false, hollow: false, alpha: 1 };
+    case "asAgent":
+      return { ring: "fg", core: "violet", glow: "violet", dotted: false, hollow: false, alpha: 1 };
     case "byRover":
-      return { ring: "violet", core: "violet", dotted: false, alpha: 1 };
+      return { ring: "violet", core: "violet", glow: "violet", dotted: false, hollow: false, alpha: 1 };
+    case "takenUp":
+      return { ring: "amber", core: "amber", glow: "amber", dotted: false, hollow: false, alpha: 1 };
+    case "replay":
+      return { ring: "fg", core: "fg", glow: "fg", dotted: false, hollow: true, alpha: 0.8 };
+    case "refused":
+      return { ring: "muted", core: "muted", glow: "muted", dotted: false, hollow: true, alpha: 0.6 };
     case "ghost":
-      return { ring: "amber", core: "amber", dotted: true, alpha: 0.35 };
+      return { ring: "fg", core: "fg", glow: "fg", dotted: true, hollow: true, alpha: 0.35 };
   }
 }
 
 /** Screen radius of a light's head, CSS px. */
-const LIGHT_PX = { desktop: 3.2, phone: 2.8 } as const;
+const LIGHT_PX = { desktop: 4.6, phone: 3.8 } as const;
 /** The tail a moving light leaves behind it on its road, ground units (none at the very start). */
 const TAIL = 0.9;
 
 /**
  * One light (a message) on its road: a small head with a soft halo and a short fading tail along the road
  * behind it, so a still frame still shows which way it goes. Its colours come only from lightColour.
- * A ghost (a path the claim could take) is a hollow amber ring at 35%; its dotted path is the layer's.
+ * A ghost (where a word could go next) is a hollow ring at 35%; its dotted path is the layer's. A replayed
+ * or refused light is an outline with no tail.
  */
 export function drawLight(ctx: CanvasRenderingContext2D, f: Frame, light: Light) {
   if (light.alpha <= 0.01) return;
@@ -415,38 +366,48 @@ export function drawLight(ctx: CanvasRenderingContext2D, f: Frame, light: Light)
   const c = lightColour(light.kind);
   const a = clamp(light.alpha) * c.alpha;
   const r = f.viewport.phone ? LIGHT_PX.phone : LIGHT_PX.desktop;
-  if (c.dotted) {
+  if (c.dotted || c.hollow) {
+    // A replayed light is the size of a live one's halo, so the replay reads from the whole frame.
+    const ring = c.dotted ? 1 : light.kind === "replay" ? 1.9 : 1.15;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, r * ring, 0, Math.PI * 2);
     ctx.strokeStyle = ink(c.ring, a);
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = c.dotted ? 1.1 : 1.3;
+    ctx.setLineDash(c.dotted ? [1.5, 2.2] : []);
     ctx.stroke();
+    ctx.setLineDash([]);
     return;
   }
   // The tail: two strokes, the nearer half brighter.
   const tail = Math.min(TAIL, light.l);
   if (tail > 0.05) {
-    strokePath(ctx, f, light.path, light.l - tail, light.l, ink(c.ring, 0.1 * a), r * 0.9);
-    strokePath(ctx, f, light.path, light.l - tail * 0.45, light.l, ink(c.ring, 0.22 * a), r * 0.75);
+    strokePath(ctx, f, light.path, light.l - tail, light.l, ink(c.glow, 0.12 * a), r * 0.9);
+    strokePath(ctx, f, light.path, light.l - tail * 0.45, light.l, ink(c.glow, 0.26 * a), r * 0.75);
   }
   ctx.beginPath();
   ctx.arc(p.x, p.y, r * 3, 0, Math.PI * 2);
-  ctx.fillStyle = ink(c.ring, 0.08 * a);
+  ctx.fillStyle = ink(c.glow, 0.09 * a);
   ctx.fill();
   ctx.beginPath();
   ctx.arc(p.x, p.y, r * 1.8, 0, Math.PI * 2);
-  ctx.fillStyle = ink(c.ring, 0.14 * a);
+  ctx.fillStyle = ink(c.glow, 0.16 * a);
   ctx.fill();
+  if (c.core !== c.ring) {
+    // A violet core inside a white rim: the rim a little wider than a plain head, so both read at 3px.
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r * 1.2, 0, Math.PI * 2);
+    ctx.fillStyle = ink(c.ring, a);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r * 0.78, 0, Math.PI * 2);
+    ctx.fillStyle = ink(c.core, a);
+    ctx.fill();
+    return;
+  }
   ctx.beginPath();
   ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
   ctx.fillStyle = ink(c.ring, a);
   ctx.fill();
-  if (c.core !== c.ring) {
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, r * 0.55, 0, Math.PI * 2);
-    ctx.fillStyle = ink(c.core, a);
-    ctx.fill();
-  }
 }
 
 /** Ink of a road at full strength. */
@@ -514,7 +475,8 @@ export function lanternInk(c: CampState, alpha: number) {
   return { white: ink("fg", alpha * (1 - c.toneMix)), tone: ink(tone, alpha * c.toneMix) };
 }
 
-const NAMES = Object.fromEntries(team.map((m) => [m.id, m.name])) as Record<CampId, string>;
+/** The camps' names. Only beats/example.ts draws them: the capabilities show a team without names. */
+export const NAMES = Object.fromEntries(team.map((m) => [m.id, m.name])) as Record<CampId, string>;
 
 /** A camp's unit (about a third of the tent's width), CSS px: it grows a little as the camera comes close. */
 export function campUnit(f: Frame, k: number) {
@@ -580,112 +542,20 @@ function tent(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, al
   ctx.stroke();
 }
 
-/** The ring of stones around the tent's foot, in units of r (an ellipse: the ground seen at a slant). */
-const RING = { rx: 3.1, ry: 1.35, dy: 0.35 } as const;
-/** How far the name sits from the camp's centre, in units of r, without and with the ring of stones. */
-const NAME_AT = { bare: 2.15, ring: 3.55 } as const;
-
-/** Screen gap between the tent's reach and its name, CSS px. */
-const NAME_GAP = 6;
-
 /** The camps' names, in CSS px: never under 13 (phone 14, desktop 15). */
 export function labelPx(phone: boolean) {
   return phone ? 14 : 15;
 }
 
-let measureCtx: CanvasRenderingContext2D | null = null;
-const nameWidths = new Map<string, number>();
-
-/** A camp's name's width in Plex Mono at `px` (measured once; an estimate until the canvas can measure). */
-function nameWidth(id: CampId, px: number) {
-  const key = id + px;
-  let w = nameWidths.get(key);
-  if (w === undefined) {
-    measureCtx ??= typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
-    const name = NAMES[id];
-    if (!measureCtx) return name.length * px * 0.6;
-    measureCtx.font = FONT.mono(px);
-    w = measureCtx.measureText(name).width;
-    // Only keep it once the web font is in (the fallback's width differs).
-    if (typeof document === "undefined" || !document.fonts || document.fonts.check(FONT.mono(px))) nameWidths.set(key, w);
-  }
-  return w;
-}
-
 /**
- * Phone: the stones stand in a row under the tent instead of a ring round it, each big enough to count on a
- * small screen. Offsets from the camp's point, CSS px: the row's middle `y`, a stone's radius, the step between
- * two stones' centres, and the row's half width for `n` stones.
- */
-export function stoneRow(r: number) {
-  const sr = Math.max(3.1, 0.34 * r);
-  const step = 2 * sr + 2.6;
-  return { y: 0.62 * r + 4 + sr, sr, step, half: (n: number) => ((n - 1) * step) / 2 + sr };
-}
-
-/**
- * Phone: where Alice's and Dave's names stand. They are the camps at the map's two sides, so their names go
- * above (Alice, ending at her tent, clear of the rover parked to her right) and below (Dave, under his stones)
- * instead of out to the side: the map is then narrower than it is tall and fills the phone's room.
- */
-const PHONE_NAME: Partial<Record<CampId, "above" | "below">> = { alice: "above", dave: "below" };
-
-/**
- * Where a camp's name stands: its anchor point, alignment and box (CSS px). It never moves while the stones
- * come and go: on desktop it stands where the ring of stones leaves room for it, always.
- */
-export function namePlace(phone: boolean, id: CampId, x: number, y: number, r: number) {
-  const px = labelPx(phone);
-  const w = nameWidth(id, px);
-  const place = phone ? PHONE_NAME[id] : undefined;
-  if (place === "above") {
-    const tx = x + 0.45 * r;
-    const ty = y - 1.1 * r - 6 - px * 0.5;
-    return { tx, ty, align: "right" as CanvasTextAlign, box: { x: tx - w, y: ty - px * 0.6, w, h: px * 1.2 } };
-  }
-  if (place === "below") {
-    const row = stoneRow(r);
-    const ty = y + row.y + row.sr + 5 + px * 0.6;
-    return { tx: x, ty, align: "center" as CanvasTextAlign, box: { x: x - w / 2, y: ty - px * 0.6, w, h: px * 1.2 } };
-  }
-  const side = CAMPS[id].side;
-  const tx = x + side * ((phone ? NAME_AT.bare : NAME_AT.ring) * r + NAME_GAP);
-  const ty = y + 0.15 * r;
-  return {
-    tx,
-    ty,
-    align: (side < 0 ? "right" : "left") as CanvasTextAlign,
-    box: { x: side < 0 ? tx - w : tx, y: ty - px * 0.6, w, h: px * 1.2 },
-  };
-}
-
-/**
- * How far a camp's marks reach from its point on screen, CSS px, at `k` px per ground unit: the tent and its
- * guy lines, its stones (a full ring on desktop, a row of six on phone), and its name (namePlace). fitMap
- * passes these as screen padding, so every name stays in frame.
+ * How far a camp's marks reach from its point on screen, CSS px, at `k` px per ground unit: the tent, its guy
+ * lines and its lantern's glow. fitMap passes these as screen padding. No name is drawn on a camp.
  */
 export function campExtent(phone: boolean, k: number, id: CampId) {
   const r = unitPx(phone, k);
-  const name = namePlace(phone, id, 0, 0, r).box;
-  const tentL = 1.75 * r;
-  const tentR = 2.0 * r;
-  if (!phone) {
-    const ring = RING.rx * r + Math.max(2.1, 0.27 * r);
-    return {
-      left: Math.max(ring, -name.x + 3),
-      right: Math.max(ring, name.x + name.w + 3),
-      up: Math.max(1.4 * r, -name.y),
-      down: Math.max((RING.dy + RING.ry) * r + 3, 0.6 * r, name.y + name.h),
-    };
-  }
-  const row = stoneRow(r);
-  const half = row.half(6);
-  return {
-    left: Math.max(tentL, half, -name.x + 3),
-    right: Math.max(tentR, half, name.x + name.w + 3),
-    up: Math.max(1.4 * r, -name.y + 2),
-    down: Math.max(row.y + row.sr + 3, name.y + name.h + 2),
-  };
+  // The seat camp keeps room on its left for its lantern when the car takes the tent's place (drawCamp asRover).
+  const seat = id === "alice" ? 1.1 * r : 0;
+  return { left: 1.75 * r + 3 + seat, right: 2.0 * r + 3, up: 1.4 * r + 2, down: 0.6 * r + 4 };
 }
 
 /** A smooth, deterministic flicker in 0..1 (no randomness, so a frame can be drawn again identically). */
@@ -695,10 +565,9 @@ function flickerAt(t: number, seed: number) {
 }
 
 /**
- * One camp, from its state in the frame: the soft pool of the test-bench lamp (spot), the ring of stones
- * (one per try: filled amber where the agent took the claim, hollow otherwise), the tent, the lantern
- * (white eased to its tone, its glow, its flicker and the thin violet rim when Rover wrote as this agent),
- * and the name in Plex Mono on the ground beside it, eased from fg to violet by the same rim.
+ * One camp, from its state in the frame: the soft pool of the test-bench lamp (spot), the tent, and the
+ * lantern (white eased to its tone, its glow, its flicker and the thin violet rim when Rover writes as this
+ * agent). No name: the capabilities show a team without names (only beats/example.ts draws NAMES).
  */
 export function drawCamp(ctx: CanvasRenderingContext2D, f: Frame, id: CampId) {
   const c = f.camps[id];
@@ -731,8 +600,10 @@ export function drawCamp(ctx: CanvasRenderingContext2D, f: Frame, id: CampId) {
   // The lantern's glow first, under the tent's lines.
   const fl = c.flicker > 0.001 ? 1 - c.flicker * 0.75 * (1 - flickerAt(f.t, camp.x * 3.1)) : 1;
   const lantern = clamp(c.lantern * fl) * shown;
-  const lx = p.x - 0.25 * r;
-  const ly = p.y + 0.2 * r;
+  // With the car in the seat the lantern hangs just beside it, so the car's lines never cover it.
+  const aside = clamp(c.asRover);
+  const lx = p.x - (0.25 + 1.55 * aside) * r;
+  const ly = p.y + (0.2 + 0.35 * aside) * r;
   if (lantern > 0.01) {
     const tone: TokenName = c.tone === "amber" ? "amber" : c.tone === "grey" ? "muted" : "fg";
     const mix = clamp(c.toneMix);
@@ -752,40 +623,12 @@ export function drawCamp(ctx: CanvasRenderingContext2D, f: Frame, id: CampId) {
     }
   }
 
-  // The ring of stones, one per try.
-  const st = c.stones;
-  if (st.shown > 0.01 && st.total > 0) {
-    const row = stoneRow(r);
-    const sr = phone ? row.sr : Math.max(2.1, 0.27 * r);
-    for (let i = 0; i < st.total; i++) {
-      // Desktop: six round the whole ring; three (without Rover) in a fan along its front, so none hides behind
-      // the tent; one (a single run, in the rewind) at the front. Phone: a row under the tent, left to right.
-      const ang =
-        st.total === 6 ? Math.PI / 2 + ((i + 0.5) * Math.PI * 2) / 6 : st.total === 3 ? Math.PI / 2 + (i - 1) * 0.95 : Math.PI / 2;
-      const sx = phone ? p.x - row.half(st.total) + row.sr + i * row.step : p.x + Math.cos(ang) * RING.rx * r;
-      const sy = phone ? p.y + row.y : p.y + RING.dy * r + Math.sin(ang) * RING.ry * r;
-      // Each stone comes in a moment after the one before it.
-      const a = shown * smooth(i / (st.total + 2), (i + 3) / (st.total + 2), st.shown);
-      if (a < 0.01) continue;
-      const fill = st.hollow ? 0 : clamp(st.filled - i);
-      ctx.beginPath();
-      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-      ctx.fillStyle = ink("bg", a);
-      ctx.fill();
-      ctx.strokeStyle = ink("fg", 0.5 * a * (1 - fill));
-      ctx.lineWidth = 1;
-      if (fill < 1) ctx.stroke();
-      if (fill > 0.01) {
-        ctx.beginPath();
-        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-        ctx.fillStyle = ink("amber", a * fill);
-        ctx.fill();
-      }
-    }
-  }
-
-  // The tent.
-  tent(ctx, p.x, p.y, r, shown);
+  // The tent, or as `asRover` rises the car in its place: the tent's outline draws in toward the car and
+  // fades from under it (the car itself is drawn once, by the stage, at its one size, so two cars are
+  // never drawn at once). For a moment four violet corner ticks frame the seat as the outline turns over.
+  const morph = clamp(c.asRover);
+  if (morph < 0.99) tent(ctx, p.x, p.y, r * (1 - 0.3 * morph), shown * (1 - morph));
+  if (morph > 0.01 && morph < 0.99) seatFrame(ctx, p.x, p.y, r, shown * Math.sin(morph * Math.PI));
 
   // The lantern itself: a small light at the tent's door, and the violet rim.
   if (lantern > 0.01) {
@@ -805,29 +648,160 @@ export function drawCamp(ctx: CanvasRenderingContext2D, f: Frame, id: CampId) {
     ctx.lineWidth = 1.1;
     ctx.stroke();
   }
+}
 
-  // The name in Plex Mono on the ground beside the tent, knocked out of whatever runs under it.
-  const px = labelPx(phone);
-  ctx.font = FONT.mono(px);
-  ctx.textBaseline = "middle";
-  const { tx, ty, align, box } = namePlace(phone, id, p.x, p.y, r);
-  const name = NAMES[id];
-  ctx.textAlign = align;
-  // Where the name stands, for the layout check (the stage leaves boxes for scripts that probe it).
-  f.boxes[`name-${id}`] = box;
-  ctx.lineJoin = "round";
-  ctx.strokeStyle = ink("bg", 0.92 * shown);
-  ctx.lineWidth = 5;
-  ctx.strokeText(name, tx, ty);
-  // Fg mixed toward Rover's violet by the rim (two fills, as the lantern does): Rover speaks as this agent.
-  const voice = clamp(c.rim);
-  for (const [tok, w] of [
-    ["fg", 1 - voice],
-    ["violet", voice],
+/**
+ * The seat's frame while the tent becomes the car: four violet corner ticks of a box the car's size, so for a
+ * moment the tent's outline reads as a car's wireframe being drawn round Rover.
+ */
+function seatFrame(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, alpha: number) {
+  if (alpha <= 0.01) return;
+  const w = 0.95 * r;
+  const h = 1.45 * r;
+  const t = 0.4 * r;
+  ctx.beginPath();
+  for (const [sx, sy] of [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
   ] as const) {
-    if (w <= 0.01) continue;
-    ctx.fillStyle = ink(tok, shown * w);
-    ctx.fillText(name, tx, ty);
+    const cx = x + sx * w;
+    const cy = y - 0.2 * r + sy * h;
+    ctx.moveTo(cx - sx * t, cy);
+    ctx.lineTo(cx, cy);
+    ctx.lineTo(cx, cy - sy * t);
   }
-  ctx.textAlign = "left";
+  ctx.strokeStyle = ink("violet", 0.75 * alpha);
+  ctx.lineWidth = 1;
+  ctx.lineCap = "round";
+  ctx.stroke();
+}
+
+/**
+ * A camp's tool: a slim mast in muted ink, held up by two guy lines like the tents', with a small lamp housing
+ * at its head that lights white while a request is out (`lit` 0..1). `at` is the mast's foot on the ground.
+ * Returns the lamp's screen point.
+ */
+export function drawTool(ctx: CanvasRenderingContext2D, f: Frame, at: Vec2, lit: number, alpha = 1) {
+  if (alpha <= 0.01) return null;
+  const p = f.project(at[0], at[1]);
+  if (!p) return null;
+  const r = campUnit(f, p.k);
+  // Big enough to read as a thing of its own beside the tent: about the tent's height and a half.
+  const h = 5 * r;
+  const head = { x: p.x, y: p.y - h };
+  const box = f.viewport.phone ? 6.6 : 8;
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  // The guy lines, pegged out on either side, and their pegs.
+  const tie = p.y - 0.62 * h;
+  ctx.beginPath();
+  for (const side of [-1, 1]) {
+    ctx.moveTo(p.x, tie);
+    ctx.lineTo(p.x + side * 1.5 * r, p.y + 0.12 * r);
+  }
+  ctx.strokeStyle = ink("muted", 0.5 * alpha);
+  ctx.lineWidth = 0.75;
+  ctx.stroke();
+  // The mast.
+  ctx.beginPath();
+  ctx.moveTo(p.x, p.y + 0.1 * r);
+  ctx.lineTo(head.x, head.y + box);
+  ctx.strokeStyle = ink("muted", 0.95 * alpha);
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  // The lamp's glow while the request is out.
+  const on = clamp(lit);
+  if (on > 0.01) {
+    const g = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 2.8 * r);
+    g.addColorStop(0, ink("fg", 0.3 * on * alpha));
+    g.addColorStop(0.45, ink("fg", 0.09 * on * alpha));
+    g.addColorStop(1, ink("fg", 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, 2.8 * r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // The lamp housing: a small square with a cap, dark when idle, white while the request is out.
+  ctx.beginPath();
+  ctx.rect(head.x - box, head.y - box, 2 * box, 2 * box);
+  ctx.fillStyle = ink("bg", alpha);
+  ctx.fill();
+  ctx.strokeStyle = ink("muted", 0.95 * alpha);
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(head.x - box - 1.5, head.y - box);
+  ctx.lineTo(head.x, head.y - box - 3);
+  ctx.lineTo(head.x + box + 1.5, head.y - box);
+  ctx.stroke();
+  if (on > 0.01) {
+    ctx.beginPath();
+    ctx.rect(head.x - box + 1.5, head.y - box + 1.5, 2 * box - 3, 2 * box - 3);
+    ctx.fillStyle = ink("fg", on * alpha);
+    ctx.fill();
+  }
+  ctx.restore();
+  return head;
+}
+
+/**
+ * The hand-held lantern of someone sitting in the conversation by hand, at ground point (x, y): a small
+ * lantern in muted ink with a dim light (fg-2, never amber), carried at hand height and bobbing a little with
+ * each step (`step` is the walk's phase; it stops when the walker does). The layer draws its dotted trail.
+ */
+export function drawWalker(ctx: CanvasRenderingContext2D, f: Frame, x: number, y: number, alpha: number, step = 0) {
+  if (alpha <= 0.01) return;
+  const p = f.project(x, y);
+  if (!p) return;
+  const u = f.viewport.phone ? 1.9 : 2.3;
+  const bob = Math.abs(Math.sin(step)) * 1.6 * u;
+  const cx = p.x;
+  const cy = p.y - 9 * u - bob;
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  // Its light on the ground: a small, dim pool that never reaches far.
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.scale(1, 0.5);
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 18 * u);
+  g.addColorStop(0, ink("fg-2", 0.17 * alpha));
+  g.addColorStop(1, ink("fg-2", 0));
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, 18 * u, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  // The glow round the lantern.
+  const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, 10 * u);
+  halo.addColorStop(0, ink("fg-2", 0.32 * alpha));
+  halo.addColorStop(1, ink("fg-2", 0));
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 10 * u, 0, Math.PI * 2);
+  ctx.fill();
+  // The lantern: a handle, a cap, a glass body and a foot.
+  ctx.beginPath();
+  ctx.arc(cx, cy - 4.2 * u, 2 * u, Math.PI, 0);
+  ctx.moveTo(cx - 2.6 * u, cy - 3.2 * u);
+  ctx.lineTo(cx + 2.6 * u, cy - 3.2 * u);
+  ctx.moveTo(cx - 2.6 * u, cy + 3.6 * u);
+  ctx.lineTo(cx + 2.6 * u, cy + 3.6 * u);
+  ctx.strokeStyle = ink("muted", 0.95 * alpha);
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.rect(cx - 1.8 * u, cy - 3.2 * u, 3.6 * u, 6.8 * u);
+  ctx.fillStyle = ink("bg", alpha);
+  ctx.fill();
+  ctx.strokeStyle = ink("muted", 0.95 * alpha);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy + 0.2 * u, 1.3 * u, 0, Math.PI * 2);
+  ctx.fillStyle = ink("fg-2", 0.95 * alpha);
+  ctx.fill();
+  ctx.restore();
 }

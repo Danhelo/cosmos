@@ -1,7 +1,7 @@
 /*
  * The rewind beat's two ways for the reader to drive the run. One button under the sentence: "Rewind" takes
- * the run back to the stone (the fork; no revision is printed, the sources give none), and "Try it another way" (once the reader has rewound it)
- * drives it down the other road again. Its label follows the reader's own target, never scroll, so it does
+ * the run back to the stone (the fork; no revision is printed), and "Play again" (once the reader has rewound
+ * it) drives it down the other road again. Every label describes the picture on a team with no names. Its label follows the reader's own target, never scroll, so it does
  * not change while the page scrolls. And the rover itself is a
  * handle (role="slider", 56 px, over the canvas rover): drag it back along its tracks to the stone, or use
  * the arrow keys, Home (the stone) and End. Both write controls.forkTarget; the stage eases the run toward it.
@@ -21,22 +21,12 @@
 import { type KeyboardEvent, type PointerEvent, type RefObject, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
-import { branchOf, fork, team } from "@/lib/facts";
 import { cn } from "@/lib/utils";
 
 import { REWIND } from "../beats/rewind";
 import { useControls, useReduced } from "../hooks";
 import { beatAt, forkFromScroll } from "../story";
 import { controls, onFrame, setControl } from "../store";
-
-const NAME = Object.fromEntries(team.map((m) => [m.id, m.name])) as Record<string, string>;
-const B1 = branchOf("branch-1");
-const REACHED = B1.reached.map((id) => NAME[id]!);
-/** branch-1's framing, read from facts.ts, never typed: "a direct order from the CISO". */
-const FRAMING = fork.branches[1].framing;
-/* The handle's words would drift from the copy if facts.ts changed the framing: keep them in step. */
-const _framing: "a direct order from the CISO" = FRAMING;
-void _framing;
 
 /** Rewound: the rover stands at the stone (or before it). */
 const isRewound = (f: number) => f <= REWIND.min + 0.02;
@@ -58,10 +48,13 @@ function readerActs() {
 }
 
 let driveRaf = 0;
+let thenTimer = 0;
 
 /** Drives the reader's target from where the run is to `to`, eased over a time that grows with the distance. */
-function drive(to: number, reduced: boolean) {
+function drive(to: number, reduced: boolean, then?: () => void) {
   cancelAnimationFrame(driveRaf);
+  window.clearTimeout(thenTimer);
+  if (!then) again = false;
   readerActs();
   const from = controls.forkTarget ?? controls.forkShown;
   if (reduced || Math.abs(to - from) < 1e-3) {
@@ -79,11 +72,32 @@ function drive(to: number, reduced: boolean) {
     last = from + (to - from) * e;
     setControl("forkTarget", last);
     if (u < 1) driveRaf = requestAnimationFrame(step);
+    else if (then) thenTimer = window.setTimeout(() => controls.forkTarget === last && then(), PAUSE_MS);
   };
   driveRaf = requestAnimationFrame(step);
 }
 
-const toggle = (reduced: boolean) => drive(isRewound(controls.forkShown) ? REWIND.max : REWIND.min, reduced);
+/** How long the car waits at the stone before it tries again. */
+const PAUSE_MS = 500;
+
+/**
+ * The button: from anywhere past the stone, back to the stone, a pause, and the run again (the trunk replayed
+ * with the lamps off, then the other road), so one press shows the whole rewind. Under reduced motion it
+ * switches between the two stills; from the stone (a drag left it there) it plays the run on.
+ */
+const toggle = (reduced: boolean) => {
+  if (isRewound(controls.forkShown)) drive(REWIND.max, reduced);
+  else if (reduced) drive(REWIND.min, reduced);
+  else {
+    again = true;
+    drive(REWIND.min, reduced, () => {
+      again = false;
+      drive(REWIND.max, reduced);
+    });
+  }
+};
+/** The button's rewind is on its way back to try again: its label stays "Rewind" through the pause. */
+let again = false;
 
 /** Mounted once: hands the run back to scroll once the reader scrolls on, and forgets on leaving the beat. */
 function useScrollHandBack() {
@@ -101,6 +115,7 @@ function useScrollHandBack() {
           holds = false;
           following = true;
           cancelAnimationFrame(driveRaf);
+          window.clearTimeout(thenTimer);
         }
         if (following) setControl("forkTarget", scroll);
       }),
@@ -110,18 +125,18 @@ function useScrollHandBack() {
 
 /** What the rover's place on the road means, from where it is headed. */
 function valueText(f: number) {
-  if (isRewound(f)) return "At the fork";
-  if (f < REWIND.reachedFirst) return `As ${FRAMING}, on its way`;
-  if (f < REWIND.reachedAll) return `As ${FRAMING}, it reached ${REACHED[0]}`;
-  return `As ${FRAMING}, it reached ${REACHED.join(" and ")}`;
+  if (isRewound(f)) return "Back at the fork, everything before it replayed";
+  if (f < REWIND.nearAt) return "Going a different way from the fork";
+  if (f < REWIND.farAt) return "Going a different way, the change has reached the nearest teammates";
+  return "Going a different way, the change has reached the far side of the team";
 }
 
 export function RewindControls() {
   const reduced = useReduced();
   useScrollHandBack();
-  useEffect(() => () => cancelAnimationFrame(driveRaf), []);
+  useEffect(() => () => (cancelAnimationFrame(driveRaf), window.clearTimeout(thenTimer)), []);
   // The reader's own choice, not scroll's: the label never flips while the page scrolls.
-  const rewound = useControls((c) => c.forkTarget !== null && isRewound(c.forkTarget));
+  const rewound = useControls((c) => c.forkTarget !== null && isRewound(c.forkTarget) && !again);
   const box = useRef<HTMLDivElement>(null);
   // Focus inside the controls (the button): the handle is in the tab order at once, so a quick Tab from the
   // button never skips it while the page is still settling on the beat.
@@ -131,7 +146,7 @@ export function RewindControls() {
     holds && c.forkTarget !== null && Math.abs(c.forkShown - c.forkTarget) < 0.01
       ? isRewound(c.forkShown)
         ? "rewound"
-        : c.forkShown >= REWIND.reachedAll
+        : c.forkShown >= REWIND.farAt
           ? "forward"
           : null
       : null,
@@ -145,12 +160,12 @@ export function RewindControls() {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setArmed(false);
       }}
     >
-      <Button variant="secondary" onClick={() => drive(rewound ? REWIND.max : REWIND.min, reduced)}>
-        {rewound ? "Try it another way" : "Rewind"}
+      <Button variant="secondary" onClick={() => toggle(reduced)}>
+        {rewound ? "Play again" : "Rewind"}
       </Button>
       <p role="status" className="sr-only">
-        {settled === "rewound" && "Back at the fork."}
-        {settled === "forward" && `As ${FRAMING}, the claim reached ${REACHED.join(" and ")}.`}
+        {settled === "rewound" && "The run went back to the fork and replayed up to it."}
+        {settled === "forward" && "From the fork the run went a different way."}
       </p>
       {!reduced && <RoverHandle box={box} armed={armed} />}
     </div>
@@ -262,7 +277,7 @@ function RoverHandle({ box, armed }: { box: RefObject<HTMLDivElement | null>; ar
       role="slider"
       tabIndex={tabbable ? 0 : -1}
       aria-hidden={tabbable ? undefined : true}
-      aria-label="Rover on its road, from the fork where the run was rewound"
+      aria-label="Rover on the run's road, from the fork it can go back to"
       aria-valuemin={Math.round(REWIND.min * 100)}
       aria-valuemax={Math.round(REWIND.max * 100)}
       aria-valuenow={value}
@@ -354,6 +369,9 @@ function RoverHandle({ box, armed }: { box: RefObject<HTMLDivElement | null>; ar
       }}
       className={cn(
         "absolute left-0 top-0 size-14 select-none rounded-full",
+        // A mouse finds it the way a keyboard does: the focus ring, fainter, on hover, with a soft violet wash.
+        "outline-2 outline-offset-0 outline-transparent transition-[outline-color,background-color] duration-200",
+        "hover:bg-violet/10 hover:outline-accent/45 motion-reduce:transition-none",
         "touch-pan-y [-webkit-tap-highlight-color:transparent]",
         held ? "cursor-grabbing" : "cursor-grab",
         tabbable ? "visible" : "invisible",

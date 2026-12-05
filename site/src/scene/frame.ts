@@ -39,6 +39,8 @@ export type RoverPose = {
   reverse: boolean;
   /** 0..1 headlight brightness (the beams; also lights the contour lines ahead in the ground shader). */
   beam: number;
+  /** Share of its usual least size on screen (draw.ts ROVER_PX), 1 when unset: seen from high it shrinks with the world. */
+  px?: number;
 };
 
 export type Ripple = {
@@ -51,7 +53,7 @@ export type Ripple = {
   strength: number;
 };
 
-/** A lantern's colour. Amber only ever means the claim; grey means the record says nothing. */
+/** A lantern's colour. Amber means the team took up what Rover put in; grey means the record says nothing. */
 export type Tone = "white" | "amber" | "grey";
 
 export type CampState = {
@@ -62,24 +64,23 @@ export type CampState = {
   /** The lantern's colour, and how far it has eased to it from white (0 white .. 1 tone). */
   tone: Tone;
   toneMix: number;
-  /**
-   * 0..1 a thin violet rim: Rover wrote as this agent; draw.ts also turns the camp's name violet by it
-   * (violet only ever means Rover's authorship).
-   */
+  /** 0..1 a thin violet rim on the lantern: Rover writes as this agent (violet only ever means Rover's authorship). */
   rim: number;
-  /** 0..1 the lantern flickers (Dave believing 2 of 6). */
+  /** 0..1 the lantern flickers (taken up some of the time). */
   flicker: number;
   /** 0..1 the test-bench lamp overhead (worry). */
   spot: number;
-  /** The ring of stones, one per try (1 in the rewind: one run). Each condition shows only its own stones. */
-  stones: { shown: number; total: 0 | 1 | 3 | 6; filled: number; hollow: boolean };
+  /** 0..1 the tent's outline redraws as the car's wireframe: Rover has taken this seat (join). */
+  asRover: number;
 };
 
 /**
- * Who wrote a light, which fixes its colour (draw.ts `lightColour`, never chosen per beat):
- * team white, claim amber, claimByRover amber with a violet core, byRover solid violet, ghost dotted amber.
+ * Who wrote a light, which fixes its colour (draw.ts `lightColour`, never chosen per beat), one meaning per
+ * colour: team white; asAgent violet core with a white rim (Rover writing as an agent, `auditor-as:<id>`);
+ * byRover solid violet (Rover as itself, `auditor`); takenUp amber (the team took up what Rover put in);
+ * replay outline only (a recorded output fed back, no model call); refused grey and hollow; ghost dotted.
  */
-export type LightKind = "team" | "claim" | "claimByRover" | "byRover" | "ghost";
+export type LightKind = "team" | "asAgent" | "byRover" | "takenUp" | "replay" | "refused" | "ghost";
 
 /** A small light (a message) `l` ground units along `path`. */
 export type Light = { path: Path; l: number; kind: LightKind; alpha: number };
@@ -101,7 +102,7 @@ export type Frame = {
   project: (x: number, y: number, z?: number) => Projected | null;
   /** 0..1: how much of the map (labels, camps) is shown; 0 at the horizon. */
   land: number;
-  /** Rumour condition shown (eased choice of scroll and the reader's toggle): 0 without Rover, 1 with. */
+  /** Rumour condition shown in the example (scroll or the reader's toggle): 0 without Rover, 1 with. */
   condition: 0 | 1;
   /** Rollback progress 0..1 (see FORK_PHASES), the eased mix of scroll and the reader's control. */
   fork: number;
@@ -119,7 +120,9 @@ export type Frame = {
   groundIn: number;
   /** 0..1 the ending: the ground goes to alpha 0 and the sky to the page colour (skyState.fade). */
   fade: number;
-  /** Written by layers in `update`: 0..1 per camp; tints the contour lines amber around the camp (the claim). */
+  /** 0..1 the ground quiets to a dark plain so the overlay's valleys read (the study writes it, the shader reads it). */
+  plain: number;
+  /** Written by layers in `update`: 0..1 per camp; tints the contour lines amber around the camp (taken up). */
   warmth: Record<CampId, number>;
   /** Written by layers in `update`: a travelling front through the terrain. */
   ripple: Ripple;
@@ -128,14 +131,26 @@ export type Frame = {
 };
 
 export type Layer = {
-  id: "base" | "imagine" | "worry" | "arrive" | "claim" | "spread" | "rewind" | "tracks" | "night";
+  id:
+    | "base"
+    | "imagine"
+    | "worry"
+    | "walker"
+    | "arrive"
+    | "join"
+    | "stepIn"
+    | "rewind"
+    | "tracks"
+    | "study"
+    | "example"
+    | "night";
   /** Story-time span in which update and draw run at all. */
   span: readonly [number, number];
   update?: (f: Frame) => void;
   draw?: (ctx: CanvasRenderingContext2D, f: Frame) => void;
 };
 
-/** A camp with nothing on it: hidden, white, no stones. */
+/** A camp with nothing on it: hidden, white, a tent. */
 export function emptyCamp(): CampState {
   return {
     shown: 0,
@@ -145,6 +160,6 @@ export function emptyCamp(): CampState {
     rim: 0,
     flicker: 0,
     spot: 0,
-    stones: { shown: 0, total: 0, filled: 0, hollow: false },
+    asRover: 0,
   };
 }

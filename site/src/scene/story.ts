@@ -9,9 +9,12 @@
 import { schedule } from "@/lib/facts";
 
 import { lerp, ramp, smooth } from "./math";
-import { type CampId, ROADS, TRACKS, TRACKS_FORK_L } from "./world";
+import { type CampId, ROADS, STUDY_FROM, TRACKS, TRACKS_FORK_L } from "./world";
 
-export type BeatId = "problem" | "rover" | "claim" | "spread" | "rewind" | "record";
+/** Where the record beat leaves the car and the study's route starts (world.ts PARK_ALICE). */
+export { STUDY_FROM };
+
+export type BeatId = "problem" | "join" | "stepIn" | "rewind" | "record" | "study" | "example";
 
 export type Beat = {
   id: BeatId;
@@ -23,12 +26,13 @@ export type Beat = {
 };
 
 export const BEATS: readonly Beat[] = [
-  { id: "problem", from: 0, to: 2.0, rest: 1.8 },
-  { id: "rover", from: 2.0, to: 3.0, rest: 2.75 },
-  { id: "claim", from: 3.0, to: 4.2, rest: 3.95 },
-  { id: "spread", from: 4.2, to: 5.5, rest: 5.25 },
-  { id: "rewind", from: 5.5, to: 7.1, rest: 6.85 },
-  { id: "record", from: 7.1, to: 8.55, rest: 8.0 },
+  { id: "problem", from: 0, to: 1.7, rest: 1.5 },
+  { id: "join", from: 1.7, to: 2.7, rest: 2.45 },
+  { id: "stepIn", from: 2.7, to: 3.9, rest: 3.65 },
+  { id: "rewind", from: 3.9, to: 5.3, rest: 5.05 },
+  { id: "record", from: 5.3, to: 6.4, rest: 6.15 },
+  { id: "study", from: 6.4, to: 9.0, rest: 7.9 },
+  { id: "example", from: 9.0, to: 11.6, rest: 10.3 },
 ] as const;
 
 /**
@@ -45,94 +49,133 @@ export const TAKEOVER = 0.1;
 
 /**
  * Start (App.tsx) rises this far (a share of the viewport) into the track's last screen, so its headline
- * comes in as the night finishes instead of after an empty screen of stars. The night's sky reaches the page
- * colour by MOMENTS.night.sky[1], before Start's first line is on screen.
+ * comes in as the night finishes instead of after an empty screen of stars. The sky reaches the page colour
+ * by MOMENTS.study.sky[1], long before Start's first line is on screen.
  */
-export const START_OVERLAP = 0.36;
+export const START_OVERLAP = 0.5;
 
 /** The stage unpins one viewport after this, so the track is (STORY_END + 1) viewports tall. */
-export const STORY_END = 8.55;
+export const STORY_END = 11.6;
 
 /* Sub-moments inside beats, named so every unit uses the same numbers ([from, to] spans or points). */
 export const MOMENTS = {
   problem: {
     /** The camera tilts from the hero's horizon down onto the valley (it starts at lead.s0, TAKEOVER). */
     tilt: [TAKEOVER, TAKEOVER + 0.38] as const,
-    /** Each camp lights over campLitSpan, in schedule order: all four are lit when PROBLEM_IN completes. */
-    campLit: {
-      alice: TAKEOVER + 0.02,
-      bob: TAKEOVER + 0.08,
-      carol: TAKEOVER + 0.14,
-      dave: TAKEOVER + 0.2,
-    } as Record<CampId, number>,
+    /** The one agent under the test-bench lamp (camp id "carol" internally; never named). */
+    single: { lit: 0.06, ask: [0.3, 0.46] as const, answer: [0.48, 0.64] as const },
+    /** The lamp lifts away, the team comes in. */
+    lampLifts: [0.7, 0.84] as const,
+    /** Each camp lights over campLitSpan; the single camp is already lit, the other three in schedule order. */
+    campLit: { alice: 0.78, bob: 0.84, carol: 0.06, dave: 0.9 } as Record<CampId, number>,
     campLitSpan: 0.12,
     /** The two roads draw. */
-    roads: [TAKEOVER + 0.26, TAKEOVER + 0.48] as const,
-    /** One round of turns: Alice, Bob, Carol, Dave. */
-    turns: [TAKEOVER + 0.48, 1.12] as const,
-    /** The other camps go dark. */
-    dark: [1.12, 1.24] as const,
-    /** The test-bench lamp holds on Carol until here. */
-    bench: [1.24, 1.42] as const,
-    /** The lamp lifts away, the team comes back. */
-    lampLifts: [1.42, 1.56] as const,
-    /** One plain white light leaves Alice and stops at the junction (it is not the claim). */
-    whisper: [1.54, 1.68] as const,
+    roads: [0.88, 1.06] as const,
+    /** One round of turns; the lights cross, one splits at the junction, one crosses the bridge. */
+    turns: [1.04, 1.4] as const,
     /** Dotted ghost paths fan out from the junction. */
-    ghosts: [1.64, 1.9] as const,
-    /** The whisper and its ghosts dissolve as the beams come over the ridge. */
-    ghostsOut: [2.0, 2.2] as const,
+    ghosts: [1.18, 1.44] as const,
+    /** The hand lantern walks the upper road; the team's lights overtake it. */
+    walker: [1.06, 1.62] as const,
+    /** The ghosts dissolve as the join begins. */
+    ghostsOut: [1.7, 1.84] as const,
   },
-  rover: {
+  join: {
+    /** The hand lantern dims and goes out where it stands: the hand-off from manual work. */
+    walkerOut: [1.7, 1.8] as const,
     /** Two beams sweep over the far ridge. */
-    beams: [2.0, 2.06] as const,
-    /** Down the switchbacks: quick while still above the picture, slow as it comes down to the camps. */
-    drive: [2.03, 2.62] as const,
-    park: 2.62,
+    beams: [1.74, 1.8] as const,
+    /** Down the switchbacks (arrive.ts), then TO_SEAT into the seat camp. */
+    drive: [1.78, 2.2] as const,
+    /** The tent's outline redraws as the car's wireframe (CampState.asRover 0 -> 1). */
+    morph: [2.16, 2.28] as const,
+    /** One round in schedule order; the seat's light is asAgent, the others team. */
+    turns: [2.24, 2.64] as const,
+    /** The car backs out of the seat (asRover 1 -> 0). */
+    unmorph: [2.66, 2.76] as const,
   },
-  claim: {
-    /** A violet line from the parked car into Alice's tent. */
-    tether: [3.24, 3.42] as const,
-    /** Alice's lantern takes the violet rim; draw.ts turns her name violet by the same value. */
-    rim: [3.36, 3.5] as const,
-    /** Alice's next light: amber with a violet core, Alice to the junction, mid-road at the rest. */
-    light: [3.55, 4.18] as const,
-  },
-  spread: {
-    /** Amber reaches Bob and Carol. */
-    reach: [4.2, 4.4] as const,
-    /** Bob's and Carol's six fill, once their stones are in (the stones come in as the amber lands). */
-    fill: [4.42, 4.56] as const,
-    /** Amber on the lower road and over the bridge; Dave's stones come in as it lands. */
-    bridge: [4.44, 4.62] as const,
-    /** Dave's 2 of 6 fill: within the beat's first third, so the picture agrees with the sentence. */
-    dave: [4.66, 4.74] as const,
+  stepIn: {
+    /** Out of the seat and down the upper road to GATE_UPPER, beams toward the junction. */
+    gate: [2.72, 2.96] as const,
+    /** (a) A team light rolls into the beams and comes out asAgent: rewritten. */
+    message: [2.96, 3.24] as const,
+    /** (b) A camp asks its tool; the reply starts white, crosses the beam and lands byRover. */
+    tool: [3.18, 3.46] as const,
+    /** (c) The camp's next light leaves already asAgent. */
+    next: [3.42, 3.66] as const,
+    /** Each landing sends a ripple; the receiving lantern eases to amber over this much story time. */
+    react: 0.08,
+    /** One reply goes on to the next camp as an ordinary team light. */
+    passOn: [3.58, 3.86] as const,
   },
   rewind: {
     /** Scroll drives the rollback progress f from 0 to 1. */
-    fork: [5.7, 6.8] as const,
+    fork: [4.05, 4.95] as const,
   },
   record: {
-    /** The rover drives back up its own tracks to Alice's camp (see tracksL), passing each notch. */
-    drive: [7.15, 7.95] as const,
-    /** The record cards, tracks and lights fade before the night, and the record copy with them. */
-    out: [8.12, 8.3] as const,
+    /** The rover drives back up its own tracks to the seat camp (see tracksL), passing each notch. */
+    drive: [5.33, 6.0] as const,
+    /** The cards, tracks and lights fade as the camera starts to lift. */
+    out: [6.3, 6.45] as const,
+  },
+  study: {
+    /** The camera rises off the fork and tilts as it climbs, so the plain gains depth (z 26 -> 70). */
+    rise: [6.35, 6.9] as const,
+    /** The home valley shrinks to a sheet of its own contours (7f1141a levels.ts contours()). */
+    sheet: [6.4, 6.8] as const,
+    /** Twelve more valleys open across the dark plain: 13 in all. */
+    valleys: [6.62, 7.02] as const,
+    /** The dashed route is drawn first, the plan before the drive. */
+    route: [6.9, 7.18] as const,
+    /** The car drives it; each dash goes solid behind it; each valley lights its camps as the car passes. */
+    drive: [7.14, 7.76] as const,
+    /** What each experiment found runs back along the route to where the question started, which brightens. */
+    gather: [7.74, 8.06] as const,
+    /** Roads fade to faint ink, leaving each valley's camps as uneven points; the car's light lifts and goes out. */
+    analyse: [8.04, 8.2] as const,
+    /** The camera pitches up toward the horizon: the plain tilts away under a rising horizon (camera.ts). */
+    pitch: [8.08, 8.72] as const,
+    /** The land darkens (camera.ts landAt), only once the plain has visibly tilted away. */
+    darken: [8.6, 8.84] as const,
+    /** skyState.fade 0 -> 1 and the ground to alpha 0 (Stage), CosmosNight in by the same value. */
+    sky: [8.64, 8.92] as const,
+    /** The valleys' points are carried off the tilted plain into the sky. */
+    lift: [8.42, 8.96] as const,
+  },
+  example: {
+    /**
+     * The home constellation comes forward: constellation.ts skyRect -> exampleRect, over half a viewport, the same
+     * four stars coming closer. Then, in turn, the loops, the names and the light.
+     */
+    forward: [8.96, 9.46] as const,
+    names: [9.42, 9.54] as const,
+    /** The two channel loops (who can hear whom). */
+    loops: [9.34, 9.54] as const,
+    /**
+     * With Rover: amber from the seat star to the two direct teammates, then over to the second-hand one, while
+     * the copy is up. The toggle switches between the two complete pictures at any point.
+     */
+    light: [9.5, 9.7] as const,
+    fill: [9.66, 9.8] as const,
+    bridge: [9.72, 9.9] as const,
+    secondHand: [9.86, 10.0] as const,
+    /**
+     * The example's copy leaves after more than a viewport whole, and is gone before Start's top comes on
+     * screen (STORY_END - START_OVERLAP), so the two never share the column.
+     */
+    out: [10.86, 10.98] as const,
   },
   night: {
-    /** The camera rises. */
-    rise: [8.16, 8.55] as const,
-    /** The land darkens. */
-    darken: [8.18, 8.42] as const,
-    /** The sky goes to the page colour as the star field comes in (skyState.fade 0 to 1). */
-    sky: [8.2, 8.48] as const,
-    /** The night still (reduced motion, once the rise has begun). */
-    rest: 8.55,
+    /** Labels fade, the figure's lines fold flat onto one axis (7f1141a sky.ts folded()), and it sinks. */
+    fold: [10.9, 11.12] as const,
+    /** The night still (reduced motion, once the fold has begun). */
+    rest: STORY_END,
   },
 } as const;
 
 /** Rollback progress `f` (0..1) the fork run is at, by phase. Scroll drives f; so can the reader. */
 export const FORK_PHASES = {
-  /** 0 .. branch0End: live from Alice's camp past the stone and down branch-0 to its end. */
+  /** 0 .. branch0End: live from the seat camp past the stone and down branch-0 to its end. */
   branch0End: 0.36,
   /** branch0End .. replayEnd: reversing to the stone. The replay makes no model calls: headlights off. */
   replayEnd: 0.58,
@@ -152,52 +195,62 @@ export function beatById(id: BeatId): Beat {
 }
 
 /**
- * The first copy fades in as Alice's camp lights, and is whole the moment Dave's camp finishes lighting,
- * so the headline is never readable before the map.
+ * The first copy fades in as the tilt begins, and is whole once the single camp under the lamp is lit
+ * (about 0.24), so the headline is never readable before the map.
  */
-export const PROBLEM_IN = [TAKEOVER - 0.04, TAKEOVER + 0.32] as const;
+export const PROBLEM_IN = [TAKEOVER + 0.06, TAKEOVER + 0.36] as const;
+/**
+ * Phone: the first copy comes in sooner, as the stage pins, so the hand-off from the hero is never a dark screen
+ * (on a phone the hero's ridges are gone by then, so no word sits on them).
+ */
+export const PROBLEM_IN_PHONE = [TAKEOVER - 0.1, TAKEOVER + 0.14] as const;
 
 /**
- * At a boundary b between two beats' copy the two cross-fade over [b - XFADE, b + XFADE]: the outgoing words
- * fade out exactly as the next fade in (their opacities sum to one), so no scroll position shows the map
- * without words. Journey.tsx moves the two in opposite directions as they cross, so they never sit on each other.
+ * At a boundary b between two beats' copy the outgoing words fade out over [b - XFADE, b - GAP] and the next
+ * fade in over [b + GAP, b + XFADE], so the two are never drawn on each other; the map carries the short gap.
  */
-const XFADE = 0.03;
+const XFADE = 0.045;
+const GAP = 0.004;
 
 /**
  * Where a beat's copy fades: in over [inA, inB], out over [outA, outB]. `problem` fades in over PROBLEM_IN;
- * `record` (the last beat) fades out with its picture (MOMENTS.record.out), as Start rises into the screen.
+ * `example` (the last beat) fades out over MOMENTS.example.out, as Start rises into the screen.
  */
-export function copyWindow(beat: Beat) {
+export function copyWindow(beat: Beat, phone = false) {
   const first = beat.id === BEATS[0]!.id;
   const last = beat.id === BEATS[BEATS.length - 1]!.id;
-  const inA = first ? PROBLEM_IN[0] : beat.from - XFADE;
-  const inB = first ? PROBLEM_IN[1] : beat.from + XFADE;
-  const outA = last ? MOMENTS.record.out[0] : beat.to - XFADE;
-  const outB = last ? MOMENTS.record.out[1] - 0.02 : beat.to + XFADE;
+  const firstIn = phone ? PROBLEM_IN_PHONE : PROBLEM_IN;
+  const inA = first ? firstIn[0] : beat.from + GAP;
+  const inB = first ? firstIn[1] : beat.from + XFADE;
+  const outA = last ? MOMENTS.example.out[0] : beat.to - XFADE;
+  const outB = last ? MOMENTS.example.out[1] : beat.to - GAP;
   return { inA, inB, outA, outB };
 }
 
+/** Under reduced motion the example's still and words hold until here, before Start's headline reaches them. */
+const REDUCED_NIGHT = (MOMENTS.example.out[0] + MOMENTS.example.out[1]) / 2;
+
 /** How visible a beat's copy is at s. Under reduced motion it is whole inside its span and gone outside. */
-export function copyOpacity(beat: Beat, s: number, reduced = false) {
-  if (reduced) return s >= beat.from && s < (beat.id === "record" ? MOMENTS.night.rise[0] : beat.to) ? 1 : 0;
-  const w = copyWindow(beat);
+export function copyOpacity(beat: Beat, s: number, reduced = false, phone = false) {
+  if (reduced) return s >= beat.from && s < (beat.id === "example" ? REDUCED_NIGHT : beat.to) ? 1 : 0;
+  const w = copyWindow(beat, phone);
   return smooth(w.inA, w.inB, s) * (1 - smooth(w.outA, w.outB, s));
 }
 
 /**
  * Under reduced motion each beat is one complete still: story time snaps to the beat's rest point, and
- * once the night has begun rising, to the night's rest (so the sky reaches the page colour before Start).
- * Units must draw from this snapped value when `reduced` is set.
+ * as the example's words leave, to the night's rest (only stars, as Start rises). This gives the study
+ * the drive still (c) at its rest, and the example its sky still. Units must draw from this snapped value
+ * when `reduced` is set.
  */
 export function stillTime(s: number) {
-  if (s >= MOMENTS.night.rise[0]) return MOMENTS.night.rest;
+  if (s >= REDUCED_NIGHT) return MOMENTS.night.rest;
   return beatAt(s).rest;
 }
 
 /**
  * The rumour condition scroll shows: 1, with Rover. Scroll never shows "without"; only the reader's
- * toggle in `spread` does (controls.condition).
+ * toggle in `example` does (controls.condition).
  */
 export function conditionFromScroll(_s: number): 0 | 1 {
   return 1;
@@ -225,9 +278,12 @@ export type Turn = {
  */
 export const TURNS_PER_PASS = schedule.order.length;
 
-/** The turn being taken at s, or null outside the problem beat's round. One round at an even pace. */
-export function turnAt(s: number): Turn | null {
-  const [a, b] = MOMENTS.problem.turns;
+/**
+ * The turn being taken at s, or null outside `span` (the problem beat's round by default; the join plays its
+ * own round through the same function). One round at an even pace.
+ */
+export function turnAt(s: number, span: readonly [number, number] = MOMENTS.problem.turns): Turn | null {
+  const [a, b] = span;
   if (s < a || s >= b) return null;
   const pos = ramp(a, b, s) * TURNS_PER_PASS;
   const index = Math.min(Math.floor(pos), TURNS_PER_PASS - 1);
@@ -241,12 +297,12 @@ export function turnAt(s: number): Turn | null {
 }
 
 /**
- * How far along TRACKS (from Alice's camp) the rover is at s in the record beat: it starts where the rewind
- * left it, near branch-1's end, and drives back up its own tracks to Alice's camp.
+ * How far along TRACKS (from the seat camp) the rover is at s in the record beat: it starts where the rewind
+ * left it, near branch-1's end, and drives back up its own tracks to STUDY_FROM, where the study takes it.
  */
 export function tracksL(s: number) {
   const [a, b] = MOMENTS.record.drive;
   return lerp(TRACKS_START_L, 0, smooth(a, b, s));
 }
-/** Where on TRACKS the rewind leaves the rover (rewind.ts: 0.86 of branch-1, past the stone). */
-export const TRACKS_START_L = Math.min(TRACKS.total, TRACKS_FORK_L + 0.86 * ROADS.branch1.total);
+/** Where on TRACKS the rewind leaves the rover (rewind.ts REACH1: 0.96 of branch-1, past the stone). */
+export const TRACKS_START_L = Math.min(TRACKS.total, TRACKS_FORK_L + 0.96 * ROADS.branch1.total);

@@ -331,6 +331,32 @@ function Fallback({ horizon }: { horizon: number }) {
   );
 }
 
+/** The page-colour veil over the fallback sky: it follows sky.fade, as the shader's sky does. */
+const VEIL_ID = "sky-fallback-veil";
+
+/**
+ * Without WebGL the fallback sky is a still picture, so the ending's fade is a veil of the page colour over it:
+ * the stage writes sky.fade each frame and calls drawSky, and past the track (Start, cosmos) it is whole.
+ * Returns the cleanup.
+ */
+function fallbackFade() {
+  const set = () => {
+    const el = document.getElementById(VEIL_ID);
+    if (!el) return;
+    const vh = window.innerHeight || 1;
+    const y = window.scrollY;
+    const fade = y < sky.hero.top + sky.hero.height ? 0 : y + vh > sky.end ? 1 : sky.fade;
+    el.style.opacity = fade.toFixed(3);
+  };
+  const unregister = registerSky(set);
+  window.addEventListener("scroll", set, { passive: true });
+  set();
+  return () => {
+    unregister();
+    window.removeEventListener("scroll", set);
+  };
+}
+
 /**
  * The page's sky, mounted once (App.tsx): fixed, full viewport, opaque, behind everything.
  */
@@ -358,7 +384,7 @@ export function HorizonShader() {
       },
     });
     setFailed(engine === null);
-    if (!engine) return;
+    if (!engine) return fallbackFade();
 
     const fit = () => {
       const w = canvas.parentElement?.clientWidth ?? 1;
@@ -464,6 +490,7 @@ export function HorizonShader() {
     <div aria-hidden className="pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-bg">
       <canvas ref={canvasRef} className={failed ? "hidden" : "absolute inset-0 size-full"} />
       {failed && <Fallback horizon={sky.hero.h0} />}
+      {failed && <div id={VEIL_ID} className="absolute inset-0 bg-bg" style={{ opacity: 0 }} />}
     </div>
   );
 }
