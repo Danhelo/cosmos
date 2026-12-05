@@ -2064,7 +2064,7 @@ setup that registers the GitHub App, and versions the CLI and server compare.
 ### Package
 
 - One uv project, published as **`cosmos-evals`**; the command stays `cosmos`. The version is
-  `cosmos.__version__` (PEP 440, `2.0.0.dev0` until the release), read by hatchling; a release tag must equal
+  `cosmos.__version__` (PEP 440, `2.0.0`; a `.devN` suffix between releases), read by hatchling; a release tag must equal
   `v` + that version (`release.yml` checks).
 - The base install is the CLI: `httpx`, `typer` and `zipfile-zstd` (Python < 3.14). `upload`, `import-drive`,
   `login` and `doctor` use only them and the pure modules `cosmos.scan` and `cosmos.logfiles`, so the secret
@@ -2136,7 +2136,8 @@ setup that registers the GitHub App, and versions the CLI and server compare.
   output `run-url` (empty when skipped). Steps: skip with a notice when there is no `token`, no `COSMOS_TOKEN`
   and no OIDC (`ACTIONS_ID_TOKEN_REQUEST_URL`, absent on fork pull requests); `astral-sh/setup-uv` (pinned by
   sha); `install.sh`: `uv tool install cosmos-evals==<cosmos-version, else the action's own __version__>`, or,
-  for a `.devN` version (the action used at a branch or commit), the CLI from the action's own checkout;
+  for a `.devN` version (the action used at a branch or commit) or its own release version while PyPI lacks
+  it (the release commit before its tag), the CLI from the action's own checkout;
   `upload.sh`: `cosmos upload <run-dir>` with `--pr` (input, else the triggering pull request), `--project`,
   `--name`, `--sha` (input; else, without a `manifest.json`, the pull request's head or the pushed commit, with
   `--branch`); `run-url` is the CLI's last line, also written to the step summary. Inputs reach the scripts
