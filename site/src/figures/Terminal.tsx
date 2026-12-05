@@ -1,7 +1,12 @@
-// Written for this site: real commands as a terminal block, each line a button that copies it. No 21st.dev code is used here.
+// Real commands as a terminal block, each line a button that copies it. The window and the typing sequence are
+// 21st.dev's Terminal (components/ui/SequenceTerminal.tsx); the copy buttons are this site's.
 import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import {
+  Terminal as Window,
+  TypingAnimation,
+} from "@/components/ui/SequenceTerminal";
 import { cn } from "@/lib/utils";
 
 /** Copies `text`, falling back to a hidden field and the old command when the clipboard is refused. Returns whether it worked. */
@@ -23,14 +28,21 @@ async function copyText(text: string) {
   }
 }
 
-const swap = "transition-[opacity,transform] duration-200 ease-out-soft motion-reduce:transition-none";
+const swap =
+  "transition-[opacity,transform] duration-200 ease-out-soft motion-reduce:transition-none";
 
 /**
  * A terminal block on the page colour. Each line is a button: pressing it copies the command (never the
- * `$`), and the prompt turns into a tick for a moment. Lines never wrap; on a narrow screen the block
- * scrolls sideways inside itself, so the page never does.
+ * `$`), and the prompt turns into a tick for a moment. A line never wraps: on a narrow screen the block
+ * scrolls sideways inside itself, so a command always reads as one line and the page never scrolls sideways.
  */
-export function Terminal({ lines, className }: { lines: readonly string[]; className?: string }) {
+export function Terminal({
+  lines,
+  className,
+}: {
+  lines: readonly string[];
+  className?: string;
+}) {
   const [copied, setCopied] = useState<number | null>(null);
   const timer = useRef<number>();
 
@@ -44,37 +56,55 @@ export function Terminal({ lines, className }: { lines: readonly string[]; class
   };
 
   return (
-    <div className={cn("min-w-0 rounded-[14px] border border-line bg-bg", className)}>
-      <div className="overflow-x-auto overscroll-x-contain py-2">
-        <ul className="w-max min-w-full">
-          {lines.map((line, i) => (
-            <li key={line}>
-              <button
-                type="button"
-                onClick={() => copy(i)}
-                aria-label={`Copy command: ${line}`}
-                className={cn(
-                  "flex min-h-11 w-full cursor-pointer items-center gap-3 px-5 py-2 text-left whitespace-pre",
-                  "font-mono text-[13px] leading-[1.6] text-fg sm:text-[14px]",
-                  "transition-colors duration-200 ease-out-soft hover:bg-fg/[0.04] motion-reduce:transition-none",
-                  // Inside the scrolling block the ring is drawn within the line, so the block never clips it.
-                  "focus-visible:rounded-[10px] focus-visible:outline-offset-[-4px]",
-                )}
+    <div className={cn("min-w-0", className)}>
+      <Window>
+        {lines.map((line, i) => (
+          <div key={line}>
+            <button
+              type="button"
+              onClick={() => copy(i)}
+              aria-label={`Copy command: ${line}`}
+              className={cn(
+                "flex min-h-11 w-full cursor-pointer items-start gap-3 px-5 py-2.5 text-left max-[480px]:px-4",
+                "font-mono text-[13px] leading-[1.6] text-fg sm:text-[14px]",
+                "transition-colors duration-200 ease-out-soft hover:bg-fg/[0.04] motion-reduce:transition-none",
+                // Inside the scrolling block the ring is drawn within the line, so the block never clips it.
+                "focus-visible:rounded-[10px] focus-visible:outline-offset-[-4px]",
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className="relative inline-flex h-[1.6em] w-[1ch] shrink-0 items-center justify-center select-none"
               >
-                <span aria-hidden="true" className="relative inline-flex w-[1ch] shrink-0 justify-center select-none">
-                  <span className={cn("inline-block text-muted", swap, copied === i && "scale-75 opacity-0")}>$</span>
-                  <Check
-                    size={14}
-                    strokeWidth={2.25}
-                    className={cn("absolute top-1/2 left-1/2 -translate-1/2 text-ok", swap, copied !== i && "scale-75 opacity-0")}
-                  />
+                <span
+                  className={cn(
+                    "inline-block text-muted",
+                    swap,
+                    copied === i && "scale-75 opacity-0",
+                  )}
+                >
+                  $
                 </span>
-                <span>{line}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
+                <Check
+                  size={14}
+                  strokeWidth={2.25}
+                  className={cn(
+                    "absolute top-1/2 left-1/2 -translate-1/2 text-ok",
+                    swap,
+                    copied !== i && "scale-75 opacity-0",
+                  )}
+                />
+              </span>
+              <TypingAnimation
+                duration={22}
+                className="min-h-[1.6em] whitespace-pre"
+              >
+                {line}
+              </TypingAnimation>
+            </button>
+          </div>
+        ))}
+      </Window>
       <span role="status" className="sr-only">
         {copied !== null ? "Copied" : ""}
       </span>

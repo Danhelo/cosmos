@@ -85,6 +85,8 @@ const IDLE_FRAME_MS = 1000 / 18;
 const SPRING = 40;
 /** The reader's rollback target is followed with this rate (1/s): about 70 ms behind a finger. */
 const FOLLOW = 14;
+/** When the reader's value is let go (leaving the beat), the run eases back to scroll's at this rate (1/s). */
+const RELEASE = 2.2;
 /** After this long with nothing moving (ms), the loop drops to the idle rate. */
 const IDLE_MS = 1200;
 /**
@@ -247,6 +249,8 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
     let last = performance.now();
     let clock = 0;
     let forkShown = 0;
+    /** The reader's value was let go and the run is still easing back to scroll's. */
+    let releasing = false;
     let sd: number | null = null;
     let sv = 0;
     let lastScene = NaN;
@@ -318,14 +322,22 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       // The reader's controls hold only inside their beats (judged on the raw scroll, as the copy is).
       const rawBeat = beatAt(sCopy).id;
       if (rawBeat !== "spread" && controls.condition !== null) controls.condition = null;
-      if (rawBeat !== "rewind" && controls.forkTarget !== null) controls.forkTarget = null;
+      if (rawBeat !== "rewind" && controls.forkTarget !== null) {
+        // Leaving the beat lets go of the reader's value: the run eases from where the reader left it to
+        // scroll's, never jumps to it.
+        controls.forkTarget = null;
+        releasing = !reduced;
+      }
       const condition = controls.condition ?? conditionFromScroll(s);
       const forkTarget = controls.forkTarget ?? forkFromScroll(s);
-      if (reduced || controls.forkTarget === null) forkShown = forkTarget;
+      if (reduced || (controls.forkTarget === null && !releasing)) forkShown = forkTarget;
       else {
-        forkShown += (forkTarget - forkShown) * (1 - Math.exp(-FOLLOW * dt));
-        if (Math.abs(forkTarget - forkShown) < 1e-3) forkShown = forkTarget;
-        else moving = true;
+        const rate = controls.forkTarget === null ? RELEASE : FOLLOW;
+        forkShown += (forkTarget - forkShown) * (1 - Math.exp(-rate * dt));
+        if (Math.abs(forkTarget - forkShown) < 1e-3) {
+          forkShown = forkTarget;
+          releasing = false;
+        } else moving = true;
       }
 
       // The hero, replayed: its eased lift and where its horizon is on screen.
@@ -495,6 +507,8 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
           }),
           quiet: viewport.quiet,
           boxes: f.boxes,
+          fork: forkShown,
+          rover: f.project(f.rover.x, f.rover.y),
         };
       }
       const r = f.rover;
@@ -606,7 +620,7 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
   }, [near, reduced]);
 
   return (
-    <div aria-hidden="true" className="absolute inset-0 overflow-hidden">
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
       {failed && (
         // The CSS night under the overlay's contour map, behind a long top mask so it never shows an edge.
         <div
@@ -616,7 +630,7 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
         />
       )}
       <canvas ref={glRef} className={cn("absolute inset-0 size-full", failed && "hidden")} />
-      <canvas ref={ovRef} className="absolute inset-0 size-full touch-pan-y" />
+      <canvas ref={ovRef} className="absolute inset-0 size-full" />
     </div>
   );
 }

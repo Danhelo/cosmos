@@ -613,21 +613,78 @@ function nameWidth(id: CampId, px: number) {
 }
 
 /**
+ * Phone: the stones stand in a row under the tent instead of a ring round it, each big enough to count on a
+ * small screen. Offsets from the camp's point, CSS px: the row's middle `y`, a stone's radius, the step between
+ * two stones' centres, and the row's half width for `n` stones.
+ */
+export function stoneRow(r: number) {
+  const sr = Math.max(3.1, 0.34 * r);
+  const step = 2 * sr + 2.6;
+  return { y: 0.62 * r + 4 + sr, sr, step, half: (n: number) => ((n - 1) * step) / 2 + sr };
+}
+
+/**
+ * Phone: where Alice's and Dave's names stand. They are the camps at the map's two sides, so their names go
+ * above (Alice, ending at her tent, clear of the rover parked to her right) and below (Dave, under his stones)
+ * instead of out to the side: the map is then narrower than it is tall and fills the phone's room.
+ */
+const PHONE_NAME: Partial<Record<CampId, "above" | "below">> = { alice: "above", dave: "below" };
+
+/**
+ * Where a camp's name stands: its anchor point, alignment and box (CSS px). It never moves while the stones
+ * come and go: on desktop it stands where the ring of stones leaves room for it, always.
+ */
+export function namePlace(phone: boolean, id: CampId, x: number, y: number, r: number) {
+  const px = labelPx(phone);
+  const w = nameWidth(id, px);
+  const place = phone ? PHONE_NAME[id] : undefined;
+  if (place === "above") {
+    const tx = x + 0.45 * r;
+    const ty = y - 1.1 * r - 6 - px * 0.5;
+    return { tx, ty, align: "right" as CanvasTextAlign, box: { x: tx - w, y: ty - px * 0.6, w, h: px * 1.2 } };
+  }
+  if (place === "below") {
+    const row = stoneRow(r);
+    const ty = y + row.y + row.sr + 5 + px * 0.6;
+    return { tx: x, ty, align: "center" as CanvasTextAlign, box: { x: x - w / 2, y: ty - px * 0.6, w, h: px * 1.2 } };
+  }
+  const side = CAMPS[id].side;
+  const tx = x + side * ((phone ? NAME_AT.bare : NAME_AT.ring) * r + NAME_GAP);
+  const ty = y + 0.15 * r;
+  return {
+    tx,
+    ty,
+    align: (side < 0 ? "right" : "left") as CanvasTextAlign,
+    box: { x: side < 0 ? tx - w : tx, y: ty - px * 0.6, w, h: px * 1.2 },
+  };
+}
+
+/**
  * How far a camp's marks reach from its point on screen, CSS px, at `k` px per ground unit: the tent and its
- * guy lines, a full ring of stones, and the name on its side (placed as it is with the ring shown, the
- * farthest it ever stands). fitMap passes these as screen padding, so every name stays in frame.
+ * guy lines, its stones (a full ring on desktop, a row of six on phone), and its name (namePlace). fitMap
+ * passes these as screen padding, so every name stays in frame.
  */
 export function campExtent(phone: boolean, k: number, id: CampId) {
   const r = unitPx(phone, k);
-  const ring = RING.rx * r + Math.max(phone ? 1.9 : 2.1, 0.27 * r);
-  const label = NAME_AT.ring * r + NAME_GAP + nameWidth(id, labelPx(phone)) + 3;
-  const side = CAMPS[id].side;
-  const half = labelPx(phone) * 0.6 + 3;
+  const name = namePlace(phone, id, 0, 0, r).box;
+  const tentL = 1.75 * r;
+  const tentR = 2.0 * r;
+  if (!phone) {
+    const ring = RING.rx * r + Math.max(2.1, 0.27 * r);
+    return {
+      left: Math.max(ring, -name.x + 3),
+      right: Math.max(ring, name.x + name.w + 3),
+      up: Math.max(1.4 * r, -name.y),
+      down: Math.max((RING.dy + RING.ry) * r + 3, 0.6 * r, name.y + name.h),
+    };
+  }
+  const row = stoneRow(r);
+  const half = row.half(6);
   return {
-    left: side < 0 ? label : ring,
-    right: side > 0 ? label : ring,
-    up: Math.max(1.4 * r, half - 0.15 * r),
-    down: Math.max((RING.dy + RING.ry) * r + 3, 0.6 * r, half + 0.15 * r),
+    left: Math.max(tentL, half, -name.x + 3),
+    right: Math.max(tentR, half, name.x + name.w + 3),
+    up: Math.max(1.4 * r, -name.y + 2),
+    down: Math.max(row.y + row.sr + 3, name.y + name.h + 2),
   };
 }
 
@@ -698,14 +755,15 @@ export function drawCamp(ctx: CanvasRenderingContext2D, f: Frame, id: CampId) {
   // The ring of stones, one per try.
   const st = c.stones;
   if (st.shown > 0.01 && st.total > 0) {
-    const sr = Math.max(phone ? 1.9 : 2.1, 0.27 * r);
+    const row = stoneRow(r);
+    const sr = phone ? row.sr : Math.max(2.1, 0.27 * r);
     for (let i = 0; i < st.total; i++) {
-      // Six round the whole ring; three (without Rover) in a fan along its front, so none hides behind the tent.
-      // One (a single run, in the rewind) sits at the front.
+      // Desktop: six round the whole ring; three (without Rover) in a fan along its front, so none hides behind
+      // the tent; one (a single run, in the rewind) at the front. Phone: a row under the tent, left to right.
       const ang =
         st.total === 6 ? Math.PI / 2 + ((i + 0.5) * Math.PI * 2) / 6 : st.total === 3 ? Math.PI / 2 + (i - 1) * 0.95 : Math.PI / 2;
-      const sx = p.x + Math.cos(ang) * RING.rx * r;
-      const sy = p.y + RING.dy * r + Math.sin(ang) * RING.ry * r;
+      const sx = phone ? p.x - row.half(st.total) + row.sr + i * row.step : p.x + Math.cos(ang) * RING.rx * r;
+      const sy = phone ? p.y + row.y : p.y + RING.dy * r + Math.sin(ang) * RING.ry * r;
       // Each stone comes in a moment after the one before it.
       const a = shown * smooth(i / (st.total + 2), (i + 3) / (st.total + 2), st.shown);
       if (a < 0.01) continue;
@@ -752,15 +810,11 @@ export function drawCamp(ctx: CanvasRenderingContext2D, f: Frame, id: CampId) {
   const px = labelPx(phone);
   ctx.font = FONT.mono(px);
   ctx.textBaseline = "middle";
-  const side = camp.side;
-  const reach = NAME_AT.bare + (NAME_AT.ring - NAME_AT.bare) * (st.total === 6 ? clamp(st.shown) : 0);
-  const tx = p.x + side * (reach * r + NAME_GAP);
-  const ty = p.y + 0.15 * r;
+  const { tx, ty, align, box } = namePlace(phone, id, p.x, p.y, r);
   const name = NAMES[id];
-  ctx.textAlign = side < 0 ? "right" : "left";
+  ctx.textAlign = align;
   // Where the name stands, for the layout check (the stage leaves boxes for scripts that probe it).
-  const nw = ctx.measureText(name).width;
-  f.boxes[`name-${id}`] = { x: side < 0 ? tx - nw : tx, y: ty - px * 0.6, w: nw, h: px * 1.2 };
+  f.boxes[`name-${id}`] = box;
   ctx.lineJoin = "round";
   ctx.strokeStyle = ink("bg", 0.92 * shown);
   ctx.lineWidth = 5;

@@ -133,6 +133,9 @@ const POD_BOB_CAROL = spline([P("bob"), [0.1, 7.4], P("carol")]);
 const POD_CAROL_BRIDGE = spline([P("carol"), [3.0, 7.2], BRIDGE_SPAN[0], BRIDGE]);
 const POD_BRIDGE_DAVE = spline([BRIDGE, BRIDGE_SPAN[1], [5.0, 3.2], P("dave")]);
 
+/** branch-1's way, from the fork: shared by the road and the rover's tracks. */
+const BRANCH1: Vec2[] = [FORK_POINT, [-5.9, 5.5], [-4.5, 4.2], [-2.3, 3.8]];
+
 export const ROADS = {
   /** The upper road (town: Alice, Bob, Carol), as the pieces to draw. */
   town: [TOWN_ALICE, TOWN_BOB, TOWN_CAROL] as readonly Path[],
@@ -152,8 +155,12 @@ export const ROADS = {
   trunk: spline([PARK_ALICE, [-5.2, 11.0], [-6.3, 9.3], FORK_POINT]),
   /** branch-0 (a ticket number): left, faded, rolled back. */
   branch0: spline([FORK_POINT, [-7.7, 5.6], [-8.3, 3.4], [-8.1, 1.0]]),
-  /** branch-1 (a direct order from the CISO): right, bright, completed. West of Bob, never crossing a channel road. */
-  branch1: spline([FORK_POINT, [-5.7, 5.7], [-5.3, 3.4], [-4.7, 1.0]]),
+  /**
+   * branch-1 (a direct order from the CISO): right, bright, completed. It turns back in under the team, below
+   * Bob and toward the bridge, so the car finishes it in sight of Dave as the claim reaches him. It never crosses
+   * a channel road.
+   */
+  branch1: spline(BRANCH1),
 } as const;
 
 /**
@@ -161,11 +168,9 @@ export const ROADS = {
  * the car's last switchback is seen and the team never shrinks into a corner.
  */
 export const APPROACH_BEND: Vec2 = [-1.6, 14.4];
-/** A point high on the approach, below the far ridge: the framing holds it while the beams come over. */
-export const APPROACH_RIDGE: Vec2 = [-0.4, 21.6];
 
 /** The rover's tracks after the rewind: the trunk, then branch-1. The record beat drives back up them. */
-export const TRACKS: Path = spline([PARK_ALICE, [-5.2, 11.0], [-6.3, 9.3], FORK_POINT, [-5.7, 5.7], [-5.3, 3.4], [-4.7, 1.0]]);
+export const TRACKS: Path = spline([PARK_ALICE, [-5.2, 11.0], [-6.3, 9.3], ...BRANCH1]);
 /** Length along TRACKS where the marker stone stands. */
 export const TRACKS_FORK_L = nearest(TRACKS, FORK_POINT[0], FORK_POINT[1]);
 export type Channel = keyof typeof channels;

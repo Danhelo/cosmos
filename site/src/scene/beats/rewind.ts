@@ -26,7 +26,7 @@ import { fork } from "@/lib/facts";
 import { drawRoad, ink } from "../draw";
 import type { Frame, Layer } from "../frame";
 import { clamp, lerp, ramp, smooth } from "../math";
-import { beatById, FORK_PHASES, MOMENTS } from "../story";
+import { beatById, FORK_PHASES, MOMENTS, RELEASED } from "../story";
 import { at, type Path, ROADS, route, spline, type Vec2 } from "../world";
 import { drawStone, drawTyres, gaugeAt, sample } from "./tracks";
 
@@ -247,11 +247,12 @@ export const rewindLayer: Layer = {
     const k = inAt(s) * (1 - smooth(TINT_OUT[0], TINT_OUT[1], s));
     if (k <= 0) return;
     const inBeat = s < BEAT.to;
-    // Past the beat the run stands where it ended (scroll's f is 1 there; the reader's control is let go).
-    const fv = inBeat ? f.fork : 1;
+    // Past the beat scroll's f is 1; when the reader had taken the run elsewhere, the stage eases f back to
+    // it after the beat, and the rover drives there along its road (the tracks layer waits until it is home).
+    const fv = f.fork;
     const st = stateAt(fv);
 
-    if (inBeat && s >= BEAT.from) {
+    if (s >= BEAT.from && (inBeat || fv < RELEASED)) {
       const r = f.rover;
       // From the parked heading onto the trunk's, over the first stretch of the drive.
       const settle = smooth(0, AT_STONE * 0.7, fv);
@@ -328,6 +329,6 @@ export const rewindLayer: Layer = {
   },
   draw(ctx, f) {
     const k = inAt(f.s) * (1 - smooth(FORK_OUT[0], FORK_OUT[1], f.s));
-    drawFork(ctx, f, f.s < BEAT.to ? f.fork : 1, k);
+    drawFork(ctx, f, f.fork, k);
   },
 };

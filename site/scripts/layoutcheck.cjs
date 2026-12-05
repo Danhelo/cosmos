@@ -1,18 +1,21 @@
 // Journey layout check. Sweeps story time and fails (exit 1) when:
 // - the page scrolls sideways;
 // - an article (or anything inside it) leaves the viewport;
-// - two beats' copy show together other than in a cross-fade (their opacities must add up to 1; under reduced
-//   motion never);
-// - from the first copy's end (story.ts PROBLEM_IN[1], 0.56) to STORY_END a frame has no copy at 0.5 opacity or
-//   more (a wordless frame of map; at a boundary's midpoint the two cross-fading beats are both at exactly 0.5);
+// - two beats' copy show together at all (one fades out before the next fades in: story.ts copyWindow);
+// - from the first copy's end (story.ts PROBLEM_IN[1], 0.42) to the record copy's exit (MOMENTS.record.out[0])
+//   a frame has no copy at 0.5 opacity or more, except within FADE_OUT of a boundary between beats, where one
+//   beat's words hand over to the next's;
 // - on phone, an article's copy reaches below 36% of the height (42% on screens under 700px tall);
 // - on phone, from the first copy's end to the night, a camp's name leaves the frame (12px in), runs under the
 //   copy, or touches another camp's name (the stage's `?probe` boxes).
 // Usage: node scripts/layoutcheck.cjs [port] [width] [height] [reduced]  (needs Playwright, not a dependency)
 // STEP (story time, default 0.05) sets the sweep's step.
 const { chromium } = require("playwright");
-const COPY_WHOLE = 0.56; // story.ts PROBLEM_IN[1]
-const NIGHT = 8.55; // story.ts MOMENTS.night.rise[0]
+const COPY_WHOLE = 0.42; // story.ts PROBLEM_IN[1]
+const NIGHT = 8.4; // story.ts MOMENTS.night.rise[0]
+const COPY_END = 8.3; // story.ts MOMENTS.record.out[0]
+const BOUNDARIES = [2.0, 3.0, 4.2, 5.5, 7.1]; // story.ts BEATS (each beat's `to`, but the last)
+const FADE_OUT = 0.07; // story.ts FADE_OUT
 (async () => {
   const [port = "4173", w = "390", h = "844", reduced] = process.argv.slice(2);
   const browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
@@ -59,7 +62,7 @@ const NIGHT = 8.55; // story.ts MOMENTS.night.rise[0]
             const [A, B] = [out.shown[i], out.shown[j]];
             const [a, b] = [A.b, B.b];
             const meet = a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
-            if (meet && Math.abs(A.o + B.o - 1) > 0.08) out.issues.push(`${A.id} and ${B.id} overlap outside a cross-fade`);
+            if (meet) out.issues.push(`${A.id} and ${B.id} show at once`);
           }
         const p = window.__roverProbe;
         if (labels && p) {
@@ -82,7 +85,8 @@ const NIGHT = 8.55; // story.ts MOMENTS.night.rise[0]
       { phone, share, labels: phone && s >= COPY_WHOLE && s < NIGHT },
     );
     if (r.sideways) problems.push(`s=${s.toFixed(2)}: sideways scroll`);
-    if (s >= COPY_WHOLE - 1e-6 && r.best < 0.495) problems.push(`s=${s.toFixed(2)}: no copy above 0.5 opacity (best ${r.best.toFixed(2)})`);
+    const handover = BOUNDARIES.some((b) => Math.abs(s - b) < FADE_OUT + 1e-6);
+    if (s >= COPY_WHOLE - 1e-6 && s < COPY_END && !handover && r.best < 0.495) problems.push(`s=${s.toFixed(2)}: no copy above 0.5 opacity (best ${r.best.toFixed(2)})`);
     if (reduced && r.shown.length > 1) problems.push(`s=${s.toFixed(2)}: two beats' copy at once under reduced motion`);
     for (const i of r.issues) problems.push(`s=${s.toFixed(2)}: ${i}`);
   }

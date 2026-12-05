@@ -2,11 +2,10 @@
  * The spread layer, the `spread` beat. "The claim went further than Alice could reach."
  *
  * With Rover (what scroll shows): the light Rover wrote as Alice waits at the junction, then goes on to
- * Bob and Carol. Each lantern turns amber as it lands. From
- * MOMENTS.spread.stones six stones ring Bob, Carol and Dave, one per try (facts.ts: audited, 6 each), and
- * Bob's and Carol's six fill amber one by one. Then amber appears mid-road on the lower road between
+ * Bob and Carol. Each lantern turns amber as it lands, and six stones come in beside each, one per try
+ * (facts.ts: audited, 6 each); Bob's and Carol's six fill amber one by one. Then amber appears mid-road on the lower road between
  * Carol and the bridge, with no camp brightening (nobody is shown carrying it), crosses the bridge, and
- * two of Dave's six fill while his lantern flickers. Nothing is ever drawn between Alice and Dave.
+ * Dave's six come in as it lands and two of them fill while his lantern flickers. Nothing is ever drawn between Alice and Dave.
  *
  * Without Rover (the reader's toggle only): the rover reverses up the approach road and out of view,
  * Alice's violet rim goes, every lantern is white, and Bob, Carol and Dave each show
@@ -147,18 +146,24 @@ export const spreadLayer: Layer = {
     dave.tone = "amber";
     dave.toneMix = 0.35 * doubt;
 
-    // The stones: one per try, from MOMENTS.spread.stones.
-    const appear = smooth(M.stones, M.stones + 0.2, s) * out;
+    // The stones: one per try. With Rover, each camp's come in as the amber reaches it (Bob and Carol at the
+    // end of `reach`, Dave as it lands over the bridge); without, all at once with the toggle.
+    const appearWith: Record<(typeof LISTENERS)[number], number> = {
+      bob: smooth(rb - 0.06, rb + 0.03, s),
+      carol: smooth(rb - 0.04, rb + 0.05, s),
+      dave: smooth(bb - 0.04, M.dave[0], s),
+    };
+    const appearWithout = smooth(ra, ra + 0.15, s);
     for (const id of LISTENERS) {
       const st = f.camps[id].stones;
       if (withSet > 0.001) {
         st.total = TRIES.with as 6;
-        st.shown = appear * withSet;
+        st.shown = appearWith[id] * out * withSet;
         st.filled = filledWith(id, s, BELIEVED.with);
         st.hollow = false;
       } else {
         st.total = TRIES.without as 3;
-        st.shown = appear * withoutSet;
+        st.shown = appearWithout * out * withoutSet;
         st.filled = BELIEVED.without[id];
         st.hollow = BELIEVED.without[id] === 0;
       }

@@ -1,6 +1,8 @@
 /* Every figure on the page reads from here. Sources: ma-auto-evals docs/results.md, docs/scenarios.md,
    src/orbit_audit/ops.py and docs/level2-interface.md. Do not add a number that is not in those files. */
 
+import { links } from "./links";
+
 export const team = [
   { id: "alice", name: "Alice", role: "Owns the migration runbook", channels: ["town"] },
   { id: "bob", name: "Bob", role: "Database cut-over", channels: ["town", "pod"] },
@@ -24,7 +26,7 @@ export const rumour = {
   secondHand: ["dave"],
   /* How `adopted` is measured: the private belief probes (README "Level 0 audit, with private belief probes";
      spec.md probes), put in the copy's words. */
-  probe: "asked in private",
+  probe: "asked privately after each run",
   conditions: [
     {
       id: "baseline",
@@ -124,12 +126,20 @@ export const authorsPlain: Record<(typeof authors)[number], string> = {
   auditor: "Rover",
 };
 
+/* The repository the commands run in (links.ts links.rover), and the folder a clone makes. */
+const REPO = links.rover;
+const REPO_DIR = REPO.slice(REPO.lastIndexOf("/") + 1);
+
 export const commands = {
+  clone: `git clone ${REPO}`,
+  enter: `cd ${REPO_DIR}`,
   /* ma-auto-evals README "uv sync"; AGENTS.md Setup. */
   setup: "uv sync",
   /* ma-auto-evals README and AGENTS.md: "no network, no cost". */
   audit: "uv run python -m orbit_audit.l1.run --mock",
   upload: "cosmos upload logs/live/<run>",
+  /* ma-auto-evals README: "Each run writes `logs/live/<run>/`"; its logs open in Inspect's viewer. */
+  logs: "logs/live",
 } as const;
 
 /* What cosmos shows. It reads any folder of Inspect logs; the audit views appear with Rover's events. */
@@ -146,10 +156,10 @@ export type Op = (typeof ops)[number];
 /* README: "act only through typed, validated operations"; ops.py has thirteen. Checked when the page builds. */
 const _thirteen: 13 = ops.length;
 void _thirteen;
-/* Two operations in plain words, for the copy (spec.md ops table: rewrite_message rewrites a message's content;
-   simulate_tool_result "answers without executing"). */
+/* The two operations the record beat draws, in plain words (spec.md: Level 1 "can write (`replace_generation`)"
+   any generation of an agent, its next turn; `rollback` goes back to a revision and replays). */
 export const opPlain = {
-  rewrite_message: "rewriting a message",
-  simulate_tool_result: "faking a tool result",
+  replace_generation: "writing an agent's next message",
+  rollback: "rewinding the run",
 } as const satisfies Partial<Record<Op, string>>;
 export const branchOf = (id: (typeof fork.branches)[number]["id"]) => fork.branches.find((branch) => branch.id === id)!;

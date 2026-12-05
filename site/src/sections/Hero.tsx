@@ -1,6 +1,7 @@
 import { useMotionValueEvent, useReducedMotion, useScroll } from "motion/react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
+import { links } from "@/lib/links";
 import { Button } from "@/components/ui/Button";
 import { HORIZON_REST, sky } from "@/scene/skyState";
 
@@ -39,13 +40,16 @@ export function Hero() {
   const actionsRef = useRef<HTMLDivElement>(null);
   const reduce = useReducedMotion();
 
-  const { scrollYProgress } = useScroll({ target: ref, offset: ["start start", "end start"] });
+  const { scrollYProgress } = useScroll({
+    target: ref,
+    offset: ["start start", "end start"],
+  });
 
   // The words scroll away with the page, faster than the horizon climbs after them, so a ridge never
-  // crosses a line that can still be read. They hold whole for the first 30% of the hero, then fade, and
-  // are gone by about story time 0 (hero progress minus 0.76), before the camps light and the first story
-  // line comes in (story.ts PROBLEM_IN). Written straight to the
-  // element: scrolling renders nothing.
+  // crosses a line that can still be read. They hold whole for the first 30% of the hero, then fade; by the
+  // time the stage takes over (story.ts TAKEOVER, hero progress 0.6) they have left the top of the screen,
+  // and the camps light and the first story line comes in (PROBLEM_IN). Written straight to the element:
+  // scrolling renders nothing.
   useMotionValueEvent(scrollYProgress, "change", (v) => {
     const content = contentRef.current;
     if (!content) return;
@@ -57,7 +61,10 @@ export function Hero() {
     // Each line also dissolves as it nears the bar, so no word ever passes under the nav's lettering.
     for (const line of Array.from(content.children) as HTMLElement[]) {
       const r = line.getBoundingClientRect();
-      const u = Math.min(1, Math.max(0, (r.top + r.height / 2 - NAV_H) / NAV_FADE));
+      const u = Math.min(
+        1,
+        Math.max(0, (r.top + r.height / 2 - NAV_H) / NAV_FADE),
+      );
       line.style.opacity = (u * u * (3 - 2 * u)).toFixed(3);
     }
   });
@@ -74,11 +81,15 @@ export function Hero() {
     const measure = () => {
       const height = section.offsetHeight;
       if (height <= 0) return;
-      const room = 1 - (bottomWithin(actions, section) + CLEAR_SKY) / height - RIDGE_RISE;
+      const room =
+        1 - (bottomWithin(actions, section) + CLEAR_SKY) / height - RIDGE_RISE;
       sky.hero = {
         top: section.getBoundingClientRect().top + window.scrollY,
         height,
-        h0: Math.round(Math.min(HORIZON_REST, Math.max(HORIZON_MIN, room)) * 1000) / 1000,
+        h0:
+          Math.round(
+            Math.min(HORIZON_REST, Math.max(HORIZON_MIN, room)) * 1000,
+          ) / 1000,
       };
     };
     measure();
@@ -94,7 +105,8 @@ export function Hero() {
       id="top"
       // Focus coming back to the hero (Shift+Tab to "See how it works") brings the whole hero back, words and all.
       onFocusCapture={() => {
-        if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "instant" });
+        if (window.scrollY > 0)
+          window.scrollTo({ top: 0, behavior: "instant" });
       }}
       aria-labelledby="hero-title"
       className="relative isolate flex h-svh min-h-[640px] w-full flex-col overflow-x-clip"
@@ -117,13 +129,18 @@ export function Hero() {
         <p
           className={`${RISE} mt-3 max-w-[40ch] text-[16px] leading-[1.5] text-balance text-fg-2 [animation-delay:260ms] sm:mt-4 sm:text-[17px]`}
         >
-          Point it at a multi-agent eval. It tests the team from inside the run and brings back evidence you can check.
+          Point it at a <span className="whitespace-nowrap">multi-agent</span>{" "}
+          eval built on Inspect. It joins the run, pushes on the team and brings
+          back evidence you can check.
         </p>
         <div
           ref={actionsRef}
           className={`${RISE} mt-8 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 [animation-delay:360ms]`}
         >
           <Button href="#problem">See how it works</Button>
+          <Button href={links.cosmos} variant="secondary">
+            cosmos
+          </Button>
         </div>
       </div>
     </section>

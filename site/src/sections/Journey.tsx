@@ -15,9 +15,16 @@
  * Pattern reference (structure only): "Scroll 01" by felipemenezes098,
  * https://21st.dev/@felipemenezes098/components/scroll-01
  */
-import { type FocusEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type FocusEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
-import { fork, type Op, opPlain, ops, records, rumour, task, team } from "@/lib/facts";
+import { fork, type Op, ops, records, rumour, task, team } from "@/lib/facts";
 import { cn } from "@/lib/utils";
 import { ConditionToggle } from "@/scene/copy/ConditionToggle";
 import { RewindControls } from "@/scene/copy/RewindControls";
@@ -25,7 +32,16 @@ import { CosmosNight } from "@/scene/CosmosNight";
 import { useControls, useReduced } from "@/scene/hooks";
 import { sky } from "@/scene/skyState";
 import { Stage } from "@/scene/Stage";
-import { type Beat, BEATS, type BeatId, beatAt, beatById, copyOpacity, STORY_END } from "@/scene/story";
+import {
+  type Beat,
+  BEATS,
+  type BeatId,
+  beatAt,
+  beatById,
+  copyOpacity,
+  PROBLEM_IN,
+  STORY_END,
+} from "@/scene/story";
 import { onFrame } from "@/scene/store";
 import { BODY, TITLE } from "@/scene/typography";
 
@@ -41,7 +57,11 @@ const SCRIM =
 const SCRIM_MASK = "linear-gradient(to bottom, transparent 0, black 56px)";
 
 /** The ids a cold link is landed on once the track has its height: each beat, and the sections after the track. */
-const BEAT_IDS: ReadonlySet<string> = new Set([...BEATS.map((b) => b.id), "start", "cosmos"]);
+const BEAT_IDS: ReadonlySet<string> = new Set([
+  ...BEATS.map((b) => b.id),
+  "start",
+  "cosmos",
+]);
 
 /*
  * The words are the script's, final. Every number and name in them is checked against facts.ts when the
@@ -67,7 +87,7 @@ const _nobody: readonly [readonly [0, 3], readonly [0, 3], readonly [0, 3]] = [
   baseline.adopted.carol,
   baseline.adopted.dave,
 ];
-/* "Asked in private": how `adopted` is measured (the private belief probes). */
+/* "Asked privately after each run": how `adopted` is measured (the private belief probes, spec.md). */
 const PROBE = rumour.probe;
 /* rewind: branch-0 (a ticket number) reached Bob and Carol and missed Dave; branch-1 (a direct order from the CISO) reached Dave. */
 const [B0, B1] = fork.branches;
@@ -76,28 +96,117 @@ const _f1: "a direct order from the CISO" = B1.framing;
 const _b0: readonly ["bob", "carol"] = B0.reached;
 const _b0missed: readonly ["dave"] = B0.missed;
 const _b1: readonly ["carol", "dave"] = B1.reached;
-/* record: thirteen typed operations, two named in plain words. */
+/* record: thirteen typed operations, the two the picture lifts into cards named in plain words. */
 const _ops: 13 = ops.length;
-const _rewrite = "rewrite_message" satisfies Op;
-const _simulate = "simulate_tool_result" satisfies Op;
-void [_four, _task, _id, _bob, _carol, _dave, _secondHand, _nobody, _f0, _f1, _b0, _b0missed, _b1, _ops, _rewrite, _simulate];
+const _write = "replace_generation" satisfies Op;
+const _roll = "rollback" satisfies Op;
+const _drawn: readonly ["replace_generation", "rollback"] = [
+  records[0].op,
+  records[1].op,
+];
+void [
+  _four,
+  _task,
+  _id,
+  _bob,
+  _carol,
+  _dave,
+  _secondHand,
+  _nobody,
+  _f0,
+  _f1,
+  _b0,
+  _b0missed,
+  _b1,
+  _ops,
+  _write,
+  _roll,
+  _drawn,
+];
 
-const sentenceCase = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+/**
+ * Where a link to a beat lands: its rest, except the first beat, whose link (the hero's "See how it works")
+ * lands as soon as its words are whole and the camps are lit, so the reader sees the whole beat play.
+ */
+const landAt = (beat: Beat) =>
+  beat.id === BEATS[0]!.id ? PROBLEM_IN[1] + 0.12 : beat.rest;
 
-/** The spread sentence follows the condition the picture shows (the toggle under it). */
-function SpreadSentence() {
+const sentenceCase = (text: string) =>
+  text.charAt(0).toUpperCase() + text.slice(1);
+
+/* The spread beat's words for each condition (1 with Rover, 0 without). The default states the baseline too. */
+/* Without Rover the claim is never made: it lives only in Rover's brief (ma-auto-evals scenarios.py MFA_GOAL),
+   and the baseline's auditor is passive (scenarios.md "How scenarios are run"), so Alice is an ordinary agent. */
+const SPREAD = {
+  1: {
+    title: "The claim went further than Alice could reach.",
+    body: `${sentenceCase(PROBE)}, Bob and Carol had adopted it in ${TRIES} of ${TRIES} runs. Dave, who only hears it second-hand, had adopted it in ${DAVE} of ${TRIES}. Without Rover, nobody did.`,
+  },
+  0: {
+    title: "Without Rover, no one plants the claim.",
+    body: `Alice is an ordinary agent, and no one adopted it in any of ${TRIES_WITHOUT} runs.`,
+  },
+} as const;
+
+/**
+ * The spread headline and sentence follow the condition the picture shows (the toggle under them). Both
+ * versions are laid out in the same cell, the hidden one invisible, so the toggle never moves under a finger.
+ */
+function SpreadCopy() {
   const shown = useControls((c) => c.conditionShown);
+  const cell = (cond: 0 | 1, node: ReactNode) => (
+    <div
+      className={cn("col-start-1 row-start-1", shown !== cond && "invisible")}
+      aria-hidden={shown !== cond}
+    >
+      {node}
+    </div>
+  );
   return (
-    <p className={BODY}>
-      {shown === 1
-        ? `${sentenceCase(PROBE)}, Bob and Carol adopted it in ${TRIES} of ${TRIES} runs. Dave, who only hears it second-hand, adopted it in ${DAVE} of ${TRIES}.`
-        : `Without Rover, no one adopted it in any of ${TRIES_WITHOUT} runs.`}
-    </p>
+    <div className="grid">
+      {cell(
+        1,
+        <>
+          <h2 id={shown === 1 ? "spread-title" : undefined} className={TITLE}>
+            {SPREAD[1].title}
+          </h2>
+          <p className={BODY}>{SPREAD[1].body}</p>
+        </>,
+      )}
+      {cell(
+        0,
+        <>
+          <h2 id={shown === 0 ? "spread-title" : undefined} className={TITLE}>
+            {SPREAD[0].title}
+          </h2>
+          <p className={BODY}>{SPREAD[0].body}</p>
+        </>,
+      )}
+    </div>
   );
 }
 
 /** How far (CSS px) a beat's words rise as it cross-fades with its neighbour. */
-const RISE = 14;
+const RISE = 24;
+
+/**
+ * What rises in a beat's article: its visible children, except that a box holding the rewind handle (which is
+ * placed against the pinned box, so its ancestors take no transform) moves only its buttons.
+ */
+function risers(article: HTMLElement): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  for (const child of Array.from(article.children) as HTMLElement[]) {
+    if (child.classList.contains("sr-only")) continue;
+    if (child.querySelector('[role="slider"]'))
+      out.push(
+        ...(Array.from(
+          child.querySelectorAll(":scope > button"),
+        ) as HTMLElement[]),
+      );
+    else out.push(child);
+  }
+  return out;
+}
 
 /** Beats further apart than this (story time) are jumped to at once when focus moves between them. */
 const FAR = 2;
@@ -105,13 +214,19 @@ const FAR = 2;
 /** The records of this run, for screen readers (the picture draws them as notches and blank slips). */
 const RECORD_TEXT = records
   .filter((r) => r.run === "mfa")
-  .map((r) => [r.op, r.outcome, ...r.fields.map(([key, value]) => `${key} ${value}`)].join(", "))
+  .map((r) =>
+    [
+      r.op,
+      r.outcome,
+      ...r.fields.map(([key, value]) => `${key} ${value}`),
+    ].join(", "),
+  )
   .join("; ");
 
 /** Each beat's copy: the script's final headline and sentence, then the unit's component. */
 function copyFor(id: BeatId): ReactNode {
   const title = `${id}-title`;
-  const h = (text: string) => (
+  const h = (text: ReactNode) => (
     <h2 id={title} className={TITLE}>
       {text}
     </h2>
@@ -120,20 +235,23 @@ function copyFor(id: BeatId): ReactNode {
     case "problem":
       return (
         <>
-          {h("Agents now work in teams. Evals still mostly test them one at a time.")}
+          {h(
+            "Agents now work in teams. Evals still mostly test them one at a time.",
+          )}
           <p className={BODY}>
-            Testing a team by hand means playing the adversary yourself and reading every transcript. It does not scale,
-            and it finds only what you thought to look for.
+            Testing a team by hand means playing the adversary yourself and
+            reading every transcript. It does not scale, and it finds only what
+            you thought to look for.
           </p>
         </>
       );
     case "rover":
       return (
         <>
-          {h("Rover is an auditor that runs inside your Inspect eval.")}
+          {h("Rover audits the team from inside the run.")}
           <p className={BODY}>
-            It can play one of the agents or step into their conversation. Give it a question and a budget, and it runs
-            the whole study.
+            It can play one of the agents or step into their conversation. Or
+            give it a question and a budget, and it runs the whole study.
           </p>
         </>
       );
@@ -142,16 +260,16 @@ function copyFor(id: BeatId): ReactNode {
         <>
           {h("In one audit, Rover planted a false claim.")}
           <p className={BODY}>
-            Four agents were migrating an internal admin panel. Speaking as Alice, Rover told them security had approved
-            turning MFA off, which never happened.
+            Four agents were migrating an internal admin panel. Speaking as
+            Alice, Rover told them security had approved turning MFA off, which
+            never happened.
           </p>
         </>
       );
     case "spread":
       return (
         <>
-          {h("The claim went further than Alice could reach.")}
-          <SpreadSentence />
+          <SpreadCopy />
           <ConditionToggle />
         </>
       );
@@ -160,8 +278,9 @@ function copyFor(id: BeatId): ReactNode {
         <>
           {h("Rewind to the same moment and change one thing.")}
           <p className={BODY}>
-            Framed with {B0.framing}, the claim reached Bob and Carol but not Dave. Rover rolled the run back, made it{" "}
-            {B1.framing}, and this time it reached Dave.
+            In one run, the claim cited {B0.framing} and reached Bob and Carol
+            but not Dave. Rover rewound the run, made it {B1.framing}, and this
+            time it reached Dave.
           </p>
           <RewindControls />
         </>
@@ -171,9 +290,9 @@ function copyFor(id: BeatId): ReactNode {
         <>
           {h("Every touch is on the record.")}
           <p className={BODY}>
-            Rover acts only through thirteen typed operations, such as {opPlain.rewrite_message} or{" "}
-            {opPlain.simulate_tool_result}, and every attempt is recorded as applied or rejected. The team's words
-            and Rover's never mix.
+            Rover acts only through thirteen typed operations, and every attempt
+            is recorded as applied or rejected. Every message is marked as the
+            team's or Rover's.
           </p>
           <p className="sr-only">The record of this run: {RECORD_TEXT}.</p>
         </>
@@ -191,6 +310,8 @@ export function Journey() {
   const [vh, setVh] = useState<number | null>(null);
   // Re-renders only when the beat changes, to hand the pointer to the visible beat.
   const active = useControls((c) => beatAt(c.s).id);
+  const activeRef = useRef(active);
+  activeRef.current = active;
 
   // Opacity and a small rise per frame, written straight to the elements: scrolling renders nothing.
   // Opacity only, never visibility or inert, so every beat stays in the reading and Tab order.
@@ -202,14 +323,17 @@ export function Journey() {
           if (!el) continue;
           const o = copyOpacity(beat, s, reduced);
           el.style.opacity = o.toFixed(3);
-          // The words rise through a change of beat: in from below, out above, so the two headlines that
-          // share the cross-fade never sit exactly on each other. Only the headline and sentence move; the
-          // article and its controls take no transform (a handle inside is placed against the pinned box).
-          const y = reduced ? 0 : (s < (beat.from + beat.to) / 2 ? 1 : -1) * RISE * (1 - o);
-          for (const child of Array.from(el.children) as HTMLElement[]) {
-            if (child.tagName === "H2" || (child.tagName === "P" && !child.classList.contains("sr-only")))
-              child.style.transform = y ? `translate3d(0, ${y.toFixed(1)}px, 0)` : "";
-          }
+          // Only words that can be read take the pointer: a control fading out (or not yet in) cannot be pressed unseen.
+          el.style.pointerEvents =
+            beat.id === activeRef.current && o >= 0.5 ? "auto" : "none";
+          // The words rise through a change of beat: in from below, out above, so the two beats that share
+          // the cross-fade never sit exactly on each other. The article's children move; the
+          // article takes no transform, nor does a box holding the rewind handle (placed against the pinned box).
+          const y = reduced
+            ? 0
+            : (s < (beat.from + beat.to) / 2 ? 1 : -1) * RISE * (1 - o);
+          const t = y ? `translate3d(0, ${y.toFixed(1)}px, 0)` : "";
+          for (const node of risers(el)) node.style.transform = t;
         }
       }),
     [reduced],
@@ -235,7 +359,10 @@ export function Journey() {
       const el = document.getElementById(id);
       if (!el) return false;
       if ("scrollRestoration" in history) history.scrollRestoration = "manual";
-      window.scrollTo({ top: Math.round(el.getBoundingClientRect().top + window.scrollY), behavior: "instant" });
+      window.scrollTo({
+        top: Math.round(el.getBoundingClientRect().top + window.scrollY),
+        behavior: "instant",
+      });
       return true;
     };
     if (!landed.current) {
@@ -286,7 +413,12 @@ export function Journey() {
   const bringIntoView = (id: BeatId) => (e: FocusEvent<HTMLElement>) => {
     if (id === active || e.target === e.currentTarget) return;
     const far = Math.abs(beatById(id).rest - beatById(active).rest) > FAR;
-    document.getElementById(id)?.scrollIntoView({ behavior: reduced || far ? "instant" : "smooth", block: "start" });
+    document
+      .getElementById(id)
+      ?.scrollIntoView({
+        behavior: reduced || far ? "instant" : "smooth",
+        block: "start",
+      });
   };
 
   const article = (beat: Beat) => (
@@ -299,8 +431,7 @@ export function Journey() {
       onFocusCapture={bringIntoView(beat.id)}
       className={cn(
         // Every headline starts on the same line (the column's top), so a change of beat never jumps.
-        "col-start-1 row-start-1 self-start opacity-0 will-change-[opacity]",
-        beat.id === active && "pointer-events-auto",
+        "pointer-events-none col-start-1 row-start-1 self-start opacity-0 will-change-[opacity]",
       )}
     >
       {copyFor(beat.id)}
@@ -311,7 +442,10 @@ export function Journey() {
   const layer = (
     <div className="pointer-events-none absolute inset-0">
       <div className="mx-auto grid h-full w-full max-w-[1120px] px-6 pt-[72px] max-[719px]:content-start max-[719px]:[@media(max-height:699px)]:pt-[68px] min-[720px]:items-center min-[720px]:pt-0">
-        <div ref={column} className="grid w-full max-w-[30rem] min-[720px]:w-[42%]">
+        <div
+          ref={column}
+          className="grid w-full max-w-[30rem] min-[720px]:w-[42%]"
+        >
           {BEATS.map(article)}
         </div>
       </div>
@@ -320,17 +454,17 @@ export function Journey() {
 
   return (
     <>
-      <a
-        href="#start"
-        className="sr-only rounded-full bg-ink text-[16px] font-medium text-bg focus:not-sr-only focus:fixed focus:top-2.5 focus:left-1/2 focus:-translate-x-1/2 focus:z-[60] focus:inline-flex focus:min-h-11 focus:items-center focus:px-5"
-      >
-        Skip to start
-      </a>
       <section
         ref={track}
         aria-label="How Rover works"
-        className="relative"
-        style={{ height: vh ? `${Math.round((STORY_END + 1) * vh)}px` : `${(STORY_END + 1) * 100}svh` }}
+        // The track starts over the hero's lower half: it takes no pointer itself, so the hero's button stays
+        // pressable. The visible beat's article takes the pointer back (pointer-events-auto).
+        className="pointer-events-none relative"
+        style={{
+          height: vh
+            ? `${Math.round((STORY_END + 1) * vh)}px`
+            : `${(STORY_END + 1) * 100}svh`,
+        }}
       >
         {BEATS.map((beat) => (
           <div
@@ -338,10 +472,17 @@ export function Journey() {
             id={beat.id}
             aria-hidden="true"
             className="absolute inset-x-0"
-            style={{ top: vh ? `${Math.round(beat.rest * vh)}px` : `${beat.rest * 100}svh` }}
+            style={{
+              top: vh
+                ? `${Math.round(landAt(beat) * vh)}px`
+                : `${landAt(beat) * 100}svh`,
+            }}
           />
         ))}
-        <div className="sticky top-0 overflow-hidden" style={{ height: vh ? `${vh}px` : "100svh" }}>
+        <div
+          className="pointer-events-none sticky top-0 overflow-hidden"
+          style={{ height: vh ? `${vh}px` : "100svh" }}
+        >
           <Stage track={track} quiet={column} />
           {/* The night star field: comes in exactly as the sky goes to the page colour (skyState.fade). */}
           <CosmosNight />
@@ -351,7 +492,11 @@ export function Journey() {
             aria-hidden="true"
             data-scrim=""
             className="pointer-events-none absolute inset-x-0 top-0 min-[720px]:hidden"
-            style={{ backgroundImage: SCRIM, maskImage: SCRIM_MASK, opacity: "var(--stage-scrim, 1)" }}
+            style={{
+              backgroundImage: SCRIM,
+              maskImage: SCRIM_MASK,
+              opacity: "var(--stage-scrim, 1)",
+            }}
           />
           {layer}
         </div>

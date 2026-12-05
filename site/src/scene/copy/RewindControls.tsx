@@ -262,7 +262,7 @@ function RoverHandle({ box, armed }: { box: RefObject<HTMLDivElement | null>; ar
       role="slider"
       tabIndex={tabbable ? 0 : -1}
       aria-hidden={tabbable ? undefined : true}
-      aria-label="Rover on its road, from the stone where the run went back"
+      aria-label="Rover on its road, from the fork where the run was rewound"
       aria-valuemin={Math.round(REWIND.min * 100)}
       aria-valuemax={Math.round(REWIND.max * 100)}
       aria-valuenow={value}

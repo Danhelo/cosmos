@@ -60,9 +60,10 @@ export const arriveLayer: Layer = {
       r.ang = lerp(-Math.PI / 2 - 0.55, START.ang, u);
       r.beam = BEAM.drive;
     } else if (s < M.park) {
-      // Down the switchbacks, easing in and out; it turns to its parked heading over the last stretch.
+      // Down the switchbacks: fast over the stretch above the picture, easing out as it comes down among the
+      // camps; it turns to its parked heading over the last stretch.
       const u = ramp(M.drive[0], M.park, s);
-      const e = u * u * (3 - 2 * u);
+      const e = 1 - (1 - u) ** 2.4;
       const l = APPROACH.total * e;
       const q = at(APPROACH, l);
       r.path = APPROACH;

@@ -18,6 +18,7 @@ import { ink, strokePath } from "../draw";
 import type { Layer } from "../frame";
 import { clamp, smooth } from "../math";
 import { MOMENTS, STORY_END } from "../story";
+import { TRACKS_HOME } from "./tracks";
 import { CAMP_ORDER, type CampId, CAMPS, FORK_POINT, nearest, PARK_ALICE, ROADS } from "../world";
 
 const M = MOMENTS.night;
@@ -95,7 +96,7 @@ export const nightLayer: Layer = {
       l: 0,
       x: PARK_ALICE[0],
       y: PARK_ALICE[1],
-      ang: -Math.PI / 2,
+      ang: TRACKS_HOME.ang,
       lift: 0,
       alpha: 1 - gone,
       live: true,

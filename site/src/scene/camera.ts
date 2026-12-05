@@ -11,7 +11,7 @@
  */
 import { clamp, lerp, smooth } from "./math";
 import { beatById, MOMENTS, PROBLEM_IN, TAKEOVER } from "./story";
-import { APPROACH_BEND, APPROACH_RIDGE, CAMP_ORDER, type CampId, CAMPS, FORK_POINT, ROADS, type Vec2 } from "./world";
+import { APPROACH_BEND, CAMP_ORDER, type CampId, CAMPS, FORK_POINT, ROADS, type Vec2 } from "./world";
 
 const BEAT_REST = {
   rover: beatById("rover").rest,
@@ -89,11 +89,6 @@ const DOWN = Math.PI / 2;
 /** The valley seen from above: centred on the camps. */
 const VALLEY: Pose = { x: 0, y: 7.2, z: 24, pitch: DOWN };
 
-/** A pose `z` high, pitched `pitch` below the horizon, whose centre ray lands on the ground at (tx, ty). */
-function look(tx: number, ty: number, z: number, pitch: number): Pose {
-  return { x: tx, y: ty - z / Math.tan(pitch), z, pitch };
-}
-
 /** How the pitch eases over the tilt: a little slow at first, so the horizon leaves the top unhurried. */
 const TILT_EASE = 1.25;
 
@@ -119,10 +114,8 @@ export const POSE_KEYS: readonly Key[] = [
   // problem: the valley.
   { s: tiltEnd, ...VALLEY },
   { s: 1.95, ...VALLEY },
-  // rover: a tilt toward the far ridge to see the beams come over it, with the camps still in view at the
-  // foot of the picture, then back down as it parks.
-  { s: 2.25, ...look(-0.6, 11, 22, 0.99) },
-  { s: 2.82, ...VALLEY },
+  // rover: the same valley, level: the beams come in over the top of the picture and the car drives down
+  // into it, so the camera never dips and climbs back at the change of beat.
   ...rest(BEAT_REST.rover, VALLEY),
   // claim and spread: the valley.
   ...rest(BEAT_REST.claim, VALLEY),
@@ -214,21 +207,14 @@ const REWIND_POINTS: readonly FitPoint[] = [
   { p: ROADS.branch1.p[ROADS.branch1.p.length - 1]! },
 ];
 /**
- * While the beams come over the far ridge: the camps and a point high on the approach, under a camera tilted
- * toward the ridge, so the light is seen arriving with the whole team still in frame.
- */
-const RIDGE_POINTS: readonly FitPoint[] = [...VALLEY_POINTS, { p: APPROACH_RIDGE }];
-const ROVER = MOMENTS.rover;
-/**
  * The points fitMap keeps whole in the room, as sets and a mix between neighbours (the stage fits both and
  * blends the two cameras), so a change of set is a move, never a pop. The rover set is at full weight from
  * the first beams to past the park's rest, and hands back to the valley before the claim's light leaves.
  */
 const FIT_SETS: readonly { pts: readonly FitPoint[]; until: readonly [number, number] }[] = [
-  { pts: VALLEY_POINTS, until: [ROVER.beams[0] - 0.12, ROVER.beams[0]] },
-  { pts: RIDGE_POINTS, until: [ROVER.drive[0] + 0.1, ROVER.drive[0] + 0.36] },
-  { pts: ROVER_POINTS, until: [BEAT_REST.rover + HOLD, BEAT_REST.rover + HOLD + 0.32] },
-  { pts: VALLEY_POINTS, until: [5.45, 5.75] },
+  // One framing from the first camps to the end of the spread: the camps and the approach's last bend, so the
+  // car's way down is in frame with the team and nothing moves at a change of beat.
+  { pts: ROVER_POINTS, until: [5.45, 5.75] },
   { pts: REWIND_POINTS, until: [Infinity, Infinity] },
 ];
 export function fitPlan(s: number): { a: readonly FitPoint[]; b: readonly FitPoint[]; mix: number } {

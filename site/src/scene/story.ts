@@ -24,11 +24,11 @@ export type Beat = {
 
 export const BEATS: readonly Beat[] = [
   { id: "problem", from: 0, to: 2.0, rest: 1.8 },
-  { id: "rover", from: 2.0, to: 3.2, rest: 2.95 },
-  { id: "claim", from: 3.2, to: 4.2, rest: 3.95 },
+  { id: "rover", from: 2.0, to: 3.0, rest: 2.75 },
+  { id: "claim", from: 3.0, to: 4.2, rest: 3.95 },
   { id: "spread", from: 4.2, to: 5.5, rest: 5.25 },
   { id: "rewind", from: 5.5, to: 7.1, rest: 6.85 },
-  { id: "record", from: 7.1, to: 9.2, rest: 8.05 },
+  { id: "record", from: 7.1, to: 8.55, rest: 8.0 },
 ] as const;
 
 /**
@@ -43,8 +43,15 @@ export const HERO_OVERLAP = 0.5;
  */
 export const TAKEOVER = 0.1;
 
+/**
+ * Start (App.tsx) rises this far (a share of the viewport) into the track's last screen, so its headline
+ * comes in as the night finishes instead of after an empty screen of stars. The night's sky reaches the page
+ * colour by MOMENTS.night.sky[1], before Start's first line is on screen.
+ */
+export const START_OVERLAP = 0.36;
+
 /** The stage unpins one viewport after this, so the track is (STORY_END + 1) viewports tall. */
-export const STORY_END = 9.2;
+export const STORY_END = 8.55;
 
 /* Sub-moments inside beats, named so every unit uses the same numbers ([from, to] spans or points). */
 export const MOMENTS = {
@@ -78,10 +85,10 @@ export const MOMENTS = {
   },
   rover: {
     /** Two beams sweep over the far ridge. */
-    beams: [2.02, 2.22] as const,
-    /** Down the switchbacks. */
-    drive: [2.12, 2.8] as const,
-    park: 2.8,
+    beams: [2.0, 2.06] as const,
+    /** Down the switchbacks: quick while still above the picture, slow as it comes down to the camps. */
+    drive: [2.03, 2.62] as const,
+    park: 2.62,
   },
   claim: {
     /** A violet line from the parked car into Alice's tent. */
@@ -93,14 +100,13 @@ export const MOMENTS = {
   },
   spread: {
     /** Amber reaches Bob and Carol. */
-    reach: [4.25, 4.6] as const,
-    stones: 4.48,
-    /** Bob's and Carol's six fill. */
-    fill: [4.62, 4.88] as const,
-    /** Amber on the lower road and over the bridge. */
-    bridge: [4.88, 5.12] as const,
-    /** Dave's 2 of 6 fill. */
-    dave: [5.08, 5.2] as const,
+    reach: [4.2, 4.4] as const,
+    /** Bob's and Carol's six fill, once their stones are in (the stones come in as the amber lands). */
+    fill: [4.42, 4.56] as const,
+    /** Amber on the lower road and over the bridge; Dave's stones come in as it lands. */
+    bridge: [4.44, 4.62] as const,
+    /** Dave's 2 of 6 fill: within the beat's first third, so the picture agrees with the sentence. */
+    dave: [4.66, 4.74] as const,
   },
   rewind: {
     /** Scroll drives the rollback progress f from 0 to 1. */
@@ -108,19 +114,19 @@ export const MOMENTS = {
   },
   record: {
     /** The rover drives back up its own tracks to Alice's camp (see tracksL), passing each notch. */
-    drive: [7.2, 7.95] as const,
-    /** The record cards, tracks and lights fade before the night. */
-    out: [8.45, 8.75] as const,
+    drive: [7.15, 7.95] as const,
+    /** The record cards, tracks and lights fade before the night, and the record copy with them. */
+    out: [8.12, 8.3] as const,
   },
   night: {
     /** The camera rises. */
-    rise: [8.55, 9.15] as const,
+    rise: [8.16, 8.55] as const,
     /** The land darkens. */
-    darken: [8.6, 9.0] as const,
+    darken: [8.18, 8.42] as const,
     /** The sky goes to the page colour as the star field comes in (skyState.fade 0 to 1). */
-    sky: [8.65, 9.15] as const,
+    sky: [8.2, 8.48] as const,
     /** The night still (reduced motion, once the rise has begun). */
-    rest: 9.2,
+    rest: 8.55,
   },
 } as const;
 
@@ -132,6 +138,9 @@ export const FORK_PHASES = {
   replayEnd: 0.58,
   /** replayEnd .. 1: live again on branch-1. */
 } as const;
+
+/** Past the rewind beat the rover is the rewind layer's until f is back at the run's end; the tracks layer then takes it. */
+export const RELEASED = 0.999;
 
 export function beatAt(s: number): Beat {
   for (const beat of BEATS) if (s < beat.to) return beat;
@@ -146,30 +155,34 @@ export function beatById(id: BeatId): Beat {
  * The first copy fades in as Alice's camp lights, and is whole the moment Dave's camp finishes lighting,
  * so the headline is never readable before the map.
  */
-export const PROBLEM_IN = [TAKEOVER + 0.06, TAKEOVER + 0.32] as const;
-
-/** Half the cross-fade at a boundary between two beats' copy. */
-const XFADE = 0.06;
+export const PROBLEM_IN = [TAKEOVER - 0.04, TAKEOVER + 0.32] as const;
 
 /**
- * Where a beat's copy fades: in over [inA, inB], out over [outA, outB]. At a boundary b the outgoing beat
- * fades out over [b - XFADE, b + XFADE] and the next fades in over the same window with the same curve, so
- * the two always add up to 1 and no frame of map is ever without words. `problem` fades in over
- * PROBLEM_IN; `record` (the last beat) never fades out.
+ * At a boundary b between two beats' copy the two cross-fade over [b - XFADE, b + XFADE]: the outgoing words
+ * fade out exactly as the next fade in (their opacities sum to one), so no scroll position shows the map
+ * without words. Journey.tsx moves the two in opposite directions as they cross, so they never sit on each other.
+ */
+const XFADE = 0.03;
+
+/**
+ * Where a beat's copy fades: in over [inA, inB], out over [outA, outB]. `problem` fades in over PROBLEM_IN;
+ * `record` (the last beat) fades out with its picture (MOMENTS.record.out), as Start rises into the screen.
  */
 export function copyWindow(beat: Beat) {
   const first = beat.id === BEATS[0]!.id;
   const last = beat.id === BEATS[BEATS.length - 1]!.id;
   const inA = first ? PROBLEM_IN[0] : beat.from - XFADE;
   const inB = first ? PROBLEM_IN[1] : beat.from + XFADE;
-  return { inA, inB, outA: last ? Infinity : beat.to - XFADE, outB: last ? Infinity : beat.to + XFADE };
+  const outA = last ? MOMENTS.record.out[0] : beat.to - XFADE;
+  const outB = last ? MOMENTS.record.out[1] - 0.02 : beat.to + XFADE;
+  return { inA, inB, outA, outB };
 }
 
 /** How visible a beat's copy is at s. Under reduced motion it is whole inside its span and gone outside. */
 export function copyOpacity(beat: Beat, s: number, reduced = false) {
-  if (reduced) return s >= beat.from && (s < beat.to || beat.id === "record") ? 1 : 0;
+  if (reduced) return s >= beat.from && s < (beat.id === "record" ? MOMENTS.night.rise[0] : beat.to) ? 1 : 0;
   const w = copyWindow(beat);
-  return smooth(w.inA, w.inB, s) * (w.outA === Infinity ? 1 : 1 - smooth(w.outA, w.outB, s));
+  return smooth(w.inA, w.inB, s) * (1 - smooth(w.outA, w.outB, s));
 }
 
 /**

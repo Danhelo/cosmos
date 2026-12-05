@@ -1,6 +1,6 @@
 // Viewport screenshots across the page at story-time offsets (needs Playwright, not a dependency). Usage:
 //   PORT=<port> node scripts/sweep.cjs <outDir> <width> <height> <s-list comma separated | "hero"> [reduced]
-// "hero" means plain scroll from the top to s = 1.0 in 0.05-viewport steps; "end" from s = 13 to the foot.
+// "hero" means plain scroll from the top to s = 1.0 in 0.05-viewport steps; "end" from s = 8.4 (the night) to the foot.
 const { chromium } = require("playwright");
 (async () => {
   const [out, w, h, list, reducedArg] = process.argv.slice(2);
@@ -19,7 +19,7 @@ const { chromium } = require("playwright");
   if (list === "hero") {
     for (let y = 0; y <= geo.trackTop + geo.vh * 1.0 + 1; y += geo.vh * 0.05) ys.push(Math.round(y));
   } else if (list === "end") {
-    for (let y = geo.trackTop + 13 * geo.vh; y <= geo.max + 1; y += geo.vh * 0.05) ys.push(Math.min(geo.max, Math.round(y)));
+    for (let y = geo.trackTop + 8.4 * geo.vh; y <= geo.max + 1; y += geo.vh * 0.05) ys.push(Math.min(geo.max, Math.round(y)));
   } else {
     for (const s of list.split(",").map(Number)) ys.push(Math.min(geo.max, Math.round(geo.trackTop + s * geo.vh)));
   }
