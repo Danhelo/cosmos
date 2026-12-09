@@ -1,3 +1,4 @@
+import { ArrowDown } from "lucide-react";
 import { useMotionValueEvent, useReducedMotion, useScroll } from "motion/react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
@@ -135,12 +136,24 @@ export function Hero() {
         </p>
         <div
           ref={actionsRef}
-          className={`${RISE} mt-8 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 [animation-delay:360ms]`}
+          className={`${RISE} mt-8 flex flex-col items-center gap-y-3 [animation-delay:360ms]`}
         >
-          <Button href="#problem">See how it works</Button>
-          <Button href={links.cosmos} variant="secondary">
-            cosmos
-          </Button>
+          <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-2">
+            <Button href={links.rover}>Rover</Button>
+            <Button href={links.cosmos} variant="secondary">
+              cosmos
+            </Button>
+          </div>
+          <a
+            href="#problem"
+            className="group inline-flex min-h-11 items-center gap-1.5 rounded-full px-4 text-[15px] leading-none text-fg-2 transition-colors duration-200 ease-out-soft hover:text-fg motion-reduce:transition-none"
+          >
+            See how it works
+            <ArrowDown
+              aria-hidden="true"
+              className="size-4 transition-transform duration-200 ease-out-soft group-hover:translate-y-0.5 motion-reduce:transition-none"
+            />
+          </a>
         </div>
       </div>
     </section>

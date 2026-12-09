@@ -4,7 +4,7 @@ import { links } from "@/lib/links";
 const footerLinks = [
   { label: "Orbit", href: links.orbit },
   { label: "Inspect", href: links.inspect },
-  { label: "GitHub", href: links.rover },
+  { label: "Rover", href: links.rover },
 ] as const;
 
 export function Footer() {

@@ -88,8 +88,11 @@ export function Nav() {
           Rover
         </a>
         <div className="-mr-3 flex items-center gap-1">
-          <a href={links.rover} className={navLink}>
-            GitHub
+          {/* The two projects sit side by side as the same quiet outlined pill. */}
+          <a href={links.rover} className={cn(navLink, "group px-1")}>
+            <span className="rounded-full border border-line-strong px-3 py-1.5 transition-colors duration-200 group-hover:border-fg-2/60">
+              Rover
+            </span>
           </a>
           {/* cosmos appears only on buttons and in its own ending: here, a quiet outlined pill. */}
           <a href={links.cosmos} className={cn(navLink, "group px-1")}>
