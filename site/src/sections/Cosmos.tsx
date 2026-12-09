@@ -131,13 +131,13 @@ export function Cosmos({ frameRef }: { frameRef?: Ref<HTMLDivElement> }) {
             Upload a run and your team can read it together, with comments on any message and the two versions of every
             rewind side by side.
           </p>
+          <Button href={links.cosmos} variant="secondary" className="mt-8">
+            cosmos on GitHub
+          </Button>
         </div>
         <div className="flex min-w-0 flex-col">
           <CosmosFrame frameRef={frameRef} />
           <Terminal lines={[commands.upload]} className="mt-4" />
-          <Button href={links.cosmos} variant="secondary" className="mt-8 self-start">
-            cosmos on GitHub
-          </Button>
         </div>
       </div>
     </section>
