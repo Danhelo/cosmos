@@ -56,7 +56,7 @@ export const COPY_BEATS: readonly CopyBeat[] = [
  * Scroll per unit of story time, in viewports, after the first unit. The first unit (the hand-off from the
  * hero) keeps one viewport per unit, because the hero and its sky leave in page pixels.
  */
-export const PACE = 0.78;
+export const PACE = 0.86;
 /** Viewports of scroll from the track's top to story time s, and back. */
 export const scrollOf = (s: number) => (s <= 1 ? s : 1 + (s - 1) * PACE);
 export const storyOf = (u: number) => (u <= 1 ? u : 1 + (u - 1) / PACE);

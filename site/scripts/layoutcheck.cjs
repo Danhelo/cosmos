@@ -17,7 +17,7 @@ const COPY_WHOLE = 0.42; // story.ts PROBLEM_IN[1] (desktop; on phone the copy i
 const NIGHT = 9.24; // story.ts MOMENTS.study.darken[0]: the camps leave the land
 const COPY_END = 10.9; // story.ts MOMENTS.example.out[0]
 const BOUNDARIES = [1.7, 2.7, 3.9, 5.3, 6.4, 7.16, 7.88, 9.5]; // story.ts COPY_BEATS (each screen's `to`, but the last)
-const PACE = 0.78; // story.ts PACE: viewports of scroll per unit of story time after the first unit
+const PACE = 0.86; // story.ts PACE: viewports of scroll per unit of story time after the first unit
 const STORY_END = 11.8; // story.ts STORY_END
 const scrollOf = (s) => (s <= 1 ? s : 1 + (s - 1) * PACE); // story.ts scrollOf
 // story.ts: from the study copy's exit (MOMENTS.study.copyOut[0]) to the example copy's entry (9.5 + XFADE).

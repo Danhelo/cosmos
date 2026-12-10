@@ -19,7 +19,7 @@ npm run build    # type-check, then build to dist/
 
 ## Where things live
 
-The page, top to bottom: `Hero` (the value line), then `Journey`, one pinned world of about 10.4 viewports in seven
+The page, top to bottom: `Hero` (the value line), then `Journey`, one pinned world of about 11.3 viewports in seven
 beats (the study's words are three screens over its one picture, `COPY_BEATS`). First `problem` (testing a team is harder than testing one agent), then five beats of what Rover does, on
 a team drawn without names: `join` (it takes a seat and plays one agent: the tent's lines redraw as the car's outline, the car rolls into it, and its lantern moves to the mast in violet), `stepIn` (it changes a
 tool's answer, then an agent's next turn, then a message rewritten in its beams, which is the rest frame), `rewind` (it goes back to an earlier moment and tries again), `record`
