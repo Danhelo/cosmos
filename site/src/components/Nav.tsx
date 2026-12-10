@@ -97,7 +97,7 @@ export function Nav() {
           {/* cosmos appears only on buttons and in its own ending: here, a quiet outlined pill. */}
           <a href={links.cosmos} className={cn(navLink, "group px-1")}>
             <span className="rounded-full border border-line-strong px-3 py-1.5 transition-colors duration-200 group-hover:border-fg-2/60">
-              cosmos
+              Cosmos
             </span>
           </a>
         </div>

@@ -14,11 +14,14 @@
 // STEP (story time, default 0.05) sets the sweep's step.
 const { chromium } = require("playwright");
 const COPY_WHOLE = 0.42; // story.ts PROBLEM_IN[1] (desktop; on phone the copy is whole sooner)
-const NIGHT = 8.74; // story.ts MOMENTS.study.darken[0]: the camps leave the land
-const COPY_END = 10.62; // story.ts MOMENTS.example.out[0]
-const BOUNDARIES = [1.7, 2.7, 3.9, 5.3, 6.4, 9.0]; // story.ts BEATS (each beat's `to`, but the last)
-// story.ts: from the study copy's exit (MOMENTS.study.copyOut[0]) to the example copy's entry (9.0 + XFADE).
-const WORDLESS = [[8.6, 9.05]];
+const NIGHT = 9.24; // story.ts MOMENTS.study.darken[0]: the camps leave the land
+const COPY_END = 10.9; // story.ts MOMENTS.example.out[0]
+const BOUNDARIES = [1.7, 2.7, 3.9, 5.3, 6.4, 7.16, 7.88, 9.5]; // story.ts COPY_BEATS (each screen's `to`, but the last)
+const PACE = 0.86; // story.ts PACE: viewports of scroll per unit of story time after the first unit
+const STORY_END = 11.8; // story.ts STORY_END
+const scrollOf = (s) => (s <= 1 ? s : 1 + (s - 1) * PACE); // story.ts scrollOf
+// story.ts: from the study copy's exit (MOMENTS.study.copyOut[0]) to the example copy's entry (9.5 + XFADE).
+const WORDLESS = [[9.1, 9.55]];
 const FADE_OUT = 0.07; // the hand-over around a boundary where no copy need be at 0.5
 const XFADE = 0; // story.ts: no cross-fade, so no two beats' words may ever show at once
 const EXAMPLE_SHARE_TALL = 0.44;
@@ -31,15 +34,16 @@ const EXAMPLE_SHARE_SHORT = 0.56;
   await page.waitForTimeout(800);
   const geo = await page.evaluate(() => {
     const t = document.querySelector('section[aria-label="How Rover works"]');
-    return { top: t.getBoundingClientRect().top + scrollY, vh: innerHeight, end: t.offsetHeight / innerHeight - 1 };
+    return { top: t.getBoundingClientRect().top + scrollY, vh: innerHeight, end: 0 };
   });
+  geo.end = STORY_END;
   const phone = +w < 720;
   const share = +h < 700 ? 0.42 : 0.36;
   const problems = [];
   const step = +(process.env.STEP || 0.05);
   for (let i = 0; i * step <= geo.end + 1e-6; i++) {
     const s = Math.min(geo.end, i * step);
-    await page.evaluate((y) => window.scrollTo({ top: y, behavior: "instant" }), Math.round(geo.top + s * geo.vh));
+    await page.evaluate((y) => window.scrollTo({ top: y, behavior: "instant" }), Math.round(geo.top + scrollOf(s) * geo.vh));
     // Long enough for the damped story time to settle on the scroll position.
     await page.waitForTimeout(+(process.env.WAIT || 220));
     const r = await page.evaluate(

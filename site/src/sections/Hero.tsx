@@ -125,14 +125,14 @@ export function Hero() {
         <p
           className={`${RISE} mt-4 max-w-[30ch] text-[21px] leading-[1.3] tracking-[-0.01em] text-balance text-fg [animation-delay:180ms] sm:mt-[clamp(18px,2.4vw,34px)] sm:text-[clamp(22px,2vw,26px)]`}
         >
-          Automated auditing for teams of AI agents.
+          Automated auditing for multi-agent systems.
         </p>
         <p
           className={`${RISE} mt-3 max-w-[40ch] text-[16px] leading-[1.5] text-balance text-fg-2 [animation-delay:260ms] sm:mt-4 sm:text-[17px]`}
         >
-          Point it at a <span className="whitespace-nowrap">multi-agent</span>{" "}
-          eval built on Inspect. It joins the run and pushes on the team, and you
-          get back evidence you can check.
+          Give Rover a <span className="whitespace-nowrap">multi-agent</span>{" "}
+          eval, or just a question. It takes part in the runs, tests how the
+          agents respond to one another, and hands back evidence you can check.
         </p>
         <div
           ref={actionsRef}
@@ -141,7 +141,7 @@ export function Hero() {
           <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-2">
             <Button href={links.rover}>Rover</Button>
             <Button href={links.cosmos} variant="secondary">
-              cosmos
+              Cosmos
             </Button>
           </div>
           <a

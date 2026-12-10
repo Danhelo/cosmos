@@ -19,8 +19,8 @@ npm run build    # type-check, then build to dist/
 
 ## Where things live
 
-The page, top to bottom: `Hero` (the value line), then `Journey`, one pinned world of 12.6 viewports in seven
-beats. First `problem` (testing a team is harder than testing one agent), then five beats of what Rover does, on
+The page, top to bottom: `Hero` (the value line), then `Journey`, one pinned world of about 11.3 viewports in seven
+beats (the study's words are three screens over its one picture, `COPY_BEATS`). First `problem` (testing a team is harder than testing one agent), then five beats of what Rover does, on
 a team drawn without names: `join` (it takes a seat and plays one agent: the tent's lines redraw as the car's outline, the car rolls into it, and its lantern moves to the mast in violet), `stepIn` (it changes a
 tool's answer, then an agent's next turn, then a message rewritten in its beams, which is the rest frame), `rewind` (it goes back to an earlier moment and tries again), `record`
 (every move is written down, refused ones included) and `study` (given a question and a budget it runs the
@@ -60,7 +60,7 @@ hero's words.
     sky: the sky canvas always draws, and the ground only adds over it with alpha, coming in over a soft feather
     below the horizon, so no straight edge can appear where the two meet. To check, multiply the ground's colour
     by red, build, sweep `hero` and the first viewport, and run `scripts/edges.py <dir> red`.
-  - `story.ts`: story time (one unit is one viewport of scroll), the seven beats and their rests, the named
+  - `story.ts`: story time (one unit is one viewport of scroll for the first unit, then `PACE` of one), the seven beats and their rests, the named
     `MOMENTS` every layer times itself by (including the night fold under the example's copy), the copy windows
     (at each change of beat the old words fade out, then the new ones fade in, with the map carrying the short gap
     between them, so two beats' words are never drawn on each other; the example's copy leaves as Start rises, and the study's leaves early, over `MOMENTS.study.copyOut`, as its

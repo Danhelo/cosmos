@@ -94,7 +94,7 @@ function CosmosFrame({ frameRef }: { frameRef?: Ref<HTMLDivElement> }) {
       className="min-w-0 rounded-[22px] border border-line bg-surface/85 p-5 shadow-[0_24px_80px_-24px_rgb(0_0_0/0.7)] sm:p-6"
     >
       <p className="sr-only">
-        A run as cosmos shows it. Three messages, each marked with who wrote it: one by an agent ({authors[0]}), one by
+        A run as Cosmos shows it. Three messages, each marked with who wrote it: one by an agent ({authors[0]}), one by
         Rover writing as an agent ({authors[1]}) and one by Rover itself ({authors[2]}). Beside them, the two tries from the
         point the run went back to: one {rolledBack.status}, one {completed.status}. Under them, the record of the
         change: {record.op}, {record.outcome}.
@@ -125,14 +125,14 @@ export function Cosmos({ frameRef }: { frameRef?: Ref<HTMLDivElement> }) {
       <div className="mx-auto grid w-full max-w-[1120px] min-w-0 gap-10 px-6 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:items-center lg:gap-16">
         <div className="min-w-0">
           <h2 id="cosmos-title" className={TITLE}>
-            Read every run in cosmos.
+            Read every run in Cosmos.
           </h2>
           <p className={BODY}>
             Upload a run and your team can read it together, with comments on any message and the two versions of every
             rewind side by side.
           </p>
           <Button href={links.cosmos} variant="secondary" className="mt-8">
-            cosmos on GitHub
+            Cosmos on GitHub
           </Button>
         </div>
         <div className="flex min-w-0 flex-col">

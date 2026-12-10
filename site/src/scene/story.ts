@@ -25,15 +25,43 @@ export type Beat = {
   rest: number;
 };
 
+/** The stage unpins one viewport after this, so the track is TRACK_VIEWPORTS tall. */
+export const STORY_END = 11.8;
+
 export const BEATS: readonly Beat[] = [
   { id: "problem", from: 0, to: 1.7, rest: 1.5 },
   { id: "join", from: 1.7, to: 2.7, rest: 2.45 },
   { id: "stepIn", from: 2.7, to: 3.9, rest: 3.65 },
   { id: "rewind", from: 3.9, to: 5.3, rest: 5.05 },
   { id: "record", from: 5.3, to: 6.4, rest: 6.15 },
-  { id: "study", from: 6.4, to: 9.0, rest: 7.9 },
-  { id: "example", from: 9.0, to: 11.3, rest: 10.3 },
+  { id: "study", from: 6.4, to: 9.5, rest: 8.4 },
+  { id: "example", from: 9.5, to: 11.8, rest: 10.72 },
 ] as const;
+
+/**
+ * The words' screens. The scene has one study beat; its words are three screens over that one picture: the
+ * question (the lift over the plain), the design (the dashed plan) and the run (the drive, the report).
+ */
+export type CopyId = BeatId | "design" | "report";
+export type CopyBeat = { id: CopyId; from: number; to: number; rest: number };
+export const COPY_BEATS: readonly CopyBeat[] = [
+  ...BEATS.filter((b) => b.id !== "study" && b.id !== "example"),
+  { id: "study", from: 6.4, to: 7.16, rest: 7.08 },
+  { id: "design", from: 7.16, to: 7.88, rest: 7.78 },
+  { id: "report", from: 7.88, to: 9.5, rest: 8.4 },
+  BEATS[BEATS.length - 1]!,
+];
+
+/**
+ * Scroll per unit of story time, in viewports, after the first unit. The first unit (the hand-off from the
+ * hero) keeps one viewport per unit, because the hero and its sky leave in page pixels.
+ */
+export const PACE = 0.86;
+/** Viewports of scroll from the track's top to story time s, and back. */
+export const scrollOf = (s: number) => (s <= 1 ? s : 1 + (s - 1) * PACE);
+export const storyOf = (u: number) => (u <= 1 ? u : 1 + (u - 1) / PACE);
+/** The track's height in viewports: the story, then one more for the stage to unpin. */
+export const TRACK_VIEWPORTS = scrollOf(STORY_END) + 1;
 
 /**
  * The track starts this far (a share of the hero's height) over the hero's foot, so the stage is pinned while
@@ -59,8 +87,6 @@ export const START_OVERLAP = 0.5;
  */
 export const START_OVERLAP_PHONE = 0.6;
 
-/** The stage unpins one viewport after this, so the track is (STORY_END + 1) viewports tall. */
-export const STORY_END = 11.3;
 
 /* Sub-moments inside beats, named so every unit uses the same numbers ([from, to] spans or points). */
 export const MOMENTS = {
@@ -132,53 +158,54 @@ export const MOMENTS = {
     /** Twelve more valleys come up across the plain as the camera climbs, the nearest first: 13 in all. */
     valleys: [6.36, 6.72] as const,
     /** The dashed route is drawn first, the plan before the drive. */
-    route: [7.1, 7.44] as const,
+    route: [7.12, 7.66] as const,
     /**
      * The car drives it; each dash goes solid behind it; each valley lights as the car reaches it. It spans the
-     * rest (7.9), so the still is the drive half done.
+     * rest (8.4), so the still is the drive half done. The plan holds whole for a moment first (the design
+     * screen's rest, COPY_BEATS).
      */
-    drive: [7.4, 8.42] as const,
+    drive: [7.9, 8.92] as const,
     /** What each experiment found runs back along the route to where the question started, which brightens. */
-    gather: [8.36, 8.6] as const,
+    gather: [8.86, 9.1] as const,
     /** The study's words leave as the land starts to fall away, before any valley has become stars. */
-    copyOut: [8.6, 8.68] as const,
+    copyOut: [9.1, 9.18] as const,
     /** Roads fade to faint ink, leaving each valley's camps as uneven points; the car's light lifts and goes out. */
-    analyse: [8.54, 8.68] as const,
+    analyse: [9.04, 9.18] as const,
     /** The land falls away: the camera pitches up toward the horizon and the plain tilts away under it (camera.ts). */
-    pitch: [8.6, 8.94] as const,
+    pitch: [9.1, 9.44] as const,
     /** The land darkens (camera.ts landAt), only once the plain has visibly tilted away. */
-    darken: [8.74, 8.9] as const,
+    darken: [9.24, 9.4] as const,
     /** skyState.fade 0 -> 1 and the ground to alpha 0 (Stage), CosmosNight in by the same value. */
-    sky: [8.72, 8.95] as const,
+    sky: [9.22, 9.45] as const,
     /** The valleys' points are carried off the tilting plain into the sky, as constellations. */
-    lift: [8.6, 8.96] as const,
+    lift: [9.1, 9.46] as const,
   },
   example: {
     /**
      * The home constellation comes forward: constellation.ts skyRect -> exampleRect, over half a viewport, the same
      * four stars coming closer. Then, in turn, the loops, the names and the light.
      */
-    forward: [8.96, 9.46] as const,
-    names: [9.42, 9.54] as const,
+    forward: [9.46, 9.96] as const,
+    names: [9.92, 10.04] as const,
     /** The two channel loops (who can hear whom). */
-    loops: [9.34, 9.54] as const,
+    loops: [9.84, 10.04] as const,
     /**
      * With Rover: amber from the seat star to the two direct teammates, then over to the second-hand one, while
      * the copy is up. The toggle switches between the two complete pictures at any point.
      */
-    light: [9.5, 9.7] as const,
-    fill: [9.66, 9.8] as const,
-    bridge: [9.72, 9.9] as const,
-    secondHand: [9.86, 10.0] as const,
+    light: [10.0, 10.2] as const,
+    fill: [10.16, 10.3] as const,
+    bridge: [10.22, 10.4] as const,
+    secondHand: [10.36, 10.5] as const,
     /**
      * The example's copy leaves after most of a viewport whole, and is gone before Start's top comes on
      * screen (STORY_END - START_OVERLAP), so the two never share the column.
      */
-    out: [10.62, 10.74] as const,
+    out: [10.9, 11.02] as const,
   },
   night: {
     /** Labels fade, the figure's lines fold flat onto one axis (7f1141a sky.ts folded()), and it sinks. */
-    fold: [10.66, 11.16] as const,
+    fold: [10.94, 11.44] as const,
     /** The night still (reduced motion, once the fold has begun). */
     rest: STORY_END,
   },
@@ -199,6 +226,15 @@ export const RELEASED = 0.999;
 export function beatAt(s: number): Beat {
   for (const beat of BEATS) if (s < beat.to) return beat;
   return BEATS[BEATS.length - 1]!;
+}
+
+export function copyBeatAt(s: number): CopyBeat {
+  for (const beat of COPY_BEATS) if (s < beat.to) return beat;
+  return COPY_BEATS[COPY_BEATS.length - 1]!;
+}
+
+export function copyBeatById(id: CopyId): CopyBeat {
+  return COPY_BEATS.find((b) => b.id === id)!;
 }
 
 export function beatById(id: BeatId): Beat {
@@ -228,14 +264,14 @@ const GAP = 0.004;
  * `study` fades out over MOMENTS.study.copyOut, as its land falls away (the sky carries the rest of the beat);
  * `example` (the last beat) fades out over MOMENTS.example.out, as Start rises into the screen.
  */
-export function copyWindow(beat: Beat, phone = false) {
+export function copyWindow(beat: CopyBeat, phone = false) {
   const first = beat.id === BEATS[0]!.id;
   const last = beat.id === BEATS[BEATS.length - 1]!.id;
   const firstIn = phone ? PROBLEM_IN_PHONE : PROBLEM_IN;
   const inA = first ? firstIn[0] : beat.from + GAP;
   const inB = first ? firstIn[1] : beat.from + XFADE;
   // The study's words leave with its picture (MOMENTS.study.copyOut), as the land falls away.
-  const own = last ? MOMENTS.example.out : beat.id === "study" ? MOMENTS.study.copyOut : null;
+  const own = last ? MOMENTS.example.out : beat.id === "report" ? MOMENTS.study.copyOut : null;
   const outA = own ? own[0] : beat.to - XFADE;
   const outB = own ? own[1] : beat.to - GAP;
   return { inA, inB, outA, outB };
@@ -245,7 +281,7 @@ export function copyWindow(beat: Beat, phone = false) {
 const REDUCED_NIGHT = (MOMENTS.example.out[0] + MOMENTS.example.out[1]) / 2;
 
 /** How visible a beat's copy is at s. Under reduced motion it is whole inside its span and gone outside. */
-export function copyOpacity(beat: Beat, s: number, reduced = false, phone = false) {
+export function copyOpacity(beat: CopyBeat, s: number, reduced = false, phone = false) {
   if (reduced) return s >= beat.from && s < (beat.id === "example" ? REDUCED_NIGHT : beat.to) ? 1 : 0;
   const w = copyWindow(beat, phone);
   return smooth(w.inA, w.inB, s) * (1 - smooth(w.outA, w.outB, s));
@@ -259,7 +295,7 @@ export function copyOpacity(beat: Beat, s: number, reduced = false, phone = fals
  */
 export function stillTime(s: number) {
   if (s >= REDUCED_NIGHT) return MOMENTS.night.rest;
-  return beatAt(s).rest;
+  return copyBeatAt(s).rest;
 }
 
 /**

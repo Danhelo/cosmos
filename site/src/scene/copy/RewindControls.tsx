@@ -136,8 +136,8 @@ function useScrollHandBack() {
 function valueText(f: number) {
   if (isRewound(f)) return "Back at the fork, everything before it replayed";
   if (f < REWIND.nearAt) return "Going a different way from the fork";
-  if (f < REWIND.farAt) return "Going a different way, the change has reached the nearest teammates";
-  return "Going a different way, the change has reached the far side of the team";
+  if (f < REWIND.farAt) return "Going a different way, the change has reached the nearest agents";
+  return "Going a different way, the change has reached the agents furthest away";
 }
 
 export function RewindControls() {

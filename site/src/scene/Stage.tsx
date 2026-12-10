@@ -53,6 +53,9 @@ import { clamp, lerp, smooth } from "./math";
 import { drawSky, HERO_EXIT, heroHorizon, heroStep, heroTarget, sky, SKY_T0, starsFor } from "./skyState";
 import {
   BEATS,
+  COPY_BEATS,
+  storyOf,
+  TRACK_VIEWPORTS,
   beatAt,
   conditionFromScroll,
   copyWindow,
@@ -131,11 +134,11 @@ const COPY_EASE = 0.25;
  * article's; the map should sit under the visible beat's own words instead.
  */
 function copyBoxAt(col: Viewport["quiet"], heights: readonly number[], s: number): Viewport["quiet"] {
-  if (heights.length !== BEATS.length) return col;
-  let i = BEATS.findIndex((b) => s < b.to);
-  if (i < 0) i = BEATS.length - 1;
+  if (heights.length !== COPY_BEATS.length) return col;
+  let i = COPY_BEATS.findIndex((b) => s < b.to);
+  if (i < 0) i = COPY_BEATS.length - 1;
   let h = heights[i]!;
-  const beat = BEATS[i]!;
+  const beat = COPY_BEATS[i]!;
   const prev = heights[i - 1];
   const next = heights[i + 1];
   if (prev !== undefined && prev > h) h = lerp(prev, h, smooth(beat.from, beat.from + COPY_EASE, s));
@@ -412,7 +415,7 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       copyHeights = q ? Array.from(quiet.current?.children ?? [], (el) => el.getBoundingClientRect().bottom - q.top) : [];
       viewport = { width: w, height: h, phone: w < PHONE, quiet: column };
       trackTop = trackEl.getBoundingClientRect().top + window.scrollY;
-      unit = trackEl.offsetHeight > 0 ? trackEl.offsetHeight / (STORY_END + 1) : window.innerHeight || 1;
+      unit = trackEl.offsetHeight > 0 ? trackEl.offsetHeight / TRACK_VIEWPORTS : window.innerHeight || 1;
       if (engine?.resize()) groundClear = false;
       lastScene = NaN;
     };
@@ -431,7 +434,7 @@ export function Stage({ track, quiet }: { track: RefObject<HTMLElement | null>; 
       const scrollY = window.scrollY;
 
       // Story time, unclamped below 0 while the stage slides in under the hero (-1 at the viewport's foot).
-      const target = clamp((scrollY - trackTop) / unit, -1.5, STORY_END);
+      const target = clamp(storyOf((scrollY - trackTop) / unit), -1.5, STORY_END);
       const raw = Math.max(0, target);
       let moving = false;
       if (sd === null || reduced || Math.abs(target - sd) > 1) {

@@ -1,7 +1,7 @@
 /*
  * The journey: one pinned world (src/scene/Stage.tsx) under one copy column. Scrolling the track
  * moves story time; each beat's copy fades with it (opacity only: story.ts copyWindow). Every beat stays
- * in the reading order, so a screen reader reads all seven in turn; only the visible beat takes the
+ * in the reading order, so a screen reader reads all nine in turn; only the visible beat takes the
  * pointer, and focusing a control in any other beat first scrolls the page to that beat, so nothing fires
  * unseen. Anchors at each beat's rest point let links land on a complete still.
  *
@@ -33,14 +33,15 @@ import { useControls, useReduced } from "@/scene/hooks";
 import { sky } from "@/scene/skyState";
 import { Stage } from "@/scene/Stage";
 import {
-  type Beat,
-  BEATS,
-  type BeatId,
-  beatAt,
-  beatById,
+  type CopyBeat as Beat,
+  COPY_BEATS as BEATS,
+  type CopyId as BeatId,
+  copyBeatAt as beatAt,
+  copyBeatById as beatById,
   copyOpacity,
   PROBLEM_IN,
-  STORY_END,
+  scrollOf,
+  TRACK_VIEWPORTS,
 } from "@/scene/story";
 import { onFrame } from "@/scene/store";
 import { BODY, TITLE } from "@/scene/typography";
@@ -161,11 +162,15 @@ function copyFor(id: BeatId): ReactNode {
     case "problem":
       return (
         <>
-          {h("Testing a team of agents is harder than testing one.")}
+          {h(
+            <>
+              <span className="whitespace-nowrap">Multi-agent</span> systems are harder to test than one agent.
+            </>,
+          )}
           <p className={BODY}>
-            With one agent you give it a task and read what it does. In a team, the failures that matter tend to
-            happen in the conversation between the agents, and today someone has to sit in that conversation by hand
-            to find them.
+            With one agent you give it a task and read what it does. With several, the failures that matter tend to
+            happen in the interactions between them, and today someone has to take part in those interactions by
+            hand to find them.
           </p>
         </>
       );
@@ -174,7 +179,7 @@ function copyFor(id: BeatId): ReactNode {
         <>
           {h("Rover joins the run.")}
           <p className={BODY}>
-            It takes one agent&rsquo;s seat and plays it turn by turn, so you no longer have to sit in the conversation
+            It takes one agent&rsquo;s seat and plays it turn by turn, so you no longer have to sit in on the run
             yourself.
           </p>
         </>
@@ -185,7 +190,7 @@ function copyFor(id: BeatId): ReactNode {
           {h("It tries what you would try.")}
           <p className={BODY}>
             Partway through a run it can rewrite a message or a tool&rsquo;s answer, or write what an agent says
-            next, and then watch what the rest of the team makes of it.
+            next, and then watch what the other agents make of it.
           </p>
         </>
       );
@@ -206,7 +211,7 @@ function copyFor(id: BeatId): ReactNode {
           {h("It keeps the receipts.")}
           <p className={BODY}>
             Every move Rover makes is written down, including the ones its own checks turned down, so you can always
-            tell what the team said from what Rover said.
+            tell what the agents said from what Rover said.
           </p>
           <p className="sr-only">For example: {RECORD_TEXT}.</p>
         </>
@@ -216,10 +221,30 @@ function copyFor(id: BeatId): ReactNode {
         <>
           {h("Or hand it the whole question.")}
           <p className={BODY}>
-            Give Rover a question and a budget, and it works through the experiments on its own and writes up what it
-            found. In one study it ran {EXPERIMENTS} experiments and stopped when it judged it was done, having spent{" "}
-            {RUN_CENTS} cents on the runs. We have also handed it published papers and asked it to replicate their
-            results.
+            Give Rover a research question and a budget. Everything you leave open it decides for itself, including
+            which experiments would answer the question and how many runs each one needs.
+          </p>
+        </>
+      );
+    case "design":
+      return (
+        <>
+          {h("It designs the experiment.")}
+          <p className={BODY}>
+            Rover picks a scenario to start from or writes a new one, with its own agents, channels and tools. It
+            chooses what to vary and what to measure, and tries each setup in a free dry run before it spends
+            anything.
+          </p>
+        </>
+      );
+    case "report":
+      return (
+        <>
+          {h("Then it runs the study.")}
+          <p className={BODY}>
+            It runs each experiment, reads the results and writes up what it found. In one study it ran {EXPERIMENTS}{" "}
+            experiments and stopped when it judged it was done, having spent {RUN_CENTS} cents on the runs. We have
+            also handed it published papers and asked it to replicate their results.
           </p>
         </>
       );
@@ -401,8 +426,8 @@ export function Journey() {
         className="pointer-events-none relative"
         style={{
           height: vh
-            ? `${Math.round((STORY_END + 1) * vh)}px`
-            : `${(STORY_END + 1) * 100}svh`,
+            ? `${Math.round(TRACK_VIEWPORTS * vh)}px`
+            : `${TRACK_VIEWPORTS * 100}svh`,
         }}
       >
         {BEATS.map((beat) => (
@@ -413,8 +438,8 @@ export function Journey() {
             className="absolute inset-x-0"
             style={{
               top: vh
-                ? `${Math.round(landAt(beat) * vh)}px`
-                : `${landAt(beat) * 100}svh`,
+                ? `${Math.round(scrollOf(landAt(beat)) * vh)}px`
+                : `${scrollOf(landAt(beat)) * 100}svh`,
             }}
           />
         ))}
