@@ -37,7 +37,7 @@ server = [
     "cryptography>=42",
     "python-multipart>=0.0.9",
     "inspect-ai>=0.3.291,<0.4",
-    "mcp>=1.20,<2",
+    "mcp>=1.20,<3",
     "jsonschema>=4.20",
 ]
 # Blobs in an S3-compatible bucket (with `server`).
