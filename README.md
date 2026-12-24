@@ -8,7 +8,7 @@ eval transcripts.
 You upload a folder of Inspect logs with one command (or from CI), and everyone in your project can open the
 run, read each transcript, link to a single message, comment and @-mention people or agents, compare epochs,
 runs and branches, and see at a glance which results can be trusted. Multi-agent audits written with
-[orbit_audit](https://github.com/wlanderson0/ma-auto-evals) get extra views: the auditor's branch tree after
+[Rover](https://github.com/wlanderson0/rover) get extra views: the auditor's branch tree after
 rollbacks, diffs between branches, every intervention, and L2 studies with their claims and blind review.
 
 cosmos (PyPI: `cosmos-evals`) is unrelated to Azure Cosmos DB, the Cosmos SDK and NVIDIA Cosmos.
@@ -28,7 +28,7 @@ bucket with no permissions, a screenshot in chat. cosmos keeps them on one serve
   yourself, or add an agent to a project that answers @-mentions in threads with links to the exact messages.
 - **Trust at a glance.** Each run gets a health level (unflagged, warning or problem) from errors, limits, missing
   scores and parse warnings, and a comparison with its baseline.
-- **Multi-agent and study views.** For orbit_audit runs: authorship of every message, branch trees, branch
+- **Multi-agent and study views.** For Rover runs: authorship of every message, branch trees, branch
   diffs, an audit of every intervention. For L2 studies: claims with citations, cosmos's own recount, blind
   review, judge audits.
 
@@ -101,7 +101,7 @@ so you need no GitHub App.
    uv run cosmos login --url http://localhost:8000      # paste the token
    uv run cosmos upload path/to/your/inspect/logs       # any folder `inspect eval` wrote
    uv run cosmos upload tests/fixtures/inspect          # or the example eval set
-   uv run cosmos upload tests/fixtures/rollback         # an orbit_audit run with a rollback
+   uv run cosmos upload tests/fixtures/rollback         # a Rover run with a rollback
    ```
 
    Each upload prints the run's URL, and the worker parses it within seconds.
@@ -167,12 +167,13 @@ projects and access, configuration, backups, upgrades and troubleshooting.
 ## Status and roadmap
 
 2.0.0 is the first public release. It has been used by one research team since October 2026, on runs
-from Rover (then called ma-auto-evals) and plain Inspect evals. Releases use semantic versioning from 2.0.0. The L2 study views
-follow L2's export format, which is still changing.
+from Rover and plain Inspect evals. Releases use semantic versioning from 2.0.0. The L2 study views follow L2's
+export format, which is still changing.
 
-In progress: live runs (watching an audit while it runs) and steering an audit from cosmos. What does not work
-yet is listed in [known limitations](https://github.com/Danhelo/cosmos/blob/main/docs/known-limitations.md);
-changes are in the [changelog](https://github.com/Danhelo/cosmos/blob/main/CHANGELOG.md).
+Live runs (watching a run while it runs) are a first part and off by default; steering an audit from cosmos is
+designed and not built. What does not work yet is listed in
+[known limitations](https://github.com/Danhelo/cosmos/blob/main/docs/known-limitations.md); changes are in the
+[changelog](https://github.com/Danhelo/cosmos/blob/main/CHANGELOG.md).
 
 ## Documentation
 
@@ -195,7 +196,7 @@ those agents follow, and it works as a guide for human contributors too.
 
 The server is Python (FastAPI, SQLAlchemy, Postgres, with Inspect's own log reader), the web app React and
 TypeScript, and the job queue is Postgres itself. cosmos began as the place to share
-[Rover](https://github.com/wlanderson0/ma-auto-evals) (then called ma-auto-evals) multi-agent audits and grew into a server for any
+[Rover](https://github.com/wlanderson0/rover) multi-agent audits and grew into a server for any
 Inspect logs.
 
 ## License

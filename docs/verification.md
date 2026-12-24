@@ -134,14 +134,12 @@ lists the reads ("Get a run", "Read messages") and put the date in the last colu
 
 ## Known gaps
 
-- CI, the upload action's test and the weekly compatibility job run on GitHub; the release workflow and the
-  reusable upload workflow (`upload.yml`) have not run there yet. Their YAML parses and is checked by tests,
-  and the action's two scripts ran locally against a real stack. PyPI trusted publishing for `cosmos-evals`
-  has to be configured before the first release.
+- CI, the upload action's test, the weekly compatibility job and the release workflow run on GitHub (2.0.0 went
+  out through it); the reusable upload workflow (`upload.yml`) has not run there yet. Its YAML parses and is
+  checked by tests, and the action's two scripts ran locally against a real stack.
 - The S3 blob store is tested against a fake client, not a real bucket: the disk store is the one exercised
   end to end.
-- The compose first run was checked on amd64 only; the multi-arch image `release.yml` builds has not been
-  built yet.
+- The compose first run was checked on amd64 only, not on the arm64 half of the published image.
 - L2 claims (v2, spec 12 step 12.2): cosmos's recount reads which `probe` answer counts as adopting from the
   experiment runs' `study.probes` (Rover's export). Only audits exported before that field fall back to
   L2's own transcript wording ("answering NOT_REQUIRED counts as adopting", as the brief and `describe` write
