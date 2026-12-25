@@ -6,9 +6,8 @@ cosmos is a self-hosted web app where a team uploads, reads and discusses [Inspe
 eval logs. The `cosmos` CLI uploads a run folder, a FastAPI server stores the files, a worker parses the logs
 into Postgres, and a React app shows transcripts, comments and threads, plus branch trees, diffs and
 interventions for multi-agent audits written with orbit_audit
-([Rover](https://github.com/wlanderson0/ma-auto-evals), formerly ma-auto-evals: the project was renamed, its GitHub
-repository `wlanderson0/ma-auto-evals` and the `../ma-auto-evals` checkout folder below keep the old name). Terms
-are defined in [`docs/glossary.md`](docs/glossary.md).
+([Rover](https://github.com/wlanderson0/rover)); the `../ma-auto-evals` checkout folder below is a checkout of it
+under its old name. Terms are defined in [`docs/glossary.md`](docs/glossary.md).
 
 ## Layout
 

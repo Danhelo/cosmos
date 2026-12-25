@@ -72,7 +72,7 @@ masked in the log.
 
 ### Example: Rover
 
-A workflow in [Rover](https://github.com/wlanderson0/ma-auto-evals), whose runner writes a
+A workflow in [Rover](https://github.com/wlanderson0/rover), whose runner writes a
 `manifest.json`: run the offline mock suite on every PR and upload it. For plain Inspect, replace the run step
 with your `inspect eval ... --log-dir runs/ci`.
 

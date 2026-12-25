@@ -146,7 +146,7 @@ finds them:
 
 A shape cosmos does not know becomes a parse warning on the run page, never a failed run. The events and
 fields each adapter reads are listed in [`SPEC.md`](SPEC.md) ("v2: Inspect ingest and adapters") and, for
-orbit_audit, in [Rover's AGENTS.md](https://github.com/wlanderson0/ma-auto-evals/blob/main/AGENTS.md)
+orbit_audit, in [Rover's AGENTS.md](https://github.com/wlanderson0/rover/blob/main/AGENTS.md)
 ("The contract cosmos reads").
 
 **Reports.** HTML, Markdown and image files anywhere in the run folder show on the run's reports shelf, where

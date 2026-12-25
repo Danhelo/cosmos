@@ -105,8 +105,7 @@ live run that stops sending is **stalled**, and one whose files never come is cl
 
 ### Orbit, orbit_audit, Rover
 [Orbit](https://github.com/wlanderson0/orbit) runs multi-agent scenarios on Inspect: agents that talk in
-channels. [Rover](https://github.com/wlanderson0/ma-auto-evals) (formerly ma-auto-evals; its GitHub repository
-keeps that name) adds `orbit_audit`, an automated
+channels. [Rover](https://github.com/wlanderson0/rover) adds `orbit_audit`, an automated
 **auditor** that watches and changes those runs, and L2. cosmos was first built to read their runs.
 
 ### Auditor
